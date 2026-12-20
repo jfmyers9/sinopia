@@ -11,6 +11,17 @@ Kindle are planned e-paper targets for the same reading engine.
 The [ESP32-S3 firmware](platforms/esp32/README.md)
 renders a sample EPUB page into a 1-bit framebuffer in PSRAM.
 
+## Install the desktop app
+
+With Rust installed, install Sinopia 0.1.0 from crates.io and open an EPUB.
+
+```sh
+cargo install sinopia --version 0.1.0 --locked
+sinopia book.epub
+```
+
+See the [v0.1.0 GitHub release](https://github.com/jfmyers9/sinopia/releases/tag/v0.1.0) for release notes.
+
 ## Read in the browser
 
 Run these setup commands once from the repository root using the pinned Rust toolchain.
