@@ -188,7 +188,7 @@ mod tests {
     use super::*;
     use core::cell::Cell;
 
-    const SAMPLE: &[u8] = include_bytes!("../../../../examples/the-tide-clock.epub");
+    const SAMPLE: &[u8] = include_bytes!("../../tests/fixtures/the-tide-clock.epub");
 
     struct SmallReads<'a>(&'a [u8], &'a Cell<usize>);
 
