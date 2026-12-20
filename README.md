@@ -6,8 +6,8 @@ reads UTF-8 plain text and displays two calibration images. The same
 
 ## Read a book
 
-Use stable Rust with edition 2024 support. From the repository root, try
-the included short story or pass a path to your own plain text file.
+Install Rust with rustup. From the repository root, try the included short
+story or pass a path to your own plain text file.
 
 ```sh
 cargo run --locked -- examples/the-tide-clock.txt
@@ -59,11 +59,17 @@ buffers and the rest of the program.
 
 ## Develop
 
+Rustup selects the same [pinned toolchain](rust-toolchain.toml) for local
+development and CI. Run the CI checks from the repository root before
+merging changes.
+
 ```sh
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked --workspace --no-default-features
+rustup target add thumbv7em-none-eabi
+cargo check --locked -p reader-core --target thumbv7em-none-eabi
 ```
 
 - [reader-core](crates/reader-core/src/lib.rs) holds the platform contracts,
