@@ -299,9 +299,9 @@ The [sample](../platforms/esp32/src/lib.rs) uses the same `Publication`,
 and font, uses embedded limits and checks a volatile progress round trip.
 A callback marks allocation, open, layout and render without adding ESP-IDF
 dependencies to the engine. The [firmware](../platforms/esp32/firmware/src/main.rs)
-checks the pixel address, samples the two heaps and main task stack, then
-releases the frame. A separate Cargo workspace keeps Xtensa, the SDK and
-its FFI out of stable host builds.
+checks the pixel address and samples the two heaps and main task stack.
+The headless build releases the frame after verification. A separate Cargo
+workspace keeps Xtensa, the SDK and its FFI out of stable host builds.
 
 The optional [Waveshare driver](../platforms/esp32/src/waveshare.rs)
 implements `Display` for the 800 × 480 SSD1677. It checks the PMIC, powers
@@ -310,9 +310,18 @@ sleeps the panel before cutting its supply. The [ESP-IDF bus](../platforms/esp32
 owns GPIO, SPI and I²C. The same driver runs against a recording bus in
 host tests. Full refresh is synchronous and requires no second framebuffer.
 
+The Waveshare firmware keeps one streaming reader and frame on the main
+task. A separate task samples the Up and Down keys every 10 ms and sends
+debounced `Input` events through a channel with one pending slot. Only the
+main task accesses the book, framebuffer and display. It calls
+`TextReader::try_turn` to distinguish a book boundary from a decoding error.
+Only a successful turn triggers rendering and a full refresh. The button
+task keeps sampling during the refresh, so a second tap can be queued
+without sharing the reader across threads.
+
 The [verification guide](../platforms/esp32/README.md) covers comparing a
 UART capture against the desktop simulator and interpreting the readings.
-Physical panel validation, SD storage, input and system sleep are still pending.
+Physical panel and button validation, SD storage and system sleep are still pending.
 
 ## Dependency decisions
 

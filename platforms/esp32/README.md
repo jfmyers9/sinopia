@@ -1,11 +1,11 @@
 # ESP32-S3 sample
 
-The [adapter](src/lib.rs) renders page one of *The Tide Clock* using
+The [adapter](src/lib.rs) renders *The Tide Clock* using
 Liberation Serif Regular at 24 px and the core's embedded EPUB limits.
-The [firmware](firmware/src/main.rs) runs once, checks that the packed pixels
+The [firmware](firmware/src/main.rs) checks that the packed pixels
 are in PSRAM and prints memory readings and a checksum to UART0 at 115200 baud.
-The EPUB and font live in read-only flash. Progress is temporary and the
-default build needs no SD card, display driver or network. Enable
+The EPUB and font live in read-only flash. The default headless build runs
+once and needs no SD card, display driver or network. Enable
 [`waveshare`](#waveshare-full-refresh) only on the matching board.
 
 ## Compare on a development machine
@@ -102,6 +102,30 @@ adapter. Do not use this image on it.
 | SPI2 | 4 MHz, mode 0, SCK 11, MOSI 12, CS 10 active low |
 | Control | D/C 9, RESET 46 active low, BUSY 3 active high |
 | I²C0 | SDA 41, SCL 42, 100 kHz, AXP2101 at 0x34, ALDO3 at 3.3 V |
+| Side keys | Up 4 (previous), Down 6 (next), active low with internal pull-ups |
+
+### Read with the side buttons
+
+The `waveshare` build opens directly on “The Harbour Bell”. Tap **Down**
+to advance or **Up** to go back, including across chapters. The middle and
+BOOT buttons remain unused. The [pin assignments and polarity](https://github.com/waveshareteam/ESP32-S3-ePaper-3.97/blob/main/examples/esp-idf/08_ESP32-S3_e-Paper-3.97/components/button_bsp/button_bsp.c)
+follow Waveshare's board example.
+
+Release both keys after boot and between presses. Four consecutive samples
+10 ms apart confirm each press and release. Holding a key does not repeat.
+Pressing both keys together suppresses navigation until both are released.
+One extra tap can wait during a refresh. Further taps while that slot is
+full are ignored. The first and last pages stay put at the book edges.
+Resetting starts at page one. There are no persistent progress writes.
+
+To check the board, wait for `READER ready` at 115200 baud. Press Up once,
+then Down six times, waiting for each refresh. The sample has three chapters
+of two pages each. Expect an initial `EDGE Previous`, five `TURN Next` lines
+and a final `EDGE Next`. Press Up five times to return to the opening page.
+Each `TURN` reports one-based chapter and chapter-local page, elapsed time
+including refresh, and framebuffer CRC-32. An `EDGE` must cause no flash.
+
+### Panel and firmware
 
 The [driver](src/waveshare.rs) follows the [Waveshare full-refresh sequence](https://github.com/waveshareteam/Waveshare-ESP32-components/blob/c98841fb730c1b9e50f86391d149c872541d0919/display/epaper/epaper_3in97/epaper_3in97.c)
 and the board's [power configuration](https://github.com/waveshareteam/ESP32-S3-ePaper-3.97/blob/main/examples/esp-idf/08_ESP32-S3_e-Paper-3.97/components/axpPower/axp_prot.cpp).
@@ -112,8 +136,9 @@ the same bytes. The panel enters deep sleep after each full update and
 the driver disables its rail. The last image should remain visible.
 
 From `platforms/esp32/firmware` with the ESP environment loaded, build the
-board image. Add `--features waveshare,dump-frame` in place of
-`--features waveshare` for a complete serial capture.
+board image. Use `--features waveshare,dump-frame` in place of
+`--features waveshare` to run the two calibration cards before reading
+and dump all three startup frames over UART.
 
 ```sh
 cargo +esp build --release --locked --features waveshare
@@ -132,7 +157,9 @@ device. Keep the three binaries from the same build together.
   0x0 "$D/bootloader.bin" 0x8000 "$D/partition-table.bin" 0x10000 "$D/app.bin"
 ```
 
-Monitor UART0 at 115200 baud and reset the board. Each card stays up for
+### Optional calibration capture
+
+With `dump-frame`, monitor UART0 at 115200 baud and reset the board. Each card stays up for
 five seconds after refresh. A full serial dump adds time before each update.
 
 | Order | CRC-32 | Inspect on glass |
@@ -145,12 +172,14 @@ five seconds after refresh. A full serial dump adds time before each update.
 includes power, reset, both plane writes, the waveform and shutdown. A
 missing BUSY assertion within 100 ms or a high signal lasting 10 seconds
 fails the run. Check the rail, wiring and board version before retrying.
-The final success marker is `SINOPIA PASS crc32=e25c794c`. Check a raw
+The startup capture ends with `SINOPIA PASS crc32=e25c794c`, then button
+navigation begins. Later turns print checksums only. Check a raw
 single-boot dump from the repository root with
 `python3 platforms/esp32/verify.py --log waveshare-uart.log`.
 
-Run `cargo test --locked -p sinopia-esp32` to exercise the protocol with
-a recording bus, including missing BUSY, stuck BUSY and SPI failures.
+Run `cargo test --locked -p sinopia-esp32` to exercise button debounce,
+forward and backward navigation, frame checksums and refresh counts with
+a recording bus. Tests also cover missing BUSY, stuck BUSY and SPI failures.
 QEMU lacks the physical PMIC and panel. The hardware build should stop at
 the AXP2101 read there. Pixel comparisons cannot verify glass orientation,
 ghosting or physical refresh timing.
@@ -168,15 +197,17 @@ tracks the [local low-water mark](https://docs.espressif.com/projects/esp-idf/en
 since the monitor started. Subtract the final `min_free` from baseline
 `free` separately for each pool. These minima can occur at different times
 and include system activity. `stack_min_free` is the main task's lifetime
-minimum unused stack, repeated for both pools.
+minimum unused stack, repeated for both pools. The interactive build
+requests a separate 6 KiB stack for input. Compare the `buttons` and
+`turned` checkpoints to see memory usage while the book stays open.
 
-| Release sample in QEMU with frame dump | Baseline free | Minimum free | After release |
+| Headless release in QEMU with frame dump | Baseline free | Minimum free | After release |
 | --- | ---: | ---: | ---: |
 | Internal heap | 356,399 B | 348,363 B | 356,399 B |
 | PSRAM heap | 8,386,128 B | 8,293,960 B | 8,386,128 B |
 
 The 48,000-byte frame reduced free PSRAM by 48,132 bytes including
-allocator overhead. The 32 KiB main task stack had 18,592 bytes remaining
+allocator overhead. The 32 KiB main task stack had 17,184 bytes remaining
 at its low point. These measurements cover one sample page in emulation.
 Repeat on hardware with real books, chapter changes, SD I/O and display
 transfers before setting production limits.

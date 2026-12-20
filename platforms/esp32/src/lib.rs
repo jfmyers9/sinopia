@@ -32,12 +32,21 @@ fn render_page(
     frame: &mut Frame,
     mut checkpoint: impl FnMut(&str),
 ) -> Result<(), Box<dyn core::error::Error>> {
+    let reader = sample_reader(frame, &mut checkpoint)?;
+    reader.render(frame);
+    checkpoint("rendered");
+    Ok(())
+}
+
+/// Keep the streaming EPUB open across page turns. Both inputs live in flash.
+pub fn sample_reader(
+    frame: &Frame,
+    mut checkpoint: impl FnMut(&str),
+) -> Result<TextReader<'static>, Box<dyn core::error::Error>> {
     let book = Rc::new(Publication::with_limits(BOOK, EpubLimits::embedded())?);
     checkpoint("opened");
     let reader = TextReader::from_publication(book.clone(), 0, FONT, frame, TextStyle::new(24))?;
     checkpoint("layout");
-    reader.render(frame);
-    checkpoint("rendered");
 
     // Exercise the storage boundary without mounting or modifying an SD card.
     let mut progress = MemoryProgressStore::default();
@@ -45,7 +54,7 @@ fn render_page(
     if book.saved_position(&mut progress)? != Some(reader.position()) {
         return Err("volatile progress round trip failed".into());
     }
-    Ok(())
+    Ok(reader)
 }
 
 pub fn checksum(frame: &Frame) -> u32 {

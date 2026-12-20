@@ -2,7 +2,66 @@
 //! are in the platform README. Only the full monochrome waveform is used.
 use alloc::boxed::Box;
 use core::fmt;
-use sinopia_core::{Card, Display, Frame, FrameError, PixelFormat, View};
+use sinopia_core::{Card, Display, Frame, FrameError, Input, PixelFormat, TextReader, View};
+
+/// Sample both side keys every 10 ms. Four identical samples span 30 ms.
+/// Start disarmed so a key held during boot cannot turn a page.
+#[derive(Default)]
+pub struct Buttons {
+    candidate: Option<Input>,
+    samples: u8,
+    armed: bool,
+}
+
+impl Buttons {
+    pub const POLL_MS: u64 = 10;
+
+    pub fn sample(&mut self, up_pressed: bool, down_pressed: bool) -> Option<Input> {
+        let key = match (up_pressed, down_pressed) {
+            (false, false) => None,
+            (true, false) => Some(Input::Previous),
+            (false, true) => Some(Input::Next),
+            (true, true) => {
+                // A chord and its staggered release must not turn a page.
+                *self = Self::default();
+                return None;
+            }
+        };
+        if key != self.candidate {
+            self.candidate = key;
+            self.samples = 0;
+        }
+        self.samples = self.samples.saturating_add(1);
+        if self.samples < 4 {
+            return None;
+        }
+        if key.is_none() {
+            self.armed = true;
+        } else if self.armed {
+            self.armed = false;
+            return key;
+        }
+        None
+    }
+}
+
+/// A boundary press leaves both the framebuffer and the panel untouched.
+pub fn turn_page<D: Display>(
+    reader: &mut TextReader<'_>,
+    frame: &mut Frame,
+    display: &mut D,
+    input: Input,
+) -> Result<bool, Box<dyn core::error::Error>>
+where
+    D::Error: core::error::Error + 'static,
+{
+    if !reader.try_turn(input)? {
+        return Ok(false);
+    }
+    reader.render(frame);
+    display.present(frame)?;
+    Ok(true)
+}
 
 pub fn framebuffer() -> Result<Frame, FrameError> {
     Frame::with_format(800, 480, PixelFormat::Mono1, 48_000)
