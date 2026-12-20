@@ -1,7 +1,10 @@
 //! Browser bridge. The font lives in the module, the text belongs to the
 //! reader, and each returned pixel buffer is a snapshot safe across WASM calls.
-use reader_core::{Epub, Frame, Input, ProgressStore, TextReader, TextStyle, View};
-use reader_storage::WebStorage;
+use reader_core::{
+    EpubLimits, Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader, TextStyle,
+    View,
+};
+use reader_storage::{MemoryReader, WebStorage};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
@@ -46,12 +49,35 @@ impl Reader {
         self.frame.pixels().to_vec()
     }
 
-    pub fn turn(&mut self, forward: bool) -> bool {
-        self.book.handle(if forward {
+    pub fn turn(&mut self, forward: bool) -> Result<bool, JsError> {
+        Ok(self.book.try_turn(if forward {
             Input::Next
         } else {
             Input::Previous
-        })
+        })?)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn first(&self) -> bool {
+        self.book.is_first()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn chapter_title(&self) -> Option<String> {
+        self.book.chapter_title().map(String::from)
+    }
+
+    pub fn go_to_chapter(&mut self, index: usize) -> Result<bool, JsError> {
+        Ok(self.book.go_to_chapter(index)?)
+    }
+
+    pub fn valid_start(&self, byte: usize) -> bool {
+        self.book
+            .position_offset(ReadingPosition {
+                chapter: self.book.chapter_index().map(|i| i as u32),
+                byte_offset: byte as u64,
+            })
+            .is_some()
     }
 
     /// Return a validated anchor for the host's incremental indexer.
@@ -98,15 +124,22 @@ impl Reader {
     }
 }
 
-/// The archive is decoded only on open. Reflows share immutable chapter data.
+/// Keep the compressed archive once in WASM. Reflows share the active section.
 #[wasm_bindgen]
-pub struct EpubBook(Rc<Epub>);
+pub struct EpubBook(Rc<Publication<'static>>);
 
 #[wasm_bindgen]
 impl EpubBook {
     #[wasm_bindgen(constructor)]
-    pub fn new(bytes: &[u8]) -> Result<EpubBook, JsError> {
-        Ok(Self(Rc::new(Epub::load(bytes)?)))
+    pub fn new(bytes: Vec<u8>, chapter_limit: Option<usize>) -> Result<EpubBook, JsError> {
+        let mut limits = EpubLimits::default();
+        if let Some(limit) = chapter_limit {
+            limits.chapter_bytes = limit;
+        }
+        Ok(Self(Rc::new(Publication::with_limits(
+            MemoryReader(bytes),
+            limits,
+        )?)))
     }
 
     #[wasm_bindgen(getter)]
@@ -121,11 +154,18 @@ impl EpubBook {
 
     #[wasm_bindgen(getter)]
     pub fn chapters(&self) -> Vec<String> {
-        self.0.chapters().iter().map(|c| c.title.clone()).collect()
+        self.0.spine().iter().map(|c| c.title.clone()).collect()
     }
 
-    pub fn chapter_start(&self, index: usize) -> Option<usize> {
-        self.0.chapters().get(index).map(|c| c.start)
+    /// Resolve the starting spine item before decoding any chapter.
+    pub fn saved_position(&self, mut storage: WebStorage) -> Result<Option<Vec<u32>>, JsValue> {
+        Ok(self.0.saved_position(&mut storage)?.and_then(|p| {
+            let index = p.chapter?;
+            if index as usize >= self.0.spine().len() {
+                return None;
+            }
+            Some(vec![index, u32::try_from(p.byte_offset).ok()?])
+        }))
     }
 
     pub fn layout(
@@ -135,6 +175,7 @@ impl EpubBook {
         size: u16,
         margin: u16,
         gap: u16,
+        chapter: Option<usize>,
     ) -> Result<Reader, JsError> {
         let frame = Frame::new(width, height, 8 * 1024 * 1024)?;
         let style = TextStyle {
@@ -142,7 +183,13 @@ impl EpubBook {
             margin,
             line_gap: gap,
         };
-        let book = TextReader::from_epub(self.0.clone(), FONT, &frame, style)?;
+        let book = TextReader::from_publication(
+            self.0.clone(),
+            chapter.unwrap_or(0),
+            FONT,
+            &frame,
+            style,
+        )?;
         Ok(Reader { book, frame })
     }
 }

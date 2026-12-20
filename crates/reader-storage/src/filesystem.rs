@@ -26,6 +26,30 @@ impl FileProgressStore {
 impl ProgressStore for FileProgressStore {
     type Error = io::Error;
 
+    fn has_legacy_epub(&self) -> io::Result<bool> {
+        let entries = match fs::read_dir(&self.directory) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "position")
+                && entry.file_type().is_ok_and(|t| t.is_file())
+                && let Ok(mut file) = File::open(path)
+            {
+                let mut buf = [0; 64];
+                if let Ok(n) = file.read(&mut buf)
+                    && let Ok(value) = std::str::from_utf8(&buf[..n])
+                    && record::legacy(value)
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn load(&self, book: BookId) -> io::Result<Option<ReadingPosition>> {
         let file = match File::open(self.path(book)) {
             Ok(file) => file,

@@ -6,7 +6,7 @@ const context = canvas.getContext('2d');
 const progress = $('progress');
 const viewport = $('viewport');
 let reader, source, total, pixels;
-let anchor, restoring, storageWarned;
+let chapter, anchor, restoring, storageWarned;
 let size = matchMedia('(max-width: 600px)').matches ? 19 : 22;
 let layoutTimer, indexTimer, errorTimer;
 let loadId = 0;
@@ -47,13 +47,16 @@ function controls() {
   const page = reader.page;
   if (source instanceof EpubBook) {
     const chapters = $('chapters');
-    chapters.disabled = !total;
+    chapters.disabled = false;
     chapters.selectedIndex = reader.chapter;
-    $('chapter-title').textContent = chapters.selectedOptions[0].text;
+    const label = reader.chapter_title;
+    chapters.selectedOptions[0].text = label;
+    $('chapter-title').textContent = label;
   }
-  $('back').disabled = page === 1;
+  $('back').disabled = reader.first;
   $('forward').disabled = reader.last;
-  $('number').textContent = total ? `Page ${page} of ${total}` : `Page ${page}`;
+  const prefix = chapter === undefined ? '' : `Ch. ${chapter + 1} · `;
+  $('number').textContent = prefix + (total ? `Page ${page} of ${total}` : `Page ${page}`);
   progress.disabled = !total || total === 1;
   progress.max = total || page;
   progress.value = page;
@@ -91,7 +94,7 @@ function indexPages() {
   else indexTimer = setTimeout(indexPages, 0);
 }
 
-function layout() {
+function layout(opening = false) {
   if (source === undefined) return;
   const scale = 2;
   const width = viewport.clientWidth * scale;
@@ -102,7 +105,7 @@ function layout() {
   try {
     const inset = $('frontispiece').offsetHeight * scale;
     next = source instanceof EpubBook
-      ? source.layout(width, height, scale * size, 2, gap)
+      ? source.layout(width, height, scale * size, 2, gap, chapter)
       : new Reader(source, width, height, scale * size, 2, gap, inset);
   } catch (error) {
     showError(error.message);
@@ -115,7 +118,16 @@ function layout() {
   canvas.height = height;
   // Only consult storage on open. Reflow preserves the original anchor
   // even when a new layout puts it halfway down the visible page.
+  if (chapter !== reader.chapter) anchor = 0;
+  chapter = reader.chapter;
   anchor ??= withProgress(store => reader.saved_start(store)) ?? 0;
+  if (!reader.valid_start(anchor)) anchor = 0;
+  if (opening === true) return;
+  updatePages();
+}
+
+function updatePages() {
+  clearTimeout(indexTimer);
   total = reader.index_more(0);
   restoring = anchor > 0 && !reader.page_at(anchor) && !total;
   if (restoring) {
@@ -133,10 +145,36 @@ function layout() {
 }
 
 function openBook(book, filename, title = '') {
-  if (source instanceof EpubBook) source.free();
+  const previous = source;
+  const previousAnchor = anchor;
+  const previousChapter = chapter;
   source = book;
   const epub = book instanceof EpubBook;
+  storageWarned = false;
+  $('error').hidden = true;
+  const saved = epub ? withProgress(store => book.saved_position(store)) : undefined;
+  chapter = epub ? saved?.[0] ?? 0 : undefined;
+  anchor = epub ? saved?.[1] ?? 0 : undefined;
+  const front = $('frontispiece');
+  const oldHidden = front.hidden;
+  front.hidden = !title;
+  const oldTitle = document.querySelector('h1').textContent;
+  document.querySelector('h1').textContent = title;
+  // Load the initial chapter before replacing the current book's controls.
+  const oldReader = reader;
+  layout(true);
+  if (reader === oldReader) {
+    source = previous;
+    chapter = previousChapter;
+    anchor = previousAnchor;
+    front.hidden = oldHidden;
+    document.querySelector('h1').textContent = oldTitle;
+    if (epub) book.free();
+    return;
+  }
+  if (previous instanceof EpubBook) previous.free();
   $('contents').hidden = !epub;
+  progress.setAttribute('aria-label', epub ? 'Go to page in chapter' : 'Go to page');
   $('chapters').replaceChildren();
   let label = filename;
   if (epub) {
@@ -144,20 +182,31 @@ function openBook(book, filename, title = '') {
     chapters.forEach((label, index) => $('chapters').add(new Option(label, index)));
     label = [book.title || filename, book.author].filter(Boolean).join(' — ');
   }
-  anchor = undefined;
-  storageWarned = false;
+
   $('filename').textContent = label;
   document.title = ((epub ? book.title : title) || filename) + ' — Rustle';
-  document.querySelector('h1').textContent = title;
-  $('frontispiece').hidden = !title;
-  $('error').hidden = true;
-  layout();
+  updatePages();
 }
 
 function navigate(action) {
-  if (!reader || restoring || !action(reader)) return;
+  if (!reader || restoring) return;
+  try {
+    if (!action(reader)) {
+      controls();
+      return;
+    }
+  } catch (error) {
+    controls();
+    showError(error.message);
+    return;
+  }
   anchor = reader.start;
-  draw();
+  if (reader.chapter !== chapter) {
+    chapter = reader.chapter;
+    updatePages();
+  } else {
+    draw();
+  }
   withProgress(store => reader.save_progress(store));
 }
 function turn(forward) {
@@ -165,8 +214,7 @@ function turn(forward) {
 }
 
 $('chapters').onchange = event => {
-  const start = source.chapter_start(event.target.selectedIndex);
-  navigate(book => book.go_to_page(book.page_at(start)));
+  navigate(book => book.go_to_chapter(event.target.selectedIndex));
 };
 $('back').onclick = () => turn(false);
 $('forward').onclick = () => turn(true);
@@ -212,7 +260,7 @@ function changeSize(delta) {
 changeSize(0);
 $('smaller').onclick = () => changeSize(-1);
 $('larger').onclick = () => changeSize(1);
-$('spacing').onchange = layout;
+$('spacing').onchange = () => layout();
 document.querySelector('fieldset').onchange = event => {
   document.documentElement.dataset.theme = event.target.value;
   paint();

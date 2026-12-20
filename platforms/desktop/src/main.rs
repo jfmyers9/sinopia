@@ -4,7 +4,7 @@ mod progress;
 mod window;
 
 use reader_core::{
-    Card, Display, Epub, Frame, Input, ReadingPosition, TextReader, TextStyle, View,
+    Card, Display, EpubLimits, Frame, Input, Publication, TextReader, TextStyle, View,
 };
 use reader_storage::FileReader;
 use std::{
@@ -22,10 +22,11 @@ const HELP: &str = "\
 Rustle desktop reader
     FILE                                Open a reflowable EPUB or UTF-8 text file
     --epub FILE | --text FILE           Specify the format explicitly
-    --chapter N                         Start at EPUB spine chapter N (from 1)
+    --chapter-limit BYTES               Expanded XHTML limit per chapter (default 8 MiB)
+    --chapter N                         Start at linear XHTML spine item N (from 1)
     --font PATH                         Use a custom font (default Liberation Serif)
     --font-size PX                      Em size in panel pixels (default by profile)
-    --page N                            Open or export page N, starting at 1
+    --page N                            Open or export whole-book page N (from 1)
     --profile x4-pro|waveshare|pw5|pw6   Panel geometry (default x4-pro)
     --card cover|resolution             Initial image (default cover)
     --frame-budget BYTES                Maximum Gray8 frame size
@@ -52,6 +53,7 @@ fn run() -> Result<()> {
     let mut book = None;
     let mut epub = None;
     let mut chapter = None;
+    let mut limits = EpubLimits::default();
     let mut font_path = None;
     let mut font_size = None;
     let mut page = None;
@@ -76,6 +78,7 @@ fn run() -> Result<()> {
                 }
                 book = Some(PathBuf::from(value()?));
             }
+            Some("--chapter-limit") => limits.chapter_bytes = value()?.to_string_lossy().parse()?,
             Some("--chapter") => chapter = Some(value()?.to_string_lossy().parse::<usize>()?),
             Some("--font") => font_path = Some(PathBuf::from(value()?)),
             Some("--font-size") => font_size = Some(value()?.to_string_lossy().parse::<u16>()?),
@@ -117,7 +120,7 @@ fn run() -> Result<()> {
     };
     let frame = Frame::new(width, height, budget.unwrap_or(usize::MAX))?;
     #[cfg(feature = "window")]
-    let interactive = output.is_none();
+    let mut store = output.is_none().then(progress::local_store).flatten();
     #[cfg(feature = "window")]
     let explicit_start = page.is_some() || chapter.is_some();
     let show = |view: &mut dyn View, mut frame: Frame| -> Result<()> {
@@ -156,19 +159,31 @@ fn run() -> Result<()> {
         "../../../assets/fonts/LiberationSerif-Regular.ttf"
     ));
     let style = TextStyle::new(font_size.unwrap_or(default_size));
+    #[cfg(feature = "window")]
+    let mut resume = None;
     let mut reader = if epub {
-        let publication = Epub::open(FileReader::from(file.into_inner()))
+        let publication = Publication::with_limits(FileReader::from(file.into_inner()), limits)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         if let Some(n) = chapter
-            && !(1..=publication.chapters().len()).contains(&n)
+            && !(1..=publication.spine().len()).contains(&n)
         {
             return Err(format!(
                 "chapter must be between 1 and {}",
-                publication.chapters().len()
+                publication.spine().len()
             )
             .into());
         }
-        TextReader::from_epub(publication.into(), bytes, &frame, style)?
+        #[cfg(feature = "window")]
+        if !explicit_start && let Some(store) = store.as_mut() {
+            resume = progress::resume_epub(&publication, store);
+        }
+        let index = chapter.unwrap_or(1) - 1;
+        #[cfg(feature = "window")]
+        let index = resume
+            .and_then(|p| p.chapter)
+            .map(|i| i as usize)
+            .unwrap_or(index);
+        TextReader::from_publication(publication.into(), index, bytes, &frame, style)?
     } else {
         if chapter.is_some() {
             return Err("--chapter requires an EPUB".into());
@@ -178,32 +193,24 @@ fn run() -> Result<()> {
             .map_err(|e| format!("{}: {e}", path.display()))?;
         TextReader::new(text, bytes, &frame, style)?
     };
-    if let Some(n) = chapter
-        && !reader.restore_position(ReadingPosition {
-            chapter: Some(u32::try_from(n - 1)?),
-            byte_offset: 0,
-        })
-    {
-        return Err("chapter unavailable".into());
-    }
     let page = page.unwrap_or(1);
     if page == 0 {
         return Err("page numbers start at 1".into());
     }
     for _ in 1..page {
-        if !reader.handle(Input::Next) {
+        if !reader.try_turn(Input::Next)? {
             return Err(format!("page {page} is past the end of the book").into());
         }
     }
     #[cfg(feature = "window")]
-    if interactive {
-        if let Some(store) = progress::local_store() {
-            return show(
-                &mut progress::ReadingView::new(reader, store, explicit_start),
-                frame,
-            );
+    if let Some(store) = store {
+        if let Some(pos) = resume
+            && reader.chapter_index() == pos.chapter.map(|n| n as usize)
+        {
+            reader.try_restore_position(pos)?;
         }
-        eprintln!("rustle: no progress directory available, reading without saving");
+        let mut view = progress::ReadingView::new(reader, store, explicit_start);
+        return show(&mut view, frame);
     }
     show(&mut reader, frame)
 }

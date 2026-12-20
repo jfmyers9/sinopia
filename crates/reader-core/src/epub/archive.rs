@@ -30,6 +30,7 @@ pub(super) struct Files<'a, R> {
     data: Option<&'a [u8]>,
     entries: BTreeMap<String, Entry<'a, R>>,
     remaining: usize,
+    pub(super) max_entry: usize,
 }
 
 impl<'a, R: ReadAt<Error: core::fmt::Display>> Files<'a, R> {
@@ -56,6 +57,7 @@ impl<'a, R: ReadAt<Error: core::fmt::Display>> Files<'a, R> {
             data,
             entries,
             remaining: 32 * MIB,
+            max_entry: 8 * MIB,
         })
     }
 
@@ -63,36 +65,88 @@ impl<'a, R: ReadAt<Error: core::fmt::Display>> Files<'a, R> {
         self.entries.contains_key(name)
     }
 
+    pub(super) fn resource(&self, name: &str) -> Result<Resource> {
+        let entry = self
+            .entries
+            .get(name)
+            .ok_or_else(|| EpubError::Missing(name.into()))?;
+        Ok(Resource {
+            offset: entry.data_range()?.data_range.start,
+            compressed: entry.compressed_size(),
+            expanded: entry.uncompressed_size(),
+            crc: entry.crc32(),
+            compression: entry.compression()?,
+        })
+    }
+
     pub fn read(&mut self, name: &str) -> Result<Cow<'a, str>> {
         let entry = self
             .entries
             .get(name)
             .ok_or_else(|| EpubError::Missing(name.into()))?;
-        let size = usize::try_from(entry.uncompressed_size()).map_err(|_| EpubError::Limit)?;
-        if size > 8 * MIB || entry.compressed_size() > 9 * MIB as u64 {
-            return Err(EpubError::Limit);
-        }
+        let resource = self.resource(name)?;
+        let (size, compressed) = resource.sizes(self.max_entry)?;
         self.remaining = self.remaining.checked_sub(size).ok_or(EpubError::Limit)?;
-        let compression = entry.compression()?;
         let raw = if let Some(data) = self.data {
-            // Keep stored entries borrowed when the archive is already in RAM.
-            let range = entry.data_range()?.data_range;
+            let at = usize::try_from(resource.offset).map_err(|_| EpubError::Archive)?;
             Cow::Borrowed(
-                data.get(range.start as usize..range.end as usize)
+                data.get(at..)
+                    .and_then(|s| s.get(..compressed))
                     .ok_or(EpubError::Archive)?,
             )
         } else {
-            let mut bytes = vec![0; entry.compressed_size() as usize];
+            let mut bytes = vec![0; compressed];
             entry.read_to_slice(&mut bytes)?;
             Cow::Owned(bytes)
         };
-        let bytes = match compression {
+        resource.decode(raw, size)
+    }
+}
+
+pub(super) type PayloadRead<'a> = dyn Fn(u64, &mut [u8]) -> Result<()> + 'a;
+
+/// An owned ZIP descriptor keeps the payload accessible after the temporary
+/// central-directory index and its borrowed tinyzip entries are dropped.
+pub(super) struct Resource {
+    offset: u64,
+    compressed: u64,
+    pub expanded: u64,
+    pub crc: u32,
+    compression: Compression,
+}
+
+impl Resource {
+    fn sizes(&self, max_entry: usize) -> Result<(usize, usize)> {
+        let size = usize::try_from(self.expanded).map_err(|_| EpubError::Limit)?;
+        let compressed = usize::try_from(self.compressed).map_err(|_| EpubError::Limit)?;
+        if size > max_entry || compressed > max_entry.saturating_add(max_entry / 8) {
+            return Err(EpubError::Limit);
+        }
+        Ok((size, compressed))
+    }
+
+    // The decoder only sees the current entry's input range. Keep reads
+    // bounded independently of the size of the chapter. Phase 1 still
+    // collects the input before decoding it.
+    pub fn read(&self, read_at: &PayloadRead<'_>, limit: usize) -> Result<String> {
+        let (size, compressed) = self.sizes(limit)?;
+        let mut raw = vec![0; compressed];
+        let mut at = self.offset;
+        for block in raw.chunks_mut(8192) {
+            read_at(at, block)?;
+            at += block.len() as u64;
+        }
+        Ok(self.decode(Cow::Owned(raw), size)?.into_owned())
+    }
+
+    fn decode<'a>(&self, raw: Cow<'a, [u8]>, size: usize) -> Result<Cow<'a, str>> {
+        let bytes = match self.compression {
             Compression::Stored => raw,
             Compression::Deflated => Cow::Owned(
                 decompress_to_vec_with_limit(&raw, size).map_err(|_| EpubError::Archive)?,
             ),
         };
-        if bytes.len() != size || crc32fast::hash(&bytes) != entry.crc32() {
+        if bytes.len() != size || crc32fast::hash(&bytes) != self.crc {
             return Err(EpubError::Archive);
         }
         match bytes {

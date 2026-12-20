@@ -10,7 +10,7 @@ mod position;
 mod text;
 
 pub use calibration::Card;
-pub use epub::{Chapter, Epub, EpubError};
+pub use epub::{Chapter, Epub, EpubError, EpubLimits, Publication, Section, SpineItem};
 pub use frame::{Frame, FrameError};
 pub use position::{BookId, ProgressStore, ReadingPosition};
 pub use text::{TextError, TextReader, TextStyle};

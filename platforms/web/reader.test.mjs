@@ -62,7 +62,7 @@ test('invalid geometry fails without breaking subsequent readers', () => {
   blank.free();
 });
 
-test('EPUB reflows without rereading the archive and matches the desktop on every page', () => {
+test('on-demand EPUB chapters match global desktop exports in both directions', () => {
   const path = 'examples/the-tide-clock.epub';
   const bytes = readFileSync(path);
   assert.throws(() => new EpubBook(bytes.subarray(0, 20)), /archive/);
@@ -71,34 +71,68 @@ test('EPUB reflows without rereading the archive and matches the desktop on ever
   assert.equal(book.author, 'Rustle');
   assert.deepEqual(book.chapters, ['The Harbour Bell', 'The Green Buoy', 'The Other Key']);
   const reader = book.layout(480, 800, 24, 30, 6);
-  const count = reader.index_more(100);
-  assert.ok(count > 3);
+  const pages = [];
   let text = '';
-  for (let page = 1; page <= count; page++) {
-    const pgm = execFileSync('cargo', [
-      'run', '--quiet', '--locked', '-p', 'rustle-desktop', '--no-default-features',
-      '--', path, '--page', String(page), '--output', '-',
-    ]);
-    assert.equal(reader.page, page);
-    assert.equal(reader.start, Buffer.byteLength(text));
-    assert.ok(pgm.subarray(-384000).equals(Buffer.from(reader.render())), 'EPUB page ' + page);
-    text += reader.content;
-    assert.equal(reader.turn(true), page < count);
+  for (let i = 0; i < book.chapters.length; i++) {
+    assert.equal(reader.chapter, i);
+    const count = reader.index_more(100);
+    let chapter = '';
+    for (let page = 1; page <= count; page++) {
+      const pgm = execFileSync('cargo', [
+        'run', '--quiet', '--locked', '-p', 'rustle-desktop', '--no-default-features',
+        '--', path, '--page', String(pages.length + 1), '--output', '-',
+      ]);
+      assert.equal(reader.page, page);
+      assert.equal(reader.start, Buffer.byteLength(chapter));
+      assert.ok(pgm.subarray(-384000).equals(Buffer.from(reader.render())));
+      pages.push(reader.content);
+      chapter += reader.content;
+      assert.equal(reader.turn(true), page < count || i + 1 < book.chapters.length);
+    }
+    text += chapter;
   }
+  assert.ok(pages.length > 3);
   assert.ok(!text.includes('Contents'));
   assert.ok(text.includes('the sea went missing'));
-  const anchor = book.chapter_start(1);
-  const larger = book.layout(480, 800, 32, 40, 8);
-  assert.ok(larger.index_more(100) > count);
-  assert.ok(larger.go_to_page(larger.page_at(anchor)));
+  for (const content of pages.slice(0, -1).reverse()) {
+    assert.ok(reader.turn(false));
+    assert.equal(reader.content, content);
+  }
+  assert.ok(reader.first);
+  assert.ok(!reader.turn(false));
+  const larger = book.layout(480, 800, 32, 40, 8, 1);
   assert.equal(larger.chapter, 1);
-  assert.equal(larger.start, anchor);
+  assert.equal(larger.start, 0);
+  reader.go_to_chapter(1);
+  assert.ok(larger.index_more(100) > reader.index_more(100));
   book.free();
   assert.ok(larger.content.startsWith('The Green Buoy'));
   assert.ok(larger.turn(false));
   assert.equal(larger.chapter, 0);
   larger.free();
   reader.free();
+});
+
+test('corrupt and oversized chapters fail only on demand, without losing the visible page', () => {
+  const bytes = readFileSync('examples/the-tide-clock.epub');
+  const limited = new EpubBook(bytes, 900);
+  const reader = limited.layout(480, 800, 24, 30, 6);
+  assert.equal(reader.index_more(100), 1);
+  const first = reader.content;
+  assert.throws(() => reader.turn(true), /limits/);
+  assert.equal(reader.content, first);
+  assert.ok(reader.go_to_chapter(2));
+  assert.ok(reader.last);
+  assert.throws(() => reader.go_to_chapter(3), /range/);
+  reader.free();
+  limited.free();
+  bytes[bytes.indexOf('Nell')] ^= 1;
+  const damaged = new EpubBook(bytes);
+  const direct = damaged.layout(480, 800, 24, 30, 6, 1);
+  assert.throws(() => direct.turn(false), /archive/);
+  assert.equal(direct.chapter, 1);
+  direct.free();
+  damaged.free();
 });
 
 test('local Web Storage resumes each format by content and survives reflow', () => {
@@ -122,8 +156,8 @@ test('local Web Storage resumes each format by content and survives reflow', () 
   const bytes = readFileSync('examples/the-tide-clock.epub');
   const epub = new EpubBook(bytes);
   const before = epub.layout(320, 410, 22, 5, 7);
-  before.index_more(100);
-  before.go_to_page(before.page_at(epub.chapter_start(1)) + 1);
+  before.go_to_chapter(1);
+  before.turn(true);
   assert.equal(before.chapter, 1);
   const saved = before.start;
   before.save_progress(storage);
@@ -131,7 +165,9 @@ test('local Web Storage resumes each format by content and survives reflow', () 
   epub.free();
   assert.equal(values.size, 2);
   const reopened = new EpubBook(bytes);
-  const after = reopened.layout(480, 800, 26, 20, 8);
+  const pos = reopened.saved_position(storage);
+  assert.deepEqual([...pos], [1, saved]);
+  const after = reopened.layout(480, 800, 26, 20, 8, pos[0]);
   assert.equal(after.saved_start(storage), saved);
   after.index_more(100);
   after.go_to_page(after.page_at(saved));
@@ -151,4 +187,29 @@ test('local Web Storage resumes each format by content and survives reflow', () 
   assert.throws(() => second.save_progress({ setItem() { throw Error('quota'); } }), /quota/);
   assert.ok(second.turn(true));
   second.free();
+});
+
+test('previous EPUB progress migrates to a direct spine position on first reopen', () => {
+  const oldKey = 'rustle:progress:dc980e9fc29d091d';
+  const values = new Map([[oldKey, '1:1:22']]);
+  const storage = {
+    get length() { return values.size; },
+    key: index => [...values.keys()][index],
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  const bytes = readFileSync('examples/the-tide-clock.epub');
+  const book = new EpubBook(bytes);
+  assert.deepEqual([...book.saved_position(storage)], [1, 22]);
+  assert.ok([...values.values()].includes('2:1:22'));
+  const reader = book.layout(480, 800, 24, 30, 6, 1);
+  assert.equal(reader.saved_start(storage), 22);
+  reader.free();
+  book.free();
+  // Damage a different chapter. Its directory fingerprint is still the
+  // same, so the migrated record must resolve without decoding it again.
+  bytes[bytes.indexOf('Nell')] ^= 1;
+  const reopened = new EpubBook(bytes);
+  assert.deepEqual([...reopened.saved_position(storage)], [1, 22]);
+  reopened.free();
 });

@@ -2,8 +2,9 @@
 use crate::Epub;
 use core::fmt;
 
-/// A zero-based readable EPUB chapter and UTF-8 byte within its normalized
-/// text. Plain text uses no chapter and counts from the start of the file.
+/// A zero-based EPUB chapter and UTF-8 byte within its normalized text.
+/// Publication indices count linear XHTML items, including empty ones.
+/// Plain text uses no chapter and counts from the start of the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadingPosition {
     pub chapter: Option<u32>,
@@ -16,28 +17,40 @@ pub struct ReadingPosition {
 pub struct BookId(u64);
 
 impl BookId {
-    pub(crate) fn for_source(text: &str, epub: Option<&Epub>) -> Self {
-        let mut hash = 0xcbf29ce484222325u64;
-        let mut feed = |bytes: &[u8]| {
-            for &byte in bytes {
-                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-            }
-        };
-        if let Some(book) = epub {
-            feed(b"epub");
-            for field in [book.title(), book.author()] {
-                feed(&(field.len() as u64).to_le_bytes());
-                feed(field.as_bytes());
-            }
-            feed(&(book.chapters().len() as u64).to_le_bytes());
-            for chapter in book.chapters() {
-                feed(&(chapter.start as u64).to_le_bytes());
-            }
-        } else {
-            feed(b"text");
+    pub(crate) fn feed(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x100000001b3);
         }
-        feed(text.as_bytes());
-        Self(hash)
+    }
+
+    const SEED: Self = Self(0xcbf29ce484222325);
+
+    pub(crate) fn publication(domain: &[u8], title: &str, author: &str, count: usize) -> Self {
+        let mut id = Self::SEED;
+        id.feed(domain);
+        for field in [title, author] {
+            id.feed(&(field.len() as u64).to_le_bytes());
+            id.feed(field.as_bytes());
+        }
+        id.feed(&(count as u64).to_le_bytes());
+        id
+    }
+
+    pub(crate) fn for_source(text: &str, epub: Option<&Epub>) -> Self {
+        let mut id = if let Some(book) = epub {
+            let mut id =
+                Self::publication(b"epub", book.title(), book.author(), book.chapters().len());
+            for chapter in book.chapters() {
+                id.feed(&(chapter.start as u64).to_le_bytes());
+            }
+            id
+        } else {
+            let mut id = Self::SEED;
+            id.feed(b"text");
+            id
+        };
+        id.feed(text.as_bytes());
+        id
     }
 }
 
@@ -50,6 +63,11 @@ impl fmt::Display for BookId {
 /// Local, per-book position storage. The host chooses where and when to save.
 pub trait ProgressStore {
     type Error;
+
+    /// Persistent adapters can opt in to migrating pre-streaming EPUB keys.
+    fn has_legacy_epub(&self) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
 
     fn load(&self, book: BookId) -> Result<Option<ReadingPosition>, Self::Error>;
     fn save(&mut self, book: BookId, position: ReadingPosition) -> Result<(), Self::Error>;

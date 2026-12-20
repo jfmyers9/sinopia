@@ -1,5 +1,5 @@
 //! Policy for interactive desktop reading. Exports bypass this view entirely.
-use reader_core::{Frame, Input, ProgressStore, TextReader, View};
+use reader_core::{Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader, View};
 use reader_storage::FileProgressStore;
 use std::{env, fmt::Display, path::PathBuf};
 
@@ -24,6 +24,26 @@ pub fn local_store() -> Option<FileProgressStore> {
     Some(FileProgressStore::new(directory))
 }
 
+pub fn resume_epub<S: ProgressStore<Error: Display>>(
+    book: &Publication<'_>,
+    store: &mut S,
+) -> Option<ReadingPosition> {
+    match book.saved_position(store) {
+        Ok(Some(pos))
+            if pos
+                .chapter
+                .is_some_and(|i| (i as usize) < book.spine().len()) =>
+        {
+            Some(pos)
+        }
+        Err(e) => {
+            eprintln!("rustle: could not read local progress: {e}");
+            None
+        }
+        _ => None,
+    }
+}
+
 pub struct ReadingView<'a, S> {
     reader: TextReader<'a>,
     store: S,
@@ -34,7 +54,7 @@ impl<'a, S: ProgressStore<Error: Display>> ReadingView<'a, S> {
         let mut view = Self { reader, store };
         if explicit_start {
             view.save();
-        } else {
+        } else if !view.reader.is_chapter_layout() {
             match view.store.load(view.reader.book_id()) {
                 Ok(Some(position)) => {
                     view.reader.restore_position(position);
@@ -58,7 +78,10 @@ impl<'a, S: ProgressStore<Error: Display>> ReadingView<'a, S> {
 
 impl<S: ProgressStore<Error: Display>> View for ReadingView<'_, S> {
     fn handle(&mut self, input: Input) -> bool {
-        let changed = self.reader.handle(input);
+        let changed = self.reader.try_turn(input).unwrap_or_else(|error| {
+            eprintln!("rustle: could not turn page: {error}");
+            false
+        });
         if changed {
             self.save();
         }
@@ -86,7 +109,6 @@ mod tests {
 
     #[test]
     fn reopen_file_backed_epub_with_larger_font() {
-        use reader_core::Epub;
         use reader_storage::FileReader;
         use std::{fs, time::SystemTime};
         let stamp = SystemTime::now()
@@ -102,13 +124,28 @@ mod tests {
             );
             let font = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
             let frame = Frame::new(480, 800, 384000).unwrap();
-            let epub = Epub::open(FileReader::from(fs::File::open(path).unwrap())).unwrap();
-            let reader =
-                TextReader::from_epub(epub.into(), font, &frame, TextStyle::new(size)).unwrap();
-            ReadingView::new(reader, FileProgressStore::new(&dir), false)
+            let epub = Publication::open(FileReader::from(fs::File::open(path).unwrap())).unwrap();
+            let mut store = FileProgressStore::new(&dir);
+            let saved = resume_epub(&epub, &mut store);
+            let chapter = saved.and_then(|p| p.chapter).unwrap_or(0);
+            let mut reader = TextReader::from_publication(
+                epub.into(),
+                chapter as usize,
+                font,
+                &frame,
+                TextStyle::new(size),
+            )
+            .unwrap();
+            if let Some(pos) = saved {
+                assert!(reader.try_restore_position(pos).unwrap());
+            }
+            ReadingView::new(reader, store, false)
         };
+        fs::write(dir.join("dc980e9fc29d091d.position"), "1:1:0").unwrap();
         let saved = {
             let mut first = open(24);
+            assert_eq!(first.chapter_title(), Some("The Green Buoy"));
+            assert!(first.handle(Input::Previous));
             assert_eq!(first.page_number(), Some(1));
             assert!(first.handle(Input::Next));
             assert!(first.handle(Input::Next));
@@ -118,7 +155,7 @@ mod tests {
         let next = open(32);
         assert_eq!(next.chapter_title(), Some("The Green Buoy"));
         assert!(next.reader.page_range().contains(&saved));
-        assert_eq!(open(24).page_number(), Some(3));
+        assert_eq!(open(24).page_number(), Some(2));
         fs::remove_dir_all(dir).unwrap();
     }
 

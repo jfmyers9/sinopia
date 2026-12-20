@@ -1,5 +1,7 @@
 //! Text-first reflow for EPUB 2/3, independent of filesystems and browser APIs.
 mod archive;
+mod publication;
+pub use publication::{EpubLimits, Publication, Section, SpineItem};
 mod xhtml;
 mod xml;
 
@@ -31,6 +33,8 @@ pub enum EpubError {
     Package,
     FixedLayout,
     Empty,
+    Chapter,
+    Layout(crate::TextError),
 }
 
 impl fmt::Display for EpubError {
@@ -47,6 +51,8 @@ impl fmt::Display for EpubError {
             Self::Xml => "Malformed or unsupported EPUB XML",
             Self::Package => "Invalid EPUB package, manifest or spine",
             Self::FixedLayout => "Fixed-layout EPUBs are unsupported",
+            Self::Layout(e) => return e.fmt(f),
+            Self::Chapter => "Chapter index is out of range",
             Self::Empty => "EPUB contains no readable XHTML text",
         })
     }
@@ -64,6 +70,7 @@ pub struct Chapter {
 pub struct Epub {
     title: String,
     author: String,
+    nav: Option<String>,
     text: String,
     chapters: Vec<Chapter>,
     headings: Vec<Range<usize>>,
@@ -74,6 +81,7 @@ impl Epub {
         Self {
             title: String::new(),
             author: String::new(),
+            nav: None,
             text: String::new(),
             chapters: Vec::new(),
             headings: Vec::new(),
@@ -94,6 +102,25 @@ impl Epub {
     }
 
     fn parse<R: ReadAt<Error: fmt::Display>>(mut files: Files<'_, R>) -> Result<Self> {
+        let (mut book, spine) = Self::metadata(&mut files)?;
+        for name in spine {
+            let start = book.text.len();
+            let label = xhtml::append(&files.read(&name)?, &mut book.text, &mut book.headings)?;
+            if book.text.len() > start {
+                let title = label.unwrap_or_else(|| format!("Chapter {}", book.chapters.len() + 1));
+                book.chapters.push(Chapter { title, start });
+                book.text.push('\n');
+            }
+        }
+        if book.chapters.is_empty() {
+            return Err(EpubError::Empty);
+        }
+        Ok(book)
+    }
+
+    fn metadata<R: ReadAt<Error: fmt::Display>>(
+        files: &mut Files<'_, R>,
+    ) -> Result<(Self, Vec<String>)> {
         if files.contains("mimetype") && files.read("mimetype")?.trim() != "application/epub+zip" {
             return Err(EpubError::Package);
         }
@@ -132,19 +159,7 @@ impl Epub {
                 Ok(())
             })?;
         }
-        for name in spine {
-            let start = book.text.len();
-            let label = xhtml::append(&files.read(&name)?, &mut book.text, &mut book.headings)?;
-            if book.text.len() > start {
-                let title = label.unwrap_or_else(|| format!("Chapter {}", book.chapters.len() + 1));
-                book.chapters.push(Chapter { title, start });
-                book.text.push('\n');
-            }
-        }
-        if book.chapters.is_empty() {
-            return Err(EpubError::Empty);
-        }
-        Ok(book)
+        Ok((book, spine))
     }
 
     pub fn title(&self) -> &str {
@@ -194,6 +209,13 @@ impl Epub {
                             tag.attr("media-type"),
                             Some("application/xhtml+xml" | "text/html")
                         );
+                        if xhtml
+                            && tag
+                                .attr("properties")
+                                .is_some_and(|p| p.split_ascii_whitespace().any(|v| v == "nav"))
+                        {
+                            self.nav = resolve(path, href).ok();
+                        }
                         if manifest
                             .insert(String::from(id), (String::from(href), xhtml))
                             .is_some()

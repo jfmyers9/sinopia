@@ -43,7 +43,8 @@ is clipped to the frame. The first version handles left-to-right text with
 one font and no script shaping or bidirectional reordering.
 
 Opening a book lays out only the first page. `page_range()` returns its
-half-open byte range in the plain text or normalized EPUB text, including consumed separators.
+half-open byte range in the plain text or the current normalized EPUB
+chapter, including consumed separators.
 The reader retains one end offset per indexed page and line ends for the
 visible page. A forward turn extends the index on demand. A backward turn
 or jump to an indexed page reconstructs only the requested page. Hosts can
@@ -57,31 +58,39 @@ budget. Measure those costs and bound input windows before a device port.
 
 ## Reflowable EPUB
 
-`Epub::load` accepts an in-memory byte slice. `Epub::open` accepts a random-access
-source. Both use the same parser, which reads the container,
-resolves local manifest paths relative to the OPF and follows the linear spine.
-The reader skips non-XHTML resources and empty documents. Each remaining
-spine item is a chapter. Its first heading, document title or ordinal supplies
-the chapter label. This simple chapter list can differ from the publisher's
-navigation document or NCX.
+Both hosts use `Publication::open` or `Publication::with_limits` with a
+`ReadAt` source. Opening resolves the container and OPF, filters the spine
+to linear XHTML documents and collects ZIP ranges, sizes, compression
+methods and CRCs. It drops the temporary directory index. An optional EPUB 3
+navigation document outside the spine supplies labels without decoding
+chapters. Other labels default to chapter numbers.
 
-The XHTML walker folds whitespace, preserves block and line breaks, tracks
-heading ranges and ignores scripts, styles and hidden subtrees. It handles
-numeric references, XML entities and common typographic names. It never
-loads external resources. `TextReader::from_epub` shares the normalized
-book through `Rc`. The same line iterator measures and paints headings at
-1.35 times the body size and ends a page at each chapter boundary.
-Reflow uses byte offsets in this normalized text, valid for the current book
-in memory.
+`TextReader::from_publication` takes an `Rc<Publication>` and a zero-based
+spine index. `Publication::open_chapter` reads and verifies that entry and
+returns a decoded `Section`. Empty documents keep their indices and have
+no page. The XHTML walker folds whitespace, preserves block and line breaks,
+tracks headings and skips scripts, styles and hidden subtrees. It loads no
+external resources. A heading or document title can refine the chapter
+label. Headings render at 1.35 times the body size.
 
-The loader accepts up to 16,384 archive entries, 4,096 linear spine entries
-and 128 levels of XML nesting. Reads are limited to 9 MiB compressed and
-8 MiB expanded per entry, with a cumulative 32 MiB expanded budget.
-On desktop, Rust reads the directory and selected entry payloads from disk.
-The browser passes the whole archive in memory. Both retain the complete
-decoded text. A device port will need to budget for the ZIP directory scan
-(including a roughly 64 KiB stack buffer in tinyzip 0.4), individual compressed
-and expanded entries, the decoded text and the page index.
+`go_to_chapter` jumps directly. `try_turn` loads a neighbor at a page
+boundary, skipping empty items. Going backwards indexes the preceding
+chapter to find its last page. A failed load preserves the current page.
+On success the reader releases the previous section and page index. A weak
+reference lets a new layout reuse the active section during reflow.
+Page numbers, byte ranges and `index_more` are chapter-local. Desktop
+`--page` walks forward for whole-book page selection. The eager
+`Epub::load`, `Epub::open` and `TextReader::from_epub` remain available
+for callers that need a single normalized text and global index.
+
+The parser allows 16,384 archive entries, 4,096 linear spine entries and
+128 XML nesting levels. `EpubLimits` defaults to 8 MiB expanded and 9 MiB
+compressed per chapter or metadata entry. The lazy path has no cumulative
+chapter limit. Chapter payload reads use blocks of at most 8 KiB, but the
+decoder still collects the compressed input and expands an entire entry.
+Peak memory can include the previous section, new XHTML and normalized
+text. Also budget for the ZIP directory scan, including a roughly 64 KiB
+stack buffer in tinyzip 0.4. The entry limits do not cap total memory.
 
 ## Storage and local positions
 
@@ -90,28 +99,34 @@ from `reader-storage` and supplies the storage location and save policy.
 
 | Core contract | Available implementations |
 | --- | --- |
-| `ReadAt` | The core re-exports `tinyzip::Reader`. A byte slice implements it directly. The `filesystem` feature provides `FileReader` and `ReadSeekReader`. A device can implement `size` and `read_exact_at` itself. |
+| `ReadAt` | The core re-exports `tinyzip::Reader`. A byte slice implements it directly and `MemoryReader` owns archive bytes. The `filesystem` feature provides `FileReader` and `ReadSeekReader`. A device can implement `size` and `read_exact_at` itself. |
 | `ProgressStore` | `MemoryProgressStore` works with `alloc`. The `filesystem` feature adds `FileProgressStore` and the `web` feature adds `WebStorage` for a host-supplied Web Storage object. |
 
-`TextReader::book_id()` computes a 64-bit FNV-1a lookup key on first use.
-It includes the format and readable text, plus title, author and chapter
-boundaries for EPUB. Identical content can share a position across renames
-in the same store. Changes to normalization or the book can invalidate the key.
+The local lookup key uses 64-bit FNV-1a. Plain text hashes its content.
+`Publication::book_id` uses the title, author, spine length and each item's
+expanded length and CRC in order. This survives renames and ZIP recompression
+and can be computed before opening any chapter. XHTML edits can change it.
 
-`TextReader::position()` anchors the start of the current page. Each
-`ReadingPosition` counts UTF-8 bytes from the beginning of plain text or
-from a zero-based EPUB chapter in normalized text. Desktop uses
-`restore_position` to index through the saved byte and select its page.
-Web uses `position_offset` to validate the position, then `page_at` during
-incremental indexing. Reflow and reopening preserve the original anchor
-until navigation so repeated layout changes cannot move it backwards.
+`ReadingPosition` stores a zero-based linear XHTML index and UTF-8 byte
+offset in normalized chapter text. Plain text omits the index and counts
+from the file start. Both hosts ask `Publication::saved_position` for the
+starting chapter before layout. Desktop uses `try_restore_position` to
+index through the byte. Web validates the offset and uses `page_at` during
+incremental indexing. Reflow preserves the saved anchor until navigation.
 
-Persistent adapters share a versioned record such as `1:2:456` for byte
-456 in the third chapter or `1:-:456` for plain text. The filesystem adapter
-writes a temporary file beside the destination before renaming it. Web uses
-one `rustle:progress:<book-id>` key per book in localStorage. Invalid records
-are ignored. Reading continues if a store fails. Each store is independent
-and the hosts never transmit positions.
+Persistent adapters write `2:2:456` for byte 456 in the third spine item
+and `1:-:456` for plain text. Earlier EPUB keys hashed chapter starts and
+then the complete normalized text, excluding empty items. If a new key is
+absent and the store contains old EPUB saves, the core can reconstruct the
+old key in two passes, decoding one chapter at a time within the previous
+32 MiB input limit. It maps the old chapter number to the spine index and
+saves the result under the new key. A successful scan with no match records
+the beginning to avoid repeating the scan. The original save stays intact.
+
+The filesystem adapter renames a temporary file beside the destination.
+Web uses one `rustle:progress:<book-id>` key per book in localStorage.
+Malformed records are ignored. Reading continues if storage fails.
+Each store is independent and the hosts never transmit positions.
 
 ## Browser adapter
 
@@ -120,8 +135,8 @@ and the hosts never transmit positions.
 license and UI under `target/web`. Only the static site is served. The
 browser reads files locally. For plain text, JavaScript validates UTF-8 and
 keeps the original string for reflow. For EPUB, JavaScript passes the archive
-to `EpubBook` once and requests a new layout from that Rust object on each
-geometry or typography change.
+to `EpubBook` once. A `MemoryReader` retains the compressed archive in
+WASM. The host requests a new layout on geometry or typography changes.
 
 The host requests a frame at twice the CSS dimensions and uses Gray8
 coverage as Canvas alpha over the selected page color. A hidden text
@@ -129,8 +144,9 @@ equivalent exposes the visible source range to assistive technology.
 The plain text sample's title and illustration occupy an extra first-page
 inset. Rust handles all body text rendering.
 
-After painting, the browser indexes in short batches between events and
-enables the slider and chapter picker once the total is known. Resize and typography changes
+The chapter picker can jump without a whole-book page count. After painting,
+the browser indexes the active chapter in short batches between events and
+enables the slider when the chapter total is known. Resize and typography changes
 replace the WASM reader, explicitly free the previous instance and use the
 current source byte to restore the passage. Changing colors only repaints
 the existing pixel snapshot.
@@ -150,9 +166,10 @@ choices are candidates for measured experiments.
 
 ## Boundaries to add with the first consumer
 
-- **Bounded document memory.** Use `ReadAt` to load individual chapters
-  on demand, replace large ZIP scratch buffers and measure peak memory
-  while changing chapters on the device.
+- **Bounded document memory.** Feed positioned reads through incremental
+  DEFLATE, XHTML normalization and layout windows. Keep the same spine and
+  byte anchors for hosts. Replace large ZIP scratch buffers and measure
+  peak memory while changing chapters on the device.
 - **Power.** Introduce a power trait when the first board can wait for input
   and suspend safely after display completion. Let the device choose when
   to flush progress to limit flash writes.

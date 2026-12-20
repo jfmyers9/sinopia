@@ -5,7 +5,7 @@ extern crate alloc;
 
 use alloc::collections::BTreeMap;
 use core::convert::Infallible;
-use reader_core::{BookId, ProgressStore, ReadingPosition};
+use reader_core::{BookId, ProgressStore, ReadAt, ReadingPosition};
 
 #[cfg(feature = "filesystem")]
 mod filesystem;
@@ -18,6 +18,25 @@ pub use tinyzip::std_io::{FileReader, ReadSeekReader};
 mod web;
 #[cfg(feature = "web")]
 pub use web::WebStorage;
+
+/// Owned archive bytes for hosts such as WASM that cannot borrow the input
+/// after the constructor returns.
+pub struct MemoryReader(pub alloc::vec::Vec<u8>);
+
+impl ReadAt for MemoryReader {
+    type Error = &'static str;
+
+    fn size(&self) -> Result<u64, Self::Error> {
+        Ok(self.0.len() as u64)
+    }
+
+    fn read_exact_at(&self, at: u64, buf: &mut [u8]) -> Result<(), Self::Error> {
+        self.0
+            .as_slice()
+            .read_exact_at(at, buf)
+            .map_err(|_| "short archive read")
+    }
+}
 
 /// Volatile progress storage for tests and sessions without a durable backend.
 #[derive(Default)]
@@ -46,16 +65,25 @@ mod record {
     pub fn encode(position: ReadingPosition) -> String {
         let byte = position.byte_offset;
         match position.chapter {
-            Some(chapter) => format!("1:{chapter}:{byte}"),
+            Some(chapter) => format!("2:{chapter}:{byte}"),
             None => format!("1:-:{byte}"),
         }
+    }
+
+    #[cfg(any(feature = "filesystem", feature = "web"))]
+    pub fn legacy(value: &str) -> bool {
+        value.starts_with("1:") && decode(value).is_some_and(|p| p.chapter.is_some())
     }
 
     pub fn decode(value: &str) -> Option<ReadingPosition> {
         if value.len() > 33 {
             return None;
         }
-        let (chapter, byte) = value.strip_prefix("1:")?.split_once(':')?;
+        let (version, data) = value.split_once(':')?;
+        let (chapter, byte) = data.split_once(':')?;
+        if version != "1" && (version != "2" || chapter == "-") {
+            return None;
+        }
         Some(ReadingPosition {
             chapter: match chapter {
                 "-" => None,

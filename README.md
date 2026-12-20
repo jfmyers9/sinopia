@@ -25,8 +25,9 @@ Open the [EPUB sample](http://127.0.0.1:8044/?sample=epub) or the
 [plain text sample](http://127.0.0.1:8044/). Choose **Open file** or drop
 a local EPUB or UTF-8 text file onto the page. Files stay in the browser.
 Use the arrow keys, page buttons, taps on either side of the text or swipes
-to turn pages. The progress slider and EPUB chapter menu become available
-once indexing finishes.
+to turn pages. Use the EPUB chapter menu to jump directly to a chapter.
+The page count, percentage and slider apply to the current chapter. The
+slider becomes available after indexing.
 Use **Aa** to change text size, line spacing or page color. Reflow keeps the
 current passage in view. Reloading opens the sample at its saved position.
 To resume a local file, select it again or drop it onto the page.
@@ -51,10 +52,10 @@ cargo run --locked --no-default-features -- examples/the-tide-clock.txt --page 2
 
 Use **←** and **→**, or click the left or right half of the window, to turn
 pages. **Esc** quits. Resizing scales the preview while keeping the simulated
-panel fixed. The window title shows the page and current EPUB chapter.
-Use either `--chapter N` for a chapter opening or `--page N` for a page
-across the whole book. Both start at 1. Pagination depends on the font,
-size and profile.
+panel fixed. The window title shows the page within the current EPUB chapter.
+Use `--chapter N` to jump directly to a linear XHTML spine item. Use
+`--page N` for a page across the whole book, which paginates from the
+beginning. Both start at 1. Pagination depends on the font, size and profile.
 
 The default typeface is [Liberation Serif Regular 2.1.5](assets/fonts/LICENSE).
 Pass `--font path/to/font.ttf` to use another outline font. The default em
@@ -78,7 +79,9 @@ Editing the text can give the book a new identity.
   removes these records. Rustle never saves the book itself in browser storage.
 
 Progress stays local to each installation or browser. There is no syncing.
-If storage is unavailable, you can continue reading.
+If storage is unavailable, you can continue reading. When older EPUB saves
+exist, opening a book without a new save can require a one-time scan of its
+chapters to recover the old position. Subsequent opens use the new key.
 
 ## Reading support
 
@@ -87,8 +90,10 @@ breaks and blank lines and treats a tab as four spaces. Use one logical line
 per paragraph for reflow.
 
 Rustle reads the text of reflowable EPUB 2 and 3 books with UTF-8 XHTML.
-Each nonempty document in the linear reading order starts a new page and
-counts as a chapter. The first heading or document title supplies its label.
+Each XHTML document in the linear reading order counts as a chapter.
+Empty documents keep their number and are skipped during page turns.
+The menu uses EPUB navigation labels or chapter numbers until a chapter
+opens and its first heading or document title becomes available.
 The reader enlarges headings, separates paragraphs, shows list bullets and
 uses image descriptions when available. Run `python3 examples/build-epub.py`
 to rebuild the included three-chapter book.
@@ -96,9 +101,11 @@ to rebuild the included three-chapter book.
 This version skips graphics, publisher styles, embedded fonts and interactive
 links. It does not support DRM, fixed layouts, complex script shaping or
 font fallback. Desktop reads selected ZIP entries from disk. The browser
-loads the archive into memory. Both keep the decoded book in memory.
-The loader allows up to 8 MiB per expanded document and 32 MiB
-across the entries it reads.
+keeps the compressed archive in WASM memory. Both decode and paginate
+chapters on demand. Each active chapter still needs to fit in memory.
+The default limit is 8 MiB per expanded XHTML document. Adjust it with
+`--chapter-limit BYTES` on desktop or the optional second argument to
+`new EpubBook(bytes, chapterLimit)` in the web adapter.
 
 ## Calibrate the display
 

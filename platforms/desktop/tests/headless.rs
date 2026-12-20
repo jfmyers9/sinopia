@@ -168,3 +168,19 @@ fn exports_leave_local_progress_untouched() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn chapter_limit_is_enforced_only_for_requested_chapters() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/the-tide-clock.epub"
+    );
+    let first = export(&[path, "--chapter-limit", "900"]);
+    assert!(first.status.success());
+    let too_large = export(&[path, "--chapter-limit", "900", "--page", "2"]);
+    assert!(!too_large.status.success());
+    assert!(String::from_utf8_lossy(&too_large.stderr).contains("limits"));
+    let third = export(&[path, "--chapter-limit", "900", "--chapter", "3"]);
+    assert!(third.status.success());
+    assert!(third.stdout == export(&[path, "--page", "4"]).stdout);
+}
