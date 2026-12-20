@@ -303,9 +303,16 @@ checks the pixel address, samples the two heaps and main task stack, then
 releases the frame. A separate Cargo workspace keeps Xtensa, the SDK and
 its FFI out of stable host builds.
 
+The optional [Waveshare driver](../platforms/esp32/src/waveshare.rs)
+implements `Display` for the 800 × 480 SSD1677. It checks the PMIC, powers
+the panel, writes both RAM planes, waits for a complete BUSY cycle and
+sleeps the panel before cutting its supply. The [ESP-IDF bus](../platforms/esp32/firmware/src/board.rs)
+owns GPIO, SPI and I²C. The same driver runs against a recording bus in
+host tests. Full refresh is synchronous and requires no second framebuffer.
+
 The [verification guide](../platforms/esp32/README.md) covers comparing a
 UART capture against the desktop simulator and interpreting the readings.
-SD storage, input, power management and panel presentation are still pending.
+Physical panel validation, SD storage, input and system sleep are still pending.
 
 ## Dependency decisions
 
@@ -314,7 +321,7 @@ The drawing adapter is a candidate for a future experiment.
 | Area | Decision and validation |
 | --- | --- |
 | Desktop | [winit](https://docs.rs/winit/0.30.13/winit/) handles events. [softbuffer](https://docs.rs/softbuffer/0.4.6/softbuffer/) presents CPU pixels. This avoids a system SDL2 installation or a bundled SDL build. Keep SDL2 as an alternative if input or window portability becomes a problem. |
-| ESP32-S3 | [esp-idf-sys](https://github.com/esp-rs/esp-idf-sys) binds ESP-IDF 5.5.5 for the standard-library host. Evaluate a HAL when connecting the panel and SD card. |
+| ESP32-S3 | [esp-idf-sys](https://github.com/esp-rs/esp-idf-sys) binds ESP-IDF 5.5.5 for the standard-library host, memory probes and Waveshare peripheral access. |
 | Drawing | Plain scanlines suffice for calibration. Evaluate an [embedded-graphics](https://docs.rs/embedded-graphics/) DrawTarget adapter when UI primitives are needed. Keep glyph coverage blending and physical refresh separate. |
 | Fonts | `ab_glyph` with `libm` supports borrowed outline fonts and grayscale rasterization without `std`. Evaluate [rustybuzz](https://docs.rs/rustybuzz/) for shaping bounded runs. Measure peak allocations, glyph cache costs and cold/warm page times on the S3 before adding caching. |
 | EPUB | `tinyzip` indexes stored and deflated entries. `miniz_oxide` expands DEFLATE data with a size limit and `crc32fast` checks each read. `xmlparser` supplies borrowed tokens and `percent-encoding` decodes local resource paths. |
@@ -335,11 +342,10 @@ implementations.
 ## Next hardware tests
 
 1. **Waveshare first.** Verify the [board revision and wiring](https://docs.waveshare.com/ESP32-S3-ePaper-3.97).
-   Check flash and PSRAM configuration before running the S3 sample.
-   Compare its UART dump with desktop, then add the calibration cards
-   at the Waveshare geometry. Pack to the panel's
-   supported format, verify orientation and polarity, then record memory,
-   render time and time until the panel is ready. Repeat both directions.
+   Check flash and PSRAM configuration before running the
+   [full-refresh sequence](../platforms/esp32/README.md#waveshare-full-refresh).
+   Compare its UART dump with desktop, inspect orientation and polarity and
+   record memory, render time and presentation time on hardware.
 2. **Kindle alongside KOReader.** Identify the exact model, firmware and
    userspace ABI first. [KOReader's targets](https://github.com/koreader/koreader/blob/master/kodev)
    distinguish `kindlehf` from older builds. Test a standalone Rust binary

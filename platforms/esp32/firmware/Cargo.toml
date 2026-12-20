@@ -9,6 +9,7 @@ publish = false
 license = "MIT"
 
 [dependencies]
+sinopia-core = { path = "../../../crates/sinopia-core" }
 sinopia-esp32 = { path = ".." }
 esp-idf-sys = "0.39"
 
@@ -26,3 +27,5 @@ debug = 1
 [features]
 # Print a complete, lossless frame for the desktop comparison script.
 dump-frame = []
+# Drive the onboard SSD1677 and ALDO3 rail on ESP32-S3-ePaper-3.97 only.
+waveshare = []

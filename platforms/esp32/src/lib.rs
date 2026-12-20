@@ -1,8 +1,9 @@
-//! Display-independent ESP32-S3 bring-up. The host and firmware run this
-//! same code. Only the firmware queries ESP-IDF or handles serial output.
+//! Shared ESP32-S3 samples and display protocols. The firmware owns the pins.
 #![no_std]
 
 extern crate alloc;
+
+pub mod waveshare;
 
 use alloc::{boxed::Box, rc::Rc};
 use sinopia_core::{
@@ -23,12 +24,19 @@ pub fn render_sample(
 ) -> Result<Frame, Box<dyn core::error::Error>> {
     let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000)?;
     checkpoint("frame");
+    render_page(&mut frame, checkpoint)?;
+    Ok(frame)
+}
 
+fn render_page(
+    frame: &mut Frame,
+    mut checkpoint: impl FnMut(&str),
+) -> Result<(), Box<dyn core::error::Error>> {
     let book = Rc::new(Publication::with_limits(BOOK, EpubLimits::embedded())?);
     checkpoint("opened");
-    let reader = TextReader::from_publication(book.clone(), 0, FONT, &frame, TextStyle::new(24))?;
+    let reader = TextReader::from_publication(book.clone(), 0, FONT, frame, TextStyle::new(24))?;
     checkpoint("layout");
-    reader.render(&mut frame);
+    reader.render(frame);
     checkpoint("rendered");
 
     // Exercise the storage boundary without mounting or modifying an SD card.
@@ -37,7 +45,7 @@ pub fn render_sample(
     if book.saved_position(&mut progress)? != Some(reader.position()) {
         return Err("volatile progress round trip failed".into());
     }
-    Ok(frame)
+    Ok(())
 }
 
 pub fn checksum(frame: &Frame) -> u32 {

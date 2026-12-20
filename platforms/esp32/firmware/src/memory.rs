@@ -1,4 +1,4 @@
-//! All platform-specific FFI is confined to these ESP-IDF probes.
+//! ESP-IDF memory probes.
 use esp_idf_sys as sys;
 
 pub fn psram_size() -> usize {

@@ -5,7 +5,8 @@ Liberation Serif Regular at 24 px and the core's embedded EPUB limits.
 The [firmware](firmware/src/main.rs) runs once, checks that the packed pixels
 are in PSRAM and prints memory readings and a checksum to UART0 at 115200 baud.
 The EPUB and font live in read-only flash. Progress is temporary and the
-sample needs no SD card, display driver or network.
+default build needs no SD card, display driver or network. Enable
+[`waveshare`](#waveshare-full-refresh) only on the matching board.
 
 ## Compare on a development machine
 
@@ -17,7 +18,8 @@ python3 platforms/esp32/verify.py
 
 This runs the headless desktop simulator with the X4 Pro profile and cache
 disabled. It repacks the black and white PGM samples independently, then
-compares every byte with the native adapter output. The expected frame
+compares every byte with the native adapter output for both profiles.
+The default portrait frame
 has 800 rows of 60 bytes, most significant bit first, white set to 1.
 The pinned CRC-32 is `221c2c74`. Review the image and rerun the comparison
 before changing `DESKTOP_CRC32` after an intentional rendering change.
@@ -86,7 +88,72 @@ raw serial capture from a board can be used with the same `--log` option.
 single factory app partition. This is a development layout. Before using
 a physical board, verify its flash, PSRAM, partition map and recovery
 procedure against the [hardware plan](../../docs/architecture.md#next-hardware-tests).
-The sample does not exercise panel polarity, orientation or refresh.
+The default QEMU build does not drive pins.
+
+## Waveshare full refresh
+
+This feature targets the **ESP32-S3-ePaper-3.97** with SSD1677 and AXP2101.
+Confirm the [board pinout](https://docs.waveshare.com/ESP32-S3-ePaper-3.97)
+and the development flash layout above. The X4 Pro requires its own board
+adapter. Do not use this image on it.
+
+| Interface | Configuration |
+| --- | --- |
+| SPI2 | 4 MHz, mode 0, SCK 11, MOSI 12, CS 10 active low |
+| Control | D/C 9, RESET 46 active low, BUSY 3 active high |
+| I²C0 | SDA 41, SCL 42, 100 kHz, AXP2101 at 0x34, ALDO3 at 3.3 V |
+
+The [driver](src/waveshare.rs) follows the [Waveshare full-refresh sequence](https://github.com/waveshareteam/Waveshare-ESP32-components/blob/c98841fb730c1b9e50f86391d149c872541d0919/display/epaper/epaper_3in97/epaper_3in97.c)
+and the board's [power configuration](https://github.com/waveshareteam/ESP32-S3-ePaper-3.97/blob/main/examples/esp-idf/08_ESP32-S3_e-Paper-3.97/components/axpPower/axp_prot.cpp).
+It checks the PMIC ID before changing ALDO3. It uses one 48,000-byte
+PSRAM frame, 480 rows of 100 bytes each. The SPI FIFO takes at most 64
+bytes per blocking write. Both black/white and reference planes receive
+the same bytes. The panel enters deep sleep after each full update and
+the driver disables its rail. The last image should remain visible.
+
+From `platforms/esp32/firmware` with the ESP environment loaded, build the
+board image. Add `--features waveshare,dump-frame` in place of
+`--features waveshare` for a complete serial capture.
+
+```sh
+cargo +esp build --release --locked --features waveshare
+D=target/xtensa-esp32s3-espidf/release
+PY=$(echo .embuild/espressif/python_env/idf5.5_*/bin/python)
+"$PY" -m esptool --chip esp32s3 elf2image --flash_size 16MB --flash_mode dio --flash_freq 80m -o "$D/app.bin" "$D/sinopia-s3"
+```
+
+**The following command overwrites the bootloader, partition table and
+factory app.** Use it only on a backed-up development board with confirmed
+recovery access and the matching 16 MiB layout. Set `PORT` to its serial
+device. Keep the three binaries from the same build together.
+
+```sh
+"$PY" -m esptool --chip esp32s3 --port "${PORT:?Set PORT to the Waveshare device}" write_flash \
+  0x0 "$D/bootloader.bin" 0x8000 "$D/partition-table.bin" 0x10000 "$D/app.bin"
+```
+
+Monitor UART0 at 115200 baud and reset the board. Each card stays up for
+five seconds after refresh. A full serial dump adds time before each update.
+
+| Order | CRC-32 | Inspect on glass |
+| --- | --- | --- |
+| Resolution | `8e7eed4b` | Complete perimeter, black-to-white ramp, vertical lines, horizontal lines and checkerboards at 1, 2, 4 and 8 px |
+| Cover | `d4817a03` | Upright artwork and legible wordmark without mirroring |
+| Page | `e25c794c` | “The Harbour Bell” at upper left, dark text on white, no residual pattern or clipping |
+
+`DISPLAY` records separate rendering and presentation times. Presentation
+includes power, reset, both plane writes, the waveform and shutdown. A
+missing BUSY assertion within 100 ms or a high signal lasting 10 seconds
+fails the run. Check the rail, wiring and board version before retrying.
+The final success marker is `SINOPIA PASS crc32=e25c794c`. Check a raw
+single-boot dump from the repository root with
+`python3 platforms/esp32/verify.py --log waveshare-uart.log`.
+
+Run `cargo test --locked -p sinopia-esp32` to exercise the protocol with
+a recording bus, including missing BUSY, stuck BUSY and SPI failures.
+QEMU lacks the physical PMIC and panel. The hardware build should stop at
+the AXP2101 read there. Pixel comparisons cannot verify glass orientation,
+ghosting or physical refresh timing.
 
 ## Read the memory measurements
 

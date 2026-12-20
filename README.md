@@ -8,8 +8,8 @@ local storage.
 You can read in a native desktop window or in a browser via WebAssembly, and
 export pages from the desktop CLI without opening a window. The X4 Pro and
 Kindle are planned e-paper targets for the same reading engine.
-The [ESP32-S3 firmware](platforms/esp32/README.md)
-renders a sample EPUB page into a 1-bit framebuffer in PSRAM.
+The [ESP32-S3 firmware](platforms/esp32/README.md) renders a sample EPUB
+page in PSRAM. Its optional Waveshare build drives the 3.97-inch e-paper panel.
 
 ## Install the desktop app
 
@@ -215,8 +215,8 @@ buffers and the rest of the program.
 
 Run `python3 platforms/esp32/verify.py` with stable Rust to compare the
 host build of the adapter with the desktop simulator. The [firmware guide](platforms/esp32/README.md)
-covers building with ESP-IDF, running in QEMU and checking all 48,000 bytes
-from UART against the same reference. This test stops before panel transfer.
+covers the headless QEMU build, [Waveshare calibration](platforms/esp32/README.md#waveshare-full-refresh)
+and checking each 48,000-byte frame from UART against desktop.
 
 ## Develop
 

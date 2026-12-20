@@ -961,6 +961,7 @@ version = "0.1.0"
 dependencies = [
  "embuild",
  "esp-idf-sys",
+ "sinopia-core",
  "sinopia-esp32",
 ]
 
