@@ -167,3 +167,93 @@ fn failed_updates_are_bounded_and_turn_off_the_rail() {
         }
     }
 }
+
+#[test]
+fn side_buttons_require_a_clean_press_and_release() {
+    use sinopia_core::Input;
+    use sinopia_esp32::waveshare::Buttons;
+
+    let mut keys = Buttons::default();
+    let mut sample = |up, down, count| {
+        (0..count)
+            .filter_map(|_| keys.sample(up, down))
+            .collect::<Vec<_>>()
+    };
+    assert!(sample(false, true, 50).is_empty()); // Held at boot
+    assert!(sample(false, false, 4).is_empty());
+    assert!(sample(false, true, 3).is_empty()); // Press bounce
+    assert!(sample(false, false, 1).is_empty());
+    assert_eq!(sample(false, true, 300), [Input::Next]); // No repeat
+    assert!(sample(false, false, 3).is_empty()); // Release bounce
+    assert!(sample(false, true, 10).is_empty());
+    assert!(sample(true, false, 10).is_empty()); // No neutral interval
+    assert!(sample(false, false, 4).is_empty());
+    assert!(sample(true, true, 6).is_empty()); // Chord
+    assert!(sample(true, false, 10).is_empty());
+    assert!(sample(false, false, 4).is_empty());
+    assert_eq!(sample(true, false, 4), [Input::Previous]);
+}
+
+#[test]
+fn buttons_walk_the_entire_epub_in_both_directions_without_refreshing_at_edges() {
+    use sinopia_core::{Input, View};
+    use sinopia_esp32::{
+        sample_reader,
+        waveshare::{Buttons, turn_page},
+    };
+
+    // Independent 800 × 480 desktop exports of the six pages of The Tide Clock.
+    let pages = [
+        0xe25c_794c,
+        0x4a40_6388,
+        0x2a73_5e3d,
+        0xa10f_631e,
+        0xd209_0b93,
+        0x2e4d_8516,
+    ];
+    let mut frame = framebuffer().unwrap();
+    let pixels = frame.pixels().as_ptr();
+    let mut reader = sample_reader(&frame, |_| {}).unwrap();
+    reader.render(&mut frame);
+    assert_eq!(checksum(&frame), pages[0]);
+    let mut keys = Buttons::default();
+    let mut press = |input: Input, expected: Option<u32>| {
+        for _ in 0..4 {
+            assert_eq!(keys.sample(false, false), None);
+        }
+        let mut probe = Probe::default();
+        let before = reader.position();
+        let mut changed = None;
+        for _ in 0..12 {
+            if let Some(key) = keys.sample(input == Input::Previous, input == Input::Next) {
+                assert_eq!(key, input);
+                assert_eq!(changed, None);
+                let mut display = Waveshare::new(&mut probe);
+                changed = Some(turn_page(&mut reader, &mut frame, &mut display, key).unwrap());
+            }
+        }
+        assert_eq!(changed, Some(expected.is_some()));
+        assert_eq!(frame.pixels().as_ptr(), pixels);
+        if let Some(crc) = expected {
+            assert_ne!(reader.position(), before);
+            assert_eq!(checksum(&frame), crc);
+            assert_eq!(
+                probe.commands.iter().filter(|(op, _)| *op == 0x20).count(),
+                1
+            );
+        } else {
+            assert_eq!(reader.position(), before);
+            assert!(probe.commands.is_empty() && probe.writes.is_empty());
+        }
+    };
+    press(Input::Previous, None);
+    for &crc in &pages[1..] {
+        press(Input::Next, Some(crc));
+    }
+    press(Input::Next, None);
+    for &crc in pages[..pages.len() - 1].iter().rev() {
+        press(Input::Previous, Some(crc));
+    }
+    press(Input::Previous, None);
+    assert!(reader.is_first());
+}

@@ -7,7 +7,32 @@ const CS: i32 = 10;
 const DC: i32 = 9;
 const RESET: i32 = 46;
 const BUSY: i32 = 3;
+const UP: i32 = 4;
+const DOWN: i32 = 6;
 const SPI: sys::spi_host_device_t = sys::spi_host_device_t_SPI2_HOST;
+
+/// The input task owns these two pins independently of the display buses.
+pub struct Keys;
+
+impl Keys {
+    pub fn open() -> Result<Self, EspError> {
+        let config = sys::gpio_config_t {
+            pin_bit_mask: (1 << UP) | (1 << DOWN),
+            mode: sys::gpio_mode_t_GPIO_MODE_INPUT,
+            pull_up_en: sys::gpio_pullup_t_GPIO_PULLUP_ENABLE,
+            ..Default::default()
+        };
+        // SAFETY: IDF consumes the configuration synchronously. Neither pin
+        // is shared with the display, PMIC, middle key or boot button.
+        unsafe { esp!(sys::gpio_config(&config))? };
+        Ok(Self)
+    }
+
+    pub fn pressed(&self) -> (bool, bool) {
+        // SAFETY: Both active-low inputs stay configured while sampling.
+        unsafe { (sys::gpio_get_level(UP) == 0, sys::gpio_get_level(DOWN) == 0) }
+    }
+}
 
 pub struct Board {
     i2c: sys::i2c_master_bus_handle_t,

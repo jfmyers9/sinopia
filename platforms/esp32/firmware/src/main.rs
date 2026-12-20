@@ -1,4 +1,4 @@
-//! One-shot ESP32-S3 bring-up. Only the Waveshare build drives board pins.
+//! Headless ESP32-S3 bring-up or an interactive Waveshare reader.
 #![deny(unsafe_code)]
 
 #[cfg(feature = "waveshare")]
@@ -27,6 +27,9 @@ fn main() {
     }
 
     match memory::measure(run) {
+        #[cfg(feature = "waveshare")]
+        Ok(()) => (),
+        #[cfg(not(feature = "waveshare"))]
         Ok(crc) => println!("SINOPIA PASS crc32={crc:08x}"),
         Err(error) => println!("SINOPIA FAIL {error}"),
     }
@@ -41,19 +44,31 @@ fn run() -> Result<u32> {
 }
 
 #[cfg(feature = "waveshare")]
-fn run() -> Result<u32> {
-    use sinopia_core::Display;
-    use sinopia_esp32::waveshare::{Scene, Waveshare, framebuffer};
-    use std::time::{Duration, Instant};
+fn run() -> Result<()> {
+    use sinopia_core::{Display, View};
+    use sinopia_esp32::waveshare::{Scene, Waveshare, framebuffer, turn_page};
+    use std::time::Instant;
 
     let mut display = Waveshare::new(board::Board::open()?);
     memory::checkpoint("buses");
     let mut frame = framebuffer()?;
     memory::checkpoint("frame");
+
+    // Preserve the full calibration capture for verify.py. Normal boots go
+    // directly to the book, avoiding two extra e-paper refreshes.
+    let mut reader = sinopia_esp32::sample_reader(&frame, memory::checkpoint)?;
     for scene in Scene::SEQUENCE {
+        if scene != Scene::Page && !cfg!(feature = "dump-frame") {
+            continue;
+        }
         println!("SCENE {scene:?}");
         let start = Instant::now();
-        scene.render(&mut frame, memory::checkpoint)?;
+        if scene == Scene::Page {
+            reader.render(&mut frame);
+            memory::checkpoint("rendered");
+        } else {
+            scene.render(&mut frame, memory::checkpoint)?;
+        }
         let render_ms = start.elapsed().as_millis();
         inspect(&frame, scene.desktop_crc32())?;
         let start = Instant::now();
@@ -64,10 +79,70 @@ fn run() -> Result<u32> {
         );
         memory::checkpoint("presented");
         if scene != Scene::Page {
-            std::thread::sleep(Duration::from_secs(5));
+            std::thread::sleep(std::time::Duration::from_secs(5));
         }
     }
-    Ok(checksum(&frame))
+    let keys = board::Keys::open()?;
+    #[cfg(feature = "dump-frame")]
+    println!("SINOPIA PASS crc32={:08x}", checksum(&frame));
+    read_buttons(keys, |input| {
+        let start = Instant::now();
+        if turn_page(&mut reader, &mut frame, &mut display, input)? {
+            println!(
+                "TURN {input:?} chapter={} page={} elapsed_ms={} crc32={:08x}",
+                reader.chapter_index().unwrap_or_default() + 1,
+                reader.page_number().unwrap_or_default(),
+                start.elapsed().as_millis(),
+                checksum(&frame)
+            );
+            memory::checkpoint("turned");
+        } else {
+            println!("EDGE {input:?}");
+        }
+        Ok(())
+    })
+}
+
+#[cfg(feature = "waveshare")]
+fn read_buttons(
+    keys: board::Keys,
+    on_press: impl FnMut(sinopia_core::Input) -> Result<()>,
+) -> Result<()> {
+    use sinopia_esp32::waveshare::Buttons;
+    use std::{
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc::sync_channel,
+        },
+        thread,
+        time::Duration,
+    };
+
+    // Sample through the long synchronous panel refresh. Keep at most one
+    // additional press so rapid taps cannot queue a long series of flashes.
+    let (tx, rx) = sync_channel(1);
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let stop_requested = &stop;
+        thread::Builder::new()
+            .name("buttons".into())
+            .stack_size(6144)
+            .spawn_scoped(scope, move || {
+                let mut buttons = Buttons::default();
+                while !stop_requested.load(Ordering::Relaxed) {
+                    let (up, down) = keys.pressed();
+                    if let Some(input) = buttons.sample(up, down) {
+                        let _ = tx.try_send(input);
+                    }
+                    thread::sleep(Duration::from_millis(Buttons::POLL_MS));
+                }
+            })?;
+        memory::checkpoint("buttons");
+        println!("READER ready chapter=1 page=1 up=previous down=next");
+        let result = rx.into_iter().try_for_each(on_press);
+        stop.store(true, Ordering::Relaxed);
+        result
+    })
 }
 
 fn inspect(frame: &Frame, expected: u32) -> Result<u32> {
