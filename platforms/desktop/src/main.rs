@@ -18,6 +18,8 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+const DEFAULT_FONT: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
+
 const HELP: &str = "\
 Sinopia desktop reader
     FILE                                Open a reflowable EPUB or UTF-8 text file
@@ -37,7 +39,9 @@ Sinopia desktop reader
 Windowed reading resumes locally unless --chapter or --page is supplied.
 Exports ignore saved progress. Set SINOPIA_PROGRESS_DIR to choose the local directory.
 Set SINOPIA_CACHE_DIR for the EPUB cache, or set it to an empty string to disable caching.
-Left/right arrows or click either half to turn pages or switch cards. Escape quits.";
+Left/right arrows or click either half to turn pages or switch cards.
+A or Enter opens Aa. Left/right changes type size, up/down moves focus.
+Enter applies the size or selects the focused action. Escape cancels Aa or quits reading.";
 
 fn local_cache(export: bool) -> Option<FileCache> {
     let override_dir = env::var_os("SINOPIA_CACHE_DIR").or_else(|| env::var_os("RUSTLE_CACHE_DIR"));
@@ -175,24 +179,24 @@ fn run() -> Result<()> {
     let mut store = output.is_none().then(progress::local_store).flatten();
     #[cfg(feature = "window")]
     let explicit_start = page.is_some() || chapter.is_some();
-    let show = |view: &mut dyn View, mut frame: Frame| -> Result<()> {
+    let export = |view: &dyn View, mut frame: Frame| -> Result<()> {
+        let Some(path) = &output else {
+            return Err("this build requires --output PATH (window feature disabled)".into());
+        };
         view.render(&mut frame);
-        if let Some(path) = &output {
-            if path.as_os_str() == "-" {
-                Pgm(io::stdout().lock()).present(&frame)?;
-            } else {
-                Pgm(File::create(path)?).present(&frame)?;
-            }
-            return Ok(());
+        if path.as_os_str() == "-" {
+            Pgm(io::stdout().lock()).present(&frame)?;
+        } else {
+            Pgm(File::create(path)?).present(&frame)?;
         }
-
-        #[cfg(feature = "window")]
-        return window::run(profile, view, frame);
-        #[cfg(not(feature = "window"))]
-        Err("this build requires --output PATH (window feature disabled)".into())
+        Ok(())
     };
     let Some(path) = book else {
-        return show(&mut card.unwrap_or_default(), frame);
+        #[cfg(feature = "window")]
+        if output.is_none() {
+            return window::run(profile, &mut card.unwrap_or_default(), frame);
+        }
+        return export(&card.unwrap_or_default(), frame);
     };
     let mut file =
         BufReader::new(File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?);
@@ -207,9 +211,7 @@ fn run() -> Result<()> {
     let font = font_path
         .map(|path| fs::read(&path).map_err(|e| format!("{}: {e}", path.display())))
         .transpose()?;
-    let bytes = font.as_deref().unwrap_or(include_bytes!(
-        "../assets/fonts/LiberationSerif-Regular.ttf"
-    ));
+    let bytes = font.as_deref().unwrap_or(DEFAULT_FONT);
     let style = TextStyle::new(font_size.unwrap_or(default_size));
     #[cfg(feature = "window")]
     let mut resume = None;
@@ -269,16 +271,12 @@ fn run() -> Result<()> {
         }
     }
     #[cfg(feature = "window")]
-    if let Some(store) = store {
-        if let Some(pos) = resume
-            && reader.chapter_index() == pos.chapter.map(|n| n as usize)
-        {
-            reader.try_restore_position(pos)?;
-        }
-        let mut view = progress::ReadingView::new(reader, store, explicit_start);
-        return show(&mut view, frame);
+    if output.is_none() {
+        let screen = sinopia_core::controls::ReaderScreen::new(reader, bytes, style.font_size);
+        let mut view = progress::ReadingView::new(screen, store, explicit_start, resume, |_| {})?;
+        return window::run(profile, &mut view, frame);
     }
-    show(&mut reader, frame)
+    export(&reader, frame)
 }
 
 fn main() -> ExitCode {

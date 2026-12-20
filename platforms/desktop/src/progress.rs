@@ -1,9 +1,11 @@
 //! Policy for interactive desktop reading. Exports bypass this view entirely.
+use crate::{DEFAULT_FONT, window::WindowView};
 use sinopia_core::{
-    BookId, Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader, View,
+    BookId, Frame, ProgressStore, Publication, ReadingPosition, View,
+    controls::{Cause, Change, Command, ReaderScreen, ReadingEvent},
 };
 use sinopia_storage::FileProgressStore;
-use std::{env, fmt::Display, io, path::PathBuf};
+use std::{env, fmt::Display, io, path::PathBuf, time::Instant};
 
 pub struct LocalProgress {
     current: FileProgressStore,
@@ -89,72 +91,135 @@ pub fn resume_epub<S: ProgressStore<Error: Display>>(
     }
 }
 
-pub struct ReadingView<'a, S> {
-    reader: TextReader<'a>,
-    store: S,
+pub struct ReadingView<'a, S, F> {
+    screen: ReaderScreen<'a>,
+    store: Option<S>,
+    events: F,
+    started: Instant,
+    occluded: bool,
 }
 
-impl<'a, S: ProgressStore<Error: Display>> ReadingView<'a, S> {
-    pub fn new(reader: TextReader<'a>, store: S, explicit_start: bool) -> Self {
-        let mut view = Self { reader, store };
-        if explicit_start {
-            view.save();
-        } else if !view.reader.is_chapter_layout() {
-            match view.store.load(view.reader.book_id()) {
-                Ok(Some(position)) => {
-                    view.reader.restore_position(position);
-                }
-                Ok(None) => {}
-                Err(e) => eprintln!("sinopia: could not read local progress: {e}"),
+impl<'a, S: ProgressStore<Error: Display>, F: FnMut(ReadingEvent)> ReadingView<'a, S, F> {
+    pub fn new(
+        mut screen: ReaderScreen<'a>,
+        store: Option<S>,
+        explicit_start: bool,
+        epub_resume: Option<ReadingPosition>,
+        events: F,
+    ) -> Result<Self, sinopia_core::EpubError> {
+        if !explicit_start && let Some(store) = &store {
+            let saved = if screen.reader().is_chapter_layout() {
+                epub_resume.filter(|pos| screen.anchor().chapter == pos.chapter)
+            } else {
+                store.load(screen.reader().book_id()).unwrap_or_else(|e| {
+                    eprintln!("sinopia: could not read local progress: {e}");
+                    None
+                })
+            };
+            if let Some(position) = saved {
+                screen.restore(position)?;
             }
         }
-        view
+        let mut view = Self {
+            screen,
+            store,
+            events,
+            started: Instant::now(),
+            occluded: false,
+        };
+        if explicit_start {
+            view.save();
+        }
+        Ok(view)
     }
 
     fn save(&mut self) {
-        if let Err(e) = self
-            .store
-            .save(self.reader.book_id(), self.reader.position())
+        if let Some(store) = &mut self.store
+            && let Err(e) = store.save(self.screen.reader().book_id(), self.screen.anchor())
         {
             eprintln!("sinopia: could not save local progress: {e}");
         }
     }
+
+    fn emit(&mut self, cause: Cause) {
+        let now = Instant::now();
+        if cause == Cause::Open {
+            self.started = now;
+        }
+        (self.events)(ReadingEvent {
+            book: self.screen.reader().book_id(),
+            position: self.screen.anchor(),
+            elapsed: now.duration_since(self.started),
+            cause,
+        });
+    }
 }
 
-impl<S: ProgressStore<Error: Display>> View for ReadingView<'_, S> {
-    fn handle(&mut self, input: Input) -> bool {
-        let changed = self.reader.try_turn(input).unwrap_or_else(|error| {
-            eprintln!("sinopia: could not turn page: {error}");
-            false
+impl<S: ProgressStore<Error: Display>, F: FnMut(ReadingEvent)> WindowView
+    for ReadingView<'_, S, F>
+{
+    fn content(&self) -> &dyn View {
+        self.screen.reader()
+    }
+
+    fn menu_open(&self) -> bool {
+        self.screen.menu_open()
+    }
+
+    fn command(&mut self, command: Command, frame: &Frame) -> Change {
+        let change = self.screen.handle(command, frame).unwrap_or_else(|error| {
+            eprintln!("sinopia: could not update page: {error}");
+            Change::None
         });
-        if changed {
-            self.save();
+        match change {
+            Change::Turned => {
+                self.emit(Cause::Turn);
+                self.save();
+            }
+            Change::Opened if !self.occluded => self.emit(Cause::Hidden),
+            Change::Closed | Change::Reflow => {
+                if change == Change::Reflow {
+                    self.emit(Cause::Reflow);
+                }
+                if !self.occluded {
+                    self.emit(Cause::Shown);
+                }
+            }
+            _ => {}
         }
-        changed
+        change
     }
 
-    fn render(&self, frame: &mut Frame) {
-        self.reader.render(frame);
+    fn lifecycle(&mut self, cause: Cause) {
+        if matches!(cause, Cause::Hidden | Cause::Shown) {
+            let hidden = cause == Cause::Hidden;
+            if hidden == self.occluded {
+                return;
+            }
+            self.occluded = hidden;
+            if self.menu_open() {
+                return;
+            }
+        }
+        self.emit(cause);
     }
 
-    fn page_number(&self) -> Option<usize> {
-        self.reader.page_number()
-    }
-
-    fn chapter_title(&self) -> Option<&str> {
-        self.reader.chapter_title()
+    fn draw(&self, frame: &mut Frame) {
+        if let Err(error) = self.screen.render(frame, DEFAULT_FONT) {
+            eprintln!("sinopia: could not draw menu: {error}");
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sinopia_core::TextStyle;
+    use sinopia_core::{Input, TextReader, TextStyle};
     use sinopia_storage::MemoryProgressStore;
 
     #[test]
     fn reopen_file_backed_epub_with_larger_font() {
-        use sinopia_storage::FileReader;
+        use sinopia_storage::{FileCache, FileReader};
         use std::{fs, time::SystemTime};
         let stamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -162,21 +227,24 @@ mod tests {
             .as_nanos();
         let dir = env::temp_dir().join(format!("sinopia-reopen-{}-{stamp}", std::process::id()));
         fs::create_dir(&dir).unwrap();
+        let frame = Frame::new(480, 800, 384000).unwrap();
         let open = |size| {
             let path = concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/fixtures/the-tide-clock.epub"
             );
-            let font = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
-            let frame = Frame::new(480, 800, 384000).unwrap();
-            let epub = Publication::open(FileReader::from(fs::File::open(path).unwrap())).unwrap();
+            let font = DEFAULT_FONT;
+
+            let epub = Publication::open(FileReader::from(fs::File::open(path).unwrap()))
+                .unwrap()
+                .with_cache(FileCache::open(dir.join("cache")).unwrap());
             let mut store = LocalProgress {
                 current: FileProgressStore::new(dir.join("sinopia")),
                 previous: Some(FileProgressStore::new(dir.join("previous"))),
             };
             let saved = resume_epub(&epub, &mut store);
             let chapter = saved.and_then(|p| p.chapter).unwrap_or(0);
-            let mut reader = TextReader::from_publication(
+            let reader = TextReader::from_publication(
                 epub.into(),
                 chapter as usize,
                 font,
@@ -184,31 +252,55 @@ mod tests {
                 TextStyle::new(size),
             )
             .unwrap();
-            if let Some(pos) = saved {
-                assert!(reader.try_restore_position(pos).unwrap());
-            }
-            ReadingView::new(reader, store, false)
+            ReadingView::new(
+                ReaderScreen::new(reader, font, size),
+                Some(store),
+                false,
+                saved,
+                |_| {},
+            )
+            .unwrap()
         };
         let old = dir.join("previous/8ba99b939a7053a0.position");
         fs::create_dir(dir.join("previous")).unwrap();
         fs::write(&old, "1:1:0").unwrap();
         let saved = {
             let mut first = open(24);
-            assert_eq!(first.chapter_title(), Some("The Green Buoy"));
-            assert!(first.handle(Input::Previous));
-            assert_eq!(first.page_number(), Some(1));
-            assert!(first.handle(Input::Next));
-            assert!(first.handle(Input::Next));
-            assert_eq!(first.chapter_title(), Some("The Green Buoy"));
-            first.reader.page_range().start
+            assert_eq!(first.content().chapter_title(), Some("The Green Buoy"));
+            assert_eq!(first.command(Command::Left, &frame), Change::Turned);
+            assert_eq!(first.content().page_number(), Some(1));
+            assert_eq!(first.command(Command::Right, &frame), Change::Turned);
+            assert_eq!(first.command(Command::Right, &frame), Change::Turned);
+            assert_eq!(first.content().chapter_title(), Some("The Green Buoy"));
+            first.screen.reader().page_range().start
         };
-        let next = open(32);
-        assert_eq!(next.chapter_title(), Some("The Green Buoy"));
-        assert!(next.reader.page_range().contains(&saved));
-        assert_eq!(open(24).page_number(), Some(2));
+        let mut next = open(32);
+        assert_eq!(next.content().chapter_title(), Some("The Green Buoy"));
+        assert!(next.screen.reader().page_range().contains(&saved));
+        let anchor = next.screen.anchor();
+        assert_eq!(anchor.chapter, Some(1));
+        assert_eq!(anchor.byte_offset as usize, saved);
+        for direction in [Command::Right, Command::Left, Command::Left, Command::Right] {
+            next.command(Command::Menu, &frame);
+            next.command(direction, &frame);
+            next.command(Command::Down, &frame);
+            assert_eq!(next.command(Command::Select, &frame), Change::Reflow);
+            assert_eq!(next.screen.anchor(), anchor);
+            assert_eq!(next.screen.reader().chapter_index(), Some(1));
+            assert!(next.screen.reader().page_range().contains(&saved));
+        }
+        assert_eq!(open(24).content().page_number(), Some(2));
+        let before = next.screen.reader().page_range();
+        assert_eq!(next.command(Command::Right, &frame), Change::Turned);
+        assert_eq!(next.command(Command::Left, &frame), Change::Turned);
+        assert_eq!(next.screen.reader().page_range(), before);
+        assert_eq!(open(32).screen.anchor(), next.screen.reader().position());
         assert!(
-            dir.join(format!("sinopia/{}.position", next.reader.book_id()))
-                .is_file()
+            dir.join(format!(
+                "sinopia/{}.position",
+                next.screen.reader().book_id()
+            ))
+            .is_file()
         );
         assert_eq!(fs::read_to_string(old).unwrap(), "1:1:0");
         fs::remove_dir_all(dir).unwrap();
@@ -217,22 +309,149 @@ mod tests {
     #[test]
     fn page_turns_resume_across_layouts_and_explicit_starts_override() {
         let text = include_str!("../tests/fixtures/the-tide-clock.txt");
-        let font = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
+        let font = DEFAULT_FONT;
         let panel = Frame::new(480, 800, 384000).unwrap();
-        let open = |size| TextReader::new(text, font, &panel, TextStyle::new(size)).unwrap();
-        let mut first = ReadingView::new(open(24), MemoryProgressStore::default(), false);
-        assert!(first.handle(Input::Next));
-        let saved = first.reader.page_range().start;
-        let resumed = ReadingView::new(open(32), first.store, false);
-        assert!(resumed.reader.page_range().contains(&saved));
-        // Reopening without a turn must not drift to an earlier page.
-        let same = ReadingView::new(open(24), resumed.store, false);
-        assert_eq!(same.reader.page_range().start, saved);
-        let reset = ReadingView::new(open(24), same.store, true);
-        assert_eq!(reset.page_number(), Some(1));
+        let open = |size, store, explicit| {
+            let reader = TextReader::new(text, font, &panel, TextStyle::new(size)).unwrap();
+            ReadingView::new(
+                ReaderScreen::new(reader, font, size),
+                store,
+                explicit,
+                None,
+                |_| {},
+            )
+            .unwrap()
+        };
+        let mut first = open(24, Some(MemoryProgressStore::default()), false);
         assert_eq!(
-            ReadingView::new(open(24), reset.store, false).page_number(),
+            first.command(Command::Turn(Input::Next), &panel),
+            Change::Turned
+        );
+        let saved = first.screen.reader().page_range().start;
+        let mut resumed = open(32, first.store, false);
+        assert!(resumed.screen.reader().page_range().contains(&saved));
+        for direction in [Command::Right, Command::Right, Command::Left] {
+            resumed.command(Command::Select, &panel);
+            resumed.command(direction, &panel);
+            assert_eq!(resumed.command(Command::Select, &panel), Change::Reflow);
+            assert_eq!(resumed.screen.anchor().byte_offset as usize, saved);
+            assert!(resumed.screen.reader().page_range().contains(&saved));
+        }
+        // Reopening without a turn must not drift to an earlier page.
+        let same = open(24, resumed.store, false);
+        assert_eq!(same.screen.reader().page_range().start, saved);
+        let reset = open(24, same.store, true);
+        assert_eq!(reset.content().page_number(), Some(1));
+        assert_eq!(
+            open(24, reset.store, false).content().page_number(),
             Some(1)
+        );
+    }
+
+    #[test]
+    fn failed_turn_preserves_an_interior_anchor_without_a_store() {
+        let panel = Frame::with_format(800, 480, sinopia_core::PixelFormat::Mono1, 48000).unwrap();
+        let text = include_str!("../tests/fixtures/the-tide-clock.txt");
+        let reader = TextReader::new(text, DEFAULT_FONT, &panel, TextStyle::new(24)).unwrap();
+        let mut screen = ReaderScreen::new(reader, DEFAULT_FONT, 24);
+        let anchor = ReadingPosition {
+            chapter: None,
+            byte_offset: 12,
+        };
+        assert!(screen.restore(anchor).unwrap());
+        let mut view =
+            ReadingView::new(screen, None::<MemoryProgressStore>, false, None, |_| {}).unwrap();
+        assert_eq!(view.command(Command::Left, &panel), Change::None);
+        view.command(Command::Menu, &panel);
+        view.command(Command::Left, &panel);
+        assert_eq!(view.command(Command::Select, &panel), Change::Reflow);
+        assert_eq!(view.screen.size(), 23);
+        assert_eq!(view.screen.anchor(), anchor);
+        assert_eq!(view.command(Command::Right, &panel), Change::Turned);
+        assert_eq!(view.screen.anchor(), view.screen.reader().position());
+        assert_ne!(view.screen.anchor(), anchor);
+    }
+
+    #[derive(Default)]
+    struct Writes(Vec<ReadingPosition>);
+
+    impl ProgressStore for Writes {
+        type Error = std::convert::Infallible;
+
+        fn load(&self, _: BookId) -> Result<Option<ReadingPosition>, Self::Error> {
+            Ok(self.0.last().copied())
+        }
+
+        fn save(&mut self, _: BookId, position: ReadingPosition) -> Result<(), Self::Error> {
+            self.0.push(position);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn redraw_cancel_and_reflow_never_save_or_count_as_turns() {
+        use Command::*;
+        let mut panel = Frame::new(480, 800, 384000).unwrap();
+        let text = include_str!("../tests/fixtures/the-tide-clock.txt");
+        let reader = TextReader::new(text, DEFAULT_FONT, &panel, TextStyle::new(24)).unwrap();
+        let book = reader.book_id();
+        let mut trace = Vec::new();
+        let mut view = ReadingView::new(
+            ReaderScreen::new(reader, DEFAULT_FONT, 24),
+            Some(Writes::default()),
+            false,
+            None,
+            |event| trace.push(event),
+        )
+        .unwrap();
+
+        view.lifecycle(Cause::Open);
+        assert_eq!(view.command(Left, &panel), Change::None);
+        assert_eq!(view.command(Right, &panel), Change::Turned);
+        let anchor = view.screen.anchor();
+        view.draw(&mut panel);
+        let original = panel.pixels().to_vec();
+        for command in [Menu, Right, Back] {
+            view.command(command, &panel);
+            view.draw(&mut panel);
+        }
+        assert_eq!(panel.pixels(), original);
+        view.command(Menu, &panel);
+        view.lifecycle(Cause::Hidden);
+        view.lifecycle(Cause::Shown);
+        view.command(Right, &panel);
+        assert_eq!(view.command(Select, &panel), Change::Reflow);
+        view.draw(&mut panel);
+        let changed = panel.pixels().to_vec();
+        assert_ne!(changed, original);
+        view.draw(&mut panel);
+        assert_eq!(panel.pixels(), changed);
+        view.lifecycle(Cause::Suspend);
+        view.lifecycle(Cause::Resume);
+        view.lifecycle(Cause::Close);
+        assert_eq!(view.store.unwrap().0, [anchor]);
+        assert!(
+            trace
+                .windows(2)
+                .all(|pair| pair[0].elapsed <= pair[1].elapsed)
+        );
+        assert!(trace[0].elapsed.is_zero());
+        assert!(trace.iter().all(|event| event.book == book));
+        assert!(trace[1..].iter().all(|event| event.position == anchor));
+        assert_eq!(
+            trace.iter().map(|event| event.cause).collect::<Vec<_>>(),
+            [
+                Cause::Open,
+                Cause::Turn,
+                Cause::Hidden,
+                Cause::Shown,
+                Cause::Hidden,
+                Cause::Reflow,
+                Cause::Shown,
+                Cause::Suspend,
+                Cause::Resume,
+                Cause::Close
+            ]
         );
     }
 }

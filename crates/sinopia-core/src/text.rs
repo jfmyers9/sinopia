@@ -196,6 +196,44 @@ impl<'a> TextReader<'a> {
         Ok(reader)
     }
 
+    /// Rebuild the layout around a source position, keeping the old page on
+    /// failure. Streamed books reuse the open publication and its cache.
+    pub fn try_reflow(
+        &mut self,
+        font_bytes: &'a [u8],
+        frame: &Frame,
+        style: TextStyle,
+        anchor: ReadingPosition,
+    ) -> Result<bool, EpubError> {
+        if let Source::Stream(book, pages) = &self.source {
+            // Only commit once all fallible reads for the new page succeed.
+            let mut next =
+                Self::from_publication(book.clone(), pages.chapter, font_bytes, frame, style)?;
+            if !next.try_restore_position(anchor)? {
+                return Ok(false);
+            }
+            *self = next;
+            return Ok(true);
+        }
+
+        // Contiguous text needs no further I/O. Validate before discarding
+        // page breaks so even owned plain text never needs a second copy.
+        if self.position_offset(anchor).is_none() {
+            return Ok(false);
+        }
+        self.metrics = Metrics::new(
+            font_bytes,
+            frame,
+            style,
+            self.metrics.first_inset as u16,
+            matches!(self.source, Source::Epub(_)),
+        )
+        .map_err(EpubError::Layout)?;
+        self.page_ends.clear();
+        self.layout(0);
+        Ok(self.restore_local(anchor))
+    }
+
     /// Compute the local content key at most once per layout, on demand.
     pub fn book_id(&self) -> BookId {
         *self.id.get_or_init(|| match &self.source {
@@ -635,31 +673,51 @@ impl View for TextReader<'_> {
             let end = line.end;
             let font = self.metrics.typeface(line.heading);
             let baseline = (self.metrics.margin + line.top) as f32 + font.ascent();
-            let mut pen = Pen::default();
-            for ch in self.source.text()[start..end].trim_end().chars() {
-                let Some((id, x)) = pen.advance(font, ch) else {
-                    continue;
-                };
-                // Align repeated monochrome stems to the same pixel grid.
-                // The pen keeps its fractional advances for kerning and wrapping.
-                let x = match frame.format() {
-                    PixelFormat::Gray8 => x,
-                    PixelFormat::Mono1 => (x + 0.5f32.copysign(x)) as i32 as f32,
-                };
-                let position = point(self.metrics.margin as f32 + x, baseline);
-                let glyph = id.with_scale_and_position(font.scale(), position);
-                if let Some(outline) = font.outline_glyph(glyph) {
-                    let corner = outline.px_bounds().min;
-                    outline.draw(|dx, dy, coverage| {
-                        frame.blend_black(
-                            corner.x as i32 + dx as i32,
-                            corner.y as i32 + dy as i32,
-                            coverage,
-                        );
-                    });
-                }
-            }
+            draw_line(
+                frame,
+                font,
+                self.metrics.margin,
+                baseline,
+                self.source.text()[start..end].trim_end(),
+                None,
+            );
             start = end;
+        }
+    }
+}
+
+pub(crate) fn draw_line(
+    frame: &mut Frame,
+    font: &Typeface<'_>,
+    left: usize,
+    baseline: f32,
+    text: &str,
+    right: Option<usize>,
+) {
+    let mut pen = Pen::default();
+    for ch in text.chars() {
+        let Some((id, x)) = pen.advance(font, ch) else {
+            continue;
+        };
+        if right.is_some_and(|edge| left as f32 + x >= edge as f32) {
+            break;
+        }
+        // Align repeated monochrome stems to the same pixel grid.
+        // The pen keeps its fractional advances for kerning and wrapping.
+        let x = match frame.format() {
+            PixelFormat::Gray8 => x,
+            PixelFormat::Mono1 => (x + 0.5f32.copysign(x)) as i32 as f32,
+        };
+        let position = point(left as f32 + x, baseline);
+        let glyph = id.with_scale_and_position(font.scale(), position);
+        if let Some(outline) = font.outline_glyph(glyph) {
+            let corner = outline.px_bounds().min;
+            outline.draw(|dx, dy, coverage| {
+                let x = corner.x as i32 + dx as i32;
+                if right.is_none_or(|edge| x < edge as i32) {
+                    frame.blend_black(x, corner.y as i32 + dy as i32, coverage);
+                }
+            });
         }
     }
 }
