@@ -1,5 +1,8 @@
 use crate::Result;
-use sinopia_core::{Display, Frame, Input, View};
+use sinopia_core::{
+    Card, Display, Frame, Input, View,
+    controls::{Cause, Change, Command},
+};
 use softbuffer::{Context, Surface};
 use std::{num::NonZeroU32, rc::Rc};
 use winit::{
@@ -69,19 +72,69 @@ fn blit(frame: &Frame, output: &mut [u32], width: usize, height: usize) {
     }
 }
 
+pub trait WindowView {
+    fn content(&self) -> &dyn View;
+    fn command(&mut self, command: Command, frame: &Frame) -> Change;
+    fn draw(&self, frame: &mut Frame) {
+        self.content().render(frame);
+    }
+    fn lifecycle(&mut self, _cause: Cause) {}
+    fn menu_open(&self) -> bool {
+        false
+    }
+}
+
+impl WindowView for Card {
+    fn content(&self) -> &dyn View {
+        self
+    }
+
+    fn command(&mut self, command: Command, _: &Frame) -> Change {
+        let input = match command {
+            Command::Left => Input::Previous,
+            Command::Right => Input::Next,
+            Command::Turn(input) => input,
+            Command::Back => return Change::Exit,
+            _ => return Change::None,
+        };
+        if self.handle(input) {
+            Change::Redraw
+        } else {
+            Change::None
+        }
+    }
+}
+
+fn key_command(key: &Key) -> Option<Command> {
+    Some(match key {
+        Key::Named(NamedKey::Escape) => Command::Back,
+        Key::Named(NamedKey::Enter) => Command::Select,
+        Key::Named(NamedKey::ArrowRight) => Command::Right,
+        Key::Named(NamedKey::ArrowLeft) => Command::Left,
+        Key::Named(NamedKey::ArrowUp) => Command::Up,
+        Key::Named(NamedKey::ArrowDown) => Command::Down,
+        Key::Character(key) if key.eq_ignore_ascii_case("a") => Command::Menu,
+        _ => return None,
+    })
+}
+
 struct App<'a> {
     profile: String,
-    view: &'a mut dyn View,
+    view: &'a mut dyn WindowView,
     frame: Frame,
     screen: Option<Screen>,
     cursor_x: Option<f64>,
     error: Option<Box<dyn std::error::Error>>,
 }
 
-fn title(profile: &str, frame: &Frame, view: &dyn View) -> String {
+fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
+    if view.menu_open() {
+        return "Aa  •  ← / → size  •  ↑ / ↓ focus  •  Enter select  •  Esc cancel".into();
+    }
+    let view = view.content();
     if let Some(page) = view.page_number() {
         return format!(
-            "Page {page}  •  {}",
+            "Page {page}  •  {}  •  A for type size",
             view.chapter_title().unwrap_or("Sinopia")
         );
     }
@@ -93,6 +146,10 @@ fn title(profile: &str, frame: &Frame, view: &dyn View) -> String {
 }
 
 impl ApplicationHandler for App<'_> {
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.view.lifecycle(Cause::Suspend);
+    }
+
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.screen.is_none() {
             match Screen::open(
@@ -100,12 +157,17 @@ impl ApplicationHandler for App<'_> {
                 &title(&self.profile, &self.frame, self.view),
                 &self.frame,
             ) {
-                Ok(screen) => self.screen = Some(screen),
+                Ok(screen) => {
+                    self.screen = Some(screen);
+                    self.view.lifecycle(Cause::Open);
+                }
                 Err(error) => {
                     self.error = Some(error);
                     events.exit();
                 }
             }
+        } else {
+            self.view.lifecycle(Cause::Resume);
         }
     }
 
@@ -113,7 +175,12 @@ impl ApplicationHandler for App<'_> {
         let Some(screen) = &mut self.screen else {
             return;
         };
-        let input = match event {
+        let command = match event {
+            WindowEvent::Occluded(hidden) => {
+                self.view
+                    .lifecycle(if hidden { Cause::Hidden } else { Cause::Shown });
+                return;
+            }
             WindowEvent::CloseRequested => return events.exit(),
             WindowEvent::Resized(_) => return screen.window.request_redraw(),
             WindowEvent::RedrawRequested => {
@@ -126,12 +193,10 @@ impl ApplicationHandler for App<'_> {
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && !event.repeat =>
             {
-                match event.logical_key {
-                    Key::Named(NamedKey::Escape) => return events.exit(),
-                    Key::Named(NamedKey::ArrowRight) => Input::Next,
-                    Key::Named(NamedKey::ArrowLeft) => Input::Previous,
-                    _ => return,
-                }
+                let Some(command) = key_command(&event.logical_key) else {
+                    return;
+                };
+                command
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_x = Some(position.x);
@@ -148,26 +213,30 @@ impl ApplicationHandler for App<'_> {
             } => {
                 let Some(x) = self.cursor_x else { return };
                 if x < f64::from(screen.window.inner_size().width) / 2.0 {
-                    Input::Previous
+                    Command::Turn(Input::Previous)
                 } else {
-                    Input::Next
+                    Command::Turn(Input::Next)
                 }
             }
             _ => return,
         };
-        if self.view.handle(input) {
-            self.view.render(&mut self.frame);
-            screen
-                .window
-                .set_title(&title(&self.profile, &self.frame, self.view));
-            screen.window.request_redraw();
+        match self.view.command(command, &self.frame) {
+            Change::None => return,
+            Change::Exit => return events.exit(),
+            _ => {}
         }
+        self.view.draw(&mut self.frame);
+        screen
+            .window
+            .set_title(&title(&self.profile, &self.frame, self.view));
+        screen.window.request_redraw();
     }
 }
 
-pub fn run(profile: String, view: &mut dyn View, frame: Frame) -> Result<()> {
+pub fn run(profile: String, view: &mut dyn WindowView, mut frame: Frame) -> Result<()> {
     let events = EventLoop::new()?;
     events.set_control_flow(ControlFlow::Wait);
+    view.draw(&mut frame);
     let mut app = App {
         profile,
         view,
@@ -176,13 +245,36 @@ pub fn run(profile: String, view: &mut dyn View, frame: Frame) -> Result<()> {
         cursor_x: None,
         error: None,
     };
-    events.run_app(&mut app)?;
+    let result = events.run_app(&mut app);
+    if app.screen.is_some() {
+        app.view.lifecycle(Cause::Close);
+    }
+    result?;
     app.error.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reader_keys_are_application_commands() {
+        for (key, command) in [
+            (NamedKey::Escape, Command::Back),
+            (NamedKey::Enter, Command::Select),
+            (NamedKey::ArrowLeft, Command::Left),
+            (NamedKey::ArrowRight, Command::Right),
+            (NamedKey::ArrowUp, Command::Up),
+            (NamedKey::ArrowDown, Command::Down),
+        ] {
+            assert_eq!(key_command(&Key::Named(key)), Some(command));
+        }
+        assert_eq!(
+            key_command(&Key::Character("A".into())),
+            Some(Command::Menu)
+        );
+        assert_eq!(key_command(&Key::Character("x".into())), None);
+    }
 
     #[test]
     fn scales_packed_rows_without_showing_padding() {

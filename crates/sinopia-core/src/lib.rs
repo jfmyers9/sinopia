@@ -5,6 +5,7 @@ extern crate alloc;
 
 mod cache;
 mod calibration;
+pub mod controls;
 mod epub;
 mod frame;
 mod position;
