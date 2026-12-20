@@ -1,10 +1,39 @@
 # Rustle
 
-A portable Rust e-reader for small e-paper devices. The desktop simulator
-reads UTF-8 plain text and displays two calibration images. The same
-`no_std` core lays out and renders pages for the window and headless export.
+A portable Rust e-reader for small e-paper devices. The same `no_std` Rust
+core lays out and renders UTF-8 plain text in a browser via WebAssembly,
+in a desktop window and in headless exports.
 
-## Read a book
+## Read in the browser
+
+Run these setup commands once from the repository root using the pinned Rust toolchain.
+The CLI version must match the binding crate in `platforms/web/Cargo.toml`.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.129 --locked --root target/web-tools
+```
+
+Build the static site and serve it over HTTP.
+
+```sh
+./platforms/web/build.sh
+python3 -m http.server 8044 --bind 127.0.0.1 --directory target/web
+```
+
+Open [Rustle](http://127.0.0.1:8044/) to read the sample. Choose **Open file**
+or drop a local UTF-8 text file onto the page. Files stay in the browser.
+Use the arrow keys, page buttons, taps on either side of the text or swipes
+to turn pages. The progress slider becomes available once indexing finishes.
+Use **Aa** to change text size, line spacing or page color. Reflow keeps the
+current passage in view. Reloading returns to the sample.
+
+Rebuild after editing Rust or web assets. The files in `target/web` can be
+served together from any static directory with the `application/wasm` MIME
+type. To compare the compiled module with the desktop renderer, run
+`node --test platforms/web/reader.test.mjs` after building (Node 22.7+).
+
+## Read on desktop
 
 Install Rust with rustup. From the repository root, try the included short
 story or pass a path to your own plain text file.
@@ -74,6 +103,8 @@ cargo check --locked -p reader-core --target thumbv7em-none-eabi
 
 - [reader-core](crates/reader-core/src/lib.rs) holds the platform contracts,
   grayscale frame, text reader and calibration views. It uses `no_std` with `alloc`.
+- [rustle-web](platforms/web/src/lib.rs) exposes the shared engine through
+  WASM. The [browser host](platforms/web/public/reader.js) handles input and Canvas.
 - [rustle-desktop](platforms/desktop/src/main.rs) runs the native window
   or exports a frame without opening a window.
 - [Architecture and validation](docs/architecture.md) records the choices,

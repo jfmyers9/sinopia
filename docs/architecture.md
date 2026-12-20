@@ -29,10 +29,10 @@ ramp for inversion and the patterns for stride or packing errors.
 
 ## Plain text
 
-`TextReader` implements `View` over borrowed UTF-8 and font bytes. The
+`TextReader` implements `View` over owned or borrowed UTF-8 and a borrowed font. The
 desktop host reads the entire file and supplies either the bundled font or
 the bytes of a user-selected font. The core needs no filesystem or system
-font service. A web host could supply the same inputs from memory.
+font service. The web adapter owns the text and borrows the embedded font.
 
 `TextStyle` sets the em size, margin and interline gap in panel pixels.
 The font's ascent and descent determine the line box. Both wrapping and
@@ -44,15 +44,37 @@ one font and no script shaping or bidirectional reordering.
 
 Opening a book lays out only the first page. `page_range()` returns its
 half-open byte range in the original source, including consumed separators.
-Each forward turn stores one previous page start. Backward turns pop that
-offset and rebuild the page. Line ends are retained only for the current
-page. Opening page N walks through earlier pages without rasterizing them.
-Recreate the reader to change the font or panel geometry.
+The reader retains one end offset per indexed page and line ends for the
+visible page. A forward turn extends the index on demand. A backward turn
+or jump to an indexed page reconstructs only the requested page. Hosts can
+call `index_more` to look ahead without moving or drawing. `page_at` locates
+a byte in the new index after a font or geometry change.
 
 `ab_glyph` rasterizes one outline at a time into temporary coverage data.
 The core blends black ink into a reusable white Gray8 frame. Memory for the
 input, font tables, page history and glyph rasterizer sits outside the frame
 budget. Measure those costs and bound input windows before a device port.
+
+## Browser adapter
+
+`rustle-web` compiles to `wasm32-unknown-unknown`. The build script runs
+`wasm-bindgen` and stages the module, JavaScript bindings, sample, font
+license and UI under `target/web`. Only the static site is served. The
+browser reads files locally, rejects invalid UTF-8 and passes the string
+to Rust. The original string remains in JavaScript for reflow. Both copies
+and the index must fit in memory.
+
+The host requests a frame at twice the CSS dimensions and uses Gray8
+coverage as Canvas alpha over the selected page color. A hidden text
+equivalent exposes the visible source range to assistive technology.
+The sample's title and illustration occupy an extra first-page inset.
+User files pass through intact. Rust handles all body text rendering.
+
+After painting, the browser indexes in short batches between events and
+enables the slider once the total is known. Resize and typography changes
+replace the WASM reader, explicitly free the previous instance and use the
+current source byte to restore the passage. Changing colors only repaints
+the existing pixel snapshot.
 
 ## Dependency decisions
 

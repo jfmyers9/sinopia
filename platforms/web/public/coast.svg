@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 110" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <pattern id="hatch" width="3" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(24)"><path d="M1 0v4" stroke="#8e422c" stroke-width="1.4"/></pattern>
+    <pattern id="water" width="22" height="4" patternUnits="userSpaceOnUse"><path d="M0 1h9m3 0h10M3 3h13m2 0h4" stroke="#c76740" stroke-width=".65"/></pattern>
+    <pattern id="sky" width="5" height="3" patternUnits="userSpaceOnUse"><path d="M0 1h5" stroke="#d4774e" stroke-width="1.6"/></pattern>
+    <clipPath id="sun"><path d="M80 74V20h75v54z"/></clipPath>
+  </defs>
+  <g clip-path="url(#sun)">
+    <circle cx="117" cy="67" r="27" fill="url(#sky)"/>
+    <path d="M91 60a27 27 0 0 1 52 0" fill="#d57c54"/>
+  </g>
+  <g stroke="#a14b31" stroke-width="1.1">
+    <path d="M18 75h178m-145 4h52m8 0h47m-118 4h31m4 0h37m18 0h57M60 88h27m6-1h12m12 0h21m5-1h9m6 1h34m12-2h51m-11-4h63M80 91h13m6 1h18m9-1h10m7 0h47m12-2h29m23-4h30m-52 4h14m-64 6h38m-3-3h11M89 96h24m5 0h15m8-1h21m-6 4h38m-96 1h38m-9 4h24m8 0h9" stroke-width=".8"/>
+    <path d="M74 76h107l-43 22-29-4z" fill="url(#water)" stroke="none"/>
+    <path d="m31 74 12-2 7-3 9 1 10-4 8 2 8 4 10 2m44-1 9-3 6 1 13-5 5 2 12-2" fill="url(#hatch)" stroke-width=".7"/>
+    <path d="M157 31q5-1 8 3 0-4 7-6m-34-6q6 0 9 4 2-5 9-7m-27 16q4-1 7 2 1-3 5-4" stroke-width="1.55"/>
+    <path d="M49 54h24m-13-3h21m-6 3h25m-8 7h32m6-4h20m-110 6h15m4-2h18m82-12h12m4 0h9m47-12h25m-10-3h10m-19 7h38" stroke-width=".65"/>
+    <!-- Lantern, gallery and tapered stone tower -->
+    <path d="m197 62 4-34h11l5 34z" fill="#fffbf2"/>
+    <path d="m207 29 5-1 5 34h-8z" fill="url(#hatch)"/>
+    <path d="m200 40 13-2 1 6-15 2zM198 56l17-3 1 6-19 2zM198 26h17l-3 4h-11z" fill="#974029"/>
+    <path d="M201 25V15h11v10m-8-9v8m5-8v8m-12 1v-4h19v4m-16-4v4m13-4v4m-15 0h17m-9-17v4"/>
+    <path d="m199 15 7-5 8 5zM203 34h1v3h-1zm-1 14h1v3h-1z" fill="#863b28"/>
+    <!-- Boathouse and headland -->
+    <path d="M220 64V53l6-6 6 6v10m0-10h12v12m-19-10h2v5h-2zm11-1h2v3h-2z"/>
+    <path d="m226 47 12 1 7 5h-13z" fill="#98422c"/>
+    <path d="m152 77 9-3 4-5 12-3 3-3 11-1 4-4 14 2 9-1 8 3 5-2 13 2 6 4 12 1 8 5 9-1 14 6z" fill="url(#hatch)"/>
+    <path d="m170 76 7-6 11-3 7-7-4 10 13-6-6 8 12-7 4 2 7-5-3 7 9-4-1 7 10-7 4 6 17 1 6 5h-96z" fill="#9c452a"/>
+    <path d="m157 78 15-2 5 2 5-3 10-2 6 6 14-2 5 3 11-5 10 3 7-2 10 4m-52-10 7-6m19 7 6-4m12 7 7-1" stroke="#fae2c7"/>
+    <path d="M151 80h27m5 1h49m7-2h41m-109 4h14m2 1h29m-41 4h20m15 5h31m16-4h7M112 103h8m20-3h9" stroke-width="1.5"/>
+    <path d="M35 68h5m-32 9h29m-17 5h10m16 5h9m196 5h10m-96 6h7m41 0h8m-16 3h4m-89-13h7" stroke-width=".65"/>
+  </g>
+</svg>

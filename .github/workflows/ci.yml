@@ -25,3 +25,15 @@ jobs:
       - run: rustc --version
       - run: rustup target add thumbv7em-none-eabi
       - run: cargo check --locked -p reader-core --target thumbv7em-none-eabi
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked --root target/web-tools
+      - run: ./platforms/web/build.sh
+      - run: node --test platforms/web/reader.test.mjs

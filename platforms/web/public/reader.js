@@ -1,0 +1,238 @@
+import init, { Reader } from './rustle_web.js';
+
+const $ = id => document.getElementById(id);
+const canvas = document.querySelector('canvas');
+const context = canvas.getContext('2d');
+const progress = $('progress');
+const viewport = $('viewport');
+let reader, source, total, pixels;
+let anchor = 0;
+let size = matchMedia('(max-width: 600px)').matches ? 19 : 22;
+let layoutTimer, indexTimer, errorTimer;
+let loadId = 0;
+
+function showError(message) {
+  $('error').textContent = message;
+  $('error').hidden = false;
+  clearTimeout(errorTimer);
+  errorTimer = setTimeout(() => $('error').hidden = true, 5000);
+}
+
+// Gray8 already contains every glyph and line break. Map coverage to
+// transparent ink so the CSS paper color can change without repagination.
+function paint() {
+  if (!pixels) return;
+  const image = context.createImageData(canvas.width, canvas.height);
+  const color = getComputedStyle(canvas).color.match(/\d+/g).map(Number);
+  for (let i = 0, p = 0; i < pixels.length; i++, p += 4) {
+    image.data[p] = color[0];
+    image.data[p + 1] = color[1];
+    image.data[p + 2] = color[2];
+    image.data[p + 3] = 255 - pixels[i];
+  }
+  context.putImageData(image, 0, 0);
+}
+
+function controls() {
+  const page = reader.page;
+  $('back').disabled = page === 1;
+  $('forward').disabled = reader.last;
+  $('number').textContent = total ? `Page ${page} of ${total}` : `Page ${page}`;
+  progress.disabled = !total || total === 1;
+  progress.max = total || page;
+  progress.value = page;
+  progress.setAttribute('aria-valuetext', $('number').textContent);
+  const percent = total ? 100 * page / total : 0;
+  $('percent').textContent = total ? Math.round(percent) + '%' : '…';
+  progress.style.setProperty('--fill', percent + '%');
+}
+
+function draw() {
+  $('frontispiece').style.visibility = reader.page === 1 ? 'visible' : 'hidden';
+  pixels = reader.render();
+  paint();
+  $('content').textContent = reader.content;
+  $('status').hidden = true;
+  controls();
+}
+
+// Give input events a chance to run while building the optional page index.
+// Reflow retains a byte anchor, including across several successive resizes.
+function indexPages() {
+  const deadline = performance.now() + 6;
+  do {
+    total = reader.index_more(2);
+    if (anchor && reader.page === 1) {
+      const target = reader.page_at(anchor);
+      if (target && reader.go_to_page(target)) draw();
+    }
+  } while (!total && performance.now() < deadline);
+  if (total) controls();
+  else indexTimer = setTimeout(indexPages, 0);
+}
+
+function layout() {
+  if (source === undefined) return;
+  const scale = 2;
+  const width = viewport.clientWidth * scale;
+  const height = viewport.clientHeight * scale;
+  if (!width || !height) return;
+  const gap = Math.round(size * scale * Number($('spacing').value));
+  let next;
+  try {
+    const inset = $('frontispiece').offsetHeight * scale;
+    next = new Reader(source, width, height, scale * size, 2, gap, inset);
+  } catch (error) {
+    showError(error.message);
+    return;
+  }
+  clearTimeout(indexTimer);
+  reader?.free();
+  reader = next;
+  canvas.width = width;
+  canvas.height = height;
+  total = reader.index_more(0);
+  draw();
+  if (!total) indexPages();
+}
+
+function openBook(text, filename, title = '') {
+  source = text;
+  anchor = 0;
+  $('filename').textContent = filename;
+  document.title = (title || filename) + ' — Rustle';
+  document.querySelector('h1').textContent = title;
+  $('frontispiece').hidden = !title;
+  $('error').hidden = true;
+  layout();
+}
+
+function navigate(action) {
+  if (!reader || !action(reader)) return;
+  anchor = reader.start;
+  draw();
+}
+function turn(forward) {
+  navigate(book => book.turn(forward));
+}
+
+$('back').onclick = () => turn(false);
+$('forward').onclick = () => turn(true);
+progress.oninput = () => {
+  const page = Math.max(1, progress.valueAsNumber);
+  progress.value = page;
+  navigate(book => book.go_to_page(page));
+};
+let touchX;
+viewport.onpointerdown = event => { touchX = event.clientX; };
+viewport.onpointercancel = () => { touchX = undefined; };
+viewport.onpointerup = event => {
+  if (touchX === undefined || event.button !== 0 || !event.isPrimary) return;
+  const dx = event.clientX - touchX;
+  touchX = undefined;
+  if (Math.abs(dx) > 40) turn(dx < 0);
+  else if (Math.abs(dx) < 8) turn(event.clientX > viewport.getBoundingClientRect().left + viewport.clientWidth / 2);
+};
+
+function settings(open) {
+  $('settings').hidden = !open;
+  $('type').setAttribute('aria-expanded', open);
+}
+$('type').onclick = () => settings($('settings').hidden);
+document.addEventListener('click', event => {
+  if (!event.target.closest('#type, #settings')) settings(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') settings(false);
+  if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input, select, #settings')) return;
+  if (['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(event.key)) {
+    event.preventDefault();
+    turn(event.key === 'ArrowRight' || event.key === 'PageDown');
+  }
+});
+function changeSize(delta) {
+  size = Math.min(34, Math.max(14, size + delta));
+  $('size').value = size;
+  $('smaller').disabled = size <= 14;
+  $('larger').disabled = size >= 34;
+  if (delta) layout();
+}
+changeSize(0);
+$('smaller').onclick = () => changeSize(-1);
+$('larger').onclick = () => changeSize(1);
+$('spacing').onchange = layout;
+document.querySelector('fieldset').onchange = event => {
+  document.documentElement.dataset.theme = event.target.value;
+  paint();
+};
+
+$('expand').hidden = !document.fullscreenEnabled;
+$('expand').onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {
+    showError('Full screen is unavailable in this browser.');
+  }
+};
+document.onfullscreenchange = () => {
+  const active = Boolean(document.fullscreenElement);
+  const label = active ? 'Exit full screen' : 'Enter full screen';
+  $('expand').title = label;
+  $('expand').setAttribute('aria-label', label);
+  $('expand').querySelector('path').setAttribute('d', active
+    ? 'M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5'
+    : 'M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5');
+};
+
+async function openFile(file) {
+  if (!file) return;
+  const id = ++loadId;
+  try {
+    const bytes = await file.arrayBuffer();
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (text.includes('\0')) throw new Error();
+    if (id !== loadId) return;
+    if (!text.trim()) return showError('This file has no readable text.');
+    await ready;
+    if (id === loadId) openBook(text, file.name);
+  } catch {
+    if (id === loadId) showError('Could not open this file. Choose a UTF-8 plain text file.');
+  }
+}
+$('open').onclick = () => $('file').click();
+$('file').onchange = event => {
+  openFile(event.target.files[0]);
+  event.target.value = '';
+};
+document.ondragover = event => {
+  event.preventDefault();
+  if (event.dataTransfer.types.includes('Files')) $('drop').hidden = false;
+};
+document.ondragleave = event => {
+  if (!event.relatedTarget) $('drop').hidden = true;
+};
+document.ondrop = event => {
+  event.preventDefault();
+  $('drop').hidden = true;
+  openFile(event.dataTransfer.files[0]);
+};
+
+new ResizeObserver(() => {
+  clearTimeout(layoutTimer);
+  if (canvas.width !== viewport.clientWidth * 2 || canvas.height !== viewport.clientHeight * 2) {
+    layoutTimer = setTimeout(layout, 100);
+  }
+}).observe(viewport);
+
+const ready = init();
+try {
+  await ready;
+  const response = await fetch('./the-tide-clock.txt');
+  if (!response.ok) throw new Error();
+  const sample = await response.text();
+  const [title, ...body] = sample.split(/\r?\n/);
+  if (source === undefined) openBook(body.join('\n').trimStart(), 'the-tide-clock.txt', title);
+} catch {
+  $('status').textContent = 'Could not load the reader. Check the web build and reload.';
+}

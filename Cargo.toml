@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/reader-core", "platforms/desktop"]
+members = ["crates/reader-core", "platforms/desktop", "platforms/web"]
 resolver = "3"
 
 [workspace.package]

@@ -2,7 +2,7 @@
 //! to the original UTF-8 bytes, including whitespace consumed by wrapping.
 use crate::{Frame, Input, View};
 use ab_glyph::{Font, FontRef, GlyphId, PxScaleFont, ScaleFont, point};
-use alloc::vec::Vec;
+use alloc::{borrow::Cow, vec::Vec};
 use core::{fmt, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -46,27 +46,40 @@ impl core::error::Error for TextError {}
 
 type Typeface<'a> = PxScaleFont<FontRef<'a>>;
 
-/// Borrows the book and font. Only the current page's line ends and one
-/// byte offset per preceding page are retained. Rebuild to change geometry.
+/// Owns or borrows text and borrows the font. Retains one byte offset per
+/// indexed page and line ends for the visible page only.
 pub struct TextReader<'a> {
-    text: &'a str,
+    text: Cow<'a, str>,
     font: Typeface<'a>,
     margin: usize,
     width: f32,
     stride: usize,
     rows: usize,
-    history: Vec<usize>,
-    start: usize,
+    first_rows: usize,
+    first_inset: usize,
+    page_ends: Vec<usize>,
+    page: usize,
     ends: Vec<usize>,
 }
 
 impl<'a> TextReader<'a> {
     /// Use the same panel dimensions for layout and subsequent renders.
     pub fn new(
-        text: &'a str,
+        text: impl Into<Cow<'a, str>>,
         font_bytes: &'a [u8],
         frame: &Frame,
         style: TextStyle,
+    ) -> Result<Self, TextError> {
+        Self::with_first_page_inset(text, font_bytes, frame, style, 0)
+    }
+
+    /// Reserve extra space above the first line for a host-drawn heading.
+    pub fn with_first_page_inset(
+        text: impl Into<Cow<'a, str>>,
+        font_bytes: &'a [u8],
+        frame: &Frame,
+        style: TextStyle,
+        inset: u16,
     ) -> Result<Self, TextError> {
         if style.font_size == 0 {
             return Err(TextError::InvalidSize);
@@ -81,7 +94,8 @@ impl<'a> TextReader<'a> {
         let margin = usize::from(style.margin);
         let width = frame.width().saturating_sub(2 * margin);
         let height = frame.height().saturating_sub(2 * margin);
-        if width == 0 || (height as f32) < scale {
+        let first_inset = usize::from(inset);
+        if width == 0 || (height.saturating_sub(first_inset) as f32) < scale {
             return Err(TextError::PageTooSmall);
         }
         let whole = scale as usize;
@@ -89,14 +103,16 @@ impl<'a> TextReader<'a> {
         let stride = line_height + usize::from(style.line_gap);
         let rows = 1 + (height - line_height) / stride;
         let mut reader = Self {
-            text,
+            text: text.into(),
             font,
             margin,
             width: width as f32,
             stride,
             rows,
-            history: Vec::new(),
-            start: 0,
+            first_rows: 1 + (height - first_inset - line_height) / stride,
+            first_inset,
+            page_ends: Vec::new(),
+            page: 0,
             ends: Vec::new(),
         };
         reader.layout(0);
@@ -105,53 +121,99 @@ impl<'a> TextReader<'a> {
 
     /// Includes consumed line separators. Empty input has one empty page.
     pub fn page_range(&self) -> Range<usize> {
-        self.start..self.ends.last().copied().unwrap_or(self.start)
+        self.start_of(self.page)..self.page_ends[self.page]
     }
 
-    fn layout(&mut self, start: usize) {
-        self.start = start;
-        self.ends.clear();
-        let mut at = start;
-        while at < self.text.len() && self.ends.len() < self.rows {
-            at += line_len(&self.font, &self.text[at..], self.width);
-            self.ends.push(at);
+    pub fn page_text(&self) -> &str {
+        &self.text[self.page_range()]
+    }
+
+    fn start_of(&self, page: usize) -> usize {
+        if page == 0 {
+            0
+        } else {
+            self.page_ends[page - 1]
         }
+    }
+
+    fn lines(&self, mut at: usize) -> impl Iterator<Item = usize> + '_ {
+        let rows = if at == 0 { self.first_rows } else { self.rows };
+        core::iter::from_fn(move || {
+            if at == self.text.len() {
+                return None;
+            }
+            at += line_len(&self.font, &self.text[at..], self.width);
+            Some(at)
+        })
+        .take(rows)
+    }
+
+    // The caller has either indexed this page or reached it via Next.
+    fn layout(&mut self, page: usize) {
+        self.page = page;
+        let mut ends = core::mem::take(&mut self.ends);
+        ends.clear();
+        ends.extend(self.lines(self.start_of(page)));
+        if page == self.page_ends.len() {
+            self.page_ends.push(ends.last().copied().unwrap_or(0));
+        }
+        self.ends = ends;
+    }
+
+    /// Index up to `limit` additional pages without moving or drawing.
+    /// Returns the total page count once the end is known.
+    pub fn index_more(&mut self, limit: usize) -> Option<usize> {
+        for _ in 0..limit {
+            let start = self.start_of(self.page_ends.len());
+            if start == self.text.len() {
+                break;
+            }
+            let end = self.lines(start).last()?;
+            self.page_ends.push(end);
+        }
+        (self.page_ends.last() == Some(&self.text.len())).then_some(self.page_ends.len())
+    }
+
+    /// Select an indexed page by its one-based number.
+    pub fn go_to_page(&mut self, number: usize) -> bool {
+        if number == 0 || number > self.page_ends.len() || number == self.page + 1 {
+            return false;
+        }
+        self.layout(number - 1);
+        true
+    }
+
+    /// Find the indexed page containing a source byte after reflow.
+    pub fn page_at(&self, byte: usize) -> Option<usize> {
+        let page = self.page_ends.partition_point(|&end| end <= byte);
+        (page < self.page_ends.len()).then_some(page + 1)
     }
 }
 
 impl View for TextReader<'_> {
     fn page_number(&self) -> Option<usize> {
-        Some(self.history.len() + 1)
+        Some(self.page + 1)
     }
 
     fn handle(&mut self, input: Input) -> bool {
-        let start = match input {
-            Input::Previous => {
-                let Some(start) = self.history.pop() else {
-                    return false;
-                };
-                start
+        match input {
+            Input::Previous => self.go_to_page(self.page),
+            Input::Next if self.page_range().end < self.text.len() => {
+                self.layout(self.page + 1);
+                true
             }
-            Input::Next => {
-                let end = self.page_range().end;
-                if end == self.text.len() {
-                    return false;
-                }
-                self.history.push(self.start);
-                end
-            }
-        };
-        self.layout(start);
-        true
+            Input::Next => false,
+        }
     }
 
     fn render(&self, frame: &mut Frame) {
         for row in frame.rows_mut() {
             row.fill(255);
         }
-        let mut start = self.start;
+        let mut start = self.start_of(self.page);
+        let top = self.margin + if self.page == 0 { self.first_inset } else { 0 };
         for (row, &end) in self.ends.iter().enumerate() {
-            let baseline = (self.margin + row * self.stride) as f32 + self.font.ascent();
+            let baseline = (top + row * self.stride) as f32 + self.font.ascent();
             let mut pen = Pen::default();
             for ch in self.text[start..end].trim_end().chars() {
                 let Some((id, x)) = pen.advance(&self.font, ch) else {
@@ -351,6 +413,37 @@ mod tests {
         assert!(!book.handle(Input::Previous));
         book.render(&mut panel);
         assert!(panel.pixels().iter().all(|&v| v == 255));
+    }
+
+    #[test]
+    fn indexing_preserves_the_visible_page_and_respects_the_first_inset() {
+        let mut panel = frame(130, 78);
+        let style = TextStyle {
+            font_size: 20,
+            margin: 0,
+            line_gap: 4,
+        };
+        let text = "Ä\nB\nC\nD\nE\nF";
+        let mut book = TextReader::with_first_page_inset(text, FONT, &panel, style, 52).unwrap();
+        assert_eq!(book.page_text(), "Ä\n");
+        assert_eq!(book.index_more(1), None);
+        assert_eq!(book.page_at(2), Some(1));
+        assert_eq!(book.page_at(3), Some(2));
+        assert_eq!(book.page_at(text.len() - 1), None);
+        assert!(!book.go_to_page(3));
+        assert_eq!(book.index_more(2), Some(3));
+        assert_eq!(book.page_at(text.len() - 1), Some(3));
+        assert_eq!(book.page_at(text.len()), None);
+        assert_eq!(book.page_number(), Some(1));
+        book.render(&mut panel);
+        assert!(panel.pixels()[..52 * 130].iter().all(|p| *p == 255));
+        assert!(book.go_to_page(3));
+        assert_eq!(book.page_text(), "E\nF");
+        assert!(book.handle(Input::Previous));
+        assert_eq!(book.page_text(), "B\nC\nD\n");
+        assert!(book.go_to_page(1));
+        assert_eq!(book.page_text(), "Ä\n");
+        assert!(!book.go_to_page(0));
     }
 
     #[test]

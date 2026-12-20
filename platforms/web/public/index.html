@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rustle</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="reader.css">
+  <script type="module" src="reader.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="mark.svg" width="37" height="37" alt="">Rustle</div>
+    <div class="document">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8m-8 4h6"/></svg>
+      <span id="filename">the-tide-clock.txt</span>
+    </div>
+    <nav aria-label="Reader controls">
+      <button id="type" aria-label="Reading settings" aria-expanded="false" aria-controls="settings" title="Reading settings">
+        Aa<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <section id="settings" aria-label="Reading settings" hidden>
+        <div class="setting">
+          Text size
+          <div class="stepper">
+            <button id="smaller" aria-label="Smaller text">−</button>
+            <output id="size">22</output>
+            <button id="larger" aria-label="Larger text">+</button>
+          </div>
+        </div>
+        <div class="setting">
+          <label for="spacing">Line spacing</label>
+          <select id="spacing">
+            <option value="0.18">Compact</option>
+            <option value="0.39" selected>Regular</option>
+            <option value="0.64">Relaxed</option>
+          </select>
+        </div>
+        <fieldset>
+          <legend>Page color</legend>
+          <label><input type="radio" name="theme" value="light">White</label>
+          <label><input type="radio" name="theme" value="paper" checked>Paper</label>
+          <label><input type="radio" name="theme" value="night">Dark</label>
+        </fieldset>
+      </section>
+      <button id="expand" aria-label="Enter full screen" title="Enter full screen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg>
+      </button>
+      <button id="open">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h6a2 2 0 0 1 2 2v1M3 18l2.6-7A1.6 1.6 0 0 1 7 10h14a1 1 0 0 1 1 1.4l-2.6 7.3A2 2 0 0 1 17.5 20H5a2 2 0 0 1-2-2Z"/></svg>
+        Open file
+      </button>
+      <input type="file" accept=".txt,text/plain" id="file" hidden>
+    </nav>
+  </header>
+  <main aria-label="Plain text reader">
+    <article id="paper" aria-label="Reading page">
+      <div id="viewport">
+        <div id="frontispiece" hidden>
+          <img src="coast.svg" alt="" width="320" height="110">
+          <h1></h1>
+        </div>
+        <canvas aria-hidden="true"></canvas>
+        <div id="content" class="sr-only"></div>
+      </div>
+      <p id="status" role="status">Opening book…</p>
+    </article>
+    <button class="arrow" id="back" aria-label="Previous page" title="Previous page (←)" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7"/></svg>
+    </button>
+    <button class="arrow" id="forward" aria-label="Next page" title="Next page (→)" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 5 7 7-7 7"/></svg>
+    </button>
+    <footer>
+      <span id="number" aria-live="polite"></span>
+      <input id="progress" type="range" min="0" max="1" value="1" aria-label="Go to page" disabled>
+      <span id="percent"></span>
+    </footer>
+  </main>
+  <div id="drop" hidden>Drop a text file to read</div>
+  <div id="error" role="alert" hidden></div>
+</body>
+</html>
