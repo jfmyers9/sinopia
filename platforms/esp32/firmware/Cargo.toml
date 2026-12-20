@@ -1,0 +1,28 @@
+# Keep Xtensa's build-std and ESP-IDF dependencies out of host builds.
+[workspace]
+
+[package]
+name = "sinopia-s3"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[dependencies]
+sinopia-esp32 = { path = ".." }
+esp-idf-sys = "0.39"
+
+[build-dependencies]
+embuild = { version = "0.33", features = ["espidf"] }
+
+[package.metadata.esp-idf-sys]
+esp_idf_version = "v5.5.5"
+esp_idf_install_clang = false
+
+[profile.release]
+opt-level = "s"
+debug = 1
+
+[features]
+# Print a complete, lossless frame for the desktop comparison script.
+dump-frame = []

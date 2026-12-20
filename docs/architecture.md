@@ -292,15 +292,29 @@ replace the WASM reader, explicitly free the previous instance and use the
 current source byte to restore the passage. Changing colors only repaints
 the existing pixel snapshot.
 
+## ESP32-S3 adapter
+
+The [sample](../platforms/esp32/src/lib.rs) uses the same `Publication`,
+`TextReader` and Mono1 frame as desktop. It borrows a flash-resident EPUB
+and font, uses embedded limits and checks a volatile progress round trip.
+A callback marks allocation, open, layout and render without adding ESP-IDF
+dependencies to the engine. The [firmware](../platforms/esp32/firmware/src/main.rs)
+checks the pixel address, samples the two heaps and main task stack, then
+releases the frame. A separate Cargo workspace keeps Xtensa, the SDK and
+its FFI out of stable host builds.
+
+The [verification guide](../platforms/esp32/README.md) covers comparing a
+UART capture against the desktop simulator and interpreting the readings.
+SD storage, input, power management and panel presentation are still pending.
+
 ## Dependency decisions
 
-The desktop, font and EPUB rows describe current dependencies. The remaining
-choices are candidates for measured experiments.
+The drawing adapter is a candidate for a future experiment.
 
 | Area | Decision and validation |
 | --- | --- |
 | Desktop | [winit](https://docs.rs/winit/0.30.13/winit/) handles events. [softbuffer](https://docs.rs/softbuffer/0.4.6/softbuffer/) presents CPU pixels. This avoids a system SDL2 installation or a bundled SDL build. Keep SDL2 as an alternative if input or window portability becomes a problem. |
-| ESP32-S3 | Start with [ESP-IDF Rust bindings](https://github.com/esp-rs/esp-idf-hal) and use [esp-idf-svc](https://github.com/esp-rs/esp-idf-svc) when an IDF service is needed. This allows a standard-library host around the portable engine. Revisit [esp-hal](https://docs.espressif.com/projects/rust/esp-hal/latest/esp32s3/esp_hal/) if measured power or memory costs justify a bare-metal port. |
+| ESP32-S3 | [esp-idf-sys](https://github.com/esp-rs/esp-idf-sys) binds ESP-IDF 5.5.5 for the standard-library host. Evaluate a HAL when connecting the panel and SD card. |
 | Drawing | Plain scanlines suffice for calibration. Evaluate an [embedded-graphics](https://docs.rs/embedded-graphics/) DrawTarget adapter when UI primitives are needed. Keep glyph coverage blending and physical refresh separate. |
 | Fonts | `ab_glyph` with `libm` supports borrowed outline fonts and grayscale rasterization without `std`. Evaluate [rustybuzz](https://docs.rs/rustybuzz/) for shaping bounded runs. Measure peak allocations, glyph cache costs and cold/warm page times on the S3 before adding caching. |
 | EPUB | `tinyzip` indexes stored and deflated entries. `miniz_oxide` expands DEFLATE data with a size limit and `crc32fast` checks each read. `xmlparser` supplies borrowed tokens and `percent-encoding` decodes local resource paths. |
@@ -316,15 +330,14 @@ choices are candidates for measured experiments.
   to flush progress to limit flash writes.
 
 Split out document, layout and rendering crates as those boundaries acquire
-implementations. A future ESP toolchain belongs in its platform directory
-so a desktop checkout stays on stable Rust.
+implementations.
 
 ## Next hardware tests
 
 1. **Waveshare first.** Verify the [board revision and wiring](https://docs.waveshare.com/ESP32-S3-ePaper-3.97).
-   The S3 needs the [Xtensa toolchain](https://docs.espressif.com/projects/rust/book/getting-started/toolchain.html).
-   Build a small ESP-IDF app that calls the shared card renderer. Compare
-   pre-conversion pixel bytes with the desktop fixture. Pack to the panel's
+   Check flash and PSRAM configuration before running the S3 sample.
+   Compare its UART dump with desktop, then add the calibration cards
+   at the Waveshare geometry. Pack to the panel's
    supported format, verify orientation and polarity, then record memory,
    render time and time until the panel is ready. Repeat both directions.
 2. **Kindle alongside KOReader.** Identify the exact model, firmware and

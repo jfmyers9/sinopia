@@ -3,6 +3,7 @@ members = [
     "crates/sinopia-core",
     "crates/sinopia-storage",
     "platforms/desktop",
+    "platforms/esp32",
     "platforms/web",
     "vendor/tinyzip",
 ]

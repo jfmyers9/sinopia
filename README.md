@@ -8,6 +8,8 @@ local storage.
 You can read in a native desktop window or in a browser via WebAssembly, and
 export pages from the desktop CLI without opening a window. The X4 Pro and
 Kindle are planned e-paper targets for the same reading engine.
+The [ESP32-S3 firmware](platforms/esp32/README.md)
+renders a sample EPUB page into a 1-bit framebuffer in PSRAM.
 
 ## Read in the browser
 
@@ -198,6 +200,13 @@ panel waveforms, ghosting, touch controllers or timing. The optional frame budge
 pixel payload before allocation. It excludes allocator overhead, OS window
 buffers and the rest of the program.
 
+## Verify the ESP32-S3 sample
+
+Run `python3 platforms/esp32/verify.py` with stable Rust to compare the
+host build of the adapter with the desktop simulator. The [firmware guide](platforms/esp32/README.md)
+covers building with ESP-IDF, running in QEMU and checking all 48,000 bytes
+from UART against the same reference. This test stops before panel transfer.
+
 ## Develop
 
 Rustup selects the same [pinned toolchain](rust-toolchain.toml) for local
@@ -206,11 +215,13 @@ merging changes.
 
 ```sh
 cargo fmt --all --check
+cargo fmt --manifest-path platforms/esp32/firmware/Cargo.toml --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked --workspace --no-default-features
+python3 platforms/esp32/verify.py
 rustup target add thumbv7em-none-eabi
-cargo check --locked -p sinopia-core -p sinopia-storage --target thumbv7em-none-eabi
+cargo check --locked -p sinopia-core -p sinopia-storage -p sinopia-esp32 --target thumbv7em-none-eabi
 ```
 
 - [sinopia-core](crates/sinopia-core/src/lib.rs) holds the platform contracts,
@@ -221,6 +232,9 @@ cargo check --locked -p sinopia-core -p sinopia-storage --target thumbv7em-none-
   WASM. The [browser host](platforms/web/public/reader.js) handles input and Canvas.
 - [sinopia](platforms/desktop/src/main.rs) runs the native window
   or exports a frame without opening a window.
+- [sinopia-esp32](platforms/esp32/src/lib.rs) runs the sample with embedded
+  limits. The [ESP-IDF host](platforms/esp32/firmware/src/main.rs) checks
+  memory placement and records heap and stack usage.
 - [Architecture and validation](docs/architecture.md) records the choices,
   deferred dependencies and next hardware tests.
 
