@@ -1,4 +1,4 @@
-# Rustle
+# Sinopia
 
 A portable Rust e-reader for small e-paper devices. The same `no_std` Rust
 core lays out and renders reflowable EPUBs and UTF-8 plain text in a browser via WebAssembly,
@@ -54,7 +54,7 @@ Use **←** and **→**, or click the left or right half of the window, to turn
 pages. **Esc** quits. Resizing scales the preview while keeping the simulated
 panel fixed. The window title shows the page within the current EPUB chapter.
 Use `--chapter N` to jump directly to a linear XHTML spine item. Use
-`--page N` for a page across the whole book. Rustle reuses available
+`--page N` for a page across the whole book. Sinopia reuses available
 chapter indexes and paginates the remaining text as needed. Both start at 1. Pagination depends on the font, size and profile.
 
 The default typeface is [Liberation Serif Regular 2.1.5](assets/fonts/LICENSE).
@@ -63,44 +63,47 @@ size is 24 panel pixels on X4 Pro and Waveshare, 42 on PW5 and 44 on PW6.
 
 ## Local reading progress
 
-Rustle saves your place when you turn a page or jump within a book.
+Sinopia saves your place when you turn a page or jump within a book.
 Reopen the book to resume at the same passage, even after changing the font
 or display size. A renamed copy with the same content shares the position.
 Editing the text can give the book a new identity.
 
-- **Desktop** saves a small file per book. Set `RUSTLE_PROGRESS_DIR` to
-  choose a directory. Otherwise Rustle uses `$XDG_STATE_HOME/rustle/progress`
-  when set, then `~/Library/Application Support/Rustle/progress` on macOS or
-  `~/.local/state/rustle/progress` elsewhere. In a window, `--page` or
+- **Desktop** saves a small file per book. Set `SINOPIA_PROGRESS_DIR` to
+  choose a directory. Otherwise Sinopia uses `$XDG_STATE_HOME/sinopia/progress`
+  when set, then `~/Library/Application Support/Sinopia/progress` on macOS or
+  `~/.local/state/sinopia/progress` elsewhere. In a window, `--page` or
   `--chapter` sets a new saved starting point. Use `--page 1` to start over.
-  PGM exports ignore progress and leave it unchanged.
+  Sinopia also reads progress from the previous Rustle directory and honors
+  `RUSTLE_PROGRESS_DIR` as a fallback. PGM exports ignore progress.
 - **Web** stores a book identifier and position in this site's `localStorage`.
-  Use the same browser profile, hostname and port to resume. Clearing site data
-  removes these records. Persistent caching of EPUB text is optional.
+  Use the same browser profile, hostname and port to resume, including when
+  upgrading from Rustle. Clearing site data removes these records.
 
 Progress stays local to each installation or browser. There is no syncing.
 If storage is unavailable, you can continue reading. When older EPUB saves
 exist, opening a book without a new save can require a one-time scan of its
 chapters to recover the old position. Subsequent opens use the new key.
+The updated sample EPUB has a new book identity because its author credit changed.
 
 ## Local EPUB cache
 
-Rustle caches normalized text, heading styles and page indexes as you read.
+Sinopia caches normalized text, heading styles and page indexes as you read.
 Reopening the same EPUB can jump directly to cached passages. A different
 font or screen size reuses the text and calculates new page breaks. You
 still need the original EPUB. Clearing the cache leaves your progress intact.
 
 - **Desktop** enables caching in the window by default. The file
-  `rustle-epub-v1.cache` uses up to 48.75 MiB in `$XDG_CACHE_HOME/rustle`,
-  `~/Library/Caches/rustle` on macOS or `~/.cache/rustle` elsewhere.
-  Set `RUSTLE_CACHE_DIR` to choose a directory, including for headless
+  `sinopia-epub-v1.cache` uses up to 48.75 MiB in `$XDG_CACHE_HOME/sinopia`,
+  `~/Library/Caches/sinopia` on macOS or `~/.cache/sinopia` elsewhere.
+  Set `SINOPIA_CACHE_DIR` to choose a directory, including for headless
   exports. Set it to an empty string to disable caching. Close the reader
-  and delete the cache file to clear it.
+  and delete the cache file to clear it. `RUSTLE_CACHE_DIR` still works as a
+  fallback.
 - **Web** keeps a bounded cache in memory by default. Under **Aa**, enable
   **Cache EPUB text on this device** to retain text between visits in
   localStorage. Turning it off clears this site's saved cache entries.
 
-Cached text is readable on the device. Rustle skips missing or damaged
+Cached text is readable on the device. Sinopia skips missing or damaged
 records and continues from the original file. Cache capacity is shared
 across books, so older passages can be evicted.
 
@@ -110,7 +113,7 @@ The reader wraps left-to-right text with one font. Plain text preserves line
 breaks and blank lines and treats a tab as four spaces. Use one logical line
 per paragraph for reflow.
 
-Rustle reads the text of reflowable EPUB 2 and 3 books with UTF-8 XHTML.
+Sinopia reads the text of reflowable EPUB 2 and 3 books with UTF-8 XHTML.
 Each XHTML document in the linear reading order counts as a chapter.
 Empty documents keep their number and are skipped during page turns.
 The menu uses EPUB navigation labels or chapter numbers until a chapter
@@ -125,7 +128,7 @@ font fallback. Desktop reads selected ZIP entries from disk. The browser
 keeps the compressed archive in WASM memory. Both stream EPUB chapters
 in 4 KiB blocks and keep the visible page plus a sliding text window.
 A cache miss beyond that window can require decoding from the start of
-the chapter. Rustle checks the ZIP checksum when decoding reaches the end
+the chapter. Sinopia checks the ZIP checksum when decoding reaches the end
 of each chapter.
 
 The default safety limit is 8 MiB per expanded XHTML document. Adjust it with
@@ -174,16 +177,16 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked --workspace --no-default-features
 rustup target add thumbv7em-none-eabi
-cargo check --locked -p reader-core -p reader-storage --target thumbv7em-none-eabi
+cargo check --locked -p sinopia-core -p sinopia-storage --target thumbv7em-none-eabi
 ```
 
-- [reader-core](crates/reader-core/src/lib.rs) holds the platform contracts,
+- [sinopia-core](crates/sinopia-core/src/lib.rs) holds the platform contracts,
   grayscale frame, EPUB loader, text reader and calibration views. It uses `no_std` with `alloc`.
-- [reader-storage](crates/reader-storage/src/lib.rs) provides reusable filesystem,
+- [sinopia-storage](crates/sinopia-storage/src/lib.rs) provides reusable filesystem,
   browser and memory adapters. The memory store works with `no_std` and `alloc`.
-- [rustle-web](platforms/web/src/lib.rs) exposes the shared engine through
+- [sinopia-web](platforms/web/src/lib.rs) exposes the shared engine through
   WASM. The [browser host](platforms/web/public/reader.js) handles input and Canvas.
-- [rustle-desktop](platforms/desktop/src/main.rs) runs the native window
+- [sinopia](platforms/desktop/src/main.rs) runs the native window
   or exports a frame without opening a window.
 - [Architecture and validation](docs/architecture.md) records the choices,
   deferred dependencies and next hardware tests.
@@ -193,5 +196,5 @@ web, desktop, X4 Pro and Kindle using the shared engine.
 
 ## License
 
-Rustle is available under the [MIT License](LICENSE). The bundled Liberation
+Sinopia is available under the [MIT License](LICENSE). The bundled Liberation
 Serif font is available under the [SIL Open Font License 1.1](assets/fonts/LICENSE).

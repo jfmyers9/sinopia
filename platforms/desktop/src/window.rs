@@ -1,5 +1,5 @@
 use crate::Result;
-use reader_core::{Display, Frame, Input, View};
+use sinopia_core::{Display, Frame, Input, View};
 use softbuffer::{Context, Surface};
 use std::{num::NonZeroU32, rc::Rc};
 use winit::{
@@ -82,11 +82,11 @@ fn title(profile: &str, frame: &Frame, view: &dyn View) -> String {
     if let Some(page) = view.page_number() {
         return format!(
             "Page {page}  •  {}",
-            view.chapter_title().unwrap_or("Rustle")
+            view.chapter_title().unwrap_or("Sinopia")
         );
     }
     format!(
-        "Rustle  •  {profile}  •  {} × {}  •  ← / →",
+        "Sinopia  •  {profile}  •  {} × {}  •  ← / →",
         frame.width(),
         frame.height()
     )

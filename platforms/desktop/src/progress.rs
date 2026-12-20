@@ -1,27 +1,72 @@
 //! Policy for interactive desktop reading. Exports bypass this view entirely.
-use reader_core::{Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader, View};
-use reader_storage::FileProgressStore;
-use std::{env, fmt::Display, path::PathBuf};
+use sinopia_core::{
+    BookId, Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader, View,
+};
+use sinopia_storage::FileProgressStore;
+use std::{env, fmt::Display, io, path::PathBuf};
 
-pub fn local_store() -> Option<FileProgressStore> {
+pub struct LocalProgress {
+    current: FileProgressStore,
+    previous: Option<FileProgressStore>,
+}
+
+impl ProgressStore for LocalProgress {
+    type Error = io::Error;
+
+    fn has_legacy_epub(&self) -> io::Result<bool> {
+        if self.current.has_legacy_epub()? {
+            return Ok(true);
+        }
+        self.previous
+            .as_ref()
+            .map_or(Ok(false), FileProgressStore::has_legacy_epub)
+    }
+
+    fn load(&self, book: BookId) -> io::Result<Option<ReadingPosition>> {
+        match (self.current.load(book)?, &self.previous) {
+            (None, Some(previous)) => previous.load(book),
+            (position, _) => Ok(position),
+        }
+    }
+
+    fn save(&mut self, book: BookId, position: ReadingPosition) -> io::Result<()> {
+        self.current.save(book, position)
+    }
+}
+
+pub fn local_store() -> Option<LocalProgress> {
     let configured = |name| {
         env::var_os(name)
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     };
-    let directory = if let Some(dir) = configured("RUSTLE_PROGRESS_DIR") {
-        dir
-    } else if let Some(dir) = configured("XDG_STATE_HOME").filter(|p| p.is_absolute()) {
-        dir.join("rustle/progress")
-    } else {
-        let home = env::home_dir()?;
-        if cfg!(target_os = "macos") {
-            home.join("Library/Application Support/Rustle/progress")
+    if let Some(dir) =
+        configured("SINOPIA_PROGRESS_DIR").or_else(|| configured("RUSTLE_PROGRESS_DIR"))
+    {
+        return Some(LocalProgress {
+            current: FileProgressStore::new(dir),
+            previous: None,
+        });
+    }
+    let (root, name, previous) =
+        if let Some(dir) = configured("XDG_STATE_HOME").filter(|p| p.is_absolute()) {
+            (dir, "sinopia", "rustle")
         } else {
-            home.join(".local/state/rustle/progress")
-        }
-    };
-    Some(FileProgressStore::new(directory))
+            let home = env::home_dir()?;
+            if cfg!(target_os = "macos") {
+                (
+                    home.join("Library/Application Support"),
+                    "Sinopia",
+                    "Rustle",
+                )
+            } else {
+                (home.join(".local/state"), "sinopia", "rustle")
+            }
+        };
+    Some(LocalProgress {
+        current: FileProgressStore::new(root.join(name).join("progress")),
+        previous: Some(FileProgressStore::new(root.join(previous).join("progress"))),
+    })
 }
 
 pub fn resume_epub<S: ProgressStore<Error: Display>>(
@@ -37,7 +82,7 @@ pub fn resume_epub<S: ProgressStore<Error: Display>>(
             Some(pos)
         }
         Err(e) => {
-            eprintln!("rustle: could not read local progress: {e}");
+            eprintln!("sinopia: could not read local progress: {e}");
             None
         }
         _ => None,
@@ -60,7 +105,7 @@ impl<'a, S: ProgressStore<Error: Display>> ReadingView<'a, S> {
                     view.reader.restore_position(position);
                 }
                 Ok(None) => {}
-                Err(e) => eprintln!("rustle: could not read local progress: {e}"),
+                Err(e) => eprintln!("sinopia: could not read local progress: {e}"),
             }
         }
         view
@@ -71,7 +116,7 @@ impl<'a, S: ProgressStore<Error: Display>> ReadingView<'a, S> {
             .store
             .save(self.reader.book_id(), self.reader.position())
         {
-            eprintln!("rustle: could not save local progress: {e}");
+            eprintln!("sinopia: could not save local progress: {e}");
         }
     }
 }
@@ -79,7 +124,7 @@ impl<'a, S: ProgressStore<Error: Display>> ReadingView<'a, S> {
 impl<S: ProgressStore<Error: Display>> View for ReadingView<'_, S> {
     fn handle(&mut self, input: Input) -> bool {
         let changed = self.reader.try_turn(input).unwrap_or_else(|error| {
-            eprintln!("rustle: could not turn page: {error}");
+            eprintln!("sinopia: could not turn page: {error}");
             false
         });
         if changed {
@@ -104,18 +149,18 @@ impl<S: ProgressStore<Error: Display>> View for ReadingView<'_, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reader_core::TextStyle;
-    use reader_storage::MemoryProgressStore;
+    use sinopia_core::TextStyle;
+    use sinopia_storage::MemoryProgressStore;
 
     #[test]
     fn reopen_file_backed_epub_with_larger_font() {
-        use reader_storage::FileReader;
+        use sinopia_storage::FileReader;
         use std::{fs, time::SystemTime};
         let stamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = env::temp_dir().join(format!("rustle-reopen-{}-{stamp}", std::process::id()));
+        let dir = env::temp_dir().join(format!("sinopia-reopen-{}-{stamp}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let open = |size| {
             let path = concat!(
@@ -125,7 +170,10 @@ mod tests {
             let font = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
             let frame = Frame::new(480, 800, 384000).unwrap();
             let epub = Publication::open(FileReader::from(fs::File::open(path).unwrap())).unwrap();
-            let mut store = FileProgressStore::new(&dir);
+            let mut store = LocalProgress {
+                current: FileProgressStore::new(dir.join("sinopia")),
+                previous: Some(FileProgressStore::new(dir.join("previous"))),
+            };
             let saved = resume_epub(&epub, &mut store);
             let chapter = saved.and_then(|p| p.chapter).unwrap_or(0);
             let mut reader = TextReader::from_publication(
@@ -141,7 +189,9 @@ mod tests {
             }
             ReadingView::new(reader, store, false)
         };
-        fs::write(dir.join("dc980e9fc29d091d.position"), "1:1:0").unwrap();
+        let old = dir.join("previous/8ba99b939a7053a0.position");
+        fs::create_dir(dir.join("previous")).unwrap();
+        fs::write(&old, "1:1:0").unwrap();
         let saved = {
             let mut first = open(24);
             assert_eq!(first.chapter_title(), Some("The Green Buoy"));
@@ -156,6 +206,11 @@ mod tests {
         assert_eq!(next.chapter_title(), Some("The Green Buoy"));
         assert!(next.reader.page_range().contains(&saved));
         assert_eq!(open(24).page_number(), Some(2));
+        assert!(
+            dir.join(format!("sinopia/{}.position", next.reader.book_id()))
+                .is_file()
+        );
+        assert_eq!(fs::read_to_string(old).unwrap(), "1:1:0");
         fs::remove_dir_all(dir).unwrap();
     }
 

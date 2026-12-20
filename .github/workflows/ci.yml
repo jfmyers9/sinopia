@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustc --version
       - run: rustup target add thumbv7em-none-eabi
-      - run: cargo check --locked -p reader-core -p reader-storage --target thumbv7em-none-eabi
+      - run: cargo check --locked -p sinopia-core -p sinopia-storage --target thumbv7em-none-eabi
 
   web:
     runs-on: ubuntu-latest

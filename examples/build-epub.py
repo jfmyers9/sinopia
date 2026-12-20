@@ -39,7 +39,7 @@ with ZipFile(base.with_suffix(".epub"), "w") as book:
     add("OPS/package/book.opf", f'''<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="id">urn:uuid:d9a1cc3e-7fda-428e-a188-493fbade048c</dc:identifier>
-<dc:title>{title}</dc:title><dc:creator>Rustle</dc:creator><dc:language>en</dc:language>
+<dc:title>{title}</dc:title><dc:creator>Sinopia</dc:creator><dc:language>en</dc:language>
 <meta property="dcterms:modified">2026-12-20T00:00:00Z</meta></metadata>
 <manifest><item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>
 {"".join(reversed(items))}</manifest>

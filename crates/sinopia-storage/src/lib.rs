@@ -5,7 +5,7 @@ extern crate alloc;
 
 use alloc::collections::BTreeMap;
 use core::convert::Infallible;
-use reader_core::{BookId, ProgressStore, ReadAt, ReadingPosition};
+use sinopia_core::{BookId, ProgressStore, ReadAt, ReadingPosition};
 
 #[cfg(feature = "filesystem")]
 mod filesystem;
@@ -97,7 +97,7 @@ mod record {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reader_core::{Frame, TextReader, TextStyle};
+    use sinopia_core::{Frame, TextReader, TextStyle};
 
     fn id(text: &str) -> BookId {
         let font = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
@@ -152,7 +152,7 @@ mod tests {
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = env::temp_dir().join(format!("rustle-{}-{stamp}", std::process::id()));
+        let dir = env::temp_dir().join(format!("sinopia-{}-{stamp}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         exercise(FileProgressStore::new(&dir));
         let store = FileProgressStore::new(&dir);

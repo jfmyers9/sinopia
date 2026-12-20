@@ -1,5 +1,5 @@
 import { EpubCache } from './cache.mjs';
-import init, { EpubBook, Reader } from './rustle_web.js';
+import init, { EpubBook, Reader } from './sinopia_web.js';
 
 const $ = id => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -235,7 +235,7 @@ function openBook(book, filename, title = '') {
   }
 
   $('filename').textContent = label;
-  document.title = ((epub ? book.title : title) || filename) + ' — Rustle';
+  document.title = ((epub ? book.title : title) || filename) + ' — Sinopia';
   updatePages();
 }
 

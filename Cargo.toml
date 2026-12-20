@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/reader-core", "crates/reader-storage", "platforms/desktop", "platforms/web"]
+members = ["crates/sinopia-core", "crates/sinopia-storage", "platforms/desktop", "platforms/web"]
 resolver = "3"
 
 [workspace.package]

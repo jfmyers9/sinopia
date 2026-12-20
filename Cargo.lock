@@ -1017,28 +1017,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
-name = "reader-core"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "crc32fast",
- "miniz_oxide",
- "percent-encoding",
- "tinyzip",
- "unicode-segmentation",
- "xmlparser",
-]
-
-[[package]]
-name = "reader-storage"
-version = "0.1.0"
-dependencies = [
- "reader-core",
- "tinyzip",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "redox_syscall"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1098,25 +1076,6 @@ dependencies = [
  "libc",
  "linux-raw-sys 0.12.1",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "rustle-desktop"
-version = "0.1.0"
-dependencies = [
- "reader-core",
- "reader-storage",
- "softbuffer",
- "winit",
-]
-
-[[package]]
-name = "rustle-web"
-version = "0.1.0"
-dependencies = [
- "reader-core",
- "reader-storage",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -1209,6 +1168,47 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[package]]
+name = "sinopia"
+version = "0.1.0"
+dependencies = [
+ "sinopia-core",
+ "sinopia-storage",
+ "softbuffer",
+ "winit",
+]
+
+[[package]]
+name = "sinopia-core"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "crc32fast",
+ "miniz_oxide",
+ "percent-encoding",
+ "tinyzip",
+ "unicode-segmentation",
+ "xmlparser",
+]
+
+[[package]]
+name = "sinopia-storage"
+version = "0.1.0"
+dependencies = [
+ "sinopia-core",
+ "tinyzip",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "sinopia-web"
+version = "0.1.0"
+dependencies = [
+ "sinopia-core",
+ "sinopia-storage",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "slab"

@@ -1,7 +1,9 @@
 // The Rust adapter supplies bounded slot numbers and verifies every record.
 // Keep the default cache in this page. Only persist readable text on opt-in.
-const preference = 'rustle:keep-epub-text';
-const prefix = 'rustle:epub-cache:';
+const preference = 'sinopia:keep-epub-text';
+const prefix = 'sinopia:epub-cache:';
+const previousPreference = 'rustle:keep-epub-text';
+const previousPrefix = 'rustle:epub-cache:';
 
 export class EpubCache {
   #memory = new Map();
@@ -12,7 +14,8 @@ export class EpubCache {
   }
 
   get persistent() {
-    return this.#storage?.getItem(preference) === 'yes';
+    return (this.#storage?.getItem(preference) ??
+      this.#storage?.getItem(previousPreference)) === 'yes';
   }
 
   set persistent(enabled) {
@@ -22,10 +25,11 @@ export class EpubCache {
       for (const [slot, bytes] of this.#memory) this.#save(slot, bytes);
     } else {
       storage.removeItem(preference);
+      storage.removeItem(previousPreference);
       this.#memory.clear();
       for (let i = storage.length - 1; i >= 0; i--) {
         const key = storage.key(i);
-        if (key?.startsWith(prefix)) storage.removeItem(key);
+        if (key?.startsWith(prefix) || key?.startsWith(previousPrefix)) storage.removeItem(key);
       }
     }
   }
@@ -33,7 +37,7 @@ export class EpubCache {
   read(slot) {
     const cached = this.#memory.get(slot);
     if (cached || !this.persistent) return cached;
-    const value = this.#storage.getItem(prefix + slot);
+    const value = this.#storage.getItem(prefix + slot) ?? this.#storage.getItem(previousPrefix + slot);
     if (!value || value.length > 8192) return;
     return Uint8Array.from(atob(value), c => c.charCodeAt(0));
   }

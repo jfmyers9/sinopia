@@ -1,6 +1,9 @@
 use super::{BookId, ProgressStore, ReadingPosition, record};
 use wasm_bindgen::prelude::*;
 
+const PROGRESS_PREFIX: &str = "sinopia:progress:";
+const PREVIOUS_PROGRESS_PREFIX: &str = "rustle:progress:";
+
 #[wasm_bindgen]
 extern "C" {
     /// A host-provided Web Storage object, normally window.localStorage.
@@ -26,7 +29,7 @@ impl ProgressStore for WebStorage {
     fn has_legacy_epub(&self) -> Result<bool, JsValue> {
         for i in 0..self.length()? {
             if let Some(key) = self.key(i)?
-                && key.starts_with("rustle:progress:")
+                && (key.starts_with(PROGRESS_PREFIX) || key.starts_with(PREVIOUS_PROGRESS_PREFIX))
                 && self.get_item(&key)?.as_deref().is_some_and(record::legacy)
             {
                 return Ok(true);
@@ -36,13 +39,18 @@ impl ProgressStore for WebStorage {
     }
 
     fn load(&self, book: BookId) -> Result<Option<ReadingPosition>, JsValue> {
-        let value = self.get_item(&format!("rustle:progress:{book}"))?;
-        Ok(value.as_deref().and_then(record::decode))
+        for prefix in [PROGRESS_PREFIX, PREVIOUS_PROGRESS_PREFIX] {
+            let value = self.get_item(&format!("{prefix}{book}"))?;
+            if let Some(position) = value.as_deref().and_then(record::decode) {
+                return Ok(Some(position));
+            }
+        }
+        Ok(None)
     }
 
     fn save(&mut self, book: BookId, position: ReadingPosition) -> Result<(), JsValue> {
         self.set_item(
-            &format!("rustle:progress:{book}"),
+            &format!("{PROGRESS_PREFIX}{book}"),
             &record::encode(position),
         )
     }
@@ -61,12 +69,12 @@ extern "C" {
     fn write(this: &WebCache, slot: u32, bytes: &[u8]) -> Result<(), JsValue>;
 }
 
-impl reader_core::ReaderCache for WebCache {
-    fn load(&self, key: reader_core::CacheKey) -> Option<Vec<u8>> {
+impl sinopia_core::ReaderCache for WebCache {
+    fn load(&self, key: sinopia_core::CacheKey) -> Option<Vec<u8>> {
         self.read(key.slot(256, 16)).ok().flatten()
     }
 
-    fn store(&self, key: reader_core::CacheKey, bytes: &[u8]) {
+    fn store(&self, key: sinopia_core::CacheKey, bytes: &[u8]) {
         let _ = self.write(key.slot(256, 16), bytes);
     }
 }

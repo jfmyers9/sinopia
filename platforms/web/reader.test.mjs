@@ -8,8 +8,8 @@ import { crc32, deflateRawSync } from 'node:zlib';
 
 const out = resolve(process.env.CARGO_TARGET_DIR || 'target', 'web');
 const { EpubCache } = await import(pathToFileURL(resolve(out, 'cache.mjs')));
-const { initSync, Reader, EpubBook } = await import(pathToFileURL(resolve(out, 'rustle_web.js')));
-initSync({ module: readFileSync(resolve(out, 'rustle_web_bg.wasm')) });
+const { initSync, Reader, EpubBook } = await import(pathToFileURL(resolve(out, 'sinopia_web.js')));
+initSync({ module: readFileSync(resolve(out, 'sinopia_web_bg.wasm')) });
 
 test('WASM matches every desktop X4 Pro page byte for byte', () => {
   const path = 'examples/the-tide-clock.txt';
@@ -20,7 +20,7 @@ test('WASM matches every desktop X4 Pro page byte for byte', () => {
   let source = '';
   for (let page = 1; page <= 3; page++) {
     const pgm = execFileSync('cargo', [
-      'run', '--quiet', '--locked', '-p', 'rustle-desktop', '--no-default-features',
+      'run', '--quiet', '--locked', '-p', 'sinopia', '--no-default-features',
       '--', path, '--profile', 'x4-pro', '--page', String(page), '--output', '-',
     ]);
     const pixels = Buffer.from(reader.render());
@@ -70,7 +70,7 @@ test('on-demand EPUB chapters match global desktop exports in both directions', 
   assert.throws(() => new EpubBook(bytes.subarray(0, 20)), /archive/);
   const book = new EpubBook(bytes);
   assert.equal(book.title, 'The Tide Clock');
-  assert.equal(book.author, 'Rustle');
+  assert.equal(book.author, 'Sinopia');
   assert.deepEqual(book.chapters, ['The Harbour Bell', 'The Green Buoy', 'The Other Key']);
   const reader = book.layout(480, 800, 24, 30, 6);
   const pages = [];
@@ -81,7 +81,7 @@ test('on-demand EPUB chapters match global desktop exports in both directions', 
     let chapter = '';
     for (let page = 1; page <= count; page++) {
       const pgm = execFileSync('cargo', [
-        'run', '--quiet', '--locked', '-p', 'rustle-desktop', '--no-default-features',
+        'run', '--quiet', '--locked', '-p', 'sinopia', '--no-default-features',
         '--', path, '--page', String(pages.length + 1), '--output', '-',
       ]);
       assert.equal(reader.page, page);
@@ -192,7 +192,7 @@ test('local Web Storage resumes each format by content and survives reflow', () 
 });
 
 test('previous EPUB progress migrates to a direct spine position on first reopen', () => {
-  const oldKey = 'rustle:progress:dc980e9fc29d091d';
+  const oldKey = 'rustle:progress:8ba99b939a7053a0';
   const values = new Map([[oldKey, '1:1:22']]);
   const storage = {
     get length() { return values.size; },
@@ -203,16 +203,21 @@ test('previous EPUB progress migrates to a direct spine position on first reopen
   const bytes = readFileSync('examples/the-tide-clock.epub');
   const book = new EpubBook(bytes);
   assert.deepEqual([...book.saved_position(storage)], [1, 22]);
-  assert.ok([...values.values()].includes('2:1:22'));
+  const currentKey = [...values.keys()].find(key => key.startsWith('sinopia:progress:'));
+  assert.equal(values.get(currentKey), '2:1:22');
+  assert.equal(values.get(oldKey), '1:1:22');
+  values.set(currentKey.replace('sinopia:', 'rustle:'), '2:1:23');
   const reader = book.layout(480, 800, 24, 30, 6, 1);
   assert.equal(reader.saved_start(storage), 22);
+  values.delete(currentKey);
+  assert.equal(reader.saved_start(storage), 23);
   reader.free();
   book.free();
   // Damage a different chapter. Its directory fingerprint is still the
   // same, so the migrated record must resolve without decoding it again.
   bytes[bytes.indexOf('Nell')] ^= 1;
   const reopened = new EpubBook(bytes);
-  assert.deepEqual([...reopened.saved_position(storage)], [1, 22]);
+  assert.deepEqual([...reopened.saved_position(storage)], [1, 23]);
   reopened.free();
 });
 
@@ -318,6 +323,13 @@ test('browser cache is opt-in, reusable after reload and separate from progress'
   first.free();
   book.free();
 
+  // Simulate reopening a cache written before the app rename.
+  for (const [key, value] of [...entries]) {
+    if (key === 'sinopia:keep-epub-text' || key.startsWith('sinopia:epub-cache:')) {
+      entries.set(key.replace('sinopia:', 'rustle:'), value);
+      entries.delete(key);
+    }
+  }
   const reopened = new EpubBook(bytes, undefined, new EpubCache(storage));
   const [index, anchor] = reopened.saved_position(storage);
   const next = reopened.layout(480, 800, 24, 30, 6, index);
@@ -338,7 +350,7 @@ test('browser cache is opt-in, reusable after reload and separate from progress'
 
   cache.persistent = false;
   assert.equal(entries.size, 1);
-  assert.match([...entries.keys()][0], /^rustle:progress:/);
+  assert.match([...entries.keys()][0], /^sinopia:progress:/);
 });
 
 test('a blocked or corrupt cache does not break streaming or bypass chapter limits', () => {
