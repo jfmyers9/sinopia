@@ -1,0 +1,20 @@
+chapter	byte	pointer	passage
+0	0	/body/DocFragment[2]/body/h1/text().0	The Harbour Bell
+0	18	/body/DocFragment[2]/body/p[1]/text()[1].0	At half past six on the morning the sea went missing,
+0	54	/body/DocFragment[2]/body/p[1]/em/text().0	sea went missing, Nell was in the clock tower
+0	55	/body[1]/DocFragment[2]/body[1]/p[1]/em[1]/text()[1].1	ea went missing,
+0	58	/body/DocFragment[2]/body/p[1]/text()[2].1	went missing, Nell was in the clock tower
+0	334	/body/DocFragment[2]/body/p[2]/text().0	Nine was the signal for a ship in trouble.
+0	638	/body/DocFragment[2]/body/p[3]/text().196	on.
+0	640	/body/DocFragment[2]/body/p[3]/text().198	.
+1	0	/body[1]/DocFragment[3]/body[1]/h1[1]/text()[1].0	The Green Buoy
+1	16	/body/DocFragment[3]/body/p[1]/text().0	“Dad,” she called down the stairs.
+1	58	/body/DocFragment[3]/body/p[1]/text().36	How far out does the tide go in September?”
+1	124	/body/DocFragment[3]/body/p[2]/text().17	the green buoy.”
+1	161	/body/DocFragment[3]/body/p[3]/text().13	the green buoy?”
+1	439	/body[1]/DocFragment[3]/body[1]/p[5]/text()[1].25	need the other key.”
+1	797	/body/DocFragment[3]/body/p[6]/text().334	street.
+2	0	/body/DocFragment[4]/body/h1/text().0	The Other Key
+2	185	/body/DocFragment[4]/body/p[3]/text().19	sea again.
+2	439	/body[1]/DocFragment[4]/body[1]/p[4]/text()[1].22	we ought to wait for the post.”
+2	469	/body/DocFragment[4]/body/p[4]/text().52	”
