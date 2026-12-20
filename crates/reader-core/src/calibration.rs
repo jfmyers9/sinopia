@@ -118,7 +118,7 @@ mod tests {
     fn patterns_preserve_pixel_pitch_and_tone_order() {
         let mut frame = Frame::new(64, 64, 4096).unwrap();
         Card::Resolution.render(&mut frame);
-        let rows = frame.pixels().chunks_exact(64);
+        let rows = frame.pixels().chunks_exact(frame.width());
         let row = |y| rows.clone().nth(y).unwrap();
         for step in 0..16 {
             assert_eq!(row(1)[step * 4 + 1], (step * 17) as u8);
