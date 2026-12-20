@@ -337,7 +337,8 @@ mod tests {
             .render(&mut panel);
         assert!(panel.pixels().contains(&0));
         assert!(panel.pixels().iter().any(|&g| g > 0 && g < 255));
-        for (y, line) in panel.pixels().chunks_exact(180).enumerate() {
+        let rows = panel.pixels().chunks_exact(panel.width());
+        for (y, line) in rows.enumerate() {
             for (x, &v) in line.iter().enumerate() {
                 if v != 255 {
                     assert!((30..150).contains(&x) && (30..90).contains(&y));
