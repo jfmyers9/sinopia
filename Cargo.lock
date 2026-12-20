@@ -1209,6 +1209,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sinopia-statistics"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "sinopia-core",
+]
+
+[[package]]
 name = "sinopia-storage"
 version = "0.1.0"
 dependencies = [
