@@ -1,5 +1,5 @@
 [package]
-name = "reader-core"
+name = "sinopia-core"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

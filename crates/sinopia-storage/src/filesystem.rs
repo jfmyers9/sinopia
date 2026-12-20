@@ -1,5 +1,5 @@
 use super::{BookId, ProgressStore, ReadingPosition, record};
-use reader_core::{CacheKey, MAX_CACHE_RECORD, ReaderCache};
+use sinopia_core::{CacheKey, MAX_CACHE_RECORD, ReaderCache};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -117,7 +117,7 @@ impl FileCache {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = options.open(directory.as_ref().join("rustle-epub-v1.cache"))?;
+        let file = options.open(directory.as_ref().join("sinopia-epub-v1.cache"))?;
         Ok(Self {
             file: file.into(),
             text_slots,
@@ -163,7 +163,7 @@ impl ReaderCache for FileCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reader_core::{Frame, Publication, ReadAt, TextReader, TextStyle};
+    use sinopia_core::{Frame, Publication, ReadAt, TextReader, TextStyle};
     use std::{cell::Cell, env, rc::Rc, time::SystemTime};
 
     const SAMPLE: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
@@ -188,7 +188,7 @@ mod tests {
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = env::temp_dir().join(format!("rustle-cache-{}-{stamp}", std::process::id()));
+        let dir = env::temp_dir().join(format!("sinopia-cache-{}-{stamp}", std::process::id()));
         let reads = Cell::new(0);
         let frame = Frame::new(480, 800, 384000).unwrap();
         let open = |chapter| {
@@ -213,7 +213,7 @@ mod tests {
         assert_ne!(open(2), original);
         assert_eq!(open(1), original);
         assert!(reads.get() > 0);
-        let path = dir.join("rustle-epub-v1.cache");
+        let path = dir.join("sinopia-epub-v1.cache");
         assert!(fs::metadata(&path).unwrap().len() <= 2 * 6144);
         fs::write(path, [0xff; 8]).unwrap();
         assert_eq!(open(1), original);

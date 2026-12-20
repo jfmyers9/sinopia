@@ -358,7 +358,7 @@ mod tests {
     fn spine_controls_chapter_order_and_reflow_keeps_every_byte() {
         let book = Rc::new(Epub::load(SAMPLE).unwrap());
         assert_eq!(book.title(), "The Tide Clock");
-        assert_eq!(book.author(), "Rustle");
+        assert_eq!(book.author(), "Sinopia");
         let titles: Vec<_> = book.chapters().iter().map(|c| c.title.as_str()).collect();
         assert_eq!(
             titles,

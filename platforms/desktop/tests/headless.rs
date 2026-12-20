@@ -1,7 +1,7 @@
 use std::process::{Command, Output};
 
 fn export(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustle-desktop"))
+    Command::new(env!("CARGO_BIN_EXE_sinopia"))
         .args(args)
         .args(["--output", "-"])
         .output()
@@ -91,7 +91,7 @@ fn invalid_reader_options_fail_before_export() {
         let result = export(args);
         assert!(!result.status.success(), "{args:?}");
         assert!(result.stdout.is_empty());
-        assert!(result.stderr.starts_with(b"rustle: "));
+        assert!(result.stderr.starts_with(b"sinopia: "));
     }
 }
 
@@ -129,15 +129,15 @@ fn epub_positional_input_and_chapter_export() {
 
 #[test]
 fn exports_leave_local_progress_untouched() {
-    use reader_core::{Frame, Input, ProgressStore, TextReader, TextStyle, View};
-    use reader_storage::FileProgressStore;
+    use sinopia_core::{Frame, Input, ProgressStore, TextReader, TextStyle, View};
+    use sinopia_storage::FileProgressStore;
     use std::{env, fs, time::SystemTime};
 
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = env::temp_dir().join(format!("rustle-export-{}-{stamp}", std::process::id()));
+    let dir = env::temp_dir().join(format!("sinopia-export-{}-{stamp}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let mut store = FileProgressStore::new(&dir);
     let frame = Frame::new(480, 800, 384000).unwrap();
@@ -152,8 +152,8 @@ fn exports_leave_local_progress_untouched() {
     reader.handle(Input::Next);
     store.save(reader.book_id(), reader.position()).unwrap();
     for args in [&[][..], &["--page", "1"]] {
-        let result = Command::new(env!("CARGO_BIN_EXE_rustle-desktop"))
-            .env("RUSTLE_PROGRESS_DIR", &dir)
+        let result = Command::new(env!("CARGO_BIN_EXE_sinopia"))
+            .env("SINOPIA_PROGRESS_DIR", &dir)
             .arg(SAMPLE)
             .args(args)
             .args(["--output", "-"])

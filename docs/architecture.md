@@ -165,7 +165,7 @@ content locally and can operate without persistent cache access.
 ## Storage and local positions
 
 The core exports three independent storage contracts. A platform chooses adapters
-from `reader-storage` and supplies the storage location and save policy.
+from `sinopia-storage` and supplies the storage location and save policy.
 
 | Core contract | Available implementations |
 | --- | --- |
@@ -195,13 +195,14 @@ saves the result under the new key. A successful scan with no match records
 the beginning to avoid repeating the scan. The original save stays intact.
 
 The filesystem adapter renames a temporary file beside the destination.
-Web uses one `rustle:progress:<book-id>` key per book in localStorage.
+Web uses one `sinopia:progress:<book-id>` key per book in localStorage.
+Both hosts fall back to the previous Rustle locations for reads.
 Malformed records are ignored. Reading continues if storage fails.
 Each store is independent and the hosts never transmit positions.
 
 ## Browser adapter
 
-`rustle-web` compiles to `wasm32-unknown-unknown`. The build script runs
+`sinopia-web` compiles to `wasm32-unknown-unknown`. The build script runs
 `wasm-bindgen` and stages the module, JavaScript bindings, sample, font
 license and UI under `target/web`. Only the static site is served. The
 browser reads files locally. For plain text, JavaScript validates UTF-8 and
@@ -260,7 +261,7 @@ so a desktop checkout stays on stable Rust.
 2. **Kindle alongside KOReader.** Identify the exact model, firmware and
    userspace ABI first. [KOReader's targets](https://github.com/koreader/koreader/blob/master/kodev)
    distinguish `kindlehf` from older builds. Test a standalone Rust binary
-   under its own `extensions/rustle` KUAL entry. Evaluate
+   under its own `extensions/sinopia` KUAL entry. Evaluate
    [FBInk](https://github.com/NiLuJe/FBInk) for presentation, including its
    licensing and packaging requirements before distribution. Verify screen
    dimensions, an explicit refresh, clean exit and normal KOReader launch.

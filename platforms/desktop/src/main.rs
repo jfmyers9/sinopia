@@ -3,10 +3,10 @@ mod progress;
 #[cfg(feature = "window")]
 mod window;
 
-use reader_core::{
+use sinopia_core::{
     Card, Display, EpubLimits, Frame, Input, Publication, TextReader, TextStyle, View,
 };
-use reader_storage::{FileCache, FileReader};
+use sinopia_storage::{FileCache, FileReader};
 use std::{
     env,
     error::Error,
@@ -19,7 +19,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const HELP: &str = "\
-Rustle desktop reader
+Sinopia desktop reader
     FILE                                Open a reflowable EPUB or UTF-8 text file
     --epub FILE | --text FILE           Specify the format explicitly
     --chapter-limit BYTES               Expanded XHTML limit per chapter (default 8 MiB)
@@ -33,12 +33,13 @@ Rustle desktop reader
     --output PATH                       Export binary PGM (use - for stdout)
 
 Windowed reading resumes locally unless --chapter or --page is supplied.
-Exports ignore saved progress. Set RUSTLE_PROGRESS_DIR to choose the local directory.
-Set RUSTLE_CACHE_DIR for the EPUB cache, or set it to an empty string to disable caching.
+Exports ignore saved progress. Set SINOPIA_PROGRESS_DIR to choose the local directory.
+Set SINOPIA_CACHE_DIR for the EPUB cache, or set it to an empty string to disable caching.
 Left/right arrows or click either half to turn pages or switch cards. Escape quits.";
 
 fn local_cache(export: bool) -> Option<FileCache> {
-    let directory = match env::var_os("RUSTLE_CACHE_DIR") {
+    let override_dir = env::var_os("SINOPIA_CACHE_DIR").or_else(|| env::var_os("RUSTLE_CACHE_DIR"));
+    let directory = match override_dir {
         Some(value) if value.is_empty() => return None,
         Some(value) => PathBuf::from(value),
         None if export => return None,
@@ -55,7 +56,7 @@ fn local_cache(export: bool) -> Option<FileCache> {
                         })
                     })
                 })?;
-            root.join("rustle")
+            root.join("sinopia")
         }
     };
     FileCache::open(directory).ok()
@@ -258,7 +259,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("rustle: {error}");
+            eprintln!("sinopia: {error}");
             ExitCode::FAILURE
         }
     }

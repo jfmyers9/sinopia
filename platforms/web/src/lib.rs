@@ -1,10 +1,10 @@
 //! Browser bridge. The font lives in the module, the text belongs to the
 //! reader, and each returned pixel buffer is a snapshot safe across WASM calls.
-use reader_core::{
+use sinopia_core::{
     EpubLimits, Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader, TextStyle,
     View,
 };
-use reader_storage::{MemoryReader, WebCache, WebStorage};
+use sinopia_storage::{MemoryReader, WebCache, WebStorage};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
