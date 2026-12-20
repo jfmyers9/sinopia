@@ -2,25 +2,25 @@
 mod archive;
 mod blocks;
 mod inflate;
+mod limits;
 mod publication;
 mod stream;
 mod xhtml;
 mod xml;
 
-pub use publication::{EpubLimits, Publication, Section, SpineItem};
+use limits::Budget;
+pub use limits::EpubLimits;
+pub use publication::{Publication, Section, SpineItem};
 pub(crate) use stream::Window;
 
 use crate::ReadAt;
-use alloc::{
-    collections::{BTreeMap, BTreeSet},
-    format,
-    string::String,
-    vec::Vec,
-};
-use archive::Files;
+use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
+use archive::{Borrowed, Files};
 use core::{fmt, ops::Range};
 use percent_encoding::percent_decode_str;
-use xml::{Event, walk};
+use xml::Event;
+#[cfg(test)]
+use xml::walk;
 
 type Result<T> = core::result::Result<T, EpubError>;
 
@@ -95,22 +95,25 @@ impl Epub {
 
     /// Parse a local archive once. The caller may drop the ZIP after loading.
     pub fn load(data: &[u8]) -> Result<Self> {
-        let archive = tinyzip::Archive::open(data)?;
-        Self::parse(Files::new(Some(data), &archive)?)
+        Self::open(data)
     }
 
     /// Read the directory and selected entries directly from a file or device.
     /// Only the decoded publication remains after this method returns.
     pub fn open<R: ReadAt<Error: fmt::Display>>(source: R) -> Result<Self> {
-        let archive = tinyzip::Archive::open(source)?;
-        Self::parse(Files::new(None, &archive)?)
+        let archive = tinyzip::Archive::open(Borrowed(&source))?;
+        Self::parse(Files::new(&source, &archive, EpubLimits::default())?)
     }
 
     fn parse<R: ReadAt<Error: fmt::Display>>(mut files: Files<'_, R>) -> Result<Self> {
         let (mut book, spine) = Self::metadata(&mut files)?;
         for name in spine {
             let start = book.text.len();
-            let label = xhtml::append(&files.read(&name)?, &mut book.text, &mut book.headings)?;
+            let label = xhtml::append(
+                &files.read(&name, files.limits.chapter_bytes)?,
+                &mut book.text,
+                &mut book.headings,
+            )?;
             if book.text.len() > start {
                 let title = label.unwrap_or_else(|| format!("Chapter {}", book.chapters.len() + 1));
                 book.chapters.push(Chapter { title, start });
@@ -126,11 +129,16 @@ impl Epub {
     fn metadata<R: ReadAt<Error: fmt::Display>>(
         files: &mut Files<'_, R>,
     ) -> Result<(Self, Vec<String>)> {
-        if files.contains("mimetype") && files.read("mimetype")?.trim() != "application/epub+zip" {
+        if files.contains("mimetype")
+            && files
+                .read("mimetype", files.limits.metadata_bytes.min(256))?
+                .trim()
+                != "application/epub+zip"
+        {
             return Err(EpubError::Package);
         }
         let mut path = None;
-        walk(&files.read("META-INF/container.xml")?, |event| {
+        files.walk("META-INF/container.xml", |event| {
             if let Event::Open(tag) = event
                 && tag.name == "rootfile"
                 && tag.parent == "rootfiles"
@@ -148,12 +156,12 @@ impl Epub {
         })?;
         let path = path.ok_or(EpubError::Package)?;
         let mut book = Self::empty();
-        let spine = book.package(&path, &files.read(&path)?)?;
+        let spine = book.parse_package(&path, files.limits, |visit| files.walk(&path, visit))?;
         // Encryption metadata can also describe obfuscated fonts. We use
         // the host's font and only reject encryption of reading documents.
         if files.contains("META-INF/encryption.xml") {
             let reading_files: BTreeSet<_> = spine.iter().map(String::as_str).collect();
-            walk(&files.read("META-INF/encryption.xml")?, |event| {
+            files.walk("META-INF/encryption.xml", |event| {
                 if let Event::Open(tag) = event
                     && tag.name == "CipherReference"
                     && let Some(uri) = tag.attr("URI")
@@ -191,21 +199,34 @@ impl Epub {
         self.headings.get(i).is_some_and(|h| h.contains(&at))
     }
 
+    #[cfg(test)]
     fn package(&mut self, path: &str, xml: &str) -> Result<Vec<String>> {
-        let mut manifest = BTreeMap::new();
+        self.parse_package(path, EpubLimits::default(), |visit| walk(xml, visit))
+    }
+
+    fn parse_package(
+        &mut self,
+        path: &str,
+        limits: EpubLimits,
+        parse: impl FnOnce(&mut dyn FnMut(Event<'_, '_>) -> Result<()>) -> Result<()>,
+    ) -> Result<Vec<String>> {
+        let mut strings = Budget(limits.metadata_string_bytes);
+        let mut manifest = Vec::new();
         let mut order = Vec::new();
         let mut field = None;
-        walk(xml, |event| {
+        let mut layout = String::new();
+        parse(&mut |event| {
             match event {
                 Event::Open(tag) => match (tag.parent, tag.name) {
                     ("", root) if root != "package" => return Err(EpubError::Package),
                     ("metadata", "title") if self.title.is_empty() => field = Some("title"),
                     ("metadata", "creator") if self.author.is_empty() => field = Some("creator"),
                     ("metadata", "meta") if tag.attr("property") == Some("rendition:layout") => {
+                        layout.clear();
                         field = Some("meta")
                     }
                     ("manifest", "item") => {
-                        if manifest.len() >= 16384 {
+                        if manifest.len() >= limits.manifest_items {
                             return Err(EpubError::Limit);
                         }
                         let id = tag.attr("id").ok_or(EpubError::Package)?;
@@ -220,45 +241,59 @@ impl Epub {
                                 .is_some_and(|p| p.split_ascii_whitespace().any(|v| v == "nav"))
                         {
                             self.nav = resolve(path, href).ok();
+                            if let Some(nav) = &self.nav {
+                                strings.charge(nav.len())?;
+                            }
                         }
-                        if manifest
-                            .insert(String::from(id), (String::from(href), xhtml))
-                            .is_some()
-                        {
-                            return Err(EpubError::Package);
-                        }
+                        manifest.try_reserve(1).map_err(|_| EpubError::Limit)?;
+                        manifest.push((strings.copy(id)?, strings.copy(href)?, xhtml));
                     }
                     ("spine", "itemref") if tag.attr("linear") != Some("no") => {
-                        if order.len() >= 4096 {
+                        if order.len() >= limits.spine_items {
                             return Err(EpubError::Limit);
                         }
-                        order.push(String::from(tag.attr("idref").ok_or(EpubError::Package)?));
+                        order.try_reserve(1).map_err(|_| EpubError::Limit)?;
+                        order.push(strings.copy(tag.attr("idref").ok_or(EpubError::Package)?)?);
                     }
                     _ => {}
                 },
                 Event::Text(s) => match field {
-                    Some("title") => self.title.push_str(s),
-                    Some("creator") => self.author.push_str(s),
-                    Some("meta") if s.trim() == "pre-paginated" => {
-                        return Err(EpubError::FixedLayout);
-                    }
+                    Some("title") => strings.append(&mut self.title, s)?,
+                    Some("creator") => strings.append(&mut self.author, s)?,
+                    Some("meta") => strings.append(&mut layout, s)?,
                     _ => {}
                 },
-                Event::Close(name) if field == Some(name) => field = None,
+                Event::Close(name) if field == Some(name) => {
+                    if name == "meta" && layout.trim() == "pre-paginated" {
+                        return Err(EpubError::FixedLayout);
+                    }
+                    field = None;
+                }
                 _ => {}
             }
             Ok(())
         })?;
-        self.title = self.title.trim().into();
-        self.author = self.author.trim().into();
-        if order.is_empty() {
+        for value in [&mut self.title, &mut self.author] {
+            value.truncate(value.trim_end().len());
+            value.drain(..value.len() - value.trim_start().len());
+        }
+        manifest.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        if order.is_empty() || manifest.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(EpubError::Package);
         }
         let mut spine = Vec::new();
+        spine
+            .try_reserve_exact(order.len())
+            .map_err(|_| EpubError::Limit)?;
         for id in order {
-            let (href, xhtml) = manifest.get(&id).ok_or(EpubError::Package)?;
+            let i = manifest
+                .binary_search_by(|item| item.0.cmp(&id))
+                .map_err(|_| EpubError::Package)?;
+            let (_, href, xhtml) = &manifest[i];
             if *xhtml {
-                spine.push(resolve(path, href)?);
+                let resolved = resolve(path, href)?;
+                strings.charge(resolved.len())?;
+                spine.push(resolved);
             }
         }
         Ok(spine)
@@ -277,18 +312,25 @@ fn resolve(base: &str, href: &str) -> Result<String> {
     if decoded.starts_with('/') || decoded.contains([':', '\\', '\0']) {
         return Err(EpubError::Path);
     }
-    let mut parts: Vec<_> = base.split('/').collect();
-    parts.pop();
+    // Keep one bounded path even for inputs with thousands of slashes.
+    let mut result = String::from(base.rsplit_once('/').map_or("", |(dir, _)| dir));
     for part in decoded.split('/') {
         match part {
             "." | "" => {}
-            ".." => {
-                parts.pop().ok_or(EpubError::Path)?;
+            ".." if result.is_empty() => return Err(EpubError::Path),
+            ".." => result.truncate(result.rfind('/').unwrap_or(0)),
+            _ => {
+                if !result.is_empty() {
+                    result.push('/');
+                }
+                result.push_str(part);
             }
-            _ => parts.push(part),
         }
     }
-    Ok(parts.join("/"))
+    if result.len() > 2048 {
+        return Err(EpubError::Path);
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

@@ -137,6 +137,22 @@ The default safety limit is 8 MiB per expanded XHTML document. Adjust it with
 reader also limits individual markup tokens to 8 KiB and normalized text
 on a page to 32 KiB. These limits apply independently of chapter size.
 
+### Test an EPUB against embedded limits
+
+Use `Publication::with_limits(source, EpubLimits::embedded())` on a device
+or pass `--embedded-limits` to the desktop simulator. Panel selection and
+the frame budget are independent. Desktop and web use the default limits
+unless the host opts in.
+
+```sh
+cargo run --locked -- --embedded-limits --frame-budget 384000 examples/the-tide-clock.epub
+cargo bench --locked -p sinopia --no-default-features --bench memory
+```
+
+The benchmark uses Python 3 to generate disposable EPUBs and measures peak
+live Rust heap on the host. See [memory limits](docs/architecture.md#memory-limits)
+for the limits, measurement boundaries and remaining device checks.
+
 ## Calibrate the display
 
 With no file, the arrow keys and clicks switch between the cover and

@@ -1,0 +1,11 @@
+[package]
+name = "tinyzip"
+version = "0.4.0"
+edition = "2024"
+description = "Low level ZIP file parsing and navigation"
+license = "MIT"
+repository = "https://github.com/lovasoa/tinyzip"
+
+[features]
+default = ["std"]
+std = []
