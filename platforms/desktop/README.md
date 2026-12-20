@@ -1,8 +1,9 @@
 # Sinopia
 
-Sinopia is a portable e-reader for small e-paper displays. The desktop app
-opens reflowable EPUB and UTF-8 text, previews pages at the target display's
-resolution, and can export pages as grayscale PGM images.
+Sinopia is a cross-platform e-reader with a shared Rust reading engine. The
+desktop app opens reflowable EPUB and UTF-8 plain text in a native window and
+can export pages as grayscale PGM images. Display profiles let you preview
+pages at e-paper panel resolutions.
 
 ```sh
 cargo install sinopia --locked

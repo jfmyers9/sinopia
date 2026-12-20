@@ -1,8 +1,13 @@
 # Sinopia
 
-A portable Rust e-reader for small e-paper devices. The same `no_std` Rust
-core lays out and renders reflowable EPUBs and UTF-8 plain text in a browser via WebAssembly,
-in a desktop window and in headless exports.
+Sinopia is a general-purpose, cross-platform e-reader for reflowable EPUB and
+UTF-8 plain text. Its shared `no_std` Rust core opens books, lays out text,
+paginates and renders pages. Each platform handles its own input, display and
+local storage.
+
+You can read in a native desktop window or in a browser via WebAssembly, and
+export pages from the desktop CLI without opening a window. The X4 Pro and
+Kindle are planned e-paper targets for the same reading engine.
 
 ## Read in the browser
 
@@ -218,9 +223,6 @@ cargo check --locked -p sinopia-core -p sinopia-storage --target thumbv7em-none-
   or exports a frame without opening a window.
 - [Architecture and validation](docs/architecture.md) records the choices,
   deferred dependencies and next hardware tests.
-
-The longer-term goal is to open and navigate the same reflowable EPUB on
-web, desktop, X4 Pro and Kindle using the shared engine.
 
 ## License
 
