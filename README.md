@@ -9,9 +9,10 @@ You can read in a native desktop window or in a browser via WebAssembly, and
 export pages from the desktop CLI without opening a window. The X4 Pro and
 Kindle are planned e-paper targets for the same reading engine.
 
-The [ESP32-S3 firmware](platforms/esp32/README.md) renders the bundled EPUB
-in PSRAM. On the Waveshare 3.97-inch board, use **Down** to turn forward and
-**Up** to go back.
+On the Waveshare ESP32-S3 3.97-inch board, put EPUBs in `/Books` on a
+[FAT32 microSD card](platforms/esp32/README.md#read-from-microsd). Use
+**Down** to advance, **Up** to go back and the **middle button** to switch
+books. The firmware saves your place for each book on the card.
 
 ## Install the desktop app
 
@@ -232,6 +233,7 @@ cargo fmt --manifest-path platforms/esp32/firmware/Cargo.toml --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked --workspace --no-default-features
+cargo test --locked -p sinopia-esp32 --features sdcard
 python3 platforms/esp32/verify.py
 rustup target add thumbv7em-none-eabi
 cargo check --locked -p sinopia-core -p sinopia-storage -p sinopia-esp32 --target thumbv7em-none-eabi

@@ -18,6 +18,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: cargo test --locked --workspace --no-default-features
+      - run: cargo test --locked -p sinopia-esp32 --features sdcard
       - run: python3 platforms/esp32/verify.py
       - run: cargo bench --locked -p sinopia --no-default-features --bench memory
 

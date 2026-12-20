@@ -1,7 +1,7 @@
 use sinopia_core::{Display, Frame, PixelFormat};
 use sinopia_esp32::{
     checksum,
-    waveshare::{Bus, Error, Scene, Waveshare, framebuffer},
+    waveshare::{Bus, Button, Error, Scene, Waveshare, framebuffer},
 };
 
 #[derive(Default)]
@@ -176,14 +176,14 @@ fn side_buttons_require_a_clean_press_and_release() {
     let mut keys = Buttons::default();
     let mut sample = |up, down, count| {
         (0..count)
-            .filter_map(|_| keys.sample(up, down))
+            .filter_map(|_| keys.sample(up, false, down))
             .collect::<Vec<_>>()
     };
     assert!(sample(false, true, 50).is_empty()); // Held at boot
     assert!(sample(false, false, 4).is_empty());
     assert!(sample(false, true, 3).is_empty()); // Press bounce
     assert!(sample(false, false, 1).is_empty());
-    assert_eq!(sample(false, true, 300), [Input::Next]); // No repeat
+    assert_eq!(sample(false, true, 300), [Button::Page(Input::Next)]); // No repeat
     assert!(sample(false, false, 3).is_empty()); // Release bounce
     assert!(sample(false, true, 10).is_empty());
     assert!(sample(true, false, 10).is_empty()); // No neutral interval
@@ -191,7 +191,7 @@ fn side_buttons_require_a_clean_press_and_release() {
     assert!(sample(true, true, 6).is_empty()); // Chord
     assert!(sample(true, false, 10).is_empty());
     assert!(sample(false, false, 4).is_empty());
-    assert_eq!(sample(true, false, 4), [Input::Previous]);
+    assert_eq!(sample(true, false, 4), [Button::Page(Input::Previous)]);
 }
 
 #[test]
@@ -219,13 +219,15 @@ fn buttons_walk_the_entire_epub_in_both_directions_without_refreshing_at_edges()
     let mut keys = Buttons::default();
     let mut press = |input: Input, expected: Option<u32>| {
         for _ in 0..4 {
-            assert_eq!(keys.sample(false, false), None);
+            assert_eq!(keys.sample(false, false, false), None);
         }
         let mut probe = Probe::default();
         let before = reader.position();
         let mut changed = None;
         for _ in 0..12 {
-            if let Some(key) = keys.sample(input == Input::Previous, input == Input::Next) {
+            if let Some(Button::Page(key)) =
+                keys.sample(input == Input::Previous, false, input == Input::Next)
+            {
                 assert_eq!(key, input);
                 assert_eq!(changed, None);
                 let mut display = Waveshare::new(&mut probe);

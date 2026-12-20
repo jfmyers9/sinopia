@@ -1,10 +1,10 @@
 # ESP32-S3 sample
 
-The [adapter](src/lib.rs) renders *The Tide Clock* using
+The [adapter](src/lib.rs) reads EPUBs from microSD or the bundled *The Tide Clock* using
 Liberation Serif Regular at 24 px and the core's embedded EPUB limits.
 The [firmware](firmware/src/main.rs) checks that the packed pixels
 are in PSRAM and prints memory readings and a checksum to UART0 at 115200 baud.
-The EPUB and font live in read-only flash. The default headless build runs
+The sample and font live in read-only flash. The default headless build runs
 once and needs no SD card, display driver or network. Enable
 [`waveshare`](#waveshare-full-refresh) only on the matching board.
 
@@ -102,23 +102,52 @@ adapter. Do not use this image on it.
 | SPI2 | 4 MHz, mode 0, SCK 11, MOSI 12, CS 10 active low |
 | Control | D/C 9, RESET 46 active low, BUSY 3 active high |
 | I²C0 | SDA 41, SCL 42, 100 kHz, AXP2101 at 0x34, ALDO3 at 3.3 V |
-| Side keys | Up 4 (previous), Down 6 (next), active low with internal pull-ups |
+| Side keys | Up 4 (previous), Middle 5 (next book), Down 6 (next), active low with internal pull-ups |
+| SDMMC slot 1 | 4-bit, 20 MHz, CLK 16, CMD 17, D0 15, D1 7, D2 8, D3 18 |
+
+### Read from microSD
+
+1. Copy DRM-free reflowable EPUBs into `/Books` on a FAT32 card. If that
+   directory is absent, the firmware checks the root instead. It skips
+   hidden files, subdirectories and books that fail to open. EPUB
+   extensions are case insensitive.
+2. With the board powered off, insert the card and start the normal
+   `waveshare` build. It reopens the last selected filename when available,
+   otherwise the first readable EPUB in directory order. If the card cannot
+   mount or no book opens, the bundled sample starts on page one. The
+   firmware never formats the card. Power off before removing or replacing
+   it. Hot swapping and exFAT are unsupported.
+3. Press the middle button to advance to the next readable book, wrapping
+   at the end. With just one book this does nothing. Up and Down turn pages.
+   To test resume, turn several pages, wait for the UART `TURN` line and
+   reset the board. Verify the same passage appears.
+
+The firmware reserves `/Sinopia` on the card. `last.txt` holds the selected
+filename. Each `<book-id>.position` stores the chapter and normalized byte
+offset, so renaming a book preserves its position. The FAT adapter syncs
+a `.new` record before rotating the previous record to `.bak`. Leave these
+files together. A write failure is logged and reading can continue, but
+the new position may be lost. The bundled fallback never writes progress.
+
+The [slot driver](firmware/src/sdmmc.rs) follows the
+[Waveshare SDMMC example](https://github.com/waveshareteam/ESP32-S3-ePaper-3.97/blob/main/examples/esp-idf/08_ESP32-S3_e-Paper-3.97/components/sdcard_bsp/sdcard_bsp.c)
+and uses [ESP-IDF FatFs](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32s3/api-reference/storage/fatfs.html)
+with long UTF-8 names. The [reading session](src/sdcard.rs) streams from
+a seekable file and retains no in-memory catalog.
 
 ### Read with the side buttons
 
-The `waveshare` build opens directly on “The Harbour Bell”. Tap **Down**
-to advance or **Up** to go back, including across chapters. The middle and
-BOOT buttons remain unused. The [pin assignments and polarity](https://github.com/waveshareteam/ESP32-S3-ePaper-3.97/blob/main/examples/esp-idf/08_ESP32-S3_e-Paper-3.97/components/button_bsp/button_bsp.c)
+Tap **Down** to advance or **Up** to go back, including across chapters.
+BOOT remains unused. The [pin assignments and polarity](https://github.com/waveshareteam/ESP32-S3-ePaper-3.97/blob/main/examples/esp-idf/08_ESP32-S3_e-Paper-3.97/components/button_bsp/button_bsp.c)
 follow Waveshare's board example.
 
-Release both keys after boot and between presses. Four consecutive samples
+Release all keys after boot and between presses. Four consecutive samples
 10 ms apart confirm each press and release. Holding a key does not repeat.
-Pressing both keys together suppresses navigation until both are released.
+Pressing multiple keys together suppresses navigation until all are released.
 One extra tap can wait during a refresh. Further taps while that slot is
 full are ignored. The first and last pages stay put at the book edges.
-Resetting starts at page one. There are no persistent progress writes.
 
-To check the board, wait for `READER ready` at 115200 baud. Press Up once,
+To check the sample without a card, wait for `READER ready` at 115200 baud. Press Up once,
 then Down six times, waiting for each refresh. The sample has three chapters
 of two pages each. Expect an initial `EDGE Previous`, five `TURN Next` lines
 and a final `EDGE Next`. Press Up five times to return to the opening page.
@@ -138,7 +167,7 @@ the driver disables its rail. The last image should remain visible.
 From `platforms/esp32/firmware` with the ESP environment loaded, build the
 board image. Use `--features waveshare,dump-frame` in place of
 `--features waveshare` to run the two calibration cards before reading
-and dump all three startup frames over UART.
+and dump all three startup frames over UART. This build bypasses microSD.
 
 ```sh
 cargo +esp build --release --locked --features waveshare
@@ -177,12 +206,14 @@ navigation begins. Later turns print checksums only. Check a raw
 single-boot dump from the repository root with
 `python3 platforms/esp32/verify.py --log waveshare-uart.log`.
 
-Run `cargo test --locked -p sinopia-esp32` to exercise button debounce,
+Run `cargo test --locked -p sinopia-esp32 --features sdcard` with Python 3
+available to test book switching, progress recovery, button debounce,
 forward and backward navigation, frame checksums and refresh counts with
 a recording bus. Tests also cover missing BUSY, stuck BUSY and SPI failures.
-QEMU lacks the physical PMIC and panel. The hardware build should stop at
-the AXP2101 read there. Pixel comparisons cannot verify glass orientation,
-ghosting or physical refresh timing.
+[ESP32-S3 QEMU](https://github.com/espressif/esp-toolchain-docs/blob/main/qemu/README.md)
+lacks SDMMC, the PMIC and the panel. The hardware build should fall back
+to the sample and stop at the AXP2101 read there. Check card I/O, glass
+orientation, ghosting and refresh timing on a physical board.
 
 ## Read the memory measurements
 

@@ -263,7 +263,12 @@ old key in two passes, decoding one chapter at a time within the previous
 saves the result under the new key. A successful scan with no match records
 the beginning to avoid repeating the scan. The original save stays intact.
 
-The filesystem adapter renames a temporary file beside the destination.
+The default filesystem adapter renames a temporary file beside the destination.
+`FileProgressStore::on_fat` supports a single writer on volumes where
+rename cannot replace an existing file. It syncs a staged record, rotates
+the previous valid one to a backup and publishes the new record. A missing
+or malformed primary falls back to the backup. This reduces the window
+for losing a position without assuming atomic replacement on FAT.
 Web uses one `sinopia:progress:<book-id>` key per book in localStorage.
 Both hosts fall back to the previous Rustle locations for reads.
 Malformed records are ignored. Reading continues if storage fails.
@@ -311,17 +316,28 @@ owns GPIO, SPI and I²C. The same driver runs against a recording bus in
 host tests. Full refresh is synchronous and requires no second framebuffer.
 
 The Waveshare firmware keeps one streaming reader and frame on the main
-task. A separate task samples the Up and Down keys every 10 ms and sends
-debounced `Input` events through a channel with one pending slot. Only the
+task. A separate task samples all three side keys every 10 ms and sends
+debounced button events through a channel with one pending slot. Only the
 main task accesses the book, framebuffer and display. It calls
 `TextReader::try_turn` to distinguish a book boundary from a decoding error.
 Only a successful turn triggers rendering and a full refresh. The button
 task keeps sampling during the refresh, so a second tap can be queued
 without sharing the reader across threads.
 
+The [SDMMC mount](../platforms/esp32/firmware/src/sdmmc.rs) outlives the
+[card session](../platforms/esp32/src/sdcard.rs). The session opens the
+EPUB with `ReadSeekReader<File>` and embedded limits. It restores directly
+at the saved spine item and saves the first visible byte after presentation.
+The middle button scans forward in directory order and wraps once without
+retaining a catalog. While switching books, the old reader stays available
+until the replacement opens and its first frame is presented. A missing
+card or failed discovery selects the read-only sample. No SD-backed cache
+is required for progress.
+
 The [verification guide](../platforms/esp32/README.md) covers comparing a
 UART capture against the desktop simulator and interpreting the readings.
-Physical panel and button validation, SD storage and system sleep are still pending.
+Physical validation of the panel, buttons and SD slot and support for
+system sleep are still pending.
 
 ## Dependency decisions
 

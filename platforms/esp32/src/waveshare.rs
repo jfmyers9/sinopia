@@ -4,11 +4,17 @@ use alloc::boxed::Box;
 use core::fmt;
 use sinopia_core::{Card, Display, Frame, FrameError, Input, PixelFormat, TextReader, View};
 
-/// Sample both side keys every 10 ms. Four identical samples span 30 ms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Page(Input),
+    NextBook,
+}
+
+/// Sample the side keys every 10 ms. Four identical samples span 30 ms.
 /// Start disarmed so a key held during boot cannot turn a page.
 #[derive(Default)]
 pub struct Buttons {
-    candidate: Option<Input>,
+    candidate: Option<Button>,
     samples: u8,
     armed: bool,
 }
@@ -16,12 +22,13 @@ pub struct Buttons {
 impl Buttons {
     pub const POLL_MS: u64 = 10;
 
-    pub fn sample(&mut self, up_pressed: bool, down_pressed: bool) -> Option<Input> {
-        let key = match (up_pressed, down_pressed) {
-            (false, false) => None,
-            (true, false) => Some(Input::Previous),
-            (false, true) => Some(Input::Next),
-            (true, true) => {
+    pub fn sample(&mut self, up: bool, middle: bool, down: bool) -> Option<Button> {
+        let key = match (up, middle, down) {
+            (false, false, false) => None,
+            (true, false, false) => Some(Button::Page(Input::Previous)),
+            (false, false, true) => Some(Button::Page(Input::Next)),
+            (false, true, false) => Some(Button::NextBook),
+            _ => {
                 // A chord and its staggered release must not turn a page.
                 *self = Self::default();
                 return None;

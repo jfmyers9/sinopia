@@ -3,24 +3,67 @@ use sinopia_core::{CacheKey, MAX_CACHE_RECORD, ReaderCache};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
 /// One small record per book under a host-selected directory.
 pub struct FileProgressStore {
     directory: PathBuf,
+    fat: bool,
 }
 
 impl FileProgressStore {
     pub fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
+            fat: false,
+        }
+    }
+
+    /// For a single writer on a FAT volume where rename cannot replace
+    /// an existing file. Keep the preceding record for interrupted updates.
+    pub fn on_fat(directory: impl Into<PathBuf>) -> Self {
+        Self {
+            directory: directory.into(),
+            fat: true,
         }
     }
 
     fn path(&self, book: BookId) -> PathBuf {
         self.directory.join(format!("{book}.position"))
+    }
+
+    fn read_record(path: &Path) -> io::Result<Option<ReadingPosition>> {
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let mut bytes = Vec::new();
+        file.take(64).read_to_end(&mut bytes)?;
+        Ok(std::str::from_utf8(&bytes).ok().and_then(record::decode))
+    }
+
+    fn save_fat(path: &Path, position: ReadingPosition) -> io::Result<()> {
+        let staged = path.with_extension("new");
+        let backup = path.with_extension("bak");
+        let mut file = File::create(&staged)?;
+        file.write_all(record::encode(position).as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+
+        // Never remove the only valid record. A reset between the two
+        // renames leaves the backup readable and the staging file reusable.
+        if Self::read_record(path)?.is_some() {
+            if backup.try_exists()? {
+                fs::remove_file(&backup)?;
+            }
+            fs::rename(path, backup)?;
+        } else if path.try_exists()? {
+            fs::remove_file(path)?;
+        }
+        fs::rename(staged, path)
     }
 }
 
@@ -52,20 +95,20 @@ impl ProgressStore for FileProgressStore {
     }
 
     fn load(&self, book: BookId) -> io::Result<Option<ReadingPosition>> {
-        let file = match File::open(self.path(book)) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let mut bytes = Vec::new();
-        file.take(64).read_to_end(&mut bytes)?;
-        Ok(std::str::from_utf8(&bytes).ok().and_then(record::decode))
+        let path = self.path(book);
+        match Self::read_record(&path)? {
+            None if self.fat => Self::read_record(&path.with_extension("bak")),
+            position => Ok(position),
+        }
     }
 
     fn save(&mut self, book: BookId, position: ReadingPosition) -> io::Result<()> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         fs::create_dir_all(&self.directory)?;
         let path = self.path(book);
+        if self.fat {
+            return Self::save_fat(&path, position);
+        }
         // Write beside the destination so a failed update leaves the old record intact.
         let (temp, mut file) = loop {
             let counter = NEXT.fetch_add(1, Ordering::Relaxed);

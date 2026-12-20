@@ -28,4 +28,4 @@ debug = 1
 # Print a complete, lossless frame for the desktop comparison script.
 dump-frame = []
 # Drive the onboard SSD1677 and ALDO3 rail on ESP32-S3-ePaper-3.97 only.
-waveshare = []
+waveshare = ["sinopia-esp32/sdcard"]

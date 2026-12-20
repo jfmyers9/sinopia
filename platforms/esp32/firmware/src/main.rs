@@ -6,6 +6,9 @@
 mod board;
 #[allow(unsafe_code)]
 mod memory;
+#[cfg(feature = "waveshare")]
+#[allow(unsafe_code)]
+mod sdmmc;
 
 use sinopia_core::Frame;
 use sinopia_esp32::checksum;
@@ -46,7 +49,10 @@ fn run() -> Result<u32> {
 #[cfg(feature = "waveshare")]
 fn run() -> Result<()> {
     use sinopia_core::{Display, View};
-    use sinopia_esp32::waveshare::{Scene, Waveshare, framebuffer, turn_page};
+    use sinopia_esp32::{
+        sdcard::Session,
+        waveshare::{Button, Scene, Waveshare, framebuffer},
+    };
     use std::time::Instant;
 
     let mut display = Waveshare::new(board::Board::open()?);
@@ -56,7 +62,29 @@ fn run() -> Result<()> {
 
     // Preserve the full calibration capture for verify.py. Normal boots go
     // directly to the book, avoiding two extra e-paper refreshes.
-    let mut reader = sinopia_esp32::sample_reader(&frame, memory::checkpoint)?;
+    if !memory::in_psram(frame.pixels()) {
+        return Err("framebuffer fell back to internal RAM".into());
+    }
+    // The diagnostic capture is always reproducible and never touches the card.
+    let card = if cfg!(feature = "dump-frame") {
+        None
+    } else {
+        match sdmmc::Card::mount() {
+            Ok(card) => {
+                println!("SD mounted");
+                Some(card)
+            }
+            Err(error) => {
+                println!("SD unavailable {error}");
+                None
+            }
+        }
+    };
+    let mut session = Session::open(
+        card.as_ref().map(sdmmc::Card::root),
+        &frame,
+        memory::checkpoint,
+    )?;
     for scene in Scene::SEQUENCE {
         if scene != Scene::Page && !cfg!(feature = "dump-frame") {
             continue;
@@ -64,13 +92,15 @@ fn run() -> Result<()> {
         println!("SCENE {scene:?}");
         let start = Instant::now();
         if scene == Scene::Page {
-            reader.render(&mut frame);
+            session.reader().render(&mut frame);
             memory::checkpoint("rendered");
         } else {
             scene.render(&mut frame, memory::checkpoint)?;
         }
         let render_ms = start.elapsed().as_millis();
-        inspect(&frame, scene.desktop_crc32())?;
+        if session.path().is_none() {
+            inspect(&frame, scene.desktop_crc32())?;
+        }
         let start = Instant::now();
         display.present(&frame)?;
         println!(
@@ -82,23 +112,44 @@ fn run() -> Result<()> {
             std::thread::sleep(std::time::Duration::from_secs(5));
         }
     }
+    session.remember_book();
     let keys = board::Keys::open()?;
     #[cfg(feature = "dump-frame")]
     println!("SINOPIA PASS crc32={:08x}", checksum(&frame));
-    read_buttons(keys, |input| {
+    println!(
+        "READER ready chapter={} page={} up=previous down=next middle=book",
+        session.reader().chapter_index().unwrap_or_default() + 1,
+        session.reader().page_number().unwrap_or_default()
+    );
+    read_buttons(keys, |button| {
         let start = Instant::now();
-        if turn_page(&mut reader, &mut frame, &mut display, input)? {
-            println!(
-                "TURN {input:?} chapter={} page={} elapsed_ms={} crc32={:08x}",
-                reader.chapter_index().unwrap_or_default() + 1,
-                reader.page_number().unwrap_or_default(),
-                start.elapsed().as_millis(),
-                checksum(&frame)
-            );
-            memory::checkpoint("turned");
-        } else {
-            println!("EDGE {input:?}");
-        }
+        let action = match button {
+            Button::Page(input) => {
+                if !session.turn(&mut frame, &mut display, input)? {
+                    println!("EDGE {input:?}");
+                    return Ok(());
+                }
+                match input {
+                    sinopia_core::Input::Next => "Next",
+                    sinopia_core::Input::Previous => "Previous",
+                }
+            }
+            Button::NextBook => {
+                if !session.next_book(&mut frame, &mut display)? {
+                    println!("SD no other readable book");
+                    return Ok(());
+                }
+                "NextBook"
+            }
+        };
+        println!(
+            "TURN {action} chapter={} page={} elapsed_ms={} crc32={:08x}",
+            session.reader().chapter_index().unwrap_or_default() + 1,
+            session.reader().page_number().unwrap_or_default(),
+            start.elapsed().as_millis(),
+            checksum(&frame)
+        );
+        memory::checkpoint("turned");
         Ok(())
     })
 }
@@ -106,7 +157,7 @@ fn run() -> Result<()> {
 #[cfg(feature = "waveshare")]
 fn read_buttons(
     keys: board::Keys,
-    on_press: impl FnMut(sinopia_core::Input) -> Result<()>,
+    on_press: impl FnMut(sinopia_esp32::waveshare::Button) -> Result<()>,
 ) -> Result<()> {
     use sinopia_esp32::waveshare::Buttons;
     use std::{
@@ -130,15 +181,14 @@ fn read_buttons(
             .spawn_scoped(scope, move || {
                 let mut buttons = Buttons::default();
                 while !stop_requested.load(Ordering::Relaxed) {
-                    let (up, down) = keys.pressed();
-                    if let Some(input) = buttons.sample(up, down) {
+                    let (up, middle, down) = keys.pressed();
+                    if let Some(input) = buttons.sample(up, middle, down) {
                         let _ = tx.try_send(input);
                     }
                     thread::sleep(Duration::from_millis(Buttons::POLL_MS));
                 }
             })?;
         memory::checkpoint("buttons");
-        println!("READER ready chapter=1 page=1 up=previous down=next");
         let result = rx.into_iter().try_for_each(on_press);
         stop.store(true, Ordering::Relaxed);
         result

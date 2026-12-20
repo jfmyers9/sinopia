@@ -2,7 +2,11 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(feature = "sdcard")]
+extern crate std;
 
+#[cfg(feature = "sdcard")]
+pub mod sdcard;
 pub mod waveshare;
 
 use alloc::{boxed::Box, rc::Rc};
@@ -13,7 +17,8 @@ use sinopia_storage::MemoryProgressStore;
 
 // Keep both inputs in read-only flash. A byte slice already implements ReadAt.
 const BOOK: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
-const FONT: &[u8] = include_bytes!("../../desktop/assets/fonts/LiberationSerif-Regular.ttf");
+// One flash allocation shared by the bundled and card-backed readers.
+static FONT: &[u8] = include_bytes!("../../desktop/assets/fonts/LiberationSerif-Regular.ttf");
 
 /// CRC-32 of the packed desktop reference. Review the rendered page before
 /// updating it when changing fonts, sample content, or rasterization.

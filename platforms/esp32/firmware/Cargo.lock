@@ -970,6 +970,7 @@ name = "sinopia-storage"
 version = "0.1.0"
 dependencies = [
  "sinopia-core",
+ "sinopia-tinyzip",
 ]
 
 [[package]]
