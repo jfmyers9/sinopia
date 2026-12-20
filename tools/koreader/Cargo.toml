@@ -1,0 +1,11 @@
+[package]
+name = "sinopia-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Keep this host-only probe out of the production workspace.
+[workspace]
+
+[dependencies]
+sinopia-core = { path = "../../crates/sinopia-core" }
