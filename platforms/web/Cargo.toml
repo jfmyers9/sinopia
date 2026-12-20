@@ -12,6 +12,6 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [dependencies]
-sinopia-storage = { path = "../../crates/sinopia-storage", features = ["web"] }
-sinopia-core = { path = "../../crates/sinopia-core" }
+sinopia-storage = { workspace = true, features = ["web"] }
+sinopia-core.workspace = true
 wasm-bindgen = "=0.2.129"

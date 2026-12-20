@@ -297,8 +297,8 @@ mod tests {
     use crate::{Frame, Input, TextReader, TextStyle, View};
     use alloc::rc::Rc;
 
-    const SAMPLE: &[u8] = include_bytes!("../../../../examples/the-tide-clock.epub");
-    const FONT: &[u8] = include_bytes!("../../../../assets/fonts/LiberationSerif-Regular.ttf");
+    const SAMPLE: &[u8] = include_bytes!("../../tests/fixtures/the-tide-clock.epub");
+    const FONT: &[u8] = include_bytes!("../../tests/fixtures/LiberationSerif-Regular.ttf");
 
     #[test]
     fn random_access_skips_large_unused_regions_and_reports_io_failures() {

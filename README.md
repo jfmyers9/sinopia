@@ -57,7 +57,7 @@ Use `--chapter N` to jump directly to a linear XHTML spine item. Use
 `--page N` for a page across the whole book. Sinopia reuses available
 chapter indexes and paginates the remaining text as needed. Both start at 1. Pagination depends on the font, size and profile.
 
-The default typeface is [Liberation Serif Regular 2.1.5](assets/fonts/LICENSE).
+The default typeface is [Liberation Serif Regular 2.1.5](platforms/desktop/assets/fonts/LICENSE).
 Pass `--font path/to/font.ttf` to use another outline font. The default em
 size is 24 panel pixels on X4 Pro and Waveshare, 42 on PW5 and 44 on PW6.
 
@@ -197,4 +197,4 @@ web, desktop, X4 Pro and Kindle using the shared engine.
 ## License
 
 Sinopia is available under the [MIT License](LICENSE). The bundled Liberation
-Serif font is available under the [SIL Open Font License 1.1](assets/fonts/LICENSE).
+Serif font is available under the [SIL Open Font License 1.1](platforms/desktop/assets/fonts/LICENSE).

@@ -48,11 +48,11 @@ fn default_profile_respects_exact_frame_limit() {
 
 const SAMPLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../examples/the-tide-clock.txt"
+    "/tests/fixtures/the-tide-clock.txt"
 );
 const FONT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../assets/fonts/LiberationSerif-Regular.ttf"
+    "/assets/fonts/LiberationSerif-Regular.ttf"
 );
 
 #[test]
@@ -99,7 +99,7 @@ fn invalid_reader_options_fail_before_export() {
 fn epub_positional_input_and_chapter_export() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/the-tide-clock.epub"
+        "/tests/fixtures/the-tide-clock.epub"
     );
     let first = export(&[path]);
     let chapter = export(&["--epub", path, "--chapter", "2"]);
@@ -173,7 +173,7 @@ fn exports_leave_local_progress_untouched() {
 fn chapter_limit_is_enforced_only_for_requested_chapters() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/the-tide-clock.epub"
+        "/tests/fixtures/the-tide-clock.epub"
     );
     let first = export(&[path, "--chapter-limit", "900"]);
     assert!(first.status.success());

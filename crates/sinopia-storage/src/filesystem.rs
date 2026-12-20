@@ -166,8 +166,8 @@ mod tests {
     use sinopia_core::{Frame, Publication, ReadAt, TextReader, TextStyle};
     use std::{cell::Cell, env, rc::Rc, time::SystemTime};
 
-    const SAMPLE: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
-    const FONT: &[u8] = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
+    const SAMPLE: &[u8] = include_bytes!("../tests/fixtures/the-tide-clock.epub");
+    const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
 
     struct Source<'a>(&'a Cell<usize>);
 

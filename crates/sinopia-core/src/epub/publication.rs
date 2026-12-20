@@ -337,8 +337,8 @@ mod tests {
     use super::*;
     use crate::{Frame, Input, TextReader, TextStyle, View};
     use alloc::vec;
-    const SAMPLE: &[u8] = include_bytes!("../../../../examples/the-tide-clock.epub");
-    const FONT: &[u8] = include_bytes!("../../../../assets/fonts/LiberationSerif-Regular.ttf");
+    const SAMPLE: &[u8] = include_bytes!("../../tests/fixtures/the-tide-clock.epub");
+    const FONT: &[u8] = include_bytes!("../../tests/fixtures/LiberationSerif-Regular.ttf");
 
     struct Traced<'a>(&'a RefCell<Vec<(u64, usize)>>);
     impl ReadAt for Traced<'_> {
@@ -463,7 +463,7 @@ mod streaming_tests {
     use alloc::vec;
     use core::fmt::Write;
     use tinyzip::Compression;
-    const FONT: &[u8] = include_bytes!("../../../../assets/fonts/LiberationSerif-Regular.ttf");
+    const FONT: &[u8] = include_bytes!("../../tests/fixtures/LiberationSerif-Regular.ttf");
 
     // Exercise the actual entry cursor independently of ZIP directory I/O.
     fn publication<'a>(xml: &str, deflate: bool, reads: &'a Cell<usize>) -> Publication<'a> {

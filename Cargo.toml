@@ -7,6 +7,11 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 license = "MIT"
+repository = "https://github.com/jfmyers9/sinopia"
+
+[workspace.dependencies]
+sinopia-core = { version = "0.1.0", path = "crates/sinopia-core" }
+sinopia-storage = { version = "0.1.0", path = "crates/sinopia-storage" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

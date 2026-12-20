@@ -725,7 +725,7 @@ fn line_len(font: &Typeface<'_>, text: &str, width: f32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const FONT: &[u8] = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
+    const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
 
     fn frame(w: u16, h: u16) -> Frame {
         Frame::new(w, h, usize::MAX).unwrap()
