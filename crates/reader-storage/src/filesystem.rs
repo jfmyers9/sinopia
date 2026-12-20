@@ -1,7 +1,8 @@
 use super::{BookId, ProgressStore, ReadingPosition, record};
+use reader_core::{CacheKey, MAX_CACHE_RECORD, ReaderCache};
 use std::{
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -82,5 +83,141 @@ impl ProgressStore for FileProgressStore {
             let _ = fs::remove_file(temp);
         }
         result
+    }
+}
+
+/// Fixed slots in a disposable, seekable file. No directory scan or in-memory
+/// table is needed, even on an SD card. The core's checksum rejects torn
+/// writes and collisions. The progress store lives in a separate file.
+pub struct FileCache {
+    file: std::cell::RefCell<File>,
+    text_slots: u32,
+    index_slots: u32,
+}
+
+impl FileCache {
+    pub fn open(directory: impl AsRef<std::path::Path>) -> io::Result<Self> {
+        Self::with_slots(directory, 8192, 128)
+    }
+
+    /// Choose the maximum number of text and layout records on the device.
+    pub fn with_slots(
+        directory: impl AsRef<std::path::Path>,
+        text_slots: u32,
+        index_slots: u32,
+    ) -> io::Result<Self> {
+        if text_slots == 0 || index_slots == 0 || text_slots.checked_add(index_slots).is_none() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        fs::create_dir_all(&directory)?;
+        let mut options = fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(directory.as_ref().join("rustle-epub-v1.cache"))?;
+        Ok(Self {
+            file: file.into(),
+            text_slots,
+            index_slots,
+        })
+    }
+
+    fn slot(&self, key: CacheKey) -> io::Result<std::cell::RefMut<'_, File>> {
+        let mut file = self.file.borrow_mut();
+        let slot = key.slot(self.text_slots, self.index_slots);
+        file.seek(SeekFrom::Start(
+            u64::from(slot) * (MAX_CACHE_RECORD as u64 + 2),
+        ))?;
+        Ok(file)
+    }
+}
+
+impl ReaderCache for FileCache {
+    fn load(&self, key: CacheKey) -> Option<Vec<u8>> {
+        let mut file = self.slot(key).ok()?;
+        let mut len = [0; 2];
+        file.read_exact(&mut len).ok()?;
+        let n = u16::from_le_bytes(len) as usize;
+        if !(1..=MAX_CACHE_RECORD).contains(&n) {
+            return None;
+        }
+        let mut bytes = vec![0; n];
+        file.read_exact(&mut bytes).ok()?;
+        Some(bytes)
+    }
+
+    fn store(&self, key: CacheKey, record: &[u8]) {
+        if record.len() <= MAX_CACHE_RECORD
+            && let Ok(mut file) = self.slot(key)
+        {
+            let _ = file
+                .write_all(&(record.len() as u16).to_le_bytes())
+                .and_then(|()| file.write_all(record));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reader_core::{Frame, Publication, ReadAt, TextReader, TextStyle};
+    use std::{cell::Cell, env, rc::Rc, time::SystemTime};
+
+    const SAMPLE: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
+    const FONT: &[u8] = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
+
+    struct Source<'a>(&'a Cell<usize>);
+
+    impl ReadAt for Source<'_> {
+        type Error = &'static str;
+        fn size(&self) -> Result<u64, Self::Error> {
+            Ok(SAMPLE.len() as u64)
+        }
+        fn read_exact_at(&self, at: u64, out: &mut [u8]) -> Result<(), Self::Error> {
+            self.0.set(self.0.get() + out.len());
+            SAMPLE.read_exact_at(at, out).map_err(|_| "short read")
+        }
+    }
+
+    #[test]
+    fn file_cache_reopens_and_rejects_collisions_and_truncation() {
+        let stamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = env::temp_dir().join(format!("rustle-cache-{}-{stamp}", std::process::id()));
+        let reads = Cell::new(0);
+        let frame = Frame::new(480, 800, 384000).unwrap();
+        let open = |chapter| {
+            let cache = FileCache::with_slots(&dir, 1, 1).unwrap();
+            let book = Publication::open(Source(&reads)).unwrap().with_cache(cache);
+            reads.set(0); // Exclude discovery of the container and ZIP directory.
+            let mut reader = TextReader::from_publication(
+                Rc::new(book),
+                chapter,
+                FONT,
+                &frame,
+                TextStyle::new(24),
+            )
+            .unwrap();
+            reader.try_index_more(100).unwrap();
+            reader.page_text().to_owned()
+        };
+        let original = open(1);
+        assert!(reads.get() > 0);
+        assert_eq!(open(1), original);
+        assert_eq!(reads.get(), 0);
+        assert_ne!(open(2), original);
+        assert_eq!(open(1), original);
+        assert!(reads.get() > 0);
+        let path = dir.join("rustle-epub-v1.cache");
+        assert!(fs::metadata(&path).unwrap().len() <= 2 * 6144);
+        fs::write(path, [0xff; 8]).unwrap();
+        assert_eq!(open(1), original);
+        assert!(reads.get() > 0);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

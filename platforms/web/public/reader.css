@@ -53,7 +53,8 @@ nav { margin-left: auto; gap: 8px; position: relative }
 select { padding: 0 6px }
 fieldset { border: 0; margin: 0; padding: 0 }
 legend { margin-bottom: 9px; padding: 0 }
-fieldset label { display: flex; gap: 5px; align-items: center; cursor: pointer }
+.cache-setting { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line) }
+.cache-setting, fieldset label { display: flex; gap: 5px; align-items: center; cursor: pointer }
 input { margin: 0 }
 main {
   flex: 1; min-height: 0; padding: clamp(18px, 4vh, 50px) 0 0; display: grid;

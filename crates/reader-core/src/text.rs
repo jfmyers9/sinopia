@@ -73,6 +73,7 @@ struct Line {
 }
 
 struct Metrics<'a> {
+    layout_id: u64,
     font: Typeface<'a>,
     margin: usize,
     width: f32,
@@ -140,7 +141,23 @@ impl<'a> TextReader<'a> {
         let section = book
             .first_readable(chapter..book.spine().len())?
             .ok_or(EpubError::Empty)?;
-        let metrics = Metrics::new(font_bytes, frame, style, 0, true).map_err(EpubError::Layout)?;
+        let mut metrics =
+            Metrics::new(font_bytes, frame, style, 0, true).map_err(EpubError::Layout)?;
+        if book.cache.is_some() {
+            // Page breaks depend on the actual font, even at identical em sizes.
+            let mut id = BookId(u64::from(crc32fast::hash(font_bytes)));
+            id.feed(b"layout-v1");
+            for value in [
+                frame.width(),
+                frame.height(),
+                style.font_size.into(),
+                style.margin.into(),
+                style.line_gap.into(),
+            ] {
+                id.feed(&(value as u64).to_le_bytes());
+            }
+            metrics.layout_id = id.0;
+        }
         let pages = Pages::new(section, &book, &metrics)?;
         Ok(Self {
             source: Source::Stream(book, Box::new(pages)),
@@ -255,7 +272,7 @@ impl<'a> TextReader<'a> {
             if index >= book.spine().len() {
                 return Ok(false);
             }
-            let Some(window) = book.window(index)? else {
+            let Some(window) = book.reader_window(index, 0)? else {
                 return Ok(false);
             };
             let mut next = Pages::new(window, book, &self.metrics)?;
@@ -442,6 +459,14 @@ impl<'a> TextReader<'a> {
         true
     }
 
+    /// Number of pages already available for direct selection in this layout.
+    pub fn indexed_pages(&self) -> usize {
+        match &self.source {
+            Source::Stream(_, pages) => pages.indexed_pages(),
+            _ => self.page_ends.len(),
+        }
+    }
+
     /// Index up to `limit` additional pages without moving or drawing.
     /// Returns the total page count once the end is known.
     pub fn index_more(&mut self, limit: usize) -> Option<usize> {
@@ -523,6 +548,7 @@ impl<'a> Metrics<'a> {
         let heading_font =
             epub.then(|| Box::new(face.clone().into_scaled((scale * 1.35).min(height as f32))));
         Ok(Self {
+            layout_id: 0,
             font: face.into_scaled(scale),
             margin,
             width: width as f32,

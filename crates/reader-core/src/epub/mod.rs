@@ -1,5 +1,6 @@
 //! Text-first reflow for EPUB 2/3, independent of filesystems and browser APIs.
 mod archive;
+mod blocks;
 mod inflate;
 mod publication;
 mod stream;

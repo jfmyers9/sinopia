@@ -10,14 +10,14 @@ use reader_core::{BookId, ProgressStore, ReadAt, ReadingPosition};
 #[cfg(feature = "filesystem")]
 mod filesystem;
 #[cfg(feature = "filesystem")]
-pub use filesystem::FileProgressStore;
+pub use filesystem::{FileCache, FileProgressStore};
 #[cfg(feature = "filesystem")]
 pub use tinyzip::std_io::{FileReader, ReadSeekReader};
 
 #[cfg(feature = "web")]
 mod web;
 #[cfg(feature = "web")]
-pub use web::WebStorage;
+pub use web::{WebCache, WebStorage};
 
 /// Owned archive bytes for hosts such as WASM that cannot borrow the input
 /// after the constructor returns.

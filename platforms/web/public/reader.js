@@ -1,3 +1,4 @@
+import { EpubCache } from './cache.mjs';
 import init, { EpubBook, Reader } from './rustle_web.js';
 
 const $ = id => document.getElementById(id);
@@ -22,11 +23,39 @@ function showError(message) {
 function withProgress(action) {
   try {
     return action(window.localStorage);
-  } catch {
+  } catch (error) {
+    // Free disposable text first if progress and the cache compete for quota.
+    if (error.name === 'QuotaExceededError' && keepText.checked) {
+      try {
+        cache.persistent = false;
+        keepText.checked = false;
+        showError('Browser storage is full. Cleared cached text to save your place.');
+        return action(window.localStorage);
+      } catch { /* The progress store may still be unavailable. */ }
+    }
     if (!storageWarned) showError('Local progress storage is unavailable. You can still read.');
     storageWarned = true;
   }
 }
+
+const keepText = $('keep-text');
+let cache;
+try {
+  cache = new EpubCache(window.localStorage);
+  keepText.checked = cache.persistent;
+} catch {
+  cache = new EpubCache();
+  keepText.disabled = true;
+}
+keepText.onchange = () => {
+  try {
+    cache.persistent = keepText.checked;
+  } catch {
+    try { cache.persistent = false; } catch { /* Storage is unavailable. */ }
+    keepText.checked = false;
+    showError('Could not update the EPUB cache. Check browser storage settings.');
+  }
+};
 
 // Gray8 already contains every glyph and line break. Map coverage to
 // transparent ink so the CSS paper color can change without repagination.
@@ -135,7 +164,15 @@ function layout(opening = false) {
   if (chapter !== reader.chapter) anchor = 0;
   chapter = reader.chapter;
   anchor ??= withProgress(store => reader.saved_start(store)) ?? 0;
-  if ((reader.page_at(anchor) || reader.index_more(0)) && !reader.valid_start(anchor)) anchor = 0;
+  // A matching cached index may already cover a distant saved page.
+  try {
+    const target = reader.page_at(anchor);
+    if (target && reader.valid_start(anchor)) reader.go_to_page(target);
+    else if (target || reader.index_more(0)) anchor = 0;
+  } catch (error) {
+    anchor = reader.start;
+    showError(error.message);
+  }
   if (opening === true) return;
   updatePages();
 }
@@ -308,7 +345,7 @@ async function openFile(file) {
     if (id !== loadId) return;
     const zip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4;
     if (/\.epub$/i.test(file.name) || zip || file.type === 'application/epub+zip') {
-      openBook(new EpubBook(bytes), file.name);
+      openBook(new EpubBook(bytes, undefined, cache), file.name);
     } else {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       if (text.includes('\0')) throw new TypeError();

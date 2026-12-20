@@ -99,10 +99,9 @@ for whole-book page selection.
    Failed reads leave the displayed page and position intact. The index
    keeps up to 512 page-end checkpoints and 32 recent page starts. When
    full, it drops alternate checkpoints and doubles the stride. Forward
-   turns continue from the exact end. For older jumps, decoding may restart
-   at the beginning of the entry. Layout resumes at a nearby checkpoint.
-   Checkpoints are normalized offsets, so they cannot seek directly into
-   a DEFLATE stream.
+   turns continue from the exact end. Older jumps resume layout at a
+   nearby checkpoint and request the corresponding normalized text block.
+   Without that block, decoding restarts at the beginning of the entry.
 
 Restoring progress and migrating legacy saves use the same bounded decoder.
 Callers explicitly requesting contiguous text can use
@@ -126,14 +125,52 @@ have separate costs, including a roughly 64 KiB stack buffer in tinyzip 0.4.
 These bounds apply to streaming chapter content and do not establish a
 whole-device memory budget.
 
+### Storage-backed navigation
+
+Attach a disposable `ReaderCache` with `Publication::with_cache`. The core
+owns serialization and validation. The host chooses storage and capacity.
+Without a cache the same reader streams directly from `ReadAt`.
+
+- Text records are addressed by cache version, publication identity,
+  linear XHTML index and 4 KiB normalized byte block. Boundaries round up
+  to UTF-8 character boundaries. Each record includes its title, heading
+  bitmap and end flag. Pages keep their original chapter-local offsets.
+- The decoder writes blocks incrementally, including a prefix of the last
+  block. This supports resuming partly read chapters. Only a successful
+  ZIP size, CRC and XHTML check can mark the chapter complete. A cached
+  block is checked against its own CRC and key. A cache hit trusts the
+  publication's directory fingerprint without rereading the source payload.
+- The sparse page index is checkpointed every 16 pages and at chapter end.
+  Its key adds the layout version, font fingerprint, viewport, font size,
+  margins and line gap. A matching layout restores its checkpoint table
+  after measuring the first page. A style change can reuse text alone.
+- On eviction, corruption or a read past a cached prefix, the reader can
+  replay the archive once to recover decoder state and continue streaming.
+  The cache does not serialize DEFLATE state. Progress records never
+  reference a cache slot.
+
+Each storage adapter maps text and indexes to separate fixed-size sets of
+slots. Colliding records replace one another. `FileCache::open` uses 8,192
+text slots and 128 layout slots of 6 KiB each in one seekable file.
+`FileCache::with_slots` lets a filesystem host choose smaller budgets for
+an SD card. Cache operations require no full directory scan or resident
+table. A bare-metal backend can implement `ReaderCache` directly.
+
+The web adapter uses 256 text slots and 16 index slots. Its page-local
+map copies borrowed WASM bytes. Opting in stores Base64 records in a
+separate localStorage namespace. When a progress write runs out of space,
+the host can discard the cache and retry. Both adapters store readable
+content locally and can operate without persistent cache access.
+
 ## Storage and local positions
 
-The core exports two independent contracts. A platform chooses adapters
+The core exports three independent storage contracts. A platform chooses adapters
 from `reader-storage` and supplies the storage location and save policy.
 
 | Core contract | Available implementations |
 | --- | --- |
 | `ReadAt` | The core re-exports `tinyzip::Reader`. A byte slice implements it directly and `MemoryReader` owns archive bytes. The `filesystem` feature provides `FileReader` and `ReadSeekReader`. A device can implement `size` and `read_exact_at` itself. |
+| `ReaderCache` | The `filesystem` feature provides `FileCache`. The `web` feature provides `WebCache` for a host-supplied byte store. |
 | `ProgressStore` | `MemoryProgressStore` works with `alloc`. The `filesystem` feature adds `FileProgressStore` and the `web` feature adds `WebStorage` for a host-supplied Web Storage object. |
 
 The local lookup key uses 64-bit FNV-1a. Plain text hashes its content.
@@ -202,8 +239,8 @@ choices are candidates for measured experiments.
 
 - **Device memory and seek latency.** Measure peak heap, stack and largest
   free allocation during ZIP discovery, page turns and chapter changes on
-  the device. Replace large ZIP scratch buffers. Measure long backwards
-  seeks before adding a persistent cache of normalized text on the SD card.
+  the device. Replace large ZIP scratch buffers. Compare warm and cold
+  seeks, SD write volume and energy use at different cache capacities.
 - **Power.** Introduce a power trait when the first board can wait for input
   and suspend safely after display completion. Let the device choose when
   to flush progress to limit flash writes.

@@ -7,6 +7,7 @@ import test from 'node:test';
 import { crc32, deflateRawSync } from 'node:zlib';
 
 const out = resolve(process.env.CARGO_TARGET_DIR || 'target', 'web');
+const { EpubCache } = await import(pathToFileURL(resolve(out, 'cache.mjs')));
 const { initSync, Reader, EpubBook } = await import(pathToFileURL(resolve(out, 'rustle_web.js')));
 initSync({ module: readFileSync(resolve(out, 'rustle_web_bg.wasm')) });
 
@@ -289,4 +290,94 @@ test('late CRC failure stops lookahead without losing the displayed page', () =>
   assert.ok(reader.go_to_chapter(2));
   reader.free();
   book.free();
+});
+
+test('browser cache is opt-in, reusable after reload and separate from progress', () => {
+  const entries = new Map();
+  const storage = {
+    get length() { return entries.size; },
+    key: i => [...entries.keys()][i],
+    getItem: key => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+    removeItem: key => entries.delete(key),
+  };
+  const bytes = longChapter();
+  const cache = new EpubCache(storage);
+  const book = new EpubBook(bytes, undefined, cache);
+  const first = book.layout(480, 800, 24, 30, 6, 1);
+  const count = first.index_more(10000);
+  assert.ok(count > 100);
+  assert.equal(entries.size, 0);
+  cache.persistent = true;
+  assert.ok(entries.size > 20 && entries.size <= 273);
+  assert.ok(first.go_to_page(count - 9));
+  const page = first.page;
+  const text = first.content;
+  const pixels = first.render();
+  first.save_progress(storage);
+  first.free();
+  book.free();
+
+  const reopened = new EpubBook(bytes, undefined, new EpubCache(storage));
+  const [index, anchor] = reopened.saved_position(storage);
+  const next = reopened.layout(480, 800, 24, 30, 6, index);
+  assert.equal(next.index_more(0), count);
+  assert.equal(next.page_at(anchor), page);
+  assert.ok(next.go_to_page(page));
+  assert.equal(next.content, text);
+  assert.deepEqual(next.render(), pixels);
+  assert.ok(next.turn(false));
+  assert.ok(next.turn(true));
+  assert.equal(next.content, text);
+  next.free();
+  const changed = reopened.layout(480, 800, 32, 30, 6, index);
+  assert.equal(changed.index_more(0), undefined);
+  assert.ok(changed.index_more(10000) > count);
+  changed.free();
+  reopened.free();
+
+  cache.persistent = false;
+  assert.equal(entries.size, 1);
+  assert.match([...entries.keys()][0], /^rustle:progress:/);
+});
+
+test('a blocked or corrupt cache does not break streaming or bypass chapter limits', () => {
+  const bytes = longChapter();
+  const broken = {
+    read() { throw Error('read denied'); },
+    write() { throw Error('quota'); },
+  };
+  const blocked = new EpubBook(bytes, undefined, broken);
+  const reader = blocked.layout(480, 800, 24, 30, 6, 1);
+  const count = reader.index_more(10000);
+  assert.ok(reader.go_to_page(count));
+  const end = reader.content;
+  reader.free();
+  blocked.free();
+
+  const cache = new EpubCache();
+  const book = new EpubBook(bytes, undefined, cache);
+  const warm = book.layout(480, 800, 24, 30, 6, 1);
+  assert.equal(warm.index_more(10000), count);
+  warm.free();
+  book.free();
+  const limited = new EpubBook(bytes, 1000, cache);
+  assert.throws(() => limited.layout(480, 800, 24, 30, 6, 1), /limits/);
+  limited.free();
+
+  const damaged = new EpubBook(bytes, undefined, {
+    read(slot) {
+      const record = cache.read(slot);
+      if (record) record[0] ^= 1;
+      return record;
+    },
+    write() {},
+  });
+  const fallback = damaged.layout(480, 800, 24, 30, 6, 1);
+  assert.equal(fallback.index_more(0), undefined);
+  assert.equal(fallback.index_more(10000), count);
+  assert.ok(fallback.go_to_page(count));
+  assert.equal(fallback.content, end);
+  fallback.free();
+  damaged.free();
 });

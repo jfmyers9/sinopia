@@ -14,7 +14,7 @@ pub struct ReadingPosition {
 /// Stable local lookup key for a particular revision of the readable content.
 /// FNV-1a is used for identification only. This is not an integrity check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct BookId(u64);
+pub struct BookId(pub(crate) u64);
 
 impl BookId {
     pub(crate) fn feed(&mut self, bytes: &[u8]) {

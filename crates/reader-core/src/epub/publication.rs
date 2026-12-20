@@ -9,7 +9,7 @@ use super::{
     xhtml::Output,
     xml::{Event, walk},
 };
-use crate::{BookId, ProgressStore, ReadingPosition};
+use crate::{BookId, ProgressStore, ReaderCache, ReadingPosition};
 use alloc::{
     boxed::Box,
     collections::BTreeMap,
@@ -71,6 +71,7 @@ pub struct Publication<'a> {
     id: BookId,
     pub(super) read_at: Box<PayloadRead<'a>>,
     limits: EpubLimits,
+    pub(crate) cache: Option<Box<dyn ReaderCache + 'a>>,
     // Only complete, single-window chapters can be reused across reflow.
     recent: RefCell<Weak<Section>>,
 }
@@ -139,8 +140,16 @@ impl<'a> Publication<'a> {
                     .map_err(|e| EpubError::Storage(e.to_string()))
             }),
             limits,
+            cache: None,
             recent: RefCell::default(),
         })
+    }
+
+    /// Attach a local, disposable cache shared by layouts of this book.
+    /// Opening without a cache keeps the original streaming behavior.
+    pub fn with_cache(mut self, cache: impl ReaderCache + 'a) -> Self {
+        self.cache = Some(Box::new(cache));
+        self
     }
 
     pub fn title(&self) -> &str {
@@ -189,6 +198,17 @@ impl<'a> Publication<'a> {
         Ok(Some(window))
     }
 
+    // Only the paginator seeks into cached ranges. Whole-section requests
+    // and legacy key migration always verify the original archive.
+    pub(crate) fn reader_window(&self, index: usize, at: usize) -> Result<Option<Window>> {
+        let item = self.spine.get(index).ok_or(EpubError::Chapter)?;
+        item.resource.sizes(self.limits.chapter_bytes)?;
+        if let Some(window) = Window::seek(self, index, at) {
+            return Ok(Some(window));
+        }
+        self.window(index)
+    }
+
     pub(crate) fn possible(&self, range: Range<usize>) -> bool {
         self.spine[range].iter().any(|s| !s.empty.get())
     }
@@ -198,7 +218,7 @@ impl<'a> Publication<'a> {
         indices: impl Iterator<Item = usize>,
     ) -> Result<Option<Window>> {
         for index in indices {
-            if let Some(section) = self.window(index)? {
+            if let Some(section) = self.reader_window(index, 0)? {
                 return Ok(Some(section));
             }
         }
@@ -480,6 +500,7 @@ mod streaming_tests {
                 Ok(())
             }),
             limits: EpubLimits::default(),
+            cache: None,
             recent: RefCell::default(),
         }
     }
@@ -546,6 +567,135 @@ mod streaming_tests {
                 BookId::for_source(eager.text(), Some(&eager))
             );
         }
+    }
+
+    #[derive(Default, Clone)]
+    struct TracedCache {
+        records: Rc<RefCell<BTreeMap<crate::CacheKey, Vec<u8>>>>,
+        loads: Rc<Cell<usize>>,
+    }
+
+    impl ReaderCache for TracedCache {
+        fn load(&self, key: crate::CacheKey) -> Option<Vec<u8>> {
+            self.loads.set(self.loads.get() + 1);
+            self.records.borrow().get(&key).cloned()
+        }
+        fn store(&self, key: crate::CacheKey, data: &[u8]) {
+            assert!(data.len() <= crate::MAX_CACHE_RECORD);
+            self.records.borrow_mut().insert(key, data.to_vec());
+        }
+    }
+
+    #[test]
+    fn cache_seeks_without_source_reads_and_reflows_from_normalized_bytes() {
+        let mut xml = String::from("<body><h1>Open water</h1>");
+        for i in 0..1800 {
+            if i % 73 == 0 {
+                write!(xml, "<h2>⚓ Section {i}</h2>").unwrap();
+            }
+            write!(xml, "<p>Crème {i} &amp; water 🌊 𐀀 e\u{301}</p>").unwrap();
+        }
+        xml.push_str("</body>");
+        let cache = TracedCache::default();
+        let reads = Cell::new(0);
+        let frame = Frame::new(182, 120, 30000).unwrap();
+        let open = |size| {
+            let book = publication(&xml, true, &reads).with_cache(cache.clone());
+            TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(size))
+                .unwrap()
+        };
+        let mut first = open(18);
+        let count = first.try_index_more(usize::MAX).unwrap().unwrap();
+        assert!(count > 1024);
+        let target = count * 3 / 4;
+        reads.set(0);
+        assert!(first.try_go_to_page(target).unwrap());
+        let saved = first.position();
+        let text = first.page_text().to_string();
+        assert!(first.try_turn(Input::Previous).unwrap());
+        assert!(first.try_go_to_page(5).unwrap());
+        assert_eq!(reads.get(), 0);
+        drop(first);
+        cache.loads.set(0);
+        let mut warm = open(18);
+        assert_eq!(warm.index_more(0), Some(count));
+        assert!(warm.try_restore_position(saved).unwrap());
+        assert_eq!(warm.page_number(), Some(target));
+        assert_eq!(warm.page_text(), text);
+        assert!(
+            cache.loads.get() < 12,
+            "seek must skip intervening text blocks"
+        );
+        assert_eq!(reads.get(), 0);
+        let mut larger = open(21);
+        assert_eq!(larger.index_more(0), None);
+        let mut reference = TextReader::from_publication(
+            Rc::new(publication(&xml, false, &reads)),
+            0,
+            FONT,
+            &frame,
+            TextStyle::new(21),
+        )
+        .unwrap();
+        let mut expected = Vec::new();
+        loop {
+            expected.push(reference.page_range());
+            if !reference.try_turn(Input::Next).unwrap() {
+                break;
+            }
+        }
+        reads.set(0);
+        for (i, range) in expected.iter().enumerate() {
+            assert_eq!(&larger.page_range(), range);
+            assert_eq!(
+                larger.try_turn(Input::Next).unwrap(),
+                i + 1 < expected.len()
+            );
+        }
+        assert_eq!(reads.get(), 0);
+    }
+
+    #[test]
+    fn partial_cache_resumes_then_streams_past_the_frontier_and_recovers_from_bad_records() {
+        let xml = format!("<body><p>{}</p></body>", "near and far 漢🌊 ".repeat(7000));
+        let cache = TracedCache::default();
+        let reads = Cell::new(0);
+        let frame = Frame::new(480, 800, 384000).unwrap();
+        let open = || {
+            TextReader::from_publication(
+                Rc::new(publication(&xml, false, &reads).with_cache(cache.clone())),
+                0,
+                FONT,
+                &frame,
+                TextStyle::new(24),
+            )
+            .unwrap()
+        };
+        let mut reader = open();
+        for _ in 0..40 {
+            assert!(reader.try_turn(Input::Next).unwrap());
+        }
+        let pos = reader.position();
+        let page = reader.page_text().to_string();
+        assert!(reads.get() < xml.len());
+        drop(reader);
+        reads.set(0);
+        let mut second = open();
+        assert!(second.try_restore_position(pos).unwrap());
+        assert_eq!(second.page_text(), page);
+        assert_eq!(reads.get(), 0);
+        assert!(second.try_index_more(usize::MAX).unwrap().is_some());
+        assert_eq!(reads.get(), xml.len(), "reconnect to the archive once");
+        let key = crate::CacheKey::text(second.book_id(), 0, pos.byte_offset as usize / BLOCK);
+        cache.records.borrow_mut().get_mut(&key).unwrap()[0] ^= 1;
+        reads.set(0);
+        let mut third = open();
+        assert!(third.try_restore_position(pos).unwrap());
+        assert_eq!(third.page_text(), page);
+        assert!(reads.get() > 0);
+        let mut limited = publication(&xml, false, &reads).with_cache(cache);
+        limited.limits.chapter_bytes = 512;
+        assert!(matches!(limited.reader_window(0, 0), Err(EpubError::Limit)));
     }
 
     #[test]

@@ -6,7 +6,7 @@ mod window;
 use reader_core::{
     Card, Display, EpubLimits, Frame, Input, Publication, TextReader, TextStyle, View,
 };
-use reader_storage::FileReader;
+use reader_storage::{FileCache, FileReader};
 use std::{
     env,
     error::Error,
@@ -34,7 +34,32 @@ Rustle desktop reader
 
 Windowed reading resumes locally unless --chapter or --page is supplied.
 Exports ignore saved progress. Set RUSTLE_PROGRESS_DIR to choose the local directory.
+Set RUSTLE_CACHE_DIR for the EPUB cache, or set it to an empty string to disable caching.
 Left/right arrows or click either half to turn pages or switch cards. Escape quits.";
+
+fn local_cache(export: bool) -> Option<FileCache> {
+    let directory = match env::var_os("RUSTLE_CACHE_DIR") {
+        Some(value) if value.is_empty() => return None,
+        Some(value) => PathBuf::from(value),
+        None if export => return None,
+        None => {
+            let root = env::var_os("XDG_CACHE_HOME")
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    env::home_dir().map(|home| {
+                        home.join(if cfg!(target_os = "macos") {
+                            "Library/Caches"
+                        } else {
+                            ".cache"
+                        })
+                    })
+                })?;
+            root.join("rustle")
+        }
+    };
+    FileCache::open(directory).ok()
+}
 
 struct Pgm<W>(W);
 
@@ -125,7 +150,7 @@ fn run() -> Result<()> {
     let explicit_start = page.is_some() || chapter.is_some();
     let show = |view: &mut dyn View, mut frame: Frame| -> Result<()> {
         view.render(&mut frame);
-        if let Some(path) = output {
+        if let Some(path) = &output {
             if path.as_os_str() == "-" {
                 Pgm(io::stdout().lock()).present(&frame)?;
             } else {
@@ -164,6 +189,10 @@ fn run() -> Result<()> {
     let mut reader = if epub {
         let publication = Publication::with_limits(FileReader::from(file.into_inner()), limits)
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        let publication = match local_cache(output.is_some()) {
+            Some(cache) => publication.with_cache(cache),
+            None => publication,
+        };
         if let Some(n) = chapter
             && !(1..=publication.spine().len()).contains(&n)
         {
@@ -197,7 +226,17 @@ fn run() -> Result<()> {
     if page == 0 {
         return Err("page numbers start at 1".into());
     }
-    for _ in 1..page {
+    // A global page can span several chapter-local indexes. Reuse any
+    // cached checkpoints and only extend the index through the target.
+    let mut target = page;
+    while target > 1 {
+        reader.try_index_more(target.saturating_sub(reader.indexed_pages()))?;
+        let count = reader.indexed_pages();
+        reader.try_go_to_page(target.min(count))?;
+        if target <= count {
+            break;
+        }
+        target -= count;
         if !reader.try_turn(Input::Next)? {
             return Err(format!("page {page} is past the end of the book").into());
         }

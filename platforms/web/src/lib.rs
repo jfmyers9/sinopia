@@ -4,7 +4,7 @@ use reader_core::{
     EpubLimits, Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader, TextStyle,
     View,
 };
-use reader_storage::{MemoryReader, WebStorage};
+use reader_storage::{MemoryReader, WebCache, WebStorage};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
@@ -131,15 +131,20 @@ pub struct EpubBook(Rc<Publication<'static>>);
 #[wasm_bindgen]
 impl EpubBook {
     #[wasm_bindgen(constructor)]
-    pub fn new(bytes: Vec<u8>, chapter_limit: Option<usize>) -> Result<EpubBook, JsError> {
+    pub fn new(
+        bytes: Vec<u8>,
+        chapter_limit: Option<usize>,
+        cache: Option<WebCache>,
+    ) -> Result<EpubBook, JsError> {
         let mut limits = EpubLimits::default();
         if let Some(limit) = chapter_limit {
             limits.chapter_bytes = limit;
         }
-        Ok(Self(Rc::new(Publication::with_limits(
-            MemoryReader(bytes),
-            limits,
-        )?)))
+        let publication = Publication::with_limits(MemoryReader(bytes), limits)?;
+        Ok(Self(Rc::new(match cache {
+            Some(cache) => publication.with_cache(cache),
+            None => publication,
+        })))
     }
 
     #[wasm_bindgen(getter)]

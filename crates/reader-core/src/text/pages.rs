@@ -1,7 +1,7 @@
 //! Chapter pagination over a sliding input window. The committed page owns
 //! its text so indexing, seeking and failed reads cannot disturb the display.
 use super::{Line, Metrics};
-use crate::{EpubError, Publication, epub::Window};
+use crate::{CacheKey, EpubError, Publication, epub::Window};
 use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -45,6 +45,79 @@ impl Index {
         }
     }
 
+    // Snapshot the bounded index occasionally, independently of the
+    // position store. A resume only needs to extend the last few pages.
+    fn save(&self, book: &Publication<'_>, chapter: usize, metrics: &Metrics<'_>, first: usize) {
+        let Some(cache) = book.cache.as_deref() else {
+            return;
+        };
+        if self.end > u32::MAX as usize {
+            return;
+        }
+        let mut data = Vec::with_capacity(32 + 4 * (self.ends.len() + self.recent.len()));
+        for n in [first, self.count, self.end, self.complete as usize]
+            .iter()
+            .chain(&self.ends)
+            .chain(&self.recent)
+        {
+            data.extend_from_slice(&(*n as u32).to_le_bytes());
+        }
+        CacheKey::layout(book.book_id(), chapter, metrics.layout_id).write(cache, data);
+    }
+
+    fn load(
+        book: &Publication<'_>,
+        chapter: usize,
+        metrics: &Metrics<'_>,
+        first: usize,
+    ) -> Option<Self> {
+        let data = CacheKey::layout(book.book_id(), chapter, metrics.layout_id)
+            .read(book.cache.as_deref()?)?;
+        let mut fields = data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| u32::from_le_bytes(b) as usize);
+        if fields.next()? != first {
+            return None;
+        }
+        let count = fields.next()?;
+        let end = fields.next()?;
+        let complete = match fields.next()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        if count < 2 || end <= first || count > end {
+            return None;
+        }
+        let mut shift = 0;
+        while count.div_ceil(1 << shift) > CHECKPOINTS {
+            shift += 1;
+        }
+        let len = count >> shift;
+        if data.len() != 4 * (4 + len + count.min(32)) {
+            return None;
+        }
+        let ends: Vec<_> = fields.by_ref().take(len).collect();
+        let recent: VecDeque<_> = fields.collect();
+        if !ends.is_sorted()
+            || !recent.iter().is_sorted()
+            || *ends.last()? > end
+            || *recent.back()? >= end
+        {
+            return None;
+        }
+        Some(Self {
+            ends,
+            recent,
+            shift,
+            count,
+            end,
+            complete,
+        })
+    }
+
     fn checkpoint(&self, n: usize) -> (usize, usize) {
         (n << self.shift, if n == 0 { 0 } else { self.ends[n - 1] })
     }
@@ -64,6 +137,7 @@ pub(super) struct Pages {
     pub visible: Page,
     index: Index,
     window: Option<Window>,
+    first_end: usize,
 }
 
 impl Pages {
@@ -72,11 +146,21 @@ impl Pages {
             chapter: window.section.index,
             title: window.section.title().into(),
             window: Some(window),
+            first_end: 0,
             index: Index::default(),
             visible: Page::default(),
         };
-        pages.measure(book, metrics, 0, 0, true)?;
+        pages.first_end = pages.measure(book, metrics, 0, 0, true)?;
+        if !pages.last()
+            && let Some(index) = Index::load(book, pages.chapter, metrics, pages.first_end)
+        {
+            pages.index = index;
+        }
         Ok(pages)
+    }
+
+    pub fn indexed_pages(&self) -> usize {
+        self.index.count
     }
 
     pub fn last(&self) -> bool {
@@ -141,13 +225,18 @@ impl Pages {
         // Only put a decoder back after a successful read. A failed attempt
         // is retryable via a fresh stream, with the visible page untouched.
         let mut w = match self.window.take() {
-            Some(w) if w.base <= start => w,
-            _ => book.window(self.chapter)?.ok_or(EpubError::Empty)?,
+            Some(w) if w.base <= start && (start <= w.end() || book.cache.is_none()) => w,
+            _ => book
+                .reader_window(self.chapter, start)?
+                .ok_or(EpubError::Empty)?,
         };
         let mut lines = Vec::new();
         let end = Self::layout(&mut w, book, metrics, start, show.then_some(&mut lines))?;
         if page == self.index.count {
             self.index.append(end, w.done() && end == w.end());
+            if page > 0 && (self.index.complete || self.index.count.is_multiple_of(16)) {
+                self.index.save(book, self.chapter, metrics, self.first_end);
+            }
         }
         if show {
             let text = &w.section.text()[start - w.base..end - w.base];
@@ -239,7 +328,9 @@ impl Pages {
         if self.index.complete && byte >= self.index.end {
             return Ok(false);
         }
-        let mut w = book.window(self.chapter)?.ok_or(EpubError::Empty)?;
+        let mut w = book
+            .reader_window(self.chapter, byte)?
+            .ok_or(EpubError::Empty)?;
         while byte >= w.end() && !w.done() {
             w.advance(book, w.end())?;
         }
@@ -269,7 +360,9 @@ impl Pages {
         }
         // The byte falls between sparse checkpoints. Replay at most one
         // checkpoint interval of layout without moving the display cursor.
-        let mut w = book.window(self.chapter)?.ok_or(EpubError::Empty)?;
+        let mut w = book
+            .reader_window(self.chapter, start)?
+            .ok_or(EpubError::Empty)?;
         while start <= byte {
             start = Self::layout(&mut w, book, metrics, start, None)?;
             page += 1;

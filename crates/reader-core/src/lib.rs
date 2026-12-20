@@ -3,12 +3,14 @@
 
 extern crate alloc;
 
+mod cache;
 mod calibration;
 mod epub;
 mod frame;
 mod position;
 mod text;
 
+pub use cache::{CacheKey, MAX_CACHE_RECORD, ReaderCache};
 pub use calibration::Card;
 pub use epub::{Chapter, Epub, EpubError, EpubLimits, Publication, Section, SpineItem};
 pub use frame::{Frame, FrameError};

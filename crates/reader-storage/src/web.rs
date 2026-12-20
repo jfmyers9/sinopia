@@ -47,3 +47,26 @@ impl ProgressStore for WebStorage {
         )
     }
 }
+
+// The host supplies a synchronous byte store. It chooses whether to
+// persist the records or keep them only in the current tab.
+#[wasm_bindgen]
+extern "C" {
+    pub type WebCache;
+
+    #[wasm_bindgen(method, catch)]
+    fn read(this: &WebCache, slot: u32) -> Result<Option<Vec<u8>>, JsValue>;
+
+    #[wasm_bindgen(method, catch)]
+    fn write(this: &WebCache, slot: u32, bytes: &[u8]) -> Result<(), JsValue>;
+}
+
+impl reader_core::ReaderCache for WebCache {
+    fn load(&self, key: reader_core::CacheKey) -> Option<Vec<u8>> {
+        self.read(key.slot(256, 16)).ok().flatten()
+    }
+
+    fn store(&self, key: reader_core::CacheKey, bytes: &[u8]) {
+        let _ = self.write(key.slot(256, 16), bytes);
+    }
+}

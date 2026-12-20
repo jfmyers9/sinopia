@@ -3,6 +3,7 @@
 use super::{
     EpubError, Publication, Result, Section,
     archive::PayloadRead,
+    blocks::{self, Block},
     inflate::{BLOCK, EntryReader},
     xhtml::{Flow, Output},
     xml::Fragments,
@@ -20,6 +21,7 @@ pub(crate) struct Window {
     pub section: Rc<Section>,
     pub base: usize,
     decoder: Option<Box<Decoder>>,
+    more_cached: bool,
 }
 
 impl Window {
@@ -31,6 +33,7 @@ impl Window {
                 output: Output::default(),
             }),
             base: 0,
+            more_cached: false,
             decoder: Some(Box::new(Decoder {
                 input,
                 block: vec![0; BLOCK].into_boxed_slice(),
@@ -44,15 +47,26 @@ impl Window {
         Self {
             section,
             base: 0,
+            more_cached: false,
             decoder: None,
         }
+    }
+
+    pub(super) fn seek(book: &Publication<'_>, index: usize, at: usize) -> Option<Self> {
+        let block = Block::load(book, index, at)?;
+        Some(Self {
+            section: Rc::new(block.section),
+            base: block.base,
+            decoder: None,
+            more_cached: !block.last,
+        })
     }
 
     pub fn end(&self) -> usize {
         self.base + self.section.text().len()
     }
     pub fn done(&self) -> bool {
-        self.decoder.is_none()
+        self.decoder.is_none() && !self.more_cached
     }
 
     pub fn heading(&self, at: usize) -> bool {
@@ -65,8 +79,34 @@ impl Window {
         if self.done() {
             return Ok(());
         }
+        if self.more_cached {
+            self.discard(keep);
+            let end = self.end();
+            let index = self.section.index;
+            if let Some(block) = Block::load(book, index, end)
+                && block.base == end
+            {
+                self.more_cached = !block.last;
+                block.append(&mut self.section);
+                return Ok(());
+            }
+            // Missing, evicted or incomplete next block. Restart the decoder
+            // once, then keep it live for subsequent forward turns.
+            *self = book.window(index)?.ok_or(EpubError::Empty)?;
+            while !self.done() && self.end() <= end {
+                self.decode(book, keep)?;
+            }
+            return Ok(());
+        }
+        self.decode(book, keep)
+    }
+
+    fn decode(&mut self, book: &Publication<'_>, keep: usize) -> Result<()> {
         self.discard(keep);
-        self.fill(&book.read_at)
+        let before = self.section.text().len();
+        self.fill(&book.read_at)?;
+        blocks::store(book, &self.section, self.base, before, self.done());
+        Ok(())
     }
 
     fn discard(&mut self, keep: usize) {

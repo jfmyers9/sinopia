@@ -54,8 +54,8 @@ Use **←** and **→**, or click the left or right half of the window, to turn
 pages. **Esc** quits. Resizing scales the preview while keeping the simulated
 panel fixed. The window title shows the page within the current EPUB chapter.
 Use `--chapter N` to jump directly to a linear XHTML spine item. Use
-`--page N` for a page across the whole book, which paginates from the
-beginning. Both start at 1. Pagination depends on the font, size and profile.
+`--page N` for a page across the whole book. Rustle reuses available
+chapter indexes and paginates the remaining text as needed. Both start at 1. Pagination depends on the font, size and profile.
 
 The default typeface is [Liberation Serif Regular 2.1.5](assets/fonts/LICENSE).
 Pass `--font path/to/font.ttf` to use another outline font. The default em
@@ -76,12 +76,33 @@ Editing the text can give the book a new identity.
   PGM exports ignore progress and leave it unchanged.
 - **Web** stores a book identifier and position in this site's `localStorage`.
   Use the same browser profile, hostname and port to resume. Clearing site data
-  removes these records. Rustle never saves the book itself in browser storage.
+  removes these records. Persistent caching of EPUB text is optional.
 
 Progress stays local to each installation or browser. There is no syncing.
 If storage is unavailable, you can continue reading. When older EPUB saves
 exist, opening a book without a new save can require a one-time scan of its
 chapters to recover the old position. Subsequent opens use the new key.
+
+## Local EPUB cache
+
+Rustle caches normalized text, heading styles and page indexes as you read.
+Reopening the same EPUB can jump directly to cached passages. A different
+font or screen size reuses the text and calculates new page breaks. You
+still need the original EPUB. Clearing the cache leaves your progress intact.
+
+- **Desktop** enables caching in the window by default. The file
+  `rustle-epub-v1.cache` uses up to 48.75 MiB in `$XDG_CACHE_HOME/rustle`,
+  `~/Library/Caches/rustle` on macOS or `~/.cache/rustle` elsewhere.
+  Set `RUSTLE_CACHE_DIR` to choose a directory, including for headless
+  exports. Set it to an empty string to disable caching. Close the reader
+  and delete the cache file to clear it.
+- **Web** keeps a bounded cache in memory by default. Under **Aa**, enable
+  **Cache EPUB text on this device** to retain text between visits in
+  localStorage. Turning it off clears this site's saved cache entries.
+
+Cached text is readable on the device. Rustle skips missing or damaged
+records and continues from the original file. Cache capacity is shared
+across books, so older passages can be evicted.
 
 ## Reading support
 
@@ -103,8 +124,9 @@ links. It does not support DRM, fixed layouts, complex script shaping or
 font fallback. Desktop reads selected ZIP entries from disk. The browser
 keeps the compressed archive in WASM memory. Both stream EPUB chapters
 in 4 KiB blocks and keep the visible page plus a sliding text window.
-Going backwards beyond that window can require reading the chapter again.
-Rustle checks the ZIP checksum when it reaches the end of each chapter.
+A cache miss beyond that window can require decoding from the start of
+the chapter. Rustle checks the ZIP checksum when decoding reaches the end
+of each chapter.
 
 The default safety limit is 8 MiB per expanded XHTML document. Adjust it with
 `--chapter-limit BYTES` on desktop or the optional second argument to
