@@ -1,6 +1,6 @@
 [package]
 name = "sinopia"
-description = "A portable EPUB and plain-text e-reader for e-paper displays"
+description = "A desktop EPUB and plain-text reader with headless page export"
 version.workspace = true
 edition.workspace = true
 publish = ["crates-io"]
