@@ -81,3 +81,8 @@ cargo check --locked -p reader-core --target thumbv7em-none-eabi
 
 The longer-term goal is to open and navigate the same reflowable EPUB on
 web, desktop, X4 Pro and Kindle using the shared engine.
+
+## License
+
+Rustle is available under the [MIT License](LICENSE). The bundled Liberation
+Serif font is available under the [SIL Open Font License 1.1](assets/fonts/LICENSE).
