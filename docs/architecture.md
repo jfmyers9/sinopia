@@ -27,17 +27,44 @@ followed by vertical lines, horizontal lines and checkerboards. Each row
 tests 1, 2, 4 and 8 pixel pitches. Compare the perimeter for clipping, the
 ramp for inversion and the patterns for stride or packing errors.
 
+## Plain text
+
+`TextReader` implements `View` over borrowed UTF-8 and font bytes. The
+desktop host reads the entire file and supplies either the bundled font or
+the bytes of a user-selected font. The core needs no filesystem or system
+font service. A web host could supply the same inputs from memory.
+
+`TextStyle` sets the em size, margin and interline gap in panel pixels.
+The font's ascent and descent determine the line box. Both wrapping and
+drawing use the same glyph advances and pair kerning. Breaks prefer spaces
+and hyphens. A word wider than a line splits at extended grapheme boundaries
+using `unicode-segmentation`. A single oversized cluster consumes a line and
+is clipped to the frame. The first version handles left-to-right text with
+one font and no script shaping or bidirectional reordering.
+
+Opening a book lays out only the first page. `page_range()` returns its
+half-open byte range in the original source, including consumed separators.
+Each forward turn stores one previous page start. Backward turns pop that
+offset and rebuild the page. Line ends are retained only for the current
+page. Opening page N walks through earlier pages without rasterizing them.
+Recreate the reader to change the font or panel geometry.
+
+`ab_glyph` rasterizes one outline at a time into temporary coverage data.
+The core blends black ink into a reusable white Gray8 frame. Memory for the
+input, font tables, page history and glyph rasterizer sits outside the frame
+budget. Measure those costs and bound input windows before a device port.
+
 ## Dependency decisions
 
-Only the window backend pulls in third-party crates. The remaining choices
-are candidates for measured experiments.
+The desktop and font rows describe current dependencies. The remaining
+choices are candidates for measured experiments.
 
 | Area | Decision and validation |
 | --- | --- |
 | Desktop | [winit](https://docs.rs/winit/0.30.13/winit/) handles events. [softbuffer](https://docs.rs/softbuffer/0.4.6/softbuffer/) presents CPU pixels. This avoids a system SDL2 installation or a bundled SDL build. Keep SDL2 as an alternative if input or window portability becomes a problem. |
 | ESP32-S3 | Start with [ESP-IDF Rust bindings](https://github.com/esp-rs/esp-idf-hal) and use [esp-idf-svc](https://github.com/esp-rs/esp-idf-svc) when an IDF service is needed. This allows a standard-library host around the portable engine. Revisit [esp-hal](https://docs.espressif.com/projects/rust/esp-hal/latest/esp32s3/esp_hal/) if measured power or memory costs justify a bare-metal port. |
 | Drawing | Plain scanlines suffice for calibration. Evaluate an [embedded-graphics](https://docs.rs/embedded-graphics/) DrawTarget adapter when UI primitives are needed. Keep glyph coverage blending and physical refresh separate. |
-| Fonts | Start with [ttf-parser](https://docs.rs/ttf-parser/) for borrowed font data. Try [rustybuzz](https://docs.rs/rustybuzz/) on bounded runs and [fontdue](https://docs.rs/fontdue/latest/fontdue/struct.Font.html) for rasterizing shaped glyph IDs. Use the same font face and scale throughout. Measure font initialization, peak allocations, glyph cache bytes and cold/warm page times on the S3 before committing. |
+| Fonts | `ab_glyph` with `libm` supports borrowed outline fonts and grayscale rasterization without `std`. Evaluate [rustybuzz](https://docs.rs/rustybuzz/) for shaping bounded runs. Measure peak allocations, glyph cache costs and cold/warm page times on the S3 before adding caching. |
 | EPUB | [quick-xml](https://docs.rs/quick-xml/latest/quick_xml/reader/struct.Reader.html) offers streaming events through a standard-library buffered reader. Isolate it in a future document adapter. Cap input per token as well as total expanded bytes. [miniz_oxide](https://docs.rs/miniz_oxide/latest/miniz_oxide/inflate/core/) handles DEFLATE. ZIP directory lookup, stored entries, paths and CRC checks still need a container layer. Account for a 32 KiB history window outside the task stack. |
 
 ## Boundaries to add with the first consumer

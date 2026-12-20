@@ -5,9 +5,11 @@ extern crate alloc;
 
 mod calibration;
 mod frame;
+mod text;
 
 pub use calibration::Card;
 pub use frame::{Frame, FrameError};
+pub use text::{TextError, TextReader, TextStyle};
 
 /// Logical input after the platform has decoded buttons, keys or touch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,6 +23,11 @@ pub trait View {
     /// True if the visible content changed.
     fn handle(&mut self, input: Input) -> bool;
     fn render(&self, frame: &mut Frame);
+
+    /// One-based page for host UI, when the view is paginated.
+    fn page_number(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// A platform owns pixel conversion, transfer and physical refresh policy.

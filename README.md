@@ -1,29 +1,48 @@
 # Rustle
 
-A portable Rust e-reader for small e-paper devices. The first milestone is a
-desktop simulator that renders the same two calibration images we plan to
-use on hardware. EPUB loading, typography and reading progress come later.
+A portable Rust e-reader for small e-paper devices. The desktop simulator
+reads UTF-8 plain text and displays two calibration images. The same
+`no_std` core lays out and renders pages for the window and headless export.
 
-## Run
+## Read a book
 
-Use stable Rust with edition 2024 support. From the repository root run
+Use stable Rust with edition 2024 support. From the repository root, try
+the included short story or pass a path to your own plain text file.
+
+```sh
+cargo run --locked -- examples/the-tide-clock.txt
+cargo run --locked -- --text examples/the-tide-clock.txt --font-size 28 --page 2
+cargo run --locked --no-default-features -- examples/the-tide-clock.txt --page 2 --output target/page.pgm
+```
+
+Use **←** and **→**, or click the left or right half of the window, to turn
+pages. **Esc** quits. Resizing scales the preview while keeping the simulated
+panel fixed. The window title shows the current page. Page numbers start
+at 1 and depend on the font, size and profile.
+
+The default typeface is [Liberation Serif Regular 2.1.5](assets/fonts/LICENSE).
+Pass `--font path/to/font.ttf` to use another outline font. The default em
+size is 24 panel pixels on X4 Pro and Waveshare, 42 on PW5 and 44 on PW6.
+
+The reader wraps left-to-right text, honors explicit line breaks and blank
+lines, and treats a tab as four spaces. Use one logical line per paragraph
+for reflow. There is no font fallback, complex script shaping, EPUB loading
+or saved reading progress yet.
+
+## Calibrate the display
+
+With no file, the arrow keys and clicks switch between the cover and
+resolution cards. Inspect single-pixel patterns at the original size or
+export the image.
 
 ```sh
 cargo run --locked
-```
-
-Use **←** and **→**, or click the left or right half of the window, to switch
-between the cover and resolution cards. **Esc** quits. Resizing scales the
-preview while keeping the simulated panel fixed. Inspect single-pixel patterns
-at the original size or export the image.
-
-```sh
 cargo run --locked -- --profile pw6 --card resolution
 cargo run --locked --no-default-features -- --profile x4-pro --frame-budget 384000 --output target/cover.pgm
 cargo run --locked --no-default-features -- --profile waveshare --card resolution --output target/lines.pgm
 ```
 
-The headless build has no third-party dependencies. Output is binary PGM
+The headless build omits the window dependencies. Output is binary PGM
 (P5, maximum value 255). Pass `--output -` to stream it to stdout.
 
 | Profile | Simulated geometry | Gray8 bytes |
@@ -33,8 +52,8 @@ The headless build has no third-party dependencies. Output is binary PGM
 | `pw5` (Paperwhite 11th gen) | 1236 × 1648 | 2,036,928 |
 | `pw6` (Paperwhite 12th gen) | 1264 × 1680 | 2,123,520 |
 
-Profiles set geometry only. The simulator does not model panel waveforms,
-ghosting, touch controllers or timing. The optional frame budget caps the
+Profiles set geometry and default text size. The simulator does not model
+panel waveforms, ghosting, touch controllers or timing. The optional frame budget caps the
 pixel payload before allocation. It excludes allocator overhead, OS window
 buffers and the rest of the program.
 
@@ -48,11 +67,11 @@ cargo test --locked --workspace --no-default-features
 ```
 
 - [reader-core](crates/reader-core/src/lib.rs) holds the platform contracts,
-  grayscale frame and calibration views. It uses `no_std` with `alloc`.
+  grayscale frame, text reader and calibration views. It uses `no_std` with `alloc`.
 - [rustle-desktop](platforms/desktop/src/main.rs) runs the native window
   or exports a frame without opening a window.
 - [Architecture and validation](docs/architecture.md) records the choices,
   deferred dependencies and next hardware tests.
 
-The first reading milestone is to open and navigate the same reflowable
-EPUB on macOS, X4 Pro and Kindle using the shared engine.
+The longer-term goal is to open and navigate the same reflowable EPUB on
+web, desktop, X4 Pro and Kindle using the shared engine.

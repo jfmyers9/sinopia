@@ -1,5 +1,5 @@
 use crate::Result;
-use reader_core::{Card, Display, Frame, Input, View};
+use reader_core::{Display, Frame, Input, View};
 use softbuffer::{Context, Surface};
 use std::{num::NonZeroU32, rc::Rc};
 use winit::{
@@ -17,13 +17,9 @@ struct Screen {
 }
 
 impl Screen {
-    fn open(events: &ActiveEventLoop, profile: &str, frame: &Frame) -> Result<Self> {
+    fn open(events: &ActiveEventLoop, title: &str, frame: &Frame) -> Result<Self> {
         let attrs = Window::default_attributes()
-            .with_title(format!(
-                "Rustle  •  {profile}  •  {} × {}  •  ← / →",
-                frame.width(),
-                frame.height()
-            ))
+            .with_title(title)
             .with_inner_size(PhysicalSize::new(
                 frame.width() as u32,
                 frame.height() as u32,
@@ -73,19 +69,34 @@ fn blit(frame: &Frame, output: &mut [u32], width: usize, height: usize) {
     }
 }
 
-struct App {
+struct App<'a> {
     profile: String,
-    card: Card,
+    view: &'a mut dyn View,
     frame: Frame,
     screen: Option<Screen>,
     cursor_x: Option<f64>,
     error: Option<Box<dyn std::error::Error>>,
 }
 
-impl ApplicationHandler for App {
+fn title(profile: &str, frame: &Frame, view: &dyn View) -> String {
+    if let Some(page) = view.page_number() {
+        return format!("Page {page}  •  Rustle");
+    }
+    format!(
+        "Rustle  •  {profile}  •  {} × {}  •  ← / →",
+        frame.width(),
+        frame.height()
+    )
+}
+
+impl ApplicationHandler for App<'_> {
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.screen.is_none() {
-            match Screen::open(events, &self.profile, &self.frame) {
+            match Screen::open(
+                events,
+                &title(&self.profile, &self.frame, self.view),
+                &self.frame,
+            ) {
                 Ok(screen) => self.screen = Some(screen),
                 Err(error) => {
                     self.error = Some(error);
@@ -141,19 +152,22 @@ impl ApplicationHandler for App {
             }
             _ => return,
         };
-        if self.card.handle(input) {
-            self.card.render(&mut self.frame);
+        if self.view.handle(input) {
+            self.view.render(&mut self.frame);
+            screen
+                .window
+                .set_title(&title(&self.profile, &self.frame, self.view));
             screen.window.request_redraw();
         }
     }
 }
 
-pub fn run(profile: String, card: Card, frame: Frame) -> Result<()> {
+pub fn run(profile: String, view: &mut dyn View, frame: Frame) -> Result<()> {
     let events = EventLoop::new()?;
     events.set_control_flow(ControlFlow::Wait);
     let mut app = App {
         profile,
-        card,
+        view,
         frame,
         screen: None,
         cursor_x: None,

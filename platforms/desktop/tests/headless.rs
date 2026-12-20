@@ -45,3 +45,52 @@ fn default_profile_respects_exact_frame_limit() {
     assert!(result.status.success());
     assert_eq!(checksum(&result.stdout), 0x974abf27);
 }
+
+const SAMPLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../examples/the-tide-clock.txt"
+);
+const FONT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/fonts/LiberationSerif-Regular.ttf"
+);
+
+#[test]
+fn text_export_uses_the_requested_page_font_and_size() {
+    let first = export(&[SAMPLE]);
+    let explicit = export(&["--text", SAMPLE, "--font", FONT, "--page", "1"]);
+    let next = export(&[SAMPLE, "--page", "2"]);
+    let larger = export(&[SAMPLE, "--font-size", "28"]);
+    for result in [&first, &explicit, &next, &larger] {
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let pixels = result.stdout.strip_prefix(b"P5\n480 800\n255\n").unwrap();
+        assert_eq!(pixels.len(), 384_000);
+        assert!(pixels.contains(&0));
+        assert!(pixels.iter().any(|&p| p > 0 && p < 255));
+    }
+    assert!(first.stdout == explicit.stdout);
+    assert!(first.stdout != next.stdout);
+    assert!(first.stdout != larger.stdout);
+}
+
+#[test]
+fn invalid_reader_options_fail_before_export() {
+    for args in [
+        &[SAMPLE, "--page", "0"][..],
+        &[SAMPLE, "--page", "999"],
+        &[SAMPLE, "--font-size", "0"],
+        &[SAMPLE, "--font", SAMPLE],
+        &[SAMPLE, "--card", "cover"],
+        &["--page", "2"],
+        &[FONT], // binary data is not UTF-8
+    ] {
+        let result = export(args);
+        assert!(!result.status.success(), "{args:?}");
+        assert!(result.stdout.is_empty());
+        assert!(result.stderr.starts_with(b"rustle: "));
+    }
+}

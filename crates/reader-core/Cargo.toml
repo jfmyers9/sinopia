@@ -6,3 +6,7 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+ab_glyph = { version = "0.2.32", default-features = false, features = ["libm"] }
+unicode-segmentation = "1.12"
