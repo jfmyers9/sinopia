@@ -1,0 +1,129 @@
+//! Sliding normalized text for a single spine item. Offsets exposed to the
+//! paginator are absolute within the item even as the prefix is discarded.
+use super::{
+    EpubError, Publication, Result, Section,
+    archive::PayloadRead,
+    inflate::{BLOCK, EntryReader},
+    xhtml::{Flow, Output},
+    xml::Fragments,
+};
+use alloc::{boxed::Box, rc::Rc, vec};
+
+struct Decoder {
+    input: EntryReader,
+    block: Box<[u8]>,
+    xml: Fragments,
+    flow: Flow,
+}
+
+pub(crate) struct Window {
+    pub section: Rc<Section>,
+    pub base: usize,
+    decoder: Option<Box<Decoder>>,
+}
+
+impl Window {
+    pub(super) fn start(index: usize, title: &str, input: EntryReader) -> Self {
+        Self {
+            section: Rc::new(Section {
+                index,
+                title: title.into(),
+                output: Output::default(),
+            }),
+            base: 0,
+            decoder: Some(Box::new(Decoder {
+                input,
+                block: vec![0; BLOCK].into_boxed_slice(),
+                xml: Fragments::default(),
+                flow: Flow::default(),
+            })),
+        }
+    }
+
+    pub(super) fn cached(section: Rc<Section>) -> Self {
+        Self {
+            section,
+            base: 0,
+            decoder: None,
+        }
+    }
+
+    pub fn end(&self) -> usize {
+        self.base + self.section.text().len()
+    }
+    pub fn done(&self) -> bool {
+        self.decoder.is_none()
+    }
+
+    pub fn heading(&self, at: usize) -> bool {
+        let headings = &self.section.output.headings;
+        let i = headings.partition_point(|h| h.end <= at);
+        headings.get(i).is_some_and(|h| h.contains(&at))
+    }
+
+    pub fn advance(&mut self, book: &Publication<'_>, keep: usize) -> Result<()> {
+        if self.done() {
+            return Ok(());
+        }
+        self.discard(keep);
+        self.fill(&book.read_at)
+    }
+
+    fn discard(&mut self, keep: usize) {
+        let out = &mut Rc::get_mut(&mut self.section)
+            .expect("live windows are private")
+            .output;
+        let n = out
+            .text
+            .ceil_char_boundary(keep.saturating_sub(self.base).min(out.text.len()));
+        if n == 0 {
+            return;
+        }
+        out.text.drain(..n);
+        out.headings.retain_mut(|span| {
+            if span.end <= n {
+                return false;
+            }
+            span.start = span.start.saturating_sub(n);
+            span.end -= n;
+            true
+        });
+        self.base += n;
+    }
+
+    // Stop at the first block that produces output, even for very long
+    // paragraphs. Hidden subtrees and empty entries need no extra storage.
+    fn fill(&mut self, read: &PayloadRead<'_>) -> Result<()> {
+        let Some(d) = self.decoder.as_mut() else {
+            return Ok(());
+        };
+        let section = Rc::get_mut(&mut self.section).expect("live windows are private");
+        let out = &mut section.output;
+        let before = out.text.len();
+        loop {
+            let (n, done) = d.input.read(read, &mut d.block)?;
+            d.xml
+                .feed(&d.block[..n], done, |event| d.flow.event(out, event))?;
+            if let Some(title) = d.flow.label()
+                && section.title != title
+            {
+                section.title = title.into();
+            }
+            if done {
+                d.flow.finish()?;
+                if self.base > 0 || !out.text.is_empty() {
+                    out.text.push('\n');
+                }
+                self.decoder = None;
+                break;
+            }
+            if out.text.len() > before {
+                break;
+            }
+        }
+        self.base
+            .checked_add(out.text.len())
+            .ok_or(EpubError::Limit)?;
+        Ok(())
+    }
+}

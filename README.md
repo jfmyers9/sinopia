@@ -101,11 +101,16 @@ to rebuild the included three-chapter book.
 This version skips graphics, publisher styles, embedded fonts and interactive
 links. It does not support DRM, fixed layouts, complex script shaping or
 font fallback. Desktop reads selected ZIP entries from disk. The browser
-keeps the compressed archive in WASM memory. Both decode and paginate
-chapters on demand. Each active chapter still needs to fit in memory.
-The default limit is 8 MiB per expanded XHTML document. Adjust it with
+keeps the compressed archive in WASM memory. Both stream EPUB chapters
+in 4 KiB blocks and keep the visible page plus a sliding text window.
+Going backwards beyond that window can require reading the chapter again.
+Rustle checks the ZIP checksum when it reaches the end of each chapter.
+
+The default safety limit is 8 MiB per expanded XHTML document. Adjust it with
 `--chapter-limit BYTES` on desktop or the optional second argument to
-`new EpubBook(bytes, chapterLimit)` in the web adapter.
+`new EpubBook(bytes, chapterLimit)` in the web adapter. The streaming
+reader also limits individual markup tokens to 8 KiB and normalized text
+on a page to 32 KiB. These limits apply independently of chapter size.
 
 ## Calibrate the display
 

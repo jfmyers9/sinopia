@@ -78,20 +78,34 @@ function draw() {
 // Give input events a chance to run while building the optional page index.
 // Reflow retains a byte anchor, including across several successive resizes.
 function indexPages() {
-  const deadline = performance.now() + 6;
-  do {
-    total = reader.index_more(2);
-    if (restoring) {
-      const target = reader.page_at(anchor);
-      if (target || total) {
-        if (target) reader.go_to_page(target);
-        restoring = false;
-        draw();
+  try {
+    const deadline = performance.now() + 6;
+    do {
+      total = reader.index_more(2);
+      if (restoring) {
+        const target = reader.page_at(anchor);
+        if (target || total) {
+          // Validate after the cursor has reached the anchor. Validating a
+          // distant byte on open would synchronously replay the chapter.
+          if (target && reader.valid_start(anchor)) reader.go_to_page(target);
+          else anchor = 0;
+          restoring = false;
+          draw();
+        }
       }
+    } while (!total && performance.now() < deadline);
+    if (total) controls();
+    else indexTimer = setTimeout(indexPages, 0);
+  } catch (error) {
+    // The final block may fail CRC after earlier pages were displayed.
+    // Stop lookahead and keep page turns and chapter jumps usable.
+    if (restoring) {
+      restoring = false;
+      anchor = reader.start;
+      draw();
     }
-  } while (!total && performance.now() < deadline);
-  if (total) controls();
-  else indexTimer = setTimeout(indexPages, 0);
+    showError(error.message);
+  }
 }
 
 function layout(opening = false) {
@@ -121,7 +135,7 @@ function layout(opening = false) {
   if (chapter !== reader.chapter) anchor = 0;
   chapter = reader.chapter;
   anchor ??= withProgress(store => reader.saved_start(store)) ?? 0;
-  if (!reader.valid_start(anchor)) anchor = 0;
+  if ((reader.page_at(anchor) || reader.index_more(0)) && !reader.valid_start(anchor)) anchor = 0;
   if (opening === true) return;
   updatePages();
 }

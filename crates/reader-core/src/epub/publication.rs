@@ -1,9 +1,12 @@
 //! On-demand reading. Only package metadata and owned ZIP descriptors live
-//! here. The active reader owns its decoded section and page index.
+//! here. Each active reader owns a sliding window and a sparse page index.
 use super::{
     Epub, EpubError, Files, ReadAt, Result,
     archive::{PayloadRead, Resource},
-    resolve, xhtml,
+    inflate::EntryReader,
+    resolve,
+    stream::Window,
+    xhtml::Output,
     xml::{Event, walk},
 };
 use crate::{BookId, ProgressStore, ReadingPosition};
@@ -45,13 +48,11 @@ pub struct SpineItem {
 }
 
 /// One decoded spine item. Its bytes and heading ranges are chapter-local.
-/// A future streaming decoder can supply windows here without exposing ZIP
-/// offsets or compression state to the reader hosts.
+/// Explicitly collecting a section is optional. TextReader uses a window.
 pub struct Section {
     pub(crate) index: usize,
     pub(crate) title: String,
-    pub(crate) text: String,
-    pub(crate) headings: Vec<Range<usize>>,
+    pub(super) output: Output,
 }
 
 impl Section {
@@ -59,7 +60,7 @@ impl Section {
         &self.title
     }
     pub fn text(&self) -> &str {
-        &self.text
+        &self.output.text
     }
 }
 
@@ -68,9 +69,9 @@ pub struct Publication<'a> {
     author: String,
     spine: Vec<SpineItem>,
     id: BookId,
-    read_at: Box<PayloadRead<'a>>,
+    pub(super) read_at: Box<PayloadRead<'a>>,
     limits: EpubLimits,
-    // Reflow can reuse the active section without pinning any decoded text.
+    // Only complete, single-window chapters can be reused across reflow.
     recent: RefCell<Weak<Section>>,
 }
 
@@ -155,35 +156,37 @@ impl<'a> Publication<'a> {
         self.id
     }
 
-    /// Load one item. Empty documents keep their indices but have no page.
+    /// Explicitly collect an entire item for callers that need contiguous
+    /// text. The interactive reader and progress migration use windows.
     pub fn open_chapter(&self, index: usize) -> Result<Option<Rc<Section>>> {
+        let Some(mut window) = self.window(index)? else {
+            return Ok(None);
+        };
+        while !window.done() {
+            window.advance(self, 0)?;
+        }
+        Ok(Some(window.section))
+    }
+
+    pub(crate) fn window(&self, index: usize) -> Result<Option<Window>> {
         let item = self.spine.get(index).ok_or(EpubError::Chapter)?;
         if item.empty.get() {
             return Ok(None);
         }
         if let Some(active) = self.recent.borrow().upgrade().filter(|s| s.index == index) {
-            return Ok(Some(active));
+            return Ok(Some(Window::cached(active)));
         }
-        let mut text = String::new();
-        let mut headings = Vec::new();
-        let xml = item
-            .resource
-            .read(&self.read_at, self.limits.chapter_bytes)?;
-        let label = xhtml::append(&xml, &mut text, &mut headings)?;
-        drop(xml);
-        if text.is_empty() {
+        let input = EntryReader::new(&item.resource, self.limits.chapter_bytes)?;
+        let mut window = Window::start(index, &item.title, input);
+        window.advance(self, 0)?;
+        if window.section.text().is_empty() {
             item.empty.set(true);
             return Ok(None);
         }
-        text.push('\n');
-        let section = Rc::new(Section {
-            index,
-            title: label.unwrap_or_else(|| item.title.clone()),
-            text,
-            headings,
-        });
-        self.recent.replace(Rc::downgrade(&section));
-        Ok(Some(section))
+        if window.done() {
+            self.recent.replace(Rc::downgrade(&window.section));
+        }
+        Ok(Some(window))
     }
 
     pub(crate) fn possible(&self, range: Range<usize>) -> bool {
@@ -193,9 +196,9 @@ impl<'a> Publication<'a> {
     pub(crate) fn first_readable(
         &self,
         indices: impl Iterator<Item = usize>,
-    ) -> Result<Option<Rc<Section>>> {
+    ) -> Result<Option<Window>> {
         for index in indices {
-            if let Some(section) = self.open_chapter(index)? {
+            if let Some(section) = self.window(index)? {
                 return Ok(Some(section));
             }
         }
@@ -217,10 +220,13 @@ impl<'a> Publication<'a> {
         let mut indices = Vec::new();
         let mut offset = 0u64;
         for index in 0..self.spine.len() {
-            if let Some(section) = self.open_chapter(index)? {
+            if let Some(mut w) = self.window(index)? {
                 offsets.push(offset);
                 indices.push(index);
-                offset += section.text.len() as u64;
+                while !w.done() {
+                    w.advance(self, w.end())?;
+                }
+                offset += w.end() as u64;
             }
         }
         let mut id = BookId::publication(b"epub", &self.title, &self.author, offsets.len());
@@ -228,12 +234,14 @@ impl<'a> Publication<'a> {
             id.feed(&start.to_le_bytes());
         }
         for &i in &indices {
-            id.feed(
-                self.open_chapter(i)?
-                    .ok_or(EpubError::Empty)?
-                    .text
-                    .as_bytes(),
-            );
+            let mut w = self.window(i)?.ok_or(EpubError::Empty)?;
+            loop {
+                id.feed(w.section.text().as_bytes());
+                if w.done() {
+                    break;
+                }
+                w.advance(self, w.end())?;
+            }
         }
         Ok((id, indices))
     }
@@ -422,5 +430,169 @@ mod tests {
             TextReader::from_publication(book, 0, FONT, &frame, TextStyle::new(24)).unwrap();
         assert!(reader.is_first());
         assert_eq!(reader.position().chapter, Some(1));
+    }
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+    use crate::{
+        Frame, Input, TextReader, TextStyle, View,
+        epub::{Chapter, inflate::BLOCK, xhtml},
+    };
+    use alloc::vec;
+    use core::fmt::Write;
+    use tinyzip::Compression;
+    const FONT: &[u8] = include_bytes!("../../../../assets/fonts/LiberationSerif-Regular.ttf");
+
+    // Exercise the actual entry cursor independently of ZIP directory I/O.
+    fn publication<'a>(xml: &str, deflate: bool, reads: &'a Cell<usize>) -> Publication<'a> {
+        let bytes = if deflate {
+            miniz_oxide::deflate::compress_to_vec(xml.as_bytes(), 5)
+        } else {
+            xml.as_bytes().to_vec()
+        };
+        let resource = Resource {
+            offset: 0,
+            compressed: bytes.len() as u64,
+            expanded: xml.len() as u64,
+            crc: crc32fast::hash(xml.as_bytes()),
+            compression: if deflate {
+                Compression::Deflated
+            } else {
+                Compression::Stored
+            },
+        };
+        Publication {
+            title: String::new(),
+            author: String::new(),
+            spine: vec![SpineItem {
+                title: "Chapter 1".into(),
+                resource,
+                empty: Cell::new(false),
+            }],
+            id: BookId::publication(b"test", "", "", 1),
+            read_at: Box::new(move |offset, out| {
+                assert!(out.len() <= BLOCK);
+                reads.set(reads.get() + out.len());
+                let start = offset as usize;
+                out.copy_from_slice(&bytes[start..start + out.len()]);
+                Ok(())
+            }),
+            limits: EpubLimits::default(),
+            recent: RefCell::default(),
+        }
+    }
+
+    #[test]
+    fn stored_and_deflated_windows_match_contiguous_pages_through_sparse_seeks() {
+        let mut xml = String::from("<html><body><h1>Été</h1><p>");
+        for i in 0..1800 {
+            if i % 197 == 0 {
+                xml.push_str("</p><h2>New section</h2><p>");
+            }
+            write!(xml, "Abc <em>{i}</em> 🦀&amp; e\u{301} ").unwrap();
+        }
+        xml.push_str("</p></body></html>");
+        let mut eager = Epub::empty();
+        xhtml::append(&xml, &mut eager.text, &mut eager.headings).unwrap();
+        eager.text.push('\n');
+        eager.chapters.push(Chapter {
+            title: "Été".into(),
+            start: 0,
+        });
+        let eager = Rc::new(eager);
+        let mut frame = Frame::new(180, 110, 20000).unwrap();
+        let style = TextStyle::new(18);
+        let mut reference = TextReader::from_epub(eager.clone(), FONT, &frame, style).unwrap();
+        let count = reference.index_more(usize::MAX).unwrap();
+        assert!(count > 512);
+        for deflate in [false, true] {
+            let reads = Cell::new(0);
+            let book = Rc::new(publication(&xml, deflate, &reads));
+            let payload = book.spine[0].resource.compressed as usize;
+            let mut reader =
+                TextReader::from_publication(book.clone(), 0, FONT, &frame, style).unwrap();
+            assert!(reads.get() < payload);
+            assert_eq!(reader.chapter_title(), Some("Été"));
+            for page in 1..=count {
+                reference.go_to_page(page);
+                assert_eq!(reader.page_range(), reference.page_range());
+                assert_eq!(reader.page_text(), reference.page_text());
+                assert_eq!(reader.try_turn(Input::Next).unwrap(), page < count);
+            }
+            assert_eq!(reads.get(), payload, "forward turns must not replay");
+            assert_eq!(reader.try_index_more(0), Ok(Some(count)));
+            for page in [count - 1, 2, 511, 512, 513, count - 8, 1] {
+                reference.go_to_page(page);
+                let byte = reference.page_range().end - 1;
+                assert_eq!(reader.try_page_at(byte), Ok(Some(page)));
+                assert!(reader.try_go_to_page(page).unwrap());
+                assert_eq!(reader.page_text(), reference.page_text());
+                reference.render(&mut frame);
+                let pixels = frame.pixels().to_vec();
+                reader.render(&mut frame);
+                assert_eq!(frame.pixels(), pixels);
+            }
+            let mut reflow =
+                TextReader::from_publication(book.clone(), 0, FONT, &frame, TextStyle::new(20))
+                    .unwrap();
+            reader.try_go_to_page(count - 8).unwrap();
+            let saved = reader.position();
+            assert!(reflow.try_restore_position(saved).unwrap());
+            assert!(reflow.page_range().contains(&(saved.byte_offset as usize)));
+            assert_eq!(
+                book.legacy_key().unwrap().0,
+                BookId::for_source(eager.text(), Some(&eager))
+            );
+        }
+    }
+
+    #[test]
+    fn long_unbroken_text_discards_consumed_bytes_and_caps_pathological_pages() {
+        let reads = Cell::new(0);
+        let xml = format!("<body>{}</body>", "a".repeat(BLOCK * 256));
+        let book = publication(&xml, true, &reads);
+        let mut window = book.window(0).unwrap().unwrap();
+        while !window.done() {
+            assert!(window.section.text().len() <= 3 * BLOCK);
+            window
+                .advance(&book, window.end().saturating_sub(2 * BLOCK))
+                .unwrap();
+        }
+        assert_eq!(window.end(), BLOCK * 256 + 1);
+        assert!(window.base > 250 * BLOCK);
+        assert!(window.section.text().len() <= 3 * BLOCK + 1);
+
+        let huge_cluster = format!("<body>x{}</body>", "\u{301}".repeat(20000));
+        let book = Rc::new(publication(&huge_cluster, false, &reads));
+        let frame = Frame::new(480, 800, 384000).unwrap();
+        assert!(matches!(
+            TextReader::from_publication(book, 0, FONT, &frame, TextStyle::new(24)),
+            Err(EpubError::Limit)
+        ));
+    }
+
+    #[test]
+    fn late_crc_and_xml_errors_preserve_the_visible_page_and_anchor() {
+        let reads = Cell::new(0);
+        let frame = Frame::new(480, 800, 384000).unwrap();
+        for (close, expected) in [("</body>", EpubError::Archive), ("</html>", EpubError::Xml)] {
+            let xml = format!("<body>{}{close}", "🌊 sea and sky ".repeat(2000));
+            let mut book = publication(&xml, true, &reads);
+            if expected == EpubError::Archive {
+                book.spine[0].resource.crc ^= 1;
+            }
+            let mut r =
+                TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(24))
+                    .unwrap();
+            assert!(r.try_turn(Input::Next).unwrap());
+            let text = r.page_text().to_string();
+            let position = r.position();
+            assert_eq!(r.try_index_more(usize::MAX), Err(expected));
+            assert_eq!(r.position(), position);
+            assert_eq!(r.page_text(), text);
+            assert!(r.try_turn(Input::Previous).unwrap());
+        }
     }
 }

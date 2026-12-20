@@ -91,16 +91,16 @@ impl Reader {
         storage.save(self.book.book_id(), self.book.position())
     }
 
-    pub fn index_more(&mut self, limit: usize) -> Option<usize> {
-        self.book.index_more(limit)
+    pub fn index_more(&mut self, limit: usize) -> Result<Option<usize>, JsError> {
+        Ok(self.book.try_index_more(limit)?)
     }
 
-    pub fn go_to_page(&mut self, number: usize) -> bool {
-        self.book.go_to_page(number)
+    pub fn go_to_page(&mut self, number: usize) -> Result<bool, JsError> {
+        Ok(self.book.try_go_to_page(number)?)
     }
 
-    pub fn page_at(&self, byte: usize) -> Option<usize> {
-        self.book.page_at(byte)
+    pub fn page_at(&self, byte: usize) -> Result<Option<usize>, JsError> {
+        Ok(self.book.try_page_at(byte)?)
     }
 
     #[wasm_bindgen(getter)]

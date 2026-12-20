@@ -5,24 +5,59 @@ use super::{
 use alloc::{string::String, vec::Vec};
 use core::ops::Range;
 
-// Delay separators until the next visible character. Inline tags can split
-// a word; nested blocks and source indentation must not add blank lines.
-struct Flow<'a> {
-    text: &'a mut String,
-    start: usize,
+#[derive(Default)]
+pub(super) struct Output {
+    pub text: String,
+    pub headings: Vec<Range<usize>>,
+}
+
+// Delay separators until the next visible character. All state needed across
+// fragments lives here, independently of the text already sent to layout.
+#[derive(Default)]
+pub(super) struct Flow {
     gap: usize,
     space: bool,
     bullet: bool,
     pre: usize,
+    last: Option<char>,
+    body: bool,
+    seen_body: bool,
+    hidden: usize,
+    heading: bool,
+    heading_started: bool,
+    heading_count: usize,
+    name: String,
+    name_complete: bool,
+    title: String,
+    in_title: bool,
 }
 
-impl Flow<'_> {
+impl Flow {
     fn block(&mut self, lines: usize) {
         self.gap = self.gap.max(lines);
         self.space = false;
     }
 
-    fn push(&mut self, text: &str) {
+    fn emit(&mut self, out: &mut Output, ch: char) {
+        let at = out.text.len();
+        out.text.push(ch);
+        self.last = Some(ch);
+        if self.heading && (self.heading_started || !ch.is_whitespace()) {
+            self.heading_started = true;
+            if !self.name_complete && self.name.len() < 640 {
+                self.name.push(ch);
+            }
+            if let Some(span) = out.headings.last_mut()
+                && span.end == at
+            {
+                span.end = out.text.len();
+            } else {
+                out.headings.push(at..out.text.len());
+            }
+        }
+    }
+
+    fn push(&mut self, out: &mut Output, text: &str) {
         for ch in text.chars() {
             if ch == '\u{ad}' {
                 continue;
@@ -31,21 +66,127 @@ impl Flow<'_> {
                 self.space = true;
                 continue;
             }
-            if self.text.len() > self.start {
+            if let Some(last) = self.last {
                 if self.gap > 0 {
-                    self.text.extend(core::iter::repeat_n('\n', self.gap));
-                } else if self.space && !self.text.ends_with([' ', '\n']) {
-                    self.text.push(' ');
+                    for _ in 0..self.gap {
+                        self.emit(out, '\n');
+                    }
+                } else if self.space && !matches!(last, ' ' | '\n') {
+                    self.emit(out, ' ');
                 }
             }
             self.space = false;
             self.gap = 0;
             if self.bullet {
-                self.text.push_str("• ");
+                self.emit(out, '•');
+                self.emit(out, ' ');
                 self.bullet = false;
             }
-            self.text.push(ch);
+            self.emit(out, ch);
         }
+    }
+
+    pub fn event(&mut self, out: &mut Output, event: Event<'_, '_>) -> Result<()> {
+        match event {
+            Event::Open(_) if self.hidden > 0 => self.hidden += 1,
+            Event::Close(_) if self.hidden > 0 => self.hidden -= 1,
+            Event::Text(_) if self.hidden > 0 => {}
+            Event::Open(tag) if tag.name == "body" => {
+                if self.seen_body {
+                    return Err(EpubError::Xml);
+                }
+                self.body = true;
+                self.seen_body = true;
+            }
+            Event::Close("body") => self.body = false,
+            Event::Open(tag) if !self.body => {
+                self.in_title = tag.parent == "head" && tag.name == "title"
+            }
+            Event::Close("title") if !self.body => self.in_title = false,
+            Event::Text(s) if !self.body && self.in_title => {
+                let s = if self.title.is_empty() {
+                    s.trim_start()
+                } else {
+                    s
+                };
+                self.title
+                    .extend(s.chars().take(640usize.saturating_sub(self.title.len())));
+            }
+            _ if !self.body => {}
+            Event::Open(tag) => {
+                if matches!(
+                    tag.name,
+                    "script" | "style" | "svg" | "template" | "noscript" | "rt" | "rp"
+                ) || tag.attr("hidden").is_some()
+                    || tag.attr("aria-hidden") == Some("true")
+                {
+                    self.hidden = 1;
+                    return Ok(());
+                }
+                let gap = spacing(tag.name);
+                if gap > 0 {
+                    self.block(gap);
+                }
+                match tag.name {
+                    "br" => {
+                        self.gap += 1;
+                        if self.gap > 8192 {
+                            return Err(EpubError::Limit);
+                        }
+                    }
+                    "img" => self.push(out, tag.attr("alt").unwrap_or("")),
+                    "li" => self.bullet = true,
+                    "td" | "th" => self.space = true,
+                    "pre" => self.pre += 1,
+                    h if HEADINGS.contains(&h) => {
+                        self.heading = true;
+                        self.heading_started = false;
+                    }
+                    _ => {}
+                }
+            }
+            Event::Text(s) => self.push(out, s),
+            Event::Close(tag) => {
+                if HEADINGS.contains(&tag) && self.heading {
+                    if self.heading_started {
+                        self.heading_count += 1;
+                        if self.heading_count > 65536 {
+                            return Err(EpubError::Limit);
+                        }
+                        self.name_complete = true;
+                    }
+                    self.heading = false;
+                }
+                if tag == "pre" {
+                    self.pre = self.pre.saturating_sub(1);
+                }
+                if tag == "li" {
+                    self.bullet = false;
+                }
+                let gap = spacing(tag);
+                if gap > 0 {
+                    self.block(gap);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn label(&self) -> Option<&str> {
+        let text = if self.name_complete {
+            self.name.as_str()
+        } else {
+            self.title.trim()
+        };
+        let end = text.char_indices().nth(160).map_or(text.len(), |(i, _)| i);
+        (end != 0).then_some(&text[..end])
+    }
+
+    pub fn finish(&self) -> Result<()> {
+        if !self.seen_body {
+            return Err(EpubError::Xml);
+        }
+        Ok(())
     }
 }
 
@@ -65,96 +206,14 @@ pub(super) fn append(
     text: &mut String,
     headings: &mut Vec<Range<usize>>,
 ) -> Result<Option<String>> {
-    let start = text.len();
-    let mut flow = Flow {
-        text,
-        start,
-        gap: 0,
-        space: false,
-        bullet: false,
-        pre: 0,
+    let mut flow = Flow::default();
+    let mut out = Output {
+        text: core::mem::take(text),
+        headings: core::mem::take(headings),
     };
-    let mut body = false;
-    let mut seen_body = false;
-    let mut hidden = 0;
-    let mut heading = None;
-    let mut name = None;
-    let mut title = String::new();
-    let mut in_title = false;
-    walk(xml, |event| {
-        match event {
-            Event::Open(_) if hidden > 0 => hidden += 1,
-            Event::Close(_) if hidden > 0 => hidden -= 1,
-            Event::Text(_) if hidden > 0 => {}
-            Event::Open(tag) if tag.name == "body" => {
-                if seen_body {
-                    return Err(EpubError::Xml);
-                }
-                body = true;
-                seen_body = true;
-            }
-            Event::Close("body") => body = false,
-            Event::Open(tag) if !body => in_title = tag.parent == "head" && tag.name == "title",
-            Event::Close("title") if !body => in_title = false,
-            Event::Text(s) if !body && in_title => title.push_str(s),
-            _ if !body => {}
-            Event::Open(tag) => {
-                if matches!(
-                    tag.name,
-                    "script" | "style" | "svg" | "template" | "noscript" | "rt" | "rp"
-                ) || tag.attr("hidden").is_some()
-                    || tag.attr("aria-hidden") == Some("true")
-                {
-                    hidden = 1;
-                    return Ok(());
-                }
-                let gap = spacing(tag.name);
-                if gap > 0 {
-                    flow.block(gap);
-                }
-                match tag.name {
-                    "br" => flow.gap += 1,
-                    "img" => flow.push(tag.attr("alt").unwrap_or("")),
-                    "li" => flow.bullet = true,
-                    "td" | "th" => flow.space = true,
-                    "pre" => flow.pre += 1,
-                    h if HEADINGS.contains(&h) => heading = Some(flow.text.len()),
-                    _ => {}
-                }
-            }
-            Event::Text(s) => flow.push(s),
-            Event::Close(tag) => {
-                if HEADINGS.contains(&tag)
-                    && let Some(at) = heading.take()
-                {
-                    let label = flow.text[at..].trim_start();
-                    if !label.is_empty() {
-                        if headings.len() >= 65536 {
-                            return Err(EpubError::Limit);
-                        }
-                        headings.push(flow.text.len() - label.len()..flow.text.len());
-                        if name.is_none() {
-                            name = Some(label.chars().take(160).collect());
-                        }
-                    }
-                }
-                if tag == "pre" {
-                    flow.pre = flow.pre.saturating_sub(1);
-                }
-                if tag == "li" {
-                    flow.bullet = false;
-                }
-                let gap = spacing(tag);
-                if gap > 0 {
-                    flow.block(gap);
-                }
-            }
-        }
-        Ok(())
-    })?;
-    if !seen_body {
-        return Err(EpubError::Xml);
-    }
-    Ok(name
-        .or_else(|| (!title.trim().is_empty()).then(|| title.trim().chars().take(160).collect())))
+    walk(xml, |event| flow.event(&mut out, event))?;
+    flow.finish()?;
+    *text = out.text;
+    *headings = out.headings;
+    Ok(flow.label().map(String::from))
 }

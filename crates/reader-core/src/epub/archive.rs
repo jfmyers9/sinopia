@@ -108,35 +108,21 @@ pub(super) type PayloadRead<'a> = dyn Fn(u64, &mut [u8]) -> Result<()> + 'a;
 /// An owned ZIP descriptor keeps the payload accessible after the temporary
 /// central-directory index and its borrowed tinyzip entries are dropped.
 pub(super) struct Resource {
-    offset: u64,
-    compressed: u64,
+    pub(super) offset: u64,
+    pub(super) compressed: u64,
     pub expanded: u64,
     pub crc: u32,
-    compression: Compression,
+    pub(super) compression: Compression,
 }
 
 impl Resource {
-    fn sizes(&self, max_entry: usize) -> Result<(usize, usize)> {
+    pub(super) fn sizes(&self, max_entry: usize) -> Result<(usize, usize)> {
         let size = usize::try_from(self.expanded).map_err(|_| EpubError::Limit)?;
         let compressed = usize::try_from(self.compressed).map_err(|_| EpubError::Limit)?;
         if size > max_entry || compressed > max_entry.saturating_add(max_entry / 8) {
             return Err(EpubError::Limit);
         }
         Ok((size, compressed))
-    }
-
-    // The decoder only sees the current entry's input range. Keep reads
-    // bounded independently of the size of the chapter. Phase 1 still
-    // collects the input before decoding it.
-    pub fn read(&self, read_at: &PayloadRead<'_>, limit: usize) -> Result<String> {
-        let (size, compressed) = self.sizes(limit)?;
-        let mut raw = vec![0; compressed];
-        let mut at = self.offset;
-        for block in raw.chunks_mut(8192) {
-            read_at(at, block)?;
-            at += block.len() as u64;
-        }
-        Ok(self.decode(Cow::Owned(raw), size)?.into_owned())
     }
 
     fn decode<'a>(&self, raw: Cow<'a, [u8]>, size: usize) -> Result<Cow<'a, str>> {

@@ -26,68 +26,102 @@ pub(super) enum Event<'a, 'b> {
 }
 
 pub(super) fn walk(xml: &str, mut visit: impl FnMut(Event<'_, '_>) -> Result<()>) -> Result<()> {
-    let mut stack = Vec::new();
-    let mut attrs = Vec::new();
-    let mut element = ("", "");
-    let mut root = false;
-    for token in Tokenizer::from(xml.trim_start_matches('\u{feff}')) {
-        match token.map_err(|_| EpubError::Xml)? {
-            Token::ElementStart { prefix, local, .. } => {
-                element = (prefix.as_str(), local.as_str());
-                attrs.clear();
-            }
-            Token::Attribute {
-                prefix,
-                local,
-                value,
-                ..
-            } if prefix.is_empty() => {
-                if attrs.len() >= 128 {
-                    return Err(EpubError::Limit);
+    let mut walker = Walker::default();
+    walker.tokens(
+        Tokenizer::from(xml.trim_start_matches('\u{feff}')),
+        &mut visit,
+    )?;
+    walker.finish()
+}
+
+#[derive(Default)]
+struct Walker {
+    stack: Vec<(String, String)>,
+    name_bytes: usize,
+    root: bool,
+}
+
+impl Walker {
+    pub fn inside(&self) -> bool {
+        !self.stack.is_empty()
+    }
+
+    pub fn tokens(
+        &mut self,
+        tokens: Tokenizer<'_>,
+        mut visit: impl FnMut(Event<'_, '_>) -> Result<()>,
+    ) -> Result<()> {
+        let mut attrs = Vec::new();
+        let mut element = ("", "");
+        for token in tokens {
+            match token.map_err(|_| EpubError::Xml)? {
+                Token::ElementStart { prefix, local, .. } => {
+                    element = (prefix.as_str(), local.as_str());
+                    attrs.clear();
                 }
-                attrs.push((local.as_str(), decode(value.as_str())?));
-            }
-            Token::ElementEnd {
-                end: ElementEnd::Close(prefix, local),
-                ..
-            } => {
-                if stack.pop() != Some((prefix.as_str(), local.as_str())) {
-                    return Err(EpubError::Xml);
+                Token::Attribute {
+                    prefix,
+                    local,
+                    value,
+                    ..
+                } if prefix.is_empty() => {
+                    if attrs.len() >= 128 {
+                        return Err(EpubError::Limit);
+                    }
+                    attrs.push((local.as_str(), decode(value.as_str())?));
                 }
-                visit(Event::Close(local.as_str()))?;
-            }
-            Token::ElementEnd { end, .. } => {
-                if stack.len() >= 128 {
-                    return Err(EpubError::Limit);
-                }
-                if stack.is_empty() {
-                    if root {
+                Token::ElementEnd {
+                    end: ElementEnd::Close(prefix, local),
+                    ..
+                } => {
+                    let (p, name) = self.stack.pop().ok_or(EpubError::Xml)?;
+                    self.name_bytes -= p.len() + name.len();
+                    if p != prefix.as_str() || name != local.as_str() {
                         return Err(EpubError::Xml);
                     }
-                    root = true;
+                    visit(Event::Close(local.as_str()))?;
                 }
-                let parent = stack.last().map_or("", |&(_, name)| name);
-                visit(Event::Open(Tag {
-                    name: element.1,
-                    parent,
-                    attrs: &attrs,
-                }))?;
-                if end == ElementEnd::Empty {
-                    visit(Event::Close(element.1))?;
-                } else {
-                    stack.push(element);
+                Token::ElementEnd { end, .. } => {
+                    if self.stack.len() >= 128 {
+                        return Err(EpubError::Limit);
+                    }
+                    if self.stack.is_empty() {
+                        if self.root {
+                            return Err(EpubError::Xml);
+                        }
+                        self.root = true;
+                    }
+                    let parent = self.stack.last().map_or("", |(_, name)| name.as_str());
+                    visit(Event::Open(Tag {
+                        name: element.1,
+                        parent,
+                        attrs: &attrs,
+                    }))?;
+                    if end == ElementEnd::Empty {
+                        visit(Event::Close(element.1))?;
+                    } else {
+                        self.name_bytes += element.0.len() + element.1.len();
+                        if self.name_bytes > 8192 {
+                            return Err(EpubError::Limit);
+                        }
+                        self.stack.push((element.0.into(), element.1.into()));
+                    }
                 }
+                Token::Text { text } => visit(Event::Text(&decode(text.as_str())?))?,
+                Token::Cdata { text, .. } => visit(Event::Text(text.as_str()))?,
+                Token::EntityDeclaration { .. } => return Err(EpubError::Xml),
+                _ => {}
             }
-            Token::Text { text } => visit(Event::Text(&decode(text.as_str())?))?,
-            Token::Cdata { text, .. } => visit(Event::Text(text.as_str()))?,
-            Token::EntityDeclaration { .. } => return Err(EpubError::Xml),
-            _ => {}
         }
+        Ok(())
     }
-    if !stack.is_empty() || !root {
-        return Err(EpubError::Xml);
+
+    pub fn finish(&self) -> Result<()> {
+        if !self.stack.is_empty() || !self.root {
+            return Err(EpubError::Xml);
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn decode(mut input: &str) -> Result<Cow<'_, str>> {
@@ -126,4 +160,199 @@ fn decode(mut input: &str) -> Result<Cow<'_, str>> {
     }
     output.push_str(input);
     Ok(Cow::Owned(output))
+}
+
+// Keep partial UTF-8, references and markup across block boundaries. Long
+// character data (including CDATA) can be split without buffering a paragraph.
+#[derive(Default)]
+pub(super) struct Fragments {
+    walker: Walker,
+    pending: Vec<u8>,
+    cdata: bool,
+    started: bool,
+}
+
+impl Fragments {
+    pub fn feed(
+        &mut self,
+        input: &[u8],
+        done: bool,
+        mut visit: impl FnMut(Event<'_, '_>) -> Result<()>,
+    ) -> Result<()> {
+        self.pending.extend_from_slice(input);
+        let valid = match core::str::from_utf8(&self.pending) {
+            Ok(s) => s,
+            Err(e) if !done && e.error_len().is_none() => {
+                core::str::from_utf8(&self.pending[..e.valid_up_to()])
+                    .map_err(|_| EpubError::Encoding)?
+            }
+            Err(_) => return Err(EpubError::Encoding),
+        };
+        let mut rest = valid;
+        if !self.started && !rest.is_empty() {
+            rest = rest.trim_start_matches('\u{feff}');
+            self.started = true;
+        }
+        while !rest.is_empty() {
+            if self.cdata {
+                let end = rest.find("]]>");
+                let n = end.unwrap_or_else(|| before_closing_brackets(rest));
+                if n == 0 && end.is_none() {
+                    break;
+                }
+                visit(Event::Text(&rest[..n]))?;
+                self.cdata = end.is_none();
+                rest = &rest[n + if self.cdata { 0 } else { 3 }..];
+                continue;
+            }
+            if let Some(tail) = rest.strip_prefix("<![CDATA[") {
+                if !self.walker.inside() {
+                    return Err(EpubError::Xml);
+                }
+                self.cdata = true;
+                rest = tail;
+                continue;
+            }
+            let n = if rest.starts_with('<') {
+                let Some(n) = markup_len(rest) else {
+                    break;
+                };
+                n
+            } else if let Some(n) = rest.find('<') {
+                n
+            } else if done {
+                rest.len()
+            } else {
+                // Never hand xmlparser half an entity or half of ']]>'.
+                let mut n = rest.len();
+                if let Some(i) = rest.rfind('&')
+                    && !rest[i..].contains(';')
+                {
+                    n = i;
+                }
+                if n == rest.len() {
+                    n = before_closing_brackets(rest);
+                }
+                if n == 0 {
+                    break;
+                }
+                n
+            };
+            let part = &rest[..n];
+            if n > MAX_TOKEN {
+                return Err(EpubError::Limit);
+            }
+            let tokens = if self.walker.inside() {
+                Tokenizer::from_fragment(part, 0..part.len())
+            } else {
+                Tokenizer::from(part)
+            };
+            self.walker.tokens(tokens, &mut visit)?;
+            rest = &rest[n..];
+        }
+        self.pending.drain(..valid.len() - rest.len());
+        if self.pending.len() > MAX_TOKEN {
+            return Err(EpubError::Limit);
+        }
+        if done {
+            if !self.pending.is_empty() || self.cdata {
+                return Err(EpubError::Xml);
+            }
+            self.walker.finish()?;
+        }
+        Ok(())
+    }
+}
+
+const MAX_TOKEN: usize = 8192;
+
+fn before_closing_brackets(s: &str) -> usize {
+    s.len() - s.bytes().rev().take(2).take_while(|&b| b == b']').count()
+}
+
+fn markup_len(s: &str) -> Option<usize> {
+    if s.starts_with("<!--") {
+        return s.find("-->").map(|i| i + 3);
+    }
+    if s.starts_with("<?") {
+        return s.find("?>").map(|i| i + 2);
+    }
+    let mut quote = None;
+    for (i, c) in s.bytes().enumerate() {
+        if let Some(q) = quote {
+            if q == c {
+                quote = None;
+            }
+        } else {
+            match c {
+                b'"' | b'\'' => quote = Some(c),
+                b'>' => return Some(i + 1),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::epub::xhtml::{self, Flow, Output};
+
+    #[test]
+    fn normalization_is_independent_of_every_split_in_markup_or_utf8() {
+        let doc = "\u{feff}<?xml version='1.0'?><!DOCTYPE html><html><head><title>Book</title></head>\
+            <body><!--a>b--><h1>A <em>🌱</em> title</h1><p>Cafe\u{301} &amp; &#x2014; a<br/>line</p>\
+            <ul><li>item<img alt='a > b'/></li></ul><p hidden=''>invisible</p>\
+            <pre>  \r\n<![CDATA[É & <text> ]]]]></pre></body></html>";
+        let mut expected = Output::default();
+        let label = xhtml::append(doc, &mut expected.text, &mut expected.headings).unwrap();
+        for i in 0..=doc.len() {
+            let mut xml = Fragments::default();
+            let mut out = Output::default();
+            let mut flow = Flow::default();
+            let (left, right) = doc.as_bytes().split_at(i);
+            for (bytes, done) in [(left, false), (right, true)] {
+                xml.feed(bytes, done, |event| flow.event(&mut out, event))
+                    .unwrap();
+            }
+            flow.finish().unwrap();
+            assert_eq!(flow.label(), label.as_deref(), "split at {i}");
+            assert_eq!(out.text, expected.text, "split at {i}");
+            assert_eq!(out.headings, expected.headings, "split at {i}");
+        }
+    }
+
+    #[test]
+    fn fragmented_xml_rejects_unbounded_or_incomplete_tokens() {
+        let mut fragments = Fragments::default();
+        fragments
+            .feed(b"<body><img alt='", false, |_| Ok(()))
+            .unwrap();
+        for _ in 0..7 {
+            fragments.feed(&[b'a'; 1024], false, |_| Ok(())).unwrap();
+        }
+        assert_eq!(
+            fragments.feed(&[b'a'; 1024], false, |_| Ok(())),
+            Err(EpubError::Limit)
+        );
+        for doc in [
+            "<body>x</html>",
+            "<body>&amp",
+            "<body><![CDATA[",
+            "<body>ok</body><body/>",
+            "<!DOCTYPE a [<!ENTITY x 'y'>]><body>&x;</body>",
+            "<body><!--",
+        ] {
+            assert_eq!(
+                Fragments::default().feed(doc.as_bytes(), true, |_| Ok(())),
+                Err(EpubError::Xml),
+                "{doc}"
+            );
+        }
+        assert_eq!(
+            Fragments::default().feed(b"<body>\xc3", true, |_| Ok(())),
+            Err(EpubError::Encoding)
+        );
+    }
 }

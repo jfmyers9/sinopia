@@ -45,16 +45,17 @@ one font and no script shaping or bidirectional reordering.
 Opening a book lays out only the first page. `page_range()` returns its
 half-open byte range in the plain text or the current normalized EPUB
 chapter, including consumed separators.
-The reader retains one end offset per indexed page and line ends for the
-visible page. A forward turn extends the index on demand. A backward turn
-or jump to an indexed page reconstructs only the requested page. Hosts can
-call `index_more` to look ahead without moving or drawing. `page_at` locates
-a byte in the new index after a font or geometry change.
+A forward turn extends the index on demand. Plain text and eager EPUB
+layouts retain one end offset per indexed page. Streamed EPUB layouts
+use a sparse index. Hosts can call `try_index_more` to look ahead without
+moving or drawing. `try_page_at` locates a byte in the new index after a
+font or geometry change. `try_go_to_page` selects an indexed page. These
+fallible methods report storage, decoding and integrity errors.
 
 `ab_glyph` rasterizes one outline at a time into temporary coverage data.
 The core blends black ink into a reusable white Gray8 frame. Memory for the
 input, font tables, page history and glyph rasterizer sits outside the frame
-budget. Measure those costs and bound input windows before a device port.
+budget. Measure those costs on the target device.
 
 ## Reflowable EPUB
 
@@ -66,31 +67,64 @@ navigation document outside the spine supplies labels without decoding
 chapters. Other labels default to chapter numbers.
 
 `TextReader::from_publication` takes an `Rc<Publication>` and a zero-based
-spine index. `Publication::open_chapter` reads and verifies that entry and
-returns a decoded `Section`. Empty documents keep their indices and have
-no page. The XHTML walker folds whitespace, preserves block and line breaks,
-tracks headings and skips scripts, styles and hidden subtrees. It loads no
-external resources. A heading or document title can refine the chapter
-label. Headings render at 1.35 times the body size.
+spine index. Both hosts use this streaming path. `go_to_chapter` jumps
+directly. `try_turn` opens the neighboring item at a page boundary, skipping
+empty documents without changing their indices. Going backwards across
+chapters indexes the preceding item to find its last page. Page numbers,
+byte ranges and indexing are chapter-local. Desktop `--page` walks forward
+for whole-book page selection.
 
-`go_to_chapter` jumps directly. `try_turn` loads a neighbor at a page
-boundary, skipping empty items. Going backwards indexes the preceding
-chapter to find its last page. A failed load preserves the current page.
-On success the reader releases the previous section and page index. A weak
-reference lets a new layout reuse the active section during reflow.
-Page numbers, byte ranges and `index_more` are chapter-local. Desktop
-`--page` walks forward for whole-book page selection. The eager
-`Epub::load`, `Epub::open` and `TextReader::from_epub` remain available
-for callers that need a single normalized text and global index.
+### Streaming one spine item
+
+1. `EntryReader` reads stored entries or feeds raw DEFLATE from `ReadAt`
+   in blocks of up to 4 KiB. Compressed input and expanded output use
+   separate buffers. The heap-allocated inflater includes a 32 KiB
+   dictionary. Each block updates the CRC and remaining size. The reader
+   verifies both at the end of the entry before exposing its final block.
+   Earlier pages can be displayed before a late failure is detected.
+2. `Fragments` carries incomplete UTF-8, references and markup into the
+   next block. `Walker` matches element names across fragments. `Flow`
+   preserves pending whitespace, lists, preformatted text, heading styles
+   and hidden elements. It never loads external resources. A heading or
+   document title can refine the chapter label. Headings render at 1.35
+   times the body size.
+3. `Window` discards consumed text and heading ranges as layout advances.
+   It retains up to 8 KiB behind the page start at refill. The paginator
+   holds back the final grapheme of an unfinished window. If a page reaches
+   that boundary, it refills and repeats layout with the same line breaker
+   that handles contiguous input. This preserves wrapping across combining
+   characters, CRLF and paragraph breaks. A single-window chapter can be
+   reused during reflow through a weak reference.
+4. `Pages` owns the visible text and line ends independently of the decoder.
+   Failed reads leave the displayed page and position intact. The index
+   keeps up to 512 page-end checkpoints and 32 recent page starts. When
+   full, it drops alternate checkpoints and doubles the stride. Forward
+   turns continue from the exact end. For older jumps, decoding may restart
+   at the beginning of the entry. Layout resumes at a nearby checkpoint.
+   Checkpoints are normalized offsets, so they cannot seek directly into
+   a DEFLATE stream.
+
+Restoring progress and migrating legacy saves use the same bounded decoder.
+Callers explicitly requesting contiguous text can use
+`Publication::open_chapter` for a complete `Section` or `Epub::load`,
+`Epub::open` and `TextReader::from_epub` for a whole book and global index.
+Those eager APIs allocate in proportion to the requested content.
+
+### Memory limits
 
 The parser allows 16,384 archive entries, 4,096 linear spine entries and
 128 XML nesting levels. `EpubLimits` defaults to 8 MiB expanded and 9 MiB
-compressed per chapter or metadata entry. The lazy path has no cumulative
-chapter limit. Chapter payload reads use blocks of at most 8 KiB, but the
-decoder still collects the compressed input and expands an entire entry.
-Peak memory can include the previous section, new XHTML and normalized
-text. Also budget for the ZIP directory scan, including a roughly 64 KiB
-stack buffer in tinyzip 0.4. The entry limits do not cap total memory.
+compressed per chapter or metadata entry. Streaming has no cumulative
+chapter limit. A partial markup token and the stack of open element names
+each have an 8 KiB limit. Normalized text for one page has a 32 KiB limit.
+A pathological page or oversized token returns `EpubError::Limit`.
+
+Budget separately for lookahead, heading ranges, line records, allocator
+capacity, the visible page, font and frame. A chapter change or reflow can
+temporarily hold two readers. Package metadata and the ZIP directory still
+have separate costs, including a roughly 64 KiB stack buffer in tinyzip 0.4.
+These bounds apply to streaming chapter content and do not establish a
+whole-device memory budget.
 
 ## Storage and local positions
 
@@ -166,10 +200,10 @@ choices are candidates for measured experiments.
 
 ## Boundaries to add with the first consumer
 
-- **Bounded document memory.** Feed positioned reads through incremental
-  DEFLATE, XHTML normalization and layout windows. Keep the same spine and
-  byte anchors for hosts. Replace large ZIP scratch buffers and measure
-  peak memory while changing chapters on the device.
+- **Device memory and seek latency.** Measure peak heap, stack and largest
+  free allocation during ZIP discovery, page turns and chapter changes on
+  the device. Replace large ZIP scratch buffers. Measure long backwards
+  seeks before adding a persistent cache of normalized text on the SD card.
 - **Power.** Introduce a power trait when the first board can wait for input
   and suspend safely after display completion. Let the device choose when
   to flush progress to limit flash writes.

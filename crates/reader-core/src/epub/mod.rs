@@ -1,9 +1,13 @@
 //! Text-first reflow for EPUB 2/3, independent of filesystems and browser APIs.
 mod archive;
+mod inflate;
 mod publication;
-pub use publication::{EpubLimits, Publication, Section, SpineItem};
+mod stream;
 mod xhtml;
 mod xml;
+
+pub use publication::{EpubLimits, Publication, Section, SpineItem};
+pub(crate) use stream::Window;
 
 use crate::ReadAt;
 use alloc::{

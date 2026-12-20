@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { crc32, deflateRawSync } from 'node:zlib';
 
 const out = resolve(process.env.CARGO_TARGET_DIR || 'target', 'web');
 const { initSync, Reader, EpubBook } = await import(pathToFileURL(resolve(out, 'rustle_web.js')));
@@ -212,4 +213,80 @@ test('previous EPUB progress migrates to a direct spine position on first reopen
   const reopened = new EpubBook(bytes);
   assert.deepEqual([...reopened.saved_position(storage)], [1, 22]);
   reopened.free();
+});
+
+// Append a replacement entry before the sample's ZIP directory. Keep all
+// other entries and point the middle chapter's record at the new payload.
+function longChapter(damage = false) {
+  const sample = readFileSync('examples/the-tide-clock.epub');
+  const name = Buffer.from('OPS/text/part 2.xhtml');
+  const directory = sample.readUInt32LE(sample.length - 6);
+  const tail = Buffer.from(sample.subarray(directory));
+  const record = tail.indexOf(name) - 46;
+  const old = tail.readUInt32LE(record + 42);
+  const local = Buffer.from(sample.subarray(old, old + 30 + name.length));
+  const xml = Buffer.from('<html><body><h1>Open water</h1><p>' +
+    'Café &amp; sea 🌊 over the <em>horizon</em>. '.repeat(4000) + '</p></body></html>');
+  const compressed = deflateRawSync(xml);
+  const crc = (crc32(xml) ^ Number(damage)) >>> 0;
+  for (const [header, at] of [[local, 14], [tail, record + 16]]) {
+    header.writeUInt32LE(crc, at);
+    header.writeUInt32LE(compressed.length, at + 4);
+    header.writeUInt32LE(xml.length, at + 8);
+  }
+  tail.writeUInt32LE(directory, record + 42);
+  tail.writeUInt32LE(directory + local.length + compressed.length, tail.length - 6);
+  return Buffer.concat([sample.subarray(0, directory), local, compressed, tail]);
+}
+
+test('long streamed chapter supports seeking, reverse transitions and reflow from local progress', () => {
+  const bytes = longChapter();
+  const values = new Map();
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  const book = new EpubBook(bytes);
+  const reader = book.layout(480, 800, 24, 30, 6, 1);
+  const first = reader.content;
+  let count;
+  do { count = reader.index_more(10); } while (!count);
+  assert.ok(count > 100);
+  assert.equal(reader.content, first);
+  assert.ok(reader.go_to_page(count - 1));
+  reader.save_progress(storage);
+  const anchor = reader.start;
+  assert.ok(reader.turn(true));
+  const last = reader.content;
+  assert.ok(reader.turn(true));
+  assert.equal(reader.chapter, 2);
+  assert.ok(reader.turn(false));
+  assert.equal(reader.content, last);
+  assert.ok(reader.go_to_page(1));
+  assert.equal(reader.content, first);
+  reader.free();
+  book.free();
+
+  const reopened = new EpubBook(bytes);
+  assert.deepEqual([...reopened.saved_position(storage)], [1, anchor]);
+  const next = reopened.layout(400, 640, 28, 30, 6, 1);
+  while (!next.page_at(anchor)) {
+    if (next.index_more(2)) break;
+  }
+  assert.ok(next.valid_start(anchor));
+  assert.ok(next.go_to_page(next.page_at(anchor)));
+  assert.ok(next.start <= anchor && next.start + Buffer.byteLength(next.content) > anchor);
+  next.free();
+  reopened.free();
+});
+
+test('late CRC failure stops lookahead without losing the displayed page', () => {
+  const book = new EpubBook(longChapter(true));
+  const reader = book.layout(480, 800, 24, 30, 6, 1);
+  const first = reader.content;
+  assert.throws(() => reader.index_more(10000), /archive/);
+  assert.equal(reader.content, first);
+  assert.ok(reader.go_to_chapter(2));
+  reader.free();
+  book.free();
 });

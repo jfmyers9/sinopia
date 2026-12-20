@@ -1,0 +1,298 @@
+//! Chapter pagination over a sliding input window. The committed page owns
+//! its text so indexing, seeking and failed reads cannot disturb the display.
+use super::{Line, Metrics};
+use crate::{EpubError, Publication, epub::Window};
+use alloc::{collections::VecDeque, string::String, vec::Vec};
+use core::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
+
+type Result<T> = core::result::Result<T, EpubError>;
+const HISTORY: usize = 8192;
+const MAX_PAGE: usize = 32 * 1024;
+const CHECKPOINTS: usize = 512;
+
+// Keep every Nth page end, doubling N when full. The frontier stays exact
+// so sequential pagination never has to remeasure a completed page.
+#[derive(Default)]
+struct Index {
+    ends: Vec<usize>,
+    // Exact recent starts avoid replay when restoring or stepping backwards.
+    recent: VecDeque<usize>,
+    shift: u32,
+    count: usize,
+    end: usize,
+    complete: bool,
+}
+
+impl Index {
+    fn append(&mut self, end: usize, done: bool) {
+        if self.recent.len() == 32 {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(self.end);
+        self.count += 1;
+        self.end = end;
+        self.complete = done;
+        if self.ends.len() == CHECKPOINTS {
+            for i in 0..CHECKPOINTS / 2 {
+                self.ends[i] = self.ends[i * 2 + 1];
+            }
+            self.ends.truncate(CHECKPOINTS / 2);
+            self.shift += 1;
+        }
+        if self.count.is_multiple_of(1 << self.shift) {
+            self.ends.push(end);
+        }
+    }
+
+    fn checkpoint(&self, n: usize) -> (usize, usize) {
+        (n << self.shift, if n == 0 { 0 } else { self.ends[n - 1] })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Page {
+    pub number: usize,
+    pub range: Range<usize>,
+    pub text: String,
+    pub lines: Vec<Line>,
+}
+
+pub(super) struct Pages {
+    pub chapter: usize,
+    pub title: String,
+    pub visible: Page,
+    index: Index,
+    window: Option<Window>,
+}
+
+impl Pages {
+    pub fn new(window: Window, book: &Publication<'_>, metrics: &Metrics<'_>) -> Result<Self> {
+        let mut pages = Self {
+            chapter: window.section.index,
+            title: window.section.title().into(),
+            window: Some(window),
+            index: Index::default(),
+            visible: Page::default(),
+        };
+        pages.measure(book, metrics, 0, 0, true)?;
+        Ok(pages)
+    }
+
+    pub fn last(&self) -> bool {
+        self.index.complete && self.visible.number + 1 == self.index.count
+    }
+
+    // Run the same line breaker as the contiguous reader. Hold back the last
+    // grapheme, which may gain a combining mark, ZWJ suffix or LF. Refill if
+    // layout touches that boundary (including consumed paragraph separators).
+    fn layout(
+        w: &mut Window,
+        book: &Publication<'_>,
+        metrics: &Metrics<'_>,
+        start: usize,
+        mut lines: Option<&mut Vec<Line>>,
+    ) -> Result<usize> {
+        loop {
+            let offset = start - w.base;
+            if let Some(text) = w.section.text().get(offset..) {
+                let safe = if w.done() {
+                    text.len()
+                } else {
+                    text.grapheme_indices(true)
+                        .next_back()
+                        .map_or(0, |(i, _)| i)
+                };
+                let mut end = 0;
+                if let Some(dst) = &mut lines {
+                    dst.clear();
+                }
+                for line in metrics.lines(&text[..safe], 0, true, |i| w.heading(offset + i)) {
+                    end = line.end;
+                    if let Some(dst) = &mut lines {
+                        dst.push(line);
+                    }
+                }
+                if end > MAX_PAGE {
+                    return Err(EpubError::Limit);
+                }
+                if end > 0 && (w.done() || end < safe) {
+                    return Ok(start + end);
+                }
+                if text.len() > MAX_PAGE {
+                    return Err(EpubError::Limit);
+                }
+            }
+            if w.done() {
+                return Err(EpubError::Archive);
+            }
+            w.advance(book, start.saturating_sub(HISTORY))?;
+        }
+    }
+
+    fn measure(
+        &mut self,
+        book: &Publication<'_>,
+        metrics: &Metrics<'_>,
+        page: usize,
+        start: usize,
+        show: bool,
+    ) -> Result<usize> {
+        // Only put a decoder back after a successful read. A failed attempt
+        // is retryable via a fresh stream, with the visible page untouched.
+        let mut w = match self.window.take() {
+            Some(w) if w.base <= start => w,
+            _ => book.window(self.chapter)?.ok_or(EpubError::Empty)?,
+        };
+        let mut lines = Vec::new();
+        let end = Self::layout(&mut w, book, metrics, start, show.then_some(&mut lines))?;
+        if page == self.index.count {
+            self.index.append(end, w.done() && end == w.end());
+        }
+        if show {
+            let text = &w.section.text()[start - w.base..end - w.base];
+            self.visible = Page {
+                number: page,
+                range: start..end,
+                text: text.into(),
+                lines,
+            };
+        }
+        if self.title != w.section.title() {
+            self.title = w.section.title().into();
+        }
+        self.window = Some(w);
+        Ok(end)
+    }
+
+    pub fn index_more(
+        &mut self,
+        book: &Publication<'_>,
+        metrics: &Metrics<'_>,
+        limit: usize,
+    ) -> Result<Option<usize>> {
+        for _ in 0..limit {
+            if self.index.complete {
+                break;
+            }
+            self.measure(book, metrics, self.index.count, self.index.end, false)?;
+        }
+        Ok(self.index.complete.then_some(self.index.count))
+    }
+
+    pub fn go(
+        &mut self,
+        book: &Publication<'_>,
+        metrics: &Metrics<'_>,
+        target: usize,
+    ) -> Result<bool> {
+        if target == self.visible.number || target >= self.index.count {
+            return Ok(false);
+        }
+        let recent = self.index.count - self.index.recent.len();
+        if target >= recent {
+            self.measure(
+                book,
+                metrics,
+                target,
+                self.index.recent[target - recent],
+                true,
+            )?;
+            return Ok(true);
+        }
+        let (mut page, mut start) = self.index.checkpoint(target >> self.index.shift);
+        if (page..target).contains(&self.visible.number) {
+            page = self.visible.number + 1;
+            start = self.visible.range.end;
+        }
+        while page < target {
+            start = self.measure(book, metrics, page, start, false)?;
+            page += 1;
+        }
+        self.measure(book, metrics, page, start, true)?;
+        Ok(true)
+    }
+
+    pub fn next(&mut self, book: &Publication<'_>, metrics: &Metrics<'_>) -> Result<()> {
+        self.measure(
+            book,
+            metrics,
+            self.visible.number + 1,
+            self.visible.range.end,
+            true,
+        )?;
+        Ok(())
+    }
+
+    pub fn valid(&self, book: &Publication<'_>, byte: usize) -> Result<bool> {
+        if self.visible.range.contains(&byte) {
+            return Ok(self
+                .visible
+                .text
+                .is_char_boundary(byte - self.visible.range.start));
+        }
+        if let Some(w) = &self.window
+            && (w.base..w.end()).contains(&byte)
+        {
+            return Ok(w.section.text().is_char_boundary(byte - w.base));
+        }
+        if self.index.complete && byte >= self.index.end {
+            return Ok(false);
+        }
+        let mut w = book.window(self.chapter)?.ok_or(EpubError::Empty)?;
+        while byte >= w.end() && !w.done() {
+            w.advance(book, w.end())?;
+        }
+        Ok(byte < w.end() && w.section.text().is_char_boundary(byte - w.base))
+    }
+
+    pub fn page_at(
+        &self,
+        book: &Publication<'_>,
+        metrics: &Metrics<'_>,
+        byte: usize,
+    ) -> Result<Option<usize>> {
+        if byte >= self.index.end {
+            return Ok(None);
+        }
+        if self.visible.range.contains(&byte) {
+            return Ok(Some(self.visible.number + 1));
+        }
+        let recent = self.index.recent.partition_point(|&at| at <= byte);
+        if recent > 0 {
+            return Ok(Some(self.index.count - self.index.recent.len() + recent));
+        }
+        let n = self.index.ends.partition_point(|&end| end <= byte);
+        let (mut page, mut start) = self.index.checkpoint(n);
+        if self.index.shift == 0 || start == byte {
+            return Ok(Some(page + 1));
+        }
+        // The byte falls between sparse checkpoints. Replay at most one
+        // checkpoint interval of layout without moving the display cursor.
+        let mut w = book.window(self.chapter)?.ok_or(EpubError::Empty)?;
+        while start <= byte {
+            start = Self::layout(&mut w, book, metrics, start, None)?;
+            page += 1;
+        }
+        Ok(Some(page))
+    }
+
+    pub fn restore(
+        &mut self,
+        book: &Publication<'_>,
+        metrics: &Metrics<'_>,
+        byte: usize,
+    ) -> Result<bool> {
+        while self.index.end <= byte && !self.index.complete {
+            self.index_more(book, metrics, 1)?;
+        }
+        if !self.valid(book, byte)? {
+            return Ok(false);
+        }
+        let Some(page) = self.page_at(book, metrics, byte)? else {
+            return Ok(false);
+        };
+        self.go(book, metrics, page - 1)?;
+        Ok(true)
+    }
+}

@@ -1,9 +1,13 @@
 //! Incremental, left-to-right layout. Source ranges refer to the original
 //! plain text or normalized EPUB text, including consumed whitespace.
-use crate::{BookId, Epub, EpubError, Frame, Input, Publication, ReadingPosition, Section, View};
+use crate::{
+    BookId, Epub, EpubError, Frame, Input, Publication, ReadingPosition, View, epub::Window,
+};
+mod pages;
 use ab_glyph::{Font, FontRef, GlyphId, PxScaleFont, ScaleFont, point};
 use alloc::{borrow::Cow, boxed::Box, rc::Rc, vec::Vec};
 use core::{cell::OnceCell, fmt, ops::Range};
+use pages::Pages;
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +53,7 @@ type Typeface<'a> = PxScaleFont<FontRef<'a>>;
 enum Source<'a> {
     Plain(Cow<'a, str>),
     Epub(Rc<Epub>),
-    Section(Rc<Publication<'a>>, Rc<Section>),
+    Stream(Rc<Publication<'a>>, Box<Pages>),
 }
 
 impl Source<'_> {
@@ -57,7 +61,7 @@ impl Source<'_> {
         match self {
             Self::Plain(text) => text,
             Self::Epub(book) => book.text(),
-            Self::Section(_, section) => &section.text,
+            Self::Stream(_, pages) => &pages.visible.text,
         }
     }
 }
@@ -68,11 +72,7 @@ struct Line {
     heading: bool,
 }
 
-/// Owns or borrows text and borrows the font. Retains one byte offset per
-/// indexed page and line ends for the visible page only.
-pub struct TextReader<'a> {
-    source: Source<'a>,
-    id: OnceCell<BookId>,
+struct Metrics<'a> {
     font: Typeface<'a>,
     margin: usize,
     width: f32,
@@ -80,6 +80,14 @@ pub struct TextReader<'a> {
     gap: usize,
     heading_font: Option<Box<Typeface<'a>>>,
     first_inset: usize,
+}
+
+/// Owns or borrows text and borrows the font. Streamed chapters retain
+/// a bounded page index and an independent snapshot of the visible page.
+pub struct TextReader<'a> {
+    source: Source<'a>,
+    id: OnceCell<BookId>,
+    metrics: Metrics<'a>,
     page_ends: Vec<usize>,
     page: usize,
     visible: Vec<Line>,
@@ -132,8 +140,16 @@ impl<'a> TextReader<'a> {
         let section = book
             .first_readable(chapter..book.spine().len())?
             .ok_or(EpubError::Empty)?;
-        Self::build(Source::Section(book, section), font_bytes, frame, style, 0)
-            .map_err(EpubError::Layout)
+        let metrics = Metrics::new(font_bytes, frame, style, 0, true).map_err(EpubError::Layout)?;
+        let pages = Pages::new(section, &book, &metrics)?;
+        Ok(Self {
+            source: Source::Stream(book, Box::new(pages)),
+            id: OnceCell::new(),
+            metrics,
+            page_ends: Vec::new(),
+            page: 0,
+            visible: Vec::new(),
+        })
     }
 
     fn build(
@@ -143,35 +159,17 @@ impl<'a> TextReader<'a> {
         style: TextStyle,
         inset: u16,
     ) -> Result<Self, TextError> {
-        if style.font_size == 0 {
-            return Err(TextError::InvalidSize);
-        }
-        let face = FontRef::try_from_slice(font_bytes).map_err(|_| TextError::InvalidFont)?;
-        let em = face.units_per_em().ok_or(TextError::InvalidFont)?;
-        let scale = f32::from(style.font_size) * face.height_unscaled() / em;
-        if !scale.is_finite() || scale <= 0.0 {
-            return Err(TextError::InvalidFont);
-        }
-
-        let margin = usize::from(style.margin);
-        let width = frame.width().saturating_sub(2 * margin);
-        let height = frame.height().saturating_sub(2 * margin);
-        let first_inset = usize::from(inset);
-        if width == 0 || (height.saturating_sub(first_inset) as f32) < scale {
-            return Err(TextError::PageTooSmall);
-        }
-        let heading_font = (!matches!(source, Source::Plain(_)))
-            .then(|| Box::new(face.clone().into_scaled((scale * 1.35).min(height as f32))));
+        let metrics = Metrics::new(
+            font_bytes,
+            frame,
+            style,
+            inset,
+            !matches!(source, Source::Plain(_)),
+        )?;
         let mut reader = Self {
             source,
             id: OnceCell::new(),
-            font: face.into_scaled(scale),
-            margin,
-            width: width as f32,
-            height,
-            gap: usize::from(style.line_gap),
-            heading_font,
-            first_inset,
+            metrics,
             page_ends: Vec::new(),
             page: 0,
             visible: Vec::new(),
@@ -184,17 +182,17 @@ impl<'a> TextReader<'a> {
     pub fn book_id(&self) -> BookId {
         *self.id.get_or_init(|| match &self.source {
             Source::Plain(text) => BookId::for_source(text, None),
-            Source::Section(book, _) => book.book_id(),
+            Source::Stream(book, _) => book.book_id(),
             Source::Epub(book) => BookId::for_source(book.text(), Some(book)),
         })
     }
 
     /// Anchor the first byte of the visible page.
     pub fn position(&self) -> ReadingPosition {
-        let at = self.start_of(self.page);
+        let at = self.page_range().start;
         match &self.source {
-            Source::Section(_, section) => ReadingPosition {
-                chapter: Some(section.index as u32),
+            Source::Stream(_, section) => ReadingPosition {
+                chapter: Some(section.chapter as u32),
                 byte_offset: at as u64,
             },
             Source::Plain(_) => ReadingPosition {
@@ -212,12 +210,16 @@ impl<'a> TextReader<'a> {
     }
 
     /// Resolve a stored position without doing layout. Hosts that index in
-    /// batches can use this with page_at() as the index grows.
+    /// batches can use this with page_at() as the index grows. Validating
+    /// a byte outside the window may replay the chapter up to that byte.
     pub fn position_offset(&self, position: ReadingPosition) -> Option<usize> {
         let text = self.source.text();
         let range = match (&self.source, position.chapter) {
             (Source::Plain(_), None) => 0..text.len(),
-            (Source::Section(_, section), Some(i)) if section.index == i as usize => 0..text.len(),
+            (Source::Stream(book, pages), Some(i)) if pages.chapter == i as usize => {
+                let offset = usize::try_from(position.byte_offset).ok()?;
+                return pages.valid(book, offset).ok()?.then_some(offset);
+            }
             (Source::Epub(book), Some(index)) => {
                 let i = usize::try_from(index).ok()?;
                 let chapters = book.chapters();
@@ -237,26 +239,31 @@ impl<'a> TextReader<'a> {
         self.try_restore_position(position).unwrap_or(false)
     }
 
-    /// As restore_position, but reports storage and decoding errors when
-    /// loading a different spine item.
+    /// As restore_position, but reports storage and decoding errors while
+    /// advancing the stream or loading a different spine item.
     pub fn try_restore_position(&mut self, position: ReadingPosition) -> Result<bool, EpubError> {
-        if let Source::Section(book, current) = &self.source
-            && let Some(index) = position.chapter.map(|n| n as usize)
-            && index != current.index
-        {
+        if let Source::Stream(book, current) = &mut self.source {
+            let (Some(index), Ok(at)) = (
+                position.chapter.map(|i| i as usize),
+                usize::try_from(position.byte_offset),
+            ) else {
+                return Ok(false);
+            };
+            if index == current.chapter {
+                return current.restore(book, &self.metrics, at);
+            }
             if index >= book.spine().len() {
                 return Ok(false);
             }
-            let Some(section) = book.open_chapter(index)? else {
+            let Some(window) = book.window(index)? else {
                 return Ok(false);
             };
-            let Ok(at) = usize::try_from(position.byte_offset) else {
-                return Ok(false);
-            };
-            if at >= section.text.len() || !section.text.is_char_boundary(at) {
+            let mut next = Pages::new(window, book, &self.metrics)?;
+            if !next.restore(book, &self.metrics, at)? {
                 return Ok(false);
             }
-            self.replace_section(section);
+            **current = next;
+            return Ok(true);
         }
         Ok(self.restore_local(position))
     }
@@ -283,57 +290,94 @@ impl<'a> TextReader<'a> {
     /// Includes consumed line separators. Publication ranges are chapter-local.
     /// Empty plain text has one empty page.
     pub fn page_range(&self) -> Range<usize> {
+        if let Source::Stream(_, pages) = &self.source {
+            return pages.visible.range.clone();
+        }
         self.start_of(self.page)..self.page_ends[self.page]
     }
 
     pub fn page_text(&self) -> &str {
+        if let Source::Stream(_, pages) = &self.source {
+            return &pages.visible.text;
+        }
         &self.source.text()[self.page_range()]
     }
 
     /// Page numbers, byte ranges and indexing refer to the active chapter.
     pub fn is_chapter_layout(&self) -> bool {
-        matches!(self.source, Source::Section(..))
+        matches!(self.source, Source::Stream(..))
     }
 
     pub fn is_first(&self) -> bool {
-        self.page == 0
-            && !matches!(&self.source, Source::Section(book, s) if book.possible(0..s.index))
+        match &self.source {
+            Source::Stream(book, pages) => {
+                pages.visible.number == 0 && !book.possible(0..pages.chapter)
+            }
+            _ => self.page == 0,
+        }
     }
 
     pub fn is_last(&self) -> bool {
-        self.page_range().end == self.source.text().len()
-            && !matches!(&self.source, Source::Section(book, s) if book.possible(s.index + 1..book.spine().len()))
+        match &self.source {
+            Source::Stream(book, pages) => {
+                pages.last() && !book.possible(pages.chapter + 1..book.spine().len())
+            }
+            _ => self.page_range().end == self.source.text().len(),
+        }
     }
 
-    fn replace_section(&mut self, section: Rc<Section>) {
-        let Source::Section(_, current) = &mut self.source else {
+    fn replace_section(&mut self, window: Window, last: bool) -> Result<bool, EpubError> {
+        let Source::Stream(book, current) = &mut self.source else {
             unreachable!()
         };
-        *current = section;
-        self.page_ends = Vec::new();
-        self.layout(0);
+        let mut next = Pages::new(window, book, &self.metrics)?;
+        if last {
+            let count = next
+                .index_more(book, &self.metrics, usize::MAX)?
+                .ok_or(EpubError::Limit)?;
+            next.go(book, &self.metrics, count - 1)?;
+        }
+        **current = next;
+        Ok(true)
     }
 
     /// Direct spine navigation does not lay out earlier chapters.
     pub fn go_to_chapter(&mut self, index: usize) -> Result<bool, EpubError> {
-        let Source::Section(book, current) = &self.source else {
+        let Source::Stream(book, current) = &self.source else {
             return Err(EpubError::Chapter);
         };
         if index >= book.spine().len() {
             return Err(EpubError::Chapter);
         }
+        if index == current.chapter {
+            return self.try_go_to_page(1);
+        }
         let Some(next) = book.first_readable(index..book.spine().len())? else {
             return Ok(false);
         };
-        if next.index == current.index {
-            return Ok(self.go_to_page(1));
+        if next.section.index == current.chapter {
+            return self.try_go_to_page(1);
         }
-        self.replace_section(next);
-        Ok(true)
+        self.replace_section(next, false)
     }
 
     /// A failed chapter transition leaves the current page intact.
     pub fn try_turn(&mut self, input: Input) -> Result<bool, EpubError> {
+        if let Source::Stream(book, current) = &mut self.source {
+            let next = match input {
+                Input::Previous if current.visible.number > 0 => {
+                    return current.go(book, &self.metrics, current.visible.number - 1);
+                }
+                Input::Next if !current.last() => {
+                    current.next(book, &self.metrics)?;
+                    return Ok(true);
+                }
+                Input::Next => book.first_readable(current.chapter + 1..book.spine().len())?,
+                Input::Previous => book.first_readable((0..current.chapter).rev())?,
+            };
+            let Some(next) = next else { return Ok(false) };
+            return self.replace_section(next, input == Input::Previous);
+        }
         if input == Input::Previous && self.page > 0 {
             return Ok(self.go_to_page(self.page));
         }
@@ -341,27 +385,14 @@ impl<'a> TextReader<'a> {
             self.layout(self.page + 1);
             return Ok(true);
         }
-        let Source::Section(book, current) = &self.source else {
-            return Ok(false);
-        };
-        let next = match input {
-            Input::Next => book.first_readable(current.index + 1..book.spine().len())?,
-            Input::Previous => book.first_readable((0..current.index).rev())?,
-        };
-        let Some(next) = next else { return Ok(false) };
-        self.replace_section(next);
-        if input == Input::Previous {
-            self.index_more(usize::MAX);
-            self.go_to_page(self.page_ends.len());
-        }
-        Ok(true)
+        Ok(false)
     }
 
     /// Zero-based index in the linear XHTML spine or eager chapter list.
     pub fn chapter_index(&self) -> Option<usize> {
         match &self.source {
             Source::Plain(_) => None,
-            Source::Section(_, section) => Some(section.index),
+            Source::Stream(_, section) => Some(section.chapter),
             Source::Epub(book) => Some(book.chapter_at(self.start_of(self.page))),
         }
     }
@@ -374,60 +405,20 @@ impl<'a> TextReader<'a> {
         }
     }
 
-    fn typeface(&self, heading: bool) -> &Typeface<'a> {
-        if heading && let Some(face) = &self.heading_font {
-            return face;
-        }
-        &self.font
-    }
-
-    // Both indexing and rendering consume this layout. Limit a page to one
-    // spine item so that changing the geometry never merges two chapters.
-    fn lines(&self, mut at: usize) -> impl Iterator<Item = Line> + '_ {
-        let mut top = if at == 0 { self.first_inset } else { 0 };
+    fn lines(&self, at: usize) -> impl Iterator<Item = Line> + '_ {
         let text = self.source.text();
-        let chapter_end = match &self.source {
-            Source::Epub(book) => book
-                .chapters()
-                .get(book.chapter_at(at) + 1)
-                .map_or(text.len(), |c| c.start),
-            Source::Plain(_) | Source::Section(..) => text.len(),
+        let book = match &self.source {
+            Source::Epub(book) => Some(book),
+            Source::Plain(_) => None,
+            Source::Stream(..) => unreachable!("streamed chapters use their own cursor"),
         };
-        core::iter::from_fn(move || {
-            if at >= chapter_end {
-                return None;
-            }
-            let heading = match &self.source {
-                Source::Plain(_) => false,
-                Source::Epub(book) => book.is_heading(at),
-                Source::Section(_, s) => {
-                    let i = s.headings.partition_point(|h| h.end <= at);
-                    s.headings.get(i).is_some_and(|h| h.contains(&at))
-                }
-            };
-            let font = self.typeface(heading);
-            let scale = font.height();
-            if (self.height.saturating_sub(top) as f32) < scale {
-                return None;
-            }
-            let y = top;
-            let whole = scale as usize;
-            top += whole + usize::from(scale > whole as f32) + self.gap;
-            at += line_len(font, &text[at..chapter_end], self.width);
-            // Paragraph spacing at a page boundary belongs to the previous page.
-            if !matches!(self.source, Source::Plain(_))
-                && (self.height.saturating_sub(top) as f32) < self.font.height()
-            {
-                while at < chapter_end && text.as_bytes()[at] == b'\n' {
-                    at += 1;
-                }
-            }
-            Some(Line {
-                end: at,
-                top: y,
-                heading,
+        let end = book
+            .and_then(|b| b.chapters().get(b.chapter_at(at) + 1))
+            .map_or(text.len(), |c| c.start);
+        self.metrics
+            .lines(&text[..end], at, book.is_some(), move |i| {
+                book.is_some_and(|b| b.is_heading(i))
             })
-        })
     }
 
     // The caller has either indexed this page or reached it via Next.
@@ -454,39 +445,151 @@ impl<'a> TextReader<'a> {
     /// Index up to `limit` additional pages without moving or drawing.
     /// Returns the total page count once the end is known.
     pub fn index_more(&mut self, limit: usize) -> Option<usize> {
+        self.try_index_more(limit).ok().flatten()
+    }
+
+    /// Report late storage, XML and CRC failures during lookahead.
+    pub fn try_index_more(&mut self, limit: usize) -> Result<Option<usize>, EpubError> {
+        if let Source::Stream(book, pages) = &mut self.source {
+            return pages.index_more(book, &self.metrics, limit);
+        }
         for _ in 0..limit {
             if !self.index_next() {
                 break;
             }
         }
-        (self.page_ends.last() == Some(&self.source.text().len())).then_some(self.page_ends.len())
+        Ok((self.page_ends.last() == Some(&self.source.text().len()))
+            .then_some(self.page_ends.len()))
     }
 
     /// Select an indexed page by its one-based number.
     pub fn go_to_page(&mut self, number: usize) -> bool {
-        if number == 0 || number > self.page_ends.len() || number == self.page + 1 {
-            return false;
+        self.try_go_to_page(number).unwrap_or(false)
+    }
+
+    pub fn try_go_to_page(&mut self, number: usize) -> Result<bool, EpubError> {
+        if number == 0 {
+            return Ok(false);
+        }
+        if let Source::Stream(book, pages) = &mut self.source {
+            return pages.go(book, &self.metrics, number - 1);
+        }
+        if number > self.page_ends.len() || number == self.page + 1 {
+            return Ok(false);
         }
         self.layout(number - 1);
-        true
+        Ok(true)
     }
 
     /// Find the indexed page containing a source byte after reflow.
     pub fn page_at(&self, byte: usize) -> Option<usize> {
+        self.try_page_at(byte).ok().flatten()
+    }
+
+    pub fn try_page_at(&self, byte: usize) -> Result<Option<usize>, EpubError> {
+        if let Source::Stream(book, pages) = &self.source {
+            return pages.page_at(book, &self.metrics, byte);
+        }
         let page = self.page_ends.partition_point(|&end| end <= byte);
-        (page < self.page_ends.len()).then_some(page + 1)
+        Ok((page < self.page_ends.len()).then_some(page + 1))
+    }
+}
+
+impl<'a> Metrics<'a> {
+    fn new(
+        font_bytes: &'a [u8],
+        frame: &Frame,
+        style: TextStyle,
+        inset: u16,
+        epub: bool,
+    ) -> Result<Self, TextError> {
+        if style.font_size == 0 {
+            return Err(TextError::InvalidSize);
+        }
+        let face = FontRef::try_from_slice(font_bytes).map_err(|_| TextError::InvalidFont)?;
+        let em = face.units_per_em().ok_or(TextError::InvalidFont)?;
+        let scale = f32::from(style.font_size) * face.height_unscaled() / em;
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(TextError::InvalidFont);
+        }
+
+        let margin = usize::from(style.margin);
+        let width = frame.width().saturating_sub(2 * margin);
+        let height = frame.height().saturating_sub(2 * margin);
+        let first_inset = usize::from(inset);
+        if width == 0 || (height.saturating_sub(first_inset) as f32) < scale {
+            return Err(TextError::PageTooSmall);
+        }
+        let heading_font =
+            epub.then(|| Box::new(face.clone().into_scaled((scale * 1.35).min(height as f32))));
+        Ok(Self {
+            font: face.into_scaled(scale),
+            margin,
+            width: width as f32,
+            height,
+            gap: usize::from(style.line_gap),
+            heading_font,
+            first_inset,
+        })
+    }
+
+    fn typeface(&self, heading: bool) -> &Typeface<'a> {
+        if heading && let Some(face) = &self.heading_font {
+            return face;
+        }
+        &self.font
+    }
+
+    fn lines<'b>(
+        &'b self,
+        text: &'b str,
+        mut at: usize,
+        epub: bool,
+        is_heading: impl Fn(usize) -> bool + 'b,
+    ) -> impl Iterator<Item = Line> + 'b {
+        let mut top = if at == 0 { self.first_inset } else { 0 };
+        let chapter_end = text.len();
+        core::iter::from_fn(move || {
+            if at >= chapter_end {
+                return None;
+            }
+            let heading = is_heading(at);
+            let font = self.typeface(heading);
+            let scale = font.height();
+            if (self.height.saturating_sub(top) as f32) < scale {
+                return None;
+            }
+            let y = top;
+            let whole = scale as usize;
+            top += whole + usize::from(scale > whole as f32) + self.gap;
+            at += line_len(font, &text[at..chapter_end], self.width);
+            // Paragraph spacing at a page boundary belongs to the previous page.
+            if epub && (self.height.saturating_sub(top) as f32) < self.font.height() {
+                while at < chapter_end && text.as_bytes()[at] == b'\n' {
+                    at += 1;
+                }
+            }
+            Some(Line {
+                end: at,
+                top: y,
+                heading,
+            })
+        })
     }
 }
 
 impl View for TextReader<'_> {
     fn page_number(&self) -> Option<usize> {
-        Some(self.page + 1)
+        Some(match &self.source {
+            Source::Stream(_, p) => p.visible.number + 1,
+            _ => self.page + 1,
+        })
     }
 
     fn chapter_title(&self) -> Option<&str> {
         match &self.source {
             Source::Plain(_) => None,
-            Source::Section(_, section) => Some(section.title()),
+            Source::Stream(_, section) => Some(&section.title),
             Source::Epub(book) => Some(&book.chapters()[self.chapter_index()?].title),
         }
     }
@@ -499,17 +602,20 @@ impl View for TextReader<'_> {
         for row in frame.rows_mut() {
             row.fill(255);
         }
-        let mut start = self.start_of(self.page);
-        for line in &self.visible {
+        let (mut start, lines) = match &self.source {
+            Source::Stream(_, pages) => (0, &pages.visible.lines),
+            _ => (self.start_of(self.page), &self.visible),
+        };
+        for line in lines {
             let end = line.end;
-            let font = self.typeface(line.heading);
-            let baseline = (self.margin + line.top) as f32 + font.ascent();
+            let font = self.metrics.typeface(line.heading);
+            let baseline = (self.metrics.margin + line.top) as f32 + font.ascent();
             let mut pen = Pen::default();
             for ch in self.source.text()[start..end].trim_end().chars() {
                 let Some((id, x)) = pen.advance(font, ch) else {
                     continue;
                 };
-                let position = point(self.margin as f32 + x, baseline);
+                let position = point(self.metrics.margin as f32 + x, baseline);
                 let glyph = id.with_scale_and_position(font.scale(), position);
                 if let Some(outline) = font.outline_glyph(glyph) {
                     let corner = outline.px_bounds().min;
