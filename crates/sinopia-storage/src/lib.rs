@@ -3,6 +3,8 @@
 
 extern crate alloc;
 
+pub mod library;
+
 use alloc::collections::BTreeMap;
 use core::convert::Infallible;
 use sinopia_core::{BookId, ProgressStore, ReadAt, ReadingPosition};
