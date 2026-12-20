@@ -1,7 +1,7 @@
 #[cfg(feature = "window")]
 mod window;
 
-use reader_core::{Card, Display, Frame, Input, TextReader, TextStyle, View};
+use reader_core::{Card, Display, Epub, Frame, Input, TextReader, TextStyle, View};
 use std::{
     env,
     error::Error,
@@ -15,7 +15,9 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const HELP: &str = "\
 Rustle desktop reader
-    [--text] FILE                       Read a UTF-8 plain text file
+    FILE                                Open a reflowable EPUB or UTF-8 text file
+    --epub FILE | --text FILE           Specify the format explicitly
+    --chapter N                         Start at EPUB spine chapter N (from 1)
     --font PATH                         Use a custom font (default Liberation Serif)
     --font-size PX                      Em size in panel pixels (default by profile)
     --page N                            Open or export page N, starting at 1
@@ -41,6 +43,8 @@ fn run() -> Result<()> {
     let mut profile = "x4-pro".to_owned();
     let mut card = None;
     let mut book = None;
+    let mut epub = None;
+    let mut chapter = None;
     let mut font_path = None;
     let mut font_size = None;
     let mut page = None;
@@ -58,12 +62,14 @@ fn run() -> Result<()> {
                 return Ok(());
             }
             Some("--profile") => profile = value()?.into_string().map_err(|_| "invalid profile")?,
-            Some("--text") => {
+            Some("--text" | "--epub") => {
+                epub = Some(arg == "--epub");
                 if book.is_some() {
-                    return Err("expected a single text file".into());
+                    return Err("expected a single book".into());
                 }
                 book = Some(PathBuf::from(value()?));
             }
+            Some("--chapter") => chapter = Some(value()?.to_string_lossy().parse::<usize>()?),
             Some("--font") => font_path = Some(PathBuf::from(value()?)),
             Some("--font-size") => font_size = Some(value()?.to_string_lossy().parse::<u16>()?),
             Some("--page") => page = Some(value()?.to_string_lossy().parse::<usize>()?),
@@ -84,10 +90,15 @@ fn run() -> Result<()> {
     }
 
     if book.is_some() && card.is_some() {
-        return Err("choose either a text file or a calibration card".into());
+        return Err("choose either a book or a calibration card".into());
     }
-    if book.is_none() && (font_size.is_some() || font_path.is_some() || page.is_some()) {
-        return Err("--font, --font-size and --page require a text file".into());
+    if chapter.is_some() && page.is_some() {
+        return Err("choose either --chapter or --page".into());
+    }
+    if book.is_none()
+        && (chapter.is_some() || font_size.is_some() || font_path.is_some() || page.is_some())
+    {
+        return Err("reading options require a book".into());
     }
 
     let (width, height, default_size) = match profile.as_str() {
@@ -117,26 +128,54 @@ fn run() -> Result<()> {
     let Some(path) = book else {
         return show(&mut card.unwrap_or_default(), frame);
     };
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let data = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let epub = epub.unwrap_or_else(|| {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
+            || data.starts_with(b"PK\x03\x04")
+    });
     let font = font_path
         .map(|path| fs::read(&path).map_err(|e| format!("{}: {e}", path.display())))
         .transpose()?;
     let bytes = font.as_deref().unwrap_or(include_bytes!(
         "../../../assets/fonts/LiberationSerif-Regular.ttf"
     ));
-    let mut reader = TextReader::new(
-        &text,
-        bytes,
-        &frame,
-        TextStyle::new(font_size.unwrap_or(default_size)),
-    )?;
+    let style = TextStyle::new(font_size.unwrap_or(default_size));
+    let mut reader = if epub {
+        let publication = Epub::load(&data).map_err(|e| format!("{}: {e}", path.display()))?;
+        drop(data);
+        if let Some(n) = chapter
+            && !(1..=publication.chapters().len()).contains(&n)
+        {
+            return Err(format!(
+                "chapter must be between 1 and {}",
+                publication.chapters().len()
+            )
+            .into());
+        }
+        TextReader::from_epub(publication.into(), bytes, &frame, style)?
+    } else {
+        if chapter.is_some() {
+            return Err("--chapter requires an EPUB".into());
+        }
+        let text = String::from_utf8(data)
+            .map_err(|_| format!("{}: expected UTF-8 text or EPUB", path.display()))?;
+        TextReader::new(text, bytes, &frame, style)?
+    };
+    if let Some(n) = chapter {
+        while reader.chapter_index() != Some(n - 1) {
+            if !reader.handle(Input::Next) {
+                return Err("chapter unavailable".into());
+            }
+        }
+    }
     let page = page.unwrap_or(1);
     if page == 0 {
         return Err("page numbers start at 1".into());
     }
     for _ in 1..page {
         if !reader.handle(Input::Next) {
-            return Err(format!("page {page} is past the end of the text").into());
+            return Err(format!("page {page} is past the end of the book").into());
         }
     }
     show(&mut reader, frame)

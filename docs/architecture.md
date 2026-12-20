@@ -27,7 +27,7 @@ followed by vertical lines, horizontal lines and checkerboards. Each row
 tests 1, 2, 4 and 8 pixel pitches. Compare the perimeter for clipping, the
 ramp for inversion and the patterns for stride or packing errors.
 
-## Plain text
+## Text layout
 
 `TextReader` implements `View` over owned or borrowed UTF-8 and a borrowed font. The
 desktop host reads the entire file and supplies either the bundled font or
@@ -43,7 +43,7 @@ is clipped to the frame. The first version handles left-to-right text with
 one font and no script shaping or bidirectional reordering.
 
 Opening a book lays out only the first page. `page_range()` returns its
-half-open byte range in the original source, including consumed separators.
+half-open byte range in the plain text or normalized EPUB text, including consumed separators.
 The reader retains one end offset per indexed page and line ends for the
 visible page. A forward turn extends the index on demand. A backward turn
 or jump to an indexed page reconstructs only the requested page. Hosts can
@@ -55,30 +55,56 @@ The core blends black ink into a reusable white Gray8 frame. Memory for the
 input, font tables, page history and glyph rasterizer sits outside the frame
 budget. Measure those costs and bound input windows before a device port.
 
+## Reflowable EPUB
+
+`Epub::load` takes archive bytes from either host. It reads the container,
+resolves local manifest paths relative to the OPF and follows the linear spine.
+The reader skips non-XHTML resources and empty documents. Each remaining
+spine item is a chapter. Its first heading, document title or ordinal supplies
+the chapter label. This simple chapter list can differ from the publisher's
+navigation document or NCX.
+
+The XHTML walker folds whitespace, preserves block and line breaks, tracks
+heading ranges and ignores scripts, styles and hidden subtrees. It handles
+numeric references, XML entities and common typographic names. It never
+loads external resources. `TextReader::from_epub` shares the normalized
+book through `Rc`. The same line iterator measures and paints headings at
+1.35 times the body size and ends a page at each chapter boundary.
+Reflow uses byte offsets in this normalized text, valid for the current book
+in memory.
+
+The loader accepts up to 16,384 archive entries, 4,096 linear spine entries
+and 128 levels of XML nesting. Reads are limited to 9 MiB compressed and
+8 MiB expanded per entry, with a cumulative 32 MiB expanded budget.
+The hosts still read the whole input and Rust retains the complete decoded
+text. The core compiles without `std`, but a device port will need a separate
+memory budget and a storage-backed approach for larger books.
+
 ## Browser adapter
 
 `rustle-web` compiles to `wasm32-unknown-unknown`. The build script runs
 `wasm-bindgen` and stages the module, JavaScript bindings, sample, font
 license and UI under `target/web`. Only the static site is served. The
-browser reads files locally, rejects invalid UTF-8 and passes the string
-to Rust. The original string remains in JavaScript for reflow. Both copies
-and the index must fit in memory.
+browser reads files locally. For plain text, JavaScript validates UTF-8 and
+keeps the original string for reflow. For EPUB, JavaScript passes the archive
+to `EpubBook` once and requests a new layout from that Rust object on each
+geometry or typography change.
 
 The host requests a frame at twice the CSS dimensions and uses Gray8
 coverage as Canvas alpha over the selected page color. A hidden text
 equivalent exposes the visible source range to assistive technology.
-The sample's title and illustration occupy an extra first-page inset.
-User files pass through intact. Rust handles all body text rendering.
+The plain text sample's title and illustration occupy an extra first-page
+inset. Rust handles all body text rendering.
 
 After painting, the browser indexes in short batches between events and
-enables the slider once the total is known. Resize and typography changes
+enables the slider and chapter picker once the total is known. Resize and typography changes
 replace the WASM reader, explicitly free the previous instance and use the
 current source byte to restore the passage. Changing colors only repaints
 the existing pixel snapshot.
 
 ## Dependency decisions
 
-The desktop and font rows describe current dependencies. The remaining
+The desktop, font and EPUB rows describe current dependencies. The remaining
 choices are candidates for measured experiments.
 
 | Area | Decision and validation |
@@ -87,7 +113,7 @@ choices are candidates for measured experiments.
 | ESP32-S3 | Start with [ESP-IDF Rust bindings](https://github.com/esp-rs/esp-idf-hal) and use [esp-idf-svc](https://github.com/esp-rs/esp-idf-svc) when an IDF service is needed. This allows a standard-library host around the portable engine. Revisit [esp-hal](https://docs.espressif.com/projects/rust/esp-hal/latest/esp32s3/esp_hal/) if measured power or memory costs justify a bare-metal port. |
 | Drawing | Plain scanlines suffice for calibration. Evaluate an [embedded-graphics](https://docs.rs/embedded-graphics/) DrawTarget adapter when UI primitives are needed. Keep glyph coverage blending and physical refresh separate. |
 | Fonts | `ab_glyph` with `libm` supports borrowed outline fonts and grayscale rasterization without `std`. Evaluate [rustybuzz](https://docs.rs/rustybuzz/) for shaping bounded runs. Measure peak allocations, glyph cache costs and cold/warm page times on the S3 before adding caching. |
-| EPUB | [quick-xml](https://docs.rs/quick-xml/latest/quick_xml/reader/struct.Reader.html) offers streaming events through a standard-library buffered reader. Isolate it in a future document adapter. Cap input per token as well as total expanded bytes. [miniz_oxide](https://docs.rs/miniz_oxide/latest/miniz_oxide/inflate/core/) handles DEFLATE. ZIP directory lookup, stored entries, paths and CRC checks still need a container layer. Account for a 32 KiB history window outside the task stack. |
+| EPUB | `tinyzip` indexes stored and deflated entries. `miniz_oxide` expands DEFLATE data with a size limit and `crc32fast` checks each read. `xmlparser` supplies borrowed tokens and `percent-encoding` decodes local resource paths. |
 
 ## Boundaries to add with the first consumer
 

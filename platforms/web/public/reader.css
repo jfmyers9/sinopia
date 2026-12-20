@@ -120,3 +120,15 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
   #paper { padding-top: 16px; padding-bottom: 12px }
 }
 @media (max-width: 365px) { #expand { display: none } }
+
+#contents {
+  display: flex; align-items: center; gap: 8px; font-size: 14px;
+  position: relative; min-height: 40px; padding: 0 10px; border-radius: 8px;
+}
+#contents:hover { background: var(--desk) }
+#contents:focus-within { outline: 2px solid var(--accent) }
+#chapters { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0 }
+#chapter-title { max-width: min(19vw, 220px); text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+@media (max-width: 850px) { #chapter-title { display: none } }
+@media (max-width: 430px) { header:has(#contents:not([hidden])) #expand { display: none } }
+@media (max-width: 370px) { header:has(#contents:not([hidden])) .brand { font-size: 0; gap: 0 } }

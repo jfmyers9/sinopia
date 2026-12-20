@@ -80,7 +80,10 @@ struct App<'a> {
 
 fn title(profile: &str, frame: &Frame, view: &dyn View) -> String {
     if let Some(page) = view.page_number() {
-        return format!("Page {page}  •  Rustle");
+        return format!(
+            "Page {page}  •  {}",
+            view.chapter_title().unwrap_or("Rustle")
+        );
     }
     format!(
         "Rustle  •  {profile}  •  {} × {}  •  ← / →",

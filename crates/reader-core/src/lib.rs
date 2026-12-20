@@ -4,10 +4,12 @@
 extern crate alloc;
 
 mod calibration;
+mod epub;
 mod frame;
 mod text;
 
 pub use calibration::Card;
+pub use epub::{Chapter, Epub, EpubError};
 pub use frame::{Frame, FrameError};
 pub use text::{TextError, TextReader, TextStyle};
 
@@ -23,6 +25,10 @@ pub trait View {
     /// True if the visible content changed.
     fn handle(&mut self, input: Input) -> bool;
     fn render(&self, frame: &mut Frame);
+
+    fn chapter_title(&self) -> Option<&str> {
+        None
+    }
 
     /// One-based page for host UI, when the view is paginated.
     fn page_number(&self) -> Option<usize> {

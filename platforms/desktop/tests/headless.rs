@@ -94,3 +94,35 @@ fn invalid_reader_options_fail_before_export() {
         assert!(result.stderr.starts_with(b"rustle: "));
     }
 }
+
+#[test]
+fn epub_positional_input_and_chapter_export() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/the-tide-clock.epub"
+    );
+    let first = export(&[path]);
+    let chapter = export(&["--epub", path, "--chapter", "2"]);
+    let second = export(&[path, "--page", "2"]);
+    for page in [&first, &chapter, &second] {
+        assert!(
+            page.status.success(),
+            "{}",
+            String::from_utf8_lossy(&page.stderr)
+        );
+        assert!(page.stdout.starts_with(b"P5\n480 800\n255\n"));
+    }
+    assert!(first.stdout != chapter.stdout);
+    assert!(chapter.stdout == second.stdout);
+    for args in [
+        &["--epub", SAMPLE][..],
+        &[path, "--chapter", "0"],
+        &[path, "--chapter", "4"],
+        &[path, "--chapter", "1", "--page", "1"],
+        &[SAMPLE, "--chapter", "1"],
+    ] {
+        let invalid = export(args);
+        assert!(!invalid.status.success());
+        assert!(invalid.stdout.is_empty());
+    }
+}

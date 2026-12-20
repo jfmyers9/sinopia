@@ -8,5 +8,5 @@ mkdir -p "$out"
 cargo build --locked --release --target wasm32-unknown-unknown -p rustle-web
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
     "$target/wasm32-unknown-unknown/release/rustle_web.wasm"
-cp platforms/web/public/* examples/the-tide-clock.txt "$out/"
+cp platforms/web/public/* examples/the-tide-clock.txt examples/the-tide-clock.epub "$out/"
 cp assets/fonts/LICENSE "$out/font-license.txt"

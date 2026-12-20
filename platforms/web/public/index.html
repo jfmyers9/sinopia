@@ -16,6 +16,11 @@
       <span id="filename">the-tide-clock.txt</span>
     </div>
     <nav aria-label="Reader controls">
+      <label id="contents" title="Go to chapter" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/></svg>
+        <span id="chapter-title"></span>
+        <select id="chapters" aria-label="Go to chapter"></select>
+      </label>
       <button id="type" aria-label="Reading settings" aria-expanded="false" aria-controls="settings" title="Reading settings">
         Aa<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
@@ -46,14 +51,14 @@
       <button id="expand" aria-label="Enter full screen" title="Enter full screen">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg>
       </button>
-      <button id="open">
+      <button id="open" title="Open an EPUB or UTF-8 text file">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h6a2 2 0 0 1 2 2v1M3 18l2.6-7A1.6 1.6 0 0 1 7 10h14a1 1 0 0 1 1 1.4l-2.6 7.3A2 2 0 0 1 17.5 20H5a2 2 0 0 1-2-2Z"/></svg>
         Open file
       </button>
-      <input type="file" accept=".txt,text/plain" id="file" hidden>
+      <input type="file" accept=".txt,.epub,text/plain,application/epub+zip" id="file" hidden>
     </nav>
   </header>
-  <main aria-label="Plain text reader">
+  <main aria-label="Book reader">
     <article id="paper" aria-label="Reading page">
       <div id="viewport">
         <div id="frontispiece" hidden>
@@ -77,7 +82,7 @@
       <span id="percent"></span>
     </footer>
   </main>
-  <div id="drop" hidden>Drop a text file to read</div>
+  <div id="drop" hidden>Drop an EPUB or text file to read</div>
   <div id="error" role="alert" hidden></div>
 </body>
 </html>

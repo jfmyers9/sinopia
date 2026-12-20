@@ -11,3 +11,8 @@ workspace = true
 [dependencies]
 ab_glyph = { version = "0.2.32", default-features = false, features = ["libm"] }
 unicode-segmentation = "1.12"
+crc32fast = { version = "1.5", default-features = false }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+percent-encoding = { version = "2.3", default-features = false, features = ["alloc"] }
+tinyzip = { version = "0.4", default-features = false }
+xmlparser = { version = "0.13.6", default-features = false }

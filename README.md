@@ -1,7 +1,7 @@
 # Rustle
 
 A portable Rust e-reader for small e-paper devices. The same `no_std` Rust
-core lays out and renders UTF-8 plain text in a browser via WebAssembly,
+core lays out and renders reflowable EPUBs and UTF-8 plain text in a browser via WebAssembly,
 in a desktop window and in headless exports.
 
 ## Read in the browser
@@ -21,10 +21,12 @@ Build the static site and serve it over HTTP.
 python3 -m http.server 8044 --bind 127.0.0.1 --directory target/web
 ```
 
-Open [Rustle](http://127.0.0.1:8044/) to read the sample. Choose **Open file**
-or drop a local UTF-8 text file onto the page. Files stay in the browser.
+Open the [EPUB sample](http://127.0.0.1:8044/?sample=epub) or the
+[plain text sample](http://127.0.0.1:8044/). Choose **Open file** or drop
+a local EPUB or UTF-8 text file onto the page. Files stay in the browser.
 Use the arrow keys, page buttons, taps on either side of the text or swipes
-to turn pages. The progress slider becomes available once indexing finishes.
+to turn pages. The progress slider and EPUB chapter menu become available
+once indexing finishes.
 Use **Aa** to change text size, line spacing or page color. Reflow keeps the
 current passage in view. Reloading returns to the sample.
 
@@ -36,9 +38,11 @@ type. To compare the compiled module with the desktop renderer, run
 ## Read on desktop
 
 Install Rust with rustup. From the repository root, try the included short
-story or pass a path to your own plain text file.
+story or pass a path to your own EPUB or plain text file.
 
 ```sh
+cargo run --locked -- examples/the-tide-clock.epub
+cargo run --locked -- --epub examples/the-tide-clock.epub --chapter 2
 cargo run --locked -- examples/the-tide-clock.txt
 cargo run --locked -- --text examples/the-tide-clock.txt --font-size 28 --page 2
 cargo run --locked --no-default-features -- examples/the-tide-clock.txt --page 2 --output target/page.pgm
@@ -46,17 +50,33 @@ cargo run --locked --no-default-features -- examples/the-tide-clock.txt --page 2
 
 Use **←** and **→**, or click the left or right half of the window, to turn
 pages. **Esc** quits. Resizing scales the preview while keeping the simulated
-panel fixed. The window title shows the current page. Page numbers start
-at 1 and depend on the font, size and profile.
+panel fixed. The window title shows the page and current EPUB chapter.
+Use either `--chapter N` for a chapter opening or `--page N` for a page
+across the whole book. Both start at 1. Pagination depends on the font,
+size and profile.
 
 The default typeface is [Liberation Serif Regular 2.1.5](assets/fonts/LICENSE).
 Pass `--font path/to/font.ttf` to use another outline font. The default em
 size is 24 panel pixels on X4 Pro and Waveshare, 42 on PW5 and 44 on PW6.
 
-The reader wraps left-to-right text, honors explicit line breaks and blank
-lines, and treats a tab as four spaces. Use one logical line per paragraph
-for reflow. There is no font fallback, complex script shaping, EPUB loading
-or saved reading progress yet.
+## Reading support
+
+The reader wraps left-to-right text with one font. Plain text preserves line
+breaks and blank lines and treats a tab as four spaces. Use one logical line
+per paragraph for reflow.
+
+Rustle reads the text of reflowable EPUB 2 and 3 books with UTF-8 XHTML.
+Each nonempty document in the linear reading order starts a new page and
+counts as a chapter. The first heading or document title supplies its label.
+The reader enlarges headings, separates paragraphs, shows list bullets and
+uses image descriptions when available. Run `python3 examples/build-epub.py`
+to rebuild the included three-chapter book.
+
+This version skips graphics, publisher styles, embedded fonts and interactive
+links. It does not support DRM, fixed layouts, complex script shaping, font
+fallback or saved reading progress. The archive and decoded text must fit
+in memory. The loader allows up to 8 MiB per expanded document and 32 MiB
+across the entries it reads.
 
 ## Calibrate the display
 
@@ -102,7 +122,7 @@ cargo check --locked -p reader-core --target thumbv7em-none-eabi
 ```
 
 - [reader-core](crates/reader-core/src/lib.rs) holds the platform contracts,
-  grayscale frame, text reader and calibration views. It uses `no_std` with `alloc`.
+  grayscale frame, EPUB loader, text reader and calibration views. It uses `no_std` with `alloc`.
 - [rustle-web](platforms/web/src/lib.rs) exposes the shared engine through
   WASM. The [browser host](platforms/web/public/reader.js) handles input and Canvas.
 - [rustle-desktop](platforms/desktop/src/main.rs) runs the native window

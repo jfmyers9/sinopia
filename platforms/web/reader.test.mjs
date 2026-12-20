@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 const out = resolve(process.env.CARGO_TARGET_DIR || 'target', 'web');
-const { initSync, Reader } = await import(pathToFileURL(resolve(out, 'rustle_web.js')));
+const { initSync, Reader, EpubBook } = await import(pathToFileURL(resolve(out, 'rustle_web.js')));
 initSync({ module: readFileSync(resolve(out, 'rustle_web_bg.wasm')) });
 
 test('WASM matches every desktop X4 Pro page byte for byte', () => {
@@ -60,4 +60,43 @@ test('invalid geometry fails without breaking subsequent readers', () => {
   assert.equal(blank.index_more(0), 1);
   assert.ok(blank.render().every(gray => gray === 255));
   blank.free();
+});
+
+test('EPUB reflows without rereading the archive and matches the desktop on every page', () => {
+  const path = 'examples/the-tide-clock.epub';
+  const bytes = readFileSync(path);
+  assert.throws(() => new EpubBook(bytes.subarray(0, 20)), /archive/);
+  const book = new EpubBook(bytes);
+  assert.equal(book.title, 'The Tide Clock');
+  assert.equal(book.author, 'Rustle');
+  assert.deepEqual(book.chapters, ['The Harbour Bell', 'The Green Buoy', 'The Other Key']);
+  const reader = book.layout(480, 800, 24, 30, 6);
+  const count = reader.index_more(100);
+  assert.ok(count > 3);
+  let text = '';
+  for (let page = 1; page <= count; page++) {
+    const pgm = execFileSync('cargo', [
+      'run', '--quiet', '--locked', '-p', 'rustle-desktop', '--no-default-features',
+      '--', path, '--page', String(page), '--output', '-',
+    ]);
+    assert.equal(reader.page, page);
+    assert.equal(reader.start, Buffer.byteLength(text));
+    assert.ok(pgm.subarray(-384000).equals(Buffer.from(reader.render())), 'EPUB page ' + page);
+    text += reader.content;
+    assert.equal(reader.turn(true), page < count);
+  }
+  assert.ok(!text.includes('Contents'));
+  assert.ok(text.includes('the sea went missing'));
+  const anchor = book.chapter_start(1);
+  const larger = book.layout(480, 800, 32, 40, 8);
+  assert.ok(larger.index_more(100) > count);
+  assert.ok(larger.go_to_page(larger.page_at(anchor)));
+  assert.equal(larger.chapter, 1);
+  assert.equal(larger.start, anchor);
+  book.free();
+  assert.ok(larger.content.startsWith('The Green Buoy'));
+  assert.ok(larger.turn(false));
+  assert.equal(larger.chapter, 0);
+  larger.free();
+  reader.free();
 });

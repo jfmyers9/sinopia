@@ -1,4 +1,4 @@
-import init, { Reader } from './rustle_web.js';
+import init, { EpubBook, Reader } from './rustle_web.js';
 
 const $ = id => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -35,6 +35,12 @@ function paint() {
 
 function controls() {
   const page = reader.page;
+  if (source instanceof EpubBook) {
+    const chapters = $('chapters');
+    chapters.disabled = !total;
+    chapters.selectedIndex = reader.chapter;
+    $('chapter-title').textContent = chapters.selectedOptions[0].text;
+  }
   $('back').disabled = page === 1;
   $('forward').disabled = reader.last;
   $('number').textContent = total ? `Page ${page} of ${total}` : `Page ${page}`;
@@ -81,7 +87,9 @@ function layout() {
   let next;
   try {
     const inset = $('frontispiece').offsetHeight * scale;
-    next = new Reader(source, width, height, scale * size, 2, gap, inset);
+    next = source instanceof EpubBook
+      ? source.layout(width, height, scale * size, 2, gap)
+      : new Reader(source, width, height, scale * size, 2, gap, inset);
   } catch (error) {
     showError(error.message);
     return;
@@ -96,11 +104,21 @@ function layout() {
   if (!total) indexPages();
 }
 
-function openBook(text, filename, title = '') {
-  source = text;
+function openBook(book, filename, title = '') {
+  if (source instanceof EpubBook) source.free();
+  source = book;
+  const epub = book instanceof EpubBook;
+  $('contents').hidden = !epub;
+  $('chapters').replaceChildren();
+  let label = filename;
+  if (epub) {
+    const chapters = book.chapters;
+    chapters.forEach((label, index) => $('chapters').add(new Option(label, index)));
+    label = [book.title || filename, book.author].filter(Boolean).join(' — ');
+  }
   anchor = 0;
-  $('filename').textContent = filename;
-  document.title = (title || filename) + ' — Rustle';
+  $('filename').textContent = label;
+  document.title = ((epub ? book.title : title) || filename) + ' — Rustle';
   document.querySelector('h1').textContent = title;
   $('frontispiece').hidden = !title;
   $('error').hidden = true;
@@ -116,6 +134,10 @@ function turn(forward) {
   navigate(book => book.turn(forward));
 }
 
+$('chapters').onchange = event => {
+  const start = source.chapter_start(event.target.selectedIndex);
+  navigate(book => book.go_to_page(book.page_at(start)));
+};
 $('back').onclick = () => turn(false);
 $('forward').onclick = () => turn(true);
 progress.oninput = () => {
@@ -189,15 +211,22 @@ async function openFile(file) {
   if (!file) return;
   const id = ++loadId;
   try {
-    const bytes = await file.arrayBuffer();
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    if (text.includes('\0')) throw new Error();
-    if (id !== loadId) return;
-    if (!text.trim()) return showError('This file has no readable text.');
+    const bytes = new Uint8Array(await file.arrayBuffer());
     await ready;
-    if (id === loadId) openBook(text, file.name);
-  } catch {
-    if (id === loadId) showError('Could not open this file. Choose a UTF-8 plain text file.');
+    if (id !== loadId) return;
+    const zip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4;
+    if (/\.epub$/i.test(file.name) || zip || file.type === 'application/epub+zip') {
+      openBook(new EpubBook(bytes), file.name);
+    } else {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      if (text.includes('\0')) throw new TypeError();
+      if (!text.trim()) return showError('This file has no readable text.');
+      openBook(text, file.name);
+    }
+  } catch (error) {
+    if (id === loadId) showError(error instanceof TypeError
+      ? 'Choose a UTF-8 text file or reflowable EPUB.'
+      : error.message);
   }
 }
 $('open').onclick = () => $('file').click();
@@ -228,11 +257,18 @@ new ResizeObserver(() => {
 const ready = init();
 try {
   await ready;
-  const response = await fetch('./the-tide-clock.txt');
+  const epub = new URLSearchParams(location.search).get('sample') === 'epub';
+  const filename = epub ? 'the-tide-clock.epub' : 'the-tide-clock.txt';
+  const response = await fetch(filename);
   if (!response.ok) throw new Error();
-  const sample = await response.text();
-  const [title, ...body] = sample.split(/\r?\n/);
-  if (source === undefined) openBook(body.join('\n').trimStart(), 'the-tide-clock.txt', title);
+  if (epub) {
+    const sample = await response.blob();
+    if (!loadId) await openFile(new File([sample], filename));
+  } else {
+    const sample = await response.text();
+    const [title, ...body] = sample.split(/\r?\n/);
+    if (source === undefined) openBook(body.join('\n').trimStart(), filename, title);
+  }
 } catch {
   $('status').textContent = 'Could not load the reader. Check the web build and reload.';
 }

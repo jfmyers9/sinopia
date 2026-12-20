@@ -1,0 +1,375 @@
+//! Text-first reflow for EPUB 2/3, independent of filesystems and browser APIs.
+mod archive;
+mod xhtml;
+mod xml;
+
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    format,
+    string::String,
+    vec::Vec,
+};
+use archive::Files;
+use core::{fmt, ops::Range};
+use percent_encoding::percent_decode_str;
+use xml::{Event, walk};
+
+type Result<T> = core::result::Result<T, EpubError>;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum EpubError {
+    Archive,
+    Compression,
+    Encrypted,
+    Encoding,
+    Missing(String),
+    Path,
+    Limit,
+    Xml,
+    Package,
+    FixedLayout,
+    Empty,
+}
+
+impl fmt::Display for EpubError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Archive => "Invalid or damaged EPUB archive",
+            Self::Compression => "Unsupported EPUB compression method",
+            Self::Encrypted => "Encrypted EPUB content is unsupported",
+            Self::Encoding => "EPUB documents must use UTF-8",
+            Self::Missing(name) => return write!(f, "Missing EPUB entry {name}"),
+            Self::Path => "Invalid EPUB resource path",
+            Self::Limit => "EPUB exceeds the reader's size or complexity limits",
+            Self::Xml => "Malformed or unsupported EPUB XML",
+            Self::Package => "Invalid EPUB package, manifest or spine",
+            Self::FixedLayout => "Fixed-layout EPUBs are unsupported",
+            Self::Empty => "EPUB contains no readable XHTML text",
+        })
+    }
+}
+impl core::error::Error for EpubError {}
+
+/// One nonempty linear spine document. Offsets refer to normalized UTF-8.
+#[derive(Debug)]
+pub struct Chapter {
+    pub title: String,
+    pub start: usize,
+}
+
+#[derive(Debug)]
+pub struct Epub {
+    title: String,
+    author: String,
+    text: String,
+    chapters: Vec<Chapter>,
+    headings: Vec<Range<usize>>,
+}
+
+impl Epub {
+    fn empty() -> Self {
+        Self {
+            title: String::new(),
+            author: String::new(),
+            text: String::new(),
+            chapters: Vec::new(),
+            headings: Vec::new(),
+        }
+    }
+
+    /// Parse a local archive once. The caller may drop the ZIP after loading.
+    pub fn load(data: &[u8]) -> Result<Self> {
+        let archive = tinyzip::Archive::open(data)?;
+        let mut files = Files::new(data, &archive)?;
+        if files.contains("mimetype") && files.read("mimetype")?.trim() != "application/epub+zip" {
+            return Err(EpubError::Package);
+        }
+        let mut path = None;
+        walk(&files.read("META-INF/container.xml")?, |event| {
+            if let Event::Open(tag) = event
+                && tag.name == "rootfile"
+                && tag.parent == "rootfiles"
+                && path.is_none()
+                && tag
+                    .attr("media-type")
+                    .is_none_or(|t| t == "application/oebps-package+xml")
+            {
+                path = Some(resolve(
+                    "",
+                    tag.attr("full-path").ok_or(EpubError::Package)?,
+                )?);
+            }
+            Ok(())
+        })?;
+        let path = path.ok_or(EpubError::Package)?;
+        let mut book = Self::empty();
+        let spine = book.package(&path, &files.read(&path)?)?;
+        // Encryption metadata can also describe obfuscated fonts. We use
+        // the host's font and only reject encryption of reading documents.
+        if files.contains("META-INF/encryption.xml") {
+            let reading_files: BTreeSet<_> = spine.iter().map(String::as_str).collect();
+            walk(&files.read("META-INF/encryption.xml")?, |event| {
+                if let Event::Open(tag) = event
+                    && tag.name == "CipherReference"
+                    && let Some(uri) = tag.attr("URI")
+                    && reading_files.contains(resolve("", uri)?.as_str())
+                {
+                    return Err(EpubError::Encrypted);
+                }
+                Ok(())
+            })?;
+        }
+        for name in spine {
+            let start = book.text.len();
+            let label = xhtml::append(&files.read(&name)?, &mut book.text, &mut book.headings)?;
+            if book.text.len() > start {
+                let title = label.unwrap_or_else(|| format!("Chapter {}", book.chapters.len() + 1));
+                book.chapters.push(Chapter { title, start });
+                book.text.push('\n');
+            }
+        }
+        if book.chapters.is_empty() {
+            return Err(EpubError::Empty);
+        }
+        Ok(book)
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+    pub fn author(&self) -> &str {
+        &self.author
+    }
+    pub fn chapters(&self) -> &[Chapter] {
+        &self.chapters
+    }
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub(crate) fn chapter_at(&self, byte: usize) -> usize {
+        self.chapters
+            .partition_point(|c| c.start <= byte)
+            .saturating_sub(1)
+    }
+
+    pub(crate) fn is_heading(&self, at: usize) -> bool {
+        let i = self.headings.partition_point(|h| h.end <= at);
+        self.headings.get(i).is_some_and(|h| h.contains(&at))
+    }
+
+    fn package(&mut self, path: &str, xml: &str) -> Result<Vec<String>> {
+        let mut manifest = BTreeMap::new();
+        let mut order = Vec::new();
+        let mut field = None;
+        walk(xml, |event| {
+            match event {
+                Event::Open(tag) => match (tag.parent, tag.name) {
+                    ("", root) if root != "package" => return Err(EpubError::Package),
+                    ("metadata", "title") if self.title.is_empty() => field = Some("title"),
+                    ("metadata", "creator") if self.author.is_empty() => field = Some("creator"),
+                    ("metadata", "meta") if tag.attr("property") == Some("rendition:layout") => {
+                        field = Some("meta")
+                    }
+                    ("manifest", "item") => {
+                        if manifest.len() >= 16384 {
+                            return Err(EpubError::Limit);
+                        }
+                        let id = tag.attr("id").ok_or(EpubError::Package)?;
+                        let href = tag.attr("href").ok_or(EpubError::Package)?;
+                        let xhtml = matches!(
+                            tag.attr("media-type"),
+                            Some("application/xhtml+xml" | "text/html")
+                        );
+                        if manifest
+                            .insert(String::from(id), (String::from(href), xhtml))
+                            .is_some()
+                        {
+                            return Err(EpubError::Package);
+                        }
+                    }
+                    ("spine", "itemref") if tag.attr("linear") != Some("no") => {
+                        if order.len() >= 4096 {
+                            return Err(EpubError::Limit);
+                        }
+                        order.push(String::from(tag.attr("idref").ok_or(EpubError::Package)?));
+                    }
+                    _ => {}
+                },
+                Event::Text(s) => match field {
+                    Some("title") => self.title.push_str(s),
+                    Some("creator") => self.author.push_str(s),
+                    Some("meta") if s.trim() == "pre-paginated" => {
+                        return Err(EpubError::FixedLayout);
+                    }
+                    _ => {}
+                },
+                Event::Close(name) if field == Some(name) => field = None,
+                _ => {}
+            }
+            Ok(())
+        })?;
+        self.title = self.title.trim().into();
+        self.author = self.author.trim().into();
+        if order.is_empty() {
+            return Err(EpubError::Package);
+        }
+        let mut spine = Vec::new();
+        for id in order {
+            let (href, xhtml) = manifest.get(&id).ok_or(EpubError::Package)?;
+            if *xhtml {
+                spine.push(resolve(path, href)?);
+            }
+        }
+        Ok(spine)
+    }
+}
+
+// Resolve local IRIs relative to the package without opening external URLs.
+fn resolve(base: &str, href: &str) -> Result<String> {
+    let path = href.split(['?', '#']).next().unwrap_or_default();
+    if path.is_empty() || path.len() > 2048 {
+        return Err(EpubError::Path);
+    }
+    let decoded = percent_decode_str(path)
+        .decode_utf8()
+        .map_err(|_| EpubError::Path)?;
+    if decoded.starts_with('/') || decoded.contains([':', '\\', '\0']) {
+        return Err(EpubError::Path);
+    }
+    let mut parts: Vec<_> = base.split('/').collect();
+    parts.pop();
+    for part in decoded.split('/') {
+        match part {
+            "." | "" => {}
+            ".." => {
+                parts.pop().ok_or(EpubError::Path)?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    Ok(parts.join("/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Frame, Input, TextReader, TextStyle, View};
+    use alloc::rc::Rc;
+
+    const SAMPLE: &[u8] = include_bytes!("../../../../examples/the-tide-clock.epub");
+    const FONT: &[u8] = include_bytes!("../../../../assets/fonts/LiberationSerif-Regular.ttf");
+
+    #[test]
+    fn spine_controls_chapter_order_and_reflow_keeps_every_byte() {
+        let book = Rc::new(Epub::load(SAMPLE).unwrap());
+        assert_eq!(book.title(), "The Tide Clock");
+        assert_eq!(book.author(), "Rustle");
+        let titles: Vec<_> = book.chapters().iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["The Harbour Bell", "The Green Buoy", "The Other Key"]
+        );
+        assert!(!book.text().contains("Contents"));
+        let mut counts = Vec::new();
+        for size in [18, 32] {
+            let frame = Frame::new(480, 800, 384_000).unwrap();
+            let mut reader =
+                TextReader::from_epub(book.clone(), FONT, &frame, TextStyle::new(size)).unwrap();
+            let pages = reader.index_more(100).unwrap();
+            counts.push(pages);
+            let mut visible = String::new();
+            for page in 1..=pages {
+                assert_eq!(reader.page_range().start, visible.len());
+                assert!(!reader.page_text().trim().is_empty());
+                visible.push_str(reader.page_text());
+                assert_eq!(reader.handle(Input::Next), page < pages);
+            }
+            assert_eq!(visible, book.text());
+            for (i, chapter) in book.chapters().iter().enumerate() {
+                let page = reader.page_at(chapter.start).unwrap();
+                reader.go_to_page(page);
+                assert_eq!(reader.chapter_index(), Some(i));
+                assert_eq!(reader.page_range().start, chapter.start);
+                assert_eq!(reader.chapter_title(), Some(chapter.title.as_str()));
+            }
+        }
+        assert!(counts[0] < counts[1]);
+    }
+
+    #[test]
+    fn epub2_prefixes_entities_nested_markup_and_hidden_content() {
+        let mut book = Epub::empty();
+        let paths = book.package("OEBPS/content.opf", r#"<opf:package xmlns:opf="http://www.idpf.org/2007/opf" version="2.0">
+        <opf:metadata><dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">Fish &amp; Chips</dc:title></opf:metadata>
+        <opf:manifest><opf:item href="./text/a%20b.xhtml#start" id="a" media-type="application/xhtml+xml"/></opf:manifest>
+        <opf:spine toc="ncx"><opf:itemref idref="a"/></opf:spine></opf:package>"#).unwrap();
+        assert_eq!(paths, ["OEBPS/text/a b.xhtml"]);
+        assert_eq!(book.title(), "Fish & Chips");
+        let label = xhtml::append(r#"<?xml version="1.0"?>
+          <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
+          <html><head><title>Other</title></head><body>
+          <h2>A <em>new</em> day</h2>
+          <p>  Caf&#xE9; &amp; <b>tea</b>, to<em>get</em>her.<br/>A&nbsp;B&mdash;C</p>
+          <style>ignored</style><div hidden=""><p>secret</p></div>
+          <script>ignored()</script><p><img alt="A boat"/>!</p>
+          <ul><li>one</li><li><p>two</p></li></ul>
+          </body></html>"#, &mut book.text, &mut book.headings).unwrap();
+        assert_eq!(label.as_deref(), Some("A new day"));
+        assert_eq!(
+            book.text(),
+            "A new day\n\nCafé & tea, together.\nA\u{a0}B—C\n\nA boat!\n\n• one\n\n• two"
+        );
+        assert!(book.is_heading(2));
+        assert!(!book.is_heading(13));
+    }
+
+    #[test]
+    fn invalid_xml_paths_spine_and_layout_fail_cleanly() {
+        for path in [
+            "../../out",
+            "%2e%2e/%2e%2e/file",
+            "/file",
+            "https://remote",
+            "a%5cb",
+        ] {
+            assert_eq!(resolve("OPS/content.opf", path), Err(EpubError::Path));
+        }
+        let mut book = Epub::empty();
+        assert_eq!(
+            book.package(
+                "p",
+                "<package><spine><itemref idref='missing'/></spine></package>"
+            ),
+            Err(EpubError::Package)
+        );
+        assert_eq!(book.package("p", "<package><metadata><meta property='rendition:layout'>pre-paginated</meta></metadata></package>"), Err(EpubError::FixedLayout));
+        for xml in [
+            "<html><body></html>",
+            "<body><p>",
+            "<!DOCTYPE a [<!ENTITY x 'y'>]><a>&x;</a>",
+        ] {
+            assert_eq!(walk(xml, |_| Ok(())), Err(EpubError::Xml));
+        }
+        assert_eq!(
+            walk(&"<div>".repeat(129), |_| Ok(())),
+            Err(EpubError::Limit)
+        );
+    }
+
+    #[test]
+    fn truncated_corrupt_encrypted_and_oversized_entries_are_rejected() {
+        assert_eq!(Epub::load(&SAMPLE[..100]).unwrap_err(), EpubError::Archive);
+        let mut damaged = SAMPLE.to_vec();
+        let offset = damaged.windows(4).position(|w| w == b"Nell").unwrap();
+        damaged[offset] ^= 1;
+        assert_eq!(Epub::load(&damaged).unwrap_err(), EpubError::Archive);
+        let directory = SAMPLE.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        let mut bad = SAMPLE.to_vec();
+        bad[directory + 8] |= 1;
+        assert_eq!(Epub::load(&bad).unwrap_err(), EpubError::Encrypted);
+        let mut big = SAMPLE.to_vec();
+        big[directory + 24..directory + 28].copy_from_slice(&9_000_000u32.to_le_bytes());
+        assert_eq!(Epub::load(&big).unwrap_err(), EpubError::Limit);
+    }
+}

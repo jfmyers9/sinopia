@@ -1,8 +1,8 @@
-//! Incremental, left-to-right plain text layout. Source ranges always refer
-//! to the original UTF-8 bytes, including whitespace consumed by wrapping.
-use crate::{Frame, Input, View};
+//! Incremental, left-to-right layout. Source ranges refer to the original
+//! plain text or normalized EPUB text, including consumed whitespace.
+use crate::{Epub, Frame, Input, View};
 use ab_glyph::{Font, FontRef, GlyphId, PxScaleFont, ScaleFont, point};
-use alloc::{borrow::Cow, vec::Vec};
+use alloc::{borrow::Cow, boxed::Box, rc::Rc, vec::Vec};
 use core::{fmt, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -46,20 +46,40 @@ impl core::error::Error for TextError {}
 
 type Typeface<'a> = PxScaleFont<FontRef<'a>>;
 
+enum Source<'a> {
+    Plain(Cow<'a, str>),
+    Epub(Rc<Epub>),
+}
+
+impl Source<'_> {
+    fn text(&self) -> &str {
+        match self {
+            Self::Plain(text) => text,
+            Self::Epub(book) => book.text(),
+        }
+    }
+}
+
+struct Line {
+    end: usize,
+    top: usize,
+    heading: bool,
+}
+
 /// Owns or borrows text and borrows the font. Retains one byte offset per
 /// indexed page and line ends for the visible page only.
 pub struct TextReader<'a> {
-    text: Cow<'a, str>,
+    source: Source<'a>,
     font: Typeface<'a>,
     margin: usize,
     width: f32,
-    stride: usize,
-    rows: usize,
-    first_rows: usize,
+    height: usize,
+    gap: usize,
+    heading_font: Option<Box<Typeface<'a>>>,
     first_inset: usize,
     page_ends: Vec<usize>,
     page: usize,
-    ends: Vec<usize>,
+    visible: Vec<Line>,
 }
 
 impl<'a> TextReader<'a> {
@@ -81,6 +101,26 @@ impl<'a> TextReader<'a> {
         style: TextStyle,
         inset: u16,
     ) -> Result<Self, TextError> {
+        Self::build(Source::Plain(text.into()), font_bytes, frame, style, inset)
+    }
+
+    /// Reuse the parsed publication across font and viewport changes.
+    pub fn from_epub(
+        book: Rc<Epub>,
+        font_bytes: &'a [u8],
+        frame: &Frame,
+        style: TextStyle,
+    ) -> Result<Self, TextError> {
+        Self::build(Source::Epub(book), font_bytes, frame, style, 0)
+    }
+
+    fn build(
+        source: Source<'a>,
+        font_bytes: &'a [u8],
+        frame: &Frame,
+        style: TextStyle,
+        inset: u16,
+    ) -> Result<Self, TextError> {
         if style.font_size == 0 {
             return Err(TextError::InvalidSize);
         }
@@ -90,7 +130,7 @@ impl<'a> TextReader<'a> {
         if !scale.is_finite() || scale <= 0.0 {
             return Err(TextError::InvalidFont);
         }
-        let font = face.into_scaled(scale);
+
         let margin = usize::from(style.margin);
         let width = frame.width().saturating_sub(2 * margin);
         let height = frame.height().saturating_sub(2 * margin);
@@ -98,22 +138,20 @@ impl<'a> TextReader<'a> {
         if width == 0 || (height.saturating_sub(first_inset) as f32) < scale {
             return Err(TextError::PageTooSmall);
         }
-        let whole = scale as usize;
-        let line_height = whole + usize::from(scale > whole as f32);
-        let stride = line_height + usize::from(style.line_gap);
-        let rows = 1 + (height - line_height) / stride;
+        let heading_font = matches!(source, Source::Epub(_))
+            .then(|| Box::new(face.clone().into_scaled((scale * 1.35).min(height as f32))));
         let mut reader = Self {
-            text: text.into(),
-            font,
+            source,
+            font: face.into_scaled(scale),
             margin,
             width: width as f32,
-            stride,
-            rows,
-            first_rows: 1 + (height - first_inset - line_height) / stride,
+            height,
+            gap: usize::from(style.line_gap),
+            heading_font,
             first_inset,
             page_ends: Vec::new(),
             page: 0,
-            ends: Vec::new(),
+            visible: Vec::new(),
         };
         reader.layout(0);
         Ok(reader)
@@ -125,7 +163,19 @@ impl<'a> TextReader<'a> {
     }
 
     pub fn page_text(&self) -> &str {
-        &self.text[self.page_range()]
+        &self.source.text()[self.page_range()]
+    }
+
+    pub fn is_last(&self) -> bool {
+        self.page_range().end == self.source.text().len()
+    }
+
+    /// Zero-based index in the publication's list of readable chapters.
+    pub fn chapter_index(&self) -> Option<usize> {
+        match &self.source {
+            Source::Plain(_) => None,
+            Source::Epub(book) => Some(book.chapter_at(self.start_of(self.page))),
+        }
     }
 
     fn start_of(&self, page: usize) -> usize {
@@ -136,28 +186,65 @@ impl<'a> TextReader<'a> {
         }
     }
 
-    fn lines(&self, mut at: usize) -> impl Iterator<Item = usize> + '_ {
-        let rows = if at == 0 { self.first_rows } else { self.rows };
+    fn typeface(&self, heading: bool) -> &Typeface<'a> {
+        if heading && let Some(face) = &self.heading_font {
+            return face;
+        }
+        &self.font
+    }
+
+    // Both indexing and rendering consume this layout. Limit a page to one
+    // spine item so that changing the geometry never merges two chapters.
+    fn lines(&self, mut at: usize) -> impl Iterator<Item = Line> + '_ {
+        let mut top = if at == 0 { self.first_inset } else { 0 };
+        let text = self.source.text();
+        let chapter_end = match &self.source {
+            Source::Epub(book) => book
+                .chapters()
+                .get(book.chapter_at(at) + 1)
+                .map_or(text.len(), |c| c.start),
+            Source::Plain(_) => text.len(),
+        };
         core::iter::from_fn(move || {
-            if at == self.text.len() {
+            if at >= chapter_end {
                 return None;
             }
-            at += line_len(&self.font, &self.text[at..], self.width);
-            Some(at)
+            let heading = matches!(&self.source, Source::Epub(book) if book.is_heading(at));
+            let font = self.typeface(heading);
+            let scale = font.height();
+            if (self.height.saturating_sub(top) as f32) < scale {
+                return None;
+            }
+            let y = top;
+            let whole = scale as usize;
+            top += whole + usize::from(scale > whole as f32) + self.gap;
+            at += line_len(font, &text[at..chapter_end], self.width);
+            // Paragraph spacing at a page boundary belongs to the previous page.
+            if matches!(self.source, Source::Epub(_))
+                && (self.height.saturating_sub(top) as f32) < self.font.height()
+            {
+                while at < chapter_end && text.as_bytes()[at] == b'\n' {
+                    at += 1;
+                }
+            }
+            Some(Line {
+                end: at,
+                top: y,
+                heading,
+            })
         })
-        .take(rows)
     }
 
     // The caller has either indexed this page or reached it via Next.
     fn layout(&mut self, page: usize) {
         self.page = page;
-        let mut ends = core::mem::take(&mut self.ends);
-        ends.clear();
-        ends.extend(self.lines(self.start_of(page)));
+        let mut lines = core::mem::take(&mut self.visible);
+        lines.clear();
+        lines.extend(self.lines(self.start_of(page)));
         if page == self.page_ends.len() {
-            self.page_ends.push(ends.last().copied().unwrap_or(0));
+            self.page_ends.push(lines.last().map_or(0, |line| line.end));
         }
-        self.ends = ends;
+        self.visible = lines;
     }
 
     /// Index up to `limit` additional pages without moving or drawing.
@@ -165,13 +252,13 @@ impl<'a> TextReader<'a> {
     pub fn index_more(&mut self, limit: usize) -> Option<usize> {
         for _ in 0..limit {
             let start = self.start_of(self.page_ends.len());
-            if start == self.text.len() {
+            if start == self.source.text().len() {
                 break;
             }
-            let end = self.lines(start).last()?;
+            let end = self.lines(start).last()?.end;
             self.page_ends.push(end);
         }
-        (self.page_ends.last() == Some(&self.text.len())).then_some(self.page_ends.len())
+        (self.page_ends.last() == Some(&self.source.text().len())).then_some(self.page_ends.len())
     }
 
     /// Select an indexed page by its one-based number.
@@ -195,10 +282,17 @@ impl View for TextReader<'_> {
         Some(self.page + 1)
     }
 
+    fn chapter_title(&self) -> Option<&str> {
+        match &self.source {
+            Source::Plain(_) => None,
+            Source::Epub(book) => Some(&book.chapters()[self.chapter_index()?].title),
+        }
+    }
+
     fn handle(&mut self, input: Input) -> bool {
         match input {
             Input::Previous => self.go_to_page(self.page),
-            Input::Next if self.page_range().end < self.text.len() => {
+            Input::Next if !self.is_last() => {
                 self.layout(self.page + 1);
                 true
             }
@@ -211,17 +305,18 @@ impl View for TextReader<'_> {
             row.fill(255);
         }
         let mut start = self.start_of(self.page);
-        let top = self.margin + if self.page == 0 { self.first_inset } else { 0 };
-        for (row, &end) in self.ends.iter().enumerate() {
-            let baseline = (top + row * self.stride) as f32 + self.font.ascent();
+        for line in &self.visible {
+            let end = line.end;
+            let font = self.typeface(line.heading);
+            let baseline = (self.margin + line.top) as f32 + font.ascent();
             let mut pen = Pen::default();
-            for ch in self.text[start..end].trim_end().chars() {
-                let Some((id, x)) = pen.advance(&self.font, ch) else {
+            for ch in self.source.text()[start..end].trim_end().chars() {
+                let Some((id, x)) = pen.advance(font, ch) else {
                     continue;
                 };
                 let position = point(self.margin as f32 + x, baseline);
-                let glyph = id.with_scale_and_position(self.font.scale(), position);
-                if let Some(outline) = self.font.outline_glyph(glyph) {
+                let glyph = id.with_scale_and_position(font.scale(), position);
+                if let Some(outline) = font.outline_glyph(glyph) {
                     let corner = outline.px_bounds().min;
                     outline.draw(|dx, dy, coverage| {
                         frame.blend_black(
