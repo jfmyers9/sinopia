@@ -92,7 +92,7 @@ mod tests {
     };
     use alloc::format;
 
-    const SAMPLE: &[u8] = include_bytes!("../../../../examples/the-tide-clock.epub");
+    const SAMPLE: &[u8] = include_bytes!("../../tests/fixtures/the-tide-clock.epub");
 
     #[test]
     fn discovery_limits_are_inclusive_and_optional_navigation_can_be_skipped() {

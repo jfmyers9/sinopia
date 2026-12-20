@@ -78,8 +78,8 @@ mod tests {
     use super::*;
     use crate::{Frame, Input, TextReader, TextStyle, View};
 
-    const FONT: &[u8] = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
-    const SAMPLE: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
+    const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
+    const SAMPLE: &[u8] = include_bytes!("../tests/fixtures/the-tide-clock.epub");
 
     #[test]
     fn text_resumes_in_a_new_layout_and_validates_saved_bytes() {

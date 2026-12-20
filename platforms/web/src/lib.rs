@@ -8,7 +8,7 @@ use sinopia_storage::{MemoryReader, WebCache, WebStorage};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
-const FONT: &[u8] = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../desktop/assets/fonts/LiberationSerif-Regular.ttf");
 
 #[wasm_bindgen]
 pub struct Reader {

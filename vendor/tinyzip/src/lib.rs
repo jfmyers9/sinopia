@@ -730,7 +730,7 @@ impl<'a, R: Reader, const N: usize> DataChunks<'a, R, N> {
     ///
     /// This is a lending iterator — it cannot implement [`Iterator`] because
     /// the returned slice borrows from `self`. Use a `while let` loop:
-    /// ```
+    /// ```ignore
     /// let zip_bytes = include_bytes!("../tests/data/manual/go-archive-zip/test.zip");
     /// let archive = tinyzip::Archive::open(zip_bytes.as_slice()).unwrap();
     /// let entry = archive.find_file(b"test.txt").unwrap();

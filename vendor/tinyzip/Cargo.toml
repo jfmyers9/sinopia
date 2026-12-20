@@ -1,10 +1,17 @@
 [package]
+name = "sinopia-tinyzip"
+description = "Sinopia's tinyzip fork with a bounded-memory ZIP footer scan"
+version.workspace = true
+edition.workspace = true
+publish = ["crates-io"]
+license.workspace = true
+repository.workspace = true
+
+[lib]
 name = "tinyzip"
-version = "0.4.0"
-edition = "2024"
-description = "Low level ZIP file parsing and navigation"
-license = "MIT"
-repository = "https://github.com/lovasoa/tinyzip"
+
+[lints]
+workspace = true
 
 [features]
 default = ["std"]

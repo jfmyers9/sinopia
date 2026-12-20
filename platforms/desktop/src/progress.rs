@@ -165,9 +165,9 @@ mod tests {
         let open = |size| {
             let path = concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../examples/the-tide-clock.epub"
+                "/tests/fixtures/the-tide-clock.epub"
             );
-            let font = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
+            let font = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
             let frame = Frame::new(480, 800, 384000).unwrap();
             let epub = Publication::open(FileReader::from(fs::File::open(path).unwrap())).unwrap();
             let mut store = LocalProgress {
@@ -216,8 +216,8 @@ mod tests {
 
     #[test]
     fn page_turns_resume_across_layouts_and_explicit_starts_override() {
-        let text = include_str!("../../../examples/the-tide-clock.txt");
-        let font = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
+        let text = include_str!("../tests/fixtures/the-tide-clock.txt");
+        let font = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
         let panel = Frame::new(480, 800, 384000).unwrap();
         let open = |size| TextReader::new(text, font, &panel, TextStyle::new(size)).unwrap();
         let mut first = ReadingView::new(open(24), MemoryProgressStore::default(), false);

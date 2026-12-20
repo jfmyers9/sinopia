@@ -9,7 +9,7 @@ use std::{
     rc::Rc,
 };
 
-const FONT: &[u8] = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
 
 fn peak(name: &str, limit_kib: u64, run: impl FnOnce()) -> u64 {
     let bytes = allocation_counter::measure(run).bytes_max;
@@ -75,7 +75,7 @@ fn check_zip_stack() {
     std::thread::Builder::new()
         .stack_size(48 * 1024)
         .spawn(|| {
-            let sample = include_bytes!("../../../examples/the-tide-clock.epub");
+            let sample = include_bytes!("../tests/fixtures/the-tide-clock.epub");
             let limits = EpubLimits {
                 archive_entries: 0,
                 ..EpubLimits::embedded()

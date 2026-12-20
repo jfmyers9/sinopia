@@ -1,6 +1,7 @@
-"""Rebuild the small, deterministic EPUB 3 example from the plain text story."""
+"""Rebuild the deterministic EPUB 3 example and refresh the packaged test fixtures."""
 from html import escape
 from pathlib import Path
+from shutil import copyfile
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 base = Path(__file__).with_name("the-tide-clock")
@@ -45,3 +46,11 @@ with ZipFile(base.with_suffix(".epub"), "w") as book:
 {"".join(reversed(items))}</manifest>
 <spine><itemref idref="nav" linear="no"/>{"".join(spine)}</spine>
 </package>''')
+
+# Each published crate can run its tests after unpacking on its own.
+root = base.resolve().parent.parent
+epub = base.with_suffix(".epub")
+for package in ("crates/sinopia-core", "crates/sinopia-storage", "platforms/desktop"):
+    copyfile(epub, root / package / "tests/fixtures" / epub.name)
+text = base.with_suffix(".txt")
+copyfile(text, root / "platforms/desktop/tests/fixtures" / text.name)

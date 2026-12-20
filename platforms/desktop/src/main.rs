@@ -188,7 +188,7 @@ fn run() -> Result<()> {
         .map(|path| fs::read(&path).map_err(|e| format!("{}: {e}", path.display())))
         .transpose()?;
     let bytes = font.as_deref().unwrap_or(include_bytes!(
-        "../../../assets/fonts/LiberationSerif-Regular.ttf"
+        "../assets/fonts/LiberationSerif-Regular.ttf"
     ));
     let style = TextStyle::new(font_size.unwrap_or(default_size));
     #[cfg(feature = "window")]

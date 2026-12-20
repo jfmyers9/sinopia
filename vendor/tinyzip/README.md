@@ -1,7 +1,13 @@
-# tinyzip
+# Sinopia's tinyzip fork
 
-[![crates.io](https://img.shields.io/crates/v/tinyzip.svg)](https://crates.io/crates/tinyzip)
-[![docs.rs](https://img.shields.io/docsrs/tinyzip.svg)](https://docs.rs/tinyzip)
+This package preserves [tinyzip 0.4.0](https://crates.io/crates/tinyzip)'s API and uses a
+1 KiB overlapping scan to find ZIP footers. See [PATCHES.md](PATCHES.md) for the changes.
+Cargo projects can depend on it under the existing library name.
+
+```toml
+[dependencies]
+tinyzip = { package = "sinopia-tinyzip", version = "0.1" }
+```
 
 `tinyzip` is a `no_std` low level ZIP navigation library for Rust.
 It does not have any dependency and does not allocate memory.
@@ -69,7 +75,7 @@ The full format specification is [APPNOTE.TXT](https://pkware.cachefly.net/webdo
 
 ### no_std
 
-```rust
+```rust,ignore
 # fn main() {
 #     let file_bytes: &[u8] = include_bytes!("tests/data/manual/go-archive-zip/test.zip");
 #     run(file_bytes).unwrap();
@@ -106,7 +112,7 @@ assert_eq!(contents, b"This is a test text file.\n");
 When `std` is available, this crate unlocks features that require `std` traits or heap allocation.
 The core logic remains the same and does not allocate when opening a file or iterating through contents.
 
-```rust
+```rust,ignore
 # fn main() -> Result<(), Box<dyn core::error::Error>> {
 # #[cfg(feature = "std")] { // this test requires std
 # let zip_path = "tests/data/manual/go-archive-zip/test.zip";

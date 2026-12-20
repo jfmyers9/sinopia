@@ -100,7 +100,7 @@ mod tests {
     use sinopia_core::{Frame, TextReader, TextStyle};
 
     fn id(text: &str) -> BookId {
-        let font = include_bytes!("../../../assets/fonts/LiberationSerif-Regular.ttf");
+        let font = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
         let panel = Frame::new(480, 800, 384000).unwrap();
         TextReader::new(text, font, &panel, TextStyle::new(24))
             .unwrap()
