@@ -22,6 +22,7 @@ const HELP: &str = "\
 Sinopia desktop reader
     FILE                                Open a reflowable EPUB or UTF-8 text file
     --epub FILE | --text FILE           Specify the format explicitly
+    --embedded-limits                   Apply embedded EPUB memory limits
     --chapter-limit BYTES               Expanded XHTML limit per chapter (default 8 MiB)
     --chapter N                         Start at linear XHTML spine item N (from 1)
     --font PATH                         Use a custom font (default Liberation Serif)
@@ -80,6 +81,7 @@ fn run() -> Result<()> {
     let mut epub = None;
     let mut chapter = None;
     let mut limits = EpubLimits::default();
+    let mut chapter_limit = None;
     let mut font_path = None;
     let mut font_size = None;
     let mut page = None;
@@ -104,7 +106,8 @@ fn run() -> Result<()> {
                 }
                 book = Some(PathBuf::from(value()?));
             }
-            Some("--chapter-limit") => limits.chapter_bytes = value()?.to_string_lossy().parse()?,
+            Some("--embedded-limits") => limits = EpubLimits::embedded(),
+            Some("--chapter-limit") => chapter_limit = Some(value()?.to_string_lossy().parse()?),
             Some("--chapter") => chapter = Some(value()?.to_string_lossy().parse::<usize>()?),
             Some("--font") => font_path = Some(PathBuf::from(value()?)),
             Some("--font-size") => font_size = Some(value()?.to_string_lossy().parse::<u16>()?),
@@ -125,6 +128,9 @@ fn run() -> Result<()> {
         }
     }
 
+    if let Some(bytes) = chapter_limit {
+        limits.chapter_bytes = bytes;
+    }
     if book.is_some() && card.is_some() {
         return Err("choose either a book or a calibration card".into());
     }

@@ -42,6 +42,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "allocation-counter"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "beb9e990c0a33699f1984d85a6abead615ccc72dd8130bf3e15dcabe2ca149c9"
+
+[[package]]
 name = "android-activity"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1173,6 +1179,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 name = "sinopia"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "sinopia-core",
  "sinopia-storage",
  "softbuffer",
@@ -1187,7 +1194,7 @@ dependencies = [
  "crc32fast",
  "miniz_oxide",
  "percent-encoding",
- "tinyzip",
+ "sinopia-tinyzip",
  "unicode-segmentation",
  "xmlparser",
 ]
@@ -1197,9 +1204,13 @@ name = "sinopia-storage"
 version = "0.1.0"
 dependencies = [
  "sinopia-core",
- "tinyzip",
+ "sinopia-tinyzip",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "sinopia-tinyzip"
+version = "0.1.0"
 
 [[package]]
 name = "sinopia-web"
@@ -1392,12 +1403,6 @@ dependencies = [
  "pkg-config",
  "tracing",
 ]
-
-[[package]]
-name = "tinyzip"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6847a2bf223d67c916a25d5fb8d197fc1c7c3205421e05d50f3373e092034146"
 
 [[package]]
 name = "tokio"

@@ -1,13 +1,14 @@
 //! On-demand reading. Only package metadata and owned ZIP descriptors live
 //! here. Each active reader owns a sliding window and a sparse page index.
 use super::{
-    Epub, EpubError, Files, ReadAt, Result,
-    archive::{PayloadRead, Resource},
+    Epub, EpubError, EpubLimits, Files, ReadAt, Result,
+    archive::{Borrowed, PayloadRead, Resource},
     inflate::EntryReader,
+    limits::Budget,
     resolve,
     stream::Window,
     xhtml::Output,
-    xml::{Event, walk},
+    xml::Event,
 };
 use crate::{BookId, ProgressStore, ReaderCache, ReadingPosition};
 use alloc::{
@@ -23,23 +24,6 @@ use core::{
     fmt,
     ops::Range,
 };
-
-/// Expanded byte limits per XML entry. Compressed input may be up to 9/8
-/// of this size. These are document limits, not a total heap budget.
-#[derive(Clone, Copy)]
-pub struct EpubLimits {
-    pub chapter_bytes: usize,
-    pub metadata_bytes: usize,
-}
-
-impl Default for EpubLimits {
-    fn default() -> Self {
-        Self {
-            chapter_bytes: 8 << 20,
-            metadata_bytes: 8 << 20,
-        }
-    }
-}
 
 pub struct SpineItem {
     pub title: String,
@@ -76,19 +60,6 @@ pub struct Publication<'a> {
     recent: RefCell<Weak<Section>>,
 }
 
-// tinyzip takes its source by value. Borrow it while collecting metadata,
-// then retain the source itself for subsequent positioned payload reads.
-struct Borrowed<'a, R>(&'a R);
-impl<R: ReadAt> ReadAt for Borrowed<'_, R> {
-    type Error = R::Error;
-    fn size(&self) -> core::result::Result<u64, R::Error> {
-        self.0.size()
-    }
-    fn read_exact_at(&self, at: u64, buf: &mut [u8]) -> core::result::Result<(), R::Error> {
-        self.0.read_exact_at(at, buf)
-    }
-}
-
 impl<'a> Publication<'a> {
     pub fn open<R: ReadAt<Error: fmt::Display> + 'a>(source: R) -> Result<Self> {
         Self::with_limits(source, EpubLimits::default())
@@ -99,8 +70,7 @@ impl<'a> Publication<'a> {
         limits: EpubLimits,
     ) -> Result<Self> {
         let archive = tinyzip::Archive::open(Borrowed(&source))?;
-        let mut files = Files::new(None, &archive)?;
-        files.max_entry = limits.metadata_bytes;
+        let mut files = Files::new(&source, &archive, limits)?;
         let (package, paths) = Epub::metadata(&mut files)?;
         if paths.is_empty() {
             return Err(EpubError::Empty);
@@ -110,16 +80,19 @@ impl<'a> Publication<'a> {
             .nav
             .as_ref()
             .filter(|p| !paths.contains(p))
-            .and_then(|p| navigation(p, &files.read(p).ok()?).ok())
+            .and_then(|p| navigation(p, &mut files, &paths).ok())
             .unwrap_or_default();
-        let mut spine = Vec::with_capacity(paths.len());
+        let mut spine = Vec::new();
+        spine
+            .try_reserve_exact(paths.len())
+            .map_err(|_| EpubError::Limit)?;
         let mut id = BookId::publication(b"spine-v2", &package.title, &package.author, paths.len());
         for (i, path) in paths.iter().enumerate() {
             let resource = files.resource(path)?;
             id.feed(&resource.expanded.to_le_bytes());
             id.feed(&resource.crc.to_le_bytes());
             let title = labels
-                .get(path)
+                .get(path.as_str())
                 .cloned()
                 .unwrap_or_else(|| format!("Chapter {}", i + 1));
             spine.push(SpineItem {
@@ -168,6 +141,10 @@ impl<'a> Publication<'a> {
     /// Explicitly collect an entire item for callers that need contiguous
     /// text. The interactive reader and progress migration use windows.
     pub fn open_chapter(&self, index: usize) -> Result<Option<Rc<Section>>> {
+        let item = self.spine.get(index).ok_or(EpubError::Chapter)?;
+        if item.resource.expanded > self.limits.collected_chapter_bytes as u64 {
+            return Err(EpubError::Limit);
+        }
         let Some(mut window) = self.window(index)? else {
             return Ok(None);
         };
@@ -300,29 +277,41 @@ impl<'a> Publication<'a> {
 }
 
 // Use the first navigation label pointing into each spine item.
-fn navigation(path: &str, xml: &str) -> Result<BTreeMap<String, String>> {
+fn navigation<'a, R: ReadAt<Error: fmt::Display>>(
+    path: &str,
+    files: &mut Files<'_, R>,
+    paths: &'a [String],
+) -> Result<BTreeMap<&'a str, String>> {
+    // Borrow only actual spine paths. Charge a label for its temporary
+    // entry and every copy that will be retained in the final spine.
     let mut labels = BTreeMap::new();
+    let mut copies = BTreeMap::new();
+    for name in paths {
+        *copies.entry(name.as_str()).or_insert(0usize) += 1;
+    }
+    let mut budget = Budget(files.limits.metadata_string_bytes);
     let mut href = None;
     let mut label = String::new();
-    walk(xml, |event| {
+    files.walk(path, |event| {
         match event {
             Event::Open(tag) if tag.name == "a" => {
-                href = tag.attr("href").and_then(|s| resolve(path, s).ok());
+                href = tag
+                    .attr("href")
+                    .and_then(|s| resolve(path, s).ok())
+                    .and_then(|p| copies.get_key_value(p.as_str()))
+                    .filter(|(key, _)| !labels.contains_key(*key));
                 label.clear();
             }
-            Event::Text(s) if href.is_some() && label.len() < 640 => {
-                label.extend(s.chars().take(160))
+            Event::Text(s) if href.is_some() => {
+                label.extend(s.chars().take(160 - label.chars().count()));
             }
             Event::Close("a") => {
-                if let Some(key) = href.take()
+                if let Some((&key, &count)) = href.take()
                     && !label.trim().is_empty()
                 {
-                    if labels.len() >= 4096 {
-                        return Err(EpubError::Limit);
-                    }
-                    labels
-                        .entry(key)
-                        .or_insert_with(|| label.trim().chars().take(160).collect());
+                    let text = label.trim();
+                    budget.charge(count.saturating_mul(text.len()))?;
+                    labels.insert(key, budget.copy(text)?);
                 }
             }
             _ => {}
@@ -350,6 +339,24 @@ mod tests {
             self.0.borrow_mut().push((at, out.len()));
             SAMPLE.read_exact_at(at, out).map_err(|_| "short read")
         }
+    }
+
+    #[test]
+    fn navigation_charges_repeated_titles_and_skips_unrelated_labels() {
+        let archive = tinyzip::Archive::open(Borrowed(&SAMPLE)).unwrap();
+        let paths = vec![String::from("OPS/text/part 1.xhtml"); 3];
+        let nav = "OPS/package/nav.xhtml";
+        let bytes = "The Harbour Bell".len() * (1 + paths.len());
+        let limits = EpubLimits {
+            metadata_string_bytes: bytes,
+            ..EpubLimits::embedded()
+        };
+        let mut files = Files::new(&SAMPLE, &archive, limits).unwrap();
+        let labels = navigation(nav, &mut files, &paths).unwrap();
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[paths[0].as_str()], "The Harbour Bell");
+        files.limits.metadata_string_bytes -= 1;
+        assert_eq!(navigation(nav, &mut files, &paths), Err(EpubError::Limit));
     }
 
     #[test]
@@ -503,6 +510,21 @@ mod streaming_tests {
             cache: None,
             recent: RefCell::default(),
         }
+    }
+
+    #[test]
+    fn collection_limit_does_not_restrict_streamed_reads() {
+        let reads = Cell::new(0);
+        let xml = format!("<body>{}</body>", "word ".repeat(16_000));
+        let mut book = publication(&xml, true, &reads);
+        book.limits = EpubLimits::embedded();
+        assert!(matches!(book.open_chapter(0), Err(EpubError::Limit)));
+        assert_eq!(reads.get(), 0);
+        let frame = Frame::new(480, 800, 384000).unwrap();
+        let mut reader =
+            TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(24))
+                .unwrap();
+        assert!(reader.try_index_more(usize::MAX).unwrap().unwrap() > 1);
     }
 
     #[test]

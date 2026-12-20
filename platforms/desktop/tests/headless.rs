@@ -114,6 +114,17 @@ fn epub_positional_input_and_chapter_export() {
     }
     assert!(first.stdout != chapter.stdout);
     assert!(chapter.stdout == second.stdout);
+    let embedded = export(&[path, "--embedded-limits", "--chapter", "2"]);
+    assert!(embedded.status.success());
+    assert!(embedded.stdout == chapter.stdout);
+    for options in [
+        ["--chapter-limit", "900", "--embedded-limits"],
+        ["--embedded-limits", "--chapter-limit", "900"],
+    ] {
+        let failed = export(&[&[path, "--chapter", "2"][..], &options].concat());
+        assert!(!failed.status.success());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("limits"));
+    }
     for args in [
         &["--epub", SAMPLE][..],
         &[path, "--chapter", "0"],

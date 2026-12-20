@@ -19,3 +19,10 @@ sinopia-storage = { workspace = true, features = ["filesystem"] }
 sinopia-core.workspace = true
 softbuffer = { version = "0.4.6", optional = true, default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 winit = { version = "0.30.12", optional = true }
+
+[dev-dependencies]
+allocation-counter = "0.8"
+
+[[bench]]
+name = "memory"
+harness = false

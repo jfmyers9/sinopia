@@ -111,19 +111,67 @@ Those eager APIs allocate in proportion to the requested content.
 
 ### Memory limits
 
-The parser allows 16,384 archive entries, 4,096 linear spine entries and
-128 XML nesting levels. `EpubLimits` defaults to 8 MiB expanded and 9 MiB
-compressed per chapter or metadata entry. Streaming has no cumulative
-chapter limit. A partial markup token and the stack of open element names
-each have an 8 KiB limit. Normalized text for one page has a 32 KiB limit.
-A pathological page or oversized token returns `EpubError::Limit`.
+Use `Publication::with_limits(source, EpubLimits::embedded())` for a
+constrained host. Override individual fields to match the device. Desktop
+exposes the same preset via `--embedded-limits`. An explicit
+`--chapter-limit` takes precedence in either argument order.
 
-Budget separately for lookahead, heading ranges, line records, allocator
-capacity, the visible page, font and frame. A chapter change or reflow can
-temporarily hold two readers. Package metadata and the ZIP directory still
-have separate costs, including a roughly 64 KiB stack buffer in tinyzip 0.4.
-These bounds apply to streaming chapter content and do not establish a
-whole-device memory budget.
+| Resource | Default | Embedded |
+| --- | ---: | ---: |
+| ZIP directory entries | 16,384 | 2,048 |
+| Combined directory name bytes | 2 MiB | 96 KiB |
+| Manifest items | 16,384 | 2,048 |
+| Linear spine references | 4,096 | 512 |
+| Expanded metadata per entry | 8 MiB | 256 KiB |
+| Combined expanded metadata | 32 MiB | 512 KiB |
+| Package strings | 16 MiB | 128 KiB |
+| Navigation strings | 16 MiB | 128 KiB |
+| Expanded XHTML per streamed chapter | 8 MiB | 8 MiB |
+| Expanded XHTML for `open_chapter` | Chapter limit | Smaller of chapter limit and 64 KiB |
+
+The [local tinyzip patch](../vendor/tinyzip/PATCHES.md) scans backward
+with 1 KiB of stack scratch. Overlapping windows cover the full 65,535-byte
+comment and the ZIP64 fallback search. Directory and manifest indexes use
+sorted vectors. Each path is limited to 2 KiB.
+
+The container, package, encryption and navigation XML use the chapter
+decoder and incremental parser. The reader checks declared sizes before
+inflating and verifies lengths and CRC at the end. Compressed input may
+use up to 9/8 of the per-entry limit. The mimetype entry also has a
+256-byte cap. The eager compatibility API shares its 32 MiB input budget
+between metadata and chapters. Streaming has no cumulative chapter limit.
+
+The package string budget counts UTF-8 bytes for titles, authors, layout
+values, IDs, hrefs, references and resolved paths, including repeated
+references. Navigation keeps only labels for spine paths, charges every
+copy and falls back to chapter numbers if optional navigation fails.
+Exceeding a required limit returns `EpubError::Limit`. Both profiles
+allow 128 XML nesting levels, 8 KiB per partial markup token, 8 KiB of
+open element names and 32 KiB of normalized text per page.
+
+### Memory regression checks
+
+Run `cargo bench --locked -p sinopia --no-default-features --bench memory`.
+CI checks a 48 KiB host thread stack during ZIP discovery and measures peak
+live Rust heap on the benchmark thread. Python 3 builds the fixtures before
+measurement. The [benchmark](../platforms/desktop/benches/memory.rs) enforces
+the following ceilings.
+
+| Workload | Peak heap ceiling |
+| --- | ---: |
+| Open 240 KiB of stored or deflated package padding, or 7 MiB with default limits | 96 KiB |
+| Reject a package padded with 7 MiB under embedded limits | 80 KiB |
+| Open a package with 2,000 additional resources | 512 KiB |
+| Cold pagination and rendering of 64 KiB and 4 MiB chapters | 512 KiB each, at most 24 KiB growth |
+| Cached resume and previous page after opening | 448 KiB |
+| Reverse chapter transition in a 128-chapter book | 576 KiB |
+
+The last three workloads include one 375 KiB Gray8 frame. Opening tests
+isolate discovery. A host holding a frame during discovery must add its
+cost. The benchmark excludes static font bytes, stack, allocator overhead,
+filesystem pages and display buffers. On hardware, check task stack,
+fragmentation, PSRAM placement and the largest free allocation. Reflow
+and chapter changes can temporarily hold two readers.
 
 ### Storage-backed navigation
 
@@ -240,8 +288,8 @@ choices are candidates for measured experiments.
 
 - **Device memory and seek latency.** Measure peak heap, stack and largest
   free allocation during ZIP discovery, page turns and chapter changes on
-  the device. Replace large ZIP scratch buffers. Compare warm and cold
-  seeks, SD write volume and energy use at different cache capacities.
+  the device. Compare warm and cold seeks, SD write volume and energy use
+  at different cache capacities.
 - **Power.** Introduce a power trait when the first board can wait for input
   and suspend safely after display completion. Let the device choose when
   to flush progress to limit flash writes.

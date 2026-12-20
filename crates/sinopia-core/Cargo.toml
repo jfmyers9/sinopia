@@ -16,5 +16,5 @@ unicode-segmentation = "1.12"
 crc32fast = { version = "1.5", default-features = false }
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 percent-encoding = { version = "2.3", default-features = false, features = ["alloc"] }
-tinyzip = { version = "0.4", default-features = false }
+tinyzip.workspace = true
 xmlparser = { version = "0.13.6", default-features = false }
