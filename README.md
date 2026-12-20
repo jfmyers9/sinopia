@@ -61,6 +61,17 @@ The default typeface is [Liberation Serif Regular 2.1.5](platforms/desktop/asset
 Pass `--font path/to/font.ttf` to use another outline font. The default em
 size is 24 panel pixels on X4 Pro and Waveshare, 42 on PW5 and 44 on PW6.
 
+### Preview 1-bit text
+
+The desktop simulator defaults to antialiased Gray8. Pass
+`--pixel-format mono1` to draw directly into a packed black-and-white
+frame. An X4 Pro frame then uses 48,000 bytes, saving 336,000 bytes.
+Switching formats preserves wrapping, page breaks and saved positions.
+
+```sh
+cargo run --locked -- --profile x4-pro --pixel-format mono1 --frame-budget 48000 examples/the-tide-clock.epub
+```
+
 ## Local reading progress
 
 Sinopia saves your place when you turn a page or jump within a book.
@@ -145,7 +156,7 @@ the frame budget are independent. Desktop and web use the default limits
 unless the host opts in.
 
 ```sh
-cargo run --locked -- --embedded-limits --frame-budget 384000 examples/the-tide-clock.epub
+cargo run --locked -- --embedded-limits --pixel-format mono1 --frame-budget 48000 examples/the-tide-clock.epub
 cargo bench --locked -p sinopia --no-default-features --bench memory
 ```
 
@@ -168,13 +179,14 @@ cargo run --locked --no-default-features -- --profile waveshare --card resolutio
 
 The headless build omits the window dependencies. Output is binary PGM
 (P5, maximum value 255). Pass `--output -` to stream it to stdout.
+Mono1 exports expand one row at a time to black and white PGM samples.
 
-| Profile | Simulated geometry | Gray8 bytes |
-| --- | --- | ---: |
-| `x4-pro` (default) | 480 × 800 | 384,000 |
-| `waveshare` | 800 × 480 | 384,000 |
-| `pw5` (Paperwhite 11th gen) | 1236 × 1648 | 2,036,928 |
-| `pw6` (Paperwhite 12th gen) | 1264 × 1680 | 2,123,520 |
+| Profile | Simulated geometry | Gray8 bytes | Mono1 bytes |
+| --- | --- | ---: | ---: |
+| `x4-pro` (default) | 480 × 800 | 384,000 | 48,000 |
+| `waveshare` | 800 × 480 | 384,000 | 48,000 |
+| `pw5` (Paperwhite 11th gen) | 1236 × 1648 | 2,036,928 | 255,440 |
+| `pw6` (Paperwhite 12th gen) | 1264 × 1680 | 2,123,520 | 265,440 |
 
 Profiles set geometry and default text size. The simulator does not model
 panel waveforms, ghosting, touch controllers or timing. The optional frame budget caps the
@@ -197,7 +209,7 @@ cargo check --locked -p sinopia-core -p sinopia-storage --target thumbv7em-none-
 ```
 
 - [sinopia-core](crates/sinopia-core/src/lib.rs) holds the platform contracts,
-  grayscale frame, EPUB loader, text reader and calibration views. It uses `no_std` with `alloc`.
+  Gray8 and Mono1 frames, EPUB loader, text reader and calibration views. It uses `no_std` with `alloc`.
 - [sinopia-storage](crates/sinopia-storage/src/lib.rs) provides reusable filesystem,
   browser and memory adapters. The memory store works with `no_std` and `alloc`.
 - [sinopia-web](platforms/web/src/lib.rs) exposes the shared engine through

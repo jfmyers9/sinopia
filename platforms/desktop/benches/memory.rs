@@ -1,6 +1,8 @@
 //! Peak live Rust allocations on the calling thread. Static font data,
 //! fixture generation, filesystem cache pages and stack space are excluded.
-use sinopia_core::{EpubError, EpubLimits, Frame, Input, Publication, TextReader, TextStyle, View};
+use sinopia_core::{
+    EpubError, EpubLimits, Frame, Input, PixelFormat, Publication, TextReader, TextStyle, View,
+};
 use sinopia_storage::{FileCache, FileReader};
 use std::{
     fs::{self, File},
@@ -26,46 +28,58 @@ fn open(dir: &Path, name: &str) -> Result<Publication<'static>, EpubError> {
     Publication::with_limits(FileReader::from(file), EpubLimits::embedded())
 }
 
-fn frame() -> Frame {
-    Frame::new(480, 800, 384_000).unwrap()
+fn frame(format: PixelFormat) -> Frame {
+    let bytes = match format {
+        PixelFormat::Gray8 => 384_000,
+        PixelFormat::Mono1 => 48_000,
+    };
+    Frame::with_format(480, 800, format, bytes).unwrap()
 }
 
-fn exercise(dir: &Path, name: &str) -> u64 {
-    let cache = dir.join(name);
+fn exercise(dir: &Path, name: &str, format: PixelFormat, frame_kib: u64) -> u64 {
+    let cache = dir.join(format!("{name}-{format:?}"));
     let mut saved = None;
-    let cold = peak(&format!("{name}: cold pagination + render"), 512, || {
-        let mut frame = frame();
-        let book = open(dir, name)
-            .unwrap()
-            .with_cache(FileCache::open(&cache).unwrap());
-        let mut reader =
-            TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(24))
-                .unwrap();
-        reader.render(&mut frame);
-        let pages = reader.try_index_more(usize::MAX).unwrap().unwrap();
-        assert!(reader.try_go_to_page(pages - 1).unwrap());
-        reader.render(&mut frame);
-        saved = Some(reader.position());
-        assert!(reader.try_go_to_page(2).unwrap());
-        reader.render(&mut frame);
-        std::hint::black_box(frame.pixels());
-    });
+    let cold = peak(
+        &format!("{name}: cold pagination + render"),
+        frame_kib + 137,
+        || {
+            let mut frame = frame(format);
+            let book = open(dir, name)
+                .unwrap()
+                .with_cache(FileCache::open(&cache).unwrap());
+            let mut reader =
+                TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(24))
+                    .unwrap();
+            reader.render(&mut frame);
+            let pages = reader.try_index_more(usize::MAX).unwrap().unwrap();
+            assert!(reader.try_go_to_page(pages - 1).unwrap());
+            reader.render(&mut frame);
+            saved = Some(reader.position());
+            assert!(reader.try_go_to_page(2).unwrap());
+            reader.render(&mut frame);
+            std::hint::black_box(frame.pixels());
+        },
+    );
     // Isolate resume from the one-time cost of package discovery.
     let book = open(dir, name)
         .unwrap()
         .with_cache(FileCache::open(&cache).unwrap());
     let saved = saved.unwrap();
-    peak(&format!("{name}: warm resume + previous"), 448, || {
-        let mut frame = frame();
-        let mut reader =
-            TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(24))
-                .unwrap();
-        assert!(reader.try_restore_position(saved).unwrap());
-        assert_eq!(reader.position(), saved);
-        assert!(reader.try_turn(Input::Previous).unwrap());
-        reader.render(&mut frame);
-        std::hint::black_box(frame.pixels());
-    });
+    peak(
+        &format!("{name}: warm resume + previous"),
+        frame_kib + 73,
+        || {
+            let mut frame = frame(format);
+            let mut reader =
+                TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(24))
+                    .unwrap();
+            assert!(reader.try_restore_position(saved).unwrap());
+            assert_eq!(reader.position(), saved);
+            assert!(reader.try_turn(Input::Previous).unwrap());
+            reader.render(&mut frame);
+            std::hint::black_box(frame.pixels());
+        },
+    );
     cold
 }
 
@@ -103,7 +117,7 @@ fn main() {
             .success()
     );
 
-    println!("Peak live Rust heap, embedded limits, 480 × 800 Gray8");
+    println!("Peak live Rust heap, embedded limits, 480 × 800");
     for (name, fixture) in [
         ("240 KiB deflated package", "padded"),
         ("240 KiB stored package", "stored"),
@@ -128,24 +142,36 @@ fn main() {
     peak("2,000 additional entries", 512, || {
         assert_eq!(open(&dir, "manifest").unwrap().spine().len(), 1);
     });
-    let short = exercise(&dir, "short");
-    let long = exercise(&dir, "long");
-    assert!(
-        long <= short + 24 * 1024,
-        "heap growth from 64 KiB to 4 MiB chapter"
-    );
-    peak("128 chapters: reverse across spine", 576, || {
-        let mut frame = frame();
-        let book = open(&dir, "many")
-            .unwrap()
-            .with_cache(FileCache::open(dir.join("many")).unwrap());
-        let mut reader =
-            TextReader::from_publication(Rc::new(book), 1, FONT, &frame, TextStyle::new(24))
+    for (format, frame_kib) in [(PixelFormat::Gray8, 375), (PixelFormat::Mono1, 47)] {
+        println!("{format:?}");
+        let short = exercise(&dir, "short", format, frame_kib);
+        let long = exercise(&dir, "long", format, frame_kib);
+        assert!(
+            long <= short + 24 * 1024,
+            "heap growth from 64 KiB to 4 MiB chapter"
+        );
+        peak(
+            "128 chapters: reverse across spine",
+            frame_kib + 201,
+            || {
+                let mut frame = frame(format);
+                let book = open(&dir, "many")
+                    .unwrap()
+                    .with_cache(FileCache::open(dir.join(format!("many-{format:?}"))).unwrap());
+                let mut reader = TextReader::from_publication(
+                    Rc::new(book),
+                    1,
+                    FONT,
+                    &frame,
+                    TextStyle::new(24),
+                )
                 .unwrap();
-        assert!(reader.try_turn(Input::Previous).unwrap());
-        assert_eq!(reader.chapter_index(), Some(0));
-        reader.render(&mut frame);
-        std::hint::black_box(frame.pixels());
-    });
+                assert!(reader.try_turn(Input::Previous).unwrap());
+                assert_eq!(reader.chapter_index(), Some(0));
+                reader.render(&mut frame);
+                std::hint::black_box(frame.pixels());
+            },
+        );
+    }
     fs::remove_dir_all(dir).unwrap();
 }

@@ -7,19 +7,31 @@ The host owns the event loop. It translates a button or click to
 render. A redraw caused by window exposure or resizing can reuse the
 previously rendered frame. The event loop waits when idle.
 
-`View::render` writes into one reusable Gray8 frame. Rows run from top to
-bottom, with no padding and one byte per pixel. Black is 0 and white is
-255. `Display::present` borrows those pixels until return. The adapter owns
-rotation, packing, transfer and refresh. A future DMA adapter must finish
-reading the frame or copy the required bytes before returning. Keep
-waveforms, partial refresh and panel cleanup cycles in that adapter.
+`View::render` writes into one reusable frame. `Frame::new` defaults to
+Gray8, one byte per pixel with black at 0 and white at 255. For the X4 Pro,
+a host can allocate a packed 1-bit frame with a 48,000-byte budget.
 
-One 480 × 800 image costs 384,000 bytes in Gray8, 192,000 in packed Gray4
-or 48,000 in monochrome. A Gray8 frame alone would consume about 73% of
-512 KiB. Test PSRAM placement before adding a second frame. Start with a
-small internal transfer buffer and measure the largest free allocation in
-each memory pool. If needed, render in strips using an explicit origin.
-A framebuffer limit cannot bound the entire heap.
+```rust
+let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000)?;
+reader.render(&mut frame);
+display.present(&frame)?;
+```
+
+`Frame::pixels()` and `rows_mut()` expose native bytes, top row first.
+Use `format()` and `stride()` to interpret them. Mono1 packs the leftmost
+pixel into the most significant bit. Black is 0, white is 1 and unused
+low bits in the last byte of each row stay white. The stride is the width
+rounded up to a whole number of bytes, giving 60 bytes per row on X4 Pro.
+`gray_at(x, y)` returns a single unpacked sample. The desktop window reads
+these samples directly and PGM export expands one row at a time. The web
+adapter keeps its existing Gray8 interface.
+
+`Display::present` borrows the native bytes until return. The device
+adapter handles panel-specific bit order, polarity, rotation, transfer and
+refresh. Verify these on the panel before attempting direct transfer. A DMA
+adapter must finish reading the frame or copy the required bytes before
+returning. Budget transfer buffers, allocator overhead and the rest of the
+reader separately from the pixel payload.
 
 The two calibration cards share the exact render path across window and
 PGM output. The resolution card puts black at the left of a 16-step ramp,
@@ -53,9 +65,14 @@ font or geometry change. `try_go_to_page` selects an indexed page. These
 fallible methods report storage, decoding and integrity errors.
 
 `ab_glyph` rasterizes one outline at a time into temporary coverage data.
-The core blends black ink into a reusable white Gray8 frame. Memory for the
-input, font tables, page history and glyph rasterizer sits outside the frame
-budget. Measure those costs on the target device.
+Gray8 blends this coverage into the frame. Mono1 rounds each glyph's
+horizontal origin to the nearest pixel for consistent stems while keeping
+the fractional pen position, kerning and line breaks. It inks samples at
+40% coverage or higher, leaving existing black pixels intact where glyphs
+overlap. The cutoff favors thin strokes in the bundled serif font. The
+calibration cards use a 4 × 4 ordered dither for intermediate grays.
+Neither path needs a second full frame. Pixel format affects only drawing,
+so cached page breaks and progress remain valid across formats.
 
 ## Reflowable EPUB
 
@@ -157,16 +174,20 @@ live Rust heap on the benchmark thread. Python 3 builds the fixtures before
 measurement. The [benchmark](../platforms/desktop/benches/memory.rs) enforces
 the following ceilings.
 
-| Workload | Peak heap ceiling |
-| --- | ---: |
-| Open 240 KiB of stored or deflated package padding, or 7 MiB with default limits | 96 KiB |
-| Reject a package padded with 7 MiB under embedded limits | 80 KiB |
-| Open a package with 2,000 additional resources | 512 KiB |
-| Cold pagination and rendering of 64 KiB and 4 MiB chapters | 512 KiB each, at most 24 KiB growth |
-| Cached resume and previous page after opening | 448 KiB |
-| Reverse chapter transition in a 128-chapter book | 576 KiB |
+Opening a package padded with 240 KiB of stored or deflated data has a
+96 KiB heap ceiling. The same ceiling applies to 7 MiB of padding under
+default limits. Rejecting that package under embedded limits has an 80 KiB
+ceiling. Opening a package with 2,000 extra resources has a 512 KiB ceiling.
 
-The last three workloads include one 375 KiB Gray8 frame. Opening tests
+| Workload | Gray8 heap ceiling | Mono1 heap ceiling |
+| --- | ---: | ---: |
+| Cold pagination and rendering of 64 KiB and 4 MiB chapters | 512 KiB | 184 KiB |
+| Cached resume and previous page after opening | 448 KiB | 120 KiB |
+| Reverse chapter transition in a 128-chapter book | 576 KiB | 248 KiB |
+
+Reading workloads include a 480 × 800 frame and use separate caches for
+each format. Peak heap can grow by at most 24 KiB between the short and
+long chapters in the cold test. Opening tests
 isolate discovery. A host holding a frame during discovery must add its
 cost. The benchmark excludes static font bytes, stack, allocator overhead,
 filesystem pages and display buffers. On hardware, check task stack,

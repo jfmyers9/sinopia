@@ -13,7 +13,7 @@ mod text;
 pub use cache::{CacheKey, MAX_CACHE_RECORD, ReaderCache};
 pub use calibration::Card;
 pub use epub::{Chapter, Epub, EpubError, EpubLimits, Publication, Section, SpineItem};
-pub use frame::{Frame, FrameError};
+pub use frame::{Frame, FrameError, PixelFormat};
 pub use position::{BookId, ProgressStore, ReadingPosition};
 pub use text::{TextError, TextReader, TextStyle};
 /// Random-access book input. Byte slices already implement this contract.

@@ -24,9 +24,9 @@ impl View for Card {
         let (width, height) = (frame.width(), frame.height());
         let side = width.min(height);
         let (left, top) = ((width - side) / 2, (height - side) / 2);
-        for (y, row) in frame.rows_mut().enumerate() {
-            for (x, gray) in row.iter_mut().enumerate() {
-                *gray = match self {
+        for y in 0..height {
+            for x in 0..width {
+                let gray = match self {
                     Self::Cover
                         if (left..left + side).contains(&x) && (top..top + side).contains(&y) =>
                     {
@@ -38,6 +38,7 @@ impl View for Card {
                     Self::Cover => 255,
                     Self::Resolution => resolution(x, y, width, height),
                 };
+                frame.set_gray(x, y, gray);
             }
         }
     }
@@ -112,6 +113,29 @@ mod tests {
         assert!(!card.handle(Input::Next));
         assert!(card.handle(Input::Previous));
         assert_eq!(card, Card::Cover);
+    }
+
+    #[test]
+    fn mono_preserves_binary_patterns_and_dithers_the_ramp() {
+        let mut mono = Frame::with_format(67, 64, crate::PixelFormat::Mono1, 576).unwrap();
+        let mut gray = Frame::new(67, 64, 67 * 64).unwrap();
+        for card in [Card::Cover, Card::Resolution] {
+            card.render(&mut mono);
+            card.render(&mut gray);
+            for y in 0..64 {
+                for x in 0..67 {
+                    let value = gray.gray_at(x, y);
+                    if value == 0 || value == 255 {
+                        assert_eq!(mono.gray_at(x, y), value);
+                    }
+                }
+            }
+        }
+        // A middle gray step spans a complete 4 x 4 dither cell.
+        let whites = (4..8)
+            .map(|y| (34..38).filter(|&x| mono.gray_at(x, y) == 255).count())
+            .sum::<usize>();
+        assert_eq!(whites, 8);
     }
 
     #[test]

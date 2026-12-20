@@ -4,7 +4,7 @@ mod progress;
 mod window;
 
 use sinopia_core::{
-    Card, Display, EpubLimits, Frame, Input, Publication, TextReader, TextStyle, View,
+    Card, Display, EpubLimits, Frame, Input, PixelFormat, Publication, TextReader, TextStyle, View,
 };
 use sinopia_storage::{FileCache, FileReader};
 use std::{
@@ -30,7 +30,8 @@ Sinopia desktop reader
     --page N                            Open or export whole-book page N (from 1)
     --profile x4-pro|waveshare|pw5|pw6   Panel geometry (default x4-pro)
     --card cover|resolution             Initial image (default cover)
-    --frame-budget BYTES                Maximum Gray8 frame size
+    --pixel-format gray8|mono1          Frame encoding (default gray8)
+    --frame-budget BYTES                Maximum frame size in bytes
     --output PATH                       Export binary PGM (use - for stdout)
 
 Windowed reading resumes locally unless --chapter or --page is supplied.
@@ -70,7 +71,18 @@ impl<W: Write> Display for Pgm<W> {
 
     fn present(&mut self, frame: &Frame) -> io::Result<()> {
         write!(self.0, "P5\n{} {}\n255\n", frame.width(), frame.height())?;
-        self.0.write_all(frame.pixels())
+        if frame.format() == PixelFormat::Gray8 {
+            return self.0.write_all(frame.pixels());
+        }
+        // PGM always stores one byte per pixel. Expand only the current row.
+        let mut row = vec![0; frame.width()];
+        for y in 0..frame.height() {
+            for (x, pixel) in row.iter_mut().enumerate() {
+                *pixel = frame.gray_at(x, y);
+            }
+            self.0.write_all(&row)?;
+        }
+        Ok(())
     }
 }
 
@@ -85,6 +97,7 @@ fn run() -> Result<()> {
     let mut font_path = None;
     let mut font_size = None;
     let mut page = None;
+    let mut format = PixelFormat::Gray8;
     let mut budget = None;
     let mut output = None;
     let mut args = env::args_os().skip(1);
@@ -119,6 +132,13 @@ fn run() -> Result<()> {
                     _ => return Err("expected --card cover or resolution".into()),
                 });
             }
+            Some("--pixel-format") => {
+                format = match value()?.to_str() {
+                    Some("gray8") => PixelFormat::Gray8,
+                    Some("mono1") => PixelFormat::Mono1,
+                    _ => return Err("expected pixel format gray8 or mono1".into()),
+                };
+            }
             Some("--frame-budget") => budget = Some(value()?.to_string_lossy().parse::<usize>()?),
             Some("--output") => output = Some(PathBuf::from(value()?)),
             _ if !arg.to_string_lossy().starts_with('-') && book.is_none() => {
@@ -150,7 +170,7 @@ fn run() -> Result<()> {
         "pw6" => (1264, 1680, 44),
         _ => return Err(format!("unknown profile {profile} (see --help)").into()),
     };
-    let frame = Frame::new(width, height, budget.unwrap_or(usize::MAX))?;
+    let frame = Frame::with_format(width, height, format, budget.unwrap_or(usize::MAX))?;
     #[cfg(feature = "window")]
     let mut store = output.is_none().then(progress::local_store).flatten();
     #[cfg(feature = "window")]

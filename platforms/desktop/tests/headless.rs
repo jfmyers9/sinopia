@@ -56,6 +56,43 @@ const FONT: &str = concat!(
 );
 
 #[test]
+fn packed_frames_export_binary_pixels_with_a_48k_budget() {
+    let failed = export(&["--frame-budget", "47999", "--pixel-format", "mono1"]);
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("48000 bytes"));
+    for source in [
+        &[SAMPLE][..],
+        &["--card", "resolution"],
+        &[
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/the-tide-clock.epub"
+            ),
+            "--page",
+            "2",
+        ],
+    ] {
+        let options = [
+            "--pixel-format",
+            "mono1",
+            "--frame-budget",
+            "48000",
+            "--embedded-limits",
+        ];
+        let result = export(&[&options[..], source].concat());
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let pixels = result.stdout.strip_prefix(b"P5\n480 800\n255\n").unwrap();
+        assert_eq!(pixels.len(), 384_000);
+        assert!(pixels.contains(&0) && pixels.contains(&255));
+        assert!(pixels.iter().all(|&v| v == 0 || v == 255));
+    }
+}
+
+#[test]
 fn text_export_uses_the_requested_page_font_and_size() {
     let first = export(&[SAMPLE]);
     let explicit = export(&["--text", SAMPLE, "--font", FONT, "--page", "1"]);
@@ -81,6 +118,7 @@ fn text_export_uses_the_requested_page_font_and_size() {
 fn invalid_reader_options_fail_before_export() {
     for args in [
         &[SAMPLE, "--page", "0"][..],
+        &["--pixel-format", "unknown"],
         &[SAMPLE, "--page", "999"],
         &[SAMPLE, "--font-size", "0"],
         &[SAMPLE, "--font", SAMPLE],

@@ -62,9 +62,9 @@ fn blit(frame: &Frame, output: &mut [u32], width: usize, height: usize) {
     output.fill(0x242424);
     for y in 0..h {
         let offset = (y + top) * width + left;
-        let row = &frame.pixels()[y * fh / h * fw..];
+        let source_y = y * fh / h;
         for (x, pixel) in output[offset..offset + w].iter_mut().enumerate() {
-            *pixel = u32::from(row[x * fw / w]) * 0x010101;
+            *pixel = u32::from(frame.gray_at(x * fw / w, source_y)) * 0x010101;
         }
     }
 }
@@ -183,6 +183,24 @@ pub fn run(profile: String, view: &mut dyn View, frame: Frame) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scales_packed_rows_without_showing_padding() {
+        let mut frame = Frame::with_format(9, 2, sinopia_core::PixelFormat::Mono1, 4).unwrap();
+        frame.set_gray(8, 0, 0);
+        frame.set_gray(0, 1, 0);
+        let mut buf = [0; 18 * 4];
+        blit(&frame, &mut buf, 18, 4);
+        let (rows, _) = buf.as_chunks::<18>();
+        for row in &rows[..2] {
+            assert_eq!(&row[..16], &[0xffffff; 16]);
+            assert_eq!(&row[16..], &[0; 2]);
+        }
+        for row in &rows[2..] {
+            assert_eq!(&row[..2], &[0; 2]);
+            assert_eq!(&row[2..], &[0xffffff; 16]);
+        }
+    }
 
     #[test]
     fn letterboxes_without_blending() {

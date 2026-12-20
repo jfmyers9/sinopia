@@ -1,7 +1,8 @@
 //! Incremental, left-to-right layout. Source ranges refer to the original
 //! plain text or normalized EPUB text, including consumed whitespace.
 use crate::{
-    BookId, Epub, EpubError, Frame, Input, Publication, ReadingPosition, View, epub::Window,
+    BookId, Epub, EpubError, Frame, Input, PixelFormat, Publication, ReadingPosition, View,
+    epub::Window,
 };
 mod pages;
 use ab_glyph::{Font, FontRef, GlyphId, PxScaleFont, ScaleFont, point};
@@ -625,9 +626,7 @@ impl View for TextReader<'_> {
     }
 
     fn render(&self, frame: &mut Frame) {
-        for row in frame.rows_mut() {
-            row.fill(255);
-        }
+        frame.clear();
         let (mut start, lines) = match &self.source {
             Source::Stream(_, pages) => (0, &pages.visible.lines),
             _ => (self.start_of(self.page), &self.visible),
@@ -640,6 +639,12 @@ impl View for TextReader<'_> {
             for ch in self.source.text()[start..end].trim_end().chars() {
                 let Some((id, x)) = pen.advance(font, ch) else {
                     continue;
+                };
+                // Align repeated monochrome stems to the same pixel grid.
+                // The pen keeps its fractional advances for kerning and wrapping.
+                let x = match frame.format() {
+                    PixelFormat::Gray8 => x,
+                    PixelFormat::Mono1 => (x + 0.5f32.copysign(x)) as i32 as f32,
                 };
                 let position = point(self.metrics.margin as f32 + x, baseline);
                 let glyph = id.with_scale_and_position(font.scale(), position);
@@ -835,6 +840,80 @@ mod tests {
         assert!(!book.handle(Input::Previous));
         book.render(&mut panel);
         assert!(panel.pixels().iter().all(|&v| v == 255));
+    }
+
+    #[test]
+    fn mono_text_tracks_gray_ink_and_clears_between_pages() {
+        let mut gray = frame(481, 160);
+        let mut mono = Frame::with_format(481, 160, PixelFormat::Mono1, 61 * 160).unwrap();
+        let text = "Illuminating iii lll mmm eee ggg
+Café, ÄÖÜ. To AV fi — 123";
+        for size in [16, 18, 20, 24, 32] {
+            let book = TextReader::new(text, FONT, &mono, TextStyle::new(size)).unwrap();
+            book.render(&mut mono);
+            book.render(&mut gray);
+            // Compare integrated coverage against the antialiased reference.
+            // Allow a little extra ink to retain fine strokes at small sizes.
+            let coverage: usize = gray.pixels().iter().map(|v| usize::from(255 - v)).sum();
+            let ink: usize = mono
+                .pixels()
+                .iter()
+                .map(|byte| byte.count_zeros() as usize * 255)
+                .sum();
+            assert!(coverage > 0);
+            assert!(
+                (coverage * 85..=coverage * 125).contains(&(100 * ink)),
+                "size {size}"
+            );
+            for y in 0..mono.height() {
+                for x in 0..mono.width() {
+                    if gray.gray_at(x, y) == 0 {
+                        // Snapping can shift a stroke to a neighboring column.
+                        assert!(
+                            (x.saturating_sub(1)..=(x + 1).min(mono.width() - 1))
+                                .any(|col| mono.gray_at(col, y) == 0),
+                            "missing ink at {x}, {y} for size {size}"
+                        );
+                    }
+                }
+            }
+        }
+        reader("", &mono).render(&mut mono);
+        assert!(mono.pixels().iter().all(|&v| v == 255));
+    }
+
+    #[test]
+    fn mono_and_gray_share_epub_pagination_and_progress() {
+        const SAMPLE: &[u8] = include_bytes!("../tests/fixtures/the-tide-clock.epub");
+        let book = Rc::new(Publication::open(SAMPLE).unwrap());
+        let gray = frame(480, 800);
+        let mut mono = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let open = |frame: &Frame| {
+            TextReader::from_publication(book.clone(), 0, FONT, frame, TextStyle::new(24)).unwrap()
+        };
+        let mut reference = open(&gray);
+        let mut reader = open(&mono);
+        let mut pages = Vec::new();
+        loop {
+            assert_eq!(reader.page_range(), reference.page_range());
+            assert_eq!(reader.position(), reference.position());
+            reader.render(&mut mono);
+            assert!(mono.pixels().iter().any(|&v| v != 255));
+            pages.push((reference.position(), mono.pixels().to_vec()));
+            let next = reference.try_turn(Input::Next).unwrap();
+            assert_eq!(reader.try_turn(Input::Next).unwrap(), next);
+            if !next {
+                break;
+            }
+        }
+        assert!(pages.len() > 3);
+        let mut resumed = open(&mono);
+        while let Some((position, pixels)) = pages.pop() {
+            assert!(resumed.try_restore_position(position).unwrap());
+            assert_eq!(resumed.position(), position);
+            resumed.render(&mut mono);
+            assert_eq!(mono.pixels(), pixels);
+        }
     }
 
     #[test]
