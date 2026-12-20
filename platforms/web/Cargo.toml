@@ -12,5 +12,6 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [dependencies]
+reader-storage = { path = "../../crates/reader-storage", features = ["web"] }
 reader-core = { path = "../../crates/reader-core" }
 wasm-bindgen = "=0.2.129"

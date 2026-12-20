@@ -30,7 +30,7 @@ ramp for inversion and the patterns for stride or packing errors.
 ## Text layout
 
 `TextReader` implements `View` over owned or borrowed UTF-8 and a borrowed font. The
-desktop host reads the entire file and supplies either the bundled font or
+desktop host reads plain text into memory and supplies either the bundled font or
 the bytes of a user-selected font. The core needs no filesystem or system
 font service. The web adapter owns the text and borrows the embedded font.
 
@@ -57,7 +57,8 @@ budget. Measure those costs and bound input windows before a device port.
 
 ## Reflowable EPUB
 
-`Epub::load` takes archive bytes from either host. It reads the container,
+`Epub::load` accepts an in-memory byte slice. `Epub::open` accepts a random-access
+source. Both use the same parser, which reads the container,
 resolves local manifest paths relative to the OPF and follows the linear spine.
 The reader skips non-XHTML resources and empty documents. Each remaining
 spine item is a chapter. Its first heading, document title or ordinal supplies
@@ -76,9 +77,41 @@ in memory.
 The loader accepts up to 16,384 archive entries, 4,096 linear spine entries
 and 128 levels of XML nesting. Reads are limited to 9 MiB compressed and
 8 MiB expanded per entry, with a cumulative 32 MiB expanded budget.
-The hosts still read the whole input and Rust retains the complete decoded
-text. The core compiles without `std`, but a device port will need a separate
-memory budget and a storage-backed approach for larger books.
+On desktop, Rust reads the directory and selected entry payloads from disk.
+The browser passes the whole archive in memory. Both retain the complete
+decoded text. A device port will need to budget for the ZIP directory scan
+(including a roughly 64 KiB stack buffer in tinyzip 0.4), individual compressed
+and expanded entries, the decoded text and the page index.
+
+## Storage and local positions
+
+The core exports two independent contracts. A platform chooses adapters
+from `reader-storage` and supplies the storage location and save policy.
+
+| Core contract | Available implementations |
+| --- | --- |
+| `ReadAt` | The core re-exports `tinyzip::Reader`. A byte slice implements it directly. The `filesystem` feature provides `FileReader` and `ReadSeekReader`. A device can implement `size` and `read_exact_at` itself. |
+| `ProgressStore` | `MemoryProgressStore` works with `alloc`. The `filesystem` feature adds `FileProgressStore` and the `web` feature adds `WebStorage` for a host-supplied Web Storage object. |
+
+`TextReader::book_id()` computes a 64-bit FNV-1a lookup key on first use.
+It includes the format and readable text, plus title, author and chapter
+boundaries for EPUB. Identical content can share a position across renames
+in the same store. Changes to normalization or the book can invalidate the key.
+
+`TextReader::position()` anchors the start of the current page. Each
+`ReadingPosition` counts UTF-8 bytes from the beginning of plain text or
+from a zero-based EPUB chapter in normalized text. Desktop uses
+`restore_position` to index through the saved byte and select its page.
+Web uses `position_offset` to validate the position, then `page_at` during
+incremental indexing. Reflow and reopening preserve the original anchor
+until navigation so repeated layout changes cannot move it backwards.
+
+Persistent adapters share a versioned record such as `1:2:456` for byte
+456 in the third chapter or `1:-:456` for plain text. The filesystem adapter
+writes a temporary file beside the destination before renaming it. Web uses
+one `rustle:progress:<book-id>` key per book in localStorage. Invalid records
+are ignored. Reading continues if a store fails. Each store is independent
+and the hosts never transmit positions.
 
 ## Browser adapter
 
@@ -117,21 +150,12 @@ choices are candidates for measured experiments.
 
 ## Boundaries to add with the first consumer
 
-- **Storage and documents.** Start with a length and read-at trait over
-  caller-supplied buffers. A desktop directory and an SD card can provide
-  it. Seek to the ZIP directory, resolve the spine, then stream one entry
-  at a time. Test short reads, truncated streams, excessive nesting and
-  expansion limits. Budget metadata, decompression and decoded text separately.
-- **Layout and progress.** Preserve a mapping from shaped clusters to the
-  source. For the same EPUB, identify a position by publication revision,
-  spine index, text-node path and UTF-8 offset on a character boundary in
-  decoded source text before whitespace folding. Specify and version the
-  traversal before persisting anchors. Test reopening at a different size
-  and font. A page index belongs only to a particular layout cache.
-- **Power and networking.** Introduce a power trait when the first board
-  can wait for input and suspend safely after display completion. Persist
-  progress locally before adding a sync transport trait. Keep connectivity,
-  retries and credentials outside layout and page turns.
+- **Bounded document memory.** Use `ReadAt` to load individual chapters
+  on demand, replace large ZIP scratch buffers and measure peak memory
+  while changing chapters on the device.
+- **Power.** Introduce a power trait when the first board can wait for input
+  and suspend safely after display completion. Let the device choose when
+  to flush progress to limit flash writes.
 
 Split out document, layout and rendering crates as those boundaries acquire
 implementations. A future ESP toolchain belongs in its platform directory

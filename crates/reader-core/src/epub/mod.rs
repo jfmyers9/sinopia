@@ -3,6 +3,7 @@ mod archive;
 mod xhtml;
 mod xml;
 
+use crate::ReadAt;
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     format,
@@ -18,6 +19,7 @@ type Result<T> = core::result::Result<T, EpubError>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum EpubError {
+    Storage(String),
     Archive,
     Compression,
     Encrypted,
@@ -34,6 +36,7 @@ pub enum EpubError {
 impl fmt::Display for EpubError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Storage(error) => return write!(f, "Could not read EPUB: {error}"),
             Self::Archive => "Invalid or damaged EPUB archive",
             Self::Compression => "Unsupported EPUB compression method",
             Self::Encrypted => "Encrypted EPUB content is unsupported",
@@ -80,7 +83,17 @@ impl Epub {
     /// Parse a local archive once. The caller may drop the ZIP after loading.
     pub fn load(data: &[u8]) -> Result<Self> {
         let archive = tinyzip::Archive::open(data)?;
-        let mut files = Files::new(data, &archive)?;
+        Self::parse(Files::new(Some(data), &archive)?)
+    }
+
+    /// Read the directory and selected entries directly from a file or device.
+    /// Only the decoded publication remains after this method returns.
+    pub fn open<R: ReadAt<Error: fmt::Display>>(source: R) -> Result<Self> {
+        let archive = tinyzip::Archive::open(source)?;
+        Self::parse(Files::new(None, &archive)?)
+    }
+
+    fn parse<R: ReadAt<Error: fmt::Display>>(mut files: Files<'_, R>) -> Result<Self> {
         if files.contains("mimetype") && files.read("mimetype")?.trim() != "application/epub+zip" {
             return Err(EpubError::Package);
         }
@@ -259,6 +272,60 @@ mod tests {
 
     const SAMPLE: &[u8] = include_bytes!("../../../../examples/the-tide-clock.epub");
     const FONT: &[u8] = include_bytes!("../../../../assets/fonts/LiberationSerif-Regular.ttf");
+
+    #[test]
+    fn random_access_skips_large_unused_regions_and_reports_io_failures() {
+        use core::cell::Cell;
+        // A prefixed ZIP models a large unused region without allocating it.
+        const PREFIX: u64 = 1024 * 1024;
+        struct Device<'a> {
+            read: &'a Cell<usize>,
+            fail: bool,
+        }
+        impl ReadAt for Device<'_> {
+            type Error = &'static str;
+
+            fn size(&self) -> core::result::Result<u64, Self::Error> {
+                Ok(PREFIX + SAMPLE.len() as u64)
+            }
+
+            fn read_exact_at(
+                &self,
+                pos: u64,
+                buf: &mut [u8],
+            ) -> core::result::Result<(), Self::Error> {
+                if self.fail {
+                    return Err("disconnected");
+                }
+                self.read.set(self.read.get() + buf.len());
+                for (index, dest) in buf.iter_mut().enumerate() {
+                    let at = pos + index as u64;
+                    *dest = if at < PREFIX {
+                        0
+                    } else {
+                        *SAMPLE.get((at - PREFIX) as usize).ok_or("short read")?
+                    };
+                }
+                Ok(())
+            }
+        }
+        let read = Cell::new(0);
+        let epub = Epub::open(Device {
+            read: &read,
+            fail: false,
+        })
+        .unwrap();
+        assert_eq!(epub.text(), Epub::load(SAMPLE).unwrap().text());
+        assert!(read.get() < PREFIX as usize / 2);
+        assert_eq!(
+            Epub::open(Device {
+                read: &read,
+                fail: true
+            })
+            .unwrap_err(),
+            EpubError::Storage("disconnected".into())
+        );
+    }
 
     #[test]
     fn spine_controls_chapter_order_and_reflow_keeps_every_byte() {

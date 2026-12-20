@@ -1,13 +1,20 @@
 use super::{EpubError, Result};
-use alloc::{borrow::Cow, collections::BTreeMap, string::String};
+use crate::ReadAt;
+use alloc::{
+    borrow::Cow,
+    collections::BTreeMap,
+    string::{String, ToString},
+    vec,
+};
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
-use tinyzip::{Archive, Compression, Entry, SliceReaderError};
+use tinyzip::{Archive, Compression, Entry};
 
 const MIB: usize = 1024 * 1024;
 
-impl From<tinyzip::Error<SliceReaderError>> for EpubError {
-    fn from(error: tinyzip::Error<SliceReaderError>) -> Self {
+impl<E: core::fmt::Display> From<tinyzip::Error<E>> for EpubError {
+    fn from(error: tinyzip::Error<E>) -> Self {
         match error {
+            tinyzip::Error::Io(e) => Self::Storage(e.to_string()),
             tinyzip::Error::StrongEncryption | tinyzip::Error::MaskedLocalHeaders => {
                 Self::Encrypted
             }
@@ -19,14 +26,14 @@ impl From<tinyzip::Error<SliceReaderError>> for EpubError {
 
 /// Keep an index of the central directory. Read only package files and
 /// linear spine documents, never extracting archive paths to the filesystem.
-pub(super) struct Files<'a> {
-    data: &'a [u8],
-    entries: BTreeMap<String, Entry<'a, &'a [u8]>>,
+pub(super) struct Files<'a, R> {
+    data: Option<&'a [u8]>,
+    entries: BTreeMap<String, Entry<'a, R>>,
     remaining: usize,
 }
 
-impl<'a> Files<'a> {
-    pub fn new(data: &'a [u8], archive: &'a Archive<&'a [u8]>) -> Result<Self> {
+impl<'a, R: ReadAt<Error: core::fmt::Display>> Files<'a, R> {
+    pub fn new(data: Option<&'a [u8]>, archive: &'a Archive<R>) -> Result<Self> {
         if archive.entry_count() > 16384 {
             return Err(EpubError::Limit);
         }
@@ -66,16 +73,24 @@ impl<'a> Files<'a> {
             return Err(EpubError::Limit);
         }
         self.remaining = self.remaining.checked_sub(size).ok_or(EpubError::Limit)?;
-        let range = entry.data_range()?.data_range;
-        let raw = self
-            .data
-            .get(range.start as usize..range.end as usize)
-            .ok_or(EpubError::Archive)?;
-        let bytes = match entry.compression()? {
-            Compression::Stored => Cow::Borrowed(raw),
-            Compression::Deflated => {
-                Cow::Owned(decompress_to_vec_with_limit(raw, size).map_err(|_| EpubError::Archive)?)
-            }
+        let compression = entry.compression()?;
+        let raw = if let Some(data) = self.data {
+            // Keep stored entries borrowed when the archive is already in RAM.
+            let range = entry.data_range()?.data_range;
+            Cow::Borrowed(
+                data.get(range.start as usize..range.end as usize)
+                    .ok_or(EpubError::Archive)?,
+            )
+        } else {
+            let mut bytes = vec![0; entry.compressed_size() as usize];
+            entry.read_to_slice(&mut bytes)?;
+            Cow::Owned(bytes)
+        };
+        let bytes = match compression {
+            Compression::Stored => raw,
+            Compression::Deflated => Cow::Owned(
+                decompress_to_vec_with_limit(&raw, size).map_err(|_| EpubError::Archive)?,
+            ),
         };
         if bytes.len() != size || crc32fast::hash(&bytes) != entry.crc32() {
             return Err(EpubError::Archive);

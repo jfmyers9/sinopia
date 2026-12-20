@@ -1,9 +1,9 @@
 //! Incremental, left-to-right layout. Source ranges refer to the original
 //! plain text or normalized EPUB text, including consumed whitespace.
-use crate::{Epub, Frame, Input, View};
+use crate::{BookId, Epub, Frame, Input, ReadingPosition, View};
 use ab_glyph::{Font, FontRef, GlyphId, PxScaleFont, ScaleFont, point};
 use alloc::{borrow::Cow, boxed::Box, rc::Rc, vec::Vec};
-use core::{fmt, ops::Range};
+use core::{cell::OnceCell, fmt, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug)]
@@ -70,6 +70,7 @@ struct Line {
 /// indexed page and line ends for the visible page only.
 pub struct TextReader<'a> {
     source: Source<'a>,
+    id: OnceCell<BookId>,
     font: Typeface<'a>,
     margin: usize,
     width: f32,
@@ -142,6 +143,7 @@ impl<'a> TextReader<'a> {
             .then(|| Box::new(face.clone().into_scaled((scale * 1.35).min(height as f32))));
         let mut reader = Self {
             source,
+            id: OnceCell::new(),
             font: face.into_scaled(scale),
             margin,
             width: width as f32,
@@ -155,6 +157,72 @@ impl<'a> TextReader<'a> {
         };
         reader.layout(0);
         Ok(reader)
+    }
+
+    /// Compute the local content key at most once per layout, on demand.
+    pub fn book_id(&self) -> BookId {
+        *self.id.get_or_init(|| match &self.source {
+            Source::Plain(text) => BookId::for_source(text, None),
+            Source::Epub(book) => BookId::for_source(book.text(), Some(book)),
+        })
+    }
+
+    /// Anchor the first byte of the visible page.
+    pub fn position(&self) -> ReadingPosition {
+        let at = self.start_of(self.page);
+        match &self.source {
+            Source::Plain(_) => ReadingPosition {
+                chapter: None,
+                byte_offset: at as u64,
+            },
+            Source::Epub(book) => {
+                let index = book.chapter_at(at);
+                ReadingPosition {
+                    chapter: Some(index as u32),
+                    byte_offset: (at - book.chapters()[index].start) as u64,
+                }
+            }
+        }
+    }
+
+    /// Resolve a stored position without doing layout. Hosts that index in
+    /// batches can use this with page_at() as the index grows.
+    pub fn position_offset(&self, position: ReadingPosition) -> Option<usize> {
+        let text = self.source.text();
+        let range = match (&self.source, position.chapter) {
+            (Source::Plain(_), None) => 0..text.len(),
+            (Source::Epub(book), Some(index)) => {
+                let i = usize::try_from(index).ok()?;
+                let chapters = book.chapters();
+                let start = chapters.get(i)?.start;
+                start..chapters.get(i + 1).map_or(text.len(), |next| next.start)
+            }
+            _ => return None,
+        };
+        let offset = usize::try_from(position.byte_offset).ok()?;
+        let at = range.start.checked_add(offset)?;
+        (text.is_char_boundary(at) && (at < range.end || text.is_empty())).then_some(at)
+    }
+
+    /// Index through the target and show its page. Returns false for an
+    /// invalid position, leaving the existing page unchanged.
+    pub fn restore_position(&mut self, position: ReadingPosition) -> bool {
+        let Some(at) = self.position_offset(position) else {
+            return false;
+        };
+        if self.source.text().is_empty() {
+            return true;
+        }
+        while self.page_ends.last().is_some_and(|&end| end <= at) {
+            if !self.index_next() {
+                return false;
+            }
+        }
+        if let Some(page) = self.page_at(at) {
+            self.go_to_page(page);
+            return true;
+        }
+        false
     }
 
     /// Includes consumed line separators. Empty input has one empty page.
@@ -247,16 +315,22 @@ impl<'a> TextReader<'a> {
         self.visible = lines;
     }
 
+    fn index_next(&mut self) -> bool {
+        let start = self.start_of(self.page_ends.len());
+        let Some(line) = self.lines(start).last() else {
+            return false;
+        };
+        self.page_ends.push(line.end);
+        true
+    }
+
     /// Index up to `limit` additional pages without moving or drawing.
     /// Returns the total page count once the end is known.
     pub fn index_more(&mut self, limit: usize) -> Option<usize> {
         for _ in 0..limit {
-            let start = self.start_of(self.page_ends.len());
-            if start == self.source.text().len() {
+            if !self.index_next() {
                 break;
             }
-            let end = self.lines(start).last()?.end;
-            self.page_ends.push(end);
         }
         (self.page_ends.last() == Some(&self.source.text().len())).then_some(self.page_ends.len())
     }

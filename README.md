@@ -28,7 +28,8 @@ Use the arrow keys, page buttons, taps on either side of the text or swipes
 to turn pages. The progress slider and EPUB chapter menu become available
 once indexing finishes.
 Use **Aa** to change text size, line spacing or page color. Reflow keeps the
-current passage in view. Reloading returns to the sample.
+current passage in view. Reloading opens the sample at its saved position.
+To resume a local file, select it again or drop it onto the page.
 
 Rebuild after editing Rust or web assets. The files in `target/web` can be
 served together from any static directory with the `application/wasm` MIME
@@ -59,6 +60,26 @@ The default typeface is [Liberation Serif Regular 2.1.5](assets/fonts/LICENSE).
 Pass `--font path/to/font.ttf` to use another outline font. The default em
 size is 24 panel pixels on X4 Pro and Waveshare, 42 on PW5 and 44 on PW6.
 
+## Local reading progress
+
+Rustle saves your place when you turn a page or jump within a book.
+Reopen the book to resume at the same passage, even after changing the font
+or display size. A renamed copy with the same content shares the position.
+Editing the text can give the book a new identity.
+
+- **Desktop** saves a small file per book. Set `RUSTLE_PROGRESS_DIR` to
+  choose a directory. Otherwise Rustle uses `$XDG_STATE_HOME/rustle/progress`
+  when set, then `~/Library/Application Support/Rustle/progress` on macOS or
+  `~/.local/state/rustle/progress` elsewhere. In a window, `--page` or
+  `--chapter` sets a new saved starting point. Use `--page 1` to start over.
+  PGM exports ignore progress and leave it unchanged.
+- **Web** stores a book identifier and position in this site's `localStorage`.
+  Use the same browser profile, hostname and port to resume. Clearing site data
+  removes these records. Rustle never saves the book itself in browser storage.
+
+Progress stays local to each installation or browser. There is no syncing.
+If storage is unavailable, you can continue reading.
+
 ## Reading support
 
 The reader wraps left-to-right text with one font. Plain text preserves line
@@ -73,9 +94,10 @@ uses image descriptions when available. Run `python3 examples/build-epub.py`
 to rebuild the included three-chapter book.
 
 This version skips graphics, publisher styles, embedded fonts and interactive
-links. It does not support DRM, fixed layouts, complex script shaping, font
-fallback or saved reading progress. The archive and decoded text must fit
-in memory. The loader allows up to 8 MiB per expanded document and 32 MiB
+links. It does not support DRM, fixed layouts, complex script shaping or
+font fallback. Desktop reads selected ZIP entries from disk. The browser
+loads the archive into memory. Both keep the decoded book in memory.
+The loader allows up to 8 MiB per expanded document and 32 MiB
 across the entries it reads.
 
 ## Calibrate the display
@@ -118,11 +140,13 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked --workspace --no-default-features
 rustup target add thumbv7em-none-eabi
-cargo check --locked -p reader-core --target thumbv7em-none-eabi
+cargo check --locked -p reader-core -p reader-storage --target thumbv7em-none-eabi
 ```
 
 - [reader-core](crates/reader-core/src/lib.rs) holds the platform contracts,
   grayscale frame, EPUB loader, text reader and calibration views. It uses `no_std` with `alloc`.
+- [reader-storage](crates/reader-storage/src/lib.rs) provides reusable filesystem,
+  browser and memory adapters. The memory store works with `no_std` and `alloc`.
 - [rustle-web](platforms/web/src/lib.rs) exposes the shared engine through
   WASM. The [browser host](platforms/web/public/reader.js) handles input and Canvas.
 - [rustle-desktop](platforms/desktop/src/main.rs) runs the native window

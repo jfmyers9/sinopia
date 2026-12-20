@@ -1,0 +1,18 @@
+[package]
+name = "reader-storage"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+filesystem = ["dep:tinyzip"]
+web = ["dep:wasm-bindgen"]
+
+[dependencies]
+reader-core = { path = "../reader-core" }
+tinyzip = { version = "0.4", optional = true, features = ["std"] }
+wasm-bindgen = { version = "=0.2.129", optional = true }

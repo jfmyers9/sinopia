@@ -1,12 +1,17 @@
 #[cfg(feature = "window")]
+mod progress;
+#[cfg(feature = "window")]
 mod window;
 
-use reader_core::{Card, Display, Epub, Frame, Input, TextReader, TextStyle, View};
+use reader_core::{
+    Card, Display, Epub, Frame, Input, ReadingPosition, TextReader, TextStyle, View,
+};
+use reader_storage::FileReader;
 use std::{
     env,
     error::Error,
     fs::{self, File},
-    io::{self, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::ExitCode,
 };
@@ -26,6 +31,8 @@ Rustle desktop reader
     --frame-budget BYTES                Maximum Gray8 frame size
     --output PATH                       Export binary PGM (use - for stdout)
 
+Windowed reading resumes locally unless --chapter or --page is supplied.
+Exports ignore saved progress. Set RUSTLE_PROGRESS_DIR to choose the local directory.
 Left/right arrows or click either half to turn pages or switch cards. Escape quits.";
 
 struct Pgm<W>(W);
@@ -109,6 +116,10 @@ fn run() -> Result<()> {
         _ => return Err(format!("unknown profile {profile} (see --help)").into()),
     };
     let frame = Frame::new(width, height, budget.unwrap_or(usize::MAX))?;
+    #[cfg(feature = "window")]
+    let interactive = output.is_none();
+    #[cfg(feature = "window")]
+    let explicit_start = page.is_some() || chapter.is_some();
     let show = |view: &mut dyn View, mut frame: Frame| -> Result<()> {
         view.render(&mut frame);
         if let Some(path) = output {
@@ -128,12 +139,16 @@ fn run() -> Result<()> {
     let Some(path) = book else {
         return show(&mut card.unwrap_or_default(), frame);
     };
-    let data = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let epub = epub.unwrap_or_else(|| {
-        path.extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
-            || data.starts_with(b"PK\x03\x04")
-    });
+    let mut file =
+        BufReader::new(File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?);
+    let epub = match epub {
+        Some(format) => format,
+        None => {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
+                || file.fill_buf()?.starts_with(b"PK\x03\x04")
+        }
+    };
     let font = font_path
         .map(|path| fs::read(&path).map_err(|e| format!("{}: {e}", path.display())))
         .transpose()?;
@@ -142,8 +157,8 @@ fn run() -> Result<()> {
     ));
     let style = TextStyle::new(font_size.unwrap_or(default_size));
     let mut reader = if epub {
-        let publication = Epub::load(&data).map_err(|e| format!("{}: {e}", path.display()))?;
-        drop(data);
+        let publication = Epub::open(FileReader::from(file.into_inner()))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         if let Some(n) = chapter
             && !(1..=publication.chapters().len()).contains(&n)
         {
@@ -158,16 +173,18 @@ fn run() -> Result<()> {
         if chapter.is_some() {
             return Err("--chapter requires an EPUB".into());
         }
-        let text = String::from_utf8(data)
-            .map_err(|_| format!("{}: expected UTF-8 text or EPUB", path.display()))?;
+        let mut text = String::new();
+        file.read_to_string(&mut text)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         TextReader::new(text, bytes, &frame, style)?
     };
-    if let Some(n) = chapter {
-        while reader.chapter_index() != Some(n - 1) {
-            if !reader.handle(Input::Next) {
-                return Err("chapter unavailable".into());
-            }
-        }
+    if let Some(n) = chapter
+        && !reader.restore_position(ReadingPosition {
+            chapter: Some(u32::try_from(n - 1)?),
+            byte_offset: 0,
+        })
+    {
+        return Err("chapter unavailable".into());
     }
     let page = page.unwrap_or(1);
     if page == 0 {
@@ -177,6 +194,16 @@ fn run() -> Result<()> {
         if !reader.handle(Input::Next) {
             return Err(format!("page {page} is past the end of the book").into());
         }
+    }
+    #[cfg(feature = "window")]
+    if interactive {
+        if let Some(store) = progress::local_store() {
+            return show(
+                &mut progress::ReadingView::new(reader, store, explicit_start),
+                frame,
+            );
+        }
+        eprintln!("rustle: no progress directory available, reading without saving");
     }
     show(&mut reader, frame)
 }

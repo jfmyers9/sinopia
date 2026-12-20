@@ -1030,6 +1030,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "reader-storage"
+version = "0.1.0"
+dependencies = [
+ "reader-core",
+ "tinyzip",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1096,6 +1105,7 @@ name = "rustle-desktop"
 version = "0.1.0"
 dependencies = [
  "reader-core",
+ "reader-storage",
  "softbuffer",
  "winit",
 ]
@@ -1105,6 +1115,7 @@ name = "rustle-web"
 version = "0.1.0"
 dependencies = [
  "reader-core",
+ "reader-storage",
  "wasm-bindgen",
 ]
 

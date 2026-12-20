@@ -6,12 +6,16 @@ extern crate alloc;
 mod calibration;
 mod epub;
 mod frame;
+mod position;
 mod text;
 
 pub use calibration::Card;
 pub use epub::{Chapter, Epub, EpubError};
 pub use frame::{Frame, FrameError};
+pub use position::{BookId, ProgressStore, ReadingPosition};
 pub use text::{TextError, TextReader, TextStyle};
+/// Random-access book input. Byte slices already implement this contract.
+pub use tinyzip::Reader as ReadAt;
 
 /// Logical input after the platform has decoded buttons, keys or touch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -100,3 +100,55 @@ test('EPUB reflows without rereading the archive and matches the desktop on ever
   larger.free();
   reader.free();
 });
+
+test('local Web Storage resumes each format by content and survives reflow', () => {
+  const values = new Map();
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  const text = 'Å ship at sea.\n'.repeat(200);
+  const open = value => new Reader(value, 480, 800, 24, 30, 6, 0);
+  const first = open(text);
+  assert.equal(first.saved_start(storage), undefined);
+  first.turn(true);
+  const start = first.start;
+  first.save_progress(storage);
+  first.free();
+  const other = open(text.replace('sea', 'bay'));
+  assert.equal(other.saved_start(storage), undefined);
+  other.free();
+
+  const bytes = readFileSync('examples/the-tide-clock.epub');
+  const epub = new EpubBook(bytes);
+  const before = epub.layout(320, 410, 22, 5, 7);
+  before.index_more(100);
+  before.go_to_page(before.page_at(epub.chapter_start(1)) + 1);
+  assert.equal(before.chapter, 1);
+  const saved = before.start;
+  before.save_progress(storage);
+  before.free();
+  epub.free();
+  assert.equal(values.size, 2);
+  const reopened = new EpubBook(bytes);
+  const after = reopened.layout(480, 800, 26, 20, 8);
+  assert.equal(after.saved_start(storage), saved);
+  after.index_more(100);
+  after.go_to_page(after.page_at(saved));
+  assert.equal(after.chapter, 1);
+  assert.ok(after.start <= saved && after.start + Buffer.byteLength(after.content) > saved);
+  reopened.free();
+  after.free();
+
+  const second = open(text);
+  assert.equal(second.saved_start(storage), start);
+  second.save_progress(storage);
+  assert.equal(second.saved_start(storage), 0);
+  for (const value of ['invalid', '2:-:20', '1:4:37', '1:-:1', '1:-:99999999']) {
+    assert.equal(second.saved_start({ getItem: () => value }), undefined);
+  }
+  assert.throws(() => second.saved_start({ getItem() { throw Error('denied'); } }), /denied/);
+  assert.throws(() => second.save_progress({ setItem() { throw Error('quota'); } }), /quota/);
+  assert.ok(second.turn(true));
+  second.free();
+});

@@ -1,6 +1,7 @@
 //! Browser bridge. The font lives in the module, the text belongs to the
 //! reader, and each returned pixel buffer is a snapshot safe across WASM calls.
-use reader_core::{Epub, Frame, Input, TextReader, TextStyle, View};
+use reader_core::{Epub, Frame, Input, ProgressStore, TextReader, TextStyle, View};
+use reader_storage::WebStorage;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
@@ -51,6 +52,17 @@ impl Reader {
         } else {
             Input::Previous
         })
+    }
+
+    /// Return a validated anchor for the host's incremental indexer.
+    pub fn saved_start(&self, storage: &WebStorage) -> Result<Option<usize>, JsValue> {
+        Ok(storage
+            .load(self.book.book_id())?
+            .and_then(|position| self.book.position_offset(position)))
+    }
+
+    pub fn save_progress(&self, mut storage: WebStorage) -> Result<(), JsValue> {
+        storage.save(self.book.book_id(), self.book.position())
     }
 
     pub fn index_more(&mut self, limit: usize) -> Option<usize> {

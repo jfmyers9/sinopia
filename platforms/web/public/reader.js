@@ -6,7 +6,7 @@ const context = canvas.getContext('2d');
 const progress = $('progress');
 const viewport = $('viewport');
 let reader, source, total, pixels;
-let anchor = 0;
+let anchor, restoring, storageWarned;
 let size = matchMedia('(max-width: 600px)').matches ? 19 : 22;
 let layoutTimer, indexTimer, errorTimer;
 let loadId = 0;
@@ -16,6 +16,16 @@ function showError(message) {
   $('error').hidden = false;
   clearTimeout(errorTimer);
   errorTimer = setTimeout(() => $('error').hidden = true, 5000);
+}
+
+// Accessing localStorage itself can throw in restricted browser contexts.
+function withProgress(action) {
+  try {
+    return action(window.localStorage);
+  } catch {
+    if (!storageWarned) showError('Local progress storage is unavailable. You can still read.');
+    storageWarned = true;
+  }
 }
 
 // Gray8 already contains every glyph and line break. Map coverage to
@@ -68,9 +78,13 @@ function indexPages() {
   const deadline = performance.now() + 6;
   do {
     total = reader.index_more(2);
-    if (anchor && reader.page === 1) {
+    if (restoring) {
       const target = reader.page_at(anchor);
-      if (target && reader.go_to_page(target)) draw();
+      if (target || total) {
+        if (target) reader.go_to_page(target);
+        restoring = false;
+        draw();
+      }
     }
   } while (!total && performance.now() < deadline);
   if (total) controls();
@@ -99,8 +113,22 @@ function layout() {
   reader = next;
   canvas.width = width;
   canvas.height = height;
+  // Only consult storage on open. Reflow preserves the original anchor
+  // even when a new layout puts it halfway down the visible page.
+  anchor ??= withProgress(store => reader.saved_start(store)) ?? 0;
   total = reader.index_more(0);
-  draw();
+  restoring = anchor > 0 && !reader.page_at(anchor) && !total;
+  if (restoring) {
+    pixels = undefined;
+    $('frontispiece').style.visibility = 'hidden';
+    $('content').textContent = '';
+    $('status').textContent = 'Finding your place…';
+    $('status').hidden = false;
+    $('chapters').disabled = $('back').disabled = $('forward').disabled = progress.disabled = true;
+    $('number').textContent = $('percent').textContent = $('chapter-title').textContent = '';
+  } else {
+    draw();
+  }
   if (!total) indexPages();
 }
 
@@ -116,7 +144,8 @@ function openBook(book, filename, title = '') {
     chapters.forEach((label, index) => $('chapters').add(new Option(label, index)));
     label = [book.title || filename, book.author].filter(Boolean).join(' — ');
   }
-  anchor = 0;
+  anchor = undefined;
+  storageWarned = false;
   $('filename').textContent = label;
   document.title = ((epub ? book.title : title) || filename) + ' — Rustle';
   document.querySelector('h1').textContent = title;
@@ -126,9 +155,10 @@ function openBook(book, filename, title = '') {
 }
 
 function navigate(action) {
-  if (!reader || !action(reader)) return;
+  if (!reader || restoring || !action(reader)) return;
   anchor = reader.start;
   draw();
+  withProgress(store => reader.save_progress(store));
 }
 function turn(forward) {
   navigate(book => book.turn(forward));

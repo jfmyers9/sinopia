@@ -126,3 +126,45 @@ fn epub_positional_input_and_chapter_export() {
         assert!(invalid.stdout.is_empty());
     }
 }
+
+#[test]
+fn exports_leave_local_progress_untouched() {
+    use reader_core::{Frame, Input, ProgressStore, TextReader, TextStyle, View};
+    use reader_storage::FileProgressStore;
+    use std::{env, fs, time::SystemTime};
+
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = env::temp_dir().join(format!("rustle-export-{}-{stamp}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let mut store = FileProgressStore::new(&dir);
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    let font = fs::read(FONT).unwrap();
+    let mut reader = TextReader::new(
+        fs::read_to_string(SAMPLE).unwrap(),
+        &font,
+        &frame,
+        TextStyle::new(24),
+    )
+    .unwrap();
+    reader.handle(Input::Next);
+    store.save(reader.book_id(), reader.position()).unwrap();
+    for args in [&[][..], &["--page", "1"]] {
+        let result = Command::new(env!("CARGO_BIN_EXE_rustle-desktop"))
+            .env("RUSTLE_PROGRESS_DIR", &dir)
+            .arg(SAMPLE)
+            .args(args)
+            .args(["--output", "-"])
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, export(&[SAMPLE, "--page", "1"]).stdout);
+        assert_eq!(
+            store.load(reader.book_id()).unwrap(),
+            Some(reader.position())
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
