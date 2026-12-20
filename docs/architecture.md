@@ -1,0 +1,94 @@
+# Architecture and validation
+
+## What runs today
+
+The host owns the event loop. It translates a button or click to
+`Input` and pushes it into `View::handle`. A change requests one new
+render. A redraw caused by window exposure or resizing can reuse the
+previously rendered frame. The event loop waits when idle.
+
+`View::render` writes into one reusable Gray8 frame. Rows run from top to
+bottom, with no padding and one byte per pixel. Black is 0 and white is
+255. `Display::present` borrows those pixels until return. The adapter owns
+rotation, packing, transfer and refresh. A future DMA adapter must finish
+reading the frame or copy the required bytes before returning. Keep
+waveforms, partial refresh and panel cleanup cycles in that adapter.
+
+One 480 × 800 image costs 384,000 bytes in Gray8, 192,000 in packed Gray4
+or 48,000 in monochrome. A Gray8 frame alone would consume about 73% of
+512 KiB. Test PSRAM placement before adding a second frame. Start with a
+small internal transfer buffer and measure the largest free allocation in
+each memory pool. If needed, render in strips using an explicit origin.
+A framebuffer limit cannot bound the entire heap.
+
+The two calibration cards share the exact render path across window and
+PGM output. The resolution card puts black at the left of a 16-step ramp,
+followed by vertical lines, horizontal lines and checkerboards. Each row
+tests 1, 2, 4 and 8 pixel pitches. Compare the perimeter for clipping, the
+ramp for inversion and the patterns for stride or packing errors.
+
+## Dependency decisions
+
+Only the window backend pulls in third-party crates. The remaining choices
+are candidates for measured experiments.
+
+| Area | Decision and validation |
+| --- | --- |
+| Desktop | [winit](https://docs.rs/winit/0.30.13/winit/) handles events. [softbuffer](https://docs.rs/softbuffer/0.4.6/softbuffer/) presents CPU pixels. This avoids a system SDL2 installation or a bundled SDL build. Keep SDL2 as an alternative if input or window portability becomes a problem. |
+| ESP32-S3 | Start with [ESP-IDF Rust bindings](https://github.com/esp-rs/esp-idf-hal) and use [esp-idf-svc](https://github.com/esp-rs/esp-idf-svc) when an IDF service is needed. This allows a standard-library host around the portable engine. Revisit [esp-hal](https://docs.espressif.com/projects/rust/esp-hal/latest/esp32s3/esp_hal/) if measured power or memory costs justify a bare-metal port. |
+| Drawing | Plain scanlines suffice for calibration. Evaluate an [embedded-graphics](https://docs.rs/embedded-graphics/) DrawTarget adapter when UI primitives are needed. Keep glyph coverage blending and physical refresh separate. |
+| Fonts | Start with [ttf-parser](https://docs.rs/ttf-parser/) for borrowed font data. Try [rustybuzz](https://docs.rs/rustybuzz/) on bounded runs and [fontdue](https://docs.rs/fontdue/latest/fontdue/struct.Font.html) for rasterizing shaped glyph IDs. Use the same font face and scale throughout. Measure font initialization, peak allocations, glyph cache bytes and cold/warm page times on the S3 before committing. |
+| EPUB | [quick-xml](https://docs.rs/quick-xml/latest/quick_xml/reader/struct.Reader.html) offers streaming events through a standard-library buffered reader. Isolate it in a future document adapter. Cap input per token as well as total expanded bytes. [miniz_oxide](https://docs.rs/miniz_oxide/latest/miniz_oxide/inflate/core/) handles DEFLATE. ZIP directory lookup, stored entries, paths and CRC checks still need a container layer. Account for a 32 KiB history window outside the task stack. |
+
+## Boundaries to add with the first consumer
+
+- **Storage and documents.** Start with a length and read-at trait over
+  caller-supplied buffers. A desktop directory and an SD card can provide
+  it. Seek to the ZIP directory, resolve the spine, then stream one entry
+  at a time. Test short reads, truncated streams, excessive nesting and
+  expansion limits. Budget metadata, decompression and decoded text separately.
+- **Layout and progress.** Preserve a mapping from shaped clusters to the
+  source. For the same EPUB, identify a position by publication revision,
+  spine index, text-node path and UTF-8 offset on a character boundary in
+  decoded source text before whitespace folding. Specify and version the
+  traversal before persisting anchors. Test reopening at a different size
+  and font. A page index belongs only to a particular layout cache.
+- **Power and networking.** Introduce a power trait when the first board
+  can wait for input and suspend safely after display completion. Persist
+  progress locally before adding a sync transport trait. Keep connectivity,
+  retries and credentials outside layout and page turns.
+
+Split out document, layout and rendering crates as those boundaries acquire
+implementations. A future ESP toolchain belongs in its platform directory
+so a desktop checkout stays on stable Rust.
+
+## Next hardware tests
+
+1. **Waveshare first.** Verify the [board revision and wiring](https://docs.waveshare.com/ESP32-S3-ePaper-3.97).
+   The S3 needs the [Xtensa toolchain](https://docs.espressif.com/projects/rust/book/getting-started/toolchain.html).
+   Build a small ESP-IDF app that calls the shared card renderer. Compare
+   pre-conversion pixel bytes with the desktop fixture. Pack to the panel's
+   supported format, verify orientation and polarity, then record memory,
+   render time and time until the panel is ready. Repeat both directions.
+2. **Kindle alongside KOReader.** Identify the exact model, firmware and
+   userspace ABI first. [KOReader's targets](https://github.com/koreader/koreader/blob/master/kodev)
+   distinguish `kindlehf` from older builds. Test a standalone Rust binary
+   under its own `extensions/rustle` KUAL entry. Evaluate
+   [FBInk](https://github.com/NiLuJe/FBInk) for presentation, including its
+   licensing and packaging requirements before distribution. Verify screen
+   dimensions, an explicit refresh, clean exit and normal KOReader launch.
+3. **Daily-use X4 Pro last.** Confirm the actual panel and board revision.
+   [X4 Pro hardware notes](https://github.com/tuya/TuyaOpen/blob/master/boards/ESP32/XTEINK_X4_PRO/board_config.h)
+   describe multiple controllers. [Rustmix X4](https://github.com/aimindseye/rustmix-x4-firmware)
+   targets the C3. Do not assume its pins or partition layout apply to the Pro.
+   Before writing anything, document bootloader access and security state,
+   save the original flash and SD contents, verify repeat reads, and prove
+   recovery on equivalent spare hardware. Inspect the actual partition table
+   for two adequately sized app slots, OTA metadata and bootloader rollback
+   support. [ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)
+   describes those prerequisites. Until recovery is verified, keep testing
+   on Waveshare.
+
+The desktop profiles use the published [Waveshare geometry](https://www.waveshare.com/product/esp32-s3-epaper-3.97.htm)
+and reference [Paperwhite dimensions](https://github.com/dmellok/eink-screens).
+Treat these as simulator defaults until each adapter reports its actual panel.
