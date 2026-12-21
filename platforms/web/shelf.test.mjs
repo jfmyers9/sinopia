@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fetchShelf, parseShelf, shelfOrigin } from './public/shelf.mjs';
+import { fetchOrbit, fetchShelf, orbitEndpoint, orbitLink, parseShelf, shelfOrigin } from './public/shelf.mjs';
 
 const origin = 'https://reader-1.example.ts.net';
 const MiB = 1024 * 1024;
@@ -113,5 +113,60 @@ test('stream checks reject redirects, errors, truncated, excessive and misleadin
   const cancel = t.mock.fn();
   next = { chunks: [], cancel };
   await assert.rejects(fetchShelf(aborted.signal, book), { name: 'AbortError' });
+  assert.equal(cancel.mock.callCount(), 1);
+});
+
+test('BookOrbit endpoints and link roles stay within the explicitly selected origin and routes', () => {
+  const root = 'https://books.invalid:8443/api/v1/opds';
+  const page = root + '/catalog?page=1&size=1';
+  assert.equal(orbitEndpoint('https://books.invalid:8443/read?private#fragment'), root);
+  assert.equal(orbitEndpoint('http://127.0.0.1:8045'), 'http://127.0.0.1:8045/api/v1/opds');
+  for (const site of ['file:///reader', 'http://books.invalid/', 'https://user@books.invalid/', 'data:,']) {
+    assert.equal(orbitEndpoint(site), undefined);
+  }
+  assert.equal(orbitLink(root, page, '?page=2&size=1'), root + '/catalog?page=2&size=1');
+  assert.equal(orbitLink(root, page, root), root);
+  assert.equal(orbitLink(root, page, '8/download?fileId=3&variant=original', true),
+    root + '/8/download?fileId=3&variant=original');
+  for (const unsafe of [
+    'https://books.invalid/api/v1/opds', 'https://other.invalid/api/v1/opds', '//books.invalid:8443/api/v1/opds',
+    'https://user@books.invalid:8443/api/v1/opds', '/shelf.json', '/api/v1/opds-evil',
+    '../opds/catalog', '%2e%2e/opds/catalog', '\\catalog', 'catalog#abc', 'catalog?token=private',
+    'catalog?page=2&page=3', 'catalog?size=1+2', 'catalog?fileId=3', 'catalog?%70age=1',
+    '8/download?fileId=3&token=private', '8/download?variant=private', '8/download?page=2',
+  ]) {
+    for (const downloading of [true, false]) assert.equal(orbitLink(root, page, unsafe, downloading), undefined, unsafe);
+  }
+  assert.equal(orbitLink(root, page, '8/download'), undefined);
+  assert.equal(orbitLink(root, page, 'catalog', true), undefined);
+});
+
+test('BookOrbit checks download targets again and bounds decoded streams even with compression', async t => {
+  const { signal } = new AbortController();
+  const item = { acquisition: true, url: origin + '/api/v1/opds/8/download' };
+  let next;
+  const calls = mockSite(t, () => next);
+  await assert.rejects(fetchOrbit(signal, { ...item, url: origin + '/shelf.json' }));
+  location.href = 'http://127.0.0.1:8045/';
+  await assert.rejects(fetchOrbit(signal, undefined, 'Basic fixture'));
+  assert.equal(calls.mock.callCount(), 0);
+  location.href = origin;
+  const headers = { 'Content-Type': 'application/epub+zip' };
+  next = { headers, chunks: [Buffer.from('ab'), Buffer.from('cd')] };
+  assert.deepEqual(Buffer.from(await fetchOrbit(signal, item)), Buffer.from('abcd'));
+  for (const fields of [
+    { headers: { ...headers, 'Content-Length': String(64 * MiB + 1) } },
+    { headers: { 'Content-Type': 'text/html' } },
+    { final: origin + '/other' }, { redirected: true }, { status: 401 },
+  ]) {
+    const cancel = t.mock.fn();
+    next = { headers, chunks: [], cancel, ...fields };
+    await assert.rejects(fetchOrbit(signal, item));
+    assert.equal(cancel.mock.callCount(), 1);
+  }
+  const cancel = t.mock.fn();
+  next = { headers: { 'Content-Type': 'application/atom+xml', 'Content-Encoding': 'gzip', 'Content-Length': '9' },
+    chunks: [Buffer.alloc(512 * 1024), Buffer.alloc(1)], cancel };
+  await assert.rejects(fetchOrbit(signal));
   assert.equal(cancel.mock.callCount(), 1);
 });

@@ -28,12 +28,27 @@ const notify = message => {
 };
 const library = createLibrary({
   root: $('library-panel'), store: new BookStore(), notify, matches: library_matches,
-  shared: $('shared-shelf'),
+  shared: [$('shared-shelf'), $('bookorbit')],
   openFile: file => openFile(file, { fromLibrary: true }),
 });
 const shelf = createShelf({
   get: $,
   openFile: (file, bytes, signal) => openFile(file, { fromLibrary: true, bytes, signal }),
+  importBook(bytes, signal) {
+    // Validate the EPUB and first chapter without disturbing the live reader,
+    // caches, position or statistics. Use only the publication's own identity.
+    const book = new EpubBook(bytes);
+    try {
+      book.layout(480, 800, 24, 30, 6).free();
+      const id = book.book_id;
+      const name = id + '.epub';
+      const file = new File([bytes], name, { type: 'application/epub+zip' });
+      return library.importBook({ id, name, title: book.title || name, author: book.author, file }, signal);
+    } finally {
+      book.free();
+    }
+  },
+  showLibrary: library.show,
 });
 const statistics = createStatistics({ root: $('statistics-panel'), notify });
 // Lookup errors live with the definition and clear on a new selection.
