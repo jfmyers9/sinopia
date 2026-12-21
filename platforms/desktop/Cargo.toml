@@ -12,11 +12,13 @@ workspace = true
 
 [features]
 default = ["window"]
-window = ["dep:softbuffer", "dep:winit"]
+window = ["dep:softbuffer", "dep:winit", "dep:sinopia-statistics", "dep:time"]
 
 [dependencies]
 sinopia-storage = { workspace = true, features = ["filesystem"] }
 sinopia-core.workspace = true
+sinopia-statistics = { version = "0.1.0", path = "../../crates/sinopia-statistics", features = ["filesystem"], optional = true }
+time = { version = "0.3.55", features = ["local-offset"], optional = true }
 softbuffer = { version = "0.4.6", optional = true, default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 winit = { version = "0.30.12", optional = true }
 

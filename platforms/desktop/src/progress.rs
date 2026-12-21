@@ -1,4 +1,6 @@
 //! Policy for interactive desktop reading. Exports bypass this view entirely.
+pub mod statistics;
+
 use crate::{DEFAULT_FONT, window::WindowView};
 use sinopia_core::{
     BookId, Frame, ProgressStore, Publication, ReadingPosition, View,
@@ -36,12 +38,13 @@ impl ProgressStore for LocalProgress {
     }
 }
 
+fn configured(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 pub fn local_store() -> Option<LocalProgress> {
-    let configured = |name| {
-        env::var_os(name)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
     if let Some(dir) =
         configured("SINOPIA_PROGRESS_DIR").or_else(|| configured("RUSTLE_PROGRESS_DIR"))
     {
@@ -50,6 +53,14 @@ pub fn local_store() -> Option<LocalProgress> {
             previous: None,
         });
     }
+    let (current, previous) = state_dirs()?;
+    Some(LocalProgress {
+        current: FileProgressStore::new(current.join("progress")),
+        previous: Some(FileProgressStore::new(previous.join("progress"))),
+    })
+}
+
+fn state_dirs() -> Option<(PathBuf, PathBuf)> {
     let (root, name, previous) =
         if let Some(dir) = configured("XDG_STATE_HOME").filter(|p| p.is_absolute()) {
             (dir, "sinopia", "rustle")
@@ -65,10 +76,7 @@ pub fn local_store() -> Option<LocalProgress> {
                 (home.join(".local/state"), "sinopia", "rustle")
             }
         };
-    Some(LocalProgress {
-        current: FileProgressStore::new(root.join(name).join("progress")),
-        previous: Some(FileProgressStore::new(root.join(previous).join("progress"))),
-    })
+    Some((root.join(name), root.join(previous)))
 }
 
 pub fn resume_epub<S: ProgressStore<Error: Display>>(
@@ -91,15 +99,26 @@ pub fn resume_epub<S: ProgressStore<Error: Display>>(
     }
 }
 
+pub trait EventSink {
+    fn receive(&mut self, event: ReadingEvent);
+}
+
+impl<F: FnMut(ReadingEvent)> EventSink for F {
+    fn receive(&mut self, event: ReadingEvent) {
+        self(event);
+    }
+}
+
 pub struct ReadingView<'a, S, F> {
     screen: ReaderScreen<'a>,
     store: Option<S>,
     events: F,
-    started: Instant,
+    started: Option<Instant>,
+    now: Box<dyn Fn() -> Instant + 'a>,
     occluded: bool,
 }
 
-impl<'a, S: ProgressStore<Error: Display>, F: FnMut(ReadingEvent)> ReadingView<'a, S, F> {
+impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
     pub fn new(
         mut screen: ReaderScreen<'a>,
         store: Option<S>,
@@ -124,7 +143,8 @@ impl<'a, S: ProgressStore<Error: Display>, F: FnMut(ReadingEvent)> ReadingView<'
             screen,
             store,
             events,
-            started: Instant::now(),
+            started: None,
+            now: Box::new(Instant::now),
             occluded: false,
         };
         if explicit_start {
@@ -142,22 +162,21 @@ impl<'a, S: ProgressStore<Error: Display>, F: FnMut(ReadingEvent)> ReadingView<'
     }
 
     fn emit(&mut self, cause: Cause) {
-        let now = Instant::now();
-        if cause == Cause::Open {
-            self.started = now;
+        let now = (self.now)();
+        if cause == Cause::Open && self.started.is_none() {
+            self.started = Some(now);
         }
-        (self.events)(ReadingEvent {
+        let Some(started) = self.started else { return };
+        self.events.receive(ReadingEvent {
             book: self.screen.reader().book_id(),
             position: self.screen.anchor(),
-            elapsed: now.duration_since(self.started),
+            elapsed: now.duration_since(started),
             cause,
         });
     }
 }
 
-impl<S: ProgressStore<Error: Display>, F: FnMut(ReadingEvent)> WindowView
-    for ReadingView<'_, S, F>
-{
+impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<'_, S, F> {
     fn content(&self) -> &dyn View {
         self.screen.reader()
     }
