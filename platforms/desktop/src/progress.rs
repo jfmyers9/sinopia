@@ -13,15 +13,96 @@ use sinopia_core::{
     controls::{Cause, Change, Command, ReaderScreen, ReadingEvent},
 };
 use sinopia_storage::{FileProgressStore, FileReader};
-use std::{env, fmt::Display, io, path::PathBuf, time::Instant};
+use std::{
+    env,
+    ffi::OsStr,
+    fmt::Display,
+    io,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
-fn open_dictionary(path: &std::path::Path) -> crate::Result<StarDict<FileReader, FileReader>> {
-    let open = |path: &std::path::Path| std::fs::File::open(path).map(FileReader::from);
-    Ok(StarDict::open(
+const MAX_DICTIONARIES: usize = 8;
+type FileDictionary = StarDict<FileReader, FileReader>;
+
+fn load_dictionary(path: &Path) -> Result<FileDictionary, LookupError> {
+    let open = |path: &Path| {
+        std::fs::File::open(path)
+            .map(FileReader::from)
+            .map_err(|_| LookupError::Io)
+    };
+    StarDict::open(
         open(path)?,
         open(&path.with_extension("idx"))?,
         open(&path.with_extension("dict"))?,
-    )?)
+    )
+}
+
+struct DictionaryChain {
+    paths: Vec<PathBuf>,
+    // Keep the highest priority dictionary that opened successfully warm.
+    // Other dictionaries are opened only when reached and immediately dropped.
+    cached: Option<(usize, FileDictionary)>,
+}
+
+impl DictionaryChain {
+    fn from_settings(list: Option<&OsStr>, legacy: Option<&OsStr>) -> Option<Self> {
+        let mut paths = Vec::new();
+        if let Some(list) = list {
+            for path in env::split_paths(list).filter(|p| !p.as_os_str().is_empty()) {
+                if !paths.contains(&path) {
+                    paths.push(path);
+                    if paths.len() == MAX_DICTIONARIES {
+                        break;
+                    }
+                }
+            }
+        }
+        if paths.is_empty() {
+            paths.push(legacy.filter(|p| !p.is_empty())?.into());
+        }
+        Some(Self {
+            paths,
+            cached: None,
+        })
+    }
+
+    fn lookup(&mut self, word: &str) -> Result<Option<String>, LookupError> {
+        let mut first_error = None;
+        for (index, path) in self.paths.iter().enumerate() {
+            let result = match &self.cached {
+                Some((cached, dictionary)) if *cached == index => dictionary.lookup(word),
+                _ => load_dictionary(path).and_then(|dictionary| {
+                    let result = dictionary.lookup(word);
+                    if self
+                        .cached
+                        .as_ref()
+                        .is_none_or(|(cached, _)| index < *cached)
+                    {
+                        self.cached = Some((index, dictionary));
+                    }
+                    result
+                }),
+            };
+            match result {
+                Ok(Some(definition)) => return Ok(Some(definition)),
+                Ok(None) => {}
+                Err(error) => {
+                    eprintln!("sinopia: {}: {error}", path.display());
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        first_error.map_or(Ok(None), Err)
+    }
+}
+
+#[cfg(test)]
+fn open_dictionary(path: &Path) -> Result<DictionaryChain, LookupError> {
+    Ok(DictionaryChain {
+        paths: vec![path.to_owned()],
+        cached: Some((0, load_dictionary(path)?)),
+    })
 }
 
 pub struct LocalProgress {
@@ -135,7 +216,7 @@ pub struct ReadingView<'a, S, F> {
     now: Box<dyn Fn() -> Instant + 'a>,
     occluded: bool,
     summary: Option<Summary>,
-    dictionary: Option<StarDict<FileReader, FileReader>>,
+    dictionary: Option<DictionaryChain>,
     overlay: DictionaryOverlay,
 }
 
@@ -215,23 +296,15 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
             Shortcut::Dictionary if !self.menu_open() && !self.occluded => {
                 self.emit(Cause::Hidden);
                 if self.dictionary.is_none() {
-                    let Some(path) = env::var_os("SINOPIA_DICTIONARY")
-                        .filter(|p| !p.is_empty())
-                        .map(PathBuf::from)
-                    else {
+                    let Some(chain) = DictionaryChain::from_settings(
+                        env::var_os("SINOPIA_DICTIONARIES").as_deref(),
+                        env::var_os("SINOPIA_DICTIONARY").as_deref(),
+                    ) else {
                         return self.overlay.message(
-                            "Set SINOPIA_DICTIONARY to a StarDict .ifo file and restart Sinopia.",
+                            "Set SINOPIA_DICTIONARIES to a path list or SINOPIA_DICTIONARY to one StarDict .ifo file, then restart Sinopia.",
                         );
                     };
-                    match open_dictionary(&path) {
-                        Ok(dict) => self.dictionary = Some(dict),
-                        Err(error) => {
-                            eprintln!("sinopia: {error}");
-                            return self.overlay.message(
-                                "Cannot open dictionary. Check the .ifo, .idx and .dict files.",
-                            );
-                        }
-                    }
+                    self.dictionary = Some(chain);
                 }
                 self.overlay.open(self.screen.reader())
             }
@@ -278,7 +351,7 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
             self.overlay
                 .command(command, self.screen.reader(), frame, DEFAULT_FONT, |word| {
                     self.dictionary
-                        .as_ref()
+                        .as_mut()
                         .ok_or(LookupError::Io)?
                         .lookup(word)
                 }) {
@@ -581,5 +654,190 @@ mod tests {
                 Cause::Close
             ]
         );
+    }
+
+    struct DictionaryFixture(PathBuf);
+
+    impl DictionaryFixture {
+        fn new() -> Self {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = env::temp_dir().join(format!(
+                "sinopia-dictionaries-{}-{stamp}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+
+        fn write(&self, name: &str, entries: &[(&str, &[u8])]) -> PathBuf {
+            let path = self.0.join(name).with_extension("ifo");
+            let mut index = Vec::new();
+            let mut data = Vec::new();
+            for (word, body) in entries {
+                index.extend_from_slice(word.as_bytes());
+                index.push(0);
+                index.extend_from_slice(&(data.len() as u32).to_be_bytes());
+                index.extend_from_slice(&(body.len() as u32).to_be_bytes());
+                data.extend_from_slice(body);
+            }
+            std::fs::write(
+                &path,
+                format!(
+                    "StarDict's dict ifo file\nversion=3.0.0\nbookname={name}\nwordcount={}\nidxfilesize={}\nsametypesequence=m\n",
+                    entries.len(),
+                    index.len(),
+                ),
+            ).unwrap();
+            std::fs::write(path.with_extension("idx"), index).unwrap();
+            std::fs::write(path.with_extension("dict"), data).unwrap();
+            path
+        }
+    }
+
+    impl Drop for DictionaryFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn dictionary_settings_keep_native_order_and_bound_distinct_paths() {
+        let paths = (0..=MAX_DICTIONARIES)
+            .map(|i| PathBuf::from(format!("Dictionary {i}.ifo")))
+            .collect::<Vec<_>>();
+        let legacy = OsStr::new("Legacy dictionary.ifo");
+        assert!(DictionaryChain::from_settings(None, None).is_none());
+        for list in [None, Some(OsStr::new(""))] {
+            assert_eq!(
+                DictionaryChain::from_settings(list, Some(legacy))
+                    .unwrap()
+                    .paths,
+                [PathBuf::from(legacy)]
+            );
+        }
+        let list = env::join_paths(
+            [Path::new(""), &paths[0]]
+                .into_iter()
+                .chain(paths.iter().map(PathBuf::as_path)),
+        )
+        .unwrap();
+        let chain = DictionaryChain::from_settings(Some(&list), Some(legacy)).unwrap();
+        assert_eq!(chain.paths, paths[..MAX_DICTIONARIES]);
+        assert!(chain.cached.is_none());
+    }
+
+    #[test]
+    fn dictionary_chain_respects_priority_and_skips_damaged_definitions() {
+        let fixture = DictionaryFixture::new();
+        let primary = fixture.write(
+            "Primary dictionary",
+            &[("reef", b"First"), ("tide", b"\xff")],
+        );
+        let fallback = fixture.write(
+            "Fallback dictionary",
+            &[("reef", b"Second"), ("sea", b"Ocean"), ("tide", b"Current")],
+        );
+        let mut legacy = DictionaryChain::from_settings(None, Some(primary.as_os_str())).unwrap();
+        assert_eq!(legacy.lookup("reef"), Ok(Some("First".into())));
+        assert_eq!(legacy.lookup("sea"), Ok(None));
+        assert_eq!(legacy.lookup("tide"), Err(LookupError::Definition));
+
+        let list = env::join_paths([&primary, &fallback]).unwrap();
+        let mut chain = DictionaryChain::from_settings(Some(&list), None).unwrap();
+        assert_eq!(chain.lookup("reef"), Ok(Some("First".into())));
+        assert_eq!(chain.lookup("sea"), Ok(Some("Ocean".into())));
+        assert_eq!(chain.lookup("tide"), Ok(Some("Current".into())));
+        assert_eq!(chain.lookup("absent"), Ok(None));
+        assert_eq!(chain.cached.as_ref().unwrap().0, 0);
+
+        // A healthy primary can still answer after the fallback is removed.
+        std::fs::remove_file(fallback).unwrap();
+        assert_eq!(chain.lookup("reef"), Ok(Some("First".into())));
+        assert_eq!(chain.lookup("sea"), Err(LookupError::Io));
+    }
+
+    #[test]
+    fn dictionary_fallback_modal_excludes_time_and_restores_the_passage() {
+        use sinopia_core::PixelFormat;
+        use sinopia_statistics::FileStore;
+        use std::{cell::Cell, time::Duration};
+
+        let fixture = DictionaryFixture::new();
+        let primary = fixture.write("Primary", &[("sea", b"Wrong definition")]);
+        std::fs::write(primary.with_extension("idx"), b"damaged index").unwrap();
+        let fallback = fixture.write("Fallback", &[("sea", b"Ocean")]);
+        let list = env::join_paths([&primary, &fallback]).unwrap();
+        let mut chain = DictionaryChain::from_settings(Some(&list), None).unwrap();
+        assert_eq!(chain.lookup("missing"), Err(LookupError::Index));
+
+        let mut frame = Frame::with_format(800, 480, PixelFormat::Mono1, 48_000).unwrap();
+        let source = "Sea salt lies on the rocks.\n".repeat(60);
+        let reader = TextReader::new(source, DEFAULT_FONT, &frame, TextStyle::new(24)).unwrap();
+        let book = reader.book_id();
+        let mut screen = ReaderScreen::new(reader, DEFAULT_FONT, 24);
+        let anchor = ReadingPosition {
+            chapter: None,
+            byte_offset: 4,
+        };
+        assert!(screen.restore(anchor).unwrap());
+        let directory = fixture.0.join("statistics");
+        let stats = statistics::Statistics::new(Some(directory.clone()));
+        let seconds = Cell::new(0);
+        let start = Instant::now();
+        let mut view =
+            ReadingView::new(screen, Some(Writes::default()), false, None, stats).unwrap();
+        view.now = Box::new(|| start + Duration::from_secs(seconds.get()));
+        view.dictionary = DictionaryChain::from_settings(Some(&list), None);
+
+        view.lifecycle(Cause::Open);
+        view.draw(&mut frame);
+        let original = frame.pixels().to_vec();
+        seconds.set(5);
+        assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::Opened);
+        assert!(view.dictionary.as_ref().unwrap().cached.is_none());
+        seconds.set(30);
+        assert_eq!(view.command(Command::Select, &frame), Change::Redraw);
+        assert_eq!(
+            view.dictionary.as_ref().unwrap().cached.as_ref().unwrap().0,
+            1
+        );
+        view.draw(&mut frame);
+        let mut expected = Frame::with_format(800, 480, PixelFormat::Mono1, 48_000).unwrap();
+        let mut overlay = DictionaryOverlay::default();
+        let reader = view.screen.reader();
+        overlay.open(reader);
+        overlay.command(Command::Select, reader, &expected, DEFAULT_FONT, |word| {
+            assert_eq!(word, "Sea");
+            Ok(Some("Ocean".into()))
+        });
+        overlay.draw(reader, &mut expected, DEFAULT_FONT).unwrap();
+        assert!(
+            frame.pixels() == expected.pixels(),
+            "the overlay should render the fallback definition"
+        );
+        assert_eq!(
+            view.command(Command::Turn(Input::Next), &frame),
+            Change::None
+        );
+        seconds.set(45);
+        assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+        view.draw(&mut frame);
+        assert!(
+            frame.pixels() == original,
+            "closing should restore the original page"
+        );
+        assert_eq!(view.screen.anchor(), anchor);
+        assert!(view.store.as_ref().unwrap().0.is_empty());
+        seconds.set(47);
+        view.lifecycle(Cause::Close);
+        let (history, skipped) = FileStore::new(directory).load(book).unwrap();
+        assert_eq!(skipped, 0);
+        let totals = history.totals(None);
+        assert_eq!(totals.sessions, 1);
+        assert_eq!(totals.turns, 0);
+        assert_eq!(totals.active_ms, 7_000);
     }
 }

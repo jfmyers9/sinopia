@@ -1,9 +1,35 @@
 # Offline dictionary handoff
 
-Round two assignment E provides `sinopia_core::dictionary::StarDict` and
-`DictionaryOverlay`. The [desktop harness](../platforms/desktop/tests/dictionary.rs)
-uses generated files through the production `FileReader` adapter and sends
-the same portable commands the desktop window dispatches.
+The desktop reader uses `sinopia_core::dictionary::StarDict` and
+`DictionaryOverlay` for offline lookup. The
+[desktop harness](../platforms/desktop/tests/dictionary.rs) uses generated
+files through the production `FileReader` adapter.
+
+## Desktop configuration
+
+Set `SINOPIA_DICTIONARIES` before launching. List the `.ifo` paths in
+search order, separated by `:` on macOS and Linux or `;` on Windows. Each
+path can contain spaces. Sinopia searches the first eight distinct,
+nonempty paths. If the list is unset or contains only empty paths,
+`SINOPIA_DICTIONARY` supplies a single `.ifo` path.
+
+```sh
+SINOPIA_DICTIONARIES="/books/dicts/English.ifo:/books/dicts/Nautical Terms.ifo" cargo run --locked -p sinopia -- book.epub
+```
+
+Press **D** inside a book, move to a word with the arrows, and press
+**Enter** to look it up. **Esc** returns to the same passage. File reads
+start when you select a word. The first dictionary with a usable
+definition wins. A missing file, invalid index, or damaged entry is
+skipped so a later dictionary can provide the definition. If every lookup
+misses, the overlay shows “No definition found.” If nothing is found and
+a dictionary failed, it shows the first error.
+
+Each book view keeps the highest-priority dictionary it has successfully
+opened warm. Other dictionaries are opened only when needed and released
+after the attempt. A repeated search of a later dictionary can therefore
+require reading and validating its index again. The cache is released when
+the book closes.
 
 ## Files and limits
 
@@ -60,16 +86,14 @@ range and one bounded definition in memory.
    visibility changes. Dictionary input cannot produce a turn, jump,
    reflow or resume-position save.
 
-In the desktop reader, set `SINOPIA_DICTIONARY` to the full path of
-the `.ifo` file before launching. Press **D** inside a book to select
-a word. The dictionary opens on demand. **Esc** returns to reading. The host test exercises the handoff without a
-window server. Firmware button mapping and physical display refresh remain
-hardware integration checks.
+The host tests exercise dispatch without a window server. Firmware button
+mapping and physical display refresh remain hardware integration checks.
 
 ## Replay
 
 ```sh
 cargo test --locked -p sinopia-core --lib dictionary
+cargo test --locked -p sinopia --bin sinopia dictionary
 cargo test --locked -p sinopia --test dictionary
 cargo check --locked -p sinopia-core -p sinopia-storage -p sinopia-esp32 --target thumbv7em-none-eabi
 ```
@@ -80,3 +104,9 @@ definition, blocked page gestures and byte-for-byte return to the reading
 frame. It verifies the same interior anchor and checks that no command
 reached the turn/save gate. A streamed EPUB test checks chapter-local
 offsets after a turn.
+
+The desktop binary tests check native path order, the legacy setting,
+misses, damaged indexes and entries, and the fallback definition rendered
+through `ReadingView`. The fallback test verifies that the time spent
+inside the modal is excluded from persisted reading statistics and that
+dismissal preserves the anchor without a page turn or a progress write.
