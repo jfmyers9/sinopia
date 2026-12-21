@@ -25,6 +25,37 @@ until both marks are cleared, including after removal. Search checks up to
 five entries per task and stops between batches if you change the search
 or close the library. These operations read only metadata.
 
+## Check reading statistics
+
+Press **S** or choose **Reading statistics**. Tab between views, press
+Enter or Space to select one, and press Escape to resume reading.
+
+- **This book** shows active time, page turns, session count, average
+  session time and the last seven local days. It includes your current
+  activity and keeps up to 64 sessions per book.
+- **Session** shows time and turns since you opened this book. Changing
+  the layout keeps the session. Switching books or reloading ends it.
+- **All books** combines saved history in this browser, including books
+  removed from the library and files you never added. Renaming a file
+  keeps the same book identity. The average divides total active time by
+  the number of sessions across those books.
+
+Opening the dialog pauses reading and saves any activity as usual. Changing
+views leaves your passage, page turns and saved data intact. Hidden time is
+excluded and idle time counts for up to five minutes. The week uses the local
+date when the dialog opened. Time without a date counts toward overall totals.
+
+If saving fails, the book and session views still show activity in memory.
+**All books** flags unsaved activity and counts only saved checkpoints. It
+reports skipped damaged records and offers **Retry** if storage is unavailable.
+
+The scan checks up to 16 local storage keys per task and decodes at most
+one book's statistics (64 records of up to 4 KiB each). It keeps the running
+totals and one ID per history to prevent double counting. It never reads book
+files. Switching views or closing the dialog cancels the next batch. Another
+tab can change saved values during a scan. Select **All books** again to
+refresh the totals.
+
 ## Customize the page
 
 Open **Reading settings** (Aa) to adjust EPUB or plain text. **Font**

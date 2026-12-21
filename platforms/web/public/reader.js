@@ -59,6 +59,7 @@ for (const [key, panel] of Object.entries(panels)) {
 function finishDialog() {
   if (tools.open || !activeTool) return;
   if (activeTool === 'dictionary') dictionary.close();
+  if (activeTool === 'statistics') statistics.dismiss();
   $(activeTool + '-panel').hidden = true;
   activeTool = undefined;
   visibility();
