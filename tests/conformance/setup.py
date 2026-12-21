@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 
-from bookorbit import AUTH, BASIC, CATALOG, KEY, PULL, REVIEW, SIM, trial
+from bookorbit import AUTH, BASIC, CATALOG, KEY, PULL, PUSH, REVIEW, SIM, trial
 
 START = "connect select input select "
 REMEMBER = START + "down select "
@@ -59,6 +59,33 @@ class Setup(unittest.TestCase):
 
     def test_first_launch(self):
         self.connected(False)
+
+    def test_download_then_read_with_sync_using_the_two_in_app_logins(self):
+        with trial("x4-pro") as s:
+            # crengine's 24 px page 4 starts at "other key." in the second
+            # chapter. The percentage points elsewhere so a guess cannot pass.
+            s.server.remote.update(
+                progress="/body[1]/DocFragment[3]/body[1]/p[5]/text()[1].34",
+                percentage=0.01,
+            )
+            login = REMEMBER + LOGIN + "down " + LOGIN
+            download = "back select select down select "
+            read = "connect down down down select select select "
+            calls = self.replay(s, login + download + read + "back select",
+                                [s.args[-1], *ACCOUNTS])
+            self.assertEqual(calls, [("GET", p) for p in
+                                     (CATALOG, AUTH, CATALOG, "/clock.epub", AUTH, PULL, PULL)])
+            self.assertEqual(s.save.read_text(), "2:1:448")
+            self.assertFalse(s.server.bad_auth)
+            # A fresh process has no in-memory credentials. Use only the
+            # progress login for this reading and upload on clean exit.
+            keys = SETTINGS + "down " + LOGIN + "back " + read.removeprefix("connect ") + "right"
+            calls = self.replay(s, keys, ACCOUNTS[2:])
+            self.assertEqual(calls[-3:], [("GET", PULL), ("PUT", PUSH), ("GET", PULL)])
+            self.assertEqual(calls.count(("PUT", PUSH)), 1)
+            self.assertEqual(s.turns(), 1)
+            self.assertNotEqual(s.save.read_text(), "2:1:448")
+            self.assertFalse(s.server.bad_auth)
 
     @unittest.skipUnless(os.environ.get("SINOPIA_TEST_WINDOW") == "1", "native display required")
     def test_window(self):
