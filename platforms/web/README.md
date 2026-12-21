@@ -25,6 +25,44 @@ until both marks are cleared, including after removal. Search checks up to
 five entries per task and stops between batches if you change the search
 or close the library. These operations read only metadata.
 
+## Import from BookOrbit
+
+Serve Sinopia on a trusted HTTPS origin that also serves BookOrbit's
+`/api/v1/opds` directly. The local test server at `http://127.0.0.1`
+supports anonymous browsing only. The separate **Shared shelf** action
+keeps its own host and path restrictions.
+
+1. Choose **Library** (L) → **BookOrbit**. Check the displayed endpoint.
+   **Browse catalog** sends the first request. If the server returns
+   HTTP 401 over HTTPS, enter dedicated OPDS credentials and choose
+   **Sign in**. The reader uses HTTP Basic in memory for this catalog
+   visit. Back to library, Escape, a successful import or leaving the
+   page clears the credentials from the reader.
+2. Choose a section, **Next page**, **Previous page**, **Up one level**
+   or **Catalog home**. Up, Down, Home and End move among results.
+   **Cancel** stops a download. **Retry** repeats the selected request.
+3. Choose **Import** on a title to download and save that EPUB. Sinopia
+   checks the publication and lays out its first chapter before saving.
+   The library opens with the new copy selected. An existing book with
+   the same identity stays intact. Opening a saved copy uses local
+   progress and works without the catalog once the reader is loaded.
+
+Requests use only this origin, omit cookies and referrers, reject redirects
+and time out after two minutes. Sinopia sends no reading state. It accepts
+UTF-8 OPDS 1 Atom feeds with subsection and page links under the OPDS
+path, numeric pagination, and EPUB acquisitions at `<numeric-id>/download`
+with optional numeric `fileId` and `variant=original`. Other formats,
+external or signed URLs and search templates are skipped. Feeds using
+DTDs or `xml:base` are rejected. Only the EPUB file, named by book ID,
+and its own metadata enter the saved library.
+
+Each request counts decoded bytes as it streams. A feed can contain up to
+512 KiB, 8,192 elements, 256 entries and 256 actions. An EPUB can contain
+up to 64 MiB. A missing length or compression reserves the full buffer.
+These limits exclude browser transport, XML DOM, WASM and File copies.
+Cancellation is checked between chunks and before queuing the atomic
+library write. Parsing and first-chapter layout run synchronously.
+
 ## Open a shared book over Tailscale
 
 Open the reader at the publisher's HTTPS Serve address on a device already

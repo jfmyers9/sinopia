@@ -1,6 +1,6 @@
-// The host owns the dialog and all reader transitions. Only the Add button
-// hands file contents to storage. The shelf itself uses metadata throughout.
-export function createLibrary({ root, store, openFile, notify, matches, shared }) {
+// The host owns the dialog and all reader transitions. Only explicit Add
+// and Import actions hand file contents to storage.
+export function createLibrary({ root, store, openFile, notify, matches, shared = [] }) {
   const doc = root.ownerDocument;
   const dialog = root.closest('dialog');
   let book, books, opening, searchTimer;
@@ -107,7 +107,7 @@ export function createLibrary({ root, store, openFile, notify, matches, shared }
   function busy(message, loading = false) {
     // A first catalog read can finish behind the shared shelf. A local
     // book open or write must settle before switching views.
-    if (shared) shared.disabled = !loading;
+    for (const button of shared) button.disabled = !loading;
     root.setAttribute('aria-busy', 'true');
     status.textContent = message;
     retry.hidden = true;
@@ -118,7 +118,7 @@ export function createLibrary({ root, store, openFile, notify, matches, shared }
   }
 
   function ready(message) {
-    if (shared) shared.disabled = false;
+    for (const button of shared) button.disabled = false;
     root.setAttribute('aria-busy', 'false');
     updateCurrent();
     controls.hidden = !books?.length;
@@ -240,12 +240,16 @@ export function createLibrary({ root, store, openFile, notify, matches, shared }
     if (active(token)) await load(token, message, index, field);
   }
 
-  function show() {
+  function show({ imported } = {}) {
     books = undefined;
     updateCurrent();
     list.replaceChildren();
     busy('Loading saved books…', true);
-    return load(++generation);
+    if (imported === undefined) return load(++generation);
+    search.value = '';
+    filter.value = 'all';
+    sort.value = 'recent';
+    return load(++generation, imported ? 'Book imported.' : 'Already in library.', imported ? 0 : undefined);
   }
 
   async function change(item, index = 0) {
@@ -318,5 +322,9 @@ export function createLibrary({ root, store, openFile, notify, matches, shared }
     event.preventDefault();
     buttons[next]?.focus();
   };
-  return { current, show };
+  function importBook(entry, signal) {
+    return write(() => store.save(entry, { ifAbsent: true, signal }));
+  }
+
+  return { current, show, importBook };
 }

@@ -141,14 +141,19 @@ export class BookStore {
     });
   }
 
-  async save({ id, name, title, author, file }) {
+  async save({ id, name, title, author, file }, { ifAbsent = false, signal } = {}) {
     if (!(file instanceof File)) throw new TypeError('Expected a File.');
     const entry = metadata({ id, name, title, author, size: file.size });
     return withCatalog([catalog, files], 'readwrite', (books, tx) => {
+      // Check cancellation and duplicates inside the serialized transaction,
+      // immediately before committing the file and its catalog entry together.
+      signal?.throwIfAborted();
+      if (ifAbsent && books.some(book => book.id === entry.id)) return false;
       const next = [entry, ...books.filter(book => book.id !== entry.id)];
       checkCapacity(next);
       tx.objectStore(files).put(file, entry.id);
       tx.objectStore(catalog).put(next, recent);
+      return true;
     });
   }
 
