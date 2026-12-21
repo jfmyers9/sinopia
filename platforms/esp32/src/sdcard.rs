@@ -13,7 +13,7 @@ use alloc::{
     string::{String, ToString},
 };
 use library::Browser;
-pub use library::Shelf;
+pub use library::{Shelf, ShelfLabels};
 use sinopia_core::{
     BookId, Display, EpubError, Frame, ProgressStore, Publication, ReadingPosition, TextReader,
     TextStyle,
@@ -221,8 +221,22 @@ impl<'a> Session<'a> {
     where
         D::Error: core::error::Error + 'static,
     {
+        self.press_with_shelf_labels(frame, display, button, &ShelfLabels::BUTTONS)
+    }
+
+    /// Use host-specific shelf hints without changing dispatch or persistence.
+    pub fn press_with_shelf_labels<D: Display>(
+        &mut self,
+        frame: &mut Frame,
+        display: &mut D,
+        button: Button,
+        labels: &ShelfLabels,
+    ) -> Result<Change>
+    where
+        D::Error: core::error::Error + 'static,
+    {
         if self.library_open() {
-            return self.browse(frame, display, button);
+            return self.browse(frame, display, button, labels);
         }
         let previous = self.screen.anchor();
         let (change, effects) = if button == Button::Tools && self.screen.menu_open() {
@@ -235,7 +249,7 @@ impl<'a> Session<'a> {
             dispatch(&mut self.policy, &mut self.screen, frame, command)?
         };
         if change == Change::Exit {
-            return self.browse(frame, display, button);
+            return self.browse(frame, display, button, labels);
         }
         if effects.refresh == Refresh::None {
             return Ok(change);
