@@ -1,4 +1,5 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":tests.bzl", "cli_test")
 
 _APP = glob(["src/**/*.rs"], exclude = ["src/lib.rs", "src/networking/**"])
@@ -92,16 +93,18 @@ _TEST_DEPS = [
 
 rust_test(
     name = "window_tests",
+    size = "small",
     crate = ":sinopia",
     crate_features = ["window"],
     compile_data = _FIXTURES + ["//:reading_trace"],
     data = _TEST_FILES,
     rustc_env = {"CARGO_MANIFEST_DIR": "platforms/desktop"},
-    deps = _TEST_DEPS,
+    deps = _TEST_DEPS + ["//tools/koreader/kosync:sinopia_kosync"],
 )
 
 rust_test(
     name = "device_parity",
+    size = "small",
     srcs = ["tests/device_parity.rs"],
     compile_data = ["//:sample_book"],
     rustc_flags = _FLAGS,
@@ -113,6 +116,7 @@ rust_test(
 
 rust_test(
     name = "dictionary",
+    size = "small",
     srcs = ["tests/dictionary.rs"],
     data = _FIXTURES,
     rustc_env = {"CARGO_MANIFEST_DIR": "platforms/desktop"},
@@ -165,4 +169,60 @@ rust_binary(
     compile_data = _FIXTURES + ["benches/fixtures.py"],
     rustc_flags = _FLAGS,
     deps = _READER + _TEST_DEPS,
+)
+
+# Cargo examples can use dev dependencies. Keep the standalone sync tool
+# out of the reader's production dependency graph.
+rust_binary(
+    name = "sync",
+    testonly = True,
+    srcs = glob(["examples/sync/*.rs"]),
+    crate_features = ["networking"],
+    rustc_flags = _FLAGS,
+    deps = [
+        ":catalog",
+        "//crates/sinopia-core:sinopia_core",
+        "//crates/sinopia-storage:sinopia_storage",
+        "//tools/koreader/kosync:sinopia_kosync",
+    ],
+)
+
+rust_test(
+    name = "sync_tests",
+    size = "small",
+    crate = ":sync",
+    compile_data = _FIXTURES,
+    crate_features = ["networking"],
+    deps = [
+        "@desktop//allocation-counter",
+        "@desktop//tempfile",
+    ],
+)
+
+sh_test(
+    name = "sync_review",
+    size = "small",
+    srcs = ["tests/sync_review.py"],
+    data = [":sync", "//:sample_book"],
+    env = {
+        "SINOPIA_TEST_EPUB": "$(rootpath //:sample_book)",
+        "SINOPIA_TEST_SYNC_BINARY": "$(rootpath :sync)",
+    },
+    tags = ["requires-network"],
+)
+
+sh_test(
+    name = "native_resume",
+    srcs = ["tests/native_resume.sh"],
+    args = [
+        "$(rootpath tests/native_resume.py)",
+        "$(rootpath :sinopia)",
+    ],
+    data = [
+        ":sinopia",
+        "tests/native_resume.py",
+        "tests/fixtures/the-tide-clock.epub",
+    ],
+    tags = ["local", "manual"],
+    target_compatible_with = ["@platforms//os:linux"],
 )

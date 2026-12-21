@@ -1,0 +1,19 @@
+name: Bazel desktop
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install X11 test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            imagemagick libxcursor1 libxi6 libxkbcommon-x11-0 xauth xdotool xvfb
+      - run: bazelisk test //... --test_output=errors
+      - run: bazelisk test //platforms/desktop:native_resume --test_output=errors
+      - run: bazelisk run //platforms/desktop:sinopia -- examples/the-tide-clock.epub --output "$RUNNER_TEMP/page.pgm"

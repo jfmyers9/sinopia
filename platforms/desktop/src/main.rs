@@ -155,6 +155,11 @@ fn open_screen<'a>(
 }
 
 fn run() -> Result<()> {
+    // Bazel launches in the runfiles tree. Resolve books and exports relative
+    // to the directory where the user invoked the reader.
+    if let Some(directory) = env::var_os("BUILD_WORKING_DIRECTORY") {
+        env::set_current_dir(directory)?;
+    }
     let mut args = env::args_os().skip(1).peekable();
     if let Some(mode @ ("--opds" | "--opds-device")) = args.peek().and_then(|arg| arg.to_str()) {
         #[cfg(not(feature = "networking"))]
