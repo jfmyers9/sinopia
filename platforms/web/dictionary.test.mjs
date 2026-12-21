@@ -5,7 +5,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 const out = resolve(process.env.CARGO_TARGET_DIR || 'target', 'web');
-const { initSync, DictionaryImport, Reader } = await import(pathToFileURL(resolve(out, 'sinopia_web.js')));
+const { initSync, DictionaryImport, Reader, WebDictionary } = await import(pathToFileURL(resolve(out, 'sinopia_web.js')));
 const { createDictionary } = await import(pathToFileURL(resolve(out, 'dictionary.mjs')));
 initSync({ module: readFileSync(resolve(out, 'sinopia_web_bg.wasm')) });
 
@@ -66,6 +66,8 @@ function dialog() {
     createElement(tag) {
       const node = {
         tag, children: [], ownerDocument: document, classList: { add() {} },
+        focus() { document.activeElement = this; },
+        click() { if (!this.disabled && !this.hidden) this.onclick?.(); },
         setAttribute(key, value) { this[key] = value; },
         append(...items) { this.children.push(...items); },
         replaceChildren() { this.children = []; this.value = ''; },
@@ -78,12 +80,21 @@ function dialog() {
   const root = document.createElement('div');
   const api = createDictionary({ root, notify: message => warnings.push(message) });
   const picker = elements.find(node => node.type === 'file');
-  const words = elements.find(node => node.tag === 'select');
+  const [words, sources] = elements.filter(node => node.tag === 'select');
+  const add = elements.find(node => node.textContent === 'Choose files');
+  const replace = elements.find(node => node.textContent === 'Replace files');
+  const remove = elements.find(node => node.textContent === 'Remove');
+  const stop = elements.find(node => node.textContent === 'Cancel import');
   const lookup = elements.find(node => node.textContent === 'Look up');
   const result = elements.find(node => node.className === 'dictionary-result');
   return {
-    ...api, warnings, words, result, lookup,
-    importFiles(files) {
+    ...api, warnings, words, result, lookup, sources, add, remove, replace, stop,
+    select(index) {
+      sources.value = String(index);
+      sources.onchange();
+    },
+    importFiles(files, overwrite = false) {
+      if (overwrite) replace.click();
       picker.files = files;
       return picker.onchange();
     },
@@ -215,4 +226,116 @@ test('a late file read cannot replace a newer import or report a stale failure',
   await pending;
   assert.deepEqual(view.warnings, []);
   assert.equal(view.find('Sea'), 'New');
+});
+
+test('four named sources support repeated lookup, replacement and prompt WASM release', async t => {
+  const view = dialog();
+  const free = t.mock.method(WebDictionary.prototype, 'free');
+  const lookup = t.mock.method(WebDictionary.prototype, 'lookup');
+  view.show('Sea Tide');
+  for (const name of ['Pocket', 'Pocket', '<i>water</i>', 'Fourth']) {
+    const n = view.sources.length;
+    await view.importFiles(fixture([['sea', 'Sea ' + n], ['tide', 'Tide ' + n]], name).files);
+    assert.equal(view.sources.value, String(n));
+    assert.equal(view.result.textContent, '');
+    assert.equal(view.find('Sea'), 'Sea ' + n);
+    assert.equal(view.find('Tide'), 'Tide ' + n);
+  }
+  assert.equal(view.add.disabled, true);
+  assert.deepEqual(view.sources.children.map(node => node.textContent),
+    ['1 · Pocket', '2 · Pocket', '3 · <i>water</i>', '4 · Fourth']);
+  const extra = fixture([['sea', 'Extra']]);
+  const reads = t.mock.method(extra.files[1], 'slice');
+  await view.importFiles(extra.files);
+  assert.equal(reads.mock.callCount(), 0);
+  assert.match(view.result.textContent, /Remove or replace/);
+  assert.equal(view.find('Tide'), 'Tide 3');
+  view.select(1);
+  assert.equal(view.result.textContent, '');
+  assert.equal(view.words.value, 'Tide');
+  assert.equal(view.find('Tide'), 'Tide 1');
+  const old = lookup.mock.calls.at(-1).this;
+  await view.importFiles(fixture([['tide', 'A'], ['sea', 'B']]).files, true);
+  assert.match(view.result.textContent, /index/);
+  assert.equal(free.mock.callCount(), 0);
+  assert.equal(view.find('Sea'), 'Sea 1');
+  await view.importFiles(extra.files, true);
+  assert.equal(free.mock.callCount(), 1);
+  assert.equal(free.mock.calls[0].this, old);
+  assert.equal(view.result.textContent, '');
+  assert.equal(view.sources.length, 4);
+  assert.equal(view.find('Sea'), 'Extra');
+  view.close();
+  view.show('Sea Tide');
+  assert.equal(view.find('Sea'), 'Extra');
+  view.remove.click();
+  assert.equal(free.mock.callCount(), 2);
+  assert.equal(view.add.disabled, false);
+  assert.equal(view.result.textContent, '');
+  assert.equal(view.find('Sea'), 'Sea 2');
+  view.dispose();
+  view.dispose();
+  assert.equal(new Set(free.mock.calls.map(call => call.this)).size, 5);
+  assert.equal(free.mock.callCount(), 5);
+  assert.equal(view.sources.length, 0);
+  assert.equal(view.lookup.disabled, true);
+});
+
+test('a replacement counts its predecessor against 64 MiB before any new read', async () => {
+  const view = dialog();
+  view.show('Sea');
+  const { files } = fixture([['sea', 'Ocean']]);
+  // A real 24 MiB WASM payload. Supply repeated local chunks without a
+  // second full JS allocation. Only the first five bytes are indexed.
+  const MiB = 1024 * 1024;
+  const zeros = new ArrayBuffer(256 * 1024);
+  const first = zeros.slice(0);
+  new Uint8Array(first).set(Buffer.from('Ocean'));
+  files[0] = {
+    name: 'Pocket.dict', size: 24 * MiB,
+    slice(start) { return { arrayBuffer: async () => start ? zeros : first }; },
+  };
+  await view.importFiles(files);
+  assert.equal(view.find('Sea'), 'Ocean');
+  let reads = 0;
+  const fake = (ext, size) => ({ name: 'Large.' + ext, size, slice() { reads++; throw Error('read'); } });
+  const large = [fake('ifo', 1), fake('idx', 8 * MiB), fake('dict', 32 * MiB)];
+  for (const replace of [false, true]) {
+    await view.importFiles(large, replace);
+    assert.match(view.result.textContent, /64 MiB/);
+    assert.equal(reads, 0);
+    assert.equal(view.find('Sea'), 'Ocean');
+  }
+  view.remove.click();
+  assert.equal(view.lookup.disabled, true);
+  assert.equal(view.add.textContent, 'Choose files');
+  await view.importFiles(large);
+  assert.equal(reads, 1);
+});
+
+test('Cancel import drops a pending replacement even if a data slice resolves later', async t => {
+  const view = dialog();
+  view.show('Sea Tide');
+  await view.importFiles(fixture([['sea', 'Ocean']]).files);
+  assert.equal(view.find('Sea'), 'Ocean');
+  const release = t.mock.method(DictionaryImport.prototype, 'free');
+  const blocked = Promise.withResolvers();
+  const data = Promise.withResolvers();
+  const { files, dict } = fixture([['sea', 'Late']]);
+  files[0].slice = () => ({ arrayBuffer() { blocked.resolve(); return data.promise; } });
+  const loading = view.importFiles(files, true);
+  await blocked.promise;
+  assert.equal(view.stop.hidden, false);
+  assert.equal(view.result.textContent, '');
+  assert.equal(view.lookup.disabled, true);
+  view.stop.click();
+  assert.equal(release.mock.callCount(), 1);
+  assert.equal(view.find('Sea'), 'Ocean');
+  data.resolve(dict);
+  await loading;
+  assert.equal(release.mock.callCount(), 1);
+  assert.equal(view.result.textContent, 'Ocean');
+  assert.equal(view.sources.length, 1);
+  assert.deepEqual(view.warnings, []);
+  view.dispose();
 });
