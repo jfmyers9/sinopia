@@ -305,6 +305,39 @@ panels, flash or FAT power-loss behavior, live clients or persisted undo
 across process exit. Both adapter dependencies are test-only. Keep the
 standalone lockfile in sync if their feature dependencies change.
 
+## Interrupted SD transfers
+
+Run the [recovery tests](tests/protocol/recovery.rs) from this directory.
+
+```sh
+cargo test --locked --offline --test protocol restore::hosts::recovery
+```
+
+Both service profiles use a fake sender and simulated verification. The
+tests exercise the real reviewed restore, undo and FAT progress writer in
+a temporary directory. A directory at the backup path forces rotation to
+fail after the writer has staged the complete record.
+
+- A failed restore leaves `2:1:439` in the primary and `2:0:54` in `.new`.
+  Losing the next confirmation GET or supplying two pointers for the
+  target leaves both files intact. Each restart opens “need the other key.”
+  A fresh, unambiguous review and confirmation restores “sea went missing”.
+- After a failed undo, the test moves the primary to `.bak` to model a reset
+  between the two renames. The SD session and a fresh store recover byte 54
+  of chapter 0. A queued restore still expects the old position in `.new`.
+  It returns `Changed` and leaves both recovery files intact.
+
+Each restart renders a 480 × 800 Mono1 page from the SD copy of *The Tide
+Clock*. The check reads the visible text at the session's exact anchor
+and compares it with a fixed excerpt. Deliberately saving byte 55 instead
+of 54 produces identical pixels but starts at “ea went missing”. The text
+and anchor checks both detect the error.
+
+These are host filesystem tests. The reset is a modeled file state, with
+no physical power cut, panel or live service. Comparing the two frames
+uses 96,000 bytes of pixel data, excluding EPUB, layout, fonts, text and
+test runtime allocations.
+
 ## Portable review policy
 
 Enable the optional `sync` feature of [sinopia-reader](../../../crates/sinopia-reader/src/sync.rs).
