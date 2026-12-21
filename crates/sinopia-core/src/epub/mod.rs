@@ -131,12 +131,12 @@ impl Epub {
     fn metadata<R: ReadAt<Error: fmt::Display>>(
         files: &mut Files<'_, R>,
     ) -> Result<(Self, Vec<String>)> {
-        Self::metadata_with(files, |_| Ok(()))
+        Self::metadata_with::<_, false>(files, |_| Ok(()))
     }
 
     // Sync also needs the original itemref ordinals, before the reader
     // filters out non-linear documents. Do not retain them on every book.
-    fn metadata_with<R: ReadAt<Error: fmt::Display>>(
+    fn metadata_with<R: ReadAt<Error: fmt::Display>, const ALL_REFS: bool>(
         files: &mut Files<'_, R>,
         mut observe: impl FnMut(&Event<'_, '_>) -> Result<()>,
     ) -> Result<(Self, Vec<String>)> {
@@ -167,7 +167,7 @@ impl Epub {
         })?;
         let path = path.ok_or(EpubError::Package)?;
         let mut book = Self::empty();
-        let spine = book.parse_package(&path, files.limits, |visit| {
+        let spine = book.parse_package::<ALL_REFS>(&path, files.limits, |visit| {
             files.walk(&path, |event| {
                 observe(&event)?;
                 visit(event)
@@ -217,10 +217,10 @@ impl Epub {
 
     #[cfg(test)]
     fn package(&mut self, path: &str, xml: &str) -> Result<Vec<String>> {
-        self.parse_package(path, EpubLimits::default(), |visit| walk(xml, visit))
+        self.parse_package::<false>(path, EpubLimits::default(), |visit| walk(xml, visit))
     }
 
-    fn parse_package(
+    fn parse_package<const ALL_REFS: bool>(
         &mut self,
         path: &str,
         limits: EpubLimits,
@@ -264,7 +264,7 @@ impl Epub {
                         manifest.try_reserve(1).map_err(|_| EpubError::Limit)?;
                         manifest.push((strings.copy(id)?, strings.copy(href)?, xhtml));
                     }
-                    ("spine", "itemref") if tag.attr("linear") != Some("no") => {
+                    ("spine", "itemref") if ALL_REFS || tag.attr("linear") != Some("no") => {
                         if order.len() >= limits.spine_items {
                             return Err(EpubError::Limit);
                         }

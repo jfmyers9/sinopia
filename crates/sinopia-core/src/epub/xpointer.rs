@@ -2,6 +2,15 @@
 //! a chapter counts linear XHTML only, and a text offset counts Unicode
 //! scalars within one sibling text node. Never infer a position from a
 //! percentage, search for similar prose, or snap to a nearby character.
+//!
+//! Each synchronous call parses the bounded ZIP index and package, then
+//! streams one XHTML resource to EOF (including CRC and sibling checks).
+//! Default EPUB limits apply, including 4096 spine references and 8 MiB
+//! expanded per chapter. In addition to the shared decoder and metadata,
+//! retain at most 64 open levels with 64 distinct child names each (64 bytes
+//! per name), one 1 KiB path and the flow's current output. No chapter copy,
+//! DOM or per-character index. Child lookup costs at most 64 comparisons
+//! per element. Schedule or cancel between calls, outside the display loop.
 use super::{
     Borrowed, Epub, EpubError, EpubLimits, Event, Files, Result,
     xhtml::{Flow, Output},
@@ -32,8 +41,8 @@ impl<'a> Step<'a> {
         let (name, ordinal) = match part.split_once('[') {
             None => (part, None),
             Some((name, index)) => {
-                let n = number(index.strip_suffix(']')?)?;
-                (name, Some(n.checked_sub(1)? + 1))
+                let n = number(index.strip_suffix(']')?).filter(|&n| n > 0)?;
+                (name, Some(n))
             }
         };
         if name.is_empty() || name.len() > MAX_NAME || name.contains(']') {
@@ -139,7 +148,7 @@ fn convert(epub: &[u8], target: Target<'_>) -> Result<Found> {
     let (mut fragments, mut linear) = (0, 0);
     let mut selected = None;
     let mut spine = false;
-    let (_, paths) = Epub::metadata_with(&mut files, |event| {
+    let (_, paths) = Epub::metadata_with::<_, true>(&mut files, |event| {
         if let Event::Open(tag) = event {
             if tag.name == "spine" {
                 if spine || tag.parent != "package" {
@@ -149,9 +158,6 @@ fn convert(epub: &[u8], target: Target<'_>) -> Result<Found> {
             }
             if tag.parent == "spine" && tag.name == "itemref" {
                 fragments += 1;
-                if tag.attr("idref").is_none() {
-                    return Err(EpubError::Package);
-                }
                 match tag.attr("linear") {
                     Some("no") => return Ok(()),
                     None | Some("yes") => (),
@@ -168,7 +174,8 @@ fn convert(epub: &[u8], target: Target<'_>) -> Result<Found> {
         }
         Ok(())
     })?;
-    if linear != paths.len()
+    if fragments != paths.len()
+        || paths.iter().any(|path| !files.contains(path))
         || fragments != 1 && matches!(target, Target::Remote { fragment: None, .. })
     {
         return Err(EpubError::Package);
@@ -176,8 +183,8 @@ fn convert(epub: &[u8], target: Target<'_>) -> Result<Found> {
     let (chapter, fragment) = selected.ok_or(EpubError::Chapter)?;
     let mut scan = Scan::default();
     let mut xml = Fragments::default();
-    files.blocks(&paths[chapter], limits.chapter_bytes, |block, done| {
-        xml.feed(block, done, |event| scan.event(&target, fragment, event))
+    files.blocks(&paths[fragment - 1], limits.chapter_bytes, |block, done| {
+        xml.feed_with::<true>(block, done, |event| scan.event(&target, fragment, event))
     })?;
     scan.flow.finish()?;
     if scan.pending_space {
@@ -201,13 +208,13 @@ struct Level {
     children: Vec<(String, usize)>,
     active: usize,
     text: usize,
-    scalar: Option<usize>,
+    node: Option<Text>,
+    uncertain_numbering: bool,
     matched: bool,
 }
 
 impl Level {
     fn child(&mut self, name: &str) -> Result<usize> {
-        self.scalar = None;
         self.active = match self.children.iter().position(|(n, _)| n == name) {
             Some(i) => i,
             None => {
@@ -228,6 +235,17 @@ impl Level {
         *count += 1;
         Ok(*count)
     }
+}
+
+// One logical text node can span many inflater blocks. Wait for its end:
+// later whitespace may make the apparent match unsafe, and crengine may
+// discard whitespace-only nodes when numbering subsequent siblings.
+#[derive(Default)]
+struct Text {
+    scalars: usize,
+    prose: bool,
+    drift: bool,
+    candidate: Option<(usize, usize)>,
 }
 
 #[derive(Default)]
@@ -266,6 +284,11 @@ impl Scan {
     fn feed(&mut self, event: Event<'_, '_>) -> Result<()> {
         self.output.text.clear();
         self.output.headings.clear();
+        if self.pending_space
+            && matches!(&event, Event::Text(s) if s.as_bytes().first().is_some_and(u8::is_ascii_whitespace))
+        {
+            return Err(EpubError::Xml);
+        }
         self.flow.event(&mut self.output, event)?;
         let emitted = &self.output.text;
         if self.pending_space && !emitted.is_empty() {
@@ -278,9 +301,77 @@ impl Scan {
         Ok(())
     }
 
+    fn finish_text(&mut self, fragment: usize) -> Result<()> {
+        let Some(parent) = self.levels.last_mut() else {
+            return Ok(());
+        };
+        let Some(node) = parent.node.take() else {
+            return Ok(());
+        };
+        parent.uncertain_numbering |= !node.prose;
+        if let Some((byte, scalar)) = node.candidate {
+            if node.drift || parent.uncertain_numbering || self.found.is_some() {
+                return Err(EpubError::Xml);
+            }
+            self.found = Some((byte, self.path(fragment, scalar)?));
+        }
+        Ok(())
+    }
+
+    fn text(&mut self, target: &Target<'_>, text: &str) -> Result<()> {
+        let depth = self.levels.len() - 1;
+        let leaf = &mut self.levels[depth];
+        if text.is_empty() {
+            // A comment or processing instruction between elements is
+            // harmless. Inside text it may split or merge sibling nodes.
+            leaf.uncertain_numbering |= leaf.node.is_some();
+            return Ok(());
+        }
+        if leaf.node.is_none() {
+            leaf.text += 1;
+        }
+        let mut node = leaf.node.take().unwrap_or_default();
+        node.prose |= text
+            .chars()
+            .any(|c| !c.is_ascii_whitespace() && c != '\u{ad}');
+        if leaf.matched && target.matches(depth, "text()", leaf.text)? && self.found.is_none() {
+            for ch in text.chars() {
+                let delayed = ch == ' ' && self.flow.source_space();
+                self.feed(Event::Text(ch.encode_utf8(&mut [0; 4])))?;
+                // An omitted, merged or replaced scalar invalidates offsets
+                // in this node. Never count the generated gap or list bullet.
+                if !delayed && !self.output.text.ends_with(ch) || matches!(ch, '\r' | '\n' | '\t') {
+                    node.drift = true;
+                }
+                if !node.drift {
+                    let byte = self.bytes - if delayed { 0 } else { ch.len_utf8() };
+                    let hit = match target {
+                        Target::Local { byte: wanted, .. } => byte == *wanted,
+                        Target::Remote { scalar, .. } => node.scalars == *scalar,
+                    };
+                    if hit {
+                        node.candidate = Some((byte, node.scalars));
+                        self.pending_space = delayed;
+                    }
+                }
+                node.scalars += 1;
+            }
+        } else {
+            self.feed(Event::Text(text))?;
+        }
+        self.levels[depth].node = Some(node);
+        Ok(())
+    }
+
     fn event(&mut self, target: &Target<'_>, fragment: usize, event: Event<'_, '_>) -> Result<()> {
         let depth = self.levels.len();
+        if !matches!(event, Event::Text(_)) {
+            self.finish_text(fragment)?;
+        }
         match &event {
+            Event::Open(tag) if tag.parent.is_empty() != (tag.name == "html") => {
+                return Err(EpubError::Xml);
+            }
             Event::Open(tag) if depth > 0 || tag.name == "body" => {
                 if depth == MAX_DEPTH {
                     return Err(EpubError::Limit);
@@ -301,35 +392,7 @@ impl Scan {
                 self.levels.pop();
             }
             Event::Text(text) if depth > 0 && self.flow.visible() => {
-                let leaf = &mut self.levels[depth - 1];
-                let start = leaf.scalar.unwrap_or_else(|| {
-                    leaf.text += 1;
-                    0
-                });
-                leaf.scalar = Some(start + text.chars().count());
-                if leaf.matched && target.matches(depth - 1, "text()", leaf.text)? {
-                    for (i, ch) in text.chars().enumerate() {
-                        self.feed(Event::Text(ch.encode_utf8(&mut [0; 4])))?;
-                        let pending = ch == ' ' && self.output.text.is_empty();
-                        if !pending && !self.output.text.ends_with(ch) {
-                            continue;
-                        }
-                        let byte = self.bytes - if pending { 0 } else { ch.len_utf8() };
-                        let scalar = start + i;
-                        let hit = match target {
-                            Target::Local { byte: wanted, .. } => byte == *wanted,
-                            Target::Remote { scalar: wanted, .. } => scalar == *wanted,
-                        };
-                        if hit {
-                            if self.found.is_some() {
-                                return Err(EpubError::Xml);
-                            }
-                            self.found = Some((byte, self.path(fragment, scalar)?));
-                            self.pending_space = pending;
-                        }
-                    }
-                    return Ok(());
-                }
+                return self.text(target, text);
             }
             _ => {}
         }
@@ -338,32 +401,4 @@ impl Scan {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::Publication;
-
-    const SAMPLE: &[u8] = include_bytes!("../../tests/fixtures/the-tide-clock.epub");
-
-    #[test]
-    fn synthetic_text_positions_match_the_actual_epub() {
-        let book = Publication::open(SAMPLE).unwrap();
-        for row in include_str!("../../../../tools/koreader/synthetic.tsv")
-            .lines()
-            .skip(1)
-        {
-            let mut fields = row.split('\t');
-            let chapter = fields.next().unwrap().parse().unwrap();
-            let byte_offset = fields.next().unwrap().parse().unwrap();
-            let pointer = fields.next().unwrap();
-            let expected = ReadingPosition {
-                chapter: Some(chapter),
-                byte_offset,
-            };
-            assert_eq!(resolve(SAMPLE, pointer), Some(expected), "{pointer}");
-            let encoded = encode(SAMPLE, expected).unwrap();
-            assert_eq!(resolve(SAMPLE, &encoded), Some(expected), "{encoded}");
-            let section = book.open_chapter(chapter as usize).unwrap().unwrap();
-            assert!(section.text()[byte_offset as usize..].starts_with(fields.next().unwrap()));
-        }
-    }
-}
+mod tests;
