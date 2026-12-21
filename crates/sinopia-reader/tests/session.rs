@@ -4,8 +4,7 @@ use sinopia_core::{
 };
 use sinopia_reader::{Effects, Limits, Refresh, Session, WorkBudget};
 
-const FONT: &[u8] =
-    include_bytes!("../../../platforms/desktop/assets/fonts/LiberationSerif-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../sinopia-core/tests/fixtures/LiberationSerif-Regular.ttf");
 
 #[test]
 fn obscured_windows_and_modals_share_one_visibility_interval() {

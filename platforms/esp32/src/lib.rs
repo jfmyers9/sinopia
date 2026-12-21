@@ -20,7 +20,7 @@ use sinopia_storage::MemoryProgressStore;
 const BOOK: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
 const DEFAULT_SIZE: u16 = 24;
 // One flash allocation shared by the bundled and card-backed readers.
-static FONT: &[u8] = include_bytes!("../../desktop/assets/fonts/LiberationSerif-Regular.ttf");
+static FONT: &[u8] = sinopia_fonts::SERIF;
 
 /// CRC-32 of the packed desktop reference. Review the rendered page before
 /// updating it when changing fonts, sample content, or rasterization.

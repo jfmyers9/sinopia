@@ -59,7 +59,7 @@ test('both formats match desktop Sans at X4 Pro geometry and fall back to the or
     assert.ok(!wide.equals(sans));
     const pgm = execFileSync('cargo', [
       'run', '--quiet', '--locked', '-p', 'sinopia', '--no-default-features',
-      '--', path, '--profile', 'x4-pro', '--font', 'platforms/desktop/assets/fonts/LiberationSans-Regular.ttf',
+      '--', path, '--profile', 'x4-pro', '--font', 'crates/sinopia-fonts/fonts/LiberationSans-Regular.ttf',
       '--font-size', '24', '--margin', '48', '--line-gap', '9', '--page', '1', '--output', '-',
     ]);
     assert.ok(pgm.equals(Buffer.concat([Buffer.from('P5\n480 800\n255\n'), wide])), ext);

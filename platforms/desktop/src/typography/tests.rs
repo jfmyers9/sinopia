@@ -611,8 +611,8 @@ fn headless_builtin_matches_explicit_font_and_rejects_invalid_choices() {
             None,
         )
     };
-    let sans =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts/LiberationSans-Regular.ttf");
+    let sans = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/sinopia-fonts/fonts/LiberationSans-Regular.ttf");
     let default = load(None, None).unwrap();
     let serif = load(Some(0), None).unwrap();
     let builtin = load(Some(1), None).unwrap();

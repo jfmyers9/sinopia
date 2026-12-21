@@ -52,14 +52,14 @@ const SAMPLE: &str = concat!(
 );
 const FONT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/assets/fonts/LiberationSerif-Regular.ttf"
+    "/../../crates/sinopia-fonts/fonts/LiberationSerif-Regular.ttf"
 );
 
 #[test]
 fn named_faces_match_explicit_font_files_in_both_orientations() {
     let sans = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/assets/fonts/LiberationSans-Regular.ttf"
+        "/../../crates/sinopia-fonts/fonts/LiberationSans-Regular.ttf"
     );
     let epub = concat!(
         env!("CARGO_MANIFEST_DIR"),

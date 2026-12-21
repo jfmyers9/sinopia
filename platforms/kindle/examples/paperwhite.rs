@@ -12,7 +12,7 @@ use std::{
 };
 
 const BOOK: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
-const FONT: &[u8] = include_bytes!("../../desktop/assets/fonts/LiberationSerif-Regular.ttf");
+const FONT: &[u8] = sinopia_fonts::SERIF;
 
 struct Output<W>(W);
 

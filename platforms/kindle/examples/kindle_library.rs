@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    const FONT: &[u8] = include_bytes!("../../desktop/assets/fonts/LiberationSerif-Regular.ttf");
+    const FONT: &[u8] = sinopia_fonts::SERIF;
     const USAGE: &str = "expected pw5|pw6 BOOKS_DIRECTORY STATE_DIRECTORY";
     let mut args = env::args_os().skip(1);
     let profile = match args.next().as_deref().and_then(|s| s.to_str()) {

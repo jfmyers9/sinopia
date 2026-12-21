@@ -23,7 +23,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-const DEFAULT_FONT: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
+const DEFAULT_FONT: &[u8] = sinopia_fonts::SERIF;
 
 const HELP: &str = "\
 Sinopia desktop reader

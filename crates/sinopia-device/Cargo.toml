@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 sinopia-core.workspace = true
+sinopia-fonts.workspace = true
 sinopia-storage = { workspace = true, features = ["filesystem"] }
 sinopia-statistics = { version = "0.1.0", path = "../sinopia-statistics" }
 

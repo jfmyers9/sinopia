@@ -12,6 +12,9 @@ sinopia-device = { workspace = true, optional = true }
 sinopia-reader.workspace = true
 sinopia-storage = { workspace = true, features = ["filesystem"], optional = true }
 
+[dev-dependencies]
+sinopia-fonts.workspace = true
+
 [features]
 filesystem = ["dep:sinopia-storage", "dep:sinopia-device"]
 
