@@ -3,7 +3,7 @@
 use alloc::boxed::Box;
 use core::fmt;
 use sinopia_core::{
-    Card, Display, Frame, FrameError, Input, PixelFormat, TextError, View,
+    Card, Display, EpubError, Frame, FrameError, Input, PixelFormat, TextError, View,
     controls::{Change, Command, ReaderScreen, TypeLabels},
 };
 use sinopia_reader::{Effects, Limits, Refresh, Session};
@@ -177,35 +177,28 @@ pub fn handle_command<D: Display>(
 where
     D::Error: core::error::Error + 'static,
 {
-    // Standalone callers only need the change. The card session retains
-    // visibility state across commands and consumes the persistence effects.
-    let (change, _) = dispatch(&mut Session::default(), screen, frame, display, command)?;
-    Ok(change)
-}
-
-/// Return persistence requests only once the panel acknowledges the frame.
-pub(crate) fn dispatch<D: Display>(
-    session: &mut Session,
-    screen: &mut ReaderScreen<'_>,
-    frame: &mut Frame,
-    display: &mut D,
-    command: Command,
-) -> Result<(Change, Effects), Box<dyn core::error::Error>>
-where
-    D::Error: core::error::Error + 'static,
-{
-    if let Some(size) = screen.menu_size()
-        && ((command == Command::Left && size <= *SIZES.start())
-            || (command == Command::Right && size >= *SIZES.end()))
-    {
-        return Ok((Change::None, Effects::default()));
-    }
-    let (change, effects) = session.dispatch(screen, command, frame)?;
+    let (change, effects) = dispatch(&mut Session::default(), screen, frame, command)?;
     if effects.refresh != Refresh::None {
         render_screen(screen, frame)?;
         display.present(frame)?;
     }
-    Ok((change, effects))
+    Ok(change)
+}
+
+/// The size bounds apply only to the first row of Aa.
+pub(crate) fn dispatch(
+    session: &mut Session,
+    screen: &mut ReaderScreen<'_>,
+    frame: &Frame,
+    command: Command,
+) -> Result<(Change, Effects), EpubError> {
+    if let Some((draft, 0)) = screen.menu_draft()
+        && ((command == Command::Left && draft.style.font_size <= *SIZES.start())
+            || (command == Command::Right && draft.style.font_size >= *SIZES.end()))
+    {
+        return Ok((Change::None, Effects::default()));
+    }
+    session.dispatch(screen, command, frame)
 }
 
 pub fn framebuffer() -> Result<Frame, FrameError> {

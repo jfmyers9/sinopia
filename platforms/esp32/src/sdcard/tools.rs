@@ -53,9 +53,6 @@ impl Session<'_> {
     where
         D::Error: core::error::Error + 'static,
     {
-        if self.screen.menu_open() {
-            return Ok(Change::None);
-        }
         let command = match button {
             Button::Page(Input::Previous) => Command::Up,
             Button::Page(Input::Next) => Command::Down,
