@@ -366,3 +366,6 @@ fn failed_reads_and_writes_never_report_a_restore_or_undo() {
         assert_eq!(store.saved, Some(TARGET));
     }
 }
+
+#[path = "hosts.rs"]
+mod hosts;

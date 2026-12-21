@@ -175,6 +175,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "sinopia-device"
+version = "0.1.0"
+dependencies = [
+ "sinopia-core",
+ "sinopia-statistics",
+ "sinopia-storage",
+]
+
+[[package]]
+name = "sinopia-esp32"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "sinopia-core",
+ "sinopia-device",
+ "sinopia-reader",
+ "sinopia-storage",
+]
+
+[[package]]
+name = "sinopia-kindle"
+version = "0.1.0"
+dependencies = [
+ "sinopia-core",
+ "sinopia-device",
+ "sinopia-reader",
+ "sinopia-storage",
+]
+
+[[package]]
 name = "sinopia-kosync"
 version = "0.1.0"
 dependencies = [
@@ -182,6 +212,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sinopia-core",
+ "sinopia-esp32",
+ "sinopia-kindle",
  "sinopia-reader",
  "sinopia-storage",
 ]
@@ -190,6 +222,14 @@ dependencies = [
 name = "sinopia-reader"
 version = "0.1.0"
 dependencies = [
+ "sinopia-core",
+]
+
+[[package]]
+name = "sinopia-statistics"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
  "sinopia-core",
 ]
 
