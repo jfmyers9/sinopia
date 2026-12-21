@@ -121,6 +121,7 @@ struct Contact {
     source: Source,
     start: (u16, u16),
     time: Instant,
+    dragged: bool,
 }
 
 #[derive(Default)]
@@ -215,24 +216,33 @@ impl Pointer {
                 source,
                 start,
                 time: now,
+                dragged: false,
             });
             return None;
         }
-        let contact = self.active.as_ref()?;
-        if contact.source != source || (phase == TouchPhase::Moved && point.is_some()) {
+        let contact = self.active.as_mut()?;
+        if contact.source != source {
             return None;
         }
-        let contact = self.active.take()?;
-        if phase != TouchPhase::Ended {
+        if phase == TouchPhase::Cancelled || point.is_none() {
+            self.active = None;
             return None;
         }
-        touch::classify(
+        let gesture = touch::classify(
             frame.width(),
             frame.height(),
             contact.start,
             point?,
             now.duration_since(contact.time).as_millis() as u64,
-        )
+        );
+        if phase == TouchPhase::Moved {
+            // Returning to the start cannot undo a drag, even a short one.
+            contact.dragged |= !matches!(gesture, Some(Gesture::Tap(..) | Gesture::Hold(..)));
+            return None;
+        }
+        let dragged = contact.dragged;
+        self.active = None;
+        gesture.filter(|g| !dragged || matches!(g, Gesture::Swipe(_)))
     }
 }
 
@@ -745,6 +755,43 @@ mod tests {
             pointer.contact(Touch(5), Ended, a, start + Duration::from_secs(1), &frame),
             None
         );
+    }
+
+    #[test]
+    fn returning_from_a_drag_cannot_tap_or_hold_but_swiping_still_works() {
+        use TouchPhase::*;
+        let frame = Frame::new(480, 800, 384000).unwrap();
+        let start = Instant::now();
+        for finger in [false, true] {
+            let drag = |via, end, ms| {
+                let mut pointer = Pointer::default();
+                let mut send = |phase, x, elapsed| {
+                    let source = if finger {
+                        Source::Touch(1)
+                    } else {
+                        Source::Mouse
+                    };
+                    pointer.contact(
+                        source,
+                        phase,
+                        Some((x, 140)),
+                        start + Duration::from_millis(elapsed),
+                        &frame,
+                    )
+                };
+                send(Started, 240, 0);
+                assert_eq!(send(Moved, via, 10), None);
+                assert_eq!(send(Moved, end, 20), None);
+                send(Ended, end, ms)
+            };
+            assert_eq!(drag(225, 240, 100), None);
+            assert_eq!(drag(100, 241, 600), None);
+            assert_eq!(drag(235, 240, 100), Some(Gesture::Tap(240, 140)));
+            assert_eq!(
+                drag(225, 100, 100),
+                Some(Gesture::Swipe(touch::Direction::Left))
+            );
+        }
     }
 
     #[test]
