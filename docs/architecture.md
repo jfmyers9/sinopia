@@ -344,6 +344,21 @@ a later page turn may walk earlier filenames again. There is no bound on
 directory entries skipped by the file filter. The five-file limit applies
 to EPUB package reads, independent of directory size.
 
+## Reading statistics
+
+The [portable overview](../crates/sinopia-statistics/src/overview.rs)
+combines one saved summary per book ID. Desktop walks session files,
+Web enumerates local history keys, and the two filesystem devices read
+cumulative records. Hosts choose the work per step and when to stop.
+The overview excludes unsaved changes. A book view can also show the
+current opening in memory. Only the host supplies calendar dates.
+
+A statistics screen covers the reading page once. Switching between the
+book and the current session keeps that page hidden. The reader resumes
+at the same anchor with no additional turn. The shelf summary operates
+without opening a book. See the [statistics guide](../crates/sinopia-statistics/HANDOFF.md)
+for retention, recovery and per-step limits.
+
 ## Browser adapter
 
 `sinopia-web` compiles to `wasm32-unknown-unknown`. The build script runs

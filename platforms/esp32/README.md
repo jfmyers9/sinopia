@@ -270,6 +270,10 @@ the tools to return to the same passage, including during dictionary
 validation. Use Up and Down to move between words and tap Middle to look
 up a selection when a dictionary is available.
 
+In **Statistics**, Down shows the current session's turns and active
+time alongside the average session time for this book. Up returns to
+book totals. Tap Middle or hold Middle on either screen to resume reading.
+
 The [tools controller](../../crates/sinopia-device/src/lib.rs) uses the
 card's `/Sinopia` directory for a card book. It saves per-book totals in
 `/Sinopia/statistics/`. The bundled sample keeps only session totals.

@@ -91,6 +91,9 @@ A storage failure displays a message that you can dismiss with `back`.
 On a reading page, `left` and `right` turn pages. Use `menu` for Aa and
 `up` for reading tools. Inside tools, use `up` and `down` to move and
 `select` to choose. Statistics is first, Dictionary second and Back last.
+In Statistics, press `down` to see turns and active time for this
+session and average session time for the book. Press `up` for book totals.
+Use `select` or `back` on either screen to resume the same passage.
 Page gestures are ignored while tools are open. Use `back` to dismiss a
 tool or Aa, then `back` again to return to the shelf. EOF keeps the last
 frame. Restart to rescan after renames.

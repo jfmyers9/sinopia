@@ -40,6 +40,22 @@ in any order. Every word must match. Marks stay local to each host.
 The [OPDS browser](docs/networking.md#filter-the-current-page) also
 supports local filtering with **f**.
 
+## Reading statistics
+
+| Platform | Current book and session | All books |
+| --- | --- | --- |
+| Desktop | Press **S** while reading. Press **Down** for this session and **Up** for book totals. | Press **S** in a folder outside the search field. Press **Esc** to cancel a scan or return to the list. |
+| Web | Choose **Statistics** and switch between book and session. | Choose **All books** in the same panel. The browser keeps up to 64 sessions per book. |
+| Kindle simulator | Press **Up** while reading and select **Statistics**. Down shows the session and Up returns to book totals. | Open **Menu** on the shelf, then choose **All books**. Select **Continue** for each additional batch. |
+| ESP32-S3 reader | Hold **Up + Down** while reading, then tap Middle on **Statistics**. Use Down and Up as on Kindle. | Hold **Up + Down** in the library and choose **All books**. Tap Middle to continue or hold it to cancel. |
+
+**All books** covers saved history on this host, including books no
+longer on the shelf. It ignores library filters. Average session time is
+total active time divided by the number of recorded sessions. Hidden
+time is excluded and inactivity is capped at five minutes. Desktop and
+Web can show seven local dates. The filesystem devices keep undated
+totals. [How the statistics work](crates/sinopia-statistics/HANDOFF.md)
+
 ### Reading tools
 
 To see per-book statistics or look up a word, hold **Up + Down** together
@@ -157,7 +173,7 @@ size is 24 panel pixels on X4 Pro and the ESP32-S3 reader, 42 on PW5 and 44 on P
 | F / V | F toggles a favourite. V filters by favourites. |
 | X / C | X toggles Finished. C filters by finished books. Combine with V and search to narrow the list. |
 | A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. |
-| S | Show [reading statistics](crates/sinopia-statistics/HANDOFF.md) for this book, including all-time totals and the last seven local dates when available. Set `SINOPIA_STATISTICS_DIR` to an empty string to keep history in memory only. |
+| S | Show [reading statistics](#reading-statistics) for this book or, from the folder, all saved books. Set `SINOPIA_STATISTICS_DIR` to an empty string to keep history in memory only. |
 | D | Select a word with the arrow keys, press Enter to look it up and Esc to return. Set `SINOPIA_DICTIONARY` to a [StarDict .ifo file](docs/dictionaries.md) or use `SINOPIA_DICTIONARIES` for up to eight paths in lookup order. |
 
 By default, Aa changes apply across books. Start with `--book-settings`
