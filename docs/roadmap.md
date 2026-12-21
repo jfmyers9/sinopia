@@ -9,16 +9,16 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round thirteen · Interactive simulation and confidence · in progress
+## Round thirteen · Interactive simulation and confidence · integrated
 
-Start from local `main` at `32d280f`. Run a real book through the
-filesystem adapters from a native window or a script, without connecting
-a reader. Use independent expectations to catch errors shared by hosts.
-Record the limits of each check in the [parity tracker](parity.md).
+All nine sessions started at `bdb8e3d` from local `main` at `32d280f`.
+The combined implementation landed at `f1fd2fa`. The [device simulator](simulator.md)
+runs a sample or a local EPUB through the SD and Kindle filesystem
+adapters. Use the window, replay a demo or run a script without a display.
+The [parity tracker](parity.md) records which claims each check supports.
 
-These assignments apply only to this round. Simulator modules are in
-`platforms/desktop/examples/simulator/`. Integration supplies the common
-interface first. The four modules can then be built and tested separately.
+These assignments applied only during round thirteen. Simulator modules
+are in `platforms/desktop/examples/simulator/`.
 
 | Owner | Scope | Acceptance check |
 | --- | --- | --- |
@@ -33,9 +33,19 @@ interface first. The four modules can then be built and tested separately.
 | Networking | Desktop networking tests and networking module | Inject truncated or interrupted local downloads. Check recovery through device discovery and preservation of existing files. |
 | Integration | Simulator entry point, scripts, shared expectations, docs, CI | Replay a fixed passage, reflow, repeated lookup, failed presentation and restart. Test deliberate errors and record results per host. |
 
-The X4 Pro profile uses the shared SD reader and surrogate three-button
-input. Physical board compatibility, sleep, battery life and panel quality
-remain unverified. No device operations or live services are part of this round.
+### Results and remaining checks
+
+The four profiles passed scripted restart, reflow, shelf marks and rejected
+refresh checks. Native demos on macOS presented a turn, exited and reopened
+with one turn and the expected source position. The replay detects a valid
+but incorrect saved offset. A rejected turn used to change the position
+used to count the next turn. The statistics fix preserves the last visible
+position so a successful retry counts once.
+
+The Linux X11 keyboard, pointer and pixel comparison is wired into CI
+and awaits its first run. The portrait X4 Pro simulation uses the shared
+SD reader and substitute three-button input. Board compatibility, sleep,
+battery life, panel quality and live services remain unverified.
 
 ## Round twelve · Offline dictionaries · integrated
 

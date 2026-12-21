@@ -6,9 +6,17 @@ paginates and renders pages. Each platform handles its own input, display and
 local storage.
 
 You can read in a native desktop window or in a browser via WebAssembly, and
-export pages from the desktop CLI without opening a window. A
-[headless Kindle adapter](platforms/kindle/README.md) simulates the PW5
-and PW6. Physical Kindle and X4 Pro support still need device bring-up.
+export pages from the desktop CLI without opening a window. To try the
+[device simulator](docs/simulator.md) with a sample EPUB, run
+
+```sh
+cargo run --locked -p sinopia --example simulator -- --device x4-pro
+```
+
+Use **Down** to advance, **Enter** for typography, **M** for tools,
+**Esc** for the library and **Q** to quit. The portrait profile uses
+Waveshare controls. Other profiles are `waveshare`, `pw5` and `pw6`.
+Physical Kindle and X4 Pro support still need device bring-up.
 
 The ESP32-S3 reader runs on the Waveshare ESP32-S3-ePaper-3.97. Put EPUBs in `/Books` on a
 [FAT32 microSD card](platforms/esp32/README.md#read-from-microsd). Use

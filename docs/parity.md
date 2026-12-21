@@ -1,59 +1,49 @@
 # Feature parity by platform
 
-Baseline: round twelve, `4e0edfd`. Update this table when a workflow or
-its test coverage changes. Keep previous milestones in the [roadmap](roadmap.md).
+Round thirteen · implementation `f1fd2fa` · [Try the simulator](simulator.md) · [Roadmap](roadmap.md)
 
-**How to read the table** — Yes means the software supports the workflow
-on the host named in that column. No means the feature is absent there.
-A dash means we lack a target-specific implementation or test to assess it.
-The Kindle and Waveshare columns describe simulations. The X4 Pro column
-describes a screen profile. None establishes physical device support.
+**All four simulated profiles can reopen a book at a checked passage
+after a turn, a type change and a rejected refresh.** Web and Desktop
+have their own host tests. Kindle and Waveshare use their filesystem
+adapters on the host. The X4 Pro column covers **480 × 800 portrait SD
+simulation with Waveshare controls**. No column certifies a physical device.
+
+## What you can do
+
+Yes means the workflow is implemented on that host. “SD” means the
+portrait profile inherits the SD implementation. See the evidence below
+for the subset exercised specifically at portrait size.
 
 | Workflow | Web | Desktop | Kindle PW5/PW6 simulator | Waveshare SD simulator | X4 Pro profile |
 | --- | --- | --- | --- | --- | --- |
-| Render an EPUB page | Yes | Yes | Yes | Yes | 480 × 800 reference |
-| Reopen at the saved passage | Yes | Yes | Yes | Yes | Desktop profile only |
-| [Library](roadmap.md#parity-after-round-eight) · favourites and finished marks | Yes | Yes | Yes | Yes | — |
-| Find books | Text search and filters | Text search and filters | Next matching mark | Next matching mark | — |
-| [Statistics](roadmap.md#parity-after-round-nine) · book, session and all books | Yes | Yes | Yes | Yes | — |
-| Seven-day history | Yes | Yes | No | No | — |
-| [KOReader and BookOrbit](sync.md) · reviewed position transfer | File exchange | Experimental CLI | Host edits offline save | Host edits mounted card | — |
-| Automatic progress sync | No | No | No | No | — |
-| [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | — |
-| [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | Rendering only |
-| User-installed fonts | No | Yes | No | No | — |
-| [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | — |
-
-**Live services.** Sync tests use simulated passage maps and local servers.
-Writes require a verified mapping. The shelf tests use local fixtures.
-Live KOReader, BookOrbit and tailnet interoperability remain unverified.
+| Read an EPUB and reopen at the saved passage | Yes | Yes | Yes | Yes | Yes |
+| [Library](roadmap.md#parity-after-round-eight) · favourite and finished marks | Yes | Yes | Yes | Yes | Yes |
+| Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | SD |
+| [Statistics](roadmap.md#parity-after-round-nine) · book, session and all books | Yes | Yes | Yes | Yes | SD |
+| Seven-day history | Yes | Yes | No | No | No |
+| [KOReader and BookOrbit](sync.md) · reviewed position transfer | File exchange | Experimental CLI | Host edits offline save | Host edits mounted card | SD save format only |
+| Automatic progress sync | No | No | No | No | No |
+| [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import path only |
+| [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | Size verified, rest via SD |
+| User-installed fonts | No | Yes | No | No | No |
+| [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |
 
 ## What the checks establish
 
-| Evidence | What it covers |
-| --- | --- |
-| [Expected page turns](../tests/conformance/page-turns.txt) | Desktop and Web check fixed byte offsets and whether each command should count as a turn. |
-| [Device comparison](../platforms/desktop/tests/device_parity.rs) | Kindle and Waveshare compare frames at matching geometry, saved anchors, statistics and controls. Both use the shared renderer, so agreement can miss a shared bug. |
-| [Kindle verifier](../platforms/kindle/verify.py) and [Waveshare restart test](../platforms/esp32/tests/waveshare/resume.rs) | Restart, reopen and compare saved state using disposable storage. |
-| [X4 Pro profile](../platforms/desktop/tests/native_resume.py) and [ESP32 verifier](../platforms/esp32/verify.py) | A desktop window can restart at portrait geometry. The headless firmware check compares one sample page against desktop. Neither exercises an X4 Pro board adapter. |
+| Check | Evidence | Limit |
+| --- | --- | --- |
+| Correct passage | [Fresh-process replay](../tests/conformance/simulator.py) reads the sample XHTML independently. After one turn the portrait and both Kindle profiles reach *The Green Buoy*. Landscape reaches *been, a narrow road* at byte 519. A changed save four bytes into the right heading fails the passage check. | Fixed book and settings. Other EPUBs can paginate differently. |
+| State after restart | The same replay checks size, both shelf marks, one turn, rejected presentation and exact reopened pixels on all four profiles. Portrait and both Kindles also switch between two dictionaries for two words. | Uses disposable host files. A rejected frame is one failure mode, distinct from physical power loss. |
+| Native presentation | All four profiles passed a native window turn and restart on macOS. [Window tests](../platforms/desktop/examples/simulator/window/tests.rs) cover controls, resize, delayed frames, failed presentation and shutdown. | Native replay supplies keys internally. The [X11 keyboard, click and pixel check](../platforms/desktop/tests/native_simulator.py) awaits its first Linux CI run. |
+| Shared rendering | [Device comparisons](../platforms/desktop/tests/device_parity.rs), [Kindle](../platforms/kindle/verify.py) and [ESP32](../platforms/esp32/verify.py) compare frames at matching settings. | A shared renderer can reproduce the same bug on both hosts. |
+| Web and Desktop | [Fixed turn trace](../tests/conformance/page-turns.txt), [Web byte offsets](../platforms/web/reader.test.mjs) and [Chromium restarts](../platforms/web/e2e/resume.spec.mjs) cover page boundaries, silent resume and interrupted browser saves. | Chromium ran at two widths. Desktop [native restart](../platforms/desktop/tests/native_resume.py) is a separate Linux CI workflow. |
+| Time and memory | [Controlled history](../crates/sinopia-device/src/history.rs) checks hidden time, rejected turns and retries. [Dictionary stress](../platforms/desktop/tests/dictionary.rs) runs 192 queries per path per configuration under 48 KiB incremental Rust heap. | Excludes open readers, indexes, fonts, frames, stack and OS buffers. The full window has extra frame copies. |
+| Offline transfer | [Sync recovery](../tools/koreader/kosync/tests/protocol/recovery.rs) rejects stale reviews and interrupted writes. [OPDS recovery](../platforms/desktop/tests/networking/recovery.rs) keeps partial imports off both shelves and retries the same path. | Local fixtures only. Live KOReader, BookOrbit and tailnet interoperability remain unverified. |
 
-## Round thirteen verification plan
+## Physical validation
 
-In progress from `32d280f`. Keep the baseline ratings above until the
-checks pass. Separate a software workflow from its physical validation.
-
-| Check | Evidence required |
-| --- | --- |
-| Interactive controls | Native keyboard and pointer input reach the filesystem adapters. |
-| Correctness | A fixed passage, turn count and persisted settings survive restart. A deliberately incorrect result fails. |
-| Consistency | Scripted and interactive runs use the same device code. Compare frames only at identical settings. |
-| Recovery | A failed refresh, interrupted write or bad import leaves the last valid state usable. |
-
-Replay one EPUB session at 480 × 800 with the shared device code. Turn
-once, change type size, look up two words, restart and reopen. Verify a
-hand-checked passage, one turn and the saved type size. Repeat with a
-failed display update and confirm that the unseen page was never saved.
-Deliberately introduce an incorrect anchor once to prove the test catches it.
-
-Keep [physical qualification](architecture.md#next-hardware-tests) separate.
-Record the exact model, build and observation before claiming a physical pass.
+Keep [hardware checks](architecture.md#next-hardware-tests) separate.
+Record the model, build and observation before claiming a physical pass.
+The open questions include board input, e-ink refresh and ghosting, sleep
+and wake, battery use, actual heap and stack headroom and card durability.
+Update this page when a workflow or its supporting evidence changes.
