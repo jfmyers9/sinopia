@@ -114,6 +114,16 @@
 .shelf-actions button { border: 1px solid var(--line) }
 #library-panel .shelf-actions button { margin: 4px 0 8px; flex: 1 1 auto }
 .shelf-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between }
+#bookorbit { flex-direction: column; gap: 0; line-height: 1.25; padding-block: 5px }
+#orbit-purpose { font-size: .88rem; color: var(--muted) }
+#orbit-endpoint, #orbit-offline { margin: 8px 0 }
+#orbit-address { display: block; font-weight: 600; overflow-wrap: anywhere }
+#tools:has(.web-library:not([hidden])) { scroll-padding-top: 76px }
 #orbit-login label { display: block; margin-block: 8px }
+@media (max-height: 540px) and (min-width: 360px) {
+  #orbit-login { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 10px }
+  #orbit-login label { margin-top: 0 }
+  #orbit-submit { grid-column: 1 / -1 }
+}
 #shelf-list li { border-top: 1px solid var(--line); padding-block: 4px }
 #shelf-list .library-open { width: 100% }
