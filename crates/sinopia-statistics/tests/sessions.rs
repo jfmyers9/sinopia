@@ -274,3 +274,95 @@ fn movement_while_hidden_or_asleep_is_not_a_deliberate_visible_turn() {
     assert_eq!(session.record().active_ms(), 5);
     assert_eq!(session.record().turns(), 0);
 }
+
+#[test]
+fn last_seven_days_include_both_ends_and_only_dated_time_for_this_book() {
+    let open = trace().next().unwrap();
+    let mut history = History::new(open.book);
+    assert!(history.last_seven_days(None).is_none());
+    assert!(history.last_seven_days(Some(i32::MIN)).is_none());
+    let empty = history.last_seven_days(Some(2)).unwrap();
+    assert_eq!(empty.map(|d| d.day), [2, 1, 0, -1, -2, -3, -4]);
+    assert_eq!(empty.map(|d| d.active_ms), [0; 7]);
+
+    for (day, elapsed_ms) in [
+        (Some(-5), 1),
+        (Some(-4), 2),
+        (Some(0), 4),
+        (Some(2), 8),
+        (Some(2), 16),
+        (Some(3), 32),
+        (None, 64),
+    ] {
+        let mut session =
+            Session::start(history.next_id().unwrap(), Event { day, ..open }, IDLE_MS).unwrap();
+        session.apply(Event {
+            cause: Close,
+            day,
+            elapsed_ms,
+            ..open
+        });
+        assert!(history.insert(session.record()));
+        assert!(!history.insert(session.record()));
+    }
+    let other = Event {
+        book: second_book(),
+        day: Some(2),
+        ..open
+    };
+    let mut foreign = Session::start(8, other, IDLE_MS).unwrap();
+    foreign.apply(Event {
+        cause: Close,
+        elapsed_ms: 100,
+        ..other
+    });
+    assert!(!history.insert(foreign.record()));
+
+    let week = history.last_seven_days(Some(2)).unwrap();
+    assert_eq!(week.map(|d| d.active_ms), [24, 0, 4, 0, 0, 0, 2]);
+    let totals = history.totals(Some(2));
+    assert_eq!(totals.today_ms, Some(week[0].active_ms));
+    assert_eq!(totals.active_ms, 127);
+    assert_eq!(totals.undated_ms, 64);
+    assert_eq!(
+        history
+            .last_seven_days(Some(3))
+            .unwrap()
+            .map(|d| d.active_ms),
+        [32, 24, 0, 4, 0, 0, 0]
+    );
+    assert!(history.last_seven_days(None).is_none());
+}
+
+#[test]
+fn last_seven_days_preserve_the_idle_cap_across_midnight_and_checkpoint_replay() {
+    let open = Event {
+        day: Some(50),
+        ..trace().next().unwrap()
+    };
+    let mut session = Session::start(1, open, 1000).unwrap();
+    let mut history = History::new(open.book);
+    let midnight = Event {
+        day: Some(51),
+        elapsed_ms: 750,
+        cause: Clock,
+        ..open
+    };
+    session.apply(midnight);
+    let before = session.record().clone();
+    history.insert(&before);
+    session.apply(Event {
+        cause: Close,
+        elapsed_ms: 3000,
+        ..midnight
+    });
+    assert!(history.insert(session.record()));
+    assert!(!history.insert(&before));
+    assert_eq!(
+        history
+            .last_seven_days(Some(51))
+            .unwrap()
+            .map(|d| d.active_ms),
+        [250, 750, 0, 0, 0, 0, 0]
+    );
+}

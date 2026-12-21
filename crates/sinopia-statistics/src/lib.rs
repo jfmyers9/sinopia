@@ -202,6 +202,12 @@ pub struct Totals {
     pub today_ms: Option<u64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DailyTime {
+    pub day: Day,
+    pub active_ms: u64,
+}
+
 /// Latest checkpoint for each session of one book. Keep one writer per book.
 pub struct History {
     book: BookId,
@@ -239,6 +245,27 @@ impl History {
         self.high_water = self.high_water.max(record.id);
         self.records.insert(record.id, record.clone());
         true
+    }
+
+    /// Today first, followed by the preceding six local dates, including
+    /// zeroes for days without reading. Undated time stays in all-time totals.
+    /// Returns None without a calendar or if the date range cannot fit in Day.
+    pub fn last_seven_days(&self, today: Option<Day>) -> Option<[DailyTime; 7]> {
+        let today = today?;
+        let first = today.checked_sub(6)?;
+        let mut days = core::array::from_fn(|i| DailyTime {
+            day: today - i as Day,
+            active_ms: 0,
+        });
+        for record in self.records() {
+            for (&date, &ms) in record.active_ms.range(Some(first)..=Some(today)) {
+                if let Some(day) = date {
+                    let bucket = &mut days[(today - day) as usize];
+                    bucket.active_ms = bucket.active_ms.saturating_add(ms);
+                }
+            }
+        }
+        Some(days)
     }
 
     pub fn totals(&self, today: Option<Day>) -> Totals {
