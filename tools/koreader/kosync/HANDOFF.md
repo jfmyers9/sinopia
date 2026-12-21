@@ -75,6 +75,44 @@ review or during the confirmation GET. Local validation and saving are
 synchronous. The tests also cover damaged text outside the digest samples,
 stale records, rejected evidence and invalid UTF-8 offsets.
 
+## Reviews after library changes
+
+Run the [library regressions](tests/protocol/library.rs) in this directory.
+Python's standard `zipfile` module builds two valid variants of the sample.
+
+```sh
+cargo test --locked --offline --test protocol restore::library
+```
+
+Each test uses both service profiles, a fake sender and synthetic evidence.
+The tests open a temporary `Books` directory with `EpubShelf<5>`, toggle
+marks through the shared shelf actions and reopen progress through
+`FileProgressStore`. Only the in-memory test mapping simulates verification.
+
+| Change to The Tide Clock | Local library and progress | Reviewed sync |
+| --- | --- | --- |
+| Rename or byte-for-byte copy | Same `BookId`. Both files in one shelf window share a row, favourite, finished state and anchor. | Same binary fingerprint. Restore through either path and undo through the other. |
+| Repackage with stored ZIP entries | Same `BookId`. Marks and progress still follow the publication. | Different fingerprint. The old mapping fails before a GET and the old undo fails against the repackaged bytes. |
+| Replace one copy with a revised edition | Different `BookId`. The replacement starts unmarked with no progress. Changes to its marks leave the surviving original alone. | Different fingerprint. A pending restore, old mapping and undo cannot transfer to the replacement. |
+
+The revision changes “a piece of toast” to “a slice of toast” and keeps
+the same title, author and text at both reviewed offsets. The test even
+seeds the same prior position after checking that the new edition starts
+empty. Neither the path nor a matching passage authorizes a write.
+
+Rescan after directory changes and check that the selected row still
+contains the requested path. Recompute both identifiers from the active
+file and use a fresh local snapshot. A saved turn through a second copy
+invalidates a queued restore or undo even if it carries the old anchor.
+The test deliberately supplies stale snapshots to exercise that last
+check. Serialize writes and file changes during acceptance. The protocol
+cannot detect a path swap if the caller keeps supplying the old bytes.
+
+This is a single-window fixture with at most two files. Tests retain
+small EPUBs in memory and use an 800 × 480 Mono1 layout with a 48,000-byte
+frame. That count excludes the archives, Python, fonts, layout and I/O.
+The tests exercise local files and reader commands without live clients.
+
 ## Reviewed positions across typography changes
 
 Run the [full Aa regression](tests/protocol/typography.rs) from this directory.
