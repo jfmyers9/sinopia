@@ -1,13 +1,17 @@
 //! A directory-backed library for hosts that cannot retain a whole index.
 use super::{Book, Library, Scan};
 use crate::ReadSeekReader;
-use sinopia_core::{EpubLimits, Input, Publication};
+use sinopia_core::{BookId, EpubLimits, Input, Publication};
 use std::{
     fs::{self, File, ReadDir},
     io,
     iter::Peekable,
     path::{Path, PathBuf},
+    sync::Arc,
 };
+
+mod recent;
+use recent::Recent;
 
 /// Non-recursive, native directory order. Use the same filter at boot and in
 /// the browser. Never construct a path from a saved filename or EPUB metadata.
@@ -40,12 +44,45 @@ impl Iterator for EpubFiles {
     }
 }
 
+fn publication(path: &Path) -> io::Result<Publication<'static>> {
+    let file = File::open(path)?;
+    Publication::with_limits(ReadSeekReader::new(file), EpubLimits::embedded())
+        .map_err(io::Error::other)
+}
+
+// Replaying the same prefix on rewind keeps file offsets and page counts
+// consistent. Only the specific promoted paths are skipped, never all copies.
+struct ShelfFiles {
+    files: EpubFiles,
+    recent: Option<Arc<Recent>>,
+    index: usize,
+}
+
+impl Iterator for ShelfFiles {
+    type Item = io::Result<PathBuf>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let Some(recent) = &self.recent else {
+            return self.files.next();
+        };
+        while let Some(path) = recent.promoted.get(self.index) {
+            self.index += 1;
+            if path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                return Some(Ok(path.clone()));
+            }
+        }
+        self.files
+            .find(|file| !matches!(file, Ok(path) if recent.promoted.contains(path)))
+    }
+}
+
 /// One window of up to N files, including copies and unreadable entries.
 /// Identical publications within a window share a row. A copy in another
 /// window still has the same progress key. No global set of paths or IDs.
 pub struct EpubShelf<const N: usize> {
     directory: PathBuf,
-    cursor: Option<Peekable<EpubFiles>>,
+    cursor: Option<Peekable<ShelfFiles>>,
+    recent: Option<Arc<Recent>>,
     library: Library<PathBuf>,
     more: bool,
     page: usize,
@@ -55,16 +92,52 @@ pub struct EpubShelf<const N: usize> {
 impl<const N: usize> EpubShelf<N> {
     /// Locate the current window by filename alone before inspecting metadata.
     pub fn open(directory: &Path, current: Option<&Path>) -> io::Result<Self> {
+        Self::start(directory, current, None)
+    }
+
+    /// Promote one file per recent BookId, newest first, then use native
+    /// directory order. Missing or damaged state falls back to ordinary browsing.
+    /// Resolving up to four IDs can synchronously inspect every EPUB's package
+    /// once, one at a time. Reopen to rescan after changes to the directory.
+    pub fn open_recent(directory: &Path, state: &Path) -> io::Result<Self> {
+        let recent = Recent::resolve(directory, state)?;
+        Self::start(directory, None, Some(Arc::new(recent)))
+    }
+
+    /// Call after successful display. Only updates the next open's order.
+    /// Single writer per state directory. Ordinary shelves have no state.
+    pub fn remember(&self, id: BookId) -> io::Result<()> {
+        self.recent
+            .as_ref()
+            .ok_or(io::ErrorKind::Unsupported)?
+            .remember(id)
+    }
+
+    fn cursor(&self) -> io::Result<Peekable<ShelfFiles>> {
+        Ok(ShelfFiles {
+            files: EpubFiles::open(&self.directory)?,
+            recent: self.recent.clone(),
+            index: 0,
+        }
+        .peekable())
+    }
+
+    fn start(
+        directory: &Path,
+        current: Option<&Path>,
+        recent: Option<Arc<Recent>>,
+    ) -> io::Result<Self> {
         assert!(N > 0);
         let mut shelf = Self {
             directory: directory.to_owned(),
             cursor: None,
+            recent,
             library: Library::default(),
             more: false,
             page: 0,
             focus: 0,
         };
-        let mut files = EpubFiles::open(directory)?.peekable();
+        let mut files = shelf.cursor()?;
         let mut page = 0;
         let mut paths = files.by_ref().take(N).collect::<io::Result<Vec<_>>>()?;
         if let Some(path) = current {
@@ -72,7 +145,7 @@ impl<const N: usize> EpubShelf<N> {
                 if files.peek().is_none() {
                     // The former selection disappeared. Reopen at the beginning.
                     drop(files);
-                    files = EpubFiles::open(directory)?.peekable();
+                    files = shelf.cursor()?;
                     page = 0;
                     paths = files.by_ref().take(N).collect::<io::Result<Vec<_>>>()?;
                     break;
@@ -135,7 +208,7 @@ impl<const N: usize> EpubShelf<N> {
         let mut files = match self.cursor.take() {
             Some(files) if input == Input::Next => files,
             _ => {
-                let mut files = EpubFiles::open(&self.directory)?.peekable();
+                let mut files = self.cursor()?;
                 for file in files.by_ref().take(page * N) {
                     file?;
                 }
@@ -158,7 +231,7 @@ impl<const N: usize> EpubShelf<N> {
         Ok(true)
     }
 
-    fn load(&mut self, page: usize, paths: Vec<PathBuf>, mut files: Peekable<EpubFiles>) {
+    fn load(&mut self, page: usize, paths: Vec<PathBuf>, mut files: Peekable<ShelfFiles>) {
         const LABEL_BYTES: usize = 192;
         // Release the previous rows before parsing the next batch. Each
         // temporary Publication and its file die at the end of one iteration.
@@ -167,11 +240,7 @@ impl<const N: usize> EpubShelf<N> {
         for path in paths {
             let name = path.file_name().unwrap().to_string_lossy();
             let filename = name[..name.floor_char_boundary(LABEL_BYTES)].to_owned();
-            let book = File::open(&path).and_then(|file| {
-                Publication::with_limits(ReadSeekReader::new(file), EpubLimits::embedded())
-                    .map_err(io::Error::other)
-            });
-            match book {
+            match publication(&path) {
                 Ok(book) => scan.publication_with_limit(path, &book, &filename, LABEL_BYTES),
                 Err(_) => scan.unreadable(path, filename, "Cannot read EPUB".into()),
             }

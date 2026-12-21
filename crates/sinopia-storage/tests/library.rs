@@ -1,14 +1,16 @@
 #![cfg(feature = "filesystem")]
 
-use sinopia_core::{Frame, ProgressStore, Publication, ReadingPosition, TextReader, TextStyle};
+use sinopia_core::{
+    BookId, Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader, TextStyle,
+};
 use sinopia_storage::{
     FileProgressStore,
-    library::{Availability, Book, Folder},
+    library::{Availability, Book, EpubFiles, EpubShelf, Folder},
 };
 use std::{
     env, fs,
     num::NonZeroUsize,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -240,9 +242,6 @@ fn text_identity_and_utf8_errors_are_resolved_on_open() {
 
 #[test]
 fn bounded_shelf_groups_only_the_visible_copies_and_recovers_a_missing_selection() {
-    use sinopia_core::Input;
-    use sinopia_storage::library::EpubShelf;
-
     let temp = TempDir::new();
     let dir = &temp.0;
     for i in 0..13 {
@@ -271,9 +270,6 @@ fn bounded_shelf_groups_only_the_visible_copies_and_recovers_a_missing_selection
 
 #[test]
 fn shelf_defers_metadata_until_entry_and_does_not_read_chapters() {
-    use sinopia_core::Input;
-    use sinopia_storage::library::{EpubFiles, EpubShelf};
-
     let temp = TempDir::new();
     let dir = temp.0.join("Books");
     fs::create_dir(&dir).unwrap();
@@ -306,4 +302,214 @@ fn shelf_defers_metadata_until_entry_and_does_not_read_chapters() {
     fs::rename(moved, dir).unwrap();
     assert!(shelf.step(Input::Previous).unwrap());
     assert_eq!(shelf.page_number(), 1);
+}
+
+// Change the stored chapter without changing ZIP offsets. Update its CRC in
+// both headers so each revision is a readable book with the same title.
+fn revision(path: &Path, number: u16) -> BookId {
+    fn crc(bytes: &[u8]) -> [u8; 4] {
+        let mut value = !0u32;
+        for &byte in bytes {
+            value ^= u32::from(byte);
+            for _ in 0..8 {
+                value = (value >> 1) ^ if value & 1 != 0 { 0xedb88320 } else { 0 };
+            }
+        }
+        (!value).to_le_bytes()
+    }
+    let find = |part: &[u8]| SAMPLE.windows(part.len()).position(|s| s == part).unwrap();
+    let range = find(b"<html")..find(b"</html>") + 7;
+    let old = crc(&SAMPLE[range.clone()]);
+    let mut bytes = SAMPLE.to_vec();
+    let at = find(b"Nell");
+    bytes[at..at + 4].copy_from_slice(format!("{number:04}").as_bytes());
+    let new = crc(&bytes[range]);
+    for (i, _) in SAMPLE.windows(4).enumerate().filter(|(_, s)| *s == old) {
+        bytes[i..i + 4].copy_from_slice(&new);
+    }
+    fs::write(path, &bytes).unwrap();
+    let book = Publication::open(&bytes[..]).unwrap();
+    book.open_chapter(0).unwrap();
+    book.book_id()
+}
+
+fn files(dir: &Path) -> Vec<PathBuf> {
+    EpubFiles::open(dir)
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn recent_ids_are_capped_and_reordered_only_on_reopen() {
+    let temp = TempDir::new();
+    let dir = &temp.0;
+    let state = dir.join("state");
+    for i in 0..13 {
+        revision(&dir.join(format!("{i}.epub")), i);
+    }
+    let native = files(dir);
+    let mut shelf = EpubShelf::<5>::open_recent(dir, &state).unwrap();
+    assert!(!state.exists());
+    for (i, path) in native.iter().enumerate() {
+        let selected = shelf.selected().unwrap();
+        assert_eq!(selected.locations, std::slice::from_ref(path));
+        if i >= 7 {
+            shelf.remember(selected.id.unwrap()).unwrap();
+            assert_eq!(shelf.page_number(), 1 + i / 5);
+            assert_eq!(shelf.focus(), i % 5);
+        }
+        assert_eq!(shelf.step(Input::Next).unwrap(), i != 12);
+    }
+    assert_eq!(fs::metadata(state.join("recent.ids")).unwrap().len(), 64);
+    for path in native.iter().rev().skip(1) {
+        assert!(shelf.step(Input::Previous).unwrap());
+        assert_eq!(
+            shelf.selected().unwrap().locations,
+            std::slice::from_ref(path)
+        );
+    }
+    // Move a previous ID back to the front without evicting another one.
+    let mut shelf = EpubShelf::<5>::open_recent(dir, &state).unwrap();
+    assert!(shelf.step(Input::Next).unwrap());
+    shelf
+        .remember(shelf.selected().unwrap().id.unwrap())
+        .unwrap();
+    let expected = [12, 11, 10, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+    for &i in &expected[2..] {
+        assert!(shelf.step(Input::Next).unwrap());
+        assert_eq!(shelf.selected().unwrap().locations, [native[i].clone()]);
+    }
+    for &i in expected.iter().rev().skip(1) {
+        assert!(shelf.step(Input::Previous).unwrap());
+        assert_eq!(shelf.selected().unwrap().locations, [native[i].clone()]);
+    }
+    let mut shelf = EpubShelf::<1>::open_recent(dir, &state).unwrap();
+    for i in [11, 12, 10, 9, 0] {
+        assert_eq!(shelf.selected().unwrap().locations, [native[i].clone()]);
+        assert!(shelf.step(Input::Next).unwrap());
+    }
+    let ordinary = EpubShelf::<5>::open(dir, Some(&native[7])).unwrap();
+    assert_eq!(ordinary.page_number(), 2);
+    assert_eq!(ordinary.focus(), 2);
+    assert!(
+        ordinary
+            .remember(ordinary.selected().unwrap().id.unwrap())
+            .is_err()
+    );
+}
+
+#[test]
+fn recent_rescan_keeps_every_copy_and_ignores_missing_or_replaced_ids() {
+    let temp = TempDir::new();
+    let dir = &temp.0;
+    let state = dir.join("state");
+    let old = dir.join("old.epub");
+    let moved = dir.join("renamed.EPUB");
+    let gone = dir.join("missing.epub");
+    let id = revision(&old, 1);
+    let missing = revision(&gone, 2);
+    let shelf = EpubShelf::<5>::open_recent(dir, &state).unwrap();
+    shelf.remember(id).unwrap();
+    shelf.remember(missing).unwrap();
+    drop(shelf);
+    fs::rename(&old, &moved).unwrap();
+    let replacement = revision(&old, 3);
+    fs::remove_file(&gone).unwrap();
+    let renamed = EpubShelf::<5>::open_recent(dir, &state).unwrap();
+    assert_eq!(renamed.books()[0].id, Some(id));
+    assert_eq!(renamed.books()[0].locations, std::slice::from_ref(&moved));
+    assert_eq!(renamed.books()[1].id, Some(replacement));
+    assert!(!renamed.has_next_page());
+    drop(renamed);
+    for i in 0..11 {
+        fs::copy(&moved, dir.join(format!("copy-{i}.epub"))).unwrap();
+    }
+    fs::write(dir.join("broken.epub"), b"bad").unwrap();
+    let mut shelf = EpubShelf::<5>::open_recent(dir, &state).unwrap();
+    assert_eq!(shelf.selected().unwrap().id, Some(id));
+    let mut seen = Vec::new();
+    for (page, slots) in [5, 5, 4].into_iter().enumerate() {
+        assert_eq!(shelf.page_number(), page + 1);
+        let paths = shelf.books().iter().flat_map(|b| &b.locations);
+        assert_eq!(paths.clone().count(), slots);
+        seen.extend(paths.cloned());
+        assert!(shelf.books().iter().filter(|b| b.id == Some(id)).count() <= 1);
+        for book in shelf.books() {
+            if book.locations.contains(&old) {
+                assert_eq!(book.id, Some(replacement));
+            }
+        }
+        for _ in 1..shelf.books().len() {
+            assert!(shelf.step(Input::Next).unwrap());
+        }
+        assert_eq!(shelf.has_next_page(), page != 2);
+        assert_eq!(shelf.step(Input::Next).unwrap(), page != 2);
+    }
+    let mut expected = files(dir);
+    expected.sort();
+    seen.sort();
+    assert_eq!(seen, expected);
+    revision(&gone, 2);
+    let shelf = EpubShelf::<5>::open_recent(dir, &state).unwrap();
+    assert_eq!(shelf.books()[0].id, Some(missing));
+    assert_eq!(shelf.books()[1].id, Some(id));
+}
+
+#[test]
+fn recent_state_is_optional_bounded_and_recovers_an_interrupted_write() {
+    let temp = TempDir::new();
+    let dir = &temp.0;
+    let state = dir.join("state");
+    let record = state.join("recent.ids");
+    revision(&dir.join("a.epub"), 1);
+    revision(&dir.join("b.epub"), 2);
+    let open = || EpubShelf::<5>::open_recent(dir, &state).unwrap();
+    let shelf = open();
+    let first = shelf.books()[0].id.unwrap();
+    let last = shelf.books()[1].id.unwrap();
+    shelf.remember(last).unwrap();
+    shelf.remember(first).unwrap();
+    fs::write(&record, b"torn").unwrap();
+    assert_eq!(open().selected().unwrap().id, Some(last));
+    fs::remove_file(record.with_extension("bak")).unwrap();
+    for bad in [format!("{last}").repeat(5), "../../other.epub".to_owned()] {
+        fs::write(&record, bad).unwrap();
+        assert_eq!(open().books(), shelf.books());
+    }
+    fs::write(&record, format!("{last}{last}{first}")).unwrap();
+    let reopened = open();
+    assert_eq!(reopened.books().len(), 2);
+    assert_eq!(reopened.selected().unwrap().id, Some(last));
+    fs::create_dir(record.with_extension("new")).unwrap();
+    assert!(reopened.remember(first).is_err());
+    assert_eq!(open().books(), reopened.books());
+    fs::rename(&state, dir.join("backup")).unwrap();
+    fs::write(&state, b"not a directory").unwrap();
+    assert_eq!(open().books(), shelf.books());
+    assert!(open().remember(first).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn recent_scan_never_promotes_a_symlink_or_writes_through_a_staging_link() {
+    use std::os::unix::fs::symlink;
+
+    let temp = TempDir::new();
+    let dir = temp.0.join("books");
+    let state = temp.0.join("state");
+    fs::create_dir(&dir).unwrap();
+    let outside = temp.0.join("outside.epub");
+    let missing = revision(&outside, 1);
+    let original = fs::read(&outside).unwrap();
+    let local = revision(&dir.join("local.epub"), 2);
+    symlink(&outside, dir.join("link.epub")).unwrap();
+    let open = || EpubShelf::<5>::open_recent(&dir, &state).unwrap();
+    open().remember(missing).unwrap();
+    let shelf = open();
+    assert_eq!(shelf.books().len(), 1);
+    assert_eq!(shelf.selected().unwrap().id, Some(local));
+    symlink(&outside, state.join("recent.new")).unwrap();
+    assert!(shelf.remember(local).is_err());
+    assert_eq!(fs::read(&outside).unwrap(), original);
 }
