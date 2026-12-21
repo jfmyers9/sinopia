@@ -26,7 +26,12 @@ second book in separate processes and checks all four combinations of
 Favourite and Finished while preserving recents and progress. It then
 turns a page in the second book and checks that fresh processes reproduce
 the All books summary and restore the focused shelf row without changing
-any saved records. A second trace applies Liberation Sans with custom
+any saved records. With both readers closed, it replaces the renamed
+book's position with a different interior passage saved by a separate
+simulator process. The next launch checks the exact anchor, pixels and
+history, then exits with two Back commands and no turn. This offline
+fixture exercises the file handoff without contacting a service.
+A second trace applies Liberation Sans with custom
 margins and line gap, cancels a switch back to Serif and compares the
 result with desktop. Desktop CI runs the verifier on Linux and macOS.
 
@@ -148,6 +153,36 @@ falls back to the primary face at the legacy size, then the profile default,
 without rewriting preferences.
 Use one process per state directory. A display error or a failed reader save ends the run.
 The filesystem tests use Python 3 to repack a second local fixture.
+
+### Review KOSync or BookOrbit progress on the host
+
+Use the exact EPUB and the same `$state` directory you passed to
+`kindle_library`. Turn a page once to create `$state/<BookId>.position`.
+Return to the shelf with `back`, press `back` again to exit, and keep
+the simulator closed until the review finishes. Give the host exclusive
+access to the save. A rename is fine if the EPUB bytes are identical.
+
+From the repository root, choose `kosync` or `bookorbit` for the service.
+Set `origin` to the service's HTTPS origin, `epub` to the local EPUB path
+and `map` to a client-verified passage map for that file.
+
+```sh
+service=kosync
+cargo run -p sinopia --no-default-features --features networking --example sync -- \
+  "$service" "$origin" "$epub" "$state" "$map"
+```
+
+Omit the final `"$map"` argument if you have no verified map. Keep the
+local position when a passage is unknown or ambiguous. A percentage
+alone cannot establish an exact match. Omit `--fat` for this simulator,
+which uses `FileProgressStore::new`. The [host review](../../tools/koreader/kosync/HANDOFF.md)
+handles credentials and network access. Keep both out of the simulator
+and its state directory.
+
+After review, restart the simulator and select the same book. Only the
+matching `.position` file belongs in a position transfer. Leave history,
+marks, recents and typography in place. Opening a book can update recents
+and accrue normal reading time. Resuming a passage does not count as a turn.
 
 ## Host contract
 

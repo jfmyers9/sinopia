@@ -1,4 +1,5 @@
-"""Compare Paperwhite frames with desktop and verify a filesystem restart."""
+"""Compare Paperwhite frames with desktop and verify offline filesystem restarts."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -115,6 +116,28 @@ def show_page(process, screen, keys, expected, label):
     wait_for(process, label, lambda: screen.exists() and screen.read_bytes() == expected)
 
 
+@contextmanager
+def reader_process(command):
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True) as process:
+        try:
+            yield process
+        except (AssertionError, BrokenPipeError, subprocess.TimeoutExpired) as error:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            raise AssertionError(f"{command[1]}: {error}\n{process.stdout.read()}") from error
+
+
+def exit_reader(process):
+    # Leave stdin open so only Back can end the run.
+    process.stdin.write("back\nback\n")
+    process.stdin.flush()
+    if process.wait(timeout=10) != 0:
+        raise AssertionError("Back did not return to the shelf and quit")
+    return process.stdout.read()
+
+
 def last_passage(output):
     match = re.search(r"^Last passage ReadingPosition \{ chapter: Some\(0\), "
                       r"byte_offset: ([1-9][0-9]*) \}$", output, re.MULTILINE)
@@ -152,6 +175,12 @@ def verify_actions(command, state):
         raise AssertionError("Undoing both marks did not restore the original shelf")
 
 
+def records(state):
+    # Temporary fixtures contain only simulator records and the display.
+    return {p.relative_to(state): p.read_bytes() for p in state.rglob("*")
+            if p.is_file() and p.name != "screen.pgm"}
+
+
 def verify_overview(command, state):
     # Give the other book a real turn. The first book already survived a rename.
     def run(keys):
@@ -163,15 +192,10 @@ def verify_overview(command, state):
     if len(list(state.glob("*.position"))) != 2:
         raise AssertionError("Expected progress for two distinct books")
 
-    # This temporary fixture contains only simulator records and its display.
-    def records():
-        return {p.relative_to(state): p.read_bytes() for p in state.rglob("*")
-                if p.is_file() and p.name != "screen.pgm"}
-
-    saved = records()
+    saved = records(state)
 
     def shelf(keys):
-        if "ReadingPosition" in run(keys) or records() != saved:
+        if "ReadingPosition" in run(keys) or records(state) != saved:
             raise AssertionError("All books emitted a reader event or changed saved state")
         return (state / "screen.pgm").read_bytes()
 
@@ -183,6 +207,46 @@ def verify_overview(command, state):
         raise AssertionError("All books did not reproduce its saved summary after restart")
     if shelf(actions + " back") != plain:
         raise AssertionError("Dismissing All books did not restore the same shelf row")
+
+
+def verify_transfer(command, book, position, old_anchor, old_page):
+    # Stand in for the output of a host review with a real save made in
+    # isolation from the same EPUB, one page further along at the same size.
+    state = position.parent
+    donor = state.parent / "donor"
+    output = subprocess.check_output(
+        [*command[:-1], donor], input=select_book(book) + "menu\nright\nselect\nright\nright\n",
+        text=True, timeout=10,
+    )
+    anchor = last_passage(output)
+    page = (donor / "screen.pgm").read_bytes()
+    incoming = donor / position.name
+    if anchor <= old_anchor or page == old_page or incoming.read_bytes() == position.read_bytes():
+        raise AssertionError("Expected a different saved passage in the same chapter")
+
+    # Both processes have exited. Replace only the matching publication's record.
+    expected = records(state)
+    expected[Path(position.name)] = incoming.read_bytes()
+    incoming.replace(position)
+    if records(state) != expected:
+        raise AssertionError("Transfer affected history or unrelated records")
+
+    # The other book is most recent. Return to the renamed one on the second row.
+    screen = state / "screen.pgm"
+    history = records(state / "statistics")
+    with reader_process(command) as reader:
+        show_page(reader, screen, "down\nselect\n", page, "the transferred passage")
+        # After Back, ordinary visible time may legitimately be credited.
+        if not history or records(state / "statistics") != history:
+            raise AssertionError("History changed on resume")
+        output = exit_reader(reader)
+    passage = f"ReadingPosition {{ chapter: Some(0), byte_offset: {anchor} }}"
+    events = [line for line in output.splitlines() if " ReadingPosition " in line]
+    wanted = [f"{position.stem} {cause} {passage}" for cause in ("Open", "Hidden", "Close")]
+    if events != wanted + [f"Last passage {passage}"]:
+        raise AssertionError(f"Unexpected events after transfer:\n{output}")
+    if screen.read_bytes() == page or position.read_bytes() != expected[Path(position.name)]:
+        raise AssertionError("Back did not preserve the transferred position and restore the shelf")
 
 
 def verify_library(executable, profile, width, height, size):
@@ -201,29 +265,17 @@ def verify_library(executable, profile, width, height, size):
         if len({opened, turned, enlarged}) != 3:
             raise AssertionError(f"{profile}: desktop references must distinguish all three pages")
 
-        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True) as first:
-            try:
-                show_page(first, screen, select_book(original), opened, "the opened book")
-                show_page(first, screen, "right\n", turned, "the next page")
-                # Saving follows presentation. Wait for the atomic position write to finish.
-                wait_for(first, "the saved position", lambda: any(state.glob("*.position")))
-                position, = state.glob("*.position")
-                saved = position.read_bytes()
-                show_page(first, screen, "menu\nright\nselect\n", enlarged, "the reflowed page")
-                # Keep stdin open to verify that the two Back commands actually exit.
-                first.stdin.write("back\nback\n")
-                first.stdin.flush()
-                if first.wait(timeout=10) != 0 or screen.read_bytes() == enlarged:
-                    raise AssertionError("Back did not return to the shelf and quit")
-                if position.read_bytes() != saved:
-                    raise AssertionError("Reflow or library navigation changed the saved passage")
-            except (AssertionError, BrokenPipeError, subprocess.TimeoutExpired) as error:
-                if first.poll() is None:
-                    first.kill()
-                    first.wait()
-                raise AssertionError(f"{profile}: {error}\n{first.stdout.read()}") from error
-            anchor = last_passage(first.stdout.read())
+        with reader_process(command) as first:
+            show_page(first, screen, select_book(original), opened, "the opened book")
+            show_page(first, screen, "right\n", turned, "the next page")
+            # Saving follows presentation. Wait for the atomic position write to finish.
+            wait_for(first, "the saved position", lambda: any(state.glob("*.position")))
+            position, = state.glob("*.position")
+            saved = position.read_bytes()
+            show_page(first, screen, "menu\nright\nselect\n", enlarged, "the reflowed page")
+            anchor = last_passage(exit_reader(first))
+        if screen.read_bytes() == enlarged or position.read_bytes() != saved:
+            raise AssertionError("Expected the shelf and the original saved passage after Back")
 
         renamed = books / "renamed.EPUB"
         original.rename(renamed)
@@ -238,7 +290,8 @@ def verify_library(executable, profile, width, height, size):
                                  f"{reopened.stdout}")
         verify_actions(command, state)
         verify_overview(command, state)
-    print(f"{profile} filesystem: anchor, pixels, recents, marks and All books survive restart")
+        verify_transfer(command, renamed, position, anchor, enlarged)
+    print(f"{profile} filesystem: resume, marks, All books and offline position transfer passed")
 
 
 def verify_typography(executable, profile, width, height, size):
