@@ -12,6 +12,22 @@ command again. The passage and size should be unchanged. For a slower
 display, add `--delay-ms 350` (0–5000 ms). Wait for the panel to settle
 before tapping again. Resizing scales the panel.
 
+## Try shelf navigation
+
+Turn a page, tap near the bottom center to reach the shelf, then tap the
+current book. The same passage should reappear. On X4 Pro, **Esc** opens
+the shelf and a second **Esc** resumes the retained reader.
+
+To check all four profiles with disposable cards, run the following.
+The replay selects another edition with the same title and author,
+rejects its first display, retries and checks both the page and the turn
+count after restarting.
+
+```sh
+cargo build --locked -p sinopia --example simulator
+python3 -B tests/conformance/navigation.py -v
+```
+
 ## Try sleep and wake
 
 With a book open in the X4 Pro simulator, press **S** to sleep. The

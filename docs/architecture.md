@@ -44,6 +44,11 @@ the new position. An idle action must do none of these. Extend this
 fixture when the contract changes. The [device suite](../platforms/desktop/tests/device_parity.rs)
 compares the Kindle and ESP32 adapters at matching panel settings.
 
+Run device verification and workspace tests sequentially when sharing
+a Cargo target directory. The verification scripts build a minimal
+desktop executable at the same path the networking tests launch. For
+parallel runs, give the workspace tests a separate `CARGO_TARGET_DIR`.
+
 ## Application navigation
 
 After resolving a modal, the host passes the current surface and one

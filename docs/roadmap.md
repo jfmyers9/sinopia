@@ -24,17 +24,14 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round nineteen · Shared application architecture and X4 Pro foundations · in progress
+## Round nineteen · Shared application architecture and X4 Pro foundations · integrated
 
-Baseline `0f0d53c`. Start from the integration commit publishing
-[`app::navigate`](../crates/sinopia-reader/src/app.rs). Open a local
-book, turn, return to its shelf and reopen at the same passage on Desktop,
-Web, Kindle and the simulated X4 Pro. Test failed opens and unavailable
-actions. Leave input, accessibility, I/O and display acknowledgement
-with each adapter. Keep shelf opens offline.
-
-The following assignments take precedence for this round. Each owner
-commits focused tests with their implementation.
+Baseline `0f0d53c`. Shared interface `98b34bc`. Integrated implementation
+`1edc0da`. Desktop folders, Web, Kindle and both SD profiles use the
+[same Rust router](architecture.md#application-navigation) for library
+opens and returns. Web and SD can resume the reader already in memory.
+Desktop folders and Kindle reload the saved passage. Ordinary opens
+stay offline. Native controls, storage and presentation remain in the adapters.
 
 | Owner | Scope and acceptance |
 | --- | --- |
@@ -49,9 +46,17 @@ commits focused tests with their implementation.
 | Web | WASM and browser. Use shared navigation on the accessible shelf and test a return and reopen. |
 | Kindle | Filesystem adapter. Use shared navigation for physical-style inputs and test return, reopen and rejected presentation on host. |
 
-Hardware publishes the panel interface before simulator integration.
-Use local fixtures, native replay, browser tests and virtual Xtensa boot.
-Physical panel commands, wiring, power and live connectivity remain unverified.
+The [two-edition replay](../tests/conformance/navigation.py) rejected
+the first switch, opened the correct book on retry and preserved the other
+book's passage and single turn across restart on all four profiles.
+Integration review caught SD shelf and tool input bypassing suspension.
+Direct button, touch and dictionary polling now wait for resume.
+
+The [virtual panel driver](../platforms/esp32/src/x4/panel.rs) runs in
+the desktop X4 Pro reader and the pin-free S3 diagnostic. Host and QEMU
+agreed on seven reader steps and on aborting a row failure and a BUSY
+timeout. The diagnostic reads a bundled EPUB. Physical controller commands,
+wiring, SD, power and live connectivity remain unverified.
 
 ## Round eighteen · X4 Pro firmware and simulator convergence · integrated
 

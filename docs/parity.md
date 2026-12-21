@@ -1,11 +1,11 @@
 # Feature parity by platform
 
-Round nineteen in progress · baseline `0f0d53c` · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round nineteen · implementation `1edc0da` · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
-**Pending verification** — shared shelf → reader → shelf decisions on
-Desktop, Web, Kindle and the simulated X4 Pro, plus bounded virtual panel
-transactions on the host and in the X4 Pro diagnostic. The coverage below
-records the round eighteen baseline until integrated checks pass.
+**Web, Desktop folders and all four device profiles share Rust decisions
+for opening books and returning to the shelf.** The [application guide](architecture.md#application-navigation)
+describes when an adapter can resume an existing reader and when it must
+open the file again. Search, settings, service setup and device I/O still vary.
 
 **All four simulated profiles can reopen a book at a checked passage
 after a turn, a type change and a rejected refresh.** Web and Desktop
@@ -43,10 +43,11 @@ supplies files and networking. **No physical X4 Pro was accessed.**
 | Workflow | Host evidence | ESP32-S3 in QEMU | Physical X4 Pro |
 | --- | --- | --- | --- |
 | Touch, page keys and panel transfer | [Simulator frames](../tests/conformance/x4_power.py) independently repacked into portrait and rotated panel bytes | [Seven steps](../platforms/esp32/README.md#x4-pro-virtual-reader) matched the host on one bundled EPUB, including a rejected transfer | Controller, orientation, input wiring and refresh unverified |
+| Panel failures | [Transport tests](../platforms/esp32/src/x4/panel/transactions.rs) stop on failed writes, abort once and allow a subsequent transfer | Injected a row failure at index 240 and a timeout after eight BUSY samples. Neither probe accepted a frame. | Virtual polls give no physical timing or recovery guarantee |
 | Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | Deep sleep, battery, wake sources and frontlight unverified |
 | Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | Book in flash, no card or persistent save | SD bus and power loss unverified |
 | Manual BookOrbit sync | [Ordinary reading made zero connections](../tests/conformance/x4_offline.py) to the configured test server. [Seekable restore](../platforms/desktop/tests/connected_statistics.rs) survived a rejected turn. | No network or sync | Wi-Fi, TLS, account storage and live service unverified |
-| Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [seekable sync](../tools/koreader/kosync/HANDOFF.md#seekable-sd-review) with 512-byte reads | Peak increase of 14,728 B internal heap and 92,168 B PSRAM. Minimum unused main stack of 12,504 B | No physical memory or energy measurements |
+| Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [seekable sync](../tools/koreader/kosync/HANDOFF.md#seekable-sd-review) with 512-byte reads | Peak increase of 14,728 B internal heap and 92,168 B PSRAM. Minimum unused main stack of 12,520 B | No physical memory or energy measurements |
 
 The firmware run excludes startup allocations, SD, radio and physical
 drivers. The image needed a larger virtual application slot. **Do not
@@ -64,6 +65,7 @@ for the subset exercised specifically at portrait size.
 | Tap or swipe to turn, tap center for typography | Yes | Yes | Yes | Yes | Yes |
 | Hold a rendered word for lookup | Yes | Yes | Yes | Yes | Yes |
 | Tap a book to open it | Yes | Folder view | Yes | Yes | Yes |
+| Return from the shelf to the same book | Resume in memory | Reopen from disk | Reopen from disk | Resume in memory | Resume in memory |
 | [Library](roadmap.md#parity-after-round-eight) · favourite and finished marks | Yes | Yes | Yes | Yes | Yes |
 | Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | SD |
 | [Statistics](roadmap.md#parity-after-round-nine) · book, session and all books | Yes | Yes | Yes | Yes | SD |
@@ -86,6 +88,8 @@ for the subset exercised specifically at portrait size.
 
 | Check | Evidence | Limit |
 | --- | --- | --- |
+| Shared navigation | [Desktop](../platforms/desktop/src/library/tests/navigation.rs) preserves filtered focus. [Web](../platforms/web/e2e/resume.spec.mjs) ignores late and mismatched files. [All four profiles](../tests/conformance/navigation.py) retry a rejected switch between identically titled books, then reopen at the original passage with one turn. | Desktop and Web have separate host tests. The two-edition scenario uses temporary files on the simulator host. |
+| Sleep during tool use | [SD input checks](../platforms/esp32/tests/sdcard.rs) preserve shelf, typography, pending dictionary results and displayed passage across suspension. [Desktop](../platforms/desktop/src/progress/statistics/tests/aa.rs) checks overlapping sleep and occlusion. | Controlled lifecycle events and clocks. |
 | [X4 Pro and Web](../tests/conformance/x4_web.test.mjs) | Six portrait frames matched pixel for pixel after navigation, type changes and restart. The interior byte at “which the swifts” survived reflow. | Matched settings and WASM Mono1 snapshots. Both use the same Rust renderer. |
 | [Automatic sync](../tests/conformance/autosync.py) | All four profiles restored a passage, uploaded one turn, reopened silently and withheld a write after a concurrent change. Signing in alone left the book alone. | Loopback server and synthetic KOReader pointers. |
 | [Cross-profile review](../tests/conformance/bookorbit.py) | X4 Pro sent a passage to PW6 and received a later turn back on independent cards. The first exact restore ignored a deliberately incorrect percentage. | Both clients were Sinopia simulators using the same sample EPUB. |
