@@ -104,6 +104,13 @@ fn restart_replay_and_stale_saves_preserve_one_session() {
     assert_eq!(skipped, 0);
     assert_eq!(history.records().next(), Some(replay.record()));
     assert_eq!(
+        history
+            .last_seven_days(Some(11))
+            .unwrap()
+            .map(|d| d.active_ms),
+        [40, 30, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(
         history.totals(Some(11)),
         Totals {
             sessions: 1,
@@ -123,6 +130,13 @@ fn restart_replay_and_stale_saves_preserve_one_session() {
     });
     store.save(next.record()).unwrap();
     let (history, _) = store.load(book).unwrap();
+    assert_eq!(
+        history
+            .last_seven_days(Some(11))
+            .unwrap()
+            .map(|d| d.active_ms),
+        [40, 30, 0, 0, 0, 0, 0]
+    );
     assert_eq!(
         history.totals(Some(10)),
         Totals {

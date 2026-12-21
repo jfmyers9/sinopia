@@ -15,8 +15,16 @@ trace is undated. The [example](examples/replay.rs) uses no UI or files.
 ## Desktop
 
 Run the interactive reader with a private test directory. Press **S** to
-see this book’s sessions, page turns, active time, today and undated time.
+see this book’s sessions, page turns, all-time active and undated time,
+and the last seven days of reading.
 Press **S**, **Enter** or **Escape** to return to the same passage.
+
+`History::last_seven_days(today)` reads the existing session checkpoints.
+The first row is today, followed by six earlier local dates. Missing days
+show zero. The seven-day sum excludes undated time. Without a local date
+the overlay keeps the all-time totals and marks today unavailable.
+For durations of an hour or more the panel shows hours and minutes.
+The window title includes full dates and durations down to seconds.
 
 ```sh
 state=$(mktemp -d)

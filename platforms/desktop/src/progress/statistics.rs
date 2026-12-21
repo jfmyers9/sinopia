@@ -148,18 +148,22 @@ impl Opened {
         let Some((before, elapsed)) = self.previous else {
             return;
         };
-        if before.date().next_day() != Some(now.date()) || event.elapsed_ms < elapsed {
+        if before.date() >= now.date() || event.elapsed_ms < elapsed {
             return;
         }
         let gap = event.elapsed_ms - elapsed;
         if ((now - before).whole_milliseconds() - i128::from(gap)).abs() > 1000 {
             return; // Clock correction. Relabel only subsequent time.
         }
-        let since_midnight = (now.time() - time::Time::MIDNIGHT).whole_milliseconds() as u64;
-        if since_midnight <= gap {
+        // Even a multi-day idle gap can only earn time across the first
+        // midnight because the idle budget is shorter than a day.
+        let since_midnight = before.time() - time::Time::MIDNIGHT;
+        let until_midnight = (time::Duration::DAY - since_midnight).whole_milliseconds() as u64;
+        if until_midnight <= gap && until_midnight < IDLE_MS {
             self.session.apply(Event {
                 cause: Action::Clock,
-                elapsed_ms: event.elapsed_ms - since_midnight,
+                elapsed_ms: elapsed + until_midnight,
+                day: Some(day(before) + 1),
                 position: self.session.record().position(),
                 ..event
             });
@@ -170,11 +174,12 @@ impl Opened {
 impl EventSink for Statistics {
     fn summary(&self) -> Option<Summary> {
         let opened = self.opened.as_ref()?;
-        let totals = opened.history.totals((self.calendar)().map(day));
-        Some(Summary::new(
-            totals,
+        let today = (self.calendar)().map(day);
+        let summary = Summary::new(
+            opened.history.totals(today),
             opened.writer.is_some() && !opened.failed,
-        ))
+        );
+        Some(summary.with_week(opened.history.last_seven_days(today)))
     }
 
     fn receive(&mut self, reading: ReadingEvent) {
