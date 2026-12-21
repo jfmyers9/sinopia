@@ -7,7 +7,10 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use roxmltree::{Document, Node, ParsingOptions};
-use sinopia_reader::opds::{QueryError, QueryTemplate, SearchTerms};
+use sinopia_reader::opds::{
+    QueryError, QueryTemplate, SearchTerms,
+    transfer::{Destination, Refused, Resource, Transfer},
+};
 
 use super::{Cancellation, Client, Error, Operation, Url, check_url, copy_body, http};
 use http::{
@@ -21,7 +24,15 @@ const OPENSEARCH: &str = "http://a9.com/-/spec/opensearch/1.1/";
 const OPENSEARCH_MEDIA: &str = "application/opensearchdescription+xml";
 const ACQUISITION: &str = "http://opds-spec.org/acquisition";
 pub(super) const EPUB: &str = "application/epub+zip";
-const REDIRECTS: usize = 5;
+
+impl From<Refused> for Error {
+    fn from(reason: Refused) -> Self {
+        match reason {
+            Refused::ForeignCatalog => Self::Origin,
+            Refused::Downgrade | Refused::RedirectLimit => Self::Redirect,
+        }
+    }
+}
 
 pub struct BasicAuth(HeaderValue);
 
@@ -150,7 +161,8 @@ impl Catalog {
         let mut url = match search {
             Search::Template(url) => url.clone(),
             Search::Description(url) => {
-                let (effective_url, bytes) = self.document(url, OPENSEARCH_MEDIA, &operation)?;
+                let (effective_url, bytes) =
+                    self.document(url, Resource::SearchDescription, &operation)?;
                 description_template(&effective_url, &bytes).ok_or(Error::UnsupportedSearch)?
             }
         };
@@ -168,7 +180,7 @@ impl Catalog {
     }
 
     fn fetch_page(&self, url: &Url, operation: &Operation<'_>) -> Result<Page, Error> {
-        let (effective_url, bytes) = self.document(url, ATOM_MEDIA, operation)?;
+        let (effective_url, bytes) = self.document(url, Resource::Feed, operation)?;
         let page = parse_page(&effective_url, &bytes)?;
         operation.remaining()?;
         Ok(page)
@@ -177,10 +189,10 @@ impl Catalog {
     fn document(
         &self,
         url: &Url,
-        accept: &'static str,
+        resource: Resource,
         operation: &Operation<'_>,
     ) -> Result<(Url, Vec<u8>), Error> {
-        let (effective_url, mut response) = self.get(url, accept, operation)?;
+        let (effective_url, mut response) = self.get(url, resource, operation)?;
         let mut bytes = Vec::new();
         copy_body(
             response.body_mut(),
@@ -222,7 +234,7 @@ impl Catalog {
     ) -> Result<PathBuf, Error> {
         let operation = Operation::new(self.limits.import_timeout, cancel)?;
         let destination = super::import::destination(directory, basename)?;
-        let (_, mut response) = self.get(acquisition, EPUB, &operation)?;
+        let (_, mut response) = self.get(acquisition, Resource::Acquisition, &operation)?;
         let headers = response.headers();
         if headers.contains_key(header::CONTENT_RANGE)
             || headers.get(header::CONTENT_TYPE).is_some_and(|value| {
@@ -245,23 +257,31 @@ impl Catalog {
     fn get(
         &self,
         url: &Url,
-        accept: &'static str,
+        resource: Resource,
         operation: &Operation<'_>,
     ) -> Result<(Url, Response<ureq::Body>), Error> {
-        let download = accept == EPUB;
+        let accept = match resource {
+            Resource::Feed => ATOM_MEDIA,
+            Resource::SearchDescription => OPENSEARCH_MEDIA,
+            Resource::Acquisition => EPUB,
+        };
+        let origin = self.start.origin();
+        let destination = |url: &Url| -> Result<Destination, Error> {
+            check_url(url)?;
+            Ok(Destination {
+                catalog_origin: url.origin() == origin,
+                https: url.scheme() == "https",
+            })
+        };
+        let mut transfer =
+            Transfer::start(resource, self.start.scheme() == "https", destination(url)?)?;
         let mut url = url.clone();
-        let mut same_origin = url.origin() == self.start.origin();
-        for hop in 0..=REDIRECTS {
-            check_url(&url)?;
-            if self.start.scheme() == "https" && url.scheme() != "https" {
-                return Err(Error::Redirect);
-            }
-            if !download && !same_origin {
-                return Err(Error::Origin);
-            }
-
+        loop {
+            operation.remaining()?;
             let mut request = Request::get(url.as_str()).header(header::ACCEPT, accept);
-            if same_origin && let Some(auth) = &self.auth {
+            if transfer.may_send_credentials()
+                && let Some(auth) = &self.auth
+            {
                 request = request.header(header::AUTHORIZATION, auth.0.clone());
             }
             let response = self.client.open(
@@ -290,14 +310,11 @@ impl Catalog {
                         .get(header::LOCATION)
                         .and_then(|value| value.to_str().ok())
                         .ok_or(Error::Redirect)?;
-                    if hop == REDIRECTS || location.len() > super::MAX_URL {
+                    if location.len() > super::MAX_URL {
                         return Err(Error::Redirect);
                     }
                     let next = url.join(location).map_err(|_| Error::Redirect)?;
-                    if url.scheme() == "https" && next.scheme() == "http" {
-                        return Err(Error::Redirect);
-                    }
-                    same_origin &= next.origin() == url.origin();
+                    transfer = transfer.redirect(destination(&next)?)?;
                     url = next;
                 }
                 status @ (StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => {
@@ -306,7 +323,6 @@ impl Catalog {
                 status => return Err(Error::Status(status)),
             }
         }
-        Err(Error::Redirect)
     }
 }
 

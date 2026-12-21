@@ -632,6 +632,51 @@ mod tests {
     }
 
     #[test]
+    fn refused_or_cancelled_navigation_keeps_the_page_until_an_explicit_retry() {
+        let books = tempfile::tempdir().unwrap();
+        let cancel = Cancellation::default();
+        let interrupted = Cancellation::default();
+        let root = r#"<title>Books</title><link rel="next" href="/page"/>"#;
+        fixture(
+            true,
+            &[
+                (ROOT, Reply::Feed(root)),
+                // The sixth redirect must not result in a seventh request.
+                ("/page", Reply::Redirect("/1")),
+                ("/1", Reply::Redirect("/2")),
+                ("/2", Reply::Redirect("/3")),
+                ("/3", Reply::Redirect("/4")),
+                ("/4", Reply::Redirect("/5")),
+                ("/5", Reply::Redirect("/private")),
+                ("/page", Reply::Redirect("/pause")),
+                ("/pause", Reply::Cancel(&interrupted)),
+                // A new selection gets its own five redirects.
+                ("/page", Reply::Redirect("/1")),
+                ("/1", Reply::Redirect("/2")),
+                ("/2", Reply::Redirect("/3")),
+                ("/3", Reply::Redirect("/4")),
+                ("/4", Reply::Redirect("/5")),
+                ("/5", Reply::Feed("<title>Next</title>")),
+            ],
+            |origin| {
+                let mut browser = Browser::open_with(origin, &cancel, opds_only).unwrap();
+                let refused = browser.choose(0, books.path(), &cancel).unwrap_err();
+                assert!(refused.to_string().contains("redirect"));
+                assert!(!refused.to_string().contains("private"));
+                assert_eq!(browser.title(), "Books");
+                assert_eq!(browser.items(), ["Next page"]);
+                let stopped = browser.choose(0, books.path(), &interrupted).unwrap_err();
+                assert_eq!(stopped.kind(), ErrorKind::Interrupted);
+                assert_eq!(browser.title(), "Books");
+                assert_eq!(browser.items(), ["Next page"]);
+                assert!(browser.choose(0, books.path(), &cancel).unwrap().is_none());
+                assert_eq!(browser.title(), "Next");
+                assert!(books.path().read_dir().unwrap().next().is_none());
+            },
+        );
+    }
+
+    #[test]
     fn safe_names_are_bounded_and_never_follow_links() {
         let root = tempfile::tempdir().unwrap();
         let books = root.path().join("Books");
