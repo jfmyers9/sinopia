@@ -75,6 +75,39 @@ review or during the confirmation GET. Local validation and saving are
 synchronous. The tests also cover damaged text outside the digest samples,
 stale records, rejected evidence and invalid UTF-8 offsets.
 
+## Reviewed positions across typography changes
+
+Run the [full Aa regression](tests/protocol/typography.rs) from this directory.
+
+```sh
+cargo test --locked --offline --test protocol restore::typography
+```
+
+The test runs KOSync and BookOrbit at 480 × 800 and 800 × 480 Mono1.
+Each case simulates verification of one synthetic mapping in memory,
+confirms it with two fake GETs and writes to a temporary `FileProgressStore`.
+The shared `ReaderScreen` opens at “sea went missing” in Liberation Serif.
+At 24 px, it switches to Liberation Sans, increases the margin from 30 to
+31 px and the line gap from 6 to 7 px. It cancels a second draft that
+would switch back to Serif. Reopening with the applied settings must
+reproduce the reflowed reading pixels and chapter 0, byte 54.
+
+Use `screen.anchor()` for sync. Here `screen.reader().position()` points
+to an earlier byte on the same page. Each layout exercises three outcomes.
+
+- With no navigation, undo restores “need the other key” at chapter 1,
+  byte 439, still in Sans.
+- Moving the live anchor to the page start invalidates undo, even though
+  the same passage is visible. The reviewed save remains intact.
+- Turning and saving a page invalidates a queued undo carrying the old
+  screen anchor. Reopening must recover the turn.
+
+This core test uses the shared device font catalog and supplies settings
+in memory on reopen. Only the passage is read back from disk. The test
+uses one 48,000-byte frame and one reusable pixel copy, excluding fonts,
+layout, EPUB data and runtime allocations. Device settings persistence
+and physical rendering are outside this check.
+
 ## Kindle and Waveshare filesystem parity
 
 From `tools/koreader/kosync`, run the two [host regressions](tests/protocol/hosts.rs)

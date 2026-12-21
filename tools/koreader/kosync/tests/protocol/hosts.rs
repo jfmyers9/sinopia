@@ -135,7 +135,7 @@ impl Device {
                 assert_eq!(session.path().unwrap(), self.root.join("Books/clock.epub"));
                 waveshare::render_screen(session.screen(), &mut frame).unwrap();
                 panel.present(&frame).unwrap();
-                session.remember_book();
+                session.presented();
                 let next = Button::Page(Input::Next);
                 let buttons: &[(Button, Change)] = match step {
                     Step::Open => &[],
