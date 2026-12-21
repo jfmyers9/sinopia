@@ -44,6 +44,84 @@ impl Display for Panel {
 }
 
 #[test]
+fn exact_open_does_not_replace_the_last_book_until_presented() {
+    use sinopia_core::{ProgressStore, Publication, ReadingPosition};
+    use sinopia_storage::{FileProgressStore, library::EpubFiles};
+
+    let card = Card::new();
+    let books = card.0.join("Books");
+    let state = card.0.join("Sinopia");
+    fs::create_dir(&books).unwrap();
+    for i in 0..7 {
+        fs::write(books.join(format!("{i}.epub")), b"unreadable").unwrap();
+    }
+    let files = EpubFiles::open(&books)
+        .unwrap()
+        .collect::<io::Result<Vec<_>>>()
+        .unwrap();
+    let (previous, selected) = (&files[0], &files[6]);
+    fs::write(previous, EPUB).unwrap();
+    write_other_book(previous, selected);
+    let mut frame = framebuffer().unwrap();
+    let mut display = Panel::default();
+    let mut original = card.open(&frame);
+    assert_eq!(original.path(), Some(previous.as_path()));
+    render_screen(original.screen(), &mut frame).unwrap();
+    display.present(&frame).unwrap();
+    original.presented();
+    let old_id = original.reader().book_id();
+    drop(original);
+
+    let id = Publication::open(fs::read(selected).unwrap().as_slice())
+        .unwrap()
+        .book_id();
+    assert_ne!(id, old_id);
+    let reviewed = ReadingPosition {
+        chapter: Some(1),
+        byte_offset: 439,
+    };
+    let mut progress = FileProgressStore::on_fat(&state);
+    progress.save(id, reviewed).unwrap();
+    let target = selected.canonicalize().unwrap();
+    let session = Session::open_book(&card.0, &target, &frame).unwrap();
+    assert_eq!(session.path(), Some(selected.as_path()));
+    assert_eq!(session.screen().anchor(), reviewed);
+    render_screen(session.screen(), &mut frame).unwrap();
+    display.fail = true;
+    assert!(display.present(&frame).is_err());
+    drop(session);
+    assert_eq!(
+        fs::read_to_string(state.join("last.id")).unwrap(),
+        old_id.to_string()
+    );
+    assert_eq!(
+        fs::read_to_string(state.join("last.txt")).unwrap(),
+        previous.file_name().unwrap().to_str().unwrap()
+    );
+    assert!(!state.join("last.bak").exists());
+    assert!(!state.join(format!("statistics/{id}.txt")).exists());
+
+    let mut session = Session::open_book(&card.0, &target, &frame).unwrap();
+    display.fail = false;
+    render_screen(session.screen(), &mut frame).unwrap();
+    display.present(&frame).unwrap();
+    session.presented();
+    assert_eq!(
+        fs::read_to_string(state.join("last.id")).unwrap(),
+        id.to_string()
+    );
+    session.press(&mut frame, &mut display, HoldMiddle).unwrap();
+    let shelf = session.shelf().unwrap();
+    assert_eq!((shelf.page_number(), shelf.focus()), (2, 1));
+    assert_eq!(shelf.selected().unwrap().id, Some(id));
+    drop(session);
+    let reopened = card.open(&frame);
+    assert_eq!(reopened.path(), Some(selected.as_path()));
+    assert_eq!(reopened.screen().anchor(), reviewed);
+    assert_eq!(progress.load(id).unwrap(), Some(reviewed));
+}
+
+#[test]
 fn failed_panel_never_opens_a_session_or_counts_an_unseen_turn() {
     let card = Card::new();
     fs::write(card.0.join("book.epub"), EPUB).unwrap();

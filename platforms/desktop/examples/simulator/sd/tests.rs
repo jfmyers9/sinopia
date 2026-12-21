@@ -188,3 +188,154 @@ fn failed_import_does_not_masquerade_as_a_successful_sample_boot() {
     assert!(panel.frames.is_empty());
     assert!(!root.path().join("Sinopia").exists());
 }
+
+#[cfg(feature = "networking")]
+#[test]
+fn connect_reloads_the_reviewed_anchor_on_the_exact_copy_after_the_first_window() {
+    use super::run_book;
+    use sinopia_core::{ProgressStore, Publication, ReadingPosition};
+    use sinopia_storage::{
+        FileProgressStore,
+        library::{
+            EpubFiles,
+            marks::{self, Marks},
+        },
+    };
+
+    for device in [Device::X4Pro, Device::Waveshare] {
+        let root = card();
+        let books = root.path().join("Books");
+        let state = root.path().join("Sinopia");
+        let mut original = Panel::new(device);
+        run_book(
+            device,
+            root.path(),
+            &books.join("tide.epub"),
+            &mut original,
+            [Down].into_iter(),
+        )
+        .unwrap();
+        let id = Publication::open(EPUB).unwrap().book_id();
+        let mut progress = FileProgressStore::on_fat(&state);
+        let old = fs::read(state.join(POSITION)).unwrap();
+        let flags = Marks {
+            favourite: true,
+            finished: true,
+        };
+        marks::save(&state, id, flags).unwrap();
+
+        // Connect owns the card between runs. A download can share an ID
+        // with another copy. Pick its path using actual directory order.
+        for i in 0..7 {
+            fs::write(books.join(format!("copy {i}.EPUB")), EPUB).unwrap();
+        }
+        let target = EpubFiles::open(&books)
+            .unwrap()
+            .skip(5)
+            .map(Result::unwrap)
+            .find(|path| !path.ends_with("tide.epub"))
+            .unwrap()
+            .canonicalize()
+            .unwrap();
+        let reviewed = ReadingPosition {
+            chapter: Some(0),
+            byte_offset: 54,
+        };
+        progress.save(id, reviewed).unwrap();
+        let mut rejected = Panel::new(device);
+        rejected.fail_at = Some(0);
+        let error = run_book(
+            device,
+            root.path(),
+            &target,
+            &mut rejected,
+            [Down].into_iter(),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(fs::read(state.join("last.txt")).unwrap(), b"tide.epub");
+        assert_eq!(progress.load(id).unwrap(), Some(reviewed));
+
+        let mut resumed = Panel::new(device);
+        run_book(
+            device,
+            root.path(),
+            &target,
+            &mut resumed,
+            [Back, Back].into_iter(),
+        )
+        .unwrap();
+        assert_eq!(resumed.frames.len(), 3);
+        assert_eq!(resumed.frames[0], original.frames[0]);
+        assert_eq!(resumed.frames[2], original.frames[0]);
+        assert_eq!(
+            fs::read_to_string(state.join("last.txt")).unwrap(),
+            target.file_name().unwrap().to_str().unwrap()
+        );
+        assert_eq!(progress.load(id).unwrap(), Some(reviewed));
+        assert_eq!(
+            fs::read(state.join(POSITION).with_extension("bak")).unwrap(),
+            old
+        );
+        assert_eq!(marks::load(&state, id).unwrap(), flags);
+        assert_eq!(turns(&state), 1);
+
+        // An ordinary restart and the next real turn use the selected file.
+        let mut restart = Panel::new(device);
+        run(device, root.path(), &mut restart, [Down].into_iter()).unwrap();
+        assert_eq!(restart.frames, original.frames);
+        assert_eq!(fs::read(state.join(POSITION)).unwrap(), old);
+        assert_eq!(turns(&state), 2);
+        assert_eq!(marks::load(&state, id).unwrap(), flags);
+    }
+}
+
+#[cfg(feature = "networking")]
+#[test]
+fn connect_rejects_invalid_paths_without_opening_the_previous_book() {
+    let root = card();
+    let books = root.path().join("Books");
+    let nested = books.join("nested");
+    fs::create_dir(&nested).unwrap();
+    for path in [
+        root.path().join("tide.epub"),
+        nested.join("tide.epub"),
+        books.join(".hidden.epub"),
+        books.join("staged.epub.part"),
+    ] {
+        fs::write(path, EPUB).unwrap();
+    }
+    fs::create_dir(books.join("directory.epub")).unwrap();
+    fs::write(books.join("broken.epub"), b"incomplete").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.path().join("tide.epub"), books.join("linked.epub"))
+            .unwrap();
+        fs::hard_link(root.path().join("tide.epub"), books.join("hardlink.epub")).unwrap();
+    }
+    let mut panel = Panel::new(Device::X4Pro);
+    for name in [
+        "../tide.epub",
+        "nested/tide.epub",
+        ".hidden.epub",
+        "staged.epub.part",
+        "missing.epub",
+        "directory.epub",
+        "broken.epub",
+        "linked.epub",
+        "hardlink.epub",
+    ] {
+        let error = super::run_book(
+            Device::X4Pro,
+            root.path(),
+            &books.join(name),
+            &mut panel,
+            std::iter::empty(),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!error.to_string().contains(name));
+    }
+    assert!(panel.frames.is_empty());
+    assert!(!root.path().join("Sinopia").exists());
+}

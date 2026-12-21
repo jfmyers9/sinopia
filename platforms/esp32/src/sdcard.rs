@@ -59,7 +59,14 @@ fn card_tools(root: &Path) -> Tools {
     Tools::new(Some(&root.join("Sinopia")))
 }
 
-impl Card<'_> {
+impl<'a> Card<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            progress: FileProgressStore::on_fat(root.join("Sinopia")),
+        }
+    }
+
     fn size_path(&self, book: BookId) -> PathBuf {
         self.root.join(SIZE_DIR).join(format!("{book}.txt"))
     }
@@ -92,28 +99,20 @@ impl<'a> Session<'a> {
         frame: &Frame,
         mut checkpoint: impl FnMut(&str),
     ) -> Result<Self> {
-        let card = root.map(|root| Card {
-            root,
-            progress: FileProgressStore::on_fat(root.join("Sinopia")),
-        });
-        if let Some(storage) = &card {
-            match discover(storage, frame) {
+        let card = if let Some(root) = root {
+            let storage = Card::new(root);
+            match discover(&storage, frame) {
                 Ok(Some((screen, path))) => {
                     checkpoint("restored");
-                    return Ok(Self {
-                        policy: ReaderSession::default(),
-                        tools: card_tools(storage.root),
-                        displayed: None,
-                        screen,
-                        path: Some(path),
-                        card,
-                        browser: None,
-                    });
+                    return Ok(Self::reading(storage, path, screen));
                 }
                 Ok(None) => println!("SD no readable EPUB"),
                 Err(error) => println!("SD scan failed {error}"),
             }
-        }
+            Some(storage)
+        } else {
+            None
+        };
         println!("BOOK bundled sample");
         Ok(Self {
             policy: ReaderSession::default(),
@@ -124,6 +123,52 @@ impl<'a> Session<'a> {
             card,
             browser: None,
         })
+    }
+
+    fn reading(card: Card<'a>, path: PathBuf, screen: ReaderScreen<'static>) -> Self {
+        Self {
+            policy: ReaderSession::default(),
+            tools: card_tools(card.root),
+            displayed: None,
+            screen,
+            path: Some(path),
+            card: Some(card),
+            browser: None,
+        }
+    }
+
+    /// Open one published file on a single-writer virtual card. Never fall
+    /// back to another book. Call presented() only after the first refresh.
+    #[cfg(not(target_os = "espidf"))]
+    pub fn open_book(root: &'a Path, book: &Path, frame: &Frame) -> Result<Self> {
+        let books = root.join("Books");
+        let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "Expected a card EPUB");
+        let name = book.file_name().ok_or_else(invalid)?;
+        let parent = book.parent().ok_or_else(invalid)?;
+        // The importer returns an absolute path. Keep the same spelling as
+        // the shelf cursor so it can highlight the file on a later window.
+        if name.as_encoded_bytes().starts_with(b".")
+            || !book
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
+            || !root.symlink_metadata()?.is_dir()
+            || !books.symlink_metadata()?.is_dir()
+            || (parent != books && parent != books.canonicalize()?)
+        {
+            return Err(invalid().into());
+        }
+        let meta = book.symlink_metadata()?;
+        if !meta.is_file() {
+            return Err(invalid().into());
+        }
+        #[cfg(unix)]
+        if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+            return Err(invalid().into());
+        }
+        let path = books.join(name);
+        let card = Card::new(root);
+        let screen = open_epub(&path, frame, &card, |_| true)?.ok_or_else(invalid)?;
+        Ok(Self::reading(card, path, screen))
     }
 
     pub fn reader(&self) -> &TextReader<'static> {
