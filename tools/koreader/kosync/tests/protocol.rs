@@ -557,3 +557,6 @@ mod verified;
 
 #[path = "protocol/epub.rs"]
 mod epub;
+
+#[path = "protocol/seekable.rs"]
+mod seekable;

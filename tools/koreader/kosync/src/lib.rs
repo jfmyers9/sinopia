@@ -35,11 +35,15 @@ pub enum Error {
 pub struct Document(String);
 
 impl Document {
+    fn sample_offsets() -> impl Iterator<Item = u64> {
+        std::iter::once(0).chain((0..=10).map(|i| 1024_u64 << (2 * i)))
+    }
+
     /// Use an independent handle. Reads at most 12 KiB and moves its cursor.
     pub fn fingerprint(mut file: impl Read + Seek) -> io::Result<Self> {
         let mut digest = md5::Context::new();
         let mut block = Vec::with_capacity(1024);
-        for offset in std::iter::once(0).chain((0..=10).map(|i| 1024_u64 << (2 * i))) {
+        for offset in Self::sample_offsets() {
             file.seek(SeekFrom::Start(offset))?;
             block.clear();
             file.by_ref().take(1024).read_to_end(&mut block)?;
