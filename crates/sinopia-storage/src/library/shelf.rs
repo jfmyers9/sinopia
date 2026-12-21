@@ -188,6 +188,39 @@ impl<const N: usize> EpubShelf<N> {
         self.books().get(self.focus)
     }
 
+    /// Move within the current window without advancing the directory cursor.
+    pub fn focus_row(&mut self, index: usize) -> bool {
+        if index >= self.books().len() {
+            return false;
+        }
+        self.focus = index;
+        true
+    }
+
+    /// Inspect one adjacent window without changing this selection. At the
+    /// end, wrap using the same resolved recent paths. Transfer the directory
+    /// handle to the candidate to avoid holding two handles on the SD card.
+    /// If cancelled, the next page turn may replay directory names as on rewind.
+    pub fn next_window(&mut self) -> io::Result<Self> {
+        if !self.more {
+            self.cursor = None;
+            return Self::start(&self.directory, None, self.recent.clone());
+        }
+        let mut next = Self {
+            directory: self.directory.clone(),
+            cursor: self.cursor.take(),
+            recent: self.recent.clone(),
+            library: Library::default(),
+            more: true,
+            page: self.page,
+            focus: 0,
+        };
+        if !next.step(Input::Next)? {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(next)
+    }
+
     /// Forward traversal keeps a directory cursor. Backward traversal skips
     /// filenames from the beginning without opening the preceding EPUBs.
     pub fn step(&mut self, input: Input) -> io::Result<bool> {

@@ -308,3 +308,81 @@ fn customized_type_survives_cancellation_and_restart_on_both_hosts() {
         assert_eq!(tools.totals().turns, 1);
     }
 }
+
+#[test]
+fn shelf_find_cancels_wraps_and_retains_only_a_bounded_window() {
+    use sinopia_core::controls::Change;
+    use sinopia_device::shelf::Actions;
+    use sinopia_storage::library::{
+        EpubFiles, EpubShelf,
+        marks::{self, Marks},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    // Native filesystem order differs across hosts. Place the sole readable
+    // publication in window four after enumerating the slots.
+    for n in 0..20 {
+        fs::write(dir.path().join(format!("{n}.epub")), b"unreadable").unwrap();
+    }
+    let paths = EpubFiles::open(dir.path())
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let sample = include_bytes!("../../../examples/the-tide-clock.epub");
+    fs::write(&paths[17], sample).unwrap();
+    let id = sinopia_core::Publication::open(&sample[..])
+        .unwrap()
+        .book_id();
+    marks::save(
+        &state,
+        id,
+        Marks {
+            favourite: true,
+            finished: false,
+        },
+    )
+    .unwrap();
+    let mut frame = framebuffer().unwrap();
+    let peak = allocation_counter::measure(|| {
+        let mut shelf = EpubShelf::<5>::open(dir.path(), None).unwrap();
+        let mut actions = Actions::new(&state);
+        actions.refresh(&shelf);
+        let search = |actions: &mut Actions, shelf: &mut EpubShelf<5>, index| {
+            assert_eq!(actions.open(shelf), Change::Opened);
+            for _ in 0..index {
+                assert_eq!(actions.command(Down, shelf), Change::Redraw);
+            }
+            actions.command(Select, shelf)
+        };
+        assert_eq!(search(&mut actions, &mut shelf, 3), Change::Redraw);
+        actions.draw(&mut frame, FONT).unwrap();
+        assert_eq!(actions.command(Back, &mut shelf), Change::Closed);
+        assert_eq!(shelf.selected().unwrap().locations[0], paths[0]);
+        // Restart after cancelling, with one new metadata window per Select.
+        assert_eq!(search(&mut actions, &mut shelf, 3), Change::Redraw);
+        assert_eq!(actions.command(Select, &mut shelf), Change::Redraw);
+        assert_eq!(shelf.page_number(), 1);
+        assert_eq!(actions.command(Select, &mut shelf), Change::Closed);
+        assert_eq!(shelf.selected().unwrap().id, Some(id));
+        assert_eq!(actions.status(shelf.focus(), ""), "Favourite");
+        assert_eq!(search(&mut actions, &mut shelf, 1), Change::Closed);
+        assert_eq!(actions.status(shelf.focus(), ""), "Fav · Done");
+        assert!(shelf.step(Input::Next).unwrap());
+        assert_eq!(search(&mut actions, &mut shelf, 4), Change::Redraw);
+        for _ in 0..2 {
+            actions.command(Select, &mut shelf);
+        }
+        assert!(!actions.active());
+        assert_eq!(shelf.selected().unwrap().id, Some(id));
+        // A full pass with no other unfinished books preserves focus.
+        assert_eq!(search(&mut actions, &mut shelf, 5), Change::Redraw);
+        for _ in 0..2 {
+            assert_eq!(actions.command(Select, &mut shelf), Change::Redraw);
+        }
+        assert_eq!(actions.command(Select, &mut shelf), Change::Closed);
+        assert_eq!(shelf.selected().unwrap().id, Some(id));
+    });
+    println!("Shelf find peak {} heap bytes", peak.bytes_max);
+    assert_eq!(peak.bytes_current, 0);
+    assert!(peak.bytes_max <= 128 * 1024);
+}
