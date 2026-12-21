@@ -1,5 +1,7 @@
 //! Explicit, one-shot KOSync reviews for the host compatibility probe.
 //! No network implementation, automatic writes, progress store or reader mutation.
+mod progress;
+pub use progress::{ProgressError, whole_book_fraction};
 mod wire;
 pub use wire::*;
 
