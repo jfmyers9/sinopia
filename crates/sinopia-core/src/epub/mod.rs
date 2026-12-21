@@ -131,6 +131,15 @@ impl Epub {
     fn metadata<R: ReadAt<Error: fmt::Display>>(
         files: &mut Files<'_, R>,
     ) -> Result<(Self, Vec<String>)> {
+        Self::metadata_with(files, |_| Ok(()))
+    }
+
+    // Sync also needs the original itemref ordinals, before the reader
+    // filters out non-linear documents. Do not retain them on every book.
+    fn metadata_with<R: ReadAt<Error: fmt::Display>>(
+        files: &mut Files<'_, R>,
+        mut observe: impl FnMut(&Event<'_, '_>) -> Result<()>,
+    ) -> Result<(Self, Vec<String>)> {
         if files.contains("mimetype")
             && files
                 .read("mimetype", files.limits.metadata_bytes.min(256))?
@@ -158,7 +167,12 @@ impl Epub {
         })?;
         let path = path.ok_or(EpubError::Package)?;
         let mut book = Self::empty();
-        let spine = book.parse_package(&path, files.limits, |visit| files.walk(&path, visit))?;
+        let spine = book.parse_package(&path, files.limits, |visit| {
+            files.walk(&path, |event| {
+                observe(&event)?;
+                visit(event)
+            })
+        })?;
         // Encryption metadata can also describe obfuscated fonts. We use
         // the host's font and only reject encryption of reading documents.
         if files.contains("META-INF/encryption.xml") {
