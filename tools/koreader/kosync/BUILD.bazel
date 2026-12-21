@@ -1,0 +1,16 @@
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+rust_library(
+    name = "sinopia_kosync",
+    testonly = True,
+    srcs = glob(["src/**/*.rs"]),
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//platforms/desktop:__pkg__"],
+    deps = [
+        "//crates/sinopia-core:sinopia_core",
+        "//crates/sinopia-reader:services",
+        "@desktop//md5",
+        "@desktop//serde",
+        "@desktop//serde_json",
+    ],
+)

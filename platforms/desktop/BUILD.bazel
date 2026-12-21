@@ -1,0 +1,168 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load(":tests.bzl", "cli_test")
+
+_APP = glob(["src/**/*.rs"], exclude = ["src/lib.rs", "src/networking/**"])
+
+_COMMON = [
+    "//crates/sinopia-core:sinopia_core",
+    "//crates/sinopia-fonts:sinopia_fonts",
+    "//crates/sinopia-storage:sinopia_storage",
+]
+
+_READER = _COMMON + ["//crates/sinopia-reader:sinopia_reader"]
+
+_WINDOW = [
+    "//crates/sinopia-statistics:sinopia_statistics",
+    "@desktop//softbuffer",
+    "@desktop//time",
+    "@desktop//winit",
+]
+
+_NETWORK = _COMMON + [
+    ":catalog",
+    "//crates/sinopia-reader:services",
+    "@desktop//ctrlc",
+]
+
+_FLAGS = ["-Funsafe-code"]
+
+rust_binary(
+    name = "sinopia",
+    srcs = _APP,
+    crate_features = ["window"],
+    rustc_flags = _FLAGS,
+    deps = _READER + _WINDOW,
+)
+
+rust_binary(
+    name = "sinopia_headless",
+    srcs = _APP,
+    rustc_flags = _FLAGS,
+    deps = _READER,
+)
+
+rust_library(
+    name = "catalog",
+    srcs = ["src/lib.rs"] + glob(["src/networking/**/*.rs"]),
+    crate_features = ["networking"],
+    crate_name = "sinopia",
+    rustc_flags = _FLAGS,
+    deps = _COMMON + [
+        "//crates/sinopia-reader:services",
+        "@desktop//base64",
+        "@desktop//roxmltree",
+        "@desktop//tempfile",
+        "@desktop//ureq",
+        "@desktop//url",
+    ],
+)
+
+rust_binary(
+    name = "sinopia_networking",
+    srcs = _APP,
+    crate_features = ["networking", "window"],
+    rustc_flags = _FLAGS,
+    deps = _NETWORK + _WINDOW,
+)
+
+rust_binary(
+    name = "sinopia_headless_networking",
+    srcs = _APP,
+    crate_features = ["networking"],
+    rustc_flags = _FLAGS,
+    deps = _NETWORK,
+)
+
+rust_binary(
+    name = "opds",
+    srcs = ["examples/opds.rs"],
+    rustc_flags = _FLAGS,
+    deps = [":catalog", "@desktop//ctrlc"],
+)
+
+_FIXTURES = glob(["tests/fixtures/*"])
+
+_TEST_FILES = _FIXTURES + ["//crates/sinopia-fonts:faces"]
+
+_TEST_DEPS = [
+    "//crates/sinopia-device:sinopia_device",
+    "@desktop//allocation-counter",
+    "@desktop//tempfile",
+]
+
+rust_test(
+    name = "window_tests",
+    crate = ":sinopia",
+    crate_features = ["window"],
+    compile_data = _FIXTURES + ["//:reading_trace"],
+    data = _TEST_FILES,
+    rustc_env = {"CARGO_MANIFEST_DIR": "platforms/desktop"},
+    deps = _TEST_DEPS,
+)
+
+rust_test(
+    name = "device_parity",
+    srcs = ["tests/device_parity.rs"],
+    compile_data = ["//:sample_book"],
+    rustc_flags = _FLAGS,
+    deps = _READER + _TEST_DEPS + [
+        "//platforms/esp32:sinopia_esp32",
+        "//platforms/kindle:filesystem",
+    ],
+)
+
+rust_test(
+    name = "dictionary",
+    srcs = ["tests/dictionary.rs"],
+    data = _FIXTURES,
+    rustc_env = {"CARGO_MANIFEST_DIR": "platforms/desktop"},
+    rustc_flags = _FLAGS,
+    deps = _COMMON + ["@desktop//allocation-counter"],
+)
+
+cli_test(
+    name = "headless",
+    app = ":sinopia_headless",
+    src = "tests/headless.rs",
+    fixtures = _TEST_FILES,
+    deps = _COMMON,
+)
+
+cli_test(
+    name = "window_exports",
+    app = ":sinopia",
+    src = "tests/headless.rs",
+    fixtures = _TEST_FILES,
+    deps = _COMMON,
+)
+
+cli_test(
+    name = "statistics",
+    app = ":sinopia",
+    src = "tests/statistics.rs",
+    features = ["window"],
+    fixtures = _FIXTURES,
+    deps = _TEST_DEPS + [
+        "//crates/sinopia-core:sinopia_core",
+        "//crates/sinopia-statistics:sinopia_statistics",
+    ],
+)
+
+cli_test(
+    name = "networking",
+    app = ":sinopia_networking",
+    src = "tests/networking.rs",
+    features = ["networking", "window"],
+    fixtures = _FIXTURES,
+    tags = ["requires-network"],
+    deps = _NETWORK + _TEST_DEPS + ["//tools/koreader/kosync:sinopia_kosync"],
+)
+
+rust_binary(
+    name = "memory",
+    testonly = True,
+    srcs = ["benches/memory.rs"],
+    compile_data = _FIXTURES + ["benches/fixtures.py"],
+    rustc_flags = _FLAGS,
+    deps = _READER + _TEST_DEPS,
+)

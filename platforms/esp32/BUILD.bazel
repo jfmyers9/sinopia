@@ -1,0 +1,20 @@
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+# Filesystem adapter for host parity tests. No ESP-IDF or board toolchain.
+rust_library(
+    name = "sinopia_esp32",
+    testonly = True,
+    srcs = glob(["src/**/*.rs"]),
+    compile_data = ["//:sample_book"],
+    crate_features = ["sdcard"],
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//platforms/desktop:__pkg__"],
+    deps = [
+        "//crates/sinopia-core:sinopia_core",
+        "//crates/sinopia-device:sinopia_device",
+        "//crates/sinopia-fonts:sinopia_fonts",
+        "//crates/sinopia-reader:sinopia_reader",
+        "//crates/sinopia-storage:sinopia_storage",
+        "@crates//crc32fast",
+    ],
+)

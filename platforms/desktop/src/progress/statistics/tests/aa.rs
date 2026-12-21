@@ -83,7 +83,11 @@ fn open<'a>(
         file: FileProgressStore::new(f.root.join("progress")),
         writes: Vec::new(),
     };
-    let source = File::open("tests/fixtures/the-tide-clock.epub").unwrap();
+    let source = File::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/the-tide-clock.epub"
+    ))
+    .unwrap();
     let epub = Publication::open(FileReader::from(source)).unwrap();
     let saved = resume_epub(&epub, &mut store);
     let reader = TextReader::from_publication(

@@ -1,0 +1,18 @@
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+rust_library(
+    name = "sinopia_storage",
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = ["filesystem"],
+    rustc_flags = ["-Funsafe-code"],
+    visibility = [
+        "//crates/sinopia-device:__pkg__",
+        "//platforms/desktop:__pkg__",
+        "//platforms/esp32:__pkg__",
+        "//platforms/kindle:__pkg__",
+    ],
+    deps = [
+        "//crates/sinopia-core:sinopia_core",
+        "//vendor/tinyzip",
+    ],
+)

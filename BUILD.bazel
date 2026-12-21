@@ -18,5 +18,19 @@ filegroup(
     name = "sample_book",
     testonly = True,
     srcs = ["examples/the-tide-clock.epub"],
-    visibility = ["//platforms/kindle:__pkg__"],
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//platforms/esp32:__pkg__",
+        "//platforms/kindle:__pkg__",
+    ],
+)
+
+filegroup(
+    name = "reading_trace",
+    testonly = True,
+    srcs = [
+        "examples/the-tide-clock.txt",
+        "tests/conformance/page-turns.txt",
+    ],
+    visibility = ["//platforms/desktop:__pkg__"],
 )

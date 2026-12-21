@@ -1,6 +1,5 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# Portable simulator only. Filesystem tools stay on Cargo.
 rust_library(
     name = "sinopia_kindle",
     srcs = ["src/lib.rs"],
@@ -32,4 +31,20 @@ filegroup(
     name = "forbidden_tinyzip",
     srcs = ["//vendor/tinyzip"],
     tags = ["manual"],
+)
+
+rust_library(
+    name = "filesystem",
+    testonly = True,
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = ["filesystem"],
+    crate_name = "sinopia_kindle",
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//platforms/desktop:__pkg__"],
+    deps = [
+        "//crates/sinopia-core:sinopia_core",
+        "//crates/sinopia-device:sinopia_device",
+        "//crates/sinopia-reader:sinopia_reader",
+        "//crates/sinopia-storage:sinopia_storage",
+    ],
 )

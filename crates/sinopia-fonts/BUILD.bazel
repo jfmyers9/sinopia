@@ -1,0 +1,19 @@
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+filegroup(
+    name = "faces",
+    srcs = glob(["fonts/*.ttf"]),
+    visibility = ["//platforms/desktop:__pkg__"],
+)
+
+rust_library(
+    name = "sinopia_fonts",
+    srcs = ["src/lib.rs"],
+    compile_data = [":faces"],
+    rustc_flags = ["-Funsafe-code"],
+    visibility = [
+        "//crates/sinopia-device:__pkg__",
+        "//platforms/desktop:__pkg__",
+        "//platforms/esp32:__pkg__",
+    ],
+)

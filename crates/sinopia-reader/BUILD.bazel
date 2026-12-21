@@ -4,7 +4,11 @@ rust_library(
     name = "sinopia_reader",
     srcs = glob(["src/**/*.rs"]),
     rustc_flags = ["-Funsafe-code"],
-    visibility = ["//platforms/kindle:__pkg__"],
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//platforms/esp32:__pkg__",
+        "//platforms/kindle:__pkg__",
+    ],
     deps = ["//crates/sinopia-core:sinopia_core"],
 )
 
@@ -28,4 +32,18 @@ rust_test(
         ":sinopia_reader",
         "//crates/sinopia-core:sinopia_core",
     ],
+)
+
+# Optional policy modules for the desktop catalog and KOSync test client.
+rust_library(
+    name = "services",
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = ["opds", "sync"],
+    crate_name = "sinopia_reader",
+    rustc_flags = ["-Funsafe-code"],
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
+    ],
+    deps = ["//crates/sinopia-core:sinopia_core"],
 )

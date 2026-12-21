@@ -5,5 +5,13 @@ rust_library(
     srcs = glob(["src/**/*.rs"]),
     compile_data = ["README.md"],
     rustc_flags = ["-Funsafe-code"],
-    visibility = ["//crates/sinopia-core:__pkg__"],
+    # FileReader must implement the very same Reader trait as core uses.
+    crate_features = select({
+        "@platforms//os:none": [],
+        "//conditions:default": ["std"],
+    }),
+    visibility = [
+        "//crates/sinopia-core:__pkg__",
+        "//crates/sinopia-storage:__pkg__",
+    ],
 )

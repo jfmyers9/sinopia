@@ -11,8 +11,18 @@ fn exporting_books_or_cards_creates_no_reading_history() {
         std::process::id()
     ));
     for args in [
-        &["tests/fixtures/the-tide-clock.txt"][..],
-        &["tests/fixtures/the-tide-clock.epub", "--page", "2"],
+        &[concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/the-tide-clock.txt"
+        )][..],
+        &[
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/the-tide-clock.epub"
+            ),
+            "--page",
+            "2",
+        ],
         &["--card", "cover"],
     ] {
         let result = Command::new(env!("CARGO_BIN_EXE_sinopia"))
