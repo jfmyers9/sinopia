@@ -28,23 +28,29 @@ impl Display for Panel {
 
 #[test]
 fn only_explicit_launch_settings_can_read_sync_environment() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path();
+    let id = crate::connected::sync::card_id(state);
     let no_shell = |_: &str| panic!("unexpected environment access");
     let signed_in = Login::Session("account".into(), "local".into());
-    assert_eq!(credentials(&Login::SignedOut, Device::Pw6, no_shell), None);
+    assert_eq!(credentials(&Login::SignedOut, state, no_shell), None);
     assert_eq!(
-        credentials(&signed_in, Device::X4Pro, no_shell),
-        Some(("account".into(), "local".into(), "sinopia-x4-pro".into()))
+        credentials(&signed_in, state, no_shell),
+        Some(("account".into(), "local".into(), id.clone()))
     );
-    let launch = credentials(&Login::FromLaunch, Device::Pw5, |name| match name {
-        "SINOPIA_SYNC_USER" => Some("user".into()),
-        "SINOPIA_SYNC_PASSWORD" => Some("fixture".into()),
-        "SINOPIA_SYNC_DEVICE_ID" => Some("test-host".into()),
-        _ => panic!("wrong service"),
-    });
+    let launch = |device: Option<String>| {
+        credentials(&Login::FromLaunch, state, |name| match name {
+            "SINOPIA_SYNC_USER" => Some("user".into()),
+            "SINOPIA_SYNC_PASSWORD" => Some("fixture".into()),
+            "SINOPIA_SYNC_DEVICE_ID" => device.clone(),
+            _ => panic!("wrong service"),
+        })
+    };
     assert_eq!(
-        launch,
+        launch(Some("test-host".into())),
         Some(("user".into(), "fixture".into(), "test-host".into()))
     );
+    assert_eq!(launch(None).unwrap().2, id);
 }
 
 #[test]
