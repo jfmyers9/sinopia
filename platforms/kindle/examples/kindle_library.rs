@@ -56,6 +56,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Display at {}", path.display());
     println!("Enter one command per line (up, down, left, right, select, menu, back).");
     println!("On the shelf, menu opens book actions. Use up/down, select and back.");
+    println!(
+        "For All books, press menu on the shelf, down six times, then select. Select continues a scan."
+    );
     println!("On a page, up opens reading tools and menu opens Aa. Back dismisses either.");
     println!("In Aa, up/down choose a row, left/right adjust, select applies, back cancels.");
     let mut input_error = None;
