@@ -575,6 +575,9 @@ mod actions;
 #[path = "filesystem/direct.rs"]
 mod direct;
 
+#[path = "filesystem/navigation.rs"]
+mod navigation;
+
 #[path = "filesystem/overview.rs"]
 mod overview;
 

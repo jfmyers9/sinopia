@@ -8,7 +8,10 @@ use sinopia_core::{
     touch::{self, Direction, Gesture},
 };
 use sinopia_device::{shelf::Actions, typography};
-use sinopia_reader::Limits;
+use sinopia_reader::{
+    Limits,
+    app::{Intent, Return, Route, Selection, Surface, navigate},
+};
 use sinopia_storage::{FileProgressStore, FileReader, fat, library::EpubShelf};
 use std::{
     fs::{self, File},
@@ -86,6 +89,10 @@ pub struct Library {
     initial: Option<PathBuf>,
     hints: Option<&'static ShelfHints>,
 }
+
+// The shelf retains focus and history, but Profile::read drops its reader.
+// Even reopening the same row must recheck the EPUB and load its current save.
+const SHELF: Surface = Surface::Library(Return::Exit);
 
 impl Library {
     /// Promote recent publications at startup, then browse in directory order.
@@ -233,9 +240,18 @@ impl Library {
     // Recheck identity after discovery. Ordinary shelf selections can try
     // another copy, but a direct open must use the supplied file.
     fn selected(&self, limits: &Limits, exact: Option<&Path>) -> Option<Publication<'static>> {
-        let row = self.shelf.selected()?;
-        let id = row.id?;
-        row.locations.iter().find_map(|path| {
+        let row = self.shelf.selected();
+        let id = row.and_then(|book| book.id);
+        let selection = if id.is_some() {
+            Selection::Book
+        } else {
+            Selection::Unavailable
+        };
+        if navigate(SHELF, Intent::Open(selection)) != Route::Open {
+            return None;
+        }
+        let id = id?;
+        row?.locations.iter().find_map(|path| {
             if exact.is_some_and(|target| path != target)
                 || !path.symlink_metadata().ok()?.is_file()
             {
@@ -366,17 +382,18 @@ impl Library {
             } else if let Some(key) = self.shelf_command(&frame, event) {
                 match key {
                     Command::Menu => actions.open(&self.shelf) == Change::Opened,
-                    Command::Back => break,
-                    Command::Select => {
-                        if self.shelf.selected().is_none() {
-                            false
-                        } else {
-                            pending = self.selected(limits, None);
-                            if pending.is_none() {
-                                message = Some("Cannot open book. Check files and restart.");
-                            }
-                            true
+                    Command::Back => {
+                        if navigate(SHELF, Intent::Back) == Route::Exit {
+                            break;
                         }
+                        false
+                    }
+                    Command::Select => {
+                        pending = self.selected(limits, None);
+                        if pending.is_none() && self.shelf.selected().is_some() {
+                            message = Some("Cannot open book. Check files and restart.");
+                        }
+                        pending.is_some() || message.is_some()
                     }
                     Command::Up | Command::Left => {
                         self.shelf.step(Input::Previous).map_err(Error::Store)?
