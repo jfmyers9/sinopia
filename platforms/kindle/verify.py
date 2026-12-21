@@ -1,9 +1,17 @@
-"""Compare native simulated Paperwhite frames with independent desktop exports."""
+"""Compare Paperwhite frames with desktop and verify a filesystem restart."""
+import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
+import tempfile
+import time
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+EPUB = ROOT / "examples/the-tide-clock.epub"
+PANELS = [("pw5", 1236, 1648, 42), ("pw6", 1264, 1680, 44)]
 UNPACK = [bytes(255 if byte & (128 >> bit) else 0 for bit in range(8))
           for byte in range(256)]
 
@@ -26,6 +34,13 @@ def expand(frame, width, stride):
     return pixels
 
 
+def desktop_page(profile, fmt, payload, size, page, book=EPUB):
+    return cargo("-p", "sinopia", "--no-default-features", "--",
+                 "--profile", profile, "--embedded-limits", "--pixel-format", fmt,
+                 "--frame-budget", str(payload), "--font-size", str(size),
+                 "--page", str(page), "--output", "-", str(book))
+
+
 def verify(profile, width, height, size, fmt):
     stride = width if fmt == "gray8" else (width + 7) // 8
     payload = stride * height
@@ -41,10 +56,7 @@ def verify(profile, width, height, size, fmt):
     # The fixture's first chapter occupies one page at each tested size.
     for name, frame, page, px in [("open", first, 1, size), ("turn", turn, 2, size),
                                   ("apply", applied, 2, size + 1)]:
-        pgm = cargo("-p", "sinopia", "--no-default-features", "--",
-                    "--profile", profile, "--embedded-limits", "--pixel-format", fmt,
-                    "--frame-budget", str(payload), "--font-size", str(px),
-                    "--page", str(page), "--output", "-", "examples/the-tide-clock.epub")
+        pgm = desktop_page(profile, fmt, payload, px, page)
         header = f"P5\n{width} {height}\n255\n".encode()
         pixels = pgm[len(header):]
         if not pgm.startswith(header) or len(pixels) != width * height or min(pixels) == 255:
@@ -56,7 +68,117 @@ def verify(profile, width, height, size, fmt):
     print(f"{profile} {fmt} matches desktop at open, turn, apply and resume ({payload} bytes/frame)")
 
 
+def build_library():
+    messages = subprocess.check_output([
+        "cargo", "build", "--locked", "--offline", "--quiet", "-p", "sinopia-kindle",
+        "--features", "filesystem", "--example", "kindle_library", "--message-format=json",
+    ], cwd=ROOT, text=True)
+    for message in map(json.loads, messages.splitlines()):
+        if (message["reason"] == "compiler-artifact" and message["executable"]
+                and message["target"]["name"] == "kindle_library"):
+            return message["executable"]
+    raise SystemExit("Cargo did not build kindle_library")
+
+
+def long_book(path):
+    # Extend the first chapter so one turn leaves an interior byte anchor on both profiles.
+    paragraphs = "".join(
+        f"<p>The lighthouse keeper recorded bell {n}. The log marked the tide, "
+        "the wind, and the lanterns still burning along the harbour wall.</p>"
+        for n in range(1, 41)
+    ).encode()
+    with zipfile.ZipFile(EPUB) as source, zipfile.ZipFile(path, "w") as target:
+        for entry in source.infolist():
+            data = source.read(entry).replace(b"The Tide Clock", b"The Lighthouse Log")
+            if entry.filename == "OPS/text/part 1.xhtml":
+                data = data.replace(b"</body>", paragraphs + b"</body>")
+            target.writestr(entry, data)
+
+
+def select_book(path):
+    # The simulator starts at the first row of the native directory order.
+    return "down\n" * list(path.parent.iterdir()).index(path) + "select\n"
+
+
+def wait_for(process, label, ready):
+    deadline = time.monotonic() + 10
+    while process.poll() is None and time.monotonic() < deadline:
+        if ready():
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"Timed out waiting for {label} (exit status {process.poll()})")
+
+
+def show_page(process, screen, keys, expected, label):
+    process.stdin.write(keys)
+    process.stdin.flush()
+    wait_for(process, label, lambda: screen.exists() and screen.read_bytes() == expected)
+
+
+def last_passage(output):
+    match = re.search(r"^Last passage ReadingPosition \{ chapter: Some\(0\), "
+                      r"byte_offset: ([1-9][0-9]*) \}$", output, re.MULTILINE)
+    if not match:
+        raise AssertionError(f"Expected a passage inside chapter one:\n{output}")
+    return int(match[1])
+
+
+def verify_library(executable, profile, width, height, size):
+    with tempfile.TemporaryDirectory(prefix="sinopia-kindle-resume-") as temp:
+        root = Path(temp)
+        books, state = root / "books", root / "state"
+        books.mkdir()
+        original, other = books / "original.epub", books / "other.epub"
+        long_book(original)
+        shutil.copyfile(EPUB, other)
+        screen = state / "screen.pgm"
+        command = [executable, profile, books, state]
+        opened = desktop_page(profile, "gray8", width * height, size, 1, original)
+        turned = desktop_page(profile, "gray8", width * height, size, 2, original)
+        enlarged = desktop_page(profile, "gray8", width * height, size + 1, 2, original)
+        if len({opened, turned, enlarged}) != 3:
+            raise AssertionError(f"{profile}: desktop references must distinguish all three pages")
+
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True) as first:
+            try:
+                show_page(first, screen, select_book(original), opened, "the opened book")
+                show_page(first, screen, "right\n", turned, "the next page")
+                # Saving follows presentation. Wait for the atomic position write to finish.
+                wait_for(first, "the saved position", lambda: any(state.glob("*.position")))
+                position, = state.glob("*.position")
+                saved = position.read_bytes()
+                show_page(first, screen, "menu\nright\nselect\n", enlarged, "the reflowed page")
+                # Keep stdin open to verify that the two Back commands actually exit.
+                first.stdin.write("back\nback\n")
+                first.stdin.flush()
+                if first.wait(timeout=10) != 0 or screen.read_bytes() == enlarged:
+                    raise AssertionError("Back did not return to the shelf and quit")
+                if position.read_bytes() != saved:
+                    raise AssertionError("Reflow or library navigation changed the saved passage")
+            except (AssertionError, BrokenPipeError, subprocess.TimeoutExpired) as error:
+                if first.poll() is None:
+                    first.kill()
+                    first.wait()
+                raise AssertionError(f"{profile}: {error}\n{first.stdout.read()}") from error
+            anchor = last_passage(first.stdout.read())
+
+        renamed = books / "renamed.EPUB"
+        original.rename(renamed)
+        other.rename(original)
+        reopened = subprocess.run(command, input=select_book(renamed), text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        if (reopened.returncode != 0 or last_passage(reopened.stdout) != anchor
+                or screen.read_bytes() != enlarged or position.read_bytes() != saved):
+            raise AssertionError(f"{profile}: renamed book did not restore its anchor and pixels\n"
+                                 f"{reopened.stdout}")
+    print(f"{profile} filesystem: same interior anchor and pixels after quit, rename and restart")
+
+
 if __name__ == "__main__":
-    for panel in [("pw5", 1236, 1648, 42), ("pw6", 1264, 1680, 44)]:
+    for panel in PANELS:
         for encoding in ("gray8", "mono1"):
             verify(*panel, encoding)
+    library = build_library()
+    for panel in PANELS:
+        verify_library(library, *panel)
