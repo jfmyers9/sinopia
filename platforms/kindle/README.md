@@ -143,6 +143,18 @@ directly in `$state`. The first slot uses `dictionary.ifo`,
 slots use the stems `dictionary3` and `dictionary4`. Keep each trio
 together. Use 32-bit offsets and `sametypesequence=m`.
 
+To try both [sample dictionaries](../../tools/dictionaries/README.md)
+with *The Tide Clock*, start in the repository root. These commands
+create a fresh state directory, choose Dictionary 2 and show its entry
+for **Harbour** in `$state/screen.pgm`.
+
+```sh
+state=$(mktemp -d)
+python3 tools/dictionaries/sample.py "$state"
+printf '%s\n' select up down select down select down select |
+  cargo run --offline --locked -p sinopia-kindle --features filesystem --example kindle_library -- pw5 examples "$state"
+```
+
 From a reading page, enter one command per line.
 
 | Commands | Result |
