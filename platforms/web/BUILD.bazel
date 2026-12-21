@@ -1,6 +1,6 @@
+load("@rules_rust//rust:defs.bzl", "rust_shared_library")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load("@rules_rust//rust:defs.bzl", "rust_shared_library")
 load(":site.bzl", "web_site")
 
 rust_shared_library(
@@ -75,7 +75,7 @@ sh_test(
         "//:sample_text",
     ],
     env_inherit = ["HOME", "PLAYWRIGHT_BROWSERS_PATH"],
-    tags = ["local", "manual"],
+    tags = ["local", "manual", "no-cache"],
 )
 
 test_suite(

@@ -38,6 +38,6 @@ sh_test(
         "SINOPIA_TEST_WAVESHARE": "$(rootpath //platforms/esp32:waveshare_harness)",
     },
     env_inherit = ["HOME", "PLAYWRIGHT_BROWSERS_PATH"],
-    tags = ["local", "manual"],
+    tags = ["local", "manual", "no-cache"],
     visibility = ["//platforms/web:__pkg__"],
 )

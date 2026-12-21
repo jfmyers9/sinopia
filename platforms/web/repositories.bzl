@@ -9,7 +9,10 @@ _ARCHIVES = {
 }
 
 def _bindgen_cli(ctx):
-    triple, sha256 = _ARCHIVES[(ctx.os.name, ctx.os.arch)]
+    arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(ctx.os.arch, ctx.os.arch)
+    if (ctx.os.name, arch) not in _ARCHIVES:
+        fail("No pinned wasm-bindgen CLI for {} {}".format(ctx.os.name, arch))
+    triple, sha256 = _ARCHIVES[(ctx.os.name, arch)]
     version = ctx.attr.version
     prefix = "wasm-bindgen-{}-{}".format(version, triple)
     ctx.download_and_extract(

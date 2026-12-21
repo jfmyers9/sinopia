@@ -1,10 +1,10 @@
-name: Bazel desktop
+name: Bazel
 on: [pull_request, workflow_dispatch]
 permissions:
   contents: read
 
 jobs:
-  desktop:
+  desktop-and-web:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -19,3 +19,11 @@ jobs:
           BAZEL: bazelisk
       - run: bazelisk test //platforms/desktop:native_resume --test_output=errors
       - run: bazelisk run //platforms/desktop:sinopia -- examples/the-tide-clock.epub --output "$RUNNER_TEMP/page.pgm"
+      - run: bazelisk run //platforms/web:install_chromium -- --with-deps
+      - run: bazelisk test //platforms/web:tests --test_output=errors
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: bazel-playwright-results
+          path: bazel-testlogs/platforms/web/browser_tests/test.outputs/
+          if-no-files-found: ignore

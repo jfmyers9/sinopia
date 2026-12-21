@@ -1,6 +1,7 @@
 module(name = "sinopia")
 
 bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_nodejs", version = "6.7.7")
 bazel_dep(name = "rules_rust", version = "0.76.1")
 bazel_dep(name = "rules_shell", version = "0.6.1")
 
@@ -48,7 +49,10 @@ crate.from_specs(
 )
 use_repo(crate, "desktop")
 
-crate.spec(repositories = ["web"], package = "wasm-bindgen", version = "=0.2.129")
+# The browser bindings and host CLI must use the same schema.
+WASM_BINDGEN_VERSION = "0.2.129"
+
+crate.spec(repositories = ["web"], package = "wasm-bindgen", version = "=" + WASM_BINDGEN_VERSION)
 crate.from_specs(
     name = "web",
     cargo_lockfile = "//:Cargo.web.lock",
@@ -56,9 +60,8 @@ crate.from_specs(
 use_repo(crate, "web")
 
 bindgen_cli = use_repo_rule("//platforms/web:repositories.bzl", "bindgen_cli")
-bindgen_cli(name = "bindgen_cli", version = "0.2.129")
+bindgen_cli(name = "bindgen_cli", version = WASM_BINDGEN_VERSION)
 
-bazel_dep(name = "rules_nodejs", version = "6.7.7")
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
 node.toolchain(node_version = "24.18.1")
 use_repo(node, "nodejs")

@@ -88,7 +88,11 @@ See the [v0.1.0 GitHub release](https://github.com/jfmyers9/sinopia/releases/tag
 
 ## Read in the browser
 
-Run these setup commands once from the repository root using the pinned Rust toolchain.
+With Bazelisk installed as `bazel`, run `bazel run //platforms/web:serve`
+and open the [EPUB sample](http://127.0.0.1:8044/?sample=epub).
+See [Web builds and browser tests](docs/bazel.md#web-reader).
+
+For Cargo, run these setup commands once from the repository root using the pinned Rust toolchain.
 The CLI version must match the binding crate in `platforms/web/Cargo.toml`.
 
 ```sh
