@@ -12,20 +12,104 @@ const LIMITS: Limits = Limits {
     ..Limits::SYNC
 };
 
-/// Pass this sender to KOSync's Client::loopback with port 1. The origin
-/// has no service prefix, even for BookOrbit. Errors carry no input text.
-pub fn sender(origin: &str, cancel: Cancellation) -> Result<impl Sender + use<>, Error> {
-    Ok(Transport {
-        origin: parse_origin(origin)?,
-        client: Client::default(),
-        cancel,
-    })
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Network {
+    Standard,
+    Tailscale,
 }
 
-struct Transport {
-    origin: String,
-    client: Client,
+/// Pass this sender to KOSync's Client::loopback with port 1. The origin
+/// has no service prefix, even for BookOrbit. Errors carry no input text.
+pub fn sender(
+    origin: &str,
+    network: Network,
     cancel: Cancellation,
+) -> Result<impl Sender + use<>, Error> {
+    let send = |client: Client| {
+        let cancel = cancel.clone();
+        move |request| {
+            client.send_checked(request, LIMITS, &cancel, |status, headers| {
+                if status.is_redirection() {
+                    return Err(Error::Redirect);
+                }
+                check_headers(
+                    headers
+                        .iter()
+                        .map(|(name, value)| name.as_str().len() + value.len()),
+                )
+            })
+        }
+    };
+    pinned(
+        origin,
+        network,
+        || send(Client::default()),
+        |endpoint| Client::tailscale(endpoint).map(send),
+    )
+}
+
+// Construct exactly one client for the whole review, including confirmation
+// and PUT. Tests inject in-memory exchanges instead of resolving a tailnet.
+fn pinned<F>(
+    input: &str,
+    network: Network,
+    standard: impl FnOnce() -> F,
+    restricted: impl FnOnce(&Url) -> Result<F, Error>,
+) -> Result<Transport<F>, Error> {
+    let (origin, send) = match network {
+        Network::Standard => (parse_origin(input)?, standard()),
+        Network::Tailscale => {
+            let url = tailscale_origin(input)?;
+            (url.origin().ascii_serialization(), restricted(&url)?)
+        }
+    };
+    Ok(Transport { origin, send })
+}
+
+struct Transport<F> {
+    origin: String,
+    send: F,
+}
+
+// Check the raw spelling before URL parsing can erase userinfo, paths,
+// escaped delimiters, whitespace or noncanonical host and port spellings.
+fn tailscale_origin(input: &str) -> Result<Url, Error> {
+    if input.len() > MAX_URL {
+        return Err(Error::InvalidUrl);
+    }
+    let authority = input.strip_prefix("https://").ok_or(Error::InvalidUrl)?;
+    let host = match authority.split_once(':') {
+        None => authority,
+        Some((host, port)) => {
+            if port.starts_with('0')
+                || !port.bytes().all(|b| b.is_ascii_digit())
+                || port.parse::<u16>().is_err()
+            {
+                return Err(Error::InvalidUrl);
+            }
+            host
+        }
+    };
+    let (machine, tailnet) = host
+        .strip_suffix(".ts.net")
+        .and_then(|prefix| prefix.split_once('.'))
+        .ok_or(Error::InvalidUrl)?;
+    for label in [machine, tailnet] {
+        if !(1..=63).contains(&label.len())
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return Err(Error::InvalidUrl);
+        }
+    }
+    let url = Url::parse(input).map_err(|_| Error::InvalidUrl)?;
+    if url.host_str() != Some(host) {
+        return Err(Error::InvalidUrl);
+    }
+    Ok(url)
 }
 
 fn parse_origin(input: &str) -> Result<String, Error> {
@@ -90,8 +174,11 @@ fn check_headers(sizes: impl Iterator<Item = usize>) -> Result<(), Error> {
     Ok(())
 }
 
-impl Transport {
-    fn exchange(&self, request: sync::Request) -> Result<sync::Response, Error> {
+impl<F> Transport<F>
+where
+    F: FnMut(http::Request<Vec<u8>>) -> Result<http::Response<Vec<u8>>, Error>,
+{
+    fn exchange(&mut self, request: sync::Request) -> Result<sync::Response, Error> {
         if request.body.len() > sync::BODY_LIMIT {
             return Err(Error::TooLarge);
         }
@@ -124,18 +211,7 @@ impl Transport {
                 return Err(Error::InvalidRequest);
             }
         }
-        let response =
-            self.client
-                .send_checked(outgoing, LIMITS, &self.cancel, |status, headers| {
-                    if status.is_redirection() {
-                        return Err(Error::Redirect);
-                    }
-                    check_headers(
-                        headers
-                            .iter()
-                            .map(|(name, value)| name.as_str().len() + value.len()),
-                    )
-                })?;
+        let response = (self.send)(outgoing)?;
         let headers = response
             .headers()
             .iter()
@@ -152,7 +228,10 @@ impl Transport {
     }
 }
 
-impl Sender for Transport {
+impl<F> Sender for Transport<F>
+where
+    F: FnMut(http::Request<Vec<u8>>) -> Result<http::Response<Vec<u8>>, Error>,
+{
     fn send(&mut self, request: sync::Request) -> Result<sync::Response, TransportError> {
         self.exchange(request).map_err(|error| match error {
             Error::TooLarge => TransportError::TooLarge,
@@ -294,7 +373,8 @@ mod tests {
         let count = fixture(
             |_, _| panic!("unexpected connection"),
             |origin| {
-                let mut adapter = sender(origin, Cancellation::default()).unwrap();
+                let mut adapter =
+                    sender(origin, Network::Standard, Cancellation::default()).unwrap();
                 for url in [
                     "http://127.0.0.1:10/users/auth",
                     "http://127.0.0.1/users/auth",
@@ -395,7 +475,8 @@ mod tests {
                     }
                 },
                 |origin| {
-                    let adapter = sender(origin, Cancellation::default()).unwrap();
+                    let adapter =
+                        sender(origin, Network::Standard, Cancellation::default()).unwrap();
                     let mut client = sync::Client::loopback(
                         adapter, 1, service, "test", "fixture", "Sinopia", "local",
                     )
@@ -446,7 +527,8 @@ mod tests {
                 _ => panic!("unexpected replay"),
             },
             |origin| {
-                let mut adapter = sender(origin, Cancellation::default()).unwrap();
+                let mut adapter =
+                    sender(origin, Network::Standard, Cancellation::default()).unwrap();
                 assert_eq!(adapter.send(auth()).err(), Some(TransportError::Offline));
                 assert_eq!(adapter.send(auth()).unwrap().status, 401);
                 assert_eq!(adapter.send(auth()).unwrap().status, 409);
@@ -494,7 +576,7 @@ mod tests {
                 _ => panic!("unexpected request"),
             },
             |origin| {
-                let mut adapter = sender(origin, cancel.clone()).unwrap();
+                let mut adapter = sender(origin, Network::Standard, cancel.clone()).unwrap();
                 let mut large = auth();
                 large.body = vec![0; sync::BODY_LIMIT + 1];
                 let mut many = auth();
@@ -516,3 +598,7 @@ mod tests {
         assert_eq!(count, 6);
     }
 }
+
+#[cfg(test)]
+#[path = "tailscale_tests.rs"]
+mod tailscale_tests;

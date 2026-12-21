@@ -62,6 +62,40 @@ fingerprint, zero-based chapter, normalized UTF-8 byte offset and available
 remote details. The local fraction counts normalized Unicode characters
 across the whole book. Percentages and timestamps never pick a winner.
 
+## Review over Tailscale
+
+Use a computer already connected to the tailnet and a trusted KOSync
+or BookOrbit service reachable over HTTPS there. The [private shelf](../tools/tailnet/README.md)
+serves books and the Web reader. It does not provide a sync endpoint.
+Keep sync credentials and progress files outside the shared shelf.
+
+Put `--tailscale` **before** the service name. Replace the example names
+with the full MagicDNS name of your sync host. These commands omit the
+passage map so you can inspect the remote position first.
+
+```sh
+target/debug/examples/sync --tailscale kosync https://sync.example.ts.net book.epub ./state
+target/debug/examples/sync --tailscale bookorbit https://books.example.ts.net:8443 book.epub ./state
+```
+
+Use exactly `https://machine.tailnet.ts.net` with an optional decimal port
+from 1 to 65535, without leading zeros. Each of the first two labels has
+1–63 lowercase ASCII letters, digits or internal hyphens. Omit the trailing
+slash, service path, user information, query and fragment. Short names,
+IP addresses, encoded characters and whitespace are rejected.
+
+The command checks the original spelling and constructs the restricted
+client before reading sync credentials. The same client handles authentication,
+pull, confirmation and any explicit push. It must accept the destination
+and verify HTTPS. A failure stops the review without falling back to the
+ordinary client. Check host connectivity and the service origin before
+starting a fresh review. Omitting `--tailscale` uses ordinary sync even
+for a `.ts.net` name.
+
+The same map, review and undo rules apply in either mode. Keep the optional
+TSV after the state directory and `--fat` last. Only the computer needs
+tailnet access when reviewing a transferred Web or device save.
+
 ## Apply a verified passage
 
 Follow the [client checks](../tools/koreader/VALIDATION.md#real-client-validation-still-required)
@@ -99,7 +133,11 @@ fonts and reading events are never copied between readers.
 ## Reproduce the offline tests
 
 After building the example above, run the following from the repository
-root. Tests start temporary HTTP servers on loopback.
+root. Ordinary sync tests start temporary HTTP servers on loopback.
+The [Tailscale tests](../platforms/desktop/examples/sync/tailscale_tests.rs)
+use in-memory HTTP responses for both service profiles and test rejection
+before client creation. They do not contact a tailnet or exercise live DNS
+and TLS.
 
 ```sh
 cargo test --locked -p sinopia --no-default-features --features networking --example sync
