@@ -132,6 +132,27 @@ fn event_time(value: Result<String, VarError>) -> Result<u64, String> {
     }
 }
 
+/// Only the pinned transport chooses the destination. The wire client builds
+/// fixed routes against an internal origin. Sign-in alone never reads progress.
+pub fn authorize<S: Sender>(
+    sender: S,
+    service: Service,
+    (user, password): (&str, &str),
+    device: &str,
+) -> Result<Client<S>, Error> {
+    let mut client = Client::loopback(
+        sender,
+        1,
+        service,
+        user,
+        password,
+        "Sinopia",
+        if device.is_empty() { "review" } else { device },
+    )?;
+    client.authorize()?;
+    Ok(client)
+}
+
 pub fn run(
     options: Options<'_>,
     cancel: Cancellation,
@@ -160,22 +181,19 @@ pub fn run(
     let passages = snapshot.passages(map)?;
     let push_ready = !device.trim().is_empty() && (service != Service::BookOrbit || modified != 0);
 
-    // The wire client builds fixed routes against this internal origin.
-    // Only transport::sender chooses the actual destination.
-    let mut client = Client::loopback(
+    let mut client = authorize(
         Guarded {
             inner: sender,
             snapshot: &snapshot,
         },
-        1,
         service,
-        &var("SINOPIA_SYNC_USER").map_err(|_| Failure::MissingCredentials)?,
-        &var("SINOPIA_SYNC_PASSWORD").map_err(|_| Failure::MissingCredentials)?,
-        "Sinopia",
-        if device.is_empty() { "review" } else { &device },
+        (
+            &var("SINOPIA_SYNC_USER").map_err(|_| Failure::MissingCredentials)?,
+            &var("SINOPIA_SYNC_PASSWORD").map_err(|_| Failure::MissingCredentials)?,
+        ),
+        &device,
     )
     .map_err(failure)?;
-    client.authorize().map_err(failure)?;
     let preview = client.pull(&snapshot.local, &passages).map_err(failure)?;
     let allowed = mapped(&preview);
     let decision = prompts

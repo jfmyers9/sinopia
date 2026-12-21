@@ -1,5 +1,7 @@
 //! Disposable local BookOrbit endpoint. Attestation is simulated only in
 //! temporary test files. Never read a user's sync settings or mutate the environment.
+mod account;
+
 use super::*;
 use session::transport::tests::{fixture, reply};
 use std::{fs, path::PathBuf};
