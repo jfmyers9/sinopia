@@ -154,10 +154,35 @@ feed the existing 10 ms button sampler. Each simulated press includes
 four idle, four pressed and four released samples. Power, Home, actual
 bus transactions, interrupts and electrical debounce remain unverified.
 
+### Virtual panel transactions
+
+The [driver](src/x4/panel.rs) accepts a portrait 480 × 800 Mono1 frame.
+Invalid frames fail before the transport is touched. After `begin`, the
+driver rotates the pixels clockwise and calls `write_row` 480 times in
+order. Each call borrows the same 100-byte scratch row for 800 pixels.
+The driver updates a running CRC and allocates no second image. A
+transport can stop the scan at any row by returning an error.
+
+After `refresh`, the driver calls `busy` at most eight times. The first
+ready response allows one `acknowledge` call. Success there lets the App
+commit the displayed position. Eight busy responses yield `TimedOut`.
+Any error from `begin` through acknowledgement calls `abort` once and
+returns the original error without retry. A failed wake retains sleep
+and can retry with a new full transfer. A failed page turn requires a
+fresh session. The poll budget bounds virtual calls only. A physical
+transport would also need measured deadlines on its individual operations.
+
+Before opening the book, the diagnostic deliberately fails a write at
+zero-based row 240 and then simulates a permanently busy refresh. The
+first two `PANEL` lines must show 240 rows with no polls and 480 rows
+with eight polls respectively. Each reports one abort and zero accepted
+frames. The final `PANEL` line covers the reader alone, with four accepted
+frames and one rejected acknowledgement. Normal virtual refreshes report
+busy once, then ready. The verifier compares all three lines with the host.
+
 Each `X4` line records the latest **attempted** portrait and clockwise
 panel CRCs and the last **acknowledged** zero-based chapter and byte.
-The virtual display streams 480 rows of 100 bytes with one row of
-scratch space. The last step rejects acknowledgement after transfer.
+The last step rejects acknowledgement after transfer.
 
 | Stage | Attempts | Chapter, byte | Portrait CRC | Panel CRC |
 | --- | ---: | --- | --- | --- |
@@ -172,10 +197,9 @@ scratch space. The last step rejects acknowledgement after transfer.
 The release run used one 48,000-byte PSRAM frame. Peak heap deltas
 from the post-boot baseline were 14,728 bytes internal and 92,168 bytes
 external. Both pools returned to baseline. The 32 KiB main task stack
-had 12,504 bytes minimum unused. These numbers exclude boot allocations,
+had 12,520 bytes minimum unused. These numbers exclude boot allocations,
 physical peripheral drivers, card I/O and networking. They cover this
-sample only. A failed navigation requires reopening a session from the
-last acknowledged save. This flash-only replay has no persistent save.
+sample only. This flash-only replay has no persistent save.
 
 **Do not flash this image to an X4 Pro.** Verify the board revision,
 panel controller and orientation, touch axes, rail sequencing, boot
