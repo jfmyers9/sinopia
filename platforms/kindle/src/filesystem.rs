@@ -4,8 +4,9 @@ use alloc::{boxed::Box, format, string::ToString};
 use sinopia_core::{
     BookId, Display, EpubError, Frame, Input, ProgressStore, Publication, ReadingPosition,
     TextError,
-    controls::{Cause, Command, LibraryRow, draw_library},
+    controls::{Cause, Command, LibraryRow, TypeSettings, draw_library},
 };
+use sinopia_device::typography;
 use sinopia_reader::Limits;
 use sinopia_storage::{FileProgressStore, FileReader, fat, library::EpubShelf};
 use std::{
@@ -58,6 +59,14 @@ impl Host for FileHost {
         fs::create_dir_all(&self.sizes)?;
         fat::save(&self.size_path(book), &size.to_string(), decode_size)
     }
+}
+
+// The common reader loop keeps the caller's store error type, including
+// for hosts with no filesystem support.
+pub(super) struct LibraryContext<'a, E> {
+    pub tools: &'a mut ReadingTools,
+    pub shelf: &'a EpubShelf<5>,
+    pub save_typography: fn(&Path, BookId, TypeSettings) -> Result<(), E>,
 }
 
 pub struct Library {
@@ -195,7 +204,11 @@ impl Library {
                             display,
                             Context {
                                 host: &mut self.host,
-                                library: Some((&mut self.tools, &self.shelf)),
+                                library: Some(LibraryContext {
+                                    tools: &mut self.tools,
+                                    shelf: &self.shelf,
+                                    save_typography: typography::save,
+                                }),
                             },
                             &mut commands,
                         )?;
