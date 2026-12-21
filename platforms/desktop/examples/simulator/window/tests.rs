@@ -1,0 +1,276 @@
+use super::*;
+use sinopia_core::{Display, PixelFormat};
+use std::sync::mpsc::{self, Receiver};
+use winit::dpi::PhysicalPosition;
+
+#[test]
+fn shortcuts_match_the_device_buttons() {
+    use NamedKey::*;
+    for device in [Device::X4Pro, Device::Waveshare, Device::Pw5, Device::Pw6] {
+        let press = |key| keyboard(device, &LogicalKey::Named(key));
+        assert_eq!(press(ArrowUp), Some(Action::Press(Key::Up)));
+        assert_eq!(press(ArrowDown), Some(Action::Press(Key::Down)));
+        let (left, right) = if device.is_kindle() {
+            (Key::Left, Key::Right)
+        } else {
+            (Key::Up, Key::Down)
+        };
+        assert_eq!(press(ArrowLeft), Some(Action::Press(left)));
+        assert_eq!(press(ArrowRight), Some(Action::Press(right)));
+        assert_eq!(press(Enter), Some(Action::Press(Key::Select)));
+        assert_eq!(press(Escape), Some(Action::Press(Key::Back)));
+        assert_eq!(press(Tab), None);
+        let letter = |c: &str| keyboard(device, &LogicalKey::Character(c.into()));
+        assert_eq!(letter("M"), Some(Action::Press(Key::Menu)));
+        assert_eq!(letter("m"), Some(Action::Press(Key::Menu)));
+        assert_eq!(letter("Q"), Some(Action::Quit));
+        assert_eq!(letter("q"), Some(Action::Quit));
+    }
+}
+
+#[test]
+fn toolbar_hit_testing_and_labels_follow_physical_pixels_on_resize() {
+    use Key::*;
+    let sd = &[Up, Select, Down, Back, Menu][..];
+    let kindle = &[Left, Up, Select, Down, Right, Back, Menu][..];
+    for (device, keys) in [(Device::Waveshare, sd), (Device::Pw6, kindle)] {
+        let mut labels = Labels::default();
+        for scale in [1, 2, 3] {
+            let width = 423 * scale;
+            let height = 540 * scale;
+            let size = PhysicalSize::new(width as u32, height as u32);
+            let layout = Layout::new(device, size, scale as f64);
+            let hit = |x, y| layout.hit(PhysicalPosition::new(x, y));
+            let mut pixels = vec![0; width * height];
+            layout
+                .draw(&mut pixels, None, Some(Select), &mut labels)
+                .unwrap();
+            let top = height - 56 * scale;
+            assert_eq!(hit(0.0, top as f64 - 1.0), None);
+            assert_eq!(hit(-1.0, top as f64), None);
+            assert_eq!(hit(width as f64, top as f64), None);
+            assert_eq!(hit(0.0, height as f64), None);
+            for (index, key) in keys.iter().enumerate() {
+                let left = (width * index).div_ceil(keys.len());
+                let right = (width * (index + 1)).div_ceil(keys.len());
+                assert_eq!(hit(left as f64, top as f64), Some(*key));
+                assert_eq!(hit((right - 1) as f64, (height - 1) as f64), Some(*key));
+                assert!(
+                    (top..height).any(|row| pixels[row * width + left..row * width + right]
+                        .iter()
+                        .any(|p| *p > 0x909090)),
+                    "missing label for {key:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn resampling_preserves_gray_aspect_and_letterboxes_both_axes() {
+    let mut frame = Frame::new(2, 1, 2).unwrap();
+    frame.set_gray(0, 0, 0);
+    frame.set_gray(1, 0, 137);
+    let mut labels = Labels::default();
+    // With the toolbar removed, the two drawing areas are 8x8 and 12x4.
+    for (width, height, left, top) in [(8, 11, 0, 2), (12, 6, 2, 0)] {
+        let size = PhysicalSize::new(width as u32, height as u32);
+        let mut pixels = vec![u32::MAX; width * height];
+        let layout = Layout::new(Device::Pw5, size, 1.0);
+        layout
+            .draw(&mut pixels, Some(&frame), None, &mut labels)
+            .unwrap();
+        for y in 0..height {
+            for x in 0..width {
+                let expected = if !(top..top + 4).contains(&y) || !(left..left + 8).contains(&x) {
+                    0x191d20
+                } else if x < left + 4 {
+                    0
+                } else {
+                    0x898989
+                };
+                assert_eq!(pixels[y * width + x], expected);
+            }
+        }
+    }
+}
+
+fn next(events: &Receiver<Event>) -> Event {
+    events
+        .recv_timeout(Duration::from_secs(3))
+        .expect("worker stalled")
+}
+
+#[test]
+fn delayed_frame_waits_for_presentation_and_exposes_never_ack_twice() {
+    let (tx, rx) = mpsc::channel();
+    let (controls, thread) = worker::start(
+        move |event| tx.send(event).is_ok(),
+        |panel, _| {
+            let mut frame = Frame::with_format(9, 2, PixelFormat::Mono1, 4).unwrap();
+            frame.set_gray(8, 1, 0);
+            panel.present(&frame)?;
+            frame.clear();
+            panel.present(&frame)
+        },
+    )
+    .unwrap();
+    let size = PhysicalSize::new(900, 700);
+    let mut frames = Frames::default();
+    let now = Instant::now();
+    let due = now + Duration::from_secs(1);
+    for color in [0, 255] {
+        let Event::Refresh(copy) = next(&rx) else {
+            panic!("expected refresh")
+        };
+        assert_eq!(copy.pixels().len(), 4);
+        frames.pending = Some(copy);
+        frames.due = Some(due);
+        assert_eq!(
+            frames.schedule(now, || panic!("too soon")),
+            ControlFlow::WaitUntil(due)
+        );
+        frames
+            .redraw(size, &controls, |shown, _| {
+                assert_eq!(shown.map(|f| f.gray_at(8, 1)), (color == 255).then_some(0));
+                Ok(())
+            })
+            .unwrap();
+        let mut redraw = false;
+        assert_eq!(frames.schedule(due, || redraw = true), ControlFlow::Wait);
+        assert!(redraw);
+        frames
+            .redraw(PhysicalSize::new(0, 1), &controls, |_, _| {
+                panic!("minimized")
+            })
+            .unwrap();
+        assert!(frames.pending.is_some());
+        frames
+            .redraw(size, &controls, |shown, _| {
+                assert_eq!(shown.unwrap().gray_at(8, 1), color);
+                Ok(())
+            })
+            .unwrap();
+        assert!(frames.pending.is_none());
+        // A repeated native expose should only show the same pixels.
+        frames
+            .redraw(size, &controls, |shown, _| {
+                assert_eq!(shown.unwrap().gray_at(8, 1), color);
+                Ok(())
+            })
+            .unwrap();
+    }
+    assert!(matches!(next(&rx), Event::Finished));
+    thread.join().unwrap().unwrap();
+}
+
+#[test]
+fn failure_never_acknowledges_the_unseen_page_and_close_unblocks_the_panel() {
+    let (tx, rx) = mpsc::channel();
+    let (controls, thread) = worker::start(
+        move |event| tx.send(event).is_ok(),
+        |panel, _| {
+            let result = panel.present(&Frame::new(1, 1, 1).unwrap());
+            assert_eq!(
+                result.as_ref().unwrap_err().kind(),
+                io::ErrorKind::BrokenPipe
+            );
+            result
+        },
+    )
+    .unwrap();
+    let Event::Refresh(frame) = next(&rx) else {
+        panic!("expected refresh")
+    };
+    let mut frames = Frames {
+        pending: Some(frame),
+        ..Default::default()
+    };
+    let err = frames
+        .redraw(PhysicalSize::new(3, 2), &controls, |_, _| {
+            Err(io::Error::other("display"))
+        })
+        .unwrap_err();
+    assert_eq!(err.to_string(), "display");
+    assert!(frames.visible.is_none());
+    drop(controls);
+    assert!(matches!(next(&rx), Event::Finished));
+    thread.join().unwrap().unwrap();
+}
+
+#[test]
+fn shutdown_discards_buffered_keys_and_wakes_a_waiting_reader() {
+    for buffered in [true, false] {
+        let (tx, rx) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let (controls, thread) = worker::start(
+            move |event| tx.send(event).is_ok(),
+            move |_, keys| {
+                wait.recv().unwrap();
+                assert_eq!(keys.next(), None);
+                Ok(())
+            },
+        )
+        .unwrap();
+        if buffered {
+            for _ in 0..1000 {
+                controls.press(Key::Select);
+            }
+            drop(controls);
+            release.send(()).unwrap();
+        } else {
+            release.send(()).unwrap();
+            drop(controls);
+        }
+        assert!(matches!(next(&rx), Event::Finished));
+        thread.join().unwrap().unwrap();
+    }
+}
+
+#[test]
+fn adapter_failure_after_key_delivery_wakes_the_event_loop() {
+    let (tx, rx) = mpsc::channel();
+    let (controls, thread) = worker::start(
+        move |event| tx.send(event).is_ok(),
+        |_, keys| {
+            assert_eq!(keys.next(), Some(Key::Up));
+            assert_eq!(keys.next(), Some(Key::Select));
+            Err(io::Error::other("card"))
+        },
+    )
+    .unwrap();
+    controls.press(Key::Up);
+    controls.press(Key::Select);
+    assert!(matches!(next(&rx), Event::Finished));
+    assert_eq!(thread.join().unwrap().unwrap_err().to_string(), "card");
+}
+
+#[test]
+fn a_full_input_queue_keeps_the_first_eight_presses_and_accepts_more_after_drain() {
+    let (tx, rx) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let (drained, ready) = mpsc::channel();
+    let (controls, thread) = worker::start(
+        move |event| tx.send(event).is_ok(),
+        move |_, keys| {
+            wait.recv().unwrap();
+            for _ in 0..8 {
+                assert_eq!(keys.next(), Some(Key::Down));
+            }
+            drained.send(()).unwrap();
+            assert_eq!(keys.next(), Some(Key::Menu));
+            Ok(())
+        },
+    )
+    .unwrap();
+    for _ in 0..8 {
+        controls.press(Key::Down);
+    }
+    controls.press(Key::Select);
+    release.send(()).unwrap();
+    ready.recv_timeout(Duration::from_secs(3)).unwrap();
+    controls.press(Key::Menu);
+    assert!(matches!(next(&rx), Event::Finished));
+    thread.join().unwrap().unwrap();
+    assert!(controls.presented().is_err());
+}
