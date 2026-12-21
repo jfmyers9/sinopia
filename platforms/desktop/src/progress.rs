@@ -687,6 +687,55 @@ mod tests {
         }
     }
 
+    #[test]
+    fn shared_page_turn_trace() {
+        let frame = Frame::new(480, 800, 384_000).unwrap();
+        let text = include_str!("../../../examples/the-tide-clock.txt");
+        let reader = TextReader::new(text, DEFAULT_FONT, &frame, TextStyle::new(24)).unwrap();
+        let mut view = ReadingView::new(
+            ReaderScreen::new(reader, DEFAULT_FONT, 24),
+            Some(Writes::default()),
+            false,
+            None,
+            TestSink::default(),
+        )
+        .unwrap();
+        view.lifecycle(Cause::Open);
+        view.events.log.clear();
+        for row in include_str!("../../../tests/conformance/page-turns.txt").lines() {
+            let fields: Vec<_> = row.split_whitespace().collect();
+            let [action, offset, effect] = fields[..] else {
+                panic!("{row}")
+            };
+            let command = match action {
+                "previous" => Command::Left,
+                "next" => Command::Right,
+                _ => panic!("{row}"),
+            };
+            let change = view.command(command, &frame);
+            let anchor = view.screen.anchor();
+            assert_eq!(anchor.byte_offset, offset.parse::<u64>().unwrap(), "{row}");
+            let writes = &mut view.store.as_mut().unwrap().0;
+            let events = &mut view.events.log;
+            match effect {
+                "turn" => {
+                    assert_eq!(change, Change::Turned);
+                    assert_eq!(writes.as_slice(), [anchor]);
+                    assert_eq!(events.len(), 1);
+                    assert_eq!(events[0].cause, Cause::Turn);
+                    assert_eq!(events[0].position, anchor);
+                }
+                "idle" => {
+                    assert_eq!(change, Change::None);
+                    assert!(writes.is_empty() && events.is_empty());
+                }
+                _ => panic!("{row}"),
+            }
+            writes.clear();
+            events.clear();
+        }
+    }
+
     fn trace_view(frame: &Frame, explicit: bool) -> ReadingView<'static, Writes, TestSink> {
         let text = include_str!("../tests/fixtures/the-tide-clock.txt");
         let reader = TextReader::new(text, DEFAULT_FONT, frame, TextStyle::new(24)).unwrap();

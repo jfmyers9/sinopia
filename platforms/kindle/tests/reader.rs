@@ -6,7 +6,8 @@ use sinopia_kindle::{Error, Host, PW5, PW6, Profile};
 use sinopia_reader::Limits;
 
 const BOOK: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
-const FONT: &[u8] = sinopia_fonts::SERIF;
+const FONT: &[u8] =
+    include_bytes!("../../../crates/sinopia-core/tests/fixtures/LiberationSerif-Regular.ttf");
 const SMALL: Profile = Profile {
     width: 320,
     height: 420,

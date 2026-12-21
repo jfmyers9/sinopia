@@ -494,6 +494,27 @@ function effects(reader) {
   return [reader.event, reader.needs_refresh, reader.should_save_position];
 }
 
+test('shared page turn trace', () => {
+  const text = readFileSync('examples/the-tide-clock.txt', 'utf8');
+  const reader = new Reader(text, 480, 800, 24, 30, 6, 0);
+  const trace = readFileSync('tests/conformance/page-turns.txt', 'utf8');
+  for (const row of trace.trim().split(/\r?\n/)) {
+    const [action, offset, effect] = row.split(/\s+/);
+    assert.ok(['previous', 'next'].includes(action), row);
+    assert.ok(['turn', 'idle'].includes(effect), row);
+    const moved = effect === 'turn';
+    assert.equal(reader.turn(action === 'next'), moved, row);
+    assert.equal(reader.start, Number(offset), row);
+    assert.deepEqual(effects(reader), [moved ? 'Turn' : undefined, moved, moved], row);
+    const writes = [];
+    if (reader.should_save_position) {
+      reader.save_progress({ setItem: (_, value) => writes.push(value) });
+    }
+    assert.deepEqual(writes, moved ? ['1:-:' + offset] : [], row);
+  }
+  reader.free();
+});
+
 test('session distinguishes turns across chapters, explicit jumps and silent restores', () => {
   const book = new EpubBook(readFileSync('examples/the-tide-clock.epub'));
   const reader = book.layout(480, 800, 24, 30, 6);
