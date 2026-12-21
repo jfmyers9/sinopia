@@ -6,6 +6,39 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round ten · KOReader and BookOrbit progress sync · in progress
+
+Start from local `main` at `bf9148a` plus the round-ten assignment commit.
+Use one explicit desktop review for the same EPUB and an existing
+`<BookId>.position` save. The reader must be closed while the host owns
+the save. Transfer Web saves by file and use the offline device state
+directory for Kindle and ESP32. Keep credentials and HTTP on the host.
+An unknown XPointer, ambiguous passage or percentage alone cannot
+authorize a write. Real KOReader captures and live service testing are
+still outstanding. Keep reading events, background sync and native
+device networking out of this round.
+
+These temporary assignments supersede the usual ownership for this round.
+Example paths are under `platforms/desktop/examples/sync/`. The example
+uses the existing host protocol dependency and the networking feature.
+
+| Owner | Scope | Acceptance check |
+| --- | --- | --- |
+| KOReader | Standalone KOSync crate and guide. Load a bounded, explicitly client-verified passage map. | Check digest, BookId, exact normalized text and anchor uniqueness in both directions. Reject synthetic fixture files. |
+| Networking | Example `transport.rs` and desktop `networking/`. Connect the protocol sender to the bounded HTTP client. | Pin one HTTPS origin or literal HTTP loopback, isolate credentials, refuse redirects and exercise both services offline. |
+| Reader Experience | Example `review.rs`. Present the review and prompt for a decision and optional undo. | Show safe local and remote details, only offer applicable choices and default to keep on empty input. |
+| Library | Example `local.rs`. Read a bounded EPUB and canonical save, compute the local snapshot and detect changes. | Reject missing or invalid anchors. Check file replacement and both desktop and FAT saves without touching shelf metadata. |
+| Reading Statistics | Desktop `tests/statistics.rs` and statistics fixtures. Verify a transferred position across a real reader restart. | Check history, idle and turn accounting before and after transfer and the next real turn. |
+| Dictionaries | Shared device `shelf.rs` and `shelf/`. Add read-only **Sync info** at action index 7 before Back. | Show the selected BookId and saved chapter and byte, including missing or damaged saves. Preserve focus and avoid writes. |
+| Hardware | `platforms/esp32/`. Exercise an offline position transfer and the Sync info screen on the SD host. | Verify button input, FAT saves, actual restart and exact passage with no added turns. Document safe card transfer. |
+| Kindle | `platforms/kindle/`. Exercise offline transfer and Sync info on both simulated displays. | Verify selection, exact restart anchor, unchanged history and button-only exit. Document the state directory. |
+| Web | `platforms/web/`. Import a reviewed position for the open EPUB alongside export. | Match filename and anchor, preview and confirm, cancel safely, preserve history and verify reload in Chromium. |
+| Integration | Example `main.rs`, workspace manifests, cross-service tests, documentation and merges. | Recheck both snapshots, test keep, use, undo and push against local servers and run combined platform checks. |
+
+Hardware and Kindle can start with restart tests. Integrate the shared
+shelf change before testing the new screen. Use local fixtures only.
+All example modules build against the existing protocol types.
+
 ## Round nine · reading statistics · integrated
 
 All nine sessions started at `99efdc1` from local `main` at `41f4fa4`.
