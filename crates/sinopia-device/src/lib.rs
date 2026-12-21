@@ -64,7 +64,7 @@ impl Tools {
     }
 
     pub fn loading(&self) -> bool {
-        self.panel == Panel::Loading
+        matches!(self.panel, Panel::Loading(_))
     }
 
     pub fn open(&mut self) -> Change {
@@ -84,10 +84,10 @@ impl Tools {
 
     /// Poll one bounded validation batch. Redraw only on completion.
     pub fn advance(&mut self, reader: &TextReader<'_>) -> Change {
-        if !self.loading() {
+        let Panel::Loading(slot) = self.panel else {
             return Change::None;
-        }
-        match self.lexicon.step() {
+        };
+        match self.lexicon.step(slot) {
             Ok(false) => return Change::None,
             Ok(true) => self.overlay.open(reader),
             Err(message) => self.overlay.message(message),
@@ -120,7 +120,7 @@ impl Tools {
                 other => other.unwrap_or(Change::None),
             };
         }
-        let next = self.panel.next(key);
+        let next = self.panel.next(key, &self.lexicon);
         if next == self.panel {
             return Change::None;
         }
