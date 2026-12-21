@@ -386,3 +386,76 @@ fn shelf_find_cancels_wraps_and_retains_only_a_bounded_window() {
     assert_eq!(peak.bytes_current, 0);
     assert!(peak.bytes_max <= 128 * 1024);
 }
+
+#[test]
+fn both_shelves_manage_marks_without_changing_the_reading_session() {
+    use sinopia_storage::library::marks::{self, Marks};
+    use std::{cell::RefCell, rc::Rc};
+    let card = fixture();
+    let kindle = fixture();
+    let sd = card.path().join("Sinopia");
+    let host = kindle.path().join("state");
+    let books = kindle.path().join("Books");
+    let mut frame = framebuffer().unwrap();
+    let mut panel = Panel::default();
+    let mut session = Session::open(Some(card.path()), &frame, |_| {}).unwrap();
+    render_screen(session.screen(), &mut frame).unwrap();
+    session.presented();
+    let next = Button::Page(Input::Next);
+    session.press(&mut frame, &mut panel, next).unwrap();
+    let anchor = session.screen().anchor();
+    let page = checksum(&frame);
+    let id = session.reader().book_id();
+    session.press(&mut frame, &mut panel, HoldMiddle).unwrap();
+    let record = format!("{id}.position");
+    let saved = fs::read(sd.join(&record)).unwrap();
+    let stats = sd.join(format!("statistics/{id}.txt"));
+    let before = fs::read(&stats).unwrap();
+    let tools = Button::Tools;
+    for key in [
+        tools, Middle, tools, next, Middle, tools, next, next, Middle, HoldMiddle,
+    ] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+        assert!(session.library_open());
+        assert_eq!(session.screen().anchor(), anchor);
+    }
+    assert_eq!(fs::read(&stats).unwrap(), before);
+    assert_eq!(fs::read(sd.join(&record)).unwrap(), saved);
+    session.press(&mut frame, &mut panel, HoldMiddle).unwrap();
+    assert_eq!(checksum(&frame), page);
+
+    let mut simulator = Panel::default();
+    let mut library = Library::open(&books, &host).unwrap();
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let observer = trace.clone();
+    library.on_event(move |_, _, cause| observer.borrow_mut().push(cause));
+    let commands = [
+        Select, Right, Back, Menu, Select, Menu, Down, Select, Menu, Down, Down, Select, Back,
+        Select,
+    ];
+    let result = library
+        .run(PROFILE, FONT, &Limits::embedded(), &mut simulator, commands)
+        .unwrap();
+    assert_eq!(result, Some(anchor));
+    assert_eq!(
+        &*trace.borrow(),
+        &[
+            Cause::Open,
+            Cause::Turn,
+            Cause::Hidden,
+            Cause::Shown,
+            Cause::Close
+        ]
+    );
+    assert_eq!(simulator.0.last(), Some(&page));
+    assert_eq!(fs::read(host.join(&record)).unwrap(), saved);
+    for state in [&sd, &host] {
+        assert_eq!(
+            marks::load(state, id).unwrap(),
+            Marks {
+                favourite: true,
+                finished: true
+            }
+        );
+    }
+}
