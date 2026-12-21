@@ -152,6 +152,39 @@ def verify_actions(command, state):
         raise AssertionError("Undoing both marks did not restore the original shelf")
 
 
+def verify_overview(command, state):
+    # Give the other book a real turn. The first book already survived a rename.
+    def run(keys):
+        return subprocess.check_output(
+            command, input="\n".join(keys.split()), text=True, timeout=10,
+        )
+
+    run("down select right back back")
+    if len(list(state.glob("*.position"))) != 2:
+        raise AssertionError("Expected progress for two distinct books")
+
+    # This temporary fixture contains only simulator records and its display.
+    def records():
+        return {p.relative_to(state): p.read_bytes() for p in state.rglob("*")
+                if p.is_file() and p.name != "screen.pgm"}
+
+    saved = records()
+
+    def shelf(keys):
+        if "ReadingPosition" in run(keys) or records() != saved:
+            raise AssertionError("All books emitted a reader event or changed saved state")
+        return (state / "screen.pgm").read_bytes()
+
+    # Use the same non-default focus on each fresh launch.
+    plain = shelf("down")
+    actions = "down menu " + "down " * 6 + "select"
+    totals = shelf(actions)
+    if totals == plain or shelf(actions) != totals:
+        raise AssertionError("All books did not reproduce its saved summary after restart")
+    if shelf(actions + " back") != plain:
+        raise AssertionError("Dismissing All books did not restore the same shelf row")
+
+
 def verify_library(executable, profile, width, height, size):
     with tempfile.TemporaryDirectory(prefix="sinopia-kindle-resume-") as temp:
         root = Path(temp)
@@ -204,7 +237,8 @@ def verify_library(executable, profile, width, height, size):
             raise AssertionError(f"{profile}: renamed book did not restore its anchor and pixels\n"
                                  f"{reopened.stdout}")
         verify_actions(command, state)
-    print(f"{profile} filesystem: anchor, pixels, recents and reversible marks survive restart")
+        verify_overview(command, state)
+    print(f"{profile} filesystem: anchor, pixels, recents, marks and All books survive restart")
 
 
 def verify_typography(executable, profile, width, height, size):
