@@ -63,14 +63,22 @@ enum End {
 struct Context<'a, H> {
     host: &'a mut H,
     #[cfg(feature = "filesystem")]
-    tools: Option<&'a mut tools::ReadingTools>,
+    library: Option<(
+        &'a mut tools::ReadingTools,
+        &'a sinopia_storage::library::EpubShelf<5>,
+    )>,
 }
 
 impl<H: Host> Context<'_, H> {
     fn event(&mut self, id: BookId, anchor: ReadingPosition, cause: Cause) {
         self.host.event(id, anchor, cause);
         #[cfg(feature = "filesystem")]
-        if let Some(tools) = &mut self.tools {
+        if let Some((tools, shelf)) = &mut self.library {
+            if cause == Cause::Open {
+                // Only a presented book should move to the front on restart.
+                // Reading remains available if this optional record fails.
+                let _ = shelf.remember(id);
+            }
             tools.event(id, anchor, cause);
         }
     }
@@ -84,7 +92,7 @@ impl<H: Host> Context<'_, H> {
         _font: &[u8],
     ) -> Result<Option<(Change, Effects)>, EpubError> {
         #[cfg(feature = "filesystem")]
-        if let Some(tools) = &mut self.tools
+        if let Some((tools, _)) = &mut self.library
             && let Some(active) = &mut tools.active
         {
             return active.next(commands, screen, frame, _font);
@@ -102,7 +110,7 @@ impl<H: Host> Context<'_, H> {
         font: &[u8],
     ) -> Result<(), TextError> {
         #[cfg(feature = "filesystem")]
-        if let Some(tools) = &self.tools
+        if let Some((tools, _)) = &self.library
             && let Some(active) = &tools.active
             && active.tools.draw(screen.reader(), frame, font)?
         {
@@ -132,7 +140,7 @@ impl Profile {
         let context = Context {
             host,
             #[cfg(feature = "filesystem")]
-            tools: None,
+            library: None,
         };
         self.read(book, font, &mut frame, display, context, commands)
             .map(|(anchor, _)| anchor)

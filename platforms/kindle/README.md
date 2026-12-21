@@ -52,16 +52,22 @@ another book closes the previous session and opens the new one. Exit or
 failure closes the last displayed book. A failed refresh cannot count a turn
 or commit a new size.
 
-The shared tools use the state directory as their root. At the round-six
-base the tracker covers the current session and the dictionary reports
-unavailability. The simulator draws the loading panel, drains validation
+The shared tools save per-book totals in `$state/statistics/`. Place an
+uncompressed plain-text StarDict set named `dictionary.ifo`,
+`dictionary.idx` and `dictionary.dict` directly in `$state`.
+The simulator draws the loading panel, drains validation
 batches synchronously and redraws on completion. It reads the next command
 after validation finishes, so Back can cancel menu selection or dismiss
 the result but cannot interrupt a blocking check. Tools, shelf and book
 reuse one frame. Tool state and validation buffers are additional memory.
 
-The optional `filesystem` feature uses the shared five-file EPUB shelf in
-native directory order. It skips hidden files and subdirectories, groups
+The optional `filesystem` feature uses the shared five-file EPUB shelf.
+After a successful first frame, the simulator remembers up to four book
+IDs in `recent.ids`. The current shelf keeps its focus. On the next launch
+the most recently displayed books come first, even after a rename, followed
+by native directory order. Finding those IDs can require reading every
+EPUB package once. Missing history falls back to ordinary browsing.
+The shelf skips hidden files and subdirectories, groups
 copies within a window and checks identity again on open. A window change
 reads metadata for up to five EPUBs under embedded limits. A backward step
 can revisit names from the start, and filtering can walk the whole directory.

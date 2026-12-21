@@ -137,12 +137,12 @@ fn two_books_keep_separate_sizes_and_interior_anchors_across_rename() {
     assert!(anchors[0].byte_offset > 0);
     assert_ne!(anchors[0], anchors[1]);
     assert_eq!(last, Some(anchors[1]));
+    assert_eq!(dir.open().shelf().selected().unwrap().id, Some(ids[1]));
     for (i, size, frame) in [(0, 45, 5), (1, 43, 13)] {
         assert_eq!(host.load_size(ids[i]).unwrap(), Some(size));
         let mut reopened = dir.open();
-        // Native ordering can change on rename.
-        let offset = usize::from(reopened.shelf().selected().unwrap().id != Some(ids[i]));
-        let commands = [Down, Select].into_iter().skip(1 - offset);
+        assert_eq!(reopened.shelf().selected().unwrap().id, Some(ids[1 - i]));
+        let commands = [Down, Select];
         let mut resumed = Panel::default();
         let actual = reopened
             .run(PROFILE, FONT, &Limits::embedded(), &mut resumed, commands)
@@ -150,6 +150,45 @@ fn two_books_keep_separate_sizes_and_interior_anchors_across_rename() {
         assert_eq!(actual, Some(anchors[i]));
         assert!(resumed.frames.last().unwrap() == &panel.frames[frame]);
     }
+}
+
+#[test]
+fn only_a_presented_book_can_change_recent_order_and_history_is_optional() {
+    let dir = Directory::new();
+    dir.books();
+    let mut library = dir.open();
+    let second = library.shelf().books()[1].id;
+    let limits = Limits::embedded();
+    for fail_at in [3, 4] {
+        let mut panel = Panel {
+            fail_at,
+            ..Panel::default()
+        };
+        assert!(matches!(
+            library.run(PROFILE, FONT, &limits, &mut panel, [Down, Select, Right]),
+            Err(Error::Display(_))
+        ));
+        library = dir.open();
+        assert_eq!(
+            library.shelf().selected().unwrap().id == second,
+            fail_at == 4
+        );
+    }
+    let recent = dir.state().join("recent.ids");
+    fs::remove_file(&recent).unwrap();
+    fs::create_dir(recent).unwrap();
+    assert!(
+        dir.open()
+            .run(
+                PROFILE,
+                FONT,
+                &limits,
+                &mut Panel::default(),
+                [Select, Right]
+            )
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]

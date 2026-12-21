@@ -67,10 +67,10 @@ pub struct Library {
 }
 
 impl Library {
-    /// Browse regular EPUB files in one directory, in native directory order.
+    /// Promote recent publications at startup, then browse in directory order.
     pub fn open(books: &Path, state: &Path) -> io::Result<Self> {
         Ok(Self {
-            shelf: EpubShelf::open(books, None)?,
+            shelf: EpubShelf::open_recent(books, state)?,
             host: FileHost::new(state),
             tools: ReadingTools::new(state),
         })
@@ -195,7 +195,7 @@ impl Library {
                             display,
                             Context {
                                 host: &mut self.host,
-                                tools: Some(&mut self.tools),
+                                library: Some((&mut self.tools, &self.shelf)),
                             },
                             &mut commands,
                         )?;
