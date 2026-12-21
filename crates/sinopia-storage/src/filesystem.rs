@@ -67,6 +67,23 @@ pub mod fat {
         }
         let staged = path.with_extension("new");
         let backup = path.with_extension("bak");
+        // A host-backed card can have links that FAT cannot represent.
+        // Truncating an alias here could destroy the sole committed backup
+        // before rotation even begins. ESP-IDF needs no lstat support.
+        #[cfg(not(target_os = "espidf"))]
+        match staged.symlink_metadata() {
+            Ok(meta) => {
+                if !meta.is_file() {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                #[cfg(unix)]
+                if std::os::unix::fs::MetadataExt::nlink(&meta) > 1 {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
         let mut file = File::create(&staged)?;
         file.write_all(value.as_bytes())?;
         file.sync_all()?;
