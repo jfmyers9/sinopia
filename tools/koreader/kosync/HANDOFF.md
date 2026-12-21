@@ -1,0 +1,110 @@
+# Offline KOSync protocol handoff
+
+This Rust crate runs on a host. It has its own manifest and lockfile and
+does not add dependencies to the portable reader, UI, firmware or the existing
+Python probe. There is no socket transport or progress store here.
+`Client::loopback` constructs only literal IPv4 loopback URLs. All examples
+and tests use synthetic credentials and in-memory senders.
+
+## Reproduce
+
+Use the repository toolchain and Python 3.10+ for the ZIP fixture test.
+With an empty crate cache, first run `cargo fetch --locked` in this directory.
+
+```sh
+cd tools/koreader/kosync
+cargo test --locked --offline
+cargo clippy --locked --offline --all-targets -- -D warnings
+cargo fmt --check
+cargo run --locked --offline --example review -- keep
+cargo run --locked --offline --example review -- use
+cargo run --locked --offline --example review -- push
+```
+
+Each demo starts with the same conflict. Remote points to “sea went missing”
+and local points to “need the other key.” Keeping local sends no PUT.
+Using remote returns a review warning because the mapping is synthetic.
+Pushing sends a second GET, then one PUT to the in-memory BookOrbit fixture.
+A final pull shows the same position. No invocation persists any state.
+
+## Integration with the reader
+
+1. Compute `Document::fingerprint` on an independent seekable file handle.
+   It samples at most 12 KiB. Retain the binary digest per file separately
+   from the streaming BookId. The tests check all three [upstream vectors](../upstream.tsv).
+   A digest can match after an unsampled edit. It cannot validate a passage.
+2. Provide `Local` with the original chapter and normalized UTF-8 byte,
+   whole-book fraction in 0–1 and reading event time in Unix seconds.
+   The demo uses a fabricated fraction. Computing a real whole-book fraction
+   is still host work. Do not substitute the chapter fraction or current page.
+3. Supply a small `Passages` set tied to that file. The [fixture loader](fixture.rs)
+   uses only the 19 [synthetic pairs](../synthetic.tsv) already checked by
+   the [one-chapter replay](../compat.py). The wire client does no XML
+   parsing. A host can pull with an empty set to inspect the raw pointer,
+   resolve candidate pairs on demand and pull again for a fresh review.
+4. `Client::pull` returns a single-use preview. Show the raw remote record,
+   incoming and outgoing text, evidence and relation. A newer timestamp is
+   advisory. Equal or missing timestamps with differing passages are conflicts.
+   Missing, ambiguous and percentage-only remote positions remain review-only.
+5. Call `decide` with a fresh local snapshot. Keeping local or dropping the
+   preview sends nothing. Only explicit `PushLocal` can issue a PUT. Synthetic
+   pairs may exercise this **only in the offline fixture**. `UseRemote`
+   requires a unique client-verified pair. It returns a proposed restore and
+   undo anchor. The host must validate the target with the open publication,
+   restore successfully and check the sentence before saving. A remote jump
+   is not a page turn or reading-time event.
+
+No real KOReader client or crengine was available. The trust-gate test
+injects a simulated verified pair solely to exercise the restore result.
+No fixture is marked verified on disk. To enable a mapping, independently
+capture page progress and annotation anchors, check the DOM version and
+compare the actual sentence in both directions at two layouts using the
+[disposable offline client procedure](../VALIDATION.md#real-client-validation-still-required).
+In particular, the spaces around emphasis, fragment indices including nav,
+Unicode offsets and page snapping need client evidence. Neither the Lua
+handoff check nor a server acknowledgement proves the rendered location.
+
+## Adapter contract for F
+
+Implement [Sender::send](src/wire.rs) in the host adapter. Exchange the
+method, absolute URL, header pairs and body bytes for status, header pairs
+and body bytes. Preserve HTTP error statuses. Enforce `BODY_LIMIT` (16 KiB),
+`MAX_HEADERS` (64) and `HEADER_LIMIT` (8 KiB of header names and values)
+during receipt. Set a separate deadline and cancellation policy for sync.
+Do not follow redirects, replay requests, log headers or bodies, or reuse
+OPDS credentials. Restrict integration to a disposable loopback test service.
+No URL from a response is used to build another request.
+
+| Operation | Stock KOSync | BookOrbit |
+| --- | --- | --- |
+| Base path | empty | `/api/v1/koreader` |
+| Optional credential check | GET `/users/auth` | same suffix |
+| Pull | GET `/syncs/progress/{binary_digest}` | same suffix |
+| Push | PUT `/syncs/progress` | same suffix, adds event `timestamp` |
+| Accept | `application/vnd.koreader.v1+json` | `application/json` |
+
+Both send `x-auth-user` and `x-auth-key` (lowercase MD5 of the password,
+a reusable credential). The PUT JSON carries `document`, `progress`,
+`percentage`, `device` and `device_id`. See the [KOReader client](https://github.com/koreader/koreader/blob/master/plugins/kosync.koplugin/KOSyncClient.lua),
+[method definitions](https://github.com/koreader/koreader/blob/master/plugins/kosync.koplugin/api.json)
+and [BookOrbit plugin](https://github.com/bookorbit/bookorbit/blob/main/koreader-plugin/bookorbit.koplugin/bookorbit_api.lua).
+
+## Failure and retry policy
+
+- A GET returning HTTP 200 with `{}` means no usable remote record.
+  [BookOrbit's controller](https://github.com/bookorbit/bookorbit/blob/main/server/src/modules/koreader/koreader.controller.ts)
+  may also return this for an unknown file. Its [service](https://github.com/bookorbit/bookorbit/blob/main/server/src/modules/koreader/koreader.service.ts)
+  can reject the subsequent PUT with 404. No registration or metadata upload
+  is attempted. A mismatched document, malformed body or HTTP error cannot
+  authorize an initial write.
+- Before a PUT or proposed restore, re-read the record and compare the
+  full parsed snapshot. A local change, remote change or HTTP 409/412
+  requires a new preview. A race between GET and PUT remains possible.
+  The [reference server](https://github.com/koreader/koreader-sync-server/blob/master/app/controllers/1/syncs_controller.lua)
+  provides no atomic compare-and-swap. HTTP 200 with the matching document
+  and a timestamp acknowledges the request. Check a later pull for agreement,
+  especially when BookOrbit ignores an older event. HTTP 202 is pending.
+- Offline, timeout, cancellation or a lost acknowledgement consumes the
+  review. Retry manually from a fresh pull. If the first PUT landed, the
+  same position is a no-op. There is no persisted retry queue. HTTP 401/403
+  requires corrected sync credentials. Errors carry no server text.
