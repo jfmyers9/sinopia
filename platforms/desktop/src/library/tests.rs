@@ -363,7 +363,7 @@ fn favourites_survive_rename_rescan_restart_and_filtering() {
         fs::rename(root.join("moved.epub"), root.join("again.epub")).unwrap();
         let mut app = temp.browser();
         while app.advance() {}
-        assert!(!app.catalog.filtered);
+        assert!(!app.catalog.favourites_only);
         press(&mut app, "v", &frame);
         assert_eq!(
             app.catalog
@@ -379,7 +379,7 @@ fn favourites_survive_rename_rescan_restart_and_filtering() {
         assert_eq!(press(&mut app, "V", &frame), Change::None);
         assert_eq!(page, draw(&app, &mut frame));
         app.command(Back, &frame);
-        assert!(app.catalog.filtered);
+        assert!(app.catalog.favourites_only);
         assert_eq!(app.catalog.navigation().selected(), Some(0));
         assert_eq!(app.catalog.selected().unwrap().id, Some(id));
         app.shortcut(Shortcut::Order, &frame);
@@ -593,4 +593,285 @@ fn rescan_and_empty_favourites_restore_the_selected_book_on_its_new_page() {
     assert_eq!(app.catalog.selected().unwrap().locations, selected);
     assert_eq!(app.catalog.navigation().visible(), PAGE..2 * PAGE);
     assert_eq!(app.catalog.navigation().focus_in_page(), Some(0));
+}
+
+fn named(view: &mut dyn WindowView, key: NamedKey, frame: &Frame) -> Change {
+    crate::window::handle_key(view, &Key::Named(key), frame)
+}
+
+#[test]
+fn focused_search_edits_unicode_and_consumes_library_shortcuts() {
+    let temp = LibraryDir::new();
+    fs::write(temp.books().join("a.txt"), "other").unwrap();
+    fs::write(temp.books().join("東京 tide.txt"), TEXT).unwrap();
+    let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+    let mut app = temp.browser();
+    while app.advance() {}
+    let initial = draw(&app, &mut frame);
+    let title = app.library_title().unwrap();
+    assert!(title.starts_with("↑ ↓ select") && title.ends_with("  •  a.txt"));
+    assert_eq!(press(&mut app, "/", &frame), Change::Redraw);
+    assert!(app.search_focused());
+    assert!(draw(&app, &mut frame) != initial);
+    for key in ["f", "V", "x", "C", "r", "s", "d", "a", "/"] {
+        press(&mut app, key, &frame);
+    }
+    assert_eq!(app.catalog.search.query(), "fVxCrsda/");
+    assert!(!app.catalog.scanning);
+    assert!(app.catalog.order == Order::Continue);
+    assert!(!app.catalog.favourites_only && !app.catalog.finished_only);
+    assert!(!temp.0.join("state").exists());
+    assert!(app.catalog.selected().is_none());
+    let empty = draw(&app, &mut frame);
+    named(&mut app, NamedKey::Clear, &frame);
+    assert!(app.search_focused());
+    assert!(draw(&app, &mut frame) != empty);
+
+    press(&mut app, "東🙂京", &frame);
+    named(&mut app, NamedKey::ArrowLeft, &frame);
+    named(&mut app, NamedKey::Backspace, &frame);
+    named(&mut app, NamedKey::ArrowRight, &frame);
+    named(&mut app, NamedKey::Space, &frame);
+    press(&mut app, "TIDE", &frame);
+    named(&mut app, NamedKey::Home, &frame);
+    named(&mut app, NamedKey::Delete, &frame);
+    press(&mut app, "東", &frame);
+    named(&mut app, NamedKey::End, &frame);
+    assert_eq!(app.catalog.search.query(), "東京 TIDE");
+    assert!(app.library_title().unwrap().contains("東京 TIDE"));
+    assert_eq!(app.catalog.page().count(), 1);
+    named(&mut app, NamedKey::Enter, &frame);
+    assert!(!app.search_focused() && app.reader.is_none());
+    assert_eq!(app.catalog.selected().unwrap().title, "東京 tide.txt");
+    named(&mut app, NamedKey::Tab, &frame);
+    assert!(app.catalog.order == Order::Title);
+    named(&mut app, NamedKey::Enter, &frame);
+    assert!(app.reader.is_some());
+    for key in ["/", "x", "c"] {
+        assert_eq!(press(&mut app, key, &frame), Change::None);
+    }
+    named(&mut app, NamedKey::Escape, &frame);
+    assert_eq!(app.catalog.search.query(), "東京 TIDE");
+    assert_eq!(named(&mut app, NamedKey::Escape, &frame), Change::Redraw);
+    assert_eq!(app.catalog.page().count(), 2);
+    assert_eq!(app.catalog.selected().unwrap().title, "東京 tide.txt");
+    press(&mut app, "/", &frame);
+    press(&mut app, &"🙂".repeat(100), &frame);
+    assert_eq!(app.catalog.search.query().len(), 256);
+    assert!(app.catalog.search.field().ends_with('|'));
+    assert_eq!(named(&mut app, NamedKey::Escape, &frame), Change::Redraw);
+    assert!(!app.search_focused());
+    assert!(app.catalog.search.query().is_empty());
+    assert_eq!(named(&mut app, NamedKey::Escape, &frame), Change::Exit);
+}
+
+#[test]
+fn finished_copies_share_marks_without_rewriting_legacy_favourites_or_progress() {
+    let temp = LibraryDir::new();
+    let root = temp.books();
+    let state = temp.0.join("state");
+    fs::create_dir(&state).unwrap();
+    fs::write(root.join("a.epub"), EPUB).unwrap();
+    fs::write(root.join("archive.epub"), EPUB).unwrap();
+    fs::write(root.join("b.txt"), TEXT).unwrap();
+    let id = sinopia_core::Publication::open(EPUB).unwrap().book_id();
+    let legacy = format!("{id}\n");
+    let favourites = state.join("library-favourites-v1");
+    fs::write(&favourites, &legacy).unwrap();
+    let mut frame = Frame::with_format(800, 480, PixelFormat::Mono1, 48_000).unwrap();
+    let mut app = temp.browser();
+    while app.advance() {}
+    press(&mut app, "/", &frame);
+    press(&mut app, "cloCK SINOPIA archive", &frame);
+    named(&mut app, NamedKey::Enter, &frame);
+    assert_eq!(app.catalog.page().count(), 1);
+    assert_eq!(app.catalog.selected().unwrap().locations.len(), 2);
+    press(&mut app, "v", &frame);
+    let before = draw(&app, &mut frame);
+    press(&mut app, "x", &frame);
+    assert!(draw(&app, &mut frame) != before);
+    press(&mut app, "c", &frame);
+    assert_eq!(app.catalog.selected().unwrap().id, Some(id));
+    assert_eq!(fs::read_to_string(&favourites).unwrap(), legacy);
+    assert!(!state.join("library-recent-v1").exists());
+    for dir in ["progress", "statistics", "settings"] {
+        assert!(!temp.0.join(dir).exists());
+    }
+    fs::remove_file(root.join("a.epub")).unwrap();
+    fs::rename(root.join("archive.epub"), root.join("renamed.epub")).unwrap();
+    press(&mut app, "r", &frame);
+    while app.advance() {}
+    assert!(app.catalog.selected().is_none());
+    named(&mut app, NamedKey::Escape, &frame);
+    assert_eq!(
+        app.catalog.selected().unwrap().locations,
+        [root.join("renamed.epub")]
+    );
+    drop(app);
+
+    let mut app = temp.browser();
+    while app.advance() {}
+    press(&mut app, "C", &frame);
+    assert_eq!(app.catalog.selected().unwrap().id, Some(id));
+    assert!(app.catalog.is_favourite(app.catalog.selected().unwrap()));
+    press(&mut app, "v", &frame);
+    press(&mut app, "X", &frame);
+    assert!(app.catalog.selected().is_none());
+    draw(&app, &mut frame);
+    press(&mut app, "c", &frame);
+    assert!(app.catalog.is_favourite(app.catalog.selected().unwrap()));
+    assert_eq!(fs::read_to_string(&favourites).unwrap(), legacy);
+    drop(app);
+    let mut app = temp.browser();
+    while app.advance() {}
+    press(&mut app, "c", &frame);
+    assert!(app.catalog.selected().is_none());
+}
+
+#[test]
+fn finished_text_hints_follow_renames_and_filter_each_preview_batch() {
+    let temp = LibraryDir::new();
+    let root = temp.books();
+    let frame = Frame::new(480, 800, 384_000).unwrap();
+    for n in 0..23 {
+        fs::write(root.join(format!("volume-{n:02}.txt")), format!("Book {n}")).unwrap();
+    }
+    let mut app = temp.browser();
+    while app.advance() {}
+    for _ in 0..7 {
+        press(&mut app, "x", &frame);
+        app.command(Down, &frame);
+    }
+    drop(app);
+    fs::rename(root.join("volume-00.txt"), root.join("volume-99.txt")).unwrap();
+    let mut app = temp.browser();
+    press(&mut app, "c", &frame);
+    press(&mut app, "/", &frame);
+    press(&mut app, "volume", &frame);
+    while app.advance() {
+        for book in app.catalog.page() {
+            assert!(app.catalog.is_finished(book));
+            assert!(book.title.starts_with("volume"));
+        }
+    }
+    named(&mut app, NamedKey::Enter, &frame);
+    assert_eq!(app.catalog.navigation().page_count(), 2);
+    app.command(Right, &frame);
+    app.command(Down, &frame);
+    assert_eq!(app.catalog.selected().unwrap().title, "volume-99.txt");
+    app.command(Select, &frame);
+    app.command(Back, &frame);
+    fs::rename(root.join("volume-99.txt"), root.join("volume-88.txt")).unwrap();
+    press(&mut app, "r", &frame);
+    while app.advance() {}
+    assert_eq!(app.catalog.selected().unwrap().title, "volume-88.txt");
+    app.command(Right, &frame);
+    assert_eq!(app.catalog.page().count(), 2);
+    press(&mut app, "x", &frame);
+    assert_eq!(app.catalog.page().count(), 1);
+}
+
+#[test]
+fn finished_write_failure_is_independent_and_retry_preserves_selection() {
+    let temp = LibraryDir::new();
+    fs::write(temp.books().join("a.txt"), TEXT).unwrap();
+    fs::write(temp.books().join("b.epub"), EPUB).unwrap();
+    let frame = Frame::new(480, 800, 384_000).unwrap();
+    let mut app = temp.browser();
+    while app.advance() {}
+    press(&mut app, "x", &frame);
+    let file = temp.0.join("state/library-finished-v1");
+    let original = fs::read(&file).unwrap();
+    app.command(Down, &frame);
+    let blocked = file.with_extension(format!("{}.tmp", std::process::id()));
+    fs::create_dir(&blocked).unwrap();
+    press(&mut app, "x", &frame);
+    assert!(app.catalog.message.as_ref().unwrap().contains("retry"));
+    assert_eq!(app.catalog.navigation().selected(), Some(1));
+    assert!(!app.catalog.is_finished(app.catalog.selected().unwrap()));
+    press(&mut app, "f", &frame);
+    assert_eq!(fs::read(&file).unwrap(), original);
+    fs::remove_dir(blocked).unwrap();
+    press(&mut app, "x", &frame);
+    assert!(app.catalog.is_finished(app.catalog.selected().unwrap()));
+    press(&mut app, "c", &frame);
+    assert_eq!(app.catalog.page().count(), 2);
+    press(&mut app, "v", &frame);
+    assert_eq!(app.catalog.page().count(), 1);
+    press(&mut app, "f", &frame);
+    assert!(app.catalog.selected().is_none());
+    press(&mut app, "v", &frame);
+    assert_eq!(app.catalog.page().count(), 2);
+}
+
+#[test]
+fn empty_search_stays_filtered_through_scan_and_new_results() {
+    let temp = LibraryDir::new();
+    let frame = Frame::new(480, 800, 384_000).unwrap();
+    for n in 0..20 {
+        fs::write(temp.books().join(format!("entry-{n}.txt")), TEXT).unwrap();
+    }
+    let mut app = temp.browser();
+    press(&mut app, "/", &frame);
+    press(&mut app, "miss", &frame);
+    while app.advance() {
+        assert!(app.catalog.selected().is_none());
+    }
+    named(&mut app, NamedKey::Enter, &frame);
+    named(&mut app, NamedKey::Enter, &frame);
+    assert!(app.reader.is_none() && !app.catalog.scanning);
+    fs::write(temp.books().join("missing.txt"), TEXT).unwrap();
+    press(&mut app, "r", &frame);
+    while app.advance() {}
+    assert_eq!(app.catalog.selected().unwrap().title, "missing.txt");
+    press(&mut app, "/", &frame);
+    assert_eq!(app.catalog.search.query(), "miss");
+    press(&mut app, "ing", &frame);
+    named(&mut app, NamedKey::Tab, &frame);
+    assert!(!app.search_focused());
+    assert!(app.catalog.order == Order::Continue);
+    assert_eq!(app.catalog.page().count(), 1);
+    named(&mut app, NamedKey::Escape, &frame);
+    assert_eq!(app.catalog.navigation().page_count(), 5);
+    assert_eq!(app.catalog.selected().unwrap().title, "missing.txt");
+}
+
+#[test]
+fn finished_filter_and_search_do_not_change_a_saved_passage_or_count_turns() {
+    let temp = LibraryDir::new();
+    let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+    fs::write(temp.books().join("book.epub"), EPUB).unwrap();
+    let mut app = temp.browser();
+    while app.advance() {}
+    app.command(Select, &frame);
+    app.command(Menu, &frame);
+    app.command(Right, &frame);
+    assert_eq!(app.command(Select, &frame), Change::Reflow);
+    assert_eq!(app.command(Right, &frame), Change::Turned);
+    let passage = draw(&app, &mut frame);
+    app.command(Back, &frame);
+    let recent = temp.0.join("state/library-recent-v1");
+    let settings = temp.0.join("settings/typography-v1");
+    let before = (fs::read(&recent).unwrap(), fs::read(&settings).unwrap());
+    press(&mut app, "x", &frame);
+    drop(app);
+    let mut app = temp.browser();
+    while app.advance() {}
+    press(&mut app, "c", &frame);
+    press(&mut app, "/", &frame);
+    press(&mut app, "tide book.epub", &frame);
+    named(&mut app, NamedKey::Enter, &frame);
+    assert_eq!(
+        (fs::read(recent).unwrap(), fs::read(settings).unwrap()),
+        before
+    );
+    app.command(Select, &frame);
+    assert!(draw(&app, &mut frame) == passage);
+    assert_eq!(press(&mut app, "s", &frame), Change::Opened);
+    let title = app.statistics_title().unwrap();
+    assert!(
+        title.contains("Sessions   2") && title.contains("Page turns   1"),
+        "{title}"
+    );
+    app.lifecycle(Cause::Close);
 }

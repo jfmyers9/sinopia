@@ -31,52 +31,79 @@ impl View for Catalog {
                 } else {
                     &book.author
                 },
-                status: match book.availability {
-                    Availability::Unreadable(_) => "Broken",
-                    Availability::Missing if self.is_favourite(book) => "Fav · Missing",
-                    Availability::Missing => "Missing",
-                    _ if self.is_favourite(book) => "Favourite",
+                status: match (
+                    &book.availability,
+                    self.is_favourite(book),
+                    self.is_finished(book),
+                ) {
+                    (Availability::Unreadable(_), _, _) => "Broken",
+                    (Availability::Missing, true, true) => "Fav · Done · Missing",
+                    (Availability::Missing, true, _) => "Fav · Missing",
+                    (Availability::Missing, _, true) => "Done · Missing",
+                    (Availability::Missing, _, _) => "Missing",
+                    (_, true, true) => "Fav · Finished",
+                    (_, true, _) => "Favourite",
+                    (_, _, true) => "Finished",
                     _ if self.order == Order::Continue && self.is_recent(book) => "Recent",
                     _ => "",
                 },
             })
             .collect();
+        let filters = match (self.favourites_only, self.finished_only) {
+            (true, true) => "Fav + Done",
+            (true, false) => "Fav",
+            (false, true) => "Done",
+            _ => "",
+        };
         if rows.is_empty() {
+            let (title, detail) = if self.scanning {
+                ("Scanning…", "")
+            } else if !self.search.query().is_empty() {
+                ("No matches", "Esc clears the search")
+            } else if self.favourites_only && self.finished_only {
+                ("No finished favourites", "V or C removes a filter")
+            } else if self.favourites_only {
+                ("No favourites", "V shows all books")
+            } else if self.finished_only {
+                ("No finished books", "C shows all books")
+            } else {
+                ("No EPUB or TXT files", "R rescans the folder")
+            };
             rows.push(LibraryRow {
-                title: if self.scanning {
-                    "Scanning…"
-                } else if self.filtered {
-                    "No favourites"
-                } else {
-                    "No EPUB or TXT files"
-                },
-                detail: if self.filtered {
-                    "V shows all books"
-                } else {
-                    ""
-                },
+                title,
+                detail,
                 status: "",
             });
         }
         let nav = self.navigation();
         let focus = nav.focus_in_page();
-        let label = match (self.filtered, self.order) {
-            (true, Order::Continue) => "Fav · Recent",
-            (true, Order::Title) => "Fav · Title",
-            (true, Order::Author) => "Fav · Author",
-            (false, Order::Continue) if nav.page_count() > 9 => "Recent",
-            _ => self.order.label(),
-        };
-        let page = format!("{label}   {}/{}", nav.page_number(), nav.page_count());
-        let footer = if self.filtered {
-            "F Unmark   V All books   Tab Sort   R Rescan"
+        let label = if filters.is_empty() && nav.page_count() <= 9 {
+            self.order.label()
         } else {
-            "F Favourite    V Filter    Tab Sort    R Rescan"
+            match self.order {
+                Order::Continue => "Recent",
+                Order::Title => "Title",
+                Order::Author => "Author",
+            }
         };
-        let status =
-            self.message
-                .as_deref()
-                .unwrap_or(if self.scanning { "Scanning…" } else { footer });
+        let page = format!(
+            "{filters} {label}   {}/{}",
+            nav.page_number(),
+            nav.page_count()
+        );
+        let field;
+        let status = if self.search.focused()
+            || (self.message.is_none() && !self.search.query().is_empty())
+        {
+            field = self.search.field();
+            &field
+        } else {
+            self.message.as_deref().unwrap_or(if self.scanning {
+                "Scanning…"
+            } else {
+                "/ Search   F Fav   X Finish   V/C Filters"
+            })
+        };
         if let Err(error) = draw_library(frame, DEFAULT_FONT, &rows, focus, &page, status) {
             eprintln!("sinopia: cannot draw library: {error}");
         }
