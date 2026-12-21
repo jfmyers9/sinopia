@@ -151,8 +151,43 @@ pub fn excerpt(
 mod tests {
     use super::*;
     use crate::{EpubError, EpubLimits};
+    use alloc::{format, vec::Vec};
 
     const SAMPLE: &[u8] = include_bytes!("../tests/fixtures/the-tide-clock.epub");
+
+    // Keep the sample's metadata and redirect its three directory entries to
+    // stored XHTML payloads of arbitrary length, entirely in memory.
+    fn with_bodies(bodies: [&str; 3]) -> Vec<u8> {
+        let zip = tinyzip::Archive::open(SAMPLE).unwrap();
+        let directory = SAMPLE.windows(4).position(|s| s == b"PK\x01\x02").unwrap();
+        let mut bytes = SAMPLE[..directory].to_vec();
+        let mut headers = SAMPLE[directory..].to_vec();
+        for (i, body) in bodies.iter().enumerate() {
+            let path = format!("OPS/text/part {}.xhtml", i + 1);
+            let entry = zip.find_file(&path).unwrap().data_range().unwrap();
+            let range = entry.local_header_range;
+            let mut local = SAMPLE[range.start as usize..range.end as usize].to_vec();
+            let xml = format!("<body>{body}</body>");
+            let size = (xml.len() as u32).to_le_bytes();
+            local[8..10].fill(0); // stored
+            local[14..18].copy_from_slice(&crc32fast::hash(xml.as_bytes()).to_le_bytes());
+            local[18..22].copy_from_slice(&size);
+            local[22..26].copy_from_slice(&size);
+            let name = headers
+                .windows(path.len())
+                .position(|s| s == path.as_bytes())
+                .unwrap();
+            let central = &mut headers[name - 46..name];
+            central[10..28].copy_from_slice(&local[8..26]);
+            central[42..46].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(&local);
+            bytes.extend_from_slice(xml.as_bytes());
+        }
+        let end = headers.len() - 6; // directory offset in the comment-free footer
+        headers[end..end + 4].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&headers);
+        bytes
+    }
 
     fn at(chapter: u32, byte_offset: u64) -> ReadingPosition {
         ReadingPosition {
@@ -180,10 +215,76 @@ mod tests {
             );
         }
         assert_eq!(approximate(&book, 0.0), Some(at(0, 0)));
+        // Multiplying this reported fraction by 1880 rounds just below 15.
+        assert_eq!(approximate(&book, 15.0 / 1880.0), Some(at(0, 15)));
         assert_eq!(approximate(&book, 3.0 / 1880.0), Some(at(0, 4)));
         assert_eq!(approximate(&book, 641.0 / 1880.0), Some(at(1, 0)));
         assert_eq!(approximate(&book, 1055.0 / 1880.0), Some(at(1, 439)));
         assert_eq!(approximate(&book, 1.0), Some(at(2, 469)));
+    }
+
+    #[test]
+    fn empty_items_keep_indices_and_unicode_uses_scalar_starts() {
+        let bytes = with_bodies(["<p> A   🦀e&#x301; </p>", " ", "<p>界</p>"]);
+        let book = Publication::open(&bytes[..]).unwrap();
+        // Normalized text is "A 🦀é\n", empty, "界\n".
+        for (offset, ordinal) in [(0, 0), (2, 2), (6, 3), (7, 4)] {
+            let pos = at(0, offset);
+            let progress = ordinal as f64 / 8.0;
+            assert_eq!(fraction(&book, pos), Some(progress));
+            assert_eq!(approximate(&book, progress), Some(pos));
+        }
+        assert_eq!(fraction(&book, at(2, 0)), Some(0.75));
+        assert_eq!(approximate(&book, 5.0 / 8.0), Some(at(2, 0)));
+        assert_eq!(approximate(&book, 1.0), Some(at(2, 0)));
+        assert_eq!(excerpt(&book, at(0, 1), 2).as_deref(), Some("🦀e"));
+        for pos in [at(0, 3), at(0, 8), at(1, 0), at(2, 2)] {
+            assert_eq!(fraction(&book, pos), None);
+            assert_eq!(excerpt(&book, pos, 4), None);
+        }
+        let bytes = with_bodies(["", " ", "<script>hidden</script>"]);
+        let empty = Publication::open(&bytes[..]).unwrap();
+        assert_eq!(fraction(&empty, at(0, 0)), None);
+        assert_eq!(approximate(&empty, 0.5), None);
+        assert_eq!(excerpt(&empty, at(0, 0), 1), None);
+    }
+
+    #[test]
+    fn long_item_discards_windows_and_validates_the_tail_after_a_short_preview() {
+        // Split a four-byte scalar across the first 4 KiB input boundary.
+        let prefix = "x".repeat(4096 - "<body>".len() - 1);
+        let body = format!("{prefix}🌊\u{2028}界{}", "z".repeat(70_000));
+        let mut bytes = with_bodies(["", &body, ""]);
+        let limits = EpubLimits::embedded();
+        let book = Publication::with_limits(&bytes[..], limits).unwrap();
+        assert!(matches!(book.open_chapter(1), Err(EpubError::Limit)));
+        let mut windows = 0;
+        chapter(&book, 1, |_, text| {
+            assert!(text.len() <= 4096 + 4);
+            windows += 1;
+            Some(())
+        })
+        .unwrap();
+        assert!(windows > 16);
+        let pos = at(1, prefix.len() as u64 - 1);
+        assert_eq!(excerpt(&book, pos, 4).as_deref(), Some("x🌊 界"));
+        let tail = at(1, body.len() as u64 - 1);
+        let percent = fraction(&book, tail).unwrap();
+        assert_eq!(approximate(&book, percent), Some(tail));
+        drop(book);
+        let zip = tinyzip::Archive::open(&bytes[..]).unwrap();
+        let end = zip
+            .find_file("OPS/text/part 2.xhtml")
+            .unwrap()
+            .data_range()
+            .unwrap()
+            .data_range
+            .end;
+        bytes[end as usize - 10] ^= 1;
+        let broken = Publication::with_limits(&bytes[..], limits).unwrap();
+        assert_eq!(fraction(&broken, pos), None);
+        assert_eq!(approximate(&broken, 0.0), None);
+        assert_eq!(excerpt(&broken, pos, 1), None);
     }
 
     #[test]
