@@ -2,13 +2,18 @@ use crate::Result;
 use sinopia_core::{
     Card, Display, Frame, Input, View,
     controls::{Cause, Change, Command},
+    touch::{self, Gesture, PageAction},
 };
 use softbuffer::{Context, Surface};
-use std::{num::NonZeroU32, rc::Rc};
+use std::{
+    num::NonZeroU32,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use winit::{
     application::ApplicationHandler,
-    dpi::PhysicalSize,
-    event::{ElementState, Ime, MouseButton, WindowEvent},
+    dpi::{PhysicalPosition, PhysicalSize},
+    event::{ElementState, Ime, MouseButton, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, ModifiersState, NamedKey},
     window::{Window, WindowId},
@@ -17,6 +22,7 @@ use winit::{
 struct Screen {
     window: Rc<Window>,
     surface: Surface<Rc<Window>, Rc<Window>>,
+    presented: Option<Viewport>,
 }
 
 impl Screen {
@@ -31,7 +37,11 @@ impl Screen {
         let context = Context::new(window.clone())?;
         let surface = Surface::new(&context, window.clone())?;
         window.request_redraw();
-        Ok(Self { window, surface })
+        Ok(Self {
+            window,
+            surface,
+            presented: None,
+        })
     }
 }
 
@@ -39,25 +49,53 @@ impl Display for Screen {
     type Error = softbuffer::SoftBufferError;
 
     fn present(&mut self, frame: &Frame) -> std::result::Result<(), Self::Error> {
+        self.presented = None;
         let size = self.window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return Ok(());
         };
         self.surface.resize(w, h)?;
         let mut buffer = self.surface.buffer_mut()?;
-        blit(
+        let viewport = blit(
             frame,
             &mut buffer,
             size.width as usize,
             size.height as usize,
         );
-        buffer.present()
+        buffer.present()?;
+        self.presented = Some(viewport);
+        Ok(())
     }
 }
 
 // Keep the panel fixed when resizing the host window. Nearest-neighbor
 // sampling preserves the panel's gray values, including on Retina displays.
-fn blit(frame: &Frame, output: &mut [u32], width: usize, height: usize) {
+#[derive(Clone, Copy)]
+struct Viewport {
+    left: usize,
+    top: usize,
+    w: usize,
+    h: usize,
+}
+
+impl Viewport {
+    fn point(self, frame: &Frame, position: PhysicalPosition<f64>) -> Option<(u16, u16)> {
+        let (x, y) = (position.x, position.y);
+        if !(x >= self.left as f64
+            && x < (self.left + self.w) as f64
+            && y >= self.top as f64
+            && y < (self.top + self.h) as f64)
+        {
+            return None;
+        }
+        Some((
+            u16::try_from((x as usize - self.left) * frame.width() / self.w).ok()?,
+            u16::try_from((y as usize - self.top) * frame.height() / self.h).ok()?,
+        ))
+    }
+}
+
+fn blit(frame: &Frame, output: &mut [u32], width: usize, height: usize) -> Viewport {
     let (fw, fh) = (frame.width(), frame.height());
     let w = width.min(height * fw / fh).max(1);
     let h = height.min(width * fh / fw).max(1);
@@ -70,12 +108,138 @@ fn blit(frame: &Frame, output: &mut [u32], width: usize, height: usize) {
             *pixel = u32::from(frame.gray_at(x * fw / w, source_y)) * 0x010101;
         }
     }
+    Viewport { left, top, w, h }
+}
+
+#[derive(PartialEq)]
+enum Source {
+    Mouse,
+    Touch(u64),
+}
+
+struct Contact {
+    source: Source,
+    start: (u16, u16),
+    time: Instant,
+}
+
+#[derive(Default)]
+struct Pointer {
+    cursor: Option<PhysicalPosition<f64>>,
+    active: Option<Contact>,
+    fingers: usize,
+    last_touch: Option<Instant>,
+}
+
+impl Pointer {
+    fn cancel(&mut self) {
+        self.cursor = None;
+        self.active = None;
+        self.fingers = 0;
+    }
+
+    fn event(
+        &mut self,
+        event: &WindowEvent,
+        presented: Option<Viewport>,
+        frame: &Frame,
+        now: Instant,
+    ) -> Option<Gesture> {
+        let (source, phase, position) = match *event {
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = Some(position);
+                (Source::Mouse, TouchPhase::Moved, self.cursor)
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor = None;
+                (Source::Mouse, TouchPhase::Cancelled, None)
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let phase = match state {
+                    ElementState::Pressed => TouchPhase::Started,
+                    ElementState::Released => TouchPhase::Ended,
+                };
+                (Source::Mouse, phase, self.cursor)
+            }
+            WindowEvent::Touch(touch) => {
+                (Source::Touch(touch.id), touch.phase, Some(touch.location))
+            }
+            _ => return None,
+        };
+        let point = position.and_then(|pos| presented?.point(frame, pos));
+        self.contact(source, phase, point, now, frame)
+    }
+
+    fn contact(
+        &mut self,
+        source: Source,
+        phase: TouchPhase,
+        point: Option<(u16, u16)>,
+        now: Instant,
+        frame: &Frame,
+    ) -> Option<Gesture> {
+        match source {
+            // Some platforms also send a mouse click for the primary touch.
+            Source::Mouse
+                if self.fingers != 0
+                    || self.last_touch.is_some_and(|last| {
+                        now.duration_since(last) < Duration::from_millis(400)
+                    }) =>
+            {
+                return None;
+            }
+            Source::Mouse => {}
+            Source::Touch(_) => {
+                self.last_touch = Some(now);
+                match phase {
+                    TouchPhase::Started => {
+                        self.fingers += 1;
+                        if self.fingers > 1 {
+                            self.active = None;
+                            return None;
+                        }
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        self.fingers = self.fingers.saturating_sub(1);
+                    }
+                    TouchPhase::Moved => {}
+                }
+            }
+        }
+        if phase == TouchPhase::Started {
+            self.active = point.map(|start| Contact {
+                source,
+                start,
+                time: now,
+            });
+            return None;
+        }
+        let contact = self.active.as_ref()?;
+        if contact.source != source || (phase == TouchPhase::Moved && point.is_some()) {
+            return None;
+        }
+        let contact = self.active.take()?;
+        if phase != TouchPhase::Ended {
+            return None;
+        }
+        touch::classify(
+            frame.width(),
+            frame.height(),
+            contact.start,
+            point?,
+            now.duration_since(contact.time).as_millis() as u64,
+        )
+    }
 }
 
 pub trait WindowView {
     fn content(&self) -> &dyn View;
     fn command(&mut self, command: Command, frame: &Frame) -> Change;
-    fn touch(&mut self, _gesture: sinopia_core::touch::Gesture, _frame: &Frame) -> Change {
+    fn touch(&mut self, _gesture: Gesture, _frame: &Frame) -> Change {
         Change::None
     }
     fn draw(&self, frame: &mut Frame) {
@@ -145,6 +309,19 @@ impl WindowView for Card {
         self
     }
 
+    fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
+        // Calibration has just two images and no reading menus.
+        let input = match gesture {
+            Gesture::Tap(x, _) if usize::from(x) < frame.width() / 2 => Input::Previous,
+            Gesture::Tap(..) => Input::Next,
+            _ => match touch::page(frame, gesture) {
+                Some(PageAction::Turn(input)) => input,
+                _ => return Change::None,
+            },
+        };
+        self.command(Command::Turn(input), frame)
+    }
+
     fn command(&mut self, command: Command, _: &Frame) -> Change {
         let input = match command {
             Command::Left => Input::Previous,
@@ -207,7 +384,8 @@ struct App<'a> {
     view: &'a mut dyn WindowView,
     frame: Frame,
     screen: Option<Screen>,
-    cursor_x: Option<f64>,
+    pointer: Pointer,
+    more_batches: bool,
     modifiers: ModifiersState,
     error: Option<Box<dyn std::error::Error>>,
 }
@@ -240,22 +418,20 @@ pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> Stri
 }
 
 impl ApplicationHandler for App<'_> {
-    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        if let Some(screen) = &self.screen
-            && self.view.advance()
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+        if self.more_batches
+            && self.pointer.active.is_none()
+            && let Some(screen) = &self.screen
         {
-            self.view.draw(&mut self.frame);
-            screen
-                .window
-                .set_title(&title(&self.profile, &self.frame, self.view));
             screen.window.request_redraw();
-            events.set_control_flow(ControlFlow::Poll);
-        } else {
-            events.set_control_flow(ControlFlow::Wait);
         }
     }
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.pointer.cancel();
+        if let Some(screen) = &mut self.screen {
+            screen.presented = None;
+        }
         self.view.lifecycle(Cause::Suspend);
     }
 
@@ -275,8 +451,9 @@ impl ApplicationHandler for App<'_> {
                     events.exit();
                 }
             }
-        } else {
+        } else if let Some(screen) = &self.screen {
             self.view.lifecycle(Cause::Resume);
+            screen.window.request_redraw();
         }
     }
 
@@ -287,13 +464,37 @@ impl ApplicationHandler for App<'_> {
         let searching = self.view.search_focused();
         let change = match event {
             WindowEvent::Occluded(hidden) => {
+                self.pointer.cancel();
+                screen.presented = None;
+                if !hidden {
+                    screen.window.request_redraw();
+                }
                 self.view
                     .lifecycle(if hidden { Cause::Hidden } else { Cause::Shown });
                 return;
             }
             WindowEvent::CloseRequested => return events.exit(),
-            WindowEvent::Resized(_) => return screen.window.request_redraw(),
+            WindowEvent::Focused(false) => {
+                self.pointer.cancel();
+                return;
+            }
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.pointer.cancel();
+                screen.presented = None;
+                return screen.window.request_redraw();
+            }
             WindowEvent::RedrawRequested => {
+                // Advance just before presenting, never between display and
+                // input, or while a contact targets a row of the current page.
+                if self.pointer.active.is_none() {
+                    self.more_batches = self.view.advance();
+                    if self.more_batches {
+                        self.view.draw(&mut self.frame);
+                        screen
+                            .window
+                            .set_title(&title(&self.profile, &self.frame, self.view));
+                    }
+                }
                 if let Err(error) = screen.present(&self.frame) {
                     self.error = Some(error.into());
                     events.exit();
@@ -324,28 +525,15 @@ impl ApplicationHandler for App<'_> {
                 };
                 handle_key(self.view, &key, &self.frame)
             }
-            WindowEvent::CursorMoved { position, .. } => {
-                self.cursor_x = Some(position.x);
-                return;
-            }
-            WindowEvent::CursorLeft { .. } => {
-                self.cursor_x = None;
-                return;
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                let Some(x) = self.cursor_x else { return };
-                let input = if x < f64::from(screen.window.inner_size().width) / 2.0 {
-                    Input::Previous
-                } else {
-                    Input::Next
+            _ => {
+                let Some(gesture) =
+                    self.pointer
+                        .event(&event, screen.presented, &self.frame, Instant::now())
+                else {
+                    return;
                 };
-                self.view.command(Command::Turn(input), &self.frame)
+                self.view.touch(gesture, &self.frame)
             }
-            _ => return,
         };
         match change {
             Change::None => return,
@@ -355,6 +543,8 @@ impl ApplicationHandler for App<'_> {
         if searching != self.view.search_focused() {
             screen.window.set_ime_allowed(self.view.search_focused());
         }
+        self.pointer.active = None;
+        screen.presented = None;
         self.view.draw(&mut self.frame);
         screen
             .window
@@ -372,7 +562,8 @@ pub fn run(profile: String, view: &mut dyn WindowView, mut frame: Frame) -> Resu
         view,
         frame,
         screen: None,
-        cursor_x: None,
+        pointer: Pointer::default(),
+        more_batches: false,
         modifiers: ModifiersState::empty(),
         error: None,
     };
@@ -474,5 +665,128 @@ mod tests {
         assert_eq!(&buf[4..8], &[0x111111, 0x111111, 0xffffff, 0xffffff]);
         assert_eq!(&buf[8..12], &buf[4..8]);
         assert_eq!(&buf[12..16], &[0x242424; 4]);
+    }
+
+    #[test]
+    fn pointer_maps_exact_blit_pixels_and_rejects_both_gutters() {
+        let mut frame = Frame::new(7, 5, 35).unwrap();
+        for y in 0..5 {
+            for x in 0..7 {
+                frame.set_gray(x, y, (y * 7 + x) as u8);
+            }
+        }
+        // Uneven downsampling, fractional scaling and a one-pixel viewport.
+        for (w, h) in [(5, 7), (19, 8), (13, 19), (1, 1)] {
+            let mut buffer = vec![0; w * h];
+            let viewport = blit(&frame, &mut buffer, w, h);
+            let hit = |x, y| viewport.point(&frame, PhysicalPosition::new(x, y));
+            for (i, &pixel) in buffer.iter().enumerate() {
+                let point = hit((i % w) as f64 + 0.99, (i / w) as f64 + 0.5);
+                if pixel == 0x242424 {
+                    assert_eq!(point, None);
+                } else {
+                    let (x, y) = point.unwrap();
+                    assert_eq!(pixel, (u32::from(y) * 7 + u32::from(x)) * 0x010101);
+                }
+            }
+            assert_eq!(hit(-0.1, 0.0), None);
+            assert_eq!(hit(w as f64, 0.0), None);
+            assert_eq!(hit(0.0, h as f64), None);
+            assert_eq!(hit(f64::NAN, 0.0), None);
+        }
+    }
+
+    #[test]
+    fn mouse_and_touch_emit_one_release_gesture_and_cancel_on_exit() {
+        use Source::*;
+        use TouchPhase::*;
+        let frame = Frame::new(480, 800, 384000).unwrap();
+        let start = Instant::now();
+        let mut pointer = Pointer::default();
+        let a = Some((240, 300));
+        let b = Some((50, 300));
+        let mut send = |source, phase, point, ms| {
+            pointer.contact(
+                source,
+                phase,
+                point,
+                start + Duration::from_millis(ms),
+                &frame,
+            )
+        };
+        assert_eq!(send(Mouse, Started, a, 0), None);
+        assert_eq!(send(Mouse, Ended, a, 500), Some(Gesture::Hold(240, 300)));
+        assert_eq!(send(Mouse, Ended, a, 510), None);
+        send(Mouse, Started, a, 520);
+        send(Mouse, Moved, None, 530);
+        assert_eq!(send(Mouse, Ended, a, 540), None);
+        send(Mouse, Started, a, 550);
+        assert_eq!(
+            send(Mouse, Ended, b, 600),
+            Some(Gesture::Swipe(touch::Direction::Left))
+        );
+        send(Touch(1), Started, a, 610);
+        send(Mouse, Started, a, 620);
+        assert_eq!(send(Touch(1), Ended, a, 640), Some(Gesture::Tap(240, 300)));
+        assert_eq!(send(Mouse, Ended, a, 650), None);
+        send(Mouse, Started, a, 660);
+        assert_eq!(send(Mouse, Ended, a, 670), None);
+        send(Touch(1), Started, a, 680);
+        send(Touch(2), Started, b, 690);
+        assert_eq!(send(Touch(1), Ended, a, 700), None);
+        assert_eq!(send(Touch(2), Ended, b, 710), None);
+        send(Touch(3), Started, a, 720);
+        assert_eq!(send(Touch(3), Cancelled, a, 730), None);
+        send(Touch(4), Started, None, 740);
+        assert_eq!(send(Touch(4), Ended, b, 750), None);
+        send(Touch(5), Started, a, 760);
+        pointer.cancel();
+        assert_eq!(
+            pointer.contact(Touch(5), Ended, a, start + Duration::from_secs(1), &frame),
+            None
+        );
+    }
+
+    #[test]
+    fn winit_events_target_only_the_last_presented_frame() {
+        use winit::event::{DeviceId, Touch};
+
+        let frame = Frame::new(480, 800, 384000).unwrap();
+        let viewport = blit(&frame, &mut vec![0; 400 * 400], 400, 400);
+        let mut pointer = Pointer::default();
+        let device_id = DeviceId::dummy();
+        let cursor = |x| WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(x, 70.0),
+        };
+        let click = |state| WindowEvent::MouseInput {
+            device_id,
+            state,
+            button: MouseButton::Left,
+        };
+        let finger = |phase| {
+            WindowEvent::Touch(Touch {
+                device_id,
+                phase,
+                id: 4,
+                location: PhysicalPosition::new(200.0, 70.0),
+                force: None,
+            })
+        };
+        let mut send = |event, ready: bool| {
+            pointer.event(&event, ready.then_some(viewport), &frame, Instant::now())
+        };
+        send(cursor(200.0), true);
+        send(click(ElementState::Pressed), false);
+        assert_eq!(send(click(ElementState::Released), true), None);
+        send(click(ElementState::Pressed), true);
+        send(cursor(79.9), true); // Just inside the left letterbox.
+        send(cursor(200.0), true);
+        assert_eq!(send(click(ElementState::Released), true), None);
+        let expected = Some(Gesture::Tap(240, 140));
+        assert_eq!(send(click(ElementState::Pressed), true), None);
+        assert_eq!(send(click(ElementState::Released), true), expected);
+        assert_eq!(send(finger(TouchPhase::Started), true), None);
+        assert_eq!(send(finger(TouchPhase::Ended), true), expected);
     }
 }
