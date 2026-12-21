@@ -162,6 +162,40 @@ mod tests {
     }
 
     #[test]
+    fn shelf_touches_use_only_visible_actions_and_leave_info_read_only() {
+        use sinopia_core::{Frame, touch::Gesture::*};
+        let books = Root::new();
+        let state = Root::new();
+        fs::write(books.0.join("title.epub"), EPUB).unwrap();
+        let mut shelf = Shelf::open(&books.0, None).unwrap();
+        let mut actions = Actions::new(&state.0);
+        let frame = Frame::new(480, 800, 480 * 800).unwrap();
+        open_action(&mut actions, &mut shelf, 0);
+        let before = state.snapshot();
+        // Nine rows at 48 px each, starting at y=208. A tap on Sync
+        // info must never activate the highlighted Favourite row.
+        for miss in [Hold(240, 224), Tap(240, 207), Tap(1, 224)] {
+            assert_eq!(actions.touch(miss, &frame, &mut shelf), Change::None);
+        }
+        assert_eq!(
+            actions.touch(Tap(240, 568), &frame, &mut shelf),
+            Change::Redraw
+        );
+        assert_eq!(
+            actions.touch(Tap(240, 400), &frame, &mut shelf),
+            Change::None
+        );
+        assert_eq!(state.snapshot(), before);
+        assert_eq!(actions.command(Command::Back, &mut shelf), Change::Closed);
+        open_action(&mut actions, &mut shelf, 0);
+        assert_eq!(
+            actions.touch(Tap(240, 616), &frame, &mut shelf),
+            Change::Closed
+        );
+        assert_eq!(state.snapshot(), before);
+    }
+
+    #[test]
     fn only_the_fat_host_uses_backup_progress() {
         let books = Root::new();
         let state = Root::new();

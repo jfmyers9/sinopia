@@ -226,6 +226,34 @@ impl Actions {
         self.close()
     }
 
+    /// Only activate controls rendered by the current panel. A scan
+    /// advances one bounded batch per deliberate tap on Continue.
+    pub fn touch(
+        &mut self,
+        gesture: sinopia_core::touch::Gesture,
+        frame: &Frame,
+        shelf: &mut Shelf,
+    ) -> Change {
+        let sinopia_core::touch::Gesture::Tap(x, y) = gesture else {
+            return Change::None;
+        };
+        let hit = |count| sinopia_core::touch::list_row(frame, count, x, y);
+        match &self.panel {
+            Panel::Closed => Change::None,
+            Panel::Menu(_) => match hit(9) {
+                Some(row) => self.select(row, shelf),
+                None => Change::None,
+            },
+            Panel::Info(_, rows) if hit(rows.len() + 1) == Some(rows.len()) => self.close(),
+            Panel::Info(..) => Change::None,
+            Panel::Overview(_) | Panel::Search(..) => match hit(3) {
+                Some(1) => self.command(Command::Select, shelf),
+                Some(2) => self.close(),
+                _ => Change::None,
+            },
+        }
+    }
+
     pub fn command(&mut self, key: Command, shelf: &mut Shelf) -> Change {
         match (&self.panel, key) {
             (Panel::Closed, _) => return Change::None,
