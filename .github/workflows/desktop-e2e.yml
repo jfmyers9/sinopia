@@ -20,6 +20,16 @@ jobs:
           xvfb-run -a -s '-screen 0 1024x1000x24' \
             python3 platforms/desktop/tests/native_resume.py target/debug/sinopia \
             "$RUNNER_TEMP/sinopia-desktop-e2e"
+      - run: cargo build --locked -p sinopia --example simulator
+      - name: Present and resume each simulator profile
+        run: |
+          SINOPIA_TEST_WINDOW=1 xvfb-run -a -s '-screen 0 1024x1000x24' \
+            python3 -B tests/conformance/simulator.py -v Simulator.test_window
+      - name: Check native simulator input, presentation and restart
+        run: |
+          xvfb-run -a -s '-screen 0 1024x1000x24' \
+            python3 -B platforms/desktop/tests/native_simulator.py target/debug/examples/simulator \
+            "$RUNNER_TEMP/sinopia-desktop-e2e/simulator"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

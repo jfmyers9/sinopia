@@ -30,14 +30,26 @@ fn native(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
 }
 
-pub fn open(device: Device, root: PathBuf, delay: Duration) -> io::Result<()> {
+pub fn open(
+    device: Device,
+    root: PathBuf,
+    delay: Duration,
+    demo: Option<Vec<Key>>,
+) -> io::Result<()> {
     let events = EventLoop::<Event>::with_user_event()
         .build()
         .map_err(native)?;
     let proxy = events.create_proxy();
+    let scripted = demo.is_some();
     let (controls, worker) = worker::start(
         move |event| proxy.send_event(event).is_ok(),
-        move |display, keys| crate::run(device, &root, display, keys),
+        move |display, keys| {
+            if let Some(commands) = demo {
+                crate::replay::drive(device, &root, display, commands)
+            } else {
+                crate::run(device, &root, display, keys)
+            }
+        },
     )?;
     let mut app = App {
         device,
@@ -46,17 +58,26 @@ pub fn open(device: Device, root: PathBuf, delay: Duration) -> io::Result<()> {
         screen: None,
         frames: Frames::default(),
         error: None,
+        finished: false,
     };
     let result = events.run_app(&mut app).map_err(native);
     // Never join with a live input or display acknowledgement sender, even
     // if creation failed or the OS stopped the event loop unexpectedly.
     let error = app.error.take();
+    let interrupted = scripted && !app.finished;
     drop(app);
     let adapter = worker
         .join()
         .map_err(|_| io::Error::other("Simulator worker panicked"))?;
     result?;
-    error.map_or(adapter, Err)
+    error.map_or(adapter, Err)?;
+    if interrupted {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "Window closed during demo",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -190,6 +211,7 @@ impl Frames {
 }
 
 struct App {
+    finished: bool,
     device: Device,
     delay: Duration,
     controls: Controls,
@@ -225,7 +247,10 @@ impl ApplicationHandler<Event> for App {
 
     fn user_event(&mut self, events: &ActiveEventLoop, event: Event) {
         match event {
-            Event::Finished => events.exit(),
+            Event::Finished => {
+                self.finished = true;
+                events.exit();
+            }
             Event::Refresh(frame) => {
                 let now = Instant::now();
                 self.frames.pending = Some(frame);

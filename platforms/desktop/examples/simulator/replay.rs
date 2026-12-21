@@ -80,6 +80,15 @@ pub fn play(
     fail: Option<u64>,
 ) -> io::Result<()> {
     if let Some(dir) = frames {
+        // Keep captures out of the card's strict Books/Sinopia layout.
+        let path = std::path::absolute(dir)?;
+        if let Some(parent) = path.parent()
+            && parent.canonicalize()?.starts_with(root.canonicalize()?)
+        {
+            return Err(invalid(
+                "Choose a frames directory outside the virtual card",
+            ));
+        }
         fs::create_dir(dir)?;
     }
     let mut panel = Panel {
@@ -87,11 +96,21 @@ pub fn play(
         fail,
         count: 0,
     };
-    let mut keys = keys.into_iter();
-    run(device, root, &mut panel, &mut keys)?;
+    drive(device, root, &mut panel, keys)?;
     if fail.is_some() {
         return Err(invalid("Requested display failure was never reached"));
     }
+    Ok(())
+}
+
+pub fn drive(
+    device: Device,
+    root: &Path,
+    panel: &mut impl Display<Error = io::Error>,
+    keys: Vec<Key>,
+) -> io::Result<()> {
+    let mut keys = keys.into_iter();
+    run(device, root, panel, &mut keys)?;
     if keys.len() != 0 {
         return Err(invalid("Reader exited before the last scripted command"));
     }
@@ -101,6 +120,23 @@ pub fn play(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captures_must_not_break_card_reuse() {
+        let card = tempfile::tempdir().unwrap();
+        for dir in [
+            "frames",
+            "Books/frames",
+            "Books/../frames",
+            "Sinopia/frames",
+        ] {
+            crate::card::prepare(card.path(), None).unwrap();
+            let frames = card.path().join(dir);
+            let result = play(Device::X4Pro, card.path(), vec![], Some(&frames), None);
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+            assert!(!frames.exists());
+        }
+    }
 
     #[test]
     fn reject_typos_before_running_any_commands() {

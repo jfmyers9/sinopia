@@ -19,6 +19,9 @@ jobs:
       - run: cargo test --locked --workspace
       - run: cargo test --locked --workspace --no-default-features
       - run: cargo test --locked -p sinopia-reader --all-features
+      - run: cargo test --locked -p sinopia --example simulator
+      - run: cargo build --locked -p sinopia --example simulator
+      - run: python3 -B tests/conformance/simulator.py -v
       - run: cargo test --locked -p sinopia --no-default-features --example dictionary
       - run: python3 -B -m unittest discover -s tools/dictionaries -v
       - run: cargo test --locked -p sinopia --all-features --lib --test networking

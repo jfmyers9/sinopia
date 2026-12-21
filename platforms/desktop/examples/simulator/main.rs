@@ -63,6 +63,7 @@ cargo run --locked -p sinopia --example simulator -- [OPTIONS]
   --root DIR                           Virtual card, default target/simulator/<device>
   --book FILE.epub                     Import a copy of a local book
   --delay-ms N                         Simulate refresh latency in the window (0–5000)
+  --demo 'KEYS'                        Replay in the window and quit (default 400 ms delay)
   --script 'KEYS'                      Run without a window, e.g. 'down select down select'
   --frames DIR                         Write script frames as PGM files in a new directory
   --fail-frame N                       Reject script presentation N (1 = initial frame)
@@ -81,6 +82,7 @@ fn main() -> io::Result<()> {
     use std::{env, path::PathBuf, time::Duration};
     let mut args = env::args_os().skip(1);
     let mut device = Device::X4Pro;
+    let mut demo = None;
     let (mut root, mut book, mut script, mut frames, mut failure, mut delay) =
         (None, None, None, None, None, None);
     let mut seen = std::collections::HashSet::new();
@@ -109,6 +111,7 @@ fn main() -> io::Result<()> {
             "--root" if !value.is_empty() => root = Some(PathBuf::from(value)),
             "--book" if !value.is_empty() => book = Some(PathBuf::from(value)),
             "--delay-ms" => delay = Some(number()?),
+            "--demo" => demo = Some(replay::parse(string()?)?),
             "--script" => script = Some(replay::parse(string()?)?),
             "--frames" if !value.is_empty() => frames = Some(PathBuf::from(value)),
             "--fail-frame" => failure = Some(number()?),
@@ -116,6 +119,7 @@ fn main() -> io::Result<()> {
         }
     }
     if delay.is_some_and(|ms| ms > 5000 || script.is_some())
+        || (demo.is_some() && script.is_some())
         || failure == Some(0)
         || (script.is_none() && (frames.is_some() || failure.is_some()))
     {
@@ -126,6 +130,9 @@ fn main() -> io::Result<()> {
     eprintln!("Sinopia {} · {}", device.name(), root.display());
     match script {
         Some(keys) => replay::play(device, &root, keys, frames.as_deref(), failure),
-        None => window::open(device, root, Duration::from_millis(delay.unwrap_or(0))),
+        None => {
+            let ms = delay.unwrap_or(if demo.is_some() { 400 } else { 0 });
+            window::open(device, root, Duration::from_millis(ms), demo)
+        }
     }
 }
