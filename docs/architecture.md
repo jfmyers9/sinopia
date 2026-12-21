@@ -2,12 +2,36 @@
 
 ## What runs today
 
-The host owns the event loop. Desktop and Waveshare translate gestures
-into [`Command`](../crates/sinopia-core/src/controls.rs) values for
-`ReaderScreen`. The screen owns the type menu, the reading anchor and a
-`TextReader` that handles pagination. The host decides when to present a
-frame and save progress based on the returned `Change`. Page-only views
-can use `Input` and `View::handle` directly.
+Desktop, Waveshare and the [Kindle simulator](../platforms/kindle/README.md)
+translate input into [`Command`](../crates/sinopia-core/src/controls.rs)
+values. The portable [`Session`](../crates/sinopia-reader/src/lib.rs)
+dispatches each command to `ReaderScreen`, which owns the type menu,
+reading anchor and paginating `TextReader`. The browser uses native controls
+and reports completed operations through `Session::changed` or `jumped`.
+
+| Successful action | Presentation | Persistence | Reading events on a visible surface |
+| --- | --- | --- | --- |
+| Attempt to turn past the end | None | None | None |
+| Turn or explicit jump | Page | Position | Turn or Jump |
+| Open a modal | Overlay | None | Hidden |
+| Edit a draft | Overlay | None | None |
+| Apply a new size from the menu | Layout | Settings, preserve anchor | Reflow then Shown |
+| Cancel the menu | Overlay | None | Shown |
+
+The host owns the event loop, clocks, storage and display. The session
+tracks modal visibility and window occlusion independently. Closing a
+menu while the window is hidden leaves the reading clock paused. A browser
+resize can reflow without opening a menu or changing saved settings.
+Waveshare and Kindle wait for successful presentation before saving.
+Desktop's type catalog handles settings during Apply. The CLI bypasses
+interactive recording when exporting pages.
+
+Frame capacity, EPUB limits and work per step are independent. A host
+can cancel a [work budget](../crates/sinopia-reader/src/lib.rs) between
+pages and resume from the reader's existing index. A single page may still
+require blocking reads. A synchronous restore, reflow or backward turn can
+span a chapter. OPDS and sync policy are optional features. Neither brings
+an HTTP client into firmware.
 
 `View::render` writes into one reusable frame. `Frame::new` defaults to
 Gray8, one byte per pixel with black at 0 and white at 255. For the X4 Pro,
@@ -193,10 +217,11 @@ the package discovery limits above.
 | Cold pagination and rendering of 64 KiB and 4 MiB chapters | 512 KiB | 184 KiB |
 | Cached resume and previous page after opening | 448 KiB | 120 KiB |
 | Reverse chapter transition in a 128-chapter book | 576 KiB | 248 KiB |
+| Uncached turn, menu and size reflow, including book open | — | 224 KiB |
 
-Reading workloads include a 480 × 800 frame and use separate caches for
-each format. Peak heap can grow by at most 24 KiB between the short and
-long chapters in the cold test. Opening tests
+Reading workloads include a 480 × 800 frame. Cached runs use separate
+caches for each format. Peak heap can grow by at most 24 KiB between the
+short and long chapters in each of the cold and reflow tests. Opening tests
 isolate discovery. A host holding a frame during discovery must add its
 cost. The benchmark excludes static font bytes, stack, allocator overhead,
 filesystem pages and display buffers. On hardware, check task stack,
@@ -300,8 +325,10 @@ The plain text sample's title and illustration occupy an extra first-page
 inset. Rust handles all body text rendering.
 
 The chapter picker can jump without a whole-book page count. After painting,
-the browser indexes the active chapter in short batches between events and
-enables the slider when the chapter total is known. Resize and typography changes
+the browser indexes up to eight pages per task, checking a six-millisecond
+deadline between pages. Replacing the book, chapter or layout invalidates
+pending callbacks before they can access WASM. The slider becomes available
+once the chapter total is known. Resize and typography changes
 replace the WASM reader, explicitly free the previous instance and use the
 current source byte to restore the passage. Changing colors only repaints
 the existing pixel snapshot.

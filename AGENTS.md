@@ -61,6 +61,13 @@ changes together with the matching lockfile.
   the measurement excludes. Separate host, simulated and on-device evidence.
   Keep physical deployment and live sync outside local parity testing.
 
+Run `cargo test --locked -p sinopia-reader --all-features` for shared
+policy and both `python3 platforms/esp32/verify.py` and
+`python3 platforms/kindle/verify.py` for host frame comparisons. The Web
+checks in [CI](.github/workflows/ci.yml) build WASM before running Node.
+
+## Shared integration points
+
 - For a new overlay, the feature owner supplies the view and focused tests,
   Library maps the shortcut in `window.rs`, and Statistics routes it through
   `ReadingView`. Opening and closing it must preserve the passage, exclude

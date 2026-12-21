@@ -6,8 +6,9 @@ paginates and renders pages. Each platform handles its own input, display and
 local storage.
 
 You can read in a native desktop window or in a browser via WebAssembly, and
-export pages from the desktop CLI without opening a window. The X4 Pro and
-Kindle are planned e-paper targets for the same reading engine.
+export pages from the desktop CLI without opening a window. A
+[headless Kindle adapter](platforms/kindle/README.md) simulates the PW5
+and PW6. Physical Kindle and X4 Pro support still need device bring-up.
 
 On the Waveshare ESP32-S3 3.97-inch board, put EPUBs in `/Books` on a
 [FAT32 microSD card](platforms/esp32/README.md#read-from-microsd). Use
@@ -264,20 +265,29 @@ cargo fmt --manifest-path platforms/esp32/firmware/Cargo.toml --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked --workspace --no-default-features
+cargo test --locked -p sinopia-reader --all-features
 cargo test --locked -p sinopia-esp32 --features sdcard
 python3 platforms/esp32/verify.py
+python3 platforms/kindle/verify.py
 rustup target add thumbv7em-none-eabi
-cargo check --locked -p sinopia-core -p sinopia-storage -p sinopia-esp32 --target thumbv7em-none-eabi
+cargo check --locked -p sinopia-core -p sinopia-reader -p sinopia-storage -p sinopia-statistics -p sinopia-esp32 -p sinopia-kindle --target thumbv7em-none-eabi
+cargo check --locked -p sinopia-reader --all-features --target thumbv7em-none-eabi
 ```
 
 - [sinopia-core](crates/sinopia-core/src/lib.rs) holds the platform contracts,
   Gray8 and Mono1 frames, EPUB loader, text reader and calibration views. It uses `no_std` with `alloc`.
+- [sinopia-reader](crates/sinopia-reader/src/lib.rs) coordinates redraws,
+  progress saves, visibility events and indexing budgets across hosts.
+- [sinopia-statistics](crates/sinopia-statistics/src/lib.rs) records reading
+  sessions and computes per-book totals and seven-day summaries.
 - [sinopia-storage](crates/sinopia-storage/src/lib.rs) provides reusable filesystem,
   browser and memory adapters. The memory store works with `no_std` and `alloc`.
 - [sinopia-web](platforms/web/src/lib.rs) exposes the shared engine through
   WASM. The [browser host](platforms/web/public/reader.js) handles input and Canvas.
 - [sinopia](platforms/desktop/src/main.rs) runs the native window
   or exports a frame without opening a window.
+- [sinopia-kindle](platforms/kindle/src/lib.rs) drives a simulated
+  Paperwhite display with replaceable input and storage.
 - [sinopia-esp32](platforms/esp32/src/lib.rs) runs the sample with embedded
   limits. The [ESP-IDF host](platforms/esp32/firmware/src/main.rs) checks
   memory placement and records heap and stack usage.

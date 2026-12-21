@@ -6,9 +6,9 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round four · shared reader and platform parity
+## Round four · shared reader and platform parity · integrated
 
-The round starts at the shared architecture commit following `fe6712c`.
+All nine workstreams started at `568db99` and are integrated at `987c96c`.
 The [reader layer](../crates/sinopia-reader/src/lib.rs) translates successful
 operations into presentation requests, persistence decisions and ordered
 events. Hosts choose limits, input devices and when to resume pending work.
@@ -29,11 +29,36 @@ Work quotas count units and do not guarantee wall-clock latency.
 | Kindle | Build a host-testable adapter for Paperwhite profiles with replaceable display and input. | Render a fixture, turn, adjust size, resume and exit. Compare with desktop. Document real-device prerequisites separately. |
 | Integration | Own reader contracts, budgets, CLI and cross-adapter regression tests. | Check two Mono1 orientations, shared action traces, constrained heap, bare metal, WASM, desktop and firmware builds. |
 
-For this round Reader Experience owns desktop `progress.rs`, Statistics
-owns `progress/`, and Kindle owns its initial standalone manifest and lock.
-Integration will register Kindle in the workspace after review. Other
-assignments follow [AGENTS.md](../AGENTS.md). Use fixtures and host tests
-throughout. Physical panel validation and live synchronization remain separate.
+### What passed and what remains
+
+Desktop, Web, Waveshare and the [Kindle simulator](../platforms/kindle/README.md)
+share the [reading decisions](architecture.md#what-runs-today). Desktop has
+the most complete interface. Shared policy alone does not put the library,
+statistics, dictionary or sync screens on every platform.
+
+- The integrated workspace passed 164 tests with default features and 116
+  without them. Both reader service features compiled for bare metal.
+  Offline protocol and loopback tests covered the KOSync and OPDS paths.
+- All 14 Web tests passed with real WASM. The browser harness simulates
+  the DOM and timers. Check accessibility and resize behavior in a live
+  browser before release.
+- Both Paperwhite profiles matched desktop exports on open, turn, size
+  change and resume in Gray8 and Mono1. All four ESP32 host reference
+  frames matched. Both Waveshare firmware configurations compiled.
+- The [memory benchmark](architecture.md#memory-regression-checks) measured
+  174 KiB peak live Rust heap for turn, menu and reflow with both 64 KiB
+  and 4 MiB chapters. Verify stack, heap fragmentation, display latency
+  and SD recovery on physical hardware before setting device budgets.
+
+**Next parity check.** Repeat the offline milestone on each adapter. Track
+the same source passage after reflow and restart, saves after successful
+display, and elapsed time spent outside menus. Start with a shared book
+fixture and a simulated host wherever physical I/O is unavailable. Keep
+real-client sync verification and device rollout separate.
+
+The temporary split of desktop progress ownership has ended. Kindle now
+uses the root workspace and lockfile. See [AGENTS.md](../AGENTS.md) for
+standing assignments.
 
 ## Round three · integrated
 
