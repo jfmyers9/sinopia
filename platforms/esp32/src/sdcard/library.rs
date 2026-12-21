@@ -41,7 +41,7 @@ impl Browser {
         match Shelf::open(&book_dir(card.root), current) {
             Ok(shelf) => {
                 let mut browser = Self {
-                    actions: Actions::new(&card.root.join("Sinopia")),
+                    actions: Actions::on_fat(&card.root.join("Sinopia")),
                     shelf: Some(shelf),
                     ..Self::default()
                 };
