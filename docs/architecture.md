@@ -13,7 +13,7 @@ and reports completed operations through `Session::changed` or `jumped`.
 | --- | --- | --- | --- |
 | Attempt to turn past the end | None | None | None |
 | Turn or explicit jump | Page | Position | Turn or Jump |
-| Open a modal | Overlay | None | Hidden |
+| Open a modal | Overlay | Preserve position, checkpoint active time when applicable | Hidden |
 | Edit a draft | Overlay | None | None |
 | Apply a new size from the menu | Layout | Settings, preserve anchor | Reflow then Shown |
 | Cancel the menu | Overlay | None | Shown |
@@ -354,10 +354,48 @@ The file limits are 8 KiB for metadata, 8 MiB for the index and 32 MiB
 for definitions. Keeping the previous dictionary usable during import
 can temporarily require space for both dictionaries.
 
+## Shared filesystem reading tools
+
+The Kindle `filesystem` and ESP32 `sdcard` features enable
+[`sinopia-device`](../crates/sinopia-device/src/lib.rs). Both use one
+menu and draw into the reader's frame. Each adapter maps gestures and
+forwards reading events after successful presentation. The portable
+reader still builds without filesystem services or a clock.
+
+Each book has one undated cumulative record in `statistics/<BookId>.txt`
+under the state directory. The tracker counts a session after the first
+turn or millisecond of activity. It caps idle time at five minutes, pauses
+for the shelf and menus, and checkpoints changes on turn, hide and close.
+An abrupt shutdown can lose time since the last checkpoint. The single
+writer rotates a backup and staging file with at most 63 bytes per record.
+On write failure, the current totals stay in memory until a retry or book
+switch. Unavailable calendar dates are shown as such.
+
+The [dictionary loader](../crates/sinopia-device/src/lexicon.rs) accepts
+uncompressed StarDict 2.4.2 or 3.0.0 with 32-bit offsets and
+`sametypesequence=m`. Limits are 8 KiB for metadata, 8 MiB and 250,000
+records for the index, 2 GiB minus one byte for data, and 8 KiB per
+definition. The metadata file closes before the index and data files
+open. Validation checks up to 64 records per step and keeps one 32-bit
+offset per 64 entries. Waveshare checks input between steps. The synchronous
+Kindle simulator finishes validation before reading another command.
+Closing releases the files and offsets. Reopening validates again.
+
+The [host parity test](../platforms/desktop/tests/device_parity.rs)
+exercises both adapters at 800 × 480 Mono1 with 24 px type. Its separate
+250,000-entry fixture with an 8 KiB definition used 28,189 additional
+peak Rust heap bytes here, below a 48 KiB regression limit. The controller
+occupied 376 inline bytes on this host. The heap measurement excludes the
+open reader, font, 48,000-byte frame, fixture generation, stack, OS buffers
+and hardware resources. Measure ESP32 stack and heap on the board.
+
 ## Kindle simulator
 
 The optional [filesystem host](../platforms/kindle/src/filesystem.rs)
-uses a five-file EPUB window. The shelf hands a checked publication and
+uses a five-file EPUB window. It saves the last four displayed book IDs
+in a 64-byte maximum record. On the next launch, resolving recent IDs
+can inspect every package once, retaining up to four promoted paths.
+The remaining files keep their native order. The shelf hands a checked publication and
 its one frame to the reader. The host saves the position and size by
 book ID after successful presentation. The portable adapter still builds
 without filesystem support. See the [simulator guide](../platforms/kindle/README.md)

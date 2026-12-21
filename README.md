@@ -18,6 +18,15 @@ Hold **Middle** while reading to open the library. Browse with Up and
 Down, tap Middle to open a book, or hold Middle to return to the current
 page. The card stores one font size and a separate position for each book.
 
+To see per-book statistics or look up a word, hold **Up + Down** together
+for about 0.8 seconds on [Waveshare](platforms/esp32/README.md#reading-tools)
+or press **Up** while reading in the [Kindle simulator](platforms/kindle/README.md#try-the-directory-library).
+Choose **Statistics** or **Dictionary**. For lookup, put an uncompressed
+plain-text StarDict set named `dictionary.ifo`, `dictionary.idx` and
+`dictionary.dict` in the card's `/Sinopia/` folder or the simulator's
+state directory. Use Up and Down to choose a word, then Middle or Select
+to look it up. Hold Middle or press Back to return to the page.
+
 ## Install the desktop app
 
 With Rust installed, install Sinopia 0.1.0 from crates.io and open an EPUB.
@@ -58,6 +67,7 @@ slider becomes available after indexing.
 | --- | --- |
 | **Library** or **L** | Choose **Add current book** to keep a local copy. Select a saved book to reopen it. Removing the copy preserves its progress. |
 | **Aa** | Set text size, spacing and page color. Enable separate settings for a book to override your defaults. Turn it off to return to the defaults. |
+| **Aa → Download reading position** | [Transfer the current EPUB passage](platforms/web/README.md) to the Kindle simulator or a Waveshare card. |
 | **Statistics** or **S** | See active time, turns and a seven-day summary for this book. Hidden tabs and open menus pause the timer. |
 | **Dictionary** or **D** | Choose matching uncompressed StarDict `.ifo`, `.idx` and `.dict` files together, pick a visible word and select **Look up**. The dictionary stays in this tab. |
 
@@ -171,6 +181,8 @@ exercise the [KOSync prototype](tools/koreader/kosync/HANDOFF.md) with
 synthetic positions, including a reviewed restore and undo. In desktop builds
 with the `networking` feature, use [`sinopia --opds URL DIRECTORY`](docs/networking.md)
 to browse, search supported catalogs and import EPUBs into an existing folder.
+Use [`--opds-device URL DIRECTORY`](docs/networking.md#stage-an-epub-for-kindle-or-waveshare)
+to check the book with the embedded reader before saving it for transfer.
 If storage is unavailable, you can continue reading. When older EPUB saves
 exist, opening a book without a new save can require a one-time scan of its
 chapters to recover the old position. Subsequent opens use the new key.
@@ -308,6 +320,8 @@ cargo check --locked -p sinopia-reader --all-features --target thumbv7em-none-ea
   progress saves, visibility events and indexing budgets across hosts.
 - [sinopia-statistics](crates/sinopia-statistics/src/lib.rs) records reading
   sessions and computes per-book totals and seven-day summaries.
+- [sinopia-device](crates/sinopia-device/src/lib.rs) shares the reading
+  tools, statistics checkpoints and StarDict files across filesystem hosts.
 - [sinopia-storage](crates/sinopia-storage/src/lib.rs) provides reusable filesystem,
   browser and memory adapters. The memory store works with `no_std` and `alloc`.
 - [sinopia-web](platforms/web/src/lib.rs) exposes the shared engine through

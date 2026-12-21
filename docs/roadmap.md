@@ -6,9 +6,14 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round six · Kindle and Waveshare
+## Round six · Kindle and Waveshare · integrated
 
-Start from the integration commit following `30f372c`. On each filesystem
+All nine sessions started at `a3e6cf2` and are integrated at `6f2a69d`.
+The shared baseline included the Waveshare restart trace. Integration also
+included the new Kindle process restart check and browser test server.
+
+To replay the [shared scenario](../platforms/desktop/tests/device_parity.rs)
+run `cargo test --locked -p sinopia --test device_parity`. On each filesystem
 host, open the same EPUB, turn once, inspect statistics, look up a visible
 word, return to that passage, adjust size and restart. Only the turn
 advances progress. Keep modal time out of reading time, and keep books
@@ -18,7 +23,7 @@ readable when statistics or dictionary files are missing or damaged.
 | --- | --- | --- |
 | Reader Experience | Shared reading tools and statistics panel in `sinopia-device/src/menu.rs`. | Navigate and dismiss with three buttons. Check both Mono1 orientations and Paperwhite profiles. |
 | Reading Statistics | Per-book accounting and durable checkpoints in `sinopia-device/src/history.rs`. | Replay turns, idle and hidden intervals and restart without double counting. Handle missing clocks and write failures. |
-| Dictionaries | Bounded file-backed StarDict service in `sinopia-device/src/lexicon.rs`. | Validate in cancellable batches, retry safely and avoid loading entire indexes or definitions into RAM. |
+| Dictionaries | Bounded file-backed StarDict service in `sinopia-device/src/lexicon.rs`. | Validate in cancellable batches, retry safely and read only the selected definition. |
 | Library | Recent-first browsing in the storage shelf for Kindle. | Preserve five-file windows and all books across renames, duplicate files, stale records and rescans. |
 | Kindle | Connect the shelf, reader and shared tools in the filesystem simulator. | Check frame acknowledgement, summary, lookup, return, restart and the portable build. |
 | Hardware | Give the existing Waveshare button loop access to the same tools. | Preserve Aa and shelf shortcuts. Check input, cancellation, SD recovery, one framebuffer and both firmware builds. |
@@ -27,14 +32,28 @@ readable when statistics or dictionary files are missing or damaged.
 | KOReader | Test reviewed restore and undo against Kindle and Waveshare filesystem hosts. | Reopen the actual saved passage on each host and reject intervening turns. Use synthetic evidence only. |
 | Integration | Shared tools controller, manifests, CLI, recent shelf adoption and cross-host verification. | Repeat the same trace on both adapters, enforce resource limits, run CI equivalents and merge reviewed commits locally. |
 
+### Parity after round six
+
+| Surface | Verified flow | Next check |
+| --- | --- | --- |
+| [Shared tools](architecture.md#shared-filesystem-reading-tools) | Both hosts displayed the expected StarDict definition, returned to the same page, recorded one session and one turn, and reopened the enlarged page at the saved anchor. | Measure dictionary validation latency and memory on hardware. Both hosts currently use undated totals and size-only Aa. |
+| [Kindle simulator](../platforms/kindle/README.md#try-the-directory-library) | Up opens tools. The shelf promotes up to four recent books by identity. PW5 and PW6 reopened the renamed book in a fresh process with the same anchor and pixels. | Verify physical input, display and suspend. Allow cancellation while the simulator validates a large dictionary. |
+| [Waveshare](../platforms/esp32/README.md#reading-tools) | Hold Up and Down together for 0.8 s. Button traces cover staggered releases, cancellation, display failure and SD restart. Both firmware configurations compiled. | Measure button response, SD latency, power loss recovery and panel refresh on the board. |
+| [Web](../platforms/web/README.md) and [Desktop](networking.md#stage-an-epub-for-kindle-or-waveshare) | Download the exact EPUB position from Aa. Stage a device-bound book with `--opds-device` and open it offline. | Transfer is manual. Check larger catalogs and the full range of device layouts. |
+| [KOReader and BookOrbit](../tools/koreader/kosync/HANDOFF.md#kindle-and-waveshare-filesystem-parity) | Both adapters reopened a reviewed passage after reflow, accepted valid undo and rejected stale undo after a turn. | Verify passage mapping with real clients before enabling live writes. |
+
+Local checks passed for 212 default and 164 headless workspace tests,
+51 Web tests, 12 Chromium cases repeated three times, 17 loopback
+networking tests in each of two builds and 27 standalone KOSync tests.
+Formatting, Clippy, the portable target, memory benchmarks and host frame
+comparisons passed. The 250,000-entry lookup fixture used about 28 KiB
+of additional host heap. See the [measurement scope](architecture.md#shared-filesystem-reading-tools).
+Hardware, live services and the Linux desktop window restart check were
+outside this local run.
+
 The first three modules live under `crates/sinopia-device/`. Integration
-owns its `lib.rs`, the workspace and the cross-host tests. Hardware and
-Kindle own their adapter code. Library owns the shared storage shelf.
-Use the state directory on Kindle and `Sinopia` on the mounted card as
-roots. Dictionary files share the stem `dictionary` under the state root.
-Use only fixtures, simulated displays and offline firmware builds. Keep
-device deployment and live synchronization separate. Other assignments
-follow [AGENTS.md](../AGENTS.md).
+owns its `lib.rs`, workspace manifests and cross-host tests. Keep future
+assignments explicit for these modules and follow [AGENTS.md](../AGENTS.md).
 
 ## Round five · close the offline feature gaps · integrated
 

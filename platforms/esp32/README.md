@@ -218,9 +218,13 @@ validation. Use Up and Down to move between words and tap Middle to look
 up a selection when a dictionary is available.
 
 The [tools controller](../../crates/sinopia-device/src/lib.rs) uses the
-card's `/Sinopia` directory for a card book. The bundled sample has no
-state directory. A missing dictionary shows guidance. The firmware checks
-for input between index batches and waits for a gesture when idle. Loading
+card's `/Sinopia` directory for a card book. It saves per-book totals in
+`/Sinopia/statistics/`. The bundled sample keeps only session totals.
+Install an uncompressed plain-text StarDict set as `/Sinopia/dictionary.ifo`,
+`/Sinopia/dictionary.idx` and `/Sinopia/dictionary.dict` with the board off.
+See [dictionary limits](../../docs/architecture.md#shared-filesystem-reading-tools).
+A missing dictionary shows guidance. The firmware checks for input
+between batches of 64 index records and waits for a gesture when idle. Loading
 and completion each need a refresh. Intermediate batches leave the panel
 alone.
 
