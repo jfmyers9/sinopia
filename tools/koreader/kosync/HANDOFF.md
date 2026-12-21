@@ -75,6 +75,52 @@ review or during the confirmation GET. Local validation and saving are
 synchronous. The tests also cover damaged text outside the digest samples,
 stale records, rejected evidence and invalid UTF-8 offsets.
 
+## Kindle and Waveshare filesystem parity
+
+From `tools/koreader/kosync`, run the two [host regressions](tests/protocol/hosts.rs)
+with the standalone lockfile.
+
+```sh
+cargo test --locked --offline --test protocol restore::hosts
+```
+
+Each test runs both stock KOSync and BookOrbit against a fake sender.
+Only the test double marks the synthetic “sea went missing” pair as verified.
+The tests create a temporary root with `Books/clock.epub` and open the
+filesystem adapters directly. The Waveshare test checks the selected path
+to catch fallback to the identical sample bundled in flash.
+
+| Host | Progress file under the temporary root | Size change and turn |
+| --- | --- | --- |
+| Kindle `Library` with `FileHost` | `state/<BookId>.position` | Select the book, then Menu → Right → Select. Right in reading turns the page. |
+| Waveshare SD `Session` with `FileProgressStore::on_fat` | `Sinopia/<BookId>.position` with the previous record in `.bak` | Middle → Next → Middle. Next in reading turns the page. |
+
+1. Seed chapter 1, byte 439 (“need the other key”). Open it, review the
+   remote passage, confirm with a second GET and apply chapter 0, byte 54.
+2. Reopen, increase type from 24 to 25 px, and check `sizes/<BookId>.txt`
+   under the host state directory. A new adapter must resume at the exact
+   reviewed anchor in the larger layout. Undo and reopen at the original
+   passage with the larger type still applied.
+3. Apply again, reopen, turn once through the host input path and try undo.
+   Stock KOSync supplies the new live anchor. BookOrbit supplies the stale
+   pre-turn anchor to exercise the persisted-position check independently.
+   Both must return `Changed` and reopen at the turned position. The old
+   record remains visible during display acknowledgement.
+
+Both hosts use the Waveshare geometry (800 × 480 Mono1) for this test,
+including a custom Kindle profile. Only the final reading page is compared
+with a fresh core render from the pre-action save and expected type size.
+The simulated panel retains one 48,000-byte pixel copy. The reference frame
+is created after dropping the host reader and frame. These counts exclude
+EPUB data, fonts, layout, filesystem and test runtime allocations.
+
+Restart here means dropping and reopening the filesystem adapter within
+the process. Tests use ordinary host directories, simulated display
+acknowledgements and logical button inputs. They do not validate physical
+panels, flash or FAT power-loss behavior, live clients or persisted undo
+across process exit. Both adapter dependencies are test-only. Keep the
+standalone lockfile in sync if their feature dependencies change.
+
 ## Portable review policy
 
 Enable the optional `sync` feature of [sinopia-reader](../../../crates/sinopia-reader/src/sync.rs).
