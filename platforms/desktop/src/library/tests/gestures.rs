@@ -150,3 +150,35 @@ fn reader_owns_gestures_until_library_exit_closes_it_once() {
     app.lifecycle(Cause::Close);
     assert_eq!(closes.get(), 1);
 }
+
+#[test]
+fn touch_in_a_real_epub_returns_to_the_shelf_and_reopens_the_same_passage() {
+    let temp = LibraryDir::new();
+    fs::write(temp.books().join("clock.epub"), EPUB).unwrap();
+    let mut frame = Frame::new(480, 800, 384000).unwrap();
+    let mut app = temp.browser();
+    while app.advance() {}
+    draw(&app, &mut frame);
+    let open = Tap(240, 90);
+    assert_eq!(app.touch(open, &frame), Change::Redraw);
+    let page = draw(&app, &mut frame);
+    assert_eq!(app.touch(Swipe(Direction::Left), &frame), Change::Turned);
+    let turned = draw(&app, &mut frame);
+    assert_ne!(page, turned);
+    assert_eq!(app.touch(Tap(240, 400), &frame), Change::Opened);
+    assert_eq!(app.touch(Swipe(Direction::Left), &frame), Change::None);
+    assert_eq!(app.touch(Tap(350, 304), &frame), Change::Redraw);
+    assert_eq!(app.touch(Tap(240, 496), &frame), Change::Reflow);
+    let reflowed = draw(&app, &mut frame);
+    assert_ne!(turned, reflowed);
+    assert_eq!(app.touch(Tap(240, 60), &frame), Change::Opened);
+    assert!(app.statistics_title().is_some());
+    assert_eq!(app.touch(Tap(240, 400), &frame), Change::Closed);
+    assert_eq!(app.touch(Tap(240, 760), &frame), Change::Redraw);
+    assert!(app.reader.is_none());
+    drop(app);
+    let mut app = temp.browser();
+    while app.advance() {}
+    assert_eq!(app.touch(open, &frame), Change::Redraw);
+    assert_eq!(draw(&app, &mut frame), reflowed);
+}

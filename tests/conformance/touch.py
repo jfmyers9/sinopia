@@ -97,12 +97,35 @@ class Touch(unittest.TestCase):
                 self.assertTrue(passage(expected).startswith(text))
                 self.assertEqual(int(settings.read_text()), size + 1)
                 self.assertEqual(int(history.read_text().split()[3], 16), 1)
-                self.assertEqual(frames[-3].read_bytes(), frames[-1].read_bytes())
+                self.assertTrue(frames[-3].read_bytes() == frames[-1].read_bytes(), "Shelf return changed the page")
                 restart = replay(card, device, start, frames=folder / "restart")
-                self.assertEqual(restart[-1].read_bytes(), frames[-1].read_bytes())
+                self.assertTrue(restart[-1].read_bytes() == frames[-1].read_bytes(), "Restart changed the page")
                 replay(card, device, [*start, "swipe:right"])
                 self.assertNotEqual(position.read_text(), expected)
                 self.assertEqual(int(history.read_text().split()[3], 16), 2)
+
+    def test_held_word_and_dismissal(self):
+        # The second word of the opening heading is Harbour. Verify the
+        # definition against the existing button path, then dismiss it.
+        for device, (w, h, *_) in PROFILES.items():
+            with self.subTest(device=device), TemporaryDirectory() as directory:
+                folder = Path(directory)
+                card = folder / "card"
+                kindle = device.startswith("pw")
+                replay(card, device, [])
+                dictionaries(card)
+                buttons = "select up" if kindle else "menu"
+                reference = replay(card, device, (buttons + " down select select down select").split(),
+                                   frames=folder / "reference")
+                actions = [tap(w // 2, 250)] if kindle else []
+                hold = "hold:225,85" if kindle else "hold:135,50"
+                images = replay(card, device, [*actions, hold, tap(w // 2, h // 2),
+                                               tap(w // 2, h // 2)], frames=folder / "gesture")
+                self.assertTrue(images[-2].read_bytes() == reference[-1].read_bytes(),
+                                "Expected the Harbour definition")
+                self.assertTrue(images[-1].read_bytes() == reference[int(kindle)].read_bytes(),
+                                "Dismissal must restore the page")
+                self.assertFalse((card / "Sinopia" / f"{ID}.position").exists())
 
     def test_setup_to_definition(self):
         with trial("x4-pro") as s:
