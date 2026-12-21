@@ -141,7 +141,7 @@ impl DictionaryOverlay {
             State::Definition {
                 body, first_line, ..
             } => {
-                let Ok(panel) = Panel::new(frame, ui_font) else {
+                let Ok(panel) = Panel::new(frame, ui_font, reader.font_size()) else {
                     return Some(Change::None);
                 };
                 let next = match command {
@@ -185,7 +185,7 @@ impl DictionaryOverlay {
             body, first_line, ..
         } = state
         {
-            Panel::new(frame, ui_font)?.draw(
+            Panel::new(frame, ui_font, reader.font_size())?.draw(
                 frame,
                 self.selected_word(reader).unwrap_or("Dictionary"),
                 body,
@@ -198,75 +198,125 @@ impl DictionaryOverlay {
 
 struct Panel<'a> {
     font: PxScaleFont<FontRef<'a>>,
-    left: usize,
-    right: usize,
-    top: usize,
-    bottom: usize,
+    inset: usize,
+    text_width: usize,
     step: usize,
     rows: usize,
 }
 
 impl<'a> Panel<'a> {
-    fn new(frame: &Frame, font: &'a [u8]) -> Result<Self, TextError> {
-        let unit = frame.width().min(frame.height()) / 24;
-        if unit < 6 {
+    fn new(frame: &Frame, font: &'a [u8], size: u16) -> Result<Self, TextError> {
+        let side = frame.width().min(frame.height());
+        let inset = 2 * (side / 24);
+        if inset < 12 {
             return Err(TextError::PageTooSmall);
         }
-        let font = FontRef::try_from_slice(font)
-            .map_err(|_| TextError::InvalidFont)?
-            .into_scaled(unit as f32 * 1.25);
-        let step = unit * 2;
+        // Match TextReader's em size using the host's UI face. Bound the
+        // line box for readability, glyph raster memory and at least three
+        // body rows between the fixed heading and controls.
+        let face = FontRef::try_from_slice(font).map_err(|_| TextError::InvalidFont)?;
+        let em = face.units_per_em().ok_or(TextError::InvalidFont)?;
+        let height = f32::from(size) * face.height_unscaled() / em;
+        if !height.is_finite() || height <= 0.0 {
+            return Err(TextError::InvalidFont);
+        }
+        let height = height.clamp(16.0, (side / 8).min(96) as f32);
+        let step = (height * 1.25) as usize;
         Ok(Self {
-            font,
-            left: step,
-            right: frame.width() - step,
-            top: step,
-            bottom: frame.height() - step,
+            font: face.into_scaled(height),
+            inset,
+            text_width: frame.width() - 4 * inset,
             step,
-            rows: (frame.height() - 2 * step) / step - 3,
+            // Two outer margins, two heading units and one footer unit.
+            rows: (frame.height() - 5 * inset) / step,
         })
     }
 
     fn lines<'b>(&'b self, mut body: &'b str) -> impl Iterator<Item = &'b str> + 'b {
-        let width = (self.right - self.left - 2 * self.step) as f32;
         core::iter::from_fn(move || {
             if body.is_empty() {
                 return None;
             }
-            let (line, rest) = body.split_at(line_len(&self.font, body, width));
+            let (line, rest) = body.split_at(line_len(&self.font, body, self.text_width as f32));
             body = rest;
             Some(line.trim_end())
         })
     }
 
-    fn draw(&self, frame: &mut Frame, word: &str, body: &str, first_line: usize) {
-        for y in self.top..self.bottom {
-            for x in self.left..self.right {
-                let border =
-                    x == self.left || x + 1 == self.right || y == self.top || y + 1 == self.bottom;
+    fn draw(self, frame: &mut Frame, word: &str, body: &str, first_line: usize) {
+        let inset = self.inset;
+        let right = frame.width() - inset;
+        let bottom = frame.height() - inset;
+        for y in inset..bottom {
+            for x in inset..right {
+                let border = x == inset || x + 1 == right || y == inset || y + 1 == bottom;
                 frame.set_gray(x, y, if border { 0 } else { 255 });
             }
         }
-        let draw = |frame: &mut Frame, line: &str, y: usize| {
+        let mut draw = |font: &PxScaleFont<FontRef<'_>>, line: &str, y: usize| {
             draw_line(
                 frame,
-                &self.font,
-                self.left + self.step,
-                y as f32 + self.font.ascent(),
+                font,
+                2 * inset,
+                y as f32 + font.ascent(),
                 line,
-                Some(self.right - self.step),
+                Some(right - inset),
             );
         };
-        draw(frame, word, self.top + self.step / 2);
-        let mut lines = self.lines(body).skip(first_line);
-        for (row, line) in lines.by_ref().take(self.rows).enumerate() {
-            draw(frame, line, self.top + (row + 2) * self.step);
-        }
-        let footer = if first_line != 0 || lines.next().is_some() {
+        let scrollable = {
+            let mut lines = self.lines(body).skip(first_line);
+            for (row, line) in lines.by_ref().take(self.rows).enumerate() {
+                draw(&self.font, line, 3 * inset + row * self.step);
+            }
+            first_line != 0 || lines.next().is_some()
+        };
+        let footer = if scrollable {
             "↑ / ↓ Scroll     Back Close"
         } else {
             "Back Close"
         };
-        draw(frame, footer, self.bottom - self.step);
+        let labels = self
+            .font
+            .with_scale((inset as f32 * 0.625).clamp(10.0, 96.0));
+        draw(&labels, word, inset + inset / 2);
+        draw(&labels, footer, bottom - inset);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
+
+    #[test]
+    fn tiny_panel_bounds_body_height_and_keeps_wrapped_text_inside_border() {
+        let mut frame = Frame::new(144, 144, 144 * 144).unwrap();
+        let tiny = Panel::new(&frame, FONT, 1).unwrap();
+        assert_eq!(tiny.font.height(), 16.0);
+        let large = Panel::new(&frame, FONT, u16::MAX).unwrap();
+        assert_eq!(large.font.height(), 18.0);
+        assert!(large.rows >= 3);
+        let body = "Cafe\u{301}".repeat(32);
+        assert!(large.lines(&body).all(|line| !line.starts_with('\u{301}')));
+        assert!(large.lines(&body).count() > large.rows);
+        let edge = large.inset;
+        large.draw(&mut frame, "Supercalifragilistic", &body, 0);
+        for y in 0..frame.height() {
+            for x in 0..frame.width() {
+                let distance = x
+                    .min(y)
+                    .min(frame.width() - 1 - x)
+                    .min(frame.height() - 1 - y);
+                if distance <= edge {
+                    assert_eq!(frame.gray_at(x, y), if distance == edge { 0 } else { 255 });
+                }
+            }
+        }
+        let small = Frame::new(143, 144, 143 * 144).unwrap();
+        assert!(matches!(
+            Panel::new(&small, FONT, 1),
+            Err(TextError::PageTooSmall)
+        ));
     }
 }
