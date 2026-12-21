@@ -1,7 +1,9 @@
 //! Read-only input for a single sync review. The host must keep the reader
 //! closed through confirmation and any write. A recheck is not a file lock.
-use sinopia_core::{BookId, Publication};
-use sinopia_kosync::{Document, Local, ProgressError, whole_book_fraction};
+use sinopia_core::{BookId, Publication, ReadingPosition};
+use sinopia_kosync::{
+    Document, Local, Passages, ProgressError, verified_passages, whole_book_fraction,
+};
 use sinopia_storage::record;
 use std::{
     fs::File,
@@ -22,7 +24,14 @@ pub struct Snapshot {
     source: Source,
     save: Source,
     save_bytes: Vec<u8>,
+    map: Option<MapFile>,
     fat: bool,
+}
+
+struct MapFile {
+    selected: PathBuf,
+    source: Source,
+    bytes: Vec<u8>,
 }
 
 // Compare metadata as well as bytes to notice a replacement with identical
@@ -111,14 +120,14 @@ impl Source {
 
 // FAT save truncates .new and rotates .bak. Reject linked sidecars before
 // handing control back to the host, even if the primary is readable.
-fn check_rotation(save: &Path, epub: &Path) -> io::Result<()> {
+fn check_rotation(save: &Path, protected: &Path) -> io::Result<()> {
     for ext in ["new", "bak"] {
         let path = save.with_extension(ext);
         let meta = match path.symlink_metadata() {
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             result => result?,
         };
-        if !meta.is_file() || path.canonicalize()? == epub.canonicalize()? {
+        if !meta.is_file() || path.canonicalize()? == protected.canonicalize()? {
             return Err(invalid("Unsafe FAT progress sidecar"));
         }
         #[cfg(unix)]
@@ -165,17 +174,65 @@ pub fn load(epub: &Path, state: &Path, fat: bool, modified: u64) -> io::Result<S
         source,
         save,
         save_bytes: bytes,
+        map: None,
         fat,
     })
 }
 
 impl Snapshot {
-    /// Recheck both files just before acting. Capture a fresh snapshot after
-    /// a successful restore if the host offers a separate undo review.
-    pub fn unchanged(&self) -> bool {
+    // Pin the exact attestation while the menu is open and through the
+    // confirmation GET. Never import a synthetic TSV as verified evidence.
+    pub fn passages(&mut self, path: Option<&Path>) -> Result<Passages, String> {
+        let Some(path) = path else {
+            return Ok(Passages {
+                document: self.local.document.clone(),
+                entries: Vec::new(),
+            });
+        };
+        // The CLI permits a link to a map. Pin its target, and never let
+        // rotation truncate a selected map named like a FAT sidecar.
+        let target = path
+            .canonicalize()
+            .map_err(|_| "Cannot open the passage map.")?;
+        if self.fat {
+            check_rotation(&self.save.path, &target).map_err(|_| "Unsafe passage map path.")?;
+        }
+        let (source, bytes) = Source::read(&target, 64 * 1024)
+            .map_err(|_| "Expected a readable passage map file up to 64 KiB.")?;
+        let result = verified_passages(bytes.as_slice(), &self.epub)
+            .map_err(|e| format!("Invalid passage map ({e})."))?;
+        self.map = Some(MapFile {
+            selected: path.to_owned(),
+            source,
+            bytes,
+        });
+        Ok(result)
+    }
+
+    fn inputs_unchanged(&self) -> bool {
         self.source.matches(&self.epub).unwrap_or(false)
-            && self.save.matches(&self.save_bytes).unwrap_or(false)
+            && self.map.as_ref().is_none_or(|map| {
+                map.selected
+                    .canonicalize()
+                    .is_ok_and(|path| path == map.source.path)
+                    && map.source.matches(&map.bytes).unwrap_or(false)
+                    && (!self.fat || check_rotation(&self.save.path, &map.source.path).is_ok())
+            })
             && (!self.fat || check_rotation(&self.save.path, &self.source.path).is_ok())
+    }
+
+    pub fn unchanged(&self) -> bool {
+        self.inputs_unchanged() && self.save.matches(&self.save_bytes).unwrap_or(false)
+    }
+
+    /// Pin the newly committed record before offering undo. Keep the original
+    /// EPUB snapshot, including its file identity, through the second prompt.
+    pub fn restored(&self, target: ReadingPosition) -> io::Result<impl FnOnce() -> bool> {
+        let (save, bytes) = Source::read(&self.save.path, MAX_SAVE_BYTES)?;
+        if bytes != record::encode(target).as_bytes() {
+            return Err(invalid("Unexpected restored position"));
+        }
+        Ok(move || self.inputs_unchanged() && save.matches(&bytes).unwrap_or(false))
     }
 }
 

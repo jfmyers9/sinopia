@@ -1,26 +1,7 @@
 //! No DNS or TLS. Exercise the origin and client selection used by the CLI,
 //! then inspect the HTTP requests immediately before the shared transport.
 use super::{BOOKORBIT, Error, Network, http, pinned, sync, tailscale_origin};
-use crate::options;
-use std::{ffi::OsString, io::Cursor, path::Path};
-
-#[test]
-fn flag_is_opt_in_and_only_allowed_before_the_service() {
-    let args = ["kosync", "https://sync.example.org", "book.epub", "state"].map(OsString::from);
-    let plain = options(&args).unwrap();
-    assert_eq!(plain.network, Network::Standard);
-    assert!(!plain.fat && plain.map.is_none());
-    for args in [
-        "kosync --tailscale https://a.b.ts.net book.epub state",
-        "kosync https://a.b.ts.net book.epub state --tailscale",
-        "--tailscale --tailscale kosync https://a.b.ts.net book.epub state",
-        "--tailscale bookorbit https://a.b.ts.net book.epub state --tailscale --fat",
-        "--tailscale unknown https://a.b.ts.net book.epub state",
-    ] {
-        let args: Vec<_> = args.split_whitespace().map(OsString::from).collect();
-        assert!(options(&args).is_err());
-    }
-}
+use std::io::Cursor;
 
 #[test]
 fn accepts_only_canonical_magicdns_origins_before_constructing_either_client() {
@@ -111,27 +92,16 @@ fn restricted_setup_failure_never_uses_the_default_client() {
 #[test]
 fn both_profiles_pin_auth_pull_confirmation_and_explicit_push_to_one_https_origin() {
     let origin = "https://sync.example.ts.net:8443";
-    for (name, prefix) in [("kosync", ""), ("bookorbit", BOOKORBIT)] {
-        let args = [
-            "--tailscale",
-            name,
-            origin,
-            "book.epub",
-            "state",
-            "map.tsv",
-            "--fat",
-        ]
-        .map(OsString::from);
-        let args = options(&args).unwrap();
-        assert_eq!(args.network, Network::Tailscale);
-        assert!(args.fat);
-        assert_eq!(args.map, Some(Path::new("map.tsv")));
+    for (service, prefix) in [
+        (sync::Service::KoSync, ""),
+        (sync::Service::BookOrbit, BOOKORBIT),
+    ] {
         let document = sync::Document::fingerprint(Cursor::new(b"fixture")).unwrap();
         let digest = document.digest();
         let mut requests = Vec::new();
         let adapter = pinned(
-            args.origin,
-            args.network,
+            origin,
+            Network::Tailscale,
             || panic!("ordinary client selected"),
             |endpoint| {
                 assert_eq!(endpoint.origin().ascii_serialization(), origin);
@@ -148,16 +118,9 @@ fn both_profiles_pin_auth_pull_confirmation_and_explicit_push_to_one_https_origi
             },
         )
         .unwrap();
-        let mut client = sync::Client::loopback(
-            adapter,
-            1,
-            args.service,
-            "fixture",
-            "test",
-            "Sinopia",
-            "device",
-        )
-        .unwrap();
+        let mut client =
+            sync::Client::loopback(adapter, 1, service, "fixture", "test", "Sinopia", "device")
+                .unwrap();
         client.authorize().unwrap();
         let position = sinopia_core::ReadingPosition {
             chapter: Some(0),

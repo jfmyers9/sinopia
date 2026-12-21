@@ -40,10 +40,6 @@ fn passage(output: &mut impl Write, passage: Option<&Passage>) -> io::Result<()>
     writeln!(output, "  Passage ({evidence})  {}", quoted(&pair.text))
 }
 
-fn verified(passage: Option<&Passage>) -> bool {
-    passage.is_some_and(|pair| pair.evidence == Evidence::ClientVerified)
-}
-
 /// Read just one command, including at most four command bytes, CRLF and one
 /// extra byte to detect overflow. Invalid input ends the review without a write.
 fn command(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<Vec<u8>> {
@@ -140,10 +136,9 @@ pub fn choose<S: Sender>(
     };
     writeln!(output, "{summary}")?;
 
-    // Never overwrite an existing unresolved or synthetic remote record.
-    // A verified incoming position can be restored without an outgoing pair.
-    let can_use = verified(preview.incoming()) && relation != Relation::Same;
-    let mapped_for_push = verified(preview.outgoing()) && (relation == Relation::Empty || can_use);
+    let mapped = super::session::mapped(preview);
+    let can_use = mapped.receive;
+    let mapped_for_push = mapped.send;
     if mapped_for_push && !push_ready {
         writeln!(
             output,
