@@ -93,9 +93,11 @@ class AutoSync(unittest.TestCase):
                 expected, text, characters, *pointers = TURN[device]
                 calls = self.replay(s, READ + "right back", first=True)
                 self.assertEqual(calls.count(("PUT", PUSH)), 1, calls)
-                self.assertEqual(calls[-1], ("PUT", PUSH))
+                # Recheck the peer before dispatch and read back the uploaded
+                # pointer before recording the new baseline.
+                self.assertEqual(calls[-3:], [("GET", PULL), ("PUT", PUSH), ("GET", PULL)])
                 self.assertIsNone(s.server.snapshots[0])
-                self.assertEqual(s.server.snapshots[-1], expected)
+                self.assertEqual(s.server.snapshots[-2:], [expected, expected])
                 self.assertEqual(s.save.read_text(), expected)
                 self.assertTrue(passage(expected).startswith(text))
                 self.assertEqual(s.turns(), 1)
