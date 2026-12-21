@@ -1,16 +1,399 @@
-use sinopia_core::dictionary::LookupError;
-use std::path::Path;
+//! One dictionary per open tools panel. Dismissal releases the index and
+//! both file handles, so a retry also sees repaired or replaced files.
+use sinopia_core::dictionary::{LookupError, StarDict, StarDictOpen};
+use sinopia_storage::ReadSeekReader;
+use std::{
+    fs::{self, File},
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
 
-pub(super) struct Lexicon;
+type Source = ReadSeekReader<File>;
+type Validation = StarDictOpen<Source, Source>;
+
+const RECORDS_PER_STEP: usize = 64;
+// Core caps metadata and sparse checkpoints separately. At 250,000
+// headwords the 15,628 bytes of offsets can coexist with our .ifo copy
+// during begin_open, the boxed job during validation, or one 8 KiB result.
+const OPEN_HEAP: usize = 16 * 1024;
+const MAX_METADATA: u64 = 8 * 1024;
+const MAX_INDEX: u64 = 8 * 1024 * 1024;
+// Keep every possible file position representable on signed 32-bit seek hosts.
+const MAX_DATA: u64 = i32::MAX as u64;
+
+const INSTALL: &str =
+    "Add dictionary.ifo, dictionary.idx and dictionary.dict to the reader's state folder.";
+const UNREADABLE: &str = "Cannot read the dictionary. Check storage and try again.";
+const DAMAGED: &str = "Invalid dictionary. Replace the three files with a matching StarDict set.";
+const TOO_LARGE: &str = "Dictionary exceeds device limits. Try a smaller dictionary.";
+
+fn file_error(error: io::Error) -> &'static str {
+    match error.kind() {
+        io::ErrorKind::NotFound => INSTALL,
+        _ => UNREADABLE,
+    }
+}
+
+fn guidance(error: LookupError) -> &'static str {
+    match error {
+        LookupError::Io => UNREADABLE,
+        LookupError::Limit => TOO_LARGE,
+        LookupError::Unsupported => {
+            "Use uncompressed StarDict with 32-bit offsets and plain text (sametypesequence=m)."
+        }
+        _ => DAMAGED,
+    }
+}
+
+fn file_size(path: &Path, limit: u64) -> Result<u64, &'static str> {
+    let info = fs::metadata(path).map_err(file_error)?;
+    if !info.is_file() || info.len() == 0 {
+        return Err(DAMAGED);
+    }
+    if info.len() > limit {
+        return Err(TOO_LARGE);
+    }
+    Ok(info.len())
+}
+
+fn begin(root: &Path) -> Result<Box<Validation>, &'static str> {
+    // Close the small .ifo before opening either long-lived file. Even
+    // during setup the SD mount only needs two free descriptors.
+    let path = root.join("dictionary.ifo");
+    let len = file_size(&path, MAX_METADATA)? as usize;
+    let mut metadata = Vec::new();
+    metadata.try_reserve_exact(len).map_err(|_| TOO_LARGE)?;
+    metadata.resize(len, 0);
+    File::open(path)
+        .and_then(|mut file| file.read_exact(&mut metadata))
+        .map_err(file_error)?;
+
+    let index = root.join("dictionary.idx");
+    let data = root.join("dictionary.dict");
+    file_size(&index, MAX_INDEX)?;
+    file_size(&data, MAX_DATA)?;
+    let job = StarDict::begin_open(
+        metadata.as_slice(),
+        Source::new(File::open(index).map_err(file_error)?),
+        Source::new(File::open(data).map_err(file_error)?),
+        OPEN_HEAP,
+    )
+    .map_err(guidance)?;
+    drop(metadata);
+    Ok(Box::new(job))
+}
+
+pub(super) struct Lexicon {
+    root: Option<PathBuf>,
+    // Keep the 2 KiB cursor buffer out of the resident tools object.
+    pending: Option<Box<Validation>>,
+    ready: Option<StarDict<Source, Source>>,
+}
+
 impl Lexicon {
-    pub(super) fn new(_root: Option<&Path>) -> Self {
-        Self
+    pub(super) fn new(root: Option<&Path>) -> Self {
+        Self {
+            root: root.map(Path::to_owned),
+            pending: None,
+            ready: None,
+        }
     }
+
     pub(super) fn step(&mut self) -> Result<bool, &'static str> {
-        Err("No dictionary installed.")
+        if self.ready.is_some() {
+            return Ok(true);
+        }
+        // A failed batch drops the job here. The next attempt starts fresh.
+        let mut job = match self.pending.take() {
+            Some(job) => job,
+            None => begin(
+                self.root
+                    .as_deref()
+                    .ok_or("Dictionary storage is unavailable.")?,
+            )?,
+        };
+        if !job.step(RECORDS_PER_STEP).map_err(guidance)? {
+            self.pending = Some(job);
+            return Ok(false);
+        }
+        // finish() can drain an unfinished job, so only call it after true.
+        self.ready = Some(job.finish().map_err(guidance)?);
+        Ok(true)
     }
-    pub(super) fn cancel(&mut self) {}
-    pub(super) fn lookup(&self, _word: &str) -> Result<Option<String>, LookupError> {
-        Ok(None)
+
+    pub(super) fn cancel(&mut self) {
+        self.pending = None;
+        self.ready = None;
+    }
+
+    pub(super) fn lookup(&self, word: &str) -> Result<Option<String>, LookupError> {
+        match &self.ready {
+            Some(dictionary) => dictionary.lookup(word),
+            None => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Seek, SeekFrom, Write},
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "sinopia-lexicon-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self, ext: &str) -> PathBuf {
+            self.0.join("dictionary").with_extension(ext)
+        }
+
+        fn metadata(&self, count: usize, size: usize) {
+            let metadata = format!(
+                "StarDict's dict ifo file\nversion=3.0.0\nbookname=Test\nwordcount={count}\nidxfilesize={size}\nsametypesequence=m\n"
+            );
+            fs::write(self.path("ifo"), metadata).unwrap();
+        }
+
+        fn install(&self, entries: &[(&str, &[u8])]) {
+            let mut index = Vec::new();
+            let mut data = Vec::new();
+            for &(word, body) in entries {
+                index.extend_from_slice(word.as_bytes());
+                index.push(0);
+                index.extend_from_slice(&(data.len() as u32).to_be_bytes());
+                index.extend_from_slice(&(body.len() as u32).to_be_bytes());
+                data.extend_from_slice(body);
+            }
+            self.metadata(entries.len(), index.len());
+            fs::write(self.path("idx"), index).unwrap();
+            fs::write(self.path("dict"), data).unwrap();
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn missing_invalid_and_oversized_files_allow_retry() {
+        assert!(Lexicon::new(None).step().is_err());
+        let files = Fixture::new();
+        let mut lexicon = Lexicon::new(Some(&files.0));
+        assert_eq!(lexicon.step(), Err(INSTALL));
+        let install = || files.install(&[("sea", b"Ocean")]);
+        for ext in ["ifo", "idx", "dict"] {
+            install();
+            fs::remove_file(files.path(ext)).unwrap();
+            assert_eq!(lexicon.step(), Err(INSTALL));
+            File::create(files.path(ext)).unwrap();
+            assert_eq!(lexicon.step(), Err(DAMAGED));
+        }
+        for (ext, limit) in [("ifo", MAX_METADATA), ("idx", MAX_INDEX)] {
+            install();
+            File::create(files.path(ext))
+                .unwrap()
+                .set_len(limit + 1)
+                .unwrap();
+            assert_eq!(lexicon.step(), Err(TOO_LARGE));
+        }
+        install();
+        fs::write(files.path("ifo"), b"invalid").unwrap();
+        assert_eq!(lexicon.step(), Err(DAMAGED));
+        files.metadata(250_001, 12);
+        assert_eq!(lexicon.step(), Err(TOO_LARGE));
+        install();
+        assert_eq!(lexicon.step(), Ok(true));
+        assert_eq!(lexicon.lookup("Sea").unwrap().as_deref(), Some("Ocean"));
+    }
+
+    #[test]
+    fn cancel_and_invalid_record_at_batch_boundary_discard_partial_index() {
+        let files = Fixture::new();
+        let mut lexicon = Lexicon::new(Some(&files.0));
+        let mut entries = vec![("sea", b"Ocean".as_slice()); RECORDS_PER_STEP];
+        entries.push(("apple", b"Out of order"));
+        files.install(&entries);
+        assert_eq!(lexicon.step(), Ok(false));
+        assert_eq!(lexicon.pending.as_ref().unwrap().remaining(), 1);
+        assert_eq!(lexicon.lookup("sea"), Ok(None));
+        lexicon.cancel();
+        assert!(lexicon.pending.is_none());
+        assert_eq!(lexicon.step(), Ok(false));
+        assert_eq!(lexicon.step(), Err(DAMAGED));
+        assert!(lexicon.pending.is_none());
+        assert_eq!(lexicon.lookup("sea"), Ok(None));
+
+        files.install(&entries[..RECORDS_PER_STEP]);
+        assert_eq!(lexicon.step(), Ok(true));
+        assert_eq!(lexicon.step(), Ok(true));
+        assert_eq!(lexicon.lookup("sea").unwrap().as_deref(), Some("Ocean"));
+        lexicon.cancel();
+        assert_eq!(lexicon.lookup("sea"), Ok(None));
+        files.install(&[("sky", b"Blue")]);
+        assert_eq!(lexicon.step(), Ok(true));
+        assert_eq!(lexicon.lookup("sky").unwrap().as_deref(), Some("Blue"));
+        assert_eq!(lexicon.lookup("sea"), Ok(None));
+    }
+
+    #[test]
+    fn index_and_definitions_remain_file_backed_and_bad_entries_are_isolated() {
+        let files = Fixture::new();
+        files.install(&[("sea", b"Ocean".as_slice()); 256]);
+        let mut lexicon = Lexicon::new(Some(&files.0));
+        assert_eq!(lexicon.step(), Ok(false));
+        // Truncate after the first 2 KiB read. Validation must read again.
+        File::create(files.path("idx")).unwrap();
+        assert_eq!(lexicon.step(), Ok(false));
+        assert_eq!(lexicon.step(), Err(UNREADABLE));
+
+        files.install(&[
+            ("bad", &[0xff]),
+            ("large", &[b'x'; 8193]),
+            ("sea", b"Ocean"),
+        ]);
+        assert_eq!(lexicon.step(), Ok(true));
+        assert_eq!(lexicon.lookup("bad"), Err(LookupError::Definition));
+        assert_eq!(lexicon.lookup("large"), Err(LookupError::Limit));
+        assert_eq!(lexicon.lookup("sea").unwrap().as_deref(), Some("Ocean"));
+        File::create(files.path("dict")).unwrap();
+        assert_eq!(lexicon.lookup("sea"), Err(LookupError::Io));
+        File::create(files.path("idx")).unwrap();
+        assert_eq!(lexicon.lookup("absent"), Err(LookupError::Io));
+    }
+
+    #[test]
+    fn tools_dismiss_loading_and_unicode_definition_at_the_same_anchor() {
+        use crate::Tools;
+        use sinopia_core::{
+            Frame, PixelFormat, ReadingPosition, TextReader, TextStyle,
+            controls::{Change, Command, ReaderScreen},
+        };
+        const FONT: &[u8] =
+            include_bytes!("../../sinopia-core/tests/fixtures/LiberationSerif-Regular.ttf");
+        let files = Fixture::new();
+        let text = "À — “Cafe\u{301},” anyone?";
+        let word = "Cafe\u{301}";
+        let start = text.find(word).unwrap();
+        let anchor = ReadingPosition {
+            chapter: None,
+            byte_offset: (start + 2) as u64,
+        };
+        for (width, height, format, size) in [
+            (480, 800, PixelFormat::Mono1, 24),
+            (800, 480, PixelFormat::Mono1, 24),
+            (1236, 1648, PixelFormat::Gray8, 42),
+        ] {
+            let mut frame = Frame::with_format(width, height, format, usize::MAX).unwrap();
+            let reader = TextReader::new(text, FONT, &frame, TextStyle::new(size)).unwrap();
+            let mut screen = ReaderScreen::new(reader, FONT, size);
+            assert_eq!(screen.restore(anchor), Ok(true));
+            let reader = screen.reader();
+            let mut tools = Tools::new(Some(&files.0));
+            let send = |tools: &mut Tools, key| tools.command(key, reader, &frame, FONT);
+            let open = |tools: &mut Tools| {
+                assert_eq!(tools.open(), Change::Opened);
+                assert_eq!(send(tools, Command::Down), Change::Redraw);
+                assert_eq!(send(tools, Command::Select), Change::Redraw);
+                assert!(tools.loading());
+            };
+            files.install(&[("old", b"old".as_slice()); RECORDS_PER_STEP + 1]);
+            open(&mut tools);
+            assert_eq!(tools.advance(reader), Change::None);
+            assert_eq!(send(&mut tools, Command::Back), Change::Closed);
+            assert!(tools.lexicon.pending.is_none());
+
+            files.install(&[("cafe\u{301}", "Café".as_bytes())]);
+            open(&mut tools);
+            assert_eq!(tools.advance(reader), Change::Redraw);
+            assert_eq!(send(&mut tools, Command::Down), Change::Redraw);
+            assert_eq!(
+                tools.overlay.selected_range(reader),
+                Some(start..start + word.len())
+            );
+            let selected = tools.overlay.selected_word(reader).unwrap();
+            assert_eq!(
+                tools.lexicon.lookup(selected).unwrap().as_deref(),
+                Some("Café")
+            );
+            assert_eq!(send(&mut tools, Command::Select), Change::Redraw);
+            assert!(tools.draw(reader, &mut frame, FONT).unwrap());
+            assert_eq!(
+                tools.command(Command::Select, reader, &frame, FONT),
+                Change::Closed
+            );
+            assert!(tools.lexicon.ready.is_none());
+            assert_eq!(screen.anchor(), anchor);
+        }
+    }
+
+    #[test]
+    fn maximum_word_count_metadata_and_lookup_on_a_small_host_stack() {
+        const WORDS: usize = 250_000;
+        const OFFSET: u32 = 32 * 1024 * 1024;
+        const SIZE: usize = 8192;
+        let files = Fixture::new();
+        // The repeated keys share a definition far into a sparse file. Build the
+        // 3 MB index in small chunks outside the constrained thread.
+        let mut record = b"sea\0".to_vec();
+        record.extend_from_slice(&OFFSET.to_be_bytes());
+        record.extend_from_slice(&(SIZE as u32).to_be_bytes());
+        let chunk = record.repeat(250);
+        let mut index = File::create(files.path("idx")).unwrap();
+        for _ in 0..WORDS / 250 {
+            index.write_all(&chunk).unwrap();
+        }
+        drop(index);
+        files.metadata(WORDS, WORDS * record.len());
+        let mut metadata = fs::read(files.path("ifo")).unwrap();
+        metadata.resize(MAX_METADATA as usize, b'\n');
+        fs::write(files.path("ifo"), metadata).unwrap();
+        let mut data = File::create(files.path("dict")).unwrap();
+        data.seek(SeekFrom::Start(u64::from(OFFSET))).unwrap();
+        data.write_all(&[b'x'; SIZE]).unwrap();
+        drop(data);
+
+        let stack = if cfg!(debug_assertions) {
+            128 * 1024
+        } else {
+            32 * 1024
+        };
+        println!(
+            "Lexicon {} bytes, boxed validation {} bytes, requested stack {stack} bytes",
+            size_of::<Lexicon>(),
+            size_of::<Validation>()
+        );
+        assert!(size_of::<Lexicon>() <= 128);
+        assert!(size_of::<Validation>() <= 2560);
+        std::thread::Builder::new()
+            .stack_size(stack)
+            .spawn(move || {
+                let mut lexicon = Lexicon::new(Some(&files.0));
+                for _ in 1..WORDS.div_ceil(RECORDS_PER_STEP) {
+                    assert_eq!(lexicon.step(), Ok(false));
+                }
+                assert_eq!(lexicon.step(), Ok(true));
+                let definition = lexicon.lookup("Sea").unwrap().unwrap();
+                assert_eq!(definition.len(), SIZE);
+                assert!(definition.bytes().all(|b| b == b'x'));
+                lexicon.cancel();
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }
