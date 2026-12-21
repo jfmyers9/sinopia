@@ -281,6 +281,40 @@ test('WASM exports only visible EPUB anchors as exact device record bytes', () =
   book.free();
 });
 
+test('position files require a matching EPUB and a canonical record, then an exact visible UTF-8 anchor', () => {
+  const source = new EpubBook(readFileSync('examples/the-tide-clock.epub'));
+  const name = source.book_id + '.position';
+  const bytes = Buffer.from('2:1:19');
+  for (const file of [name.toUpperCase(), '0000000000000000.position', name + '.txt', '../' + name]) {
+    assert.equal(source.position_file(file, bytes), undefined);
+  }
+  for (const record of ['', '1:1:19', '1:-:19', '2:-:19', '2:1:-1', '2:1:+19', '2:01:19',
+    '2:1:019', '2:1:19\n', '2:3:0', '2:1:4294967296', '2:1:18446744073709551616']) {
+    assert.equal(source.position_file(name, Buffer.from(record)), undefined, record);
+  }
+  assert.equal(source.position_file(name, Buffer.from([255])), undefined);
+  const [chapter, byte] = source.position_file(name, bytes);
+  assert.deepEqual([chapter, byte], [1, 19]);
+  const candidate = source.layout(480, 800, 24, 30, 6, chapter);
+  candidate.index_more(100);
+  const writes = [];
+  const storage = { setItem: (key, value) => writes.push([key, value]) };
+  for (const invalid of [17, 18, 999999]) {
+    assert.equal(candidate.restore_anchor(invalid), false);
+    assert.equal(candidate.position_excerpt(invalid), undefined);
+    assert.throws(() => candidate.save_anchor(invalid, storage), /Invalid position/);
+  }
+  assert.ok(candidate.restore_anchor(byte));
+  assert.match(candidate.position_excerpt(byte), /^Dad/);
+  assert.throws(() => candidate.save_anchor(byte, { setItem() { throw Error('Quota'); } }), /Quota/);
+  assert.deepEqual(writes, []);
+  candidate.save_anchor(byte, storage);
+  assert.deepEqual(writes, [['sinopia:progress:' + source.book_id, '2:1:19']]);
+  assert.deepEqual(effects(candidate), [undefined, false, false]);
+  candidate.free();
+  source.free();
+});
+
 test('previous EPUB progress migrates to a direct spine position on first reopen', () => {
   const oldKey = 'rustle:progress:8ba99b939a7053a0';
   const values = new Map([[oldKey, '1:1:22']]);

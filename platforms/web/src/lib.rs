@@ -34,6 +34,18 @@ pub struct Reader {
 }
 
 impl Reader {
+    fn visible_position(&self, anchor: usize) -> Option<ReadingPosition> {
+        let chapter = self.book.chapter_index()?;
+        let page = self.book.page_range();
+        if !page.contains(&anchor) || !self.book.page_text().is_char_boundary(anchor - page.start) {
+            return None;
+        }
+        Some(ReadingPosition {
+            chapter: Some(chapter as u32),
+            byte_offset: anchor as u64,
+        })
+    }
+
     fn from_layout(book: TextReader<'static>, frame: Frame) -> Self {
         Self {
             book,
@@ -178,16 +190,27 @@ impl Reader {
     /// Reflow can put the host's retained anchor in the middle of a page.
     /// Validate against the visible text only, without replaying the chapter.
     pub fn export_position(&self, anchor: usize) -> Option<Vec<u8>> {
-        let chapter = self.chapter()?;
-        let page = self.book.page_range();
-        if !page.contains(&anchor) || !self.book.page_text().is_char_boundary(anchor - page.start) {
-            return None;
-        }
-        let position = ReadingPosition {
-            chapter: Some(chapter as u32),
-            byte_offset: anchor as u64,
-        };
-        Some(record::encode(position).into_bytes())
+        Some(record::encode(self.visible_position(anchor)?).into_bytes())
+    }
+
+    /// Show the exact passage selected by restore_anchor, even mid-page.
+    pub fn position_excerpt(&self, anchor: usize) -> Option<String> {
+        self.visible_position(anchor)?;
+        Some(
+            self.book.page_text()[anchor - self.start()..]
+                .chars()
+                .take(120)
+                .collect(),
+        )
+    }
+
+    /// Explicit confirmation only. Never replace an interior byte with the
+    /// page start, or report a successful import when storage refused it.
+    pub fn save_anchor(&self, anchor: usize, mut storage: WebStorage) -> Result<(), JsValue> {
+        let position = self
+            .visible_position(anchor)
+            .ok_or_else(|| JsError::new("Invalid position"))?;
+        storage.save(self.book.book_id(), position)
     }
 
     pub fn index_more(&mut self, limit: usize) -> Result<Option<usize>, JsError> {
@@ -280,6 +303,21 @@ impl EpubBook {
     #[wasm_bindgen(getter)]
     pub fn chapters(&self) -> Vec<String> {
         self.0.spine().iter().map(|c| c.title.clone()).collect()
+    }
+
+    /// Parse only canonical device saves for this EPUB. The preview layout
+    /// must still match this exact spine item and restore its UTF-8 byte.
+    pub fn position_file(&self, name: &str, bytes: &[u8]) -> Option<Vec<u32>> {
+        if name != format!("{}.position", self.0.book_id()) {
+            return None;
+        }
+        let data = std::str::from_utf8(bytes).ok()?;
+        let position = record::decode(data)?;
+        let chapter = position.chapter?;
+        if chapter as usize >= self.0.spine().len() || record::encode(position) != data {
+            return None;
+        }
+        Some(vec![chapter, u32::try_from(position.byte_offset).ok()?])
     }
 
     /// Resolve the starting spine item before decoding any chapter.
