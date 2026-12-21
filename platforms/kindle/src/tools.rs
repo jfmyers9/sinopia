@@ -8,7 +8,10 @@ use sinopia_core::{
     touch::{self, PageAction},
 };
 use sinopia_device::Tools;
-use sinopia_reader::{Effects, Session};
+use sinopia_reader::{
+    Effects, Session,
+    app::{Intent, Route, Surface, navigate},
+};
 use std::path::{Path, PathBuf};
 
 type Observer = Box<dyn FnMut(BookId, ReadingPosition, Cause)>;
@@ -120,22 +123,33 @@ impl Active {
 
     // Only lookup and active tool gestures require coordinates after hit testing.
     fn route(&self, input: Event, screen: &mut ReaderScreen<'_>, frame: &Frame) -> Option<Event> {
-        let Event::Touch(gesture) = input else {
-            return Some(input);
-        };
         if self.tools.active() {
             return Some(input);
         }
+        let gesture = match input {
+            Event::Command(Command::Back) if !screen.menu_open() => {
+                return Self::leave_page(Intent::Back);
+            }
+            Event::Command(_) => return Some(input),
+            Event::Touch(gesture) => gesture,
+        };
         if screen.menu_open() {
             return screen.type_touch(frame, gesture).map(Event::Command);
         }
         Some(Event::Command(match touch::page(frame, gesture)? {
             PageAction::Turn(input) => Command::Turn(input),
             PageAction::Typography => Command::Menu,
-            PageAction::Library => Command::Back,
+            PageAction::Library => return Self::leave_page(Intent::Library),
             PageAction::Tools => Command::Up,
             PageAction::Lookup(..) => return Some(input),
         }))
+    }
+
+    fn leave_page(intent: Intent) -> Option<Event> {
+        // Only the filesystem reader has a shelf. Dispatch Back through the
+        // session so visibility still waits for a successful shelf refresh.
+        (navigate(Surface::Reading { library: true }, intent) == Route::Library)
+            .then_some(Event::Command(Command::Back))
     }
 }
 
