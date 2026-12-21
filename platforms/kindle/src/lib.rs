@@ -2,6 +2,11 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(feature = "filesystem")]
+extern crate std;
+
+#[cfg(feature = "filesystem")]
+pub mod filesystem;
 
 use alloc::rc::Rc;
 use core::fmt;
@@ -48,6 +53,11 @@ pub enum Error<D, H> {
     Store(H),
 }
 
+enum End {
+    Back,
+    InputEnded,
+}
+
 impl Profile {
     /// Present the restored page, then pull one logical command at a time.
     /// Back outside Aa or end of input closes the session. Errors stop input
@@ -65,6 +75,21 @@ impl Profile {
             .frame(self.width, self.height)
             .map_err(Error::Frame)?;
         let book = Publication::with_limits(source, limits.epub).map_err(Error::Book)?;
+        self.read(book, font, &mut frame, display, host, commands)
+            .map(|(anchor, _)| anchor)
+    }
+
+    // The filesystem shelf hands over its frame and the publication whose
+    // identity it just checked. Leave subsequent commands for the shelf.
+    fn read<'a, D: Display, H: Host>(
+        self,
+        book: Publication<'a>,
+        font: &'a [u8],
+        frame: &mut Frame,
+        display: &mut D,
+        host: &mut H,
+        commands: impl IntoIterator<Item = Command>,
+    ) -> Result<(ReadingPosition, End), Error<D::Error, H::Error>> {
         let id = book.book_id();
         let saved = host.load(id).map_err(Error::Store)?;
         let mut size = host
@@ -72,9 +97,8 @@ impl Profile {
             .map_err(Error::Store)?
             .unwrap_or(self.font_size);
         let book = Rc::new(book);
-        let layout = |size| {
-            TextReader::from_publication(book.clone(), 0, font, &frame, TextStyle::new(size))
-        };
+        let layout =
+            |size| TextReader::from_publication(book.clone(), 0, font, frame, TextStyle::new(size));
         // A saved size from another panel may no longer fit.
         let reader = match layout(size) {
             Err(EpubError::Layout(TextError::InvalidSize | TextError::PageTooSmall))
@@ -98,20 +122,20 @@ impl Profile {
                 .map_err(|e| Error::Book(EpubError::Layout(e)))?;
             display.present(frame).map_err(Error::Display)
         };
-        present(&screen, &mut frame)?;
+        present(&screen, frame)?;
         let mut shown = screen.anchor();
         host.event(id, shown, Cause::Open);
         let mut session = Session::default();
         let result = (|| {
             for command in commands {
                 let (change, effects) = session
-                    .dispatch(&mut screen, command, &frame)
+                    .dispatch(&mut screen, command, frame)
                     .map_err(Error::Book)?;
                 if change == Change::Exit {
-                    break;
+                    return Ok((shown, End::Back));
                 }
                 if effects.refresh != Refresh::None {
-                    present(&screen, &mut frame)?;
+                    present(&screen, frame)?;
                     shown = screen.anchor();
                 }
                 for cause in effects.events.into_iter().flatten() {
@@ -124,7 +148,7 @@ impl Profile {
                     host.save_size(id, screen.size()).map_err(Error::Store)?;
                 }
             }
-            Ok(shown)
+            Ok((shown, End::InputEnded))
         })();
         host.event(id, shown, Cause::Close);
         result
