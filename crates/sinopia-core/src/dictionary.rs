@@ -2,7 +2,7 @@
 //! returned changes. All reader access is immutable.
 mod stardict;
 
-pub use stardict::{LookupError, StarDict};
+pub use stardict::{LookupError, StarDict, StarDictOpen};
 
 use crate::{
     Frame, TextError, TextReader,

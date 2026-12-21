@@ -48,11 +48,40 @@ pub struct StarDict<I, D> {
     checkpoints: Vec<u32>,
 }
 
+/// Pending index validation. Drop the job between batches to release both
+/// sources and the partial index. Only a successful finish exposes a dictionary.
+#[must_use = "dropping the job cancels dictionary opening"]
+pub struct StarDictOpen<I, D> {
+    index: I,
+    data: D,
+    cursor: IndexCursor,
+    checkpoints: Vec<u32>,
+    words: usize,
+    validated: usize,
+    previous: [u8; MAX_WORD_BYTES],
+    previous_len: usize,
+    error: Option<LookupError>,
+}
+
 impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
+    /// Validate the entire index synchronously.
     pub fn open(ifo: impl ReadAt, index: I, data: D) -> Result<Self, LookupError> {
+        Self::begin_open(ifo, index, data, usize::MAX)?.finish()
+    }
+
+    /// Read metadata and reserve the sparse index without reading index records.
+    /// `max_heap_bytes` caps each of the two non-overlapping payloads (metadata
+    /// and checkpoint offsets). The format limits still apply. Source storage,
+    /// allocator overhead and the job's inline buffers are separate.
+    pub fn begin_open(
+        ifo: impl ReadAt,
+        index: I,
+        data: D,
+        max_heap_bytes: usize,
+    ) -> Result<StarDictOpen<I, D>, LookupError> {
         let ifo_len = ifo.size().map_err(|_| LookupError::Io)?;
         let index_len = index.size().map_err(|_| LookupError::Io)?;
-        if ifo_len > MAX_IFO_BYTES as u64 || index_len > MAX_INDEX_BYTES {
+        if ifo_len > MAX_IFO_BYTES.min(max_heap_bytes) as u64 || index_len > MAX_INDEX_BYTES {
             return Err(LookupError::Limit);
         }
         let mut bytes = buffer(ifo_len as usize)?;
@@ -61,37 +90,24 @@ impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
         let words = parse_ifo(&bytes, index_len)?;
         drop(bytes);
 
-        let index_len = index_len as u32;
+        let count = words.div_ceil(STRIDE);
+        if count > max_heap_bytes / size_of::<u32>() {
+            return Err(LookupError::Limit);
+        }
         let mut checkpoints = Vec::new();
         checkpoints
-            .try_reserve_exact(words.div_ceil(STRIDE))
+            .try_reserve_exact(count)
             .map_err(|_| LookupError::Limit)?;
-        let mut cursor = IndexCursor::new(&index, index_len, 0);
-        let mut previous = [0; MAX_WORD_BYTES];
-        let mut previous_len = 0;
-        for number in 0..words {
-            let at = cursor.at;
-            let record = cursor.next()?.ok_or(LookupError::Index)?;
-            let word = record.word.as_bytes();
-            if compare(&previous[..previous_len], word) == Ordering::Greater {
-                return Err(LookupError::Index);
-            }
-            if number % STRIDE == 0 {
-                checkpoints.push(at);
-            }
-            previous[..word.len()].copy_from_slice(word);
-            previous_len = word.len();
-        }
-        if cursor.at != index_len {
-            return Err(LookupError::Index);
-        }
-        let data_len = data.size().map_err(|_| LookupError::Io)?;
-        Ok(Self {
+        Ok(StarDictOpen {
             index,
             data,
-            index_len,
-            data_len,
+            cursor: IndexCursor::new(index_len as u32),
             checkpoints,
+            words,
+            validated: 0,
+            previous: [0; MAX_WORD_BYTES],
+            previous_len: 0,
+            error: None,
         })
     }
 
@@ -134,14 +150,14 @@ impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
         if self.checkpoints.is_empty() {
             return Ok(None);
         }
-        let mut cursor = IndexCursor::new(&self.index, self.index_len, 0);
+        let mut cursor = IndexCursor::new(self.index_len);
         let (mut lo, mut hi) = (0, self.checkpoints.len());
         // Use the block before the first checkpoint >= word to find the
         // first exact match even when duplicates straddle a block boundary.
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
             cursor.at = self.checkpoints[mid];
-            let record = cursor.next()?.ok_or(LookupError::Index)?;
+            let record = cursor.next(&self.index)?.ok_or(LookupError::Index)?;
             if compare(record.word.as_bytes(), word) == Ordering::Less {
                 lo = mid + 1;
             } else {
@@ -150,7 +166,9 @@ impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
         }
         cursor.at = self.checkpoints[lo.saturating_sub(1)];
         for _ in 0..=STRIDE {
-            let Some(record) = cursor.next()? else { break };
+            let Some(record) = cursor.next(&self.index)? else {
+                break;
+            };
             match compare(record.word.as_bytes(), word) {
                 Ordering::Equal => return Ok(Some((record.offset, record.size))),
                 Ordering::Greater => break,
@@ -158,6 +176,65 @@ impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
             }
         }
         Ok(None)
+    }
+}
+
+impl<I: ReadAt, D: ReadAt> StarDictOpen<I, D> {
+    /// Number of declared records still to validate.
+    pub fn remaining(&self) -> usize {
+        self.words - self.validated
+    }
+
+    /// Validate at most `max_records` entries. A zero budget polls without I/O.
+    /// Returns true once the index ends exactly at the declared count. Errors
+    /// are terminal, including when a read has partially filled the buffer.
+    pub fn step(&mut self, max_records: usize) -> Result<bool, LookupError> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        for _ in 0..max_records.min(self.remaining()) {
+            if let Err(error) = self.validate_next() {
+                self.error = Some(error);
+                return Err(error);
+            }
+        }
+        if self.remaining() != 0 {
+            return Ok(false);
+        }
+        if self.cursor.at != self.cursor.length {
+            return Err(LookupError::Index);
+        }
+        Ok(true)
+    }
+
+    fn validate_next(&mut self) -> Result<(), LookupError> {
+        let at = self.cursor.at;
+        let record = self.cursor.next(&self.index)?.ok_or(LookupError::Index)?;
+        let word = record.word.as_bytes();
+        if compare(&self.previous[..self.previous_len], word) == Ordering::Greater {
+            return Err(LookupError::Index);
+        }
+        if self.validated.is_multiple_of(STRIDE) {
+            self.checkpoints.push(at);
+        }
+        self.previous[..word.len()].copy_from_slice(word);
+        self.previous_len = word.len();
+        self.validated += 1;
+        Ok(())
+    }
+
+    /// Complete any remaining validation synchronously and query the data size.
+    /// Call after `step` returns true to avoid further index work.
+    pub fn finish(mut self) -> Result<StarDict<I, D>, LookupError> {
+        self.step(usize::MAX)?;
+        let data_len = self.data.size().map_err(|_| LookupError::Io)?;
+        Ok(StarDict {
+            index: self.index,
+            data: self.data,
+            index_len: self.cursor.length,
+            data_len,
+            checkpoints: self.checkpoints,
+        })
     }
 }
 
@@ -231,8 +308,7 @@ struct Record<'a> {
     size: u32,
 }
 
-struct IndexCursor<'a, R> {
-    source: &'a R,
+struct IndexCursor {
     length: u32,
     at: u32,
     start: u32,
@@ -240,26 +316,25 @@ struct IndexCursor<'a, R> {
     bytes: [u8; READ_BUFFER],
 }
 
-impl<'a, R: ReadAt> IndexCursor<'a, R> {
-    fn new(source: &'a R, length: u32, at: u32) -> Self {
+impl IndexCursor {
+    fn new(length: u32) -> Self {
         Self {
-            source,
             length,
-            at,
+            at: 0,
             start: 0,
             end: 0,
             bytes: [0; READ_BUFFER],
         }
     }
 
-    fn next(&mut self) -> Result<Option<Record<'_>>, LookupError> {
+    fn next(&mut self, source: &impl ReadAt) -> Result<Option<Record<'_>>, LookupError> {
         if self.at == self.length {
             return Ok(None);
         }
         let needed = (self.length - self.at).min(MAX_RECORD_BYTES as u32);
         if self.at < self.start || self.at + needed > self.end {
             let len = (self.length - self.at).min(READ_BUFFER as u32);
-            self.source
+            source
                 .read_exact_at(u64::from(self.at), &mut self.bytes[..len as usize])
                 .map_err(|_| LookupError::Io)?;
             self.start = self.at;
@@ -327,6 +402,154 @@ mod tests {
                 .read_exact_at(pos, buf)
                 .map_err(|_| LookupError::Io)
         }
+    }
+
+    #[test]
+    fn record_quotas_preserve_buffered_reads_and_lookup_results() {
+        let mut index = Vec::new();
+        for i in 0..200 {
+            let key = format!("café{:03}", if i == 64 { 63 } else { i });
+            record(&mut index, key.as_bytes(), i, 1);
+        }
+        let data = (0..200).map(|i| b'A' + i % 26).collect::<Vec<_>>();
+        let meta = ifo(200, index.len());
+        let counted = || Counted {
+            bytes: &index,
+            reads: Cell::new(0),
+        };
+        let direct = StarDict::open(meta.as_bytes(), counted(), data.as_slice()).unwrap();
+        let mut job =
+            StarDict::begin_open(meta.as_bytes(), counted(), data.as_slice(), 1024).unwrap();
+        assert_eq!(job.remaining(), 200);
+        assert_eq!(job.step(0), Ok(false));
+        assert_eq!(job.index.reads.get(), 0);
+
+        for quota in [1, 63, 0, 1, 5, 93, usize::MAX] {
+            let before = job.remaining();
+            let reads = job.index.reads.get();
+            let expected = before.saturating_sub(quota);
+            assert_eq!(job.step(quota), Ok(expected == 0));
+            assert_eq!(job.remaining(), expected);
+            assert!(job.index.reads.get() - reads <= before - expected);
+        }
+        assert_eq!(job.step(0), Ok(true));
+        assert_eq!(job.step(1), Ok(true));
+        let resumed = job.finish().unwrap();
+        assert_eq!(direct.index.reads.get(), resumed.index.reads.get());
+        assert_eq!(direct.checkpoints, resumed.checkpoints);
+        for word in [
+            "café000", "Café063", "café064", "café128", "café199", "café200",
+        ] {
+            assert_eq!(direct.lookup(word), resumed.lookup(word), "{word}");
+        }
+        assert_eq!(resumed.lookup("Café063").unwrap().as_deref(), Some("L"));
+    }
+
+    #[test]
+    fn errors_at_batch_boundaries_never_expose_a_partial_index() {
+        let mut prefix = Vec::new();
+        for _ in 0..STRIDE {
+            record(&mut prefix, b"middle", 0, 1);
+        }
+        for bad_word in [&b"earlier"[..], b"\xff", b"", &[b'z'; MAX_WORD_BYTES + 1]] {
+            let mut index = prefix.clone();
+            record(&mut index, bad_word, 0, 1);
+            record(&mut index, b"zulu", 0, 1);
+            let meta = ifo(STRIDE + 2, index.len());
+            let mut job =
+                StarDict::begin_open(meta.as_bytes(), index.as_slice(), &b"A"[..], 512).unwrap();
+            assert_eq!(job.step(STRIDE), Ok(false));
+            assert_eq!(job.step(0), Ok(false));
+            assert_eq!(job.step(1), Err(LookupError::Index));
+            assert_eq!(job.remaining(), 2);
+            assert_eq!(job.step(2), Err(LookupError::Index));
+            assert_eq!(job.finish().err(), Some(LookupError::Index));
+            assert_eq!(
+                StarDict::open(meta.as_bytes(), index.as_slice(), &b"A"[..]).err(),
+                Some(LookupError::Index)
+            );
+        }
+
+        // Both trailing bytes and a truncated final record must fail on the last step.
+        for bytes in [prefix.len() - 1, prefix.len() + 1] {
+            let mut index = prefix.clone();
+            index.resize(bytes, 0);
+            let meta = ifo(STRIDE, bytes);
+            let mut job =
+                StarDict::begin_open(meta.as_bytes(), index.as_slice(), &b"A"[..], 512).unwrap();
+            assert_eq!(job.step(STRIDE - 1), Ok(false));
+            assert_eq!(job.step(1), Err(LookupError::Index));
+            assert_eq!(job.finish().err(), Some(LookupError::Index));
+        }
+    }
+
+    #[test]
+    fn cancelling_releases_sources_without_reading_the_rest() {
+        struct Source<'a> {
+            bytes: &'a [u8],
+            reads: &'a Cell<usize>,
+            dropped: &'a Cell<usize>,
+        }
+
+        impl Drop for Source<'_> {
+            fn drop(&mut self) {
+                self.dropped.set(self.dropped.get() + 1);
+            }
+        }
+
+        impl ReadAt for Source<'_> {
+            type Error = ();
+
+            fn size(&self) -> Result<u64, ()> {
+                Ok(self.bytes.len() as u64)
+            }
+
+            fn read_exact_at(&self, pos: u64, buf: &mut [u8]) -> Result<(), ()> {
+                self.reads.set(self.reads.get() + 1);
+                if pos != 0 {
+                    buf[0] = 0;
+                    return Err(());
+                }
+                self.bytes.read_exact_at(pos, buf).map_err(|_| ())
+            }
+        }
+
+        let mut index = Vec::new();
+        for _ in 0..20 {
+            record(&mut index, &[b'w'; MAX_WORD_BYTES], 0, 1);
+        }
+        let meta = ifo(20, index.len());
+        let reads = Cell::new(0);
+        let dropped = Cell::new(0);
+        let source = || Source {
+            bytes: &index,
+            reads: &reads,
+            dropped: &dropped,
+        };
+        let mut job = StarDict::begin_open(meta.as_bytes(), source(), source(), 512).unwrap();
+        assert_eq!(job.step(1), Ok(false));
+        drop(job);
+        assert_eq!(dropped.get(), 2);
+        assert_eq!(reads.get(), 1);
+
+        // A fresh job can reach the failed refill. Even a partial overwrite
+        // must not allow a retry to reinterpret the previous buffer.
+        let mut job = StarDict::begin_open(meta.as_bytes(), source(), source(), 512).unwrap();
+        assert_eq!(job.step(READ_BUFFER / MAX_RECORD_BYTES), Ok(false));
+        assert_eq!(job.step(1), Err(LookupError::Io));
+        assert_eq!(job.step(0), Err(LookupError::Io));
+        assert_eq!(job.finish().err(), Some(LookupError::Io));
+        assert_eq!(reads.get(), 3);
+        assert_eq!(dropped.get(), 4);
+    }
+
+    #[test]
+    fn empty_index_completes_without_a_record_or_a_checkpoint() {
+        let meta = ifo(0, 0);
+        let mut job = StarDict::begin_open(meta.as_bytes(), &[][..], &[][..], meta.len()).unwrap();
+        assert_eq!(job.step(0), Ok(true));
+        assert_eq!(job.checkpoints.capacity(), 0);
+        assert_eq!(job.finish().unwrap().lookup("sea"), Ok(None));
     }
 
     #[test]
