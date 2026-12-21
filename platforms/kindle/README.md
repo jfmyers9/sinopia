@@ -162,6 +162,43 @@ without rewriting preferences.
 Use one process per state directory. A display error or a failed reader save ends the run.
 The filesystem tests use Python 3 to repack a second local fixture.
 
+### Stage a private shelf book for offline reading
+
+Use a computer already enrolled in the tailnet. Replace the example
+hostname with the HTTPS MagicDNS name of your [private shelf](../../tools/tailnet/README.md).
+From the repository root, browse the catalog and choose a book and
+local filename. Wait for [device validation](../../docs/networking.md#stage-an-epub-for-kindle-or-the-esp32-s3-reader)
+to finish and quit the catalog.
+
+```sh
+stage=$(mktemp -d)
+cargo run --locked -p sinopia --no-default-features --features networking -- \
+  --tailscale-device https://books.example.ts.net/opds.xml "$stage"
+```
+
+With the reader closed, copy just the completed EPUB to a new `.part`
+file in the books directory. Compare the bytes before renaming it to an
+unused `.epub` name. If interrupted, leave the partial file unpublished
+and retry from the complete download. Keep the staging directory separate
+from books and state. Never transfer account files, keys, reading history
+or another reader's state with a book.
+
+Restart `kindle_library` with the books directory and its local state.
+The simulator can open, turn and resume offline. It has no native
+Tailscale client, DNS setup, OPDS download or background sync.
+
+For a local check with an unchanged download of **The Tide Clock**, pass
+its absolute path to the verifier. Use the filename chosen above.
+
+```sh
+python3 platforms/kindle/verify_tailnet.py "$stage/The Tide Clock.epub"
+```
+
+The verifier reads only the named download and uses disposable copies.
+PW5 and PW6 ignore interrupted copies, save a real turn and reopen the
+same passage with matching desktop pixels. The check uses no network,
+credentials or physical device.
+
 ### Review KOSync or BookOrbit progress on the host
 
 Use the exact EPUB and the same `$state` directory you passed to
@@ -179,6 +216,16 @@ and `map` to a client-verified passage map for that file.
 service=kosync
 cargo run -p sinopia --no-default-features --features networking --example sync -- \
   "$service" "$origin" "$epub" "$state" "$map"
+```
+
+For a sync service reached through Tailscale, use its bare HTTPS MagicDNS
+origin, for example `https://sync.example.ts.net`. Put `--tailscale`
+before `kosync` or `bookorbit`. The private shelf has no sync endpoint.
+Use a separate [sync service and account](../../docs/sync.md).
+
+```sh
+cargo run --locked -p sinopia --no-default-features --features networking --example sync -- \
+  --tailscale "$service" "$origin" "$epub" "$state" "$map"
 ```
 
 Omit the final `"$map"` argument if you have no verified map. Keep the
