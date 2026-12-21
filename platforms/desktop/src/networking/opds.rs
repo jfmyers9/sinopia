@@ -7,6 +7,7 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use roxmltree::{Document, Node, ParsingOptions};
+use sinopia_reader::opds::{QueryError, QueryTemplate, SearchTerms};
 
 use super::{Cancellation, Client, Error, Operation, Url, check_url, copy_body, http};
 use http::{
@@ -18,8 +19,6 @@ const ATOM: &str = "http://www.w3.org/2005/Atom";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 const OPENSEARCH: &str = "http://a9.com/-/spec/opensearch/1.1/";
 const OPENSEARCH_MEDIA: &str = "application/opensearchdescription+xml";
-const SEARCH_TERMS: &str = "{searchTerms}";
-const MAX_QUERY_BYTES: usize = 512;
 const ACQUISITION: &str = "http://opds-spec.org/acquisition";
 pub(super) const EPUB: &str = "application/epub+zip";
 const REDIRECTS: usize = 5;
@@ -136,13 +135,10 @@ impl Catalog {
     /// and the first result page share the catalog timeout and origin policy.
     pub fn search(&self, page: &Page, query: &str, cancel: &Cancellation) -> Result<Page, Error> {
         let search = page.search.as_ref().ok_or(Error::UnsupportedSearch)?;
-        let query = query.trim();
-        if query.len() > MAX_QUERY_BYTES {
-            return Err(Error::TooLarge);
-        }
-        if query.is_empty() || query.chars().any(char::is_control) {
-            return Err(Error::InvalidSearchQuery);
-        }
+        let terms = SearchTerms::new(query).map_err(|error| match error {
+            QueryError::TooLong => Error::TooLarge,
+            QueryError::Invalid => Error::InvalidSearchQuery,
+        })?;
         let operation = Operation::new(self.limits.feed_timeout, cancel)?;
         let mut url = match search {
             Search::Template(url) => url.clone(),
@@ -151,9 +147,16 @@ impl Catalog {
                 description_template(&effective_url, &bytes).ok_or(Error::UnsupportedSearch)?
             }
         };
-        let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
         let parameters = url.query().ok_or(Error::UnsupportedSearch)?;
-        url.set_query(Some(&parameters.replace(SEARCH_TERMS, &encoded)));
+        let template =
+            QueryTemplate::parse(url.as_str(), parameters).ok_or(Error::UnsupportedSearch)?;
+        // Reserve space for the resolved URL outside the query, including '?'.
+        let fixed = url.as_str().len() - parameters.len();
+        let mut buffer = [0; super::MAX_URL];
+        let expanded = template
+            .expand(&terms, &mut buffer[fixed..])
+            .ok_or(Error::InvalidUrl)?;
+        url.set_query(Some(expanded));
         self.fetch_page(&url, &operation)
     }
 
@@ -411,19 +414,9 @@ fn description_template(url: &Url, bytes: &[u8]) -> Option<Url> {
 }
 
 fn search_template(base: &Url, template: &str) -> Option<Url> {
-    // Restrict substitution to one query value. A term can never change the
-    // authority, path or parameter structure of the advertised destination.
-    let (before, after) = template.split_once(SEARCH_TERMS)?;
-    if before.contains(['{', '}']) || after.contains(['{', '}']) {
-        return None;
-    }
     let url = resolve(base, template)?;
-    let valid = url.query()?.split('&').any(|parameter| {
-        parameter
-            .split_once('=')
-            .is_some_and(|(_, value)| value.contains(SEARCH_TERMS))
-    });
-    valid.then_some(url)
+    QueryTemplate::parse(template, url.query()?)?;
+    Some(url)
 }
 
 fn children<'a, 'input>(
