@@ -2,6 +2,8 @@
 mod library;
 #[cfg(feature = "window")]
 mod progress;
+#[cfg(all(test, feature = "window"))]
+mod reading_flow;
 mod typography;
 #[cfg(feature = "window")]
 mod window;
@@ -33,6 +35,7 @@ Sinopia desktop reader
     --chapter N                         Start at linear XHTML spine item N (from 1)
     --font PATH                         Use a custom font (default Liberation Serif)
     --font-size PX                      Em size in panel pixels (default by profile)
+    --book-settings                     Save and load typography separately per book
     --margin PX                         Set all four page margins
     --line-gap PX                       Extra pixels between lines
     --page N                            Open or export whole-book page N (from 1)
@@ -47,6 +50,7 @@ Exports ignore saved progress and typography. Set SINOPIA_PROGRESS_DIR to choose
 Set SINOPIA_CACHE_DIR for the EPUB cache, or set it to an empty string to disable caching.
 Left/right arrows or click either half to turn pages or switch cards.
 Library: up/down selects, left/right pages, Enter opens, Tab sorts and R rescans.
+F toggles a favourite. V switches between favourites and all books.
 Escape returns from a book to its library, or exits from the list.
 A or Enter opens Aa. Up/down moves focus, left/right changes the selected value.
 Enter applies the settings or selects Cancel. Escape cancels Aa or quits reading.
@@ -54,8 +58,9 @@ Set SINOPIA_SETTINGS_DIR to choose the settings directory. Put .ttf or .otf file
 in its fonts subdirectory for Aa. Explicit type options override saved values until
 you apply in Aa, which saves all four settings.
 Set SINOPIA_STATISTICS_DIR for reading history, or leave it empty for memory only.
-D selects words. Set SINOPIA_DICTIONARY to an uncompressed StarDict .ifo file.
-S shows reading statistics for this book. S, Enter or Escape returns to reading.";
+D selects words. Set SINOPIA_DICTIONARY to an uncompressed StarDict .ifo file
+or SINOPIA_DICTIONARIES to an ordered path list of up to eight .ifo files.
+S shows weekly and all-time statistics for this book. S, Enter or Escape returns to reading.";
 
 fn local_cache(export: bool) -> Option<FileCache> {
     let override_dir = env::var_os("SINOPIA_CACHE_DIR").or_else(|| env::var_os("RUSTLE_CACHE_DIR"));
@@ -104,6 +109,46 @@ impl<W: Write> Display for Pgm<W> {
     }
 }
 
+fn seek_page(reader: &mut TextReader<'_>, page: usize) -> Result<()> {
+    if page == 0 {
+        return Err("page numbers start at 1".into());
+    }
+    // A global page can span several chapter-local indexes. Reuse any
+    // cached checkpoints and only extend the index through the target.
+    let mut target = page;
+    while target > 1 {
+        reader.try_index_more(target.saturating_sub(reader.indexed_pages()))?;
+        let count = reader.indexed_pages();
+        reader.try_go_to_page(target.min(count))?;
+        if target <= count {
+            break;
+        }
+        target -= count;
+        if !reader.try_turn(Input::Next)? {
+            return Err(format!("page {page} is past the end of the book").into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "window")]
+fn open_screen<'a>(
+    mut reader: TextReader<'a>,
+    typography: &'a typography::Typography,
+    page: Option<usize>,
+) -> Result<sinopia_core::controls::ReaderScreen<'a>> {
+    let Some(page) = page else {
+        return Ok(typography.screen(reader));
+    };
+    // Page numbers depend on the book's saved font and geometry. Resolve
+    // them once, before creating the screen that captures the new anchor.
+    let settings = typography.prepare(&mut reader);
+    seek_page(&mut reader, page)?;
+    Ok(sinopia_core::controls::ReaderScreen::with_typography(
+        reader, typography, settings,
+    ))
+}
+
 fn run() -> Result<()> {
     let mut profile = "x4-pro".to_owned();
     let mut card = None;
@@ -140,6 +185,7 @@ fn run() -> Result<()> {
             Some("--chapter-limit") => chapter_limit = Some(value()?.to_string_lossy().parse()?),
             Some("--chapter") => chapter = Some(value()?.to_string_lossy().parse::<usize>()?),
             Some("--font") => types.font = Some(PathBuf::from(value()?)),
+            Some("--book-settings") => types.per_book = true,
             Some("--font-size") => types.size = Some(value()?.to_string_lossy().parse::<u16>()?),
             Some("--margin") => types.margin = Some(value()?.to_string_lossy().parse()?),
             Some("--line-gap") => types.line_gap = Some(value()?.to_string_lossy().parse()?),
@@ -286,28 +332,9 @@ fn run() -> Result<()> {
             .map_err(|e| format!("{}: {e}", path.display()))?;
         TextReader::new(text, bytes, &frame, style)?
     };
-    let page = page.unwrap_or(1);
-    if page == 0 {
-        return Err("page numbers start at 1".into());
-    }
-    // A global page can span several chapter-local indexes. Reuse any
-    // cached checkpoints and only extend the index through the target.
-    let mut target = page;
-    while target > 1 {
-        reader.try_index_more(target.saturating_sub(reader.indexed_pages()))?;
-        let count = reader.indexed_pages();
-        reader.try_go_to_page(target.min(count))?;
-        if target <= count {
-            break;
-        }
-        target -= count;
-        if !reader.try_turn(Input::Next)? {
-            return Err(format!("page {page} is past the end of the book").into());
-        }
-    }
     #[cfg(feature = "window")]
     if output.is_none() {
-        let screen = typography.screen(reader);
+        let screen = open_screen(reader, &typography, page)?;
         let mut view = progress::ReadingView::new(
             screen,
             store,
@@ -317,6 +344,7 @@ fn run() -> Result<()> {
         )?;
         return window::run(profile, &mut view, frame);
     }
+    seek_page(&mut reader, page.unwrap_or(1))?;
     export(&reader, frame)
 }
 

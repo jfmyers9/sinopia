@@ -91,9 +91,19 @@ size is 24 panel pixels on X4 Pro and Waveshare, 42 on PW5 and 44 on PW6.
 | Key | Action |
 | --- | --- |
 | ↑ / ↓, ← / →, Enter | In a folder, select a book, change pages and open the selection. Tab switches between Continue Reading, title and author. R rescans. |
-| A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. Changes persist across books. |
-| S | Show [local reading statistics](crates/sinopia-statistics/HANDOFF.md). Set `SINOPIA_STATISTICS_DIR` to an empty string to keep them in memory only. |
-| D | Select a word with the arrow keys, press Enter to look it up and Esc to return. Set `SINOPIA_DICTIONARY` to a [StarDict .ifo file](docs/dictionaries.md). |
+| F / V | In a folder, F adds or removes the highlighted book from favourites. V switches between favourites and all books. |
+| A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. |
+| S | Show [reading statistics](crates/sinopia-statistics/HANDOFF.md) for this book, including all-time totals and the last seven local dates when available. Set `SINOPIA_STATISTICS_DIR` to an empty string to keep history in memory only. |
+| D | Select a word with the arrow keys, press Enter to look it up and Esc to return. Set `SINOPIA_DICTIONARY` to a [StarDict .ifo file](docs/dictionaries.md) or use `SINOPIA_DICTIONARIES` for up to eight paths in lookup order. |
+
+By default, Aa changes apply across books. Start with `--book-settings`
+to save the font, size, margins and line spacing for each book separately.
+Books without their own settings use the global defaults. Use the flag
+each time you want per-book settings, including when opening a single file.
+
+```sh
+cargo run --locked -- --book-settings examples
+```
 
 Use `SINOPIA_SETTINGS_DIR` to choose a settings directory. Put TTF or OTF
 files in its `fonts` subdirectory before launching. Command-line typography
@@ -132,7 +142,7 @@ Editing the text can give the book a new identity.
 Progress stays local to each installation or browser. Developers can
 exercise the [KOSync prototype](tools/koreader/kosync/HANDOFF.md) with
 synthetic positions or use the optional [desktop OPDS example](docs/networking.md)
-to import EPUBs.
+to browse, search supported catalogs and import EPUBs.
 If storage is unavailable, you can continue reading. When older EPUB saves
 exist, opening a book without a new save can require a one-time scan of its
 chapters to recover the old position. Subsequent opens use the new key.

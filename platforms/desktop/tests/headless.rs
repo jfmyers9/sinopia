@@ -95,6 +95,9 @@ fn packed_frames_export_binary_pixels_with_a_48k_budget() {
 #[test]
 fn text_export_uses_the_requested_page_font_and_size() {
     let first = export(&[SAMPLE]);
+    let book_settings = export(&["--book-settings", SAMPLE]);
+    assert!(book_settings.status.success());
+    assert!(first.stdout == book_settings.stdout);
     let explicit = export(&["--text", SAMPLE, "--font", FONT, "--page", "1"]);
     let next = export(&[SAMPLE, "--page", "2"]);
     let larger = export(&[SAMPLE, "--font-size", "28"]);
@@ -124,6 +127,7 @@ fn invalid_reader_options_fail_before_export() {
         &[SAMPLE, "--font", SAMPLE],
         &[SAMPLE, "--card", "cover"],
         &["--page", "2"],
+        &["--book-settings"],
         &[FONT], // binary data is not UTF-8
     ] {
         let result = export(args);
