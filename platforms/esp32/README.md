@@ -1,5 +1,8 @@
 # ESP32-S3 sample
 
+See the [Bazel host builds and tests](../../docs/bazel.md#esp32-and-kindle-host-builds)
+and [Bazel firmware and QEMU instructions](../../docs/bazel.md#esp32-s3-firmware-and-qemu).
+
 The [adapter](src/lib.rs) reads EPUBs from microSD or the bundled *The Tide Clock* using
 Liberation Serif Regular at 24 px by default and the core's embedded EPUB limits.
 The [firmware](firmware/src/main.rs) checks that the packed pixels

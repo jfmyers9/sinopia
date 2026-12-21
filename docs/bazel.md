@@ -106,7 +106,7 @@ The dictionary, statistics and device parity suites exercise real storage
 and the filesystem-backed Kindle and ESP32 host adapters.
 
 The verification script runs the non-manual Bazel tests, checks registry pins and
-cross-compiles the portable reader library for Thumb and WebAssembly.
+cross-compiles the portable reader and both device adapters for Thumb and WebAssembly.
 Finally it verifies the diagnostic for an intentionally forbidden Kindle
 dependency. Set `BAZEL=bazelisk` if that is your executable name.
 
@@ -125,6 +125,79 @@ changes font size, turns a page, checks statistics, quits, renames the
 book and reopens it. It compares window pixels against CLI exports and
 checks for exactly two sessions and one turn on two screen profiles.
 The target is manual so the ordinary test command works without X11.
+
+## ESP32 and Kindle host builds
+
+These targets use the Bazel Rust toolchain. The host tests need Python 3
+and run without an ESP SDK, browser or attached device.
+
+```sh
+bazel build //platforms/esp32:all //platforms/kindle:all
+bazel test //platforms/esp32:all //platforms/kindle:all \
+  //crates/sinopia-device:device_tests //platforms/desktop:device_parity --test_output=errors
+```
+
+The portable libraries are `//platforms/esp32:sinopia_esp32` and
+`//platforms/kindle:sinopia_kindle`. Separate host targets enable SD
+storage and filesystem access. The [ESP32 verifier](../platforms/esp32/verify.py)
+compares four Mono1 frames against independent desktop exports. The
+[Kindle verifier](../platforms/kindle/verify.py) checks PW5 and PW6 in
+Gray8 and Mono1, then exercises offline restarts, settings, dictionaries,
+marks and position transfer. Both launch Bazel-built programs.
+
+```sh
+bazel run //platforms/esp32:packed -- waveshare > waveshare.mono
+bazel run //platforms/kindle:paperwhite -- pw5 mono1 > pw5.mono
+state=$(mktemp -d)
+printf 'select\nright\n' | bazel run //platforms/kindle:kindle_library -- pw6 examples "$state"
+```
+
+The first two commands emit three and six raw frames respectively. The
+[Kindle simulator](../platforms/kindle/README.md) writes `screen.pgm`
+and progress into the supplied state directory. It accepts paths relative
+to where you ran Bazel. This repository has no deployable Kindle binary.
+
+## ESP32-S3 firmware and QEMU
+
+Install [espup, Xtensa Rust and ldproxy](../platforms/esp32/README.md#build-the-firmware)
+first. Load the generated environment in the shell running Bazel. Use
+[Espressif QEMU](../platforms/esp32/README.md#verify-xtensa-output-in-qemu)
+with ESP32-S3 and octal PSRAM support for the test. Run from the root.
+
+```sh
+. "$HOME/export-esp.sh"
+bazel build --config=esp //platforms/esp32/firmware
+bazel test --config=esp //platforms/esp32:qemu --test_output=all
+```
+
+The test builds the images itself, so you can skip the separate build.
+The [firmware rule](../platforms/esp32/firmware/BUILD.bazel) stages declared
+sources and the standalone lockfile in a temporary directory. It invokes
+`cargo +esp build --release --locked` for Xtensa build-std and ESP-IDF,
+sharing the IDF build across the four variants within one action. This
+action runs locally with caching disabled because the external SDK and
+toolchain are host inputs. Wildcard builds and tests skip it. The first
+run installs SDK tools under `~/.cache/sinopia/esp-idf`. To reuse an
+existing IDF 5.5.5 installation, set `SINOPIA_ESP_TOOLS` to the absolute
+path to the firmware workspace's `.embuild/espressif` directory.
+
+Under `bazel-bin/platforms/esp32/firmware/` each variant contains its
+`sinopia-s3` ELF, `bootloader.bin`, `partition-table.bin` and `app.bin`.
+Keep the files for each variant together.
+
+| Directory | Purpose |
+| --- | --- |
+| `headless` | Checksum-only firmware |
+| `dump-frame` | Full frame over UART and a virtual flash image for QEMU |
+| `waveshare` | Interactive reader with microSD |
+| `waveshare-dump` | Waveshare display diagnostic with three UART frames |
+
+Both Waveshare builds check image size against the factory partition.
+QEMU boots a writable copy of the headless diagnostic image. The test
+checks the UART records, PSRAM use, CRC and every pixel against desktop.
+The log is in `bazel-testlogs/platforms/esp32/qemu/test.outputs/`.
+No board is flashed. Panel, power, buttons and SD hardware still require
+[physical verification](../platforms/esp32/README.md#waveshare-full-refresh).
 
 ## Inspect the boundaries
 
@@ -172,9 +245,8 @@ tools/bazel/verify.sh
 
 The [pin check](../tools/bazel/check_pins.py) requires each registry package
 version, source and checksum to appear in Cargo.lock. Feature selection
-and target coverage still require review. Cargo retains the ESP-IDF firmware,
-standalone tool suites and remaining workspace tests. The separate Thumb
-and WebAssembly portability checks only build the shared reader library.
+and target coverage still require review. Cargo still drives the standalone
+firmware toolchain, standalone tool suites and remaining workspace tests.
 
 ## Initial cache experiment
 

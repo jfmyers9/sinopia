@@ -364,6 +364,9 @@ To try the [Bazel desktop build](docs/bazel.md), install Bazelisk as
 `bazel` and run `bazel run //platforms/desktop:sinopia -- examples`.
 The [desktop tests](platforms/desktop/BUILD.bazel) run with
 `bazel test //platforms/desktop:all --test_output=errors`.
+See [ESP32 and Kindle host tests](docs/bazel.md#esp32-and-kindle-host-builds)
+and [ESP32-S3 firmware and QEMU](docs/bazel.md#esp32-s3-firmware-and-qemu)
+for device targets.
 
 Rustup selects the same [pinned toolchain](rust-toolchain.toml) for local
 development and CI. Run the CI checks from the repository root before

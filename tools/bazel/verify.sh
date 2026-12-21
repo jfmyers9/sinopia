@@ -8,7 +8,9 @@ bazel=${BAZEL:-bazel}
 "$bazel" test //... --test_output=errors
 python3 tools/bazel/check_pins.py
 for platform in thumbv7em-none-eabi wasm32-unknown-unknown; do
-    "$bazel" build --platforms="//:$platform" //crates/sinopia-reader:sinopia_reader
+    "$bazel" build --platforms="//:$platform" \
+        //crates/sinopia-reader:sinopia_reader \
+        //platforms/esp32:sinopia_esp32 //platforms/kindle:sinopia_kindle
 done
 
 if log=$("$bazel" build --nobuild //platforms/kindle:forbidden_tinyzip 2>&1); then
