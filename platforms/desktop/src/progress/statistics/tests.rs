@@ -15,6 +15,10 @@ use std::{
 
 mod aa;
 
+const EPUB_PATH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/the-tide-clock.epub"
+);
 const TEXT: &str = include_str!("../../../tests/fixtures/the-tide-clock.txt");
 
 struct Fixture {
@@ -400,11 +404,7 @@ fn epub_restart_after_interrupted_suspend_keeps_only_the_last_checkpoint() {
     let f = Fixture::new();
     let frame = Frame::with_format(800, 480, PixelFormat::Mono1, 48000).unwrap();
     let open = || {
-        let source = File::open(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/the-tide-clock.epub"
-        ))
-        .unwrap();
+        let source = File::open(EPUB_PATH).unwrap();
         let publication = Publication::open(FileReader::from(source)).unwrap();
         let reader = TextReader::from_publication(
             publication.into(),

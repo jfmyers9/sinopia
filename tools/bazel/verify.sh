@@ -4,12 +4,14 @@
 set -eu
 cd "$(dirname "$0")/../.."
 
-bazel test //... --test_output=errors
+bazel=${BAZEL:-bazel}
+"$bazel" test //... --test_output=errors
+python3 tools/bazel/check_pins.py
 for platform in thumbv7em-none-eabi wasm32-unknown-unknown; do
-    bazel build --platforms="//:$platform" //crates/sinopia-reader:sinopia_reader
+    "$bazel" build --platforms="//:$platform" //crates/sinopia-reader:sinopia_reader
 done
 
-if log=$(bazel build --nobuild //platforms/kindle:forbidden_tinyzip 2>&1); then
+if log=$("$bazel" build --nobuild //platforms/kindle:forbidden_tinyzip 2>&1); then
     echo "Kindle unexpectedly has direct access to tinyzip" >&2
     exit 1
 fi

@@ -8,7 +8,7 @@ rust_library(
     visibility = ["//platforms/desktop:__pkg__"],
     deps = [
         "//crates/sinopia-core:sinopia_core",
-        "//crates/sinopia-reader:services",
+        "//crates/sinopia-reader:sync",
         "@desktop//md5",
         "@desktop//serde",
         "@desktop//serde_json",

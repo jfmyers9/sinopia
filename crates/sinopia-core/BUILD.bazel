@@ -11,8 +11,8 @@ rust_library(
         "//crates/sinopia-storage:__pkg__",
         "//platforms/desktop:__pkg__",
         "//platforms/esp32:__pkg__",
-        "//tools/koreader/kosync:__pkg__",
         "//platforms/kindle:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
     ],
     deps = [
         "//vendor/tinyzip",

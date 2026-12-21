@@ -21,7 +21,7 @@ _WINDOW = [
 
 _NETWORK = _COMMON + [
     ":catalog",
-    "//crates/sinopia-reader:services",
+    "//crates/sinopia-reader:opds",
     "@desktop//ctrlc",
 ]
 
@@ -49,7 +49,7 @@ rust_library(
     crate_name = "sinopia",
     rustc_flags = _FLAGS,
     deps = _COMMON + [
-        "//crates/sinopia-reader:services",
+        "//crates/sinopia-reader:opds",
         "@desktop//base64",
         "@desktop//roxmltree",
         "@desktop//tempfile",
@@ -157,6 +157,16 @@ cli_test(
     app = ":sinopia_networking",
     src = "tests/networking.rs",
     features = ["networking", "window"],
+    fixtures = _FIXTURES,
+    tags = ["requires-network"],
+    deps = _NETWORK + _TEST_DEPS + ["//tools/koreader/kosync:sinopia_kosync"],
+)
+
+cli_test(
+    name = "headless_networking",
+    app = ":sinopia_headless_networking",
+    src = "tests/networking.rs",
+    features = ["networking"],
     fixtures = _FIXTURES,
     tags = ["requires-network"],
     deps = _NETWORK + _TEST_DEPS + ["//tools/koreader/kosync:sinopia_kosync"],

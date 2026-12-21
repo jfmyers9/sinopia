@@ -343,6 +343,11 @@ and checking each 48,000-byte frame from UART against desktop.
 
 ## Develop
 
+To try the [Bazel desktop build](docs/bazel.md), install Bazelisk as
+`bazel` and run `bazel run //platforms/desktop:sinopia -- examples`.
+The [desktop tests](platforms/desktop/BUILD.bazel) run with
+`bazel test //platforms/desktop:all --test_output=errors`.
+
 Rustup selects the same [pinned toolchain](rust-toolchain.toml) for local
 development and CI. Run the CI checks from the repository root before
 merging changes.
