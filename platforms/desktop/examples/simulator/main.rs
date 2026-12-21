@@ -1,6 +1,7 @@
 //! Run the filesystem adapters with a host display and a virtual card.
 mod card;
 mod kindle;
+mod replay;
 mod sd;
 mod window;
 
@@ -54,8 +55,77 @@ pub fn run(
     }
 }
 
+const HELP: &str = "Sinopia device simulator
+
+cargo run --locked -p sinopia --example simulator -- [OPTIONS]
+
+  --device x4-pro|waveshare|pw5|pw6    Default x4-pro (portrait SD simulation)
+  --root DIR                           Virtual card, default target/simulator/<device>
+  --book FILE.epub                     Import a copy of a local book
+  --delay-ms N                         Simulate refresh latency in the window (0–5000)
+  --script 'KEYS'                      Run without a window, e.g. 'down select down select'
+  --frames DIR                         Write script frames as PGM files in a new directory
+  --fail-frame N                       Reject script presentation N (1 = initial frame)
+
+Use a dedicated local directory. The simulator keeps Books and Sinopia state there.
+Script keys are up, down, left, right, select, back and menu.
+SD uses Up/Down for pages, Enter for Middle, Esc for hold, M for tools.
+Kindle starts on the shelf. Enter opens, Left/Right turn pages, Up opens tools.
+Press Q to quit.";
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
 fn main() -> io::Result<()> {
-    let root = std::path::PathBuf::from("target/simulator/x4-pro");
-    card::prepare(&root, None)?;
-    window::open(Device::X4Pro, root, std::time::Duration::ZERO)
+    use std::{env, path::PathBuf, time::Duration};
+    let mut args = env::args_os().skip(1);
+    let mut device = Device::X4Pro;
+    let (mut root, mut book, mut script, mut frames, mut failure, mut delay) =
+        (None, None, None, None, None, None);
+    let mut seen = std::collections::HashSet::new();
+    while let Some(flag) = args.next() {
+        let flag = flag.to_str().ok_or_else(|| invalid(HELP))?;
+        if matches!(flag, "-h" | "--help") {
+            println!("{HELP}");
+            return Ok(());
+        }
+        if !seen.insert(flag.to_owned()) {
+            return Err(invalid(format!("Repeated option {flag}")));
+        }
+        let value = args.next().ok_or_else(|| invalid(HELP))?;
+        let string = || value.to_str().ok_or_else(|| invalid(HELP));
+        let number = || string()?.parse::<u64>().map_err(|_| invalid(HELP));
+        match flag {
+            "--device" => {
+                device = match string()? {
+                    "x4-pro" => Device::X4Pro,
+                    "waveshare" => Device::Waveshare,
+                    "pw5" => Device::Pw5,
+                    "pw6" => Device::Pw6,
+                    _ => return Err(invalid(HELP)),
+                }
+            }
+            "--root" if !value.is_empty() => root = Some(PathBuf::from(value)),
+            "--book" if !value.is_empty() => book = Some(PathBuf::from(value)),
+            "--delay-ms" => delay = Some(number()?),
+            "--script" => script = Some(replay::parse(string()?)?),
+            "--frames" if !value.is_empty() => frames = Some(PathBuf::from(value)),
+            "--fail-frame" => failure = Some(number()?),
+            _ => return Err(invalid(HELP)),
+        }
+    }
+    if delay.is_some_and(|ms| ms > 5000 || script.is_some())
+        || failure == Some(0)
+        || (script.is_none() && (frames.is_some() || failure.is_some()))
+    {
+        return Err(invalid(HELP));
+    }
+    let root = root.unwrap_or_else(|| PathBuf::from("target/simulator").join(device.name()));
+    card::prepare(&root, book.as_deref())?;
+    eprintln!("Sinopia {} · {}", device.name(), root.display());
+    match script {
+        Some(keys) => replay::play(device, &root, keys, frames.as_deref(), failure),
+        None => window::open(device, root, Duration::from_millis(delay.unwrap_or(0))),
+    }
 }
