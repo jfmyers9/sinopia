@@ -10,6 +10,7 @@ use std::{
 
 mod all_books;
 mod gestures;
+mod navigation;
 
 struct LibraryDir(PathBuf, Typography);
 
@@ -249,11 +250,13 @@ fn retry_an_empty_folder_and_open_another_copy_if_the_first_disappears() {
     let frame = Frame::new(480, 800, 384000).unwrap();
     let path = temp.books();
     let mut app = temp.browser();
+    assert_eq!(app.command(Select, &frame), Change::None);
     while app.advance() {}
     assert!(app.catalog.selected().is_none());
     fs::write(path.join("a.epub"), EPUB).unwrap();
     fs::write(path.join("b.epub"), EPUB).unwrap();
-    app.command(Select, &frame);
+    assert_eq!(app.command(Select, &frame), Change::Redraw);
+    assert!(app.catalog.scanning);
     while app.advance() {}
     assert_eq!(app.catalog.selected().unwrap().locations.len(), 2);
     fs::remove_file(path.join("a.epub")).unwrap();
@@ -824,7 +827,7 @@ fn empty_search_stays_filtered_through_scan_and_new_results() {
         assert!(app.catalog.selected().is_none());
     }
     named(&mut app, NamedKey::Enter, &frame);
-    named(&mut app, NamedKey::Enter, &frame);
+    assert_eq!(named(&mut app, NamedKey::Enter, &frame), Change::None);
     assert!(app.reader.is_none() && !app.catalog.scanning);
     fs::write(temp.books().join("missing.txt"), TEXT).unwrap();
     press(&mut app, "r", &frame);

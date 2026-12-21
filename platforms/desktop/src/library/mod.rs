@@ -26,10 +26,14 @@ use sinopia_core::{
     controls::{Cause, Change, Command},
     touch::{self, Direction, Gesture},
 };
+use sinopia_reader::app::{self, Intent, Return, Route, Selection, Surface};
+use sinopia_storage::library::Availability;
 use std::path::{Path, PathBuf};
 use winit::keyboard::{Key, NamedKey};
 
 pub type Opened<'a> = (BookId, Box<dyn WindowView + 'a>);
+
+const CANNOT_OPEN: &str = "Cannot open. R to rescan";
 
 pub struct Browser<'a, F> {
     catalog: Catalog,
@@ -61,14 +65,57 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> Browser<'a, F> {
         }
     }
 
-    fn select(&mut self, frame: &Frame) {
-        let Some(book) = self.catalog.selected() else {
-            if !self.catalog.favourites_only
-                && !self.catalog.finished_only
-                && self.catalog.search.query().is_empty()
-            {
-                self.catalog.rescan();
+    fn select(&mut self, frame: &Frame) -> Change {
+        // Text is deliberately unchecked until the reader decodes it. A
+        // missing or broken row needs a new scan before trusting its path.
+        let selection = match self.catalog.selected().map(|book| &book.availability) {
+            Some(Availability::Available | Availability::Unchecked) => Selection::Book,
+            Some(Availability::Missing | Availability::Unreadable(_)) => Selection::Unavailable,
+            None => {
+                // Enter on the empty folder placeholder retries discovery.
+                // Never restart a scan in progress or bypass an empty filter.
+                if !self.catalog.scanning
+                    && !self.catalog.favourites_only
+                    && !self.catalog.finished_only
+                    && self.catalog.search.query().is_empty()
+                {
+                    return self.shortcut(Shortcut::Rescan, frame);
+                }
+                Selection::Unavailable
             }
+        };
+        self.navigate(Intent::Open(selection), frame)
+    }
+
+    // The folder owns the catalog, but releases the reader on return. A
+    // recent book is always opened from disk, never a retained session.
+    fn navigate(&mut self, intent: Intent, frame: &Frame) -> Change {
+        let surface = if self.reader.is_some() {
+            Surface::Reading { library: true }
+        } else {
+            Surface::Library(Return::Exit)
+        };
+        match app::navigate(surface, intent) {
+            Route::Open => self.open_selected(frame),
+            Route::Library => {
+                if let Some(mut view) = self.reader.take() {
+                    view.lifecycle(Cause::Close);
+                }
+            }
+            Route::Exit => return Change::Exit,
+            Route::Stay
+                if intent == Intent::Open(Selection::Unavailable)
+                    && self.catalog.selected().is_some() =>
+            {
+                self.catalog.message = Some(CANNOT_OPEN.into());
+            }
+            Route::Stay | Route::Resume => return Change::None,
+        }
+        Change::Redraw
+    }
+
+    fn open_selected(&mut self, frame: &Frame) {
+        let Some(book) = self.catalog.selected() else {
             return;
         };
         // A stale path or damaged chapter in one copy needn't prevent
@@ -86,17 +133,7 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> Browser<'a, F> {
                 Err(error) => eprintln!("sinopia: cannot open {}: {error}", path.display()),
             }
         }
-        self.catalog.message = Some("Cannot open. R to rescan".into());
-    }
-
-    fn reader_change(&mut self, change: Change) -> Change {
-        if change != Change::Exit {
-            return change;
-        }
-        if let Some(mut view) = self.reader.take() {
-            view.lifecycle(Cause::Close);
-        }
-        Change::Redraw
+        self.catalog.message = Some(CANNOT_OPEN.into());
     }
 
     fn choose_action(&mut self, index: usize, frame: &Frame) -> Change {
@@ -240,7 +277,10 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
     fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
         if let Some(view) = &mut self.reader {
             let change = view.touch(gesture, frame);
-            return self.reader_change(change);
+            return match change {
+                Change::Exit => self.navigate(Intent::Library, frame),
+                _ => change,
+            };
         }
         if let Some(overview) = &self.overview {
             return match gesture {
@@ -322,7 +362,10 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
         }
         if let Some(view) = &mut self.reader {
             let change = view.command(command, frame);
-            return self.reader_change(change);
+            return match change {
+                Change::Exit => self.navigate(Intent::Back, frame),
+                _ => change,
+            };
         }
         if command == Command::Back
             && (self.search_focused() || !self.catalog.search.query().is_empty())
@@ -339,8 +382,8 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
             return Change::None;
         }
         match command {
-            Command::Back => return Change::Exit,
-            Command::Select => self.select(frame),
+            Command::Back => return self.navigate(Intent::Back, frame),
+            Command::Select => return self.select(frame),
             Command::Menu => self.catalog.cycle(),
             Command::Up => {
                 self.catalog.step(Input::Previous);
