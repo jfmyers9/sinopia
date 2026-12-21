@@ -21,6 +21,12 @@ fn shortcuts_match_the_device_buttons() {
         assert_eq!(press(Escape), Some(Action::Press(Key::Back)));
         assert_eq!(press(Tab), None);
         let letter = |c: &str| keyboard(device, &LogicalKey::Character(c.into()));
+        for key in ["C", "c"] {
+            assert_eq!(
+                letter(key),
+                cfg!(feature = "networking").then_some(Action::Press(Key::Connect))
+            );
+        }
         assert_eq!(letter("M"), Some(Action::Press(Key::Menu)));
         assert_eq!(letter("m"), Some(Action::Press(Key::Menu)));
         assert_eq!(letter("Q"), Some(Action::Quit));
@@ -31,9 +37,32 @@ fn shortcuts_match_the_device_buttons() {
 #[test]
 fn toolbar_hit_testing_and_labels_follow_physical_pixels_on_resize() {
     use Key::*;
-    let sd = &[Up, Select, Down, Back, Menu][..];
-    let kindle = &[Left, Up, Select, Down, Right, Back, Menu][..];
-    for (device, keys) in [(Device::Waveshare, sd), (Device::Pw6, kindle)] {
+    let sd = &[
+        Up,
+        Select,
+        Down,
+        Back,
+        Menu,
+        #[cfg(feature = "networking")]
+        Connect,
+    ][..];
+    let kindle = &[
+        Left,
+        Up,
+        Select,
+        Down,
+        Right,
+        Back,
+        Menu,
+        #[cfg(feature = "networking")]
+        Connect,
+    ][..];
+    for (device, keys) in [
+        (Device::X4Pro, sd),
+        (Device::Waveshare, sd),
+        (Device::Pw5, kindle),
+        (Device::Pw6, kindle),
+    ] {
         let mut labels = Labels::default();
         for scale in [1, 2, 3] {
             let width = 423 * scale;

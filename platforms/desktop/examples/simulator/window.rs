@@ -96,6 +96,8 @@ fn keyboard(device: Device, key: &LogicalKey) -> Option<Action> {
         LogicalKey::Named(NamedKey::ArrowRight) => Key::Down,
         LogicalKey::Named(NamedKey::Enter) => Key::Select,
         LogicalKey::Named(NamedKey::Escape) => Key::Back,
+        #[cfg(feature = "networking")]
+        LogicalKey::Character(c) if c.eq_ignore_ascii_case("c") => Key::Connect,
         LogicalKey::Character(c) if c.eq_ignore_ascii_case("m") => Key::Menu,
         LogicalKey::Character(c) if c.eq_ignore_ascii_case("q") => return Some(Action::Quit),
         _ => return None,
@@ -124,8 +126,13 @@ impl Screen {
             height = height.min(logical.height * 9 / 10);
         }
         let menu = if device.is_kindle() { "menu" } else { "tools" };
+        let navigation = if cfg!(feature = "networking") {
+            "C connect"
+        } else {
+            "Arrows"
+        };
         let title = format!(
-            "Sinopia · {}   Arrows · Enter select · Esc back · M {menu} · Q quit",
+            "Sinopia · {}   {navigation} · Enter select · Esc back · M {menu} · Q quit",
             device.name()
         );
         let attrs = Window::default_attributes()
