@@ -19,7 +19,7 @@ tested with the desktop transport against a local BookOrbit fixture.
 The interactive reader still keeps progress local. Real-client passage
 validation, live interoperability and the tailnet trial remain open.
 
-The shared baseline is `fe3f502`. Round one delivered the desktop Aa
+Round two started at `fe3f502`. Round one delivered the desktop Aa
 menu and reflow, a [paged catalog](../crates/sinopia-storage/src/library/mod.rs),
 [session accounting](../crates/sinopia-statistics/HANDOFF.md) and an
 [offline KOReader probe](../tools/koreader/VALIDATION.md). Waveshare now
@@ -41,32 +41,17 @@ validation is tracked separately from simulator and host tests.
 
 ### Parallel development and handoffs
 
-Each feature owner works in a separate worktree from the same roadmap
-commit. Hardware continues in its existing checkout. Keep commits local
-for integration review. Include the test commands, results and remaining
-limitations with each handoff.
+Use [AGENTS.md](../AGENTS.md) for branch names, ownership of shared files
+and the handoff checklist. All seven specialists start each round in
+separate worktrees at the same integrated commit. The orchestrator reviews
+and tests completed branches as they arrive. Independent changes can land
+while work on other features continues.
 
-- **A** owns portable controls, font loading, typography settings and reader
-  creation. **B** owns directory dispatch, the desktop window's navigation
-  and switching between catalog and book. Keep single-file startup and
-  export intact. Isolate changes to shared entry points in small commits.
-- **D** owns desktop progress events and the statistics sink. **E** owns
-  selection, lookup and definition rendering. Expose summaries and lookup
-  as separate views with focused tests. Reserve **S** for statistics and
-  **D** for dictionary on desktop. B owns the central key dispatcher.
-  Keep each view's activation hook separate for integration.
-- **F** owns HTTP transport and OPDS. **C** owns KOSync protocol logic.
-  Exchange method, URL, headers, bounded request body and response status,
-  headers and bytes at the adapter boundary. C can use a fake sender while
-  F builds transport. F streams downloads to disk and hands B a validated
-  local path. Keep OPDS and sync accounts separate.
-- **Hardware** owns firmware and board behavior. Preserve shared storage
-  and control interfaces. Keep network and filesystem dependencies outside
-  the portable reader. Avoid duplicate event loops and UI frameworks.
-- **Integration** reconciles shared entry points, manifests and lockfiles,
-  connects the independent views and runs the offline milestone on the
-  combined tree. Verify existing single-file, browser, headless and
-  Waveshare behavior. Network work can land independently of offline UI.
+For the offline milestone, test directory and single-file startup,
+browser and headless output, and Waveshare behavior together. For sync,
+exchange method, URL, headers, bounded request body and response status,
+headers and bytes at the transport boundary. Use a fake sender until the
+local service is ready.
 
 ### Shared behavior
 
