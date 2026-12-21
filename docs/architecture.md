@@ -33,6 +33,21 @@ require blocking reads. A synchronous restore, reflow or backward turn can
 span a chapter. OPDS and sync policy are optional features. Neither brings
 an HTTP client into firmware.
 
+[Progress sync](sync.md) uses the portable [review policy](../crates/sinopia-reader/src/sync.rs)
+for both services. The desktop example owns HTTP, time, files and explicit
+confirmation. It retains an EPUB of at most 64 MiB, reads one normalized
+chapter at a time for the whole-book fraction and rechecks both files
+with an 8 KiB buffer. An undo can hold a second snapshot. These limits
+exclude chapter decoding, fonts, HTTP and OS caches. A read requires one
+whole-book scan plus validation of the mapped chapters. The host can
+cancel before choosing a write. The local scan and save are synchronous.
+
+Kindle and ESP32 read their own small position records on shelf selection.
+Only the FAT host falls back to the backup. Web previews a file in a
+separate layout of the current EPUB before confirmation. No reader
+transports a credential, reparses a server response or infers a page
+from a progress percentage.
+
 `View::render` writes into one reusable frame. `Frame::new` defaults to
 Gray8, one byte per pixel with black at 0 and white at 255. For the X4 Pro,
 a host can allocate a packed 1-bit frame with a 48,000-byte budget.

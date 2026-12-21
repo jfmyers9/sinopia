@@ -420,7 +420,9 @@ and body bytes. Preserve HTTP error statuses. Enforce `BODY_LIMIT` (16 KiB),
 `MAX_HEADERS` (64) and `HEADER_LIMIT` (8 KiB of header names and values)
 during receipt. Set a separate deadline and cancellation policy for sync.
 Do not follow redirects, replay requests, log headers or bodies, or reuse
-OPDS credentials. Restrict integration to a disposable loopback test service.
+OPDS credentials. Run automated integration checks only with disposable loopback
+services. The [manual desktop command](../../../docs/sync.md) supplies
+a separate sender that pins these routes to a configured origin.
 No URL from a response is used to build another request.
 
 | Operation | Stock KOSync | BookOrbit |
