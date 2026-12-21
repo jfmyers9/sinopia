@@ -2,7 +2,9 @@
 //! fixture generation, filesystem cache pages and stack space are excluded.
 use sinopia_core::{
     EpubError, EpubLimits, Frame, Input, PixelFormat, Publication, TextReader, TextStyle, View,
+    controls::{Command as Key, ReaderScreen},
 };
+use sinopia_reader::{Limits, Refresh, Session};
 use sinopia_storage::{FileCache, FileReader, library::EpubShelf};
 use std::{
     fs::{self, File},
@@ -81,6 +83,40 @@ fn exercise(dir: &Path, name: &str, format: PixelFormat, frame_kib: u64) -> u64 
         },
     );
     cold
+}
+
+// Include the displayed page while preparing its replacement, without
+// first indexing the book or warming the filesystem checkpoint cache.
+fn interactive(dir: &Path, name: &str) -> u64 {
+    peak(&format!("{name}: turn + menu + reflow"), 224, || {
+        let mut frame = Limits::embedded().frame(480, 800).unwrap();
+        let book = open(dir, name).unwrap();
+        let reader =
+            TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(24))
+                .unwrap();
+        let mut screen = ReaderScreen::new(reader, FONT, 24);
+        let mut session = Session::default();
+        screen.render(&mut frame, FONT).unwrap();
+        let mut anchor = None;
+        for (key, refresh) in [
+            (Key::Left, Refresh::None),
+            (Key::Right, Refresh::Page),
+            (Key::Menu, Refresh::Overlay),
+            (Key::Right, Refresh::Overlay),
+            (Key::Select, Refresh::Layout),
+        ] {
+            let (_, effects) = session.dispatch(&mut screen, key, &frame).unwrap();
+            assert_eq!(effects.refresh, refresh);
+            if effects.save_position {
+                anchor = Some(screen.anchor());
+            }
+            if refresh != Refresh::None {
+                screen.render(&mut frame, FONT).unwrap();
+            }
+        }
+        assert_eq!(anchor, Some(screen.anchor()));
+        std::hint::black_box(frame.pixels());
+    })
 }
 
 // Isolate footer discovery from the inflater and XML parser. The entry
@@ -166,6 +202,12 @@ fn main() {
     let small = browse(&dir, 10);
     let large = browse(&dir, 1000);
     assert!(large <= small + 4096, "heap grew with the book count");
+    let short = interactive(&dir, "short");
+    let long = interactive(&dir, "long");
+    assert!(
+        long <= short + 24 * 1024,
+        "reflow heap grew with chapter size"
+    );
     for (format, frame_kib) in [(PixelFormat::Gray8, 375), (PixelFormat::Mono1, 47)] {
         println!("{format:?}");
         let short = exercise(&dir, "short", format, frame_kib);

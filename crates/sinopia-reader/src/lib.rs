@@ -1,5 +1,6 @@
 //! Portable application policy. Hosts supply I/O and timestamps and decide
-//! when to run the next batch of work. No event loop or heap is required.
+//! when to run the next batch of work. Session state and quotas are
+//! allocation-free. Document, frame and optional service buffers are separate.
 #![no_std]
 
 #[cfg(feature = "opds")]

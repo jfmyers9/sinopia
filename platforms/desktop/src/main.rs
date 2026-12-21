@@ -181,7 +181,7 @@ fn run() -> Result<()> {
                 }
                 book = Some(PathBuf::from(value()?));
             }
-            Some("--embedded-limits") => limits = EpubLimits::embedded(),
+            Some("--embedded-limits") => limits = sinopia_reader::Limits::embedded().epub,
             Some("--chapter-limit") => chapter_limit = Some(value()?.to_string_lossy().parse()?),
             Some("--chapter") => chapter = Some(value()?.to_string_lossy().parse::<usize>()?),
             Some("--font") => types.font = Some(PathBuf::from(value()?)),
