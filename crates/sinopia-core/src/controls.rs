@@ -103,6 +103,7 @@ enum Mode<'a> {
 struct Aa {
     draft: TypeSettings,
     focus: usize,
+    touch_focus_changed: bool,
     error: Option<TextError>,
 }
 
@@ -256,6 +257,7 @@ impl<'a> ReaderScreen<'a> {
             Mode::Full(_) => 4,
         };
         let i = crate::touch::list_row(frame, fields + 2, x, y)?;
+        menu.touch_focus_changed = menu.focus != i;
         menu.focus = i;
         Some(if i == fields + 1 {
             Command::Back
@@ -275,6 +277,7 @@ impl<'a> ReaderScreen<'a> {
                     self.menu = Some(Aa {
                         draft: self.settings,
                         focus: 0,
+                        touch_focus_changed: false,
                         error: None,
                     });
                     return Ok(Change::Opened);
@@ -293,6 +296,7 @@ impl<'a> ReaderScreen<'a> {
             };
         };
 
+        let focus_changed = core::mem::take(&mut menu.touch_focus_changed);
         let cancel = match self.mode {
             Mode::SizeOnly(_) => 2,
             Mode::Full(_) => 5,
@@ -307,7 +311,12 @@ impl<'a> ReaderScreen<'a> {
             }
             Command::Left | Command::Right => {
                 if !menu.adjust(self.mode, command) {
-                    return Ok(Change::None);
+                    // A tap on a clamped setting can still move the highlight.
+                    return Ok(if focus_changed {
+                        Change::Redraw
+                    } else {
+                        Change::None
+                    });
                 }
                 menu.error = None;
             }
@@ -392,12 +401,13 @@ impl<'a> ReaderScreen<'a> {
                 let size = format!("Size   {} px", style.font_size);
                 let margin = format!("Margins   {} px", style.margin);
                 let gap = format!("Line gap   {} px", style.line_gap);
-                return draw_list(
+                return draw_rows(
                     frame,
                     ui_font,
                     &title,
                     &[&size, &font, &margin, &gap, labels.apply, labels.cancel],
                     menu.focus,
+                    4,
                 );
             }
             let size = format!(
@@ -424,6 +434,17 @@ pub fn draw_list(
     title: &str,
     rows: &[&str],
     focus: usize,
+) -> Result<(), TextError> {
+    draw_rows(frame, font, title, rows, focus, 0)
+}
+
+fn draw_rows(
+    frame: &mut Frame,
+    font: &[u8],
+    title: &str,
+    rows: &[&str],
+    focus: usize,
+    adjustments: usize,
 ) -> Result<(), TextError> {
     let unit = crate::touch::list_unit(frame, rows.len());
     if unit < 6 {
@@ -459,10 +480,30 @@ pub fn draw_list(
     for (i, label) in rows.iter().enumerate() {
         let y = top + (3 + 2 * i) * unit;
         let baseline = y as f32 + (2.0 * unit as f32 - font.height()) / 2.0 + font.ascent();
+        // Align stepper hints with the two tap zones, including on a
+        // monochrome panel. Keep them inside the highlighted row.
+        if i < adjustments {
+            draw_line(
+                frame,
+                &font,
+                left + unit + unit / 6,
+                baseline,
+                "−",
+                Some(left + 2 * unit),
+            );
+            draw_line(
+                frame,
+                &font,
+                right - 2 * unit + unit / 6,
+                baseline,
+                "+",
+                Some(right - unit),
+            );
+        }
         draw_line(
             frame,
             &font,
-            left + 2 * unit,
+            left + 2 * unit + if i < adjustments { unit / 3 } else { 0 },
             baseline,
             label,
             Some(right - 2 * unit),
@@ -593,6 +634,38 @@ mod tests {
                 assert_eq!(screen.handle(Back, &frame), Ok(Change::Exit));
             }
         }
+    }
+
+    #[test]
+    fn taps_on_size_only_rows_use_the_rendered_bounds_and_do_not_move_the_page() {
+        use crate::touch::{Direction, Gesture::*};
+        let frame = Frame::new(480, 800, 48000 * 8).unwrap();
+        let mut screen = open(&frame);
+        let anchor = screen.anchor();
+        assert_eq!(screen.type_touch(&frame, Tap(310, 376)), None);
+        screen.handle(Menu, &frame).unwrap();
+        for miss in [
+            Tap(479, 380),
+            Tap(250, 340),
+            Hold(310, 376),
+            Swipe(Direction::Left),
+        ] {
+            assert_eq!(screen.type_touch(&frame, miss), None);
+        }
+        // Three rows, top 280, first row starts at 352.
+        for (tap, expected) in [
+            (Tap(310, 376), Right),
+            (Tap(120, 376), Left),
+            (Tap(310, 376), Right),
+            (Tap(250, 472), Back),
+        ] {
+            let command = screen.type_touch(&frame, tap).unwrap();
+            assert_eq!(command, expected);
+            screen.handle(command, &frame).unwrap();
+        }
+        assert_eq!(screen.size(), 24);
+        assert_eq!(screen.anchor(), anchor);
+        assert!(!screen.menu_open());
     }
 
     #[test]
