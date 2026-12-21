@@ -75,6 +75,43 @@ review or during the confirmation GET. Local validation and saving are
 synchronous. The tests also cover damaged text outside the digest samples,
 stale records, rejected evidence and invalid UTF-8 offsets.
 
+## Saved reading statistics during review
+
+Run the [statistics regressions](tests/protocol/statistics.rs) from this directory.
+
+```sh
+cargo test --locked --offline --test protocol restore::hosts::statistics
+```
+
+The Kindle filesystem library and Waveshare SD session each run both
+KOSync and BookOrbit against a fake sender. Each run uses one temporary
+copy of The Tide Clock, simulated verification and six GETs. The host
+adapters process real reading commands and acknowledge simulated frames.
+
+1. Save chapter 1, byte 439, favourite the book and pull a review. Saved
+   history is still empty.
+2. Open the book, turn once and close. The device tracker now reports one
+   book, one session and one turn. The pending restore still has the old
+   snapshot. It must return `Changed` and preserve the turn.
+3. Review again, restore chapter 0, byte 54 and mark the book finished.
+   Read back the new anchor from the progress store and undo to the first
+   turn. Clear both marks. Each step must preserve the same saved history.
+4. Restore again, open a second reading session and turn once. A queued
+   undo carrying the pre-turn anchor must return `Changed`. The final
+   history contains one book, two sessions and two turns.
+
+Each comparison advances a fresh device `OverviewScan` one entry at a time
+and checks the counters, undated active milliseconds and absence of calendar
+data. The primary and backup statistics records must remain byte-for-byte
+unchanged between turns, with no staged record left behind. Elapsed time
+comes from the host clock and can vary between runs.
+
+The reviews and shelf actions run with the reader closed. Reading a saved
+anchor for confirmation does not start a session. A host that keeps the
+reader open during review must also account for visibility transitions.
+These tests cover local checkpoints and simulated displays, without live
+clients, physical panels or a measurement of time spent in a review UI.
+
 ## Reviews after library changes
 
 Run the [library regressions](tests/protocol/library.rs) in this directory.
