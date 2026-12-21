@@ -3,6 +3,7 @@
 
 mod import;
 pub mod opds;
+mod terminal;
 
 use std::{
     fmt,
@@ -14,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub use terminal::{run_opds, run_opds_with_cancel};
 pub use ureq::http;
 pub use url::Url;
 

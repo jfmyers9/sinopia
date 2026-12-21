@@ -5,25 +5,48 @@ Enable the desktop package's `networking` feature to use
 
 ## BookOrbit catalog, search and import
 
-The `opds` example takes a catalog URL and an existing library directory.
+Run `sinopia --opds URL DIRECTORY` with an existing library directory.
+This terminal command works without a window or display server.
 For the synthetic loopback fixture, use its assigned port and test
 credentials. For an authorized BookOrbit instance, use the HTTPS URL shown
 under Settings → OPDS, typically `/api/v1/opds`. Set
-`SINOPIA_OPDS_USER` and `SINOPIA_OPDS_PASSWORD` in the example's
+`SINOPIA_OPDS_USER` and `SINOPIA_OPDS_PASSWORD` in the process
 environment if authentication is required. BookOrbit issues separate OPDS
 credentials. [BookOrbit OPDS settings and accounts](https://github.com/bookorbit/bookorbit-site/blob/main/src/content/docs/opds.md)
 
 ```sh
 cargo run --locked -p sinopia --no-default-features --features networking \
-  --example opds -- https://books.example.invalid/api/v1/opds /path/to/library
+  -- --opds https://books.example.invalid/api/v1/opds /path/to/library
 ```
 
 Select a catalog entry, **Next page** or **Previous page**, then a listed
 EPUB. Give the download a local basename such as `The Tide Clock.epub`.
 When the current page offers search, enter `s` and type a query. Browse
-and import from the results using the same numbered choices. Enter `r`
-to return to the catalog root or `q` to quit. Ctrl-C cancels an active
-transfer at the next cancellation check. At an input prompt, use `q` or EOF.
+and import from the results using the same numbered choices. A blank
+search or filename returns to the menu. Enter `r` to return to the catalog
+root or `q` to quit. EOF exits at any prompt. Input lines are limited to
+4,096 bytes including the line ending.
+
+After import, open the printed path offline. For example, export a page
+without the networking or window features.
+
+```sh
+cargo run --locked -p sinopia --no-default-features \
+  -- "/path/to/library/The Tide Clock.epub" --output page.pgm
+```
+
+Desktop hosts can call `sinopia::networking::run_opds(endpoint, library)`
+with a URL string and directory path. To cancel active transfers, pass
+a shared `&Cancellation` as the third argument to `run_opds_with_cancel`.
+The [opds example](../platforms/desktop/examples/opds.rs) runs the same
+menu and installs a Ctrl-C handler that signals this token. The library
+leaves signal handling to the caller. Cancellation takes effect at the next
+transfer check. A pending terminal read still needs input or EOF.
+
+```sh
+cargo run --locked -p sinopia --no-default-features --features networking \
+  --example opds -- https://books.example.invalid/api/v1/opds /path/to/library
+```
 
 The client follows Atom subsection links, along with feed-level next,
 previous and up links when present. It resolves relative links against
@@ -148,8 +171,9 @@ cargo clippy --locked -p sinopia --all-targets --all-features -- -D warnings
 
 The integration tests bind ephemeral loopback ports and use only
 synthetic credentials and the committed EPUB fixture. They check the
-catalog path from navigation to pagination to byte-for-byte import and
-library rescan. Search fixtures cover inline and description links, encoded
+catalog path from navigation to pagination to byte-for-byte import,
+library rescan and headless export after the server shuts down.
+Search fixtures cover inline and description links, encoded
 UTF-8 queries, paginated results, import, unsupported advertisements and
 origin restrictions. Other coverage includes bounded response bodies,
 cancellation in flight, stalled reads, invalid paths and failed
