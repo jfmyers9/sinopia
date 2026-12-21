@@ -15,7 +15,12 @@ def trace(lines):
     steps = [line for line in lines if line.startswith("X4 ")]
     if [fields(step)["stage"] for step in steps] != STAGES:
         raise SystemExit("Missing, duplicate or out-of-order X4 trace")
-    return steps
+    panel = [line for line in lines if line.startswith("PANEL ")]
+    if [fields(row)["stage"] for row in panel] != ["row", "timeout", "reader"]:
+        raise SystemExit("Missing, duplicate or out-of-order virtual transport probes")
+    if [line for line in lines if line.startswith(("PANEL ", "X4 "))] != panel[:2] + steps + panel[2:]:
+        raise SystemExit("Expected two panel probes before reading and a summary after it")
+    return steps + panel
 
 
 def verify(log):
@@ -51,7 +56,7 @@ def verify(log):
     for expected, observed in zip(trace(host.stdout.splitlines()), actual):
         if observed != expected:
             raise SystemExit(f"Host:   {expected}\nXtensa: {observed}")
-    print("X4 host and Xtensa agree on all seven steps, including the rejected transfer.")
+    print("X4 host and Xtensa agree on seven reader steps, row failure, BUSY timeout and aborts.")
 
 
 if __name__ == "__main__":

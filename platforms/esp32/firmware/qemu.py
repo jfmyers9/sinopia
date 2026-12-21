@@ -53,7 +53,7 @@ def boot():
                 lines = LOG.read_text(errors="replace").split("\n")[:-1]
                 if any(line.startswith(("SINOPIA PASS ", "SINOPIA FAIL ")) for line in lines):
                     for line in lines:
-                        if line.startswith(("SINOPIA ", "MEM ", "FRAME ", "X4 ")):
+                        if line.startswith(("SINOPIA ", "MEM ", "FRAME ", "X4 ", "PANEL ")):
                             print(line)
                     print(f"UART log saved to {LOG}")
                     if any(line.startswith("SINOPIA FAIL ") for line in lines):
