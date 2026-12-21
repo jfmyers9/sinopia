@@ -111,22 +111,19 @@ impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
         })
     }
 
-    /// Try the exact spelling first, then ASCII lowercase. The first
-    /// duplicate entry wins. Non-ASCII bytes are compared as supplied.
+    /// Try the exact spelling, ASCII lowercase, then per-character Unicode
+    /// lowercase. Repeat in that order with all U+2019 replaced by ASCII
+    /// apostrophes. No other normalization or case folding is performed.
+    ///
+    /// At most six distinct sparse searches (up to 65 sequential records
+    /// each) share one 255-byte scratch buffer for variants. Empty queries
+    /// and queries over 255 UTF-8 bytes miss. Skip oversized expansions
+    /// without truncating. The first duplicate wins and errors stop lookup.
     pub fn lookup(&self, word: &str) -> Result<Option<String>, LookupError> {
         if word.is_empty() || word.len() > MAX_WORD_BYTES {
             return Ok(None);
         }
-        let exact = self.find(word.as_bytes())?;
-        let entry = if exact.is_none() && word.bytes().any(|b| b.is_ascii_uppercase()) {
-            let mut lower = [0; MAX_WORD_BYTES];
-            lower[..word.len()].copy_from_slice(word.as_bytes());
-            lower[..word.len()].make_ascii_lowercase();
-            self.find(&lower[..word.len()])?
-        } else {
-            exact
-        };
-        let Some((offset, size)) = entry else {
+        let Some((offset, size)) = self.find_entry(word)? else {
             return Ok(None);
         };
         if size == 0 || u64::from(offset) + u64::from(size) > self.data_len {
@@ -144,6 +141,47 @@ impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
             return Err(LookupError::Definition);
         }
         Ok(Some(definition))
+    }
+
+    fn find_entry(&self, word: &str) -> Result<Option<(u32, u32)>, LookupError> {
+        if let Some(entry) = self.find(word.as_bytes())? {
+            return Ok(Some(entry));
+        }
+        let ascii = word.bytes().any(|b| b.is_ascii_uppercase());
+        // Only a changed non-ASCII scalar can distinguish Unicode lowercase
+        // from the ASCII probe, even when one scalar expands into several.
+        let unicode = word
+            .chars()
+            .any(|c| !c.is_ascii() && c.to_lowercase().ne(core::iter::once(c)));
+        let mut scratch = [0; MAX_WORD_BYTES];
+        for straighten in [false, true] {
+            if straighten && !word.contains('’') {
+                break;
+            }
+            let spelling = word
+                .chars()
+                .map(|c| if straighten && c == '’' { '\'' } else { c });
+            if (straighten || ascii)
+                && let Some(key) = encode(spelling.clone(), &mut scratch)
+            {
+                if straighten && let Some(entry) = self.find(key)? {
+                    return Ok(Some(entry));
+                }
+                if ascii {
+                    key.make_ascii_lowercase();
+                    if let Some(entry) = self.find(key)? {
+                        return Ok(Some(entry));
+                    }
+                }
+            }
+            if unicode
+                && let Some(key) = encode(spelling.flat_map(char::to_lowercase), &mut scratch)
+                && let Some(entry) = self.find(key)?
+            {
+                return Ok(Some(entry));
+            }
+        }
+        Ok(None)
     }
 
     fn find(&self, word: &[u8]) -> Result<Option<(u32, u32)>, LookupError> {
@@ -295,6 +333,16 @@ fn parse_ifo(bytes: &[u8], index_len: u64) -> Result<usize, LookupError> {
     Ok(words as usize)
 }
 
+fn encode(chars: impl Iterator<Item = char>, buf: &mut [u8]) -> Option<&mut [u8]> {
+    let mut len = 0;
+    for c in chars {
+        let end = len + c.len_utf8();
+        c.encode_utf8(buf.get_mut(len..end)?);
+        len = end;
+    }
+    Some(&mut buf[..len])
+}
+
 fn compare(a: &[u8], b: &[u8]) -> Ordering {
     a.iter()
         .map(u8::to_ascii_lowercase)
@@ -386,6 +434,17 @@ mod tests {
     struct Counted<'a> {
         bytes: &'a [u8],
         reads: Cell<usize>,
+        fail_on: Option<usize>,
+    }
+
+    impl<'a> Counted<'a> {
+        fn new(bytes: &'a [u8]) -> Self {
+            Self {
+                bytes,
+                reads: Cell::new(0),
+                fail_on: None,
+            }
+        }
     }
 
     impl ReadAt for Counted<'_> {
@@ -398,10 +457,133 @@ mod tests {
         fn read_exact_at(&self, pos: u64, buf: &mut [u8]) -> Result<(), Self::Error> {
             self.reads.set(self.reads.get() + 1);
             assert!(buf.len() <= READ_BUFFER);
+            if self.fail_on == Some(self.reads.get()) {
+                return Err(LookupError::Io);
+            }
             self.bytes
                 .read_exact_at(pos, buf)
                 .map_err(|_| LookupError::Io)
         }
+    }
+
+    #[test]
+    fn exact_then_ascii_then_unicode_before_straightening_apostrophes() {
+        let variants = [
+            "ÉCOLE’S",
+            "École’s",
+            "école’s",
+            "ÉCOLE'S",
+            "École's",
+            "école's",
+        ];
+        // Remove each winning spelling in turn, retaining all lower priorities.
+        for first in 0..variants.len() {
+            let mut entries: Vec<_> = variants.iter().enumerate().skip(first).collect();
+            entries.sort_by(|a, b| compare(a.1.as_bytes(), b.1.as_bytes()));
+            let mut index = Vec::new();
+            for (i, word) in entries {
+                record(&mut index, word.as_bytes(), i as u32, 1);
+            }
+            let meta = ifo(variants.len() - first, index.len());
+            let dict = StarDict::open(
+                meta.as_bytes(),
+                Counted::new(&index),
+                Counted::new(b"ABCDEF"),
+            )
+            .unwrap();
+            dict.index.reads.set(0);
+            let result = dict.lookup(variants[0]).unwrap().unwrap();
+            assert_eq!(result.as_bytes(), &[b'A' + first as u8]);
+            // This whole index fits in one read per sparse search.
+            assert_eq!(dict.index.reads.get(), first + 1);
+            assert_eq!(dict.data.reads.get(), 1);
+        }
+    }
+
+    #[test]
+    fn probes_only_distinct_spellings_and_keeps_index_byte_order() {
+        let mut index = Vec::new();
+        let words = ["d'art'agnan", "reader's", "école", "ǆ", "κόσμος", "界’s"];
+        for word in words {
+            record(&mut index, word.as_bytes(), 0, 1);
+        }
+        let meta = ifo(words.len(), index.len());
+        let dict =
+            StarDict::open(meta.as_bytes(), Counted::new(&index), Counted::new(b"A")).unwrap();
+        for (query, probes, found) in [
+            ("", 0, false),
+            ("Reader’s", 4, true),
+            ("d’art’agnan", 2, true),
+            ("ÉCOLE", 3, true),
+            ("ǅ", 2, true),
+            ("ΚΌΣΜΟς", 2, true),
+            ("界’s", 1, true),
+            ("界's", 1, false),
+            ("e\u{301}cole", 1, false),
+            ("ÉCOLE’S", 6, false),
+            ("missing", 1, false),
+        ] {
+            dict.index.reads.set(0);
+            dict.data.reads.set(0);
+            let result = dict.lookup(query).unwrap();
+            assert_eq!(result.as_deref(), found.then_some("A"), "{query}");
+            assert_eq!(dict.index.reads.get(), probes, "{query}");
+            assert_eq!(dict.data.reads.get(), usize::from(found), "{query}");
+        }
+    }
+
+    #[test]
+    fn expanding_lowercase_never_matches_a_truncated_prefix() {
+        // U+0130 becomes i plus U+0307, growing by one UTF-8 byte.
+        let prefix = "a".repeat(MAX_WORD_BYTES - 3);
+        let shorter = "a".repeat(MAX_WORD_BYTES - 6);
+        let mut index = Vec::new();
+        record(&mut index, format!("{prefix}ai").as_bytes(), 0, 1);
+        record(&mut index, format!("{prefix}i\u{307}").as_bytes(), 1, 1);
+        record(&mut index, format!("{shorter}i\u{307}'s").as_bytes(), 2, 1);
+        let meta = ifo(3, index.len());
+        let dict = StarDict::open(meta.as_bytes(), Counted::new(&index), &b"ABC"[..]).unwrap();
+        assert_eq!(
+            dict.lookup(&format!("{prefix}İ")).unwrap().as_deref(),
+            Some("B")
+        );
+        for suffix in ["aİ", "İa"] {
+            dict.index.reads.set(0);
+            assert_eq!(dict.lookup(&format!("{prefix}{suffix}")), Ok(None));
+            assert_eq!(dict.index.reads.get(), 1);
+        }
+        // The curly lowercase probe overflows, but the straight one fits.
+        assert_eq!(
+            dict.lookup(&format!("{shorter}İ’s")).unwrap().as_deref(),
+            Some("C")
+        );
+        dict.index.reads.set(0);
+        assert_eq!(dict.lookup(&format!("{shorter}İ’s!")), Ok(None));
+        assert_eq!(dict.index.reads.get(), 0);
+    }
+
+    #[test]
+    fn storage_and_definition_errors_stop_fallback() {
+        let mut index = Vec::new();
+        record(&mut index, b"reader's", 0, 1);
+        record(&mut index, "reader’s".as_bytes(), 1, 1);
+        let meta = ifo(2, index.len());
+        let mut dict = StarDict::open(
+            meta.as_bytes(),
+            Counted::new(&index),
+            Counted::new(b"A\xff"),
+        )
+        .unwrap();
+        dict.index.reads.set(0);
+        dict.index.fail_on = Some(2);
+        assert_eq!(dict.lookup("Reader’s"), Err(LookupError::Io));
+        assert_eq!(dict.index.reads.get(), 2);
+        assert_eq!(dict.data.reads.get(), 0);
+        dict.data.fail_on = Some(1);
+        assert_eq!(dict.lookup("Reader’s"), Err(LookupError::Io));
+        assert_eq!(dict.lookup("Reader’s"), Err(LookupError::Definition));
+        assert_eq!(dict.lookup("reader’s"), Err(LookupError::Definition));
+        assert_eq!(dict.lookup("Reader's").unwrap().as_deref(), Some("A"));
     }
 
     #[test]
@@ -413,10 +595,7 @@ mod tests {
         }
         let data = (0..200).map(|i| b'A' + i % 26).collect::<Vec<_>>();
         let meta = ifo(200, index.len());
-        let counted = || Counted {
-            bytes: &index,
-            reads: Cell::new(0),
-        };
+        let counted = || Counted::new(&index);
         let direct = StarDict::open(meta.as_bytes(), counted(), data.as_slice()).unwrap();
         let mut job =
             StarDict::begin_open(meta.as_bytes(), counted(), data.as_slice(), 1024).unwrap();
@@ -443,6 +622,7 @@ mod tests {
             assert_eq!(direct.lookup(word), resumed.lookup(word), "{word}");
         }
         assert_eq!(resumed.lookup("Café063").unwrap().as_deref(), Some("L"));
+        assert_eq!(resumed.lookup("CAFÉ063").unwrap().as_deref(), Some("L"));
     }
 
     #[test]
@@ -563,10 +743,7 @@ mod tests {
         }
         record(&mut index, max_word.as_bytes(), 0, 1);
         let meta = ifo(193, index.len());
-        let source = Counted {
-            bytes: &index,
-            reads: Cell::new(0),
-        };
+        let source = Counted::new(&index);
         let dict = StarDict::open(meta.as_bytes(), source, &b"AB"[..]).unwrap();
         for i in 0..192 {
             let word = format!("word{i:03}");
@@ -655,10 +832,7 @@ mod tests {
         ] {
             record(&mut index, word, offset, size);
         }
-        let data = Counted {
-            bytes: &data,
-            reads: Cell::new(0),
-        };
+        let data = Counted::new(&data);
         let dict = StarDict::open(ifo(8, index.len()).as_bytes(), index.as_slice(), data).unwrap();
         assert_eq!(dict.lookup("Apple").unwrap().as_deref(), Some("A"));
         assert_eq!(dict.lookup("APPLE").unwrap().as_deref(), Some("B"));
