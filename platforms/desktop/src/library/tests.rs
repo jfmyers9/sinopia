@@ -285,6 +285,12 @@ fn interrupted_rescan_retains_text_order_after_restart() {
     assert_eq!(app.catalog.selected().unwrap().title, format!("{PAGE}.txt"));
 }
 
+// A reopened page with no turns earns a session after one visible
+// millisecond. Optimized rendering can finish before that first tick.
+fn wait_for_reading_tick() {
+    std::thread::sleep(std::time::Duration::from_millis(1));
+}
+
 #[test]
 fn library_reader_shares_typography_and_closes_each_statistics_session() {
     let temp = LibraryDir::new();
@@ -302,6 +308,7 @@ fn library_reader_shares_typography_and_closes_each_statistics_session() {
     browser.command(Back, &frame);
     browser.command(Select, &frame);
     assert_eq!(page, draw(&browser, &mut frame));
+    wait_for_reading_tick();
     assert_eq!(
         browser.shortcut(Shortcut::Statistics, &frame),
         Change::Opened
@@ -883,6 +890,7 @@ fn finished_filter_and_search_do_not_change_a_saved_passage_or_count_turns() {
     assert_eq!(draw(&app, &mut frame), filtered);
     app.command(Select, &frame);
     assert!(draw(&app, &mut frame) == passage);
+    wait_for_reading_tick();
     assert_eq!(press(&mut app, "s", &frame), Change::Opened);
     let title = app.statistics_title().unwrap();
     assert!(
