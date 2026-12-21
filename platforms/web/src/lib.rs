@@ -5,8 +5,8 @@ mod statistics;
 mod sync;
 
 use sinopia_core::{
-    EpubError, EpubLimits, Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader,
-    TextStyle, View,
+    EpubError, EpubLimits, Frame, Input, PixelFormat, ProgressStore, Publication, ReadingPosition,
+    TextReader, TextStyle, View,
     controls::{Cause, Change},
     dictionary::DictionaryOverlay,
     touch::{self, Gesture, PageAction},
@@ -116,6 +116,22 @@ impl Reader {
     pub fn render(&mut self) -> Vec<u8> {
         self.book.render(&mut self.frame);
         self.frame.pixels().to_vec()
+    }
+
+    /// Packed, MSB-first panel snapshot for conformance checks. Mono1 applies
+    /// its cutoff per glyph, which a threshold on blended Gray8 cannot reproduce.
+    pub fn render_mono1(&self) -> Result<Vec<u8>, JsError> {
+        let mut frame = Frame::with_format(
+            self.frame.width() as u16,
+            self.frame.height() as u16,
+            PixelFormat::Mono1,
+            self.frame.pixels().len(),
+        )?;
+        self.book.render(&mut frame);
+        let mut snapshot = Vec::new();
+        snapshot.try_reserve_exact(frame.pixels().len())?;
+        snapshot.extend_from_slice(frame.pixels());
+        Ok(snapshot)
     }
 
     /// Resolve the release without moving or recording a turn. The host
