@@ -19,6 +19,14 @@ use sinopia_core::{
 };
 use sinopia_reader::{Effects, Limits, Refresh, Session};
 
+/// One logical input. Hosts classify contacts in framebuffer coordinates.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Event {
+    Command(Command),
+    #[cfg(feature = "filesystem")]
+    Touch(sinopia_core::touch::Gesture),
+}
+
 /// Simulator defaults match the desktop profiles. A host can supply its own.
 #[derive(Clone, Copy, Debug)]
 pub struct Profile {
@@ -82,7 +90,7 @@ impl<H: Host> Context<'_, H> {
 
     fn next(
         &mut self,
-        commands: &mut impl Iterator<Item = Command>,
+        inputs: &mut impl Iterator<Item = Event>,
         policy: &mut Session,
         screen: &mut ReaderScreen<'_>,
         frame: &Frame,
@@ -92,12 +100,15 @@ impl<H: Host> Context<'_, H> {
         if let Some(library) = &mut self.library
             && let Some(active) = &mut library.tools.active
         {
-            return active.next(commands, screen, frame, _font);
+            return active.next(inputs, screen, frame, _font);
         }
-        commands
-            .next()
-            .map(|key| policy.dispatch(screen, key, frame))
-            .transpose()
+        // The standalone profile supplies only commands.
+        match inputs.next() {
+            Some(Event::Command(key)) => policy.dispatch(screen, key, frame).map(Some),
+            #[cfg(feature = "filesystem")]
+            Some(Event::Touch(_)) => Ok(Some((Change::None, Effects::default()))),
+            None => Ok(None),
+        }
     }
 
     fn draw(
@@ -139,8 +150,15 @@ impl Profile {
             #[cfg(feature = "filesystem")]
             library: None,
         };
-        self.read(book, font, &mut frame, display, context, commands)
-            .map(|(anchor, _)| anchor)
+        self.read(
+            book,
+            font,
+            &mut frame,
+            display,
+            context,
+            commands.into_iter().map(Event::Command),
+        )
+        .map(|(anchor, _)| anchor)
     }
 
     fn size_only<'a>(
@@ -173,7 +191,7 @@ impl Profile {
         frame: &mut Frame,
         display: &mut D,
         mut context: Context<'_, H>,
-        commands: impl IntoIterator<Item = Command>,
+        mut inputs: impl Iterator<Item = Event>,
     ) -> Result<(ReadingPosition, End), Error<D::Error, H::Error>> {
         let id = book.book_id();
         let saved = context.host.load(id).map_err(Error::Store)?;
@@ -213,9 +231,8 @@ impl Profile {
         context.event(id, shown, Cause::Open);
         let mut session = Session::default();
         let result = (|| {
-            let mut commands = commands.into_iter();
             while let Some((change, effects)) = context
-                .next(&mut commands, &mut session, &mut screen, frame, font)
+                .next(&mut inputs, &mut session, &mut screen, frame, font)
                 .map_err(Error::Book)?
             {
                 if change == Change::Exit {
