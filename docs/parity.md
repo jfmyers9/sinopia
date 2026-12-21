@@ -37,7 +37,17 @@ Live KOReader, BookOrbit and tailnet interoperability remain unverified.
 | [Kindle verifier](../platforms/kindle/verify.py) and [Waveshare restart test](../platforms/esp32/tests/waveshare/resume.rs) | Restart, reopen and compare saved state using disposable storage. |
 | [X4 Pro profile](../platforms/desktop/tests/native_resume.py) and [ESP32 verifier](../platforms/esp32/verify.py) | A desktop window can restart at portrait geometry. The headless firmware check compares one sample page against desktop. Neither exercises an X4 Pro board adapter. |
 
-## Next proposed check
+## Round thirteen verification plan
+
+In progress from `32d280f`. Keep the baseline ratings above until the
+checks pass. Separate a software workflow from its physical validation.
+
+| Check | Evidence required |
+| --- | --- |
+| Interactive controls | Native keyboard and pointer input reach the filesystem adapters. |
+| Correctness | A fixed passage, turn count and persisted settings survive restart. A deliberately incorrect result fails. |
+| Consistency | Scripted and interactive runs use the same device code. Compare frames only at identical settings. |
+| Recovery | A failed refresh, interrupted write or bad import leaves the last valid state usable. |
 
 Replay one EPUB session at 480 × 800 with the shared device code. Turn
 once, change type size, look up two words, restart and reopen. Verify a

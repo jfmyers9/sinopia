@@ -9,6 +9,34 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round thirteen · Interactive simulation and confidence · in progress
+
+Start from local `main` at `32d280f`. Run a real book through the
+filesystem adapters from a native window or a script, without connecting
+a reader. Use independent expectations to catch errors shared by hosts.
+Record the limits of each check in the [parity tracker](parity.md).
+
+These assignments apply only to this round. Simulator modules are in
+`platforms/desktop/examples/simulator/`. Integration supplies the common
+interface first. The four modules can then be built and tested separately.
+
+| Owner | Scope | Acceptance check |
+| --- | --- | --- |
+| Reader Experience | Simulator `window.rs` and `window/` | Native resizable window, keyboard and pointer input, bounded delivery, acknowledge displayed frames and cleanly exit. |
+| Library | Simulator `card.rs` and `card/` | Isolate virtual Books and Sinopia folders. Provision a sample or import a local EPUB. Preserve existing files and state across restarts. |
+| Hardware | Simulator `sd.rs`, `sd/` and ESP32 adapter tests | Drive real card sessions with 480 × 800 portrait and 800 × 480 landscape Mono1. Check failed presentation, bounded validation and restart. |
+| Kindle | Simulator `kindle.rs`, `kindle/` and Kindle tests | Run the real filesystem library on both Paperwhite profiles. Exercise keys, presentation failure, restart and persistence. |
+| Reading Statistics | Device history and statistics tests | Replay hidden time and failed presentation using controlled clocks. Catch incorrect counts after recovery. |
+| Dictionaries | Desktop dictionary tests and core dictionary tests | Exercise repeated lookups and damaged entries under a memory budget. Independently check words and definitions. |
+| Web | Web tests | Check a fixed portrait reading scenario against explicit source locations, saves and events. Demonstrate rejection of a wrong expected result. |
+| KOReader Compatibility | KOReader tools and tests | Exercise transfer interruption and stale or ambiguous restores with offline fixtures for both services. Verify the displayed passage independently. |
+| Networking | Desktop networking tests and networking module | Inject truncated or interrupted local downloads. Check recovery through device discovery and preservation of existing files. |
+| Integration | Simulator entry point, scripts, shared expectations, docs, CI | Replay a fixed passage, reflow, repeated lookup, failed presentation and restart. Test deliberate errors and record results per host. |
+
+The X4 Pro profile uses the shared SD reader and surrogate three-button
+input. Physical board compatibility, sleep, battery life and panel quality
+remain unverified. No device operations or live services are part of this round.
+
 ## Round twelve · Offline dictionaries · integrated
 
 All nine sessions started at `bfd2e26` from local `main` at `070c524`.

@@ -40,6 +40,10 @@ sinopia-kosync = { path = "../../tools/koreader/kosync" }
 allocation-counter = "0.8"
 
 [[example]]
+name = "simulator"
+required-features = ["window"]
+
+[[example]]
 name = "sync"
 required-features = ["networking"]
 
