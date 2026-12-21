@@ -4,6 +4,7 @@ import { createLibrary } from './library.mjs';
 import { createStatistics } from './statistics.mjs';
 import { createDictionary } from './dictionary.mjs';
 import { Preferences } from './preferences.mjs';
+import { createPositionReview } from './position.mjs';
 import init, { EpubBook, Reader, library_matches } from './sinopia_web.js';
 
 const $ = id => document.getElementById(id);
@@ -30,6 +31,20 @@ const library = createLibrary({
 });
 const statistics = createStatistics({ root: $('statistics-panel'), notify });
 const dictionary = createDictionary({ root: $('dictionary-panel'), notify });
+const positions = createPositionReview({
+  get: $,
+  current: () => !restoring && source instanceof EpubBook ? { source, reader, anchor } : undefined,
+  layout: target => makeLayout(canvas.width, canvas.height, typeSettings(), target),
+  apply(next, byte) {
+    // A reviewed restore is silent, just like resuming the same EPUB.
+    cancelIndex();
+    reader.free();
+    reader = next;
+    chapter = reader.chapter;
+    anchor = byte;
+    updatePages();
+  },
+});
 
 function visibility() {
   const visible = !away && !document.hidden && !tools.open && $('settings').hidden && !restoring;
@@ -40,7 +55,7 @@ function visibility() {
   statistics.visible(visible);
 }
 
-const panels = { library, statistics, dictionary };
+const panels = { library, statistics, dictionary, 'import-position': positions };
 for (const [key, panel] of Object.entries(panels)) {
   $(key).onclick = () => {
     finishDialog();
@@ -60,6 +75,10 @@ function finishDialog() {
   if (tools.open || !activeTool) return;
   if (activeTool === 'dictionary') dictionary.close();
   if (activeTool === 'statistics') statistics.dismiss();
+  if (activeTool === 'import-position') {
+    positions.dismiss();
+    $('type').focus();
+  }
   $(activeTool + '-panel').hidden = true;
   activeTool = undefined;
   visibility();
@@ -68,6 +87,10 @@ tools.onclose = finishDialog;
 document.addEventListener('visibilitychange', visibility);
 window.addEventListener('pagehide', () => {
   away = true;
+  if (activeTool === 'import-position') {
+    positions.dismiss();
+    tools.close();
+  }
   statistics.close();
   pendingOpen = !!reader;
 });
@@ -103,6 +126,7 @@ function withProgress(action) {
 }
 
 const exportPosition = $('export-position');
+const importPosition = $('import-position');
 exportPosition.onclick = () => {
   if (restoring || !(source instanceof EpubBook)) return;
   let url;
@@ -229,30 +253,30 @@ function typeSettings() {
   return { size, face: $('face').value, margin: Number($('margin').value), spacing: $('spacing').value };
 }
 
+const scale = 2;
+function makeLayout(width, height, { size, spacing, face, margin }, target) {
+  const gap = Math.round(size * scale * Number(spacing));
+  return source instanceof EpubBook
+    ? source.layout(width, height, scale * size, margin, gap, target, face)
+    : new Reader(source, width, height, scale * size, margin, gap, $('frontispiece').offsetHeight * scale, face);
+}
+
 function layout(opening = false) {
   if (source === undefined) return;
-  const scale = 2;
   const width = viewport.clientWidth * scale;
   const height = viewport.clientHeight * scale;
   if (!width || !height) return;
   let next, prefs;
   try {
-    const inset = $('frontispiece').offsetHeight * scale;
-    const make = ({ size: px, spacing, face, margin }) => {
-      const gap = Math.round(px * scale * Number(spacing));
-      return source instanceof EpubBook
-        ? source.layout(width, height, scale * px, margin, gap, chapter, face)
-        : new Reader(source, width, height, scale * px, margin, gap, inset, face);
-    };
     if (opening && source instanceof EpubBook) prefs = preferences.get(source.book_id);
     const initial = prefs ?? typeSettings();
-    next = make(initial);
+    next = makeLayout(width, height, initial, chapter);
     if (opening && !prefs) {
       // A plain-text identity is available once the reader has decoded it.
       prefs = preferences.get(next.book_id);
       if (Object.keys(initial).some(key => prefs[key] !== initial[key])) {
         next.free();
-        next = make(prefs);
+        next = makeLayout(width, height, prefs, chapter);
       }
     }
   } catch (error) {
@@ -261,9 +285,13 @@ function layout(opening = false) {
   }
   if (prefs) applyPreferences(prefs);
   if (opening) {
+    positions.forget();
     statistics.close();
     pendingOpen = true;
   }
+  // A resize scheduled before this layout would replace the fresh reader
+  // during an otherwise unchanged position review.
+  clearTimeout(layoutTimer);
   cancelIndex();
   reader?.free();
   reader = next;
@@ -300,7 +328,7 @@ function present(reflow) {
     if (!pendingOpen) statistics.event(reader, reader.event);
   }
   if (!reflow || reader.needs_refresh) draw();
-  exportPosition.disabled = !(source instanceof EpubBook);
+  importPosition.disabled = exportPosition.disabled = !(source instanceof EpubBook);
   $('dictionary').disabled = $('statistics').disabled = false;
   visibility();
 }
@@ -310,7 +338,7 @@ function updatePages(reflow = false) {
   total = reader.index_more(0);
   present(reflow);
   if (restoring) {
-    exportPosition.disabled = true;
+    importPosition.disabled = exportPosition.disabled = true;
     $('dictionary').disabled = $('statistics').disabled = true;
     visibility();
     pixels = undefined;
@@ -352,7 +380,7 @@ function openBook(book, filename, { title = '', file = null, sample = false } = 
   }
   if (previous instanceof EpubBook) previous.free();
   $('contents').hidden = !epub;
-  exportPosition.hidden = !epub;
+  importPosition.hidden = exportPosition.hidden = !epub;
   progress.setAttribute('aria-label', epub ? 'Go to page in chapter' : 'Go to page');
   $('chapters').replaceChildren();
   const bookTitle = epub ? book.title || filename : filename;
@@ -392,6 +420,7 @@ function navigate(action) {
     controls();
   }
   if (reader.event) {
+    positions.forget();
     preview = false;
     statistics.event(reader, reader.event);
   }
@@ -560,7 +589,7 @@ document.ondrop = event => {
 
 new ResizeObserver(() => {
   clearTimeout(layoutTimer);
-  if (canvas.width !== viewport.clientWidth * 2 || canvas.height !== viewport.clientHeight * 2) {
+  if (canvas.width !== viewport.clientWidth * scale || canvas.height !== viewport.clientHeight * scale) {
     layoutTimer = setTimeout(layout, 100);
   }
 }).observe(viewport);

@@ -88,6 +88,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
           Download reading position
         </button>
+        <button id="import-position" type="button" aria-label="Import reading position" aria-haspopup="dialog" hidden disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M4 16v4h16v-4"/></svg>
+          Import reading position
+        </button>
       </section>
       <button id="expand" aria-label="Enter full screen" title="Enter full screen">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg>
@@ -131,6 +135,28 @@
     <div id="library-panel" hidden></div>
     <div id="statistics-panel" hidden></div>
     <div id="dictionary-panel" hidden></div>
+    <div id="import-position-panel" hidden>
+      <p>Choose <strong id="position-name"></strong> for this EPUB. Review the passage before replacing your saved position.</p>
+      <div class="position-actions">
+        <button id="position-choose" type="button">Choose position file</button>
+        <input id="position-file" type="file" accept=".position" hidden>
+        <button id="position-undo" type="button" hidden>Undo last import</button>
+      </div>
+      <h3>Current position</h3>
+      <p id="position-current"></p>
+      <div role="status">
+        <p id="position-status"></p>
+        <div id="position-preview" hidden>
+          <h3 id="position-heading"></h3>
+          <p id="position-target"></p>
+          <blockquote id="position-excerpt" dir="auto"></blockquote>
+        </div>
+      </div>
+      <div class="position-actions">
+        <button id="position-cancel" type="button">Cancel</button>
+        <button id="position-apply" type="button" disabled>Use position</button>
+      </div>
+    </div>
     <p id="tool-error" role="alert" hidden></p>
   </dialog>
   <div id="drop" hidden>Drop an EPUB or text file to read</div>
