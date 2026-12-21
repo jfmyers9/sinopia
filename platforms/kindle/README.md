@@ -21,7 +21,9 @@ profiles. It opens a book, turns to a passage inside a chapter, enlarges the
 type, returns to the shelf and quits. It renames the EPUB, puts a different
 book at the old name, and launches a fresh process with the same state.
 Reopening the renamed EPUB must preserve the exact passage anchor and match
-the reflowed desktop reference pixel for pixel. A second trace applies
+the reflowed desktop reference pixel for pixel. The verifier marks the
+second book in separate processes and checks all four combinations of
+Favourite and Finished while preserving recents and progress. A second trace applies
 Liberation Sans with custom margins and line gap, cancels a switch back to
 Serif and compares the result with desktop. Desktop CI runs the verifier
 on Linux and macOS.
@@ -49,6 +51,27 @@ The second run leaves the resumed page in `$state/screen.pgm`. Replace
 `pw5` with `pw6` or `examples` with a local EPUB directory. For interactive
 use, omit the pipe and enter one lowercase command per line. On the shelf,
 `up`/`down` or `left`/`right` move focus, `select` opens and `back` exits.
+
+### Shelf actions
+
+On the shelf, `menu` opens actions for the focused book. Use `up` and
+`down` to move, `select` to choose, and `back` or `menu` to dismiss.
+Enter each command on its own line.
+
+| From the shelf | Result |
+| --- | --- |
+| `menu select` | Toggle Favourite and return to the same row. |
+| `menu down select` | Toggle Finished and return to the same row. |
+| `menu down down select` | Show Statistics without starting a reading session. |
+
+Marks are independent and follow the publication ID across copies and
+renames. Repeat either toggle to undo it. The shelf shows marks in place
+of Saved until both are cleared. Actions leave progress, typography and
+recent order alone. A successful toggle saves before the shelf redraws.
+A storage failure displays a message that you can dismiss with `back`.
+
+### Reading controls
+
 On a reading page, `left` and `right` turn pages. Use `menu` for Aa and
 `up` for reading tools. Inside tools, use `up` and `down` to move and
 `select` to choose. Statistics is first, Dictionary second and Back last.
@@ -56,7 +79,7 @@ Page gestures are ignored while tools are open. Use `back` to dismiss a
 tool or Aa, then `back` again to return to the shelf. EOF keeps the last
 frame. Restart to rescan after renames.
 
-In the filesystem library, `menu` or `select` opens Aa. Use `up` and `down`
+While reading, `menu` or `select` opens Aa. Use `up` and `down`
 to move between Size, Font, Margins, Line gap, Apply and Cancel. Use
 `left` and `right` to adjust a field. `select` on a field or Apply commits
 the draft. `back` or selecting Cancel discards it. For example,
@@ -79,7 +102,12 @@ after validation finishes, so Back can cancel menu selection or dismiss
 the result but cannot interrupt a blocking check. Tools, shelf and book
 reuse one frame. Tool state and validation buffers are additional memory.
 
+### Storage and limits
+
 The optional `filesystem` feature uses the shared five-file EPUB shelf.
+The simulator refreshes marks and progress labels for up to five rows when
+entering the shelf or changing pages. It reuses the current frame to draw
+the actions menu. Moving menu focus does no progress or mark file I/O.
 After a successful first frame, the simulator remembers up to four book
 IDs in `recent.ids`. The current shelf keeps its focus. On the next launch
 the most recently displayed books come first, even after a rename, followed
@@ -92,14 +120,14 @@ can revisit names from the start, and filtering can walk the whole directory.
 Opening tries up to five copies under the caller's EPUB limits. Cancellation
 is between commands. The reader and shelf share one frame.
 
-The shelf marks existing positions as Saved. Positions use
+Unmarked books with existing positions show Saved. Positions use
 `FileProgressStore`. After a changed layout reaches the display, the reader
 writes the legacy per-book size in `sizes/`, then passes the full settings to
 `sinopia_device::typography` under the same publication ID. When no supplementary
 settings are available, the legacy size still applies. An unusable layout
 falls back to the primary face at the legacy size, then the profile default,
 without rewriting preferences.
-Use one process per state directory. A display or save error ends the run.
+Use one process per state directory. A display error or a failed reader save ends the run.
 The filesystem tests use Python 3 to repack a second local fixture.
 
 ## Host contract

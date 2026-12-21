@@ -4,9 +4,9 @@ use alloc::{boxed::Box, format, string::ToString};
 use sinopia_core::{
     BookId, Display, EpubError, Frame, Input, ProgressStore, Publication, ReadingPosition,
     TextError,
-    controls::{Cause, Command, LibraryRow, TypeSettings, draw_library},
+    controls::{Cause, Change, Command, LibraryRow, TypeSettings, draw_library},
 };
-use sinopia_device::typography;
+use sinopia_device::{shelf::Actions, typography};
 use sinopia_reader::Limits;
 use sinopia_storage::{FileProgressStore, FileReader, fat, library::EpubShelf};
 use std::{
@@ -94,7 +94,25 @@ impl Library {
         &self.shelf
     }
 
-    fn draw(&self, frame: &mut Frame, font: &[u8], message: Option<&str>) -> Result<(), TextError> {
+    // Read progress when the window changes or a reader returns, never on paint.
+    fn statuses(&self) -> [&'static str; 5] {
+        core::array::from_fn(
+            |i| match self.shelf.books().get(i).and_then(|book| book.id) {
+                None => "Unavailable",
+                Some(id) if matches!(self.host.load(id), Ok(Some(_))) => "Saved",
+                _ => "",
+            },
+        )
+    }
+
+    fn draw(
+        &self,
+        frame: &mut Frame,
+        font: &[u8],
+        message: Option<&str>,
+        actions: &Actions,
+        statuses: &[&'static str; 5],
+    ) -> Result<(), TextError> {
         let books = self.shelf.books();
         if books.is_empty() {
             let row = LibraryRow {
@@ -111,14 +129,10 @@ impl Library {
                 status: "",
             }
         }; 5];
-        for (row, book) in rows.iter_mut().zip(books) {
+        for (i, (row, book)) in rows.iter_mut().zip(books).enumerate() {
             row.title = &book.title;
             row.detail = &book.author;
-            row.status = match book.id {
-                None => "Unavailable",
-                Some(id) if matches!(self.host.load(id), Ok(Some(_))) => "Saved",
-                _ => "",
-            };
+            row.status = actions.status(i, statuses[i]);
         }
         let page = format!(
             "Page {}{}",
@@ -135,8 +149,12 @@ impl Library {
             &rows[..books.len()],
             Some(self.shelf.focus()),
             &page,
-            message.unwrap_or("↑ ↓ Browse    Select Open    Back Exit"),
-        )
+            message.unwrap_or("↑↓ Move   Menu Actions   Select Open   Back Exit"),
+        )?;
+        if actions.active() {
+            actions.draw(frame, font)?;
+        }
+        Ok(())
     }
 
     // The directory can change after enumeration. Only hand the reader a
@@ -181,19 +199,31 @@ impl Library {
         let mut frame = limits
             .frame(profile.width, profile.height)
             .map_err(Error::Frame)?;
+        // A new run starts at the shelf even after EOF or a failed modal refresh.
+        let mut actions = Actions::new(self.tools.root());
+        actions.refresh(&self.shelf);
+        let mut statuses = self.statuses();
         let mut last = None;
         let mut message = None;
         let mut redraw = true;
         loop {
             if redraw {
-                self.draw(&mut frame, font, message.take())
+                self.draw(&mut frame, font, message.take(), &actions, &statuses)
                     .map_err(|e| Error::Book(EpubError::Layout(e)))?;
                 display.present(&frame).map_err(Error::Display)?;
                 self.tools.visibility(true);
             }
-            redraw = match commands.next() {
-                None | Some(Command::Back) => break,
-                Some(Command::Select) => {
+            let Some(key) = commands.next() else { break };
+            let page = self.shelf.page_number();
+            // Shelf actions never enter the reading session or consume a book turn.
+            redraw = match key {
+                key if actions.active() => matches!(
+                    actions.command(key, &mut self.shelf),
+                    Change::Opened | Change::Closed | Change::Redraw
+                ),
+                Command::Menu => actions.open(&self.shelf) == Change::Opened,
+                Command::Back => break,
+                Command::Select => {
                     if self.shelf.selected().is_none() {
                         false
                     } else if let Some(book) = self.selected(limits) {
@@ -216,21 +246,26 @@ impl Library {
                         if matches!(end, End::InputEnded) {
                             break;
                         }
+                        statuses = self.statuses();
                         true
                     } else {
                         message = Some("Cannot open book. Check files and restart.");
                         true
                     }
                 }
-                Some(Command::Up | Command::Left) => {
+                Command::Up | Command::Left => {
                     self.shelf.step(Input::Previous).map_err(Error::Store)?
                 }
-                Some(Command::Down | Command::Right) => {
+                Command::Down | Command::Right => {
                     self.shelf.step(Input::Next).map_err(Error::Store)?
                 }
-                Some(Command::Turn(input)) => self.shelf.step(input).map_err(Error::Store)?,
-                Some(Command::Menu) => false,
+                Command::Turn(input) => self.shelf.step(input).map_err(Error::Store)?,
             };
+            // Both ordinary navigation and an action can move the shelf cursor.
+            if self.shelf.page_number() != page {
+                actions.refresh(&self.shelf);
+                statuses = self.statuses();
+            }
         }
         Ok(last)
     }

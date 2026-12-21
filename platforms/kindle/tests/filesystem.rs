@@ -568,3 +568,6 @@ fn rejected_face_refresh_keeps_default_layout_and_does_not_create_a_size_record(
         .unwrap();
     assert!(reopened.frames[1] == panel.frames[1]);
 }
+
+#[path = "filesystem/actions.rs"]
+mod actions;
