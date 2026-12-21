@@ -32,9 +32,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustc --version
+      - run: python3 -B tools/test_architecture.py
+      - run: python3 tools/check_architecture.py
       - run: rustup target add thumbv7em-none-eabi
-      - run: cargo check --locked -p sinopia-core -p sinopia-reader -p sinopia-storage -p sinopia-statistics -p sinopia-esp32 -p sinopia-kindle --target thumbv7em-none-eabi
-      - run: cargo check --locked -p sinopia-reader --all-features --target thumbv7em-none-eabi
+      - run: cargo check --locked -p sinopia-core -p sinopia-reader -p sinopia-storage -p sinopia-statistics -p sinopia-esp32 -p sinopia-kindle -p sinopia-fonts --target thumbv7em-none-eabi
+      - run: cargo check --locked -p sinopia-core -p sinopia-reader --all-features --target thumbv7em-none-eabi
 
   web:
     runs-on: ubuntu-latest
