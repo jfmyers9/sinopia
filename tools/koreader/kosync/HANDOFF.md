@@ -32,6 +32,66 @@ Using remote returns a review warning because the mapping is synthetic.
 Pushing sends a second GET, then one PUT to the in-memory BookOrbit fixture.
 A final pull shows the same position. No invocation persists any state.
 
+## Seekable SD review
+
+Enable the core `sync` feature. Borrow an immutable `sinopia_core::ReadAt`
+and supply a cancellation check that stays true once triggered. The same
+source can be reused without changing a cursor.
+
+```rust
+let limits = sinopia_core::EpubLimits::embedded();
+let cancelled = || false; // Replace with the host cancellation flag.
+let path = xpointer::encode_at(&source, position, limits, cancelled)?;
+if let Some(path) = path {
+    assert_eq!(xpointer::resolve_at(&source, &path, limits, cancelled)?, Some(position));
+}
+```
+
+Both functions return `Result<Option<_>, EpubError>`. An unrepresentable
+anchor or unsupported path returns `Ok(None)`. Propagate errors, including
+cancelled reads. Never substitute a percentage after a failed read. The
+wrapper `xpointer::bounded(&source, &cancelled)` also fits
+`Publication::with_limits` for computing `location::fraction` and the
+streaming book ID. These core helpers work with `no_std` plus `alloc`.
+
+For an explicit host review, build `Local` from
+`Document::fingerprint_at(&source, cancelled)?`, the saved position, the
+fraction above and its actual modification time. Then use
+`client.pull_epub_at(&local, &source, limits, cancelled)?`. This reads the
+whole linear spine in windows to verify the fraction. An unresolved
+pointer can require two more passes for an approximate preview. Each
+XPointer conversion reads metadata and one selected chapter. No whole
+EPUB or chapter buffer is required. Recheck the reader snapshot before
+any change, serialize writers and keep storage immutable during each call.
+
+- Keep local by dropping the preview. Send an exact position only through
+  the existing explicit decision and freshness checks.
+- After confirmation, call
+  `preview.apply_remote_at(&current, book_id, &source, limits, cancelled, &mut store)`.
+  A percentage estimate carries no XPointer and cannot authorize a PUT. Reopen at the saved position.
+- For an issued undo token use
+  `undo.undo_at(live_position, &source, limits, cancelled, &mut store)`.
+  Both operations recheck document, book and saved position. The
+  separate manual TSV importer still requires the entire EPUB slice
+  and manual raw-prefix validation can collect a chapter.
+
+Reads are capped at 512 bytes. Conversion also polls before each 4 KiB of
+expanded chapter data, including when DEFLATE needs no further input.
+Location scans poll through storage reads. The host must cancel its own
+transport. This host client uses `std` and a supplied sender. It does not
+install networking in firmware or initiate requests on ordinary opens.
+
+Run `cargo test --locked --offline --test protocol seekable -- --nocapture`
+in this directory. The file-backed test replays the [recorded crengine
+paths](../interop/crengine.tsv) across both DOM versions and rejects
+non-linear Contents. The constrained fixture has 1,250,000 bytes of
+repeated prose plus markup and an unrelated 4 MiB ZIP member. It disables
+chapter collection, limits additional Rust heap to 128 KiB for conversion
+and 192 KiB for a scripted review, and checks cancellation during inflation.
+The host measurement excludes fixture generation, existing inputs, stack,
+allocator overhead and filesystem caches. It is fixture-specific and does
+not establish a worst-case heap budget or a physical device measurement.
+
 ## Import a manually verified passage map
 
 Use [`verified_passages(input, epub)`](src/verified.rs) only with a trusted,
