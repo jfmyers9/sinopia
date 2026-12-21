@@ -95,7 +95,7 @@ fn bad_origins_empty_accounts_and_cancellation_do_not_connect() {
 }
 
 #[test]
-fn review_without_map_explains_how_to_restore() {
+fn unknown_pointer_previews_an_estimate_without_sending_or_saving() {
     let card = Card::new();
     let count = fixture(account_response, |origin| {
         let note = review_account(
@@ -107,11 +107,11 @@ fn review_without_map_explains_how_to_restore() {
             &Cancellation::default(),
             ACCOUNT,
             &mut |details, items| {
-                assert_eq!(items, ["Keep"]);
+                assert_eq!(items, ["Keep", "Jump near this % locally"]);
                 let text = details.join(" ");
                 safe(&text);
-                assert!(text.contains("Remote 3.00%") && text.contains("Review only"));
-                assert!(text.contains("passage map verified in KOReader"));
+                assert!(text.contains("Remote 3.00%") && text.contains("Approximate"));
+                assert!(text.contains("went missing") && text.contains("Upload disabled"));
                 Ok(0)
             },
         )
@@ -169,4 +169,58 @@ fn explicit_review_has_no_push_or_event_time_and_rechecks_before_restore() {
             if stale { "2:0:55" } else { "2:1:439" }
         );
     }
+}
+
+#[test]
+fn in_app_set_now_checks_the_remote_again_and_sends_the_local_epub_pointer() {
+    let card = Card::new();
+    let count = fixture(
+        |index, request| {
+            if index < 3 {
+                let body = account_response(index, request);
+                if index == 0 {
+                    return body;
+                }
+                return reply(
+                    "200 OK",
+                    &format!(
+                        r#"{{"document":"{DIGEST}","progress":"/body/DocFragment[2]/body/p[1]/em/text().0","percentage":0.03}}"#
+                    ),
+                );
+            }
+            assert_eq!(index, 3);
+            assert!(request.starts_with("PUT /api/v1/koreader/syncs/progress HTTP/"));
+            assert!(request.contains("/DocFragment[3]/"));
+            assert!(request.contains(r#""device_id":"sinopia-"#));
+            assert!(request.contains(r#""timestamp":"#));
+            assert!(!request.contains(r#""timestamp":0"#));
+            assert!(!request.contains("private-password"));
+            reply(
+                "200 OK",
+                &format!(r#"{{"document":"{DIGEST}","timestamp":300}}"#),
+            )
+        },
+        |origin| {
+            let note = review_account(
+                origin,
+                &card.epub,
+                card.root.path(),
+                true,
+                None,
+                &Cancellation::default(),
+                ACCOUNT,
+                &mut |details, items| {
+                    assert_eq!(items, ["Keep", "Use remote", "Set BookOrbit to local now"]);
+                    let text = details.join(" ");
+                    safe(&text);
+                    assert!(text.contains("sea went missing") && text.contains("new event"));
+                    Ok(2)
+                },
+            )
+            .unwrap();
+            assert!(note.contains("acknowledged"));
+        },
+    );
+    assert_eq!(count, 4);
+    assert_eq!(fs::read(&card.save).unwrap(), b"2:1:439");
 }

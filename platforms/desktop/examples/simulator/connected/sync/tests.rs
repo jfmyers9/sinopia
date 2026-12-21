@@ -152,7 +152,7 @@ fn verified_decisions_include_immediate_undo_on_both_stores() {
 }
 
 #[test]
-fn no_map_or_unknown_remote_allows_only_keep_even_with_a_bad_menu_index() {
+fn a_bad_menu_index_cannot_apply_an_estimate_or_bypass_an_explicit_map() {
     for missing in [true, false] {
         let card = Card::new();
         fs::write(
@@ -169,15 +169,16 @@ fn no_map_or_unknown_remote_allows_only_keep_even_with_a_bad_menu_index() {
                 options,
                 &Cancellation::default(),
                 &mut |details, items| {
-                    assert_eq!(items, ["Keep"]);
                     let text = details.join(" ");
-                    assert!(text.contains("Remote 3.00%") && text.contains("Review only"));
-                    assert!(text.contains(if missing {
-                        "No verified map"
+                    assert!(text.contains("Remote 3.00%"));
+                    if missing {
+                        assert_eq!(items, ["Keep", "Jump near this % locally"]);
+                        assert!(text.contains("Approximate") && text.contains("Upload disabled"));
                     } else {
-                        "Remote is unmapped"
-                    }));
-                    Ok(1)
+                        assert_eq!(items, ["Keep"]);
+                        assert!(text.contains("Remote is unmapped"));
+                    }
+                    Ok(99)
                 },
                 settings,
             )

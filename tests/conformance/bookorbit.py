@@ -161,6 +161,38 @@ def trial(device):
 
 
 class BookOrbit(unittest.TestCase):
+    def test_x4_to_paperwhite_and_back_with_no_map(self):
+        # Two independent cards and readers share only the disposable peer.
+        # The server starts inside an inline emphasis. Its percentage is
+        # intentionally inconsistent to detect a percentage-based restore.
+        with trial("x4-pro") as card, TemporaryDirectory() as second:
+            kindle = Trial(Path(second), "pw6", card.server)
+            card.server.remote.update(percentage=0.84)
+            pull = REVIEW + " down select down select select select"
+            send = REVIEW + " down down select down select select"
+            reads = [("GET", AUTH), ("GET", PULL), ("GET", PULL)]
+            card.run("right")
+            self.assertEqual(card.run(pull), reads)
+            self.assertEqual(card.save.read_text(), "2:0:54")
+            self.assertTrue(passage(card.save.read_text()).startswith("sea went missing"))
+            card.run("right")
+            first = card.save.read_text()
+            self.assertEqual(card.run(send), [*reads, ("PUT", PUSH)])
+            self.assertNotEqual(card.server.sent["progress"], REMOTE)
+            kindle.run("select right right")
+            self.assertNotEqual(kindle.save.read_text(), first)
+            self.assertEqual(kindle.run(pull), reads)
+            self.assertEqual(kindle.save.read_text(), first)
+            kindle.run("select right")
+            second_save = kindle.save.read_text()
+            self.assertNotEqual(second_save, first)
+            self.assertEqual(kindle.run(send), [*reads, ("PUT", PUSH)])
+            self.assertEqual(card.run(pull), reads)
+            self.assertEqual(card.save.read_text(), second_save)
+            self.assertEqual(card.run(""), [])
+            self.assertEqual(card.save.read_text(), second_save)
+            self.assertEqual((card.turns(), kindle.turns()), (2, 3))
+
     def test_download_turn_review_reopen(self):
         for profile, (_, _, _, chapter, offset, text) in PROFILES.items():
             with self.subTest(profile=profile), trial(profile) as session:

@@ -554,3 +554,6 @@ mod restore;
 
 #[path = "protocol/verified.rs"]
 mod verified;
+
+#[path = "protocol/epub.rs"]
+mod epub;
