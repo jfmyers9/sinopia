@@ -394,6 +394,12 @@ same base name. For example, two sets use these files.
 /Sinopia/dictionary2.ifo   /Sinopia/dictionary2.idx   /Sinopia/dictionary2.dict
 ```
 
+To try the two [sample dictionaries](../../tools/dictionaries/README.md),
+run `python3 tools/dictionaries/sample.py target/tide-dictionaries` from
+the repository root with a fresh output directory. Copy the six files
+into empty slots as shown above. Open *The Tide Clock* from the card and
+compare **Harbour** in **Dictionary 1** and **Dictionary 2**.
+
 The remaining slots are `dictionary3` and `dictionary4`. Use uncompressed
 StarDict 2.4.2 or 3.0.0 with 32-bit offsets and plain UTF-8 definitions
 (`sametypesequence=m`). Eject the card safely, insert it with power off

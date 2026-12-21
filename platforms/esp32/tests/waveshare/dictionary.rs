@@ -2,8 +2,12 @@ use super::{
     super::card::rewrite_epub, Button::Tools, Card, Change, DOWN, EPUB, HoldMiddle, Middle,
     Simulator, UP, checksum, framebuffer, saves,
 };
-use sinopia_core::{controls::Command, dictionary::DictionaryOverlay};
+use sinopia_core::{
+    controls::Command,
+    dictionary::{DictionaryOverlay, StarDict},
+};
 use sinopia_fonts::SERIF;
+use sinopia_storage::MemoryReader;
 use std::{fs, path::Path};
 
 // Pad the two sorted headwords so validation needs three 64-record steps.
@@ -180,20 +184,35 @@ fn dictionary_matches_unicode_case_and_curly_apostrophe_in_an_sd_epub() {
         "The Green Buoy",
         "ÉCOLE Reader’s",
     );
-    install(
-        &state,
-        "dictionary",
-        [("reader's", "Possessive"), ("école", "School")],
+    let generator =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/dictionaries/sample.py");
+    assert!(
+        std::process::Command::new("python3")
+            .arg(generator)
+            .arg(&state)
+            .status()
+            .unwrap()
+            .success()
     );
+    // Compare the rendered variants with exact headwords in the first
+    // generated set, independent of the wording of the sample definitions.
+    let file = |ext| MemoryReader(fs::read(state.join(format!("dictionary.{ext}"))).unwrap());
+    let words = StarDict::open(file("ifo"), file("idx"), file("dict")).unwrap();
+    let school = words.lookup("école").unwrap().unwrap();
+    let possessive = words.lookup("reader's").unwrap().unwrap();
+    drop(words);
     let mut sim = Simulator::boot(&card);
     for _ in 0..2 {
         assert_eq!(sim.press(DOWN), Change::Turned);
     }
     visit(&mut sim, &state, |sim| {
-        validate(sim);
-        definition(sim, 0, "ÉCOLE", "School");
+        assert_eq!(sim.press(Middle), Change::Redraw);
+        assert!(sim.session.tools().loading());
+        assert_eq!(sim.poll(), Change::Redraw);
+        assert!(!sim.session.tools().loading());
+        definition(sim, 0, "ÉCOLE", &school);
         assert_eq!(sim.press(Middle), Change::Redraw);
         assert_eq!(sim.press(DOWN), Change::Redraw);
-        definition(sim, 1, "Reader’s", "Possessive");
+        definition(sim, 1, "Reader’s", &possessive);
     });
 }
