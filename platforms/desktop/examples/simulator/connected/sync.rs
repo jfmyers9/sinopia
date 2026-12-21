@@ -1,5 +1,6 @@
 //! BookOrbit review for a stopped, single-writer simulator card.
-//! The menu owner confirms each choice. Only display failures escape as I/O errors.
+//! The menu owner confirms each choice. Reviews propagate display failures.
+//! Sign-in checks return errors safe for the setup menu.
 #[path = "../../sync/session.rs"]
 mod session;
 #[cfg(test)]
@@ -8,10 +9,74 @@ mod tests;
 use session::{Completion, Failure, Options, Prompts, local::Snapshot, transport::Network};
 use sinopia::networking::Cancellation;
 use sinopia_core::ReadingPosition;
-use sinopia_kosync::{Decision, Preview, Relation, Sender, Service};
-use std::{env, io, path::Path};
+use sinopia_kosync::{Decision, Error, Preview, Relation, Sender, Service, TransportError};
+use std::{
+    env,
+    io::{self, ErrorKind},
+    path::Path,
+};
 
-type Ask<'a> = dyn FnMut(&[String], &[&str]) -> io::Result<usize> + 'a;
+pub type Ask<'a> = dyn FnMut(&[String], &[&str]) -> io::Result<usize> + 'a;
+
+/// Check only the KOReader account. No card, map or progress route is involved.
+pub fn check(origin: &str, credentials: (&str, &str), cancel: &Cancellation) -> io::Result<()> {
+    let sender =
+        session::transport::sender(origin, Network::Standard, cancel.clone()).map_err(|_| {
+            io::Error::new(
+                ErrorKind::InvalidInput,
+                "Check the BookOrbit server address.",
+            )
+        })?;
+    session::authorize(sender, Service::BookOrbit, credentials, "")
+        .map(|_| ())
+        .map_err(|error| {
+            let (kind, message) = match error {
+                Error::Credentials => (
+                    ErrorKind::PermissionDenied,
+                    "Check the KOReader username and password.",
+                ),
+                Error::Transport(TransportError::Cancelled) => {
+                    (ErrorKind::Interrupted, "Sign-in check cancelled.")
+                }
+                Error::Transport(TransportError::Timeout) => {
+                    (ErrorKind::TimedOut, "BookOrbit sign-in timed out.")
+                }
+                Error::Transport(TransportError::Offline) => (
+                    ErrorKind::NotConnected,
+                    "Could not reach BookOrbit. Check the server address and connection.",
+                ),
+                _ => (
+                    ErrorKind::InvalidData,
+                    "BookOrbit could not confirm the KOReader account.",
+                ),
+            };
+            io::Error::new(kind, message)
+        })
+}
+
+/// In-app setup supplies only a sync account. Never import a shell account,
+/// device ID or event time into this review, even for an empty credential.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Simulator review contract plus explicit account"
+)]
+pub fn review_account(
+    origin: &str,
+    epub: &Path,
+    state: &Path,
+    fat: bool,
+    map: Option<&Path>,
+    cancel: &Cancellation,
+    credentials: (&str, &str),
+    ask: &mut Ask<'_>,
+) -> io::Result<String> {
+    let options = bookorbit(origin, epub, state, fat, map);
+    run(options, cancel, ask, |key| match key {
+        "SINOPIA_SYNC_USER" => Ok(credentials.0.to_owned()),
+        "SINOPIA_SYNC_PASSWORD" => Ok(credentials.1.to_owned()),
+        _ => Err(env::VarError::NotPresent),
+    })
+}
 
 pub fn review(
     origin: &str,
@@ -136,7 +201,12 @@ impl Prompts for Menu<'_, '_> {
             Relation::RemoteNewer => "The remote position is newer.",
         };
         details.push(status.into());
-        if mapped.send && !push_ready {
+        if !self.has_map {
+            details.push("A percentage cannot identify the exact passage.".into());
+            details.push(
+                "To restore, supply a passage map verified in KOReader for this EPUB.".into(),
+            );
+        } else if mapped.send && !push_ready {
             details.push("Push needs device ID and time.".into());
         } else if mapped.receive && !mapped.send {
             details.push("No verified local mapping.".into());
