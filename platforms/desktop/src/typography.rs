@@ -17,6 +17,31 @@ use std::{
 const FILE: &str = "typography-v1";
 const MAX_SETTINGS: usize = 8192;
 
+struct Builtin {
+    key: &'static str,
+    name: &'static str,
+    bytes: &'static [u8],
+}
+
+const BUILTINS: &[Builtin] = &[
+    Builtin {
+        key: "builtin:serif",
+        name: "Liberation Serif",
+        bytes: DEFAULT_FONT,
+    },
+    Builtin {
+        key: "builtin:sans",
+        name: "Liberation Sans",
+        bytes: include_bytes!("../assets/fonts/LiberationSans-Regular.ttf"),
+    },
+];
+
+#[derive(Debug, PartialEq, Eq)]
+enum Face {
+    Builtin(usize),
+    File(PathBuf),
+}
+
 pub fn settings_dir() -> Option<PathBuf> {
     if let Some(path) = env::var_os("SINOPIA_SETTINGS_DIR").filter(|p| !p.is_empty()) {
         return Some(path.into());
@@ -38,6 +63,8 @@ pub fn settings_dir() -> Option<PathBuf> {
 pub struct Overrides {
     /// Save Aa changes under the current BookId and leave global defaults alone.
     pub per_book: bool,
+    /// Bundled face selected by --typeface (0 Serif, 1 Sans).
+    pub builtin: Option<usize>,
     pub font: Option<PathBuf>,
     pub size: Option<u16>,
     pub margin: Option<u16>,
@@ -47,6 +74,7 @@ pub struct Overrides {
 impl Overrides {
     pub fn any(&self) -> bool {
         self.per_book
+            || self.builtin.is_some()
             || self.font.is_some()
             || self.size.is_some()
             || self.margin.is_some()
@@ -62,9 +90,9 @@ impl Overrides {
     }
 }
 
-// One line of decimal pixel values followed by an optional absolute font path.
+// One line of decimal pixel values followed by a stable face key or absolute path.
 // The path is the entire remainder, including any spaces or newlines.
-fn read_settings(dir: &Path) -> Option<(TextStyle, Option<PathBuf>)> {
+fn read_settings(dir: &Path) -> Option<(TextStyle, Face)> {
     let mut record = String::new();
     File::open(dir.join(FILE))
         .ok()?
@@ -84,19 +112,28 @@ fn read_settings(dir: &Path) -> Option<(TextStyle, Option<PathBuf>)> {
     if style.font_size == 0 || values.next().is_some() {
         return None;
     }
-    if !font.is_empty() && !Path::new(font).is_absolute() {
+    let face = if font.is_empty() {
+        // Legacy v1 records used an empty path for Liberation Serif.
+        Face::Builtin(0)
+    } else if font.starts_with("builtin:") {
+        // Retain size and spacing even if a newer build saved an unknown face.
+        Face::Builtin(
+            BUILTINS
+                .iter()
+                .position(|face| face.key == font)
+                .unwrap_or(0),
+        )
+    } else if Path::new(font).is_absolute() {
+        Face::File(font.into())
+    } else {
         return None;
-    }
-    Some((style, (!font.is_empty()).then(|| font.into())))
+    };
+    Some((style, face))
 }
 
-fn save_settings(dir: &Path, style: TextStyle, font: Option<&Path>) -> io::Result<()> {
-    let path = font
-        .unwrap_or(Path::new(""))
-        .to_str()
-        .ok_or(io::ErrorKind::InvalidInput)?;
+fn save_settings(dir: &Path, style: TextStyle, font: &str) -> io::Result<()> {
     let record = format!(
-        "{} {} {}\n{path}",
+        "{} {} {}\n{font}",
         style.font_size, style.margin, style.line_gap
     );
     if record.len() > MAX_SETTINGS {
@@ -156,7 +193,7 @@ fn book_dir(dir: &Path, id: BookId) -> PathBuf {
 
 pub struct Typography {
     directory: Option<PathBuf>,
-    // The bundled font always has index zero. Files start at one.
+    // File indices follow the fixed set of bundled faces.
     files: Vec<FontFile>,
     global: Cell<TypeSettings>,
     books: Option<BookSettings>,
@@ -171,6 +208,12 @@ impl Typography {
         options: Overrides,
         directory: Option<PathBuf>,
     ) -> Result<Self> {
+        if options.builtin.is_some() && options.font.is_some() {
+            return Err("--typeface and --font cannot be combined".into());
+        }
+        if options.builtin.is_some_and(|i| i >= BUILTINS.len()) {
+            return Err("unknown bundled typeface".into());
+        }
         let directory = directory.map(std::path::absolute).transpose()?;
         let saved = directory.as_deref().and_then(read_settings);
         let (saved_style, saved_font) = saved.unzip();
@@ -187,14 +230,23 @@ impl Typography {
                 }
             }
         }
-        let saved_font = saved_font.flatten().filter(|path| path.is_file());
+        let (builtin, saved_path) = match saved_font {
+            Some(Face::Builtin(index)) => (index, None),
+            Some(Face::File(path)) if path.is_file() => (0, Some(path)),
+            _ => (0, None),
+        };
+        let builtin = options.builtin.unwrap_or(builtin);
         let explicit = options.font.as_ref().map(std::path::absolute).transpose()?;
-        paths.extend(saved_font.iter().cloned());
+        paths.extend(saved_path.iter().cloned());
         paths.extend(explicit.iter().cloned());
         paths.sort();
         paths.dedup();
 
-        let selected = explicit.as_ref().or(saved_font.as_ref());
+        let selected = if options.builtin.is_some() {
+            None
+        } else {
+            explicit.as_ref().or(saved_path.as_ref())
+        };
         let files: Vec<_> = paths
             .into_iter()
             .map(|path| FontFile {
@@ -226,7 +278,7 @@ impl Typography {
             match file.load().map_err(Into::into).and_then(resolve) {
                 Ok(style) => {
                     current = Some(TypeSettings {
-                        font: index + 1,
+                        font: BUILTINS.len() + index,
                         style,
                     })
                 }
@@ -242,8 +294,8 @@ impl Typography {
         let current = match current {
             Some(settings) => settings,
             None => TypeSettings {
-                font: 0,
-                style: resolve(DEFAULT_FONT)?,
+                font: builtin,
+                style: resolve(BUILTINS[builtin].bytes)?,
             },
         };
         Ok(Self {
@@ -263,6 +315,10 @@ impl Typography {
         let first = self.books.as_ref().and_then(|books| books.extra.get());
         let extra = std::iter::successors(first, |entry| entry.next.get()).map(|entry| &entry.file);
         self.files.iter().chain(extra)
+    }
+
+    fn font_file(&self, index: usize) -> Option<&FontFile> {
+        self.fonts().nth(index.checked_sub(BUILTINS.len())?)
     }
 
     /// Initial layout before the book identity is known. Never inherits a
@@ -291,18 +347,21 @@ impl Typography {
         let mut settings = if let Some(applied) = books.applied.borrow().get(&id) {
             *applied
         } else {
-            let Some((style, path)) = self
+            let Some((style, face)) = self
                 .directory
                 .as_ref()
                 .and_then(|dir| read_settings(&book_dir(dir, id)))
             else {
                 return global;
             };
-            let font = if books.options.font.is_some() {
+            let font = if books.options.font.is_some() || books.options.builtin.is_some() {
                 global.font
             } else {
-                path.filter(|p| p.is_file())
-                    .map_or(0, |path| self.book_font(books, path))
+                match face {
+                    Face::Builtin(index) => index,
+                    Face::File(path) if path.is_file() => self.book_font(books, path),
+                    Face::File(_) => 0,
+                }
             };
             TypeSettings {
                 font,
@@ -336,9 +395,9 @@ impl Typography {
     #[cfg(feature = "window")]
     fn book_font(&self, books: &BookSettings, path: PathBuf) -> usize {
         if let Some(index) = self.files.iter().position(|file| file.path == path) {
-            return index + 1;
+            return BUILTINS.len() + index;
         }
-        let mut index = self.files.len() + 1;
+        let mut index = BUILTINS.len() + self.files.len();
         let mut slot = &books.extra;
         while let Some(entry) = slot.get() {
             if entry.file.path == path {
@@ -369,11 +428,14 @@ impl Typography {
     }
 
     fn save(&self, dir: &Path, settings: TypeSettings) {
-        let font = settings
-            .font
-            .checked_sub(1)
-            .and_then(|i| self.fonts().nth(i))
-            .map(|file| file.path.as_path());
+        let Some(font) = BUILTINS
+            .get(settings.font)
+            .map(|face| face.key)
+            .or_else(|| self.font_file(settings.font)?.path.to_str())
+        else {
+            eprintln!("sinopia: cannot save font path");
+            return;
+        };
         if let Err(error) = save_settings(dir, settings.style, font) {
             eprintln!("sinopia: could not save typography: {error}");
         }
@@ -382,25 +444,24 @@ impl Typography {
 
 impl TypeCatalog for Typography {
     fn font_count(&self) -> usize {
-        self.fonts().count() + 1
+        BUILTINS.len() + self.fonts().count()
     }
 
     fn font_name(&self, index: usize) -> &str {
-        if index == 0 {
-            return "Liberation Serif";
+        if let Some(face) = BUILTINS.get(index) {
+            return face.name;
         }
-        self.fonts()
-            .nth(index - 1)
+        self.font_file(index)
             .and_then(|file| file.path.file_stem())
             .and_then(|name| name.to_str())
             .unwrap_or("Custom")
     }
 
     fn font_bytes(&self, index: usize) -> Option<&[u8]> {
-        if index == 0 {
-            return Some(DEFAULT_FONT);
+        if let Some(face) = BUILTINS.get(index) {
+            return Some(face.bytes);
         }
-        self.fonts().nth(index - 1)?.load().ok()
+        self.font_file(index)?.load().ok()
     }
 
     fn applied(&self, settings: TypeSettings) {
