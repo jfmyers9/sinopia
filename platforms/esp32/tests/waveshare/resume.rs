@@ -14,6 +14,9 @@ use sinopia_esp32::{
 use sinopia_storage::FileProgressStore;
 use std::{fs, iter::repeat_n, path::Path};
 
+#[path = "overview.rs"]
+mod overview;
+
 const UP: Button = Button::Page(Input::Previous);
 const DOWN: Button = Button::Page(Input::Next);
 

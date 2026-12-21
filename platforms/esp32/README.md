@@ -212,6 +212,19 @@ To find another book, choose **Next favourite**, **Next finished** or
 Middle on **Continue** to check the next window. The search wraps once.
 Hold Middle to cancel without moving the highlight.
 
+For saved reading totals across the card, open **Book actions**, press
+Down six times to highlight **All books** and tap Middle. Each tap checks
+up to 16 entries in `/Sinopia/statistics/`. If **Continue** appears, tap
+Middle again to scan the next batch. Hold Middle or hold Up and Down
+together to cancel and return to the same library row. Tap Middle on the
+completed summary or an error to dismiss it.
+
+**All books** counts saved history once per book ID, even after a rename.
+It shows sessions, turns and active time without assigning calendar dates.
+Unsaved activity and the bundled sample are excluded. The scan keeps a
+directory cursor and running totals alongside the five-file shelf, reuses
+the reading framebuffer and waits for input between batches.
+
 For a card book, tap Middle to open **Aa** on **Size** (12–64 px).
 Hold Up and Down together, then release both, to move through **Font**,
 **Margins**, **Line gap** and back to **Size**. Choose Liberation Serif
@@ -341,6 +354,12 @@ drives the real button sampler, shelf, SD-backed session and panel driver
 with a temporary card directory and a recording bus. After a power cycle
 and rename, it selects the EPUB from the shelf and checks the saved size,
 exact passage anchor and pixels sent to both display planes.
+
+To run just the [All books checks](tests/waveshare/overview.rs), use
+`cargo test --locked --offline -p sinopia-esp32 --features sdcard --test waveshare all_books`.
+They compare the highlighted book's statistics with the card totals after
+turning a page in a different book. They also exercise restart after a
+rename, both cancellation gestures and an unreadable statistics directory.
 
 [ESP32-S3 QEMU](https://github.com/espressif/esp-toolchain-docs/blob/main/qemu/README.md)
 lacks SDMMC, the PMIC and the panel. The hardware build should fall back
