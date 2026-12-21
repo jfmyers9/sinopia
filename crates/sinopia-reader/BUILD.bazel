@@ -8,6 +8,7 @@ rust_library(
         "//platforms/desktop:__pkg__",
         "//platforms/esp32:__pkg__",
         "//platforms/kindle:__pkg__",
+        "//platforms/web:__pkg__",
     ],
     deps = ["//crates/sinopia-core:sinopia_core"],
 )

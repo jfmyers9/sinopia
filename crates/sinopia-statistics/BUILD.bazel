@@ -14,3 +14,15 @@ rust_library(
         "@crates//crc32fast",
     ],
 )
+
+rust_library(
+    name = "web",
+    crate_name = "sinopia_statistics",
+    srcs = glob(["src/**/*.rs"]),
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//platforms/web:__pkg__"],
+    deps = [
+        "//crates/sinopia-core:sinopia_core",
+        "@crates//crc32fast",
+    ],
+)

@@ -47,3 +47,24 @@ crate.from_specs(
     cargo_lockfile = "//:Cargo.desktop.lock",
 )
 use_repo(crate, "desktop")
+
+crate.spec(repositories = ["web"], package = "wasm-bindgen", version = "=0.2.129")
+crate.from_specs(
+    name = "web",
+    cargo_lockfile = "//:Cargo.web.lock",
+)
+use_repo(crate, "web")
+
+bindgen_cli = use_repo_rule("//platforms/web:repositories.bzl", "bindgen_cli")
+bindgen_cli(name = "bindgen_cli", version = "0.2.129")
+
+bazel_dep(name = "rules_nodejs", version = "6.7.7")
+node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
+node.toolchain(node_version = "24.18.1")
+use_repo(node, "nodejs")
+
+playwright = use_repo_rule("//platforms/web:repositories.bzl", "playwright")
+playwright(
+    name = "playwright",
+    lock = "//platforms/web:e2e/package-lock.json",
+)

@@ -236,3 +236,10 @@ sh_test(
     tags = ["local", "manual"],
     target_compatible_with = ["@platforms//os:linux"],
 )
+
+filegroup(
+    name = "web_reference",
+    testonly = True,
+    srcs = [":sinopia_headless"],
+    visibility = ["//platforms/web:__pkg__"],
+)

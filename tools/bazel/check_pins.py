@@ -1,4 +1,4 @@
-"""Keep Bazel's portable and desktop registry pins aligned with Cargo."""
+"""Keep Bazel's registry pins aligned with Cargo."""
 
 from pathlib import Path
 import sys
@@ -20,7 +20,7 @@ def pins(name):
 def main():
     cargo = pins("Cargo.lock")
     failed = False
-    for lock in ("Cargo.Bazel.lock", "Cargo.desktop.lock"):
+    for lock in ("Cargo.Bazel.lock", "Cargo.desktop.lock", "Cargo.web.lock"):
         resolved = pins(lock)
         if not resolved:
             print(f"No registry dependencies found in {lock}", file=sys.stderr)

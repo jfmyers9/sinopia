@@ -16,3 +16,16 @@ rust_library(
         "//vendor/tinyzip",
     ],
 )
+
+rust_library(
+    name = "web",
+    crate_name = "sinopia_storage",
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = ["web"],
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//platforms/web:__pkg__"],
+    deps = [
+        "//crates/sinopia-core:sinopia_core",
+        "@web//wasm-bindgen",
+    ],
+)

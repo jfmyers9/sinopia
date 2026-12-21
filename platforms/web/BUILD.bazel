@@ -1,0 +1,78 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("@rules_rust//rust:defs.bzl", "rust_shared_library")
+load(":site.bzl", "web_site")
+
+rust_shared_library(
+    name = "sinopia_web",
+    srcs = glob(["src/**/*.rs"]),
+    rustc_flags = ["-Funsafe-code"],
+    target_compatible_with = ["@platforms//cpu:wasm32"],
+    deps = [
+        "//crates/sinopia-core:sinopia_core",
+        "//crates/sinopia-fonts:sinopia_fonts",
+        "//crates/sinopia-reader:sinopia_reader",
+        "//crates/sinopia-statistics:web",
+        "//crates/sinopia-storage:web",
+        "@web//wasm-bindgen",
+    ],
+)
+
+web_site(
+    name = "web",
+    assets = glob(["public/*"]) + ["//:sample_book", "//:sample_text"],
+    font_license = "//crates/sinopia-fonts:license",
+    wasm = ":sinopia_web",
+)
+
+sh_binary(
+    name = "serve",
+    srcs = ["e2e/serve.py"],
+    args = ["--directory", "$(rootpath :web)", "--port", "8044"],
+    data = [":web"],
+)
+
+sh_test(
+    name = "node_tests",
+    srcs = ["node_tests.sh"],
+    args = ["$(rootpath @nodejs//:node_bin)", "$(rootpath :web)"],
+    data = glob(["*.test.mjs", "public/*"]) + [
+        ":web",
+        "//:reading_trace",
+        "//:sample_book",
+        "//crates/sinopia-fonts:faces",
+        "//platforms/desktop:web_reference",
+        "@nodejs//:node_bin",
+    ],
+    env = {"SINOPIA_TEST_DESKTOP": "$(rootpath //platforms/desktop:web_reference)"},
+)
+
+_PLAYWRIGHT = [
+    "@nodejs//:node_bin",
+    "@playwright//:modules",
+    "@playwright//:node_modules/playwright/cli.js",
+]
+
+_CLI = ["$(rootpath @nodejs//:node_bin)", "$(rootpath @playwright//:node_modules/playwright/cli.js)"]
+
+sh_binary(
+    name = "install_chromium",
+    srcs = ["e2e/install_chromium.sh"],
+    args = _CLI,
+    data = _PLAYWRIGHT,
+    tags = ["manual"],
+)
+
+sh_test(
+    name = "browser_tests",
+    srcs = ["e2e/browser_tests.sh"],
+    args = _CLI + ["$(rootpath :web)"],
+    data = _PLAYWRIGHT + glob(["e2e/*.mjs"]) + [
+        ":web",
+        "e2e/serve.py",
+        "//:sample_book",
+        "//:sample_text",
+    ],
+    env_inherit = ["HOME", "PLAYWRIGHT_BROWSERS_PATH"],
+    tags = ["local", "manual"],
+)

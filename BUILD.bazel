@@ -16,12 +16,12 @@ platform(
 
 filegroup(
     name = "sample_book",
-    testonly = True,
     srcs = ["examples/the-tide-clock.epub"],
     visibility = [
         "//platforms/desktop:__pkg__",
         "//platforms/esp32:__pkg__",
         "//platforms/kindle:__pkg__",
+        "//platforms/web:__pkg__",
     ],
 )
 
@@ -32,5 +32,14 @@ filegroup(
         "examples/the-tide-clock.txt",
         "tests/conformance/page-turns.txt",
     ],
-    visibility = ["//platforms/desktop:__pkg__"],
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//platforms/web:__pkg__",
+    ],
+)
+
+filegroup(
+    name = "sample_text",
+    srcs = ["examples/the-tide-clock.txt"],
+    visibility = ["//platforms/web:__pkg__"],
 )
