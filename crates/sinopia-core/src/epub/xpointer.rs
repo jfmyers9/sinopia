@@ -5,18 +5,22 @@
 //!
 //! Each synchronous call parses the bounded ZIP index and package, then
 //! streams one XHTML resource to EOF (including CRC and sibling checks).
-//! Default EPUB limits apply, including 4096 spine references and 8 MiB
-//! expanded per chapter. In addition to the shared decoder and metadata,
+//! Storage variants take caller limits. All spine references count toward
+//! the spine cap, including non-linear ones. Drop the ZIP index and package
+//! before inflating the chapter. In addition to the shared decoder,
 //! retain at most 64 open levels with 64 distinct child names each (64 bytes
 //! per name), one 1 KiB path and the flow's current output. No chapter copy,
 //! DOM or per-character index. Child lookup costs at most 64 comparisons
-//! per element. Schedule or cancel between calls, outside the display loop.
+//! per element. Cancellation is checked before each 512-byte storage request,
+//! at OPF events, and every 4096 expanded chapter bytes. Metadata sorting and
+//! XML tokens are synchronous within reader limits. Run off the display loop.
 use super::{
     Borrowed, Epub, EpubError, EpubLimits, Event, Files, Result,
+    inflate::{BLOCK, EntryReader},
     xhtml::{Flow, Output},
     xml::Fragments,
 };
-use crate::ReadingPosition;
+use crate::{ReadAt, ReadingPosition};
 use alloc::{string::String, vec::Vec};
 use core::fmt::Write;
 
@@ -127,28 +131,116 @@ struct Found {
     pointer: String,
 }
 
+/// Borrow stable storage with sector-sized reads. This also works as the
+/// source for [crate::Publication::with_limits] when computing percentages.
+/// Return true to cancel. Read errors and cancellation abort the operation.
+pub fn bounded<'a, R: ReadAt>(
+    source: &'a R,
+    cancelled: &'a impl Fn() -> bool,
+) -> impl ReadAt<Error = &'static str> + 'a {
+    struct Storage<'a, R, C>(&'a R, &'a C);
+    impl<R: ReadAt, C: Fn() -> bool> ReadAt for Storage<'_, R, C> {
+        type Error = &'static str;
+
+        fn size(&self) -> core::result::Result<u64, Self::Error> {
+            check(self.1)?;
+            self.0.size().map_err(|_| "EPUB size unavailable")
+        }
+
+        fn read_exact_at(
+            &self,
+            mut at: u64,
+            bytes: &mut [u8],
+        ) -> core::result::Result<(), Self::Error> {
+            for sector in bytes.chunks_mut(512) {
+                check(self.1)?;
+                self.0
+                    .read_exact_at(at, sector)
+                    .map_err(|_| "EPUB read failed")?;
+                at = at
+                    .checked_add(sector.len() as u64)
+                    .ok_or("invalid offset")?;
+            }
+            Ok(())
+        }
+    }
+    Storage(source, cancelled)
+}
+
+fn check(cancelled: &impl Fn() -> bool) -> core::result::Result<(), &'static str> {
+    if cancelled() {
+        Err("EPUB scan cancelled")
+    } else {
+        Ok(())
+    }
+}
+
+fn storage(message: &'static str) -> EpubError {
+    EpubError::Storage(message.into())
+}
+
 /// Resolve a text character start. Omitted indices require unique siblings.
 pub fn resolve(epub: &[u8], pointer: &str) -> Option<ReadingPosition> {
-    Some(convert(epub, Target::parse(pointer)?).ok()?.position)
+    resolve_at(&epub, pointer, EpubLimits::default(), || false)
+        .ok()
+        .flatten()
 }
 
 /// Produce an explicitly indexed path, including singleton nodes.
 pub fn encode(epub: &[u8], position: ReadingPosition) -> Option<String> {
-    let target = Target::Local {
-        chapter: position.chapter? as usize,
-        byte: usize::try_from(position.byte_offset).ok()?,
-    };
-    Some(convert(epub, target).ok()?.pointer)
+    encode_at(&epub, position, EpubLimits::default(), || false)
+        .ok()
+        .flatten()
 }
 
-fn convert(epub: &[u8], target: Target<'_>) -> Result<Found> {
-    let limits = EpubLimits::default();
+/// Resolve against an immutable seekable EPUB. Unsupported and ambiguous
+/// pointers return Ok(None). A storage error (including cancellation), CRC
+/// failure or exhausted budget must abort review, never yield an estimate.
+pub fn resolve_at(
+    source: &impl ReadAt,
+    pointer: &str,
+    limits: EpubLimits,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<ReadingPosition>> {
+    let Some(target) = Target::parse(pointer) else {
+        return Ok(None);
+    };
+    Ok(convert(source, target, limits, &cancelled)?.map(|found| found.position))
+}
+
+/// Encode a character start using the same storage and failure rules as
+/// [resolve_at]. Generated layout bytes and partial scalars return Ok(None).
+pub fn encode_at(
+    source: &impl ReadAt,
+    position: ReadingPosition,
+    limits: EpubLimits,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<String>> {
+    let (Some(chapter), Ok(byte)) = (position.chapter, usize::try_from(position.byte_offset))
+    else {
+        return Ok(None);
+    };
+    let target = Target::Local {
+        chapter: chapter as usize,
+        byte,
+    };
+    Ok(convert(source, target, limits, &cancelled)?.map(|found| found.pointer))
+}
+
+fn convert(
+    source: &impl ReadAt,
+    target: Target<'_>,
+    limits: EpubLimits,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Option<Found>> {
+    let epub = bounded(source, cancelled);
     let archive = tinyzip::Archive::open(Borrowed(&epub))?;
     let mut files = Files::new(&epub, &archive, limits)?;
     let (mut fragments, mut linear) = (0, 0);
     let mut selected = None;
     let mut spine = false;
     let (_, paths) = Epub::metadata_with::<_, true>(&mut files, |event| {
+        check(cancelled).map_err(storage)?;
         if let Event::Open(tag) = event {
             if tag.name == "spine" {
                 if spine || tag.parent != "package" {
@@ -174,30 +266,54 @@ fn convert(epub: &[u8], target: Target<'_>) -> Result<Found> {
         }
         Ok(())
     })?;
-    if fragments != paths.len()
-        || paths.iter().any(|path| !files.contains(path))
-        || fragments != 1 && matches!(target, Target::Remote { fragment: None, .. })
-    {
+    if fragments != paths.len() || paths.iter().any(|path| !files.contains(path)) {
         return Err(EpubError::Package);
     }
-    let (chapter, fragment) = selected.ok_or(EpubError::Chapter)?;
+    if fragments != 1 && matches!(target, Target::Remote { fragment: None, .. }) {
+        return Ok(None);
+    }
+    let Some((chapter, fragment)) = selected else {
+        return Ok(None);
+    };
+    // Files::blocks charges its input to the metadata budget. The selected
+    // chapter has its own limit, even when it is larger than all metadata.
+    let resource = files.resource(&paths[fragment - 1])?;
+    drop(paths);
+    drop(files);
+    let mut reader = EntryReader::new(&resource, limits.chapter_bytes)?;
+    let read = |at, bytes: &mut [u8]| epub.read_exact_at(at, bytes).map_err(storage);
+    let mut block = Vec::new();
+    block
+        .try_reserve_exact(BLOCK)
+        .map_err(|_| EpubError::Limit)?;
+    block.resize(BLOCK, 0);
     let mut scan = Scan::default();
     let mut xml = Fragments::default();
-    files.blocks(&paths[fragment - 1], limits.chapter_bytes, |block, done| {
-        xml.feed_with::<true>(block, done, |event| scan.event(&target, fragment, event))
-    })?;
+    loop {
+        check(cancelled).map_err(storage)?;
+        let (n, done) = reader.read(&read, &mut block)?;
+        match xml.feed_with::<true>(&block[..n], done, |event| {
+            scan.event(&target, fragment, event)
+        }) {
+            Err(EpubError::Xml) => return Ok(None),
+            result => result?,
+        }
+        if done {
+            break;
+        }
+    }
+    check(cancelled).map_err(storage)?;
     scan.flow.finish()?;
     if scan.pending_space {
-        return Err(EpubError::Chapter);
+        return Ok(None);
     }
-    let (byte, pointer) = scan.found.ok_or(EpubError::Chapter)?;
-    Ok(Found {
+    Ok(scan.found.map(|(byte, pointer)| Found {
         position: ReadingPosition {
             chapter: Some(chapter as u32),
             byte_offset: byte as u64,
         },
         pointer,
-    })
+    }))
 }
 
 // Only ancestors of the current node are retained. Each parent counts its
