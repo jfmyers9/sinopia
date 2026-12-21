@@ -1,4 +1,8 @@
 //! Policy for interactive desktop reading. Exports bypass this view entirely.
+pub mod statistics;
+mod summary;
+use summary::Summary;
+
 use crate::{DEFAULT_FONT, window::WindowView};
 use sinopia_core::{
     BookId, Frame, ProgressStore, Publication, ReadingPosition, View,
@@ -36,12 +40,13 @@ impl ProgressStore for LocalProgress {
     }
 }
 
+fn configured(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 pub fn local_store() -> Option<LocalProgress> {
-    let configured = |name| {
-        env::var_os(name)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
     if let Some(dir) =
         configured("SINOPIA_PROGRESS_DIR").or_else(|| configured("RUSTLE_PROGRESS_DIR"))
     {
@@ -50,6 +55,14 @@ pub fn local_store() -> Option<LocalProgress> {
             previous: None,
         });
     }
+    let (current, previous) = state_dirs()?;
+    Some(LocalProgress {
+        current: FileProgressStore::new(current.join("progress")),
+        previous: Some(FileProgressStore::new(previous.join("progress"))),
+    })
+}
+
+fn state_dirs() -> Option<(PathBuf, PathBuf)> {
     let (root, name, previous) =
         if let Some(dir) = configured("XDG_STATE_HOME").filter(|p| p.is_absolute()) {
             (dir, "sinopia", "rustle")
@@ -65,10 +78,7 @@ pub fn local_store() -> Option<LocalProgress> {
                 (home.join(".local/state"), "sinopia", "rustle")
             }
         };
-    Some(LocalProgress {
-        current: FileProgressStore::new(root.join(name).join("progress")),
-        previous: Some(FileProgressStore::new(root.join(previous).join("progress"))),
-    })
+    Some((root.join(name), root.join(previous)))
 }
 
 pub fn resume_epub<S: ProgressStore<Error: Display>>(
@@ -91,15 +101,30 @@ pub fn resume_epub<S: ProgressStore<Error: Display>>(
     }
 }
 
+pub trait EventSink {
+    fn receive(&mut self, event: ReadingEvent);
+    fn summary(&self) -> Option<Summary> {
+        None
+    }
+}
+
+impl<F: FnMut(ReadingEvent)> EventSink for F {
+    fn receive(&mut self, event: ReadingEvent) {
+        self(event);
+    }
+}
+
 pub struct ReadingView<'a, S, F> {
     screen: ReaderScreen<'a>,
     store: Option<S>,
     events: F,
-    started: Instant,
+    started: Option<Instant>,
+    now: Box<dyn Fn() -> Instant + 'a>,
     occluded: bool,
+    summary: Option<Summary>,
 }
 
-impl<'a, S: ProgressStore<Error: Display>, F: FnMut(ReadingEvent)> ReadingView<'a, S, F> {
+impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
     pub fn new(
         mut screen: ReaderScreen<'a>,
         store: Option<S>,
@@ -124,8 +149,10 @@ impl<'a, S: ProgressStore<Error: Display>, F: FnMut(ReadingEvent)> ReadingView<'
             screen,
             store,
             events,
-            started: Instant::now(),
+            started: None,
+            now: Box::new(Instant::now),
             occluded: false,
+            summary: None,
         };
         if explicit_start {
             view.save();
@@ -142,31 +169,60 @@ impl<'a, S: ProgressStore<Error: Display>, F: FnMut(ReadingEvent)> ReadingView<'
     }
 
     fn emit(&mut self, cause: Cause) {
-        let now = Instant::now();
-        if cause == Cause::Open {
-            self.started = now;
+        let now = (self.now)();
+        if cause == Cause::Open && self.started.is_none() {
+            self.started = Some(now);
         }
-        (self.events)(ReadingEvent {
+        let Some(started) = self.started else { return };
+        self.events.receive(ReadingEvent {
             book: self.screen.reader().book_id(),
             position: self.screen.anchor(),
-            elapsed: now.duration_since(self.started),
+            elapsed: now.duration_since(started),
             cause,
         });
     }
 }
 
-impl<S: ProgressStore<Error: Display>, F: FnMut(ReadingEvent)> WindowView
-    for ReadingView<'_, S, F>
-{
+impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<'_, S, F> {
     fn content(&self) -> &dyn View {
         self.screen.reader()
     }
 
+    fn toggle_statistics(&mut self) -> Change {
+        if self.summary.take().is_some() {
+            if !self.occluded {
+                self.emit(Cause::Shown);
+            }
+            return Change::Closed;
+        }
+        if self.screen.menu_open() || self.occluded || self.started.is_none() {
+            return Change::None;
+        }
+        // Settle the visible interval before taking the snapshot.
+        self.emit(Cause::Hidden);
+        self.summary = self.events.summary();
+        if self.summary.is_none() {
+            self.emit(Cause::Shown);
+            return Change::None;
+        }
+        Change::Opened
+    }
+
+    fn statistics_title(&self) -> Option<String> {
+        self.summary.as_ref().map(Summary::title)
+    }
+
     fn menu_open(&self) -> bool {
-        self.screen.menu_open()
+        self.summary.is_some() || self.screen.menu_open()
     }
 
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
+        if self.summary.is_some() {
+            return match command {
+                Command::Select | Command::Back => self.toggle_statistics(),
+                _ => Change::None,
+            };
+        }
         let change = self.screen.handle(command, frame).unwrap_or_else(|error| {
             eprintln!("sinopia: could not update page: {error}");
             Change::None
@@ -207,6 +263,11 @@ impl<S: ProgressStore<Error: Display>, F: FnMut(ReadingEvent)> WindowView
     fn draw(&self, frame: &mut Frame) {
         if let Err(error) = self.screen.render(frame, DEFAULT_FONT) {
             eprintln!("sinopia: could not draw menu: {error}");
+        }
+        if let Some(summary) = &self.summary
+            && let Err(error) = summary.draw(frame)
+        {
+            eprintln!("sinopia: could not draw statistics: {error}");
         }
     }
 }

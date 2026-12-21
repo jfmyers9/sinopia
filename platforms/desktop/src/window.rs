@@ -79,6 +79,12 @@ pub trait WindowView {
         self.content().render(frame);
     }
     fn lifecycle(&mut self, _cause: Cause) {}
+    fn toggle_statistics(&mut self) -> Change {
+        Change::None
+    }
+    fn statistics_title(&self) -> Option<String> {
+        None
+    }
     fn menu_open(&self) -> bool {
         false
     }
@@ -118,6 +124,16 @@ fn key_command(key: &Key) -> Option<Command> {
     })
 }
 
+pub(crate) fn handle_key(view: &mut dyn WindowView, key: &Key, frame: &Frame) -> Change {
+    if matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("s")) {
+        return view.toggle_statistics();
+    }
+    match key_command(key) {
+        Some(command) => view.command(command, frame),
+        None => Change::None,
+    }
+}
+
 struct App<'a> {
     profile: String,
     view: &'a mut dyn WindowView,
@@ -128,13 +144,16 @@ struct App<'a> {
 }
 
 fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
+    if let Some(summary) = view.statistics_title() {
+        return summary;
+    }
     if view.menu_open() {
         return "Aa  •  ← / → size  •  ↑ / ↓ focus  •  Enter select  •  Esc cancel".into();
     }
     let view = view.content();
     if let Some(page) = view.page_number() {
         return format!(
-            "Page {page}  •  {}  •  A for type size",
+            "Page {page}  •  {}  •  A for type size  •  S for statistics",
             view.chapter_title().unwrap_or("Sinopia")
         );
     }
@@ -175,7 +194,7 @@ impl ApplicationHandler for App<'_> {
         let Some(screen) = &mut self.screen else {
             return;
         };
-        let command = match event {
+        let change = match event {
             WindowEvent::Occluded(hidden) => {
                 self.view
                     .lifecycle(if hidden { Cause::Hidden } else { Cause::Shown });
@@ -193,10 +212,7 @@ impl ApplicationHandler for App<'_> {
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && !event.repeat =>
             {
-                let Some(command) = key_command(&event.logical_key) else {
-                    return;
-                };
-                command
+                handle_key(self.view, &event.logical_key, &self.frame)
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_x = Some(position.x);
@@ -212,15 +228,16 @@ impl ApplicationHandler for App<'_> {
                 ..
             } => {
                 let Some(x) = self.cursor_x else { return };
-                if x < f64::from(screen.window.inner_size().width) / 2.0 {
-                    Command::Turn(Input::Previous)
+                let input = if x < f64::from(screen.window.inner_size().width) / 2.0 {
+                    Input::Previous
                 } else {
-                    Command::Turn(Input::Next)
-                }
+                    Input::Next
+                };
+                self.view.command(Command::Turn(input), &self.frame)
             }
             _ => return,
         };
-        match self.view.command(command, &self.frame) {
+        match change {
             Change::None => return,
             Change::Exit => return events.exit(),
             _ => {}

@@ -47,7 +47,9 @@ A or Enter opens Aa. Up/down moves focus, left/right changes the selected value.
 Enter applies the settings or selects Cancel. Escape cancels Aa or quits reading.
 Set SINOPIA_SETTINGS_DIR to choose the settings directory. Put .ttf or .otf files
 in its fonts subdirectory for Aa. Explicit type options override saved values until
-you apply in Aa, which saves all four settings.";
+you apply in Aa, which saves all four settings.
+Set SINOPIA_STATISTICS_DIR for reading history, or leave it empty for memory only.
+S shows reading statistics for this book. S, Enter or Escape returns to reading.";
 
 fn local_cache(export: bool) -> Option<FileCache> {
     let override_dir = env::var_os("SINOPIA_CACHE_DIR").or_else(|| env::var_os("RUSTLE_CACHE_DIR"));
@@ -276,7 +278,13 @@ fn run() -> Result<()> {
     #[cfg(feature = "window")]
     if output.is_none() {
         let screen = typography.screen(reader);
-        let mut view = progress::ReadingView::new(screen, store, explicit_start, resume, |_| {})?;
+        let mut view = progress::ReadingView::new(
+            screen,
+            store,
+            explicit_start,
+            resume,
+            progress::statistics::Statistics::local(),
+        )?;
         return window::run(profile, &mut view, frame);
     }
     export(&reader, frame)
