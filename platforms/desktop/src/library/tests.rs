@@ -9,6 +9,7 @@ use std::{
 };
 
 mod all_books;
+mod gestures;
 
 struct LibraryDir(PathBuf, Typography);
 
@@ -42,6 +43,7 @@ impl LibraryDir {
             catalog: Catalog::new(self.books(), Some(self.0.join("state"))),
             statistics: Statistics::new(Some(self.0.join("statistics"))),
             overview: None,
+            actions: None,
             reader: None,
             open: move |path: &Path, frame: &Frame| {
                 reader::Options {

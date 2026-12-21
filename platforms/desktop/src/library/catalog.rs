@@ -129,6 +129,16 @@ impl Catalog {
         &self.navigation
     }
 
+    pub fn focus_row(&mut self, row: usize) -> bool {
+        let Some(index) = self.navigation.visible().nth(row) else {
+            return false;
+        };
+        let changed = self.navigation.selected() != Some(index);
+        self.navigation.restore(self.rows.len(), index);
+        self.after_move(changed);
+        true
+    }
+
     pub fn is_recent(&self, book: &Book<PathBuf>) -> bool {
         self.recent.rank(book).is_some()
     }

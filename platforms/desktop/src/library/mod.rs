@@ -1,5 +1,6 @@
 //! Directory mode keeps the catalog alive while the existing desktop reader
 //! owns input. Both views share the window, frame and event loop.
+mod actions;
 mod catalog;
 mod marks;
 mod overview;
@@ -9,7 +10,12 @@ mod render;
 mod search;
 mod state;
 
-use self::{catalog::Catalog, marks::Mark, overview::AllBooks};
+use self::{
+    actions::{Action, Actions},
+    catalog::Catalog,
+    marks::Mark,
+    overview::AllBooks,
+};
 use crate::{
     Result,
     progress::statistics::Statistics,
@@ -18,6 +24,7 @@ use crate::{
 use sinopia_core::{
     BookId, Frame, Input, View,
     controls::{Cause, Change, Command},
+    touch::{self, Direction, Gesture},
 };
 use std::path::{Path, PathBuf};
 use winit::keyboard::{Key, NamedKey};
@@ -28,6 +35,7 @@ pub struct Browser<'a, F> {
     catalog: Catalog,
     statistics: Statistics,
     overview: Option<AllBooks>,
+    actions: Option<Actions>,
     reader: Option<Box<dyn WindowView + 'a>>,
     open: F,
 }
@@ -47,6 +55,7 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> Browser<'a, F> {
             catalog: Catalog::new(root, state),
             statistics,
             overview: None,
+            actions: None,
             reader: None,
             open,
         }
@@ -79,6 +88,26 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> Browser<'a, F> {
         }
         self.catalog.message = Some("Cannot open. R to rescan".into());
     }
+
+    fn reader_change(&mut self, change: Change) -> Change {
+        if change != Change::Exit {
+            return change;
+        }
+        if let Some(mut view) = self.reader.take() {
+            view.lifecycle(Cause::Close);
+        }
+        Change::Redraw
+    }
+
+    fn choose_action(&mut self, index: usize, frame: &Frame) -> Change {
+        let mut menu = self.actions.take().unwrap();
+        match menu.rows.swap_remove(index).1 {
+            Action::Shortcut(key) => self.shortcut(key, frame),
+            Action::Open => self.command(Command::Select, frame),
+            Action::Clear => self.command(Command::Back, frame),
+            Action::Back => Change::Closed,
+        }
+    }
 }
 
 impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'a, F> {
@@ -96,11 +125,17 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
             overview.draw(frame);
         } else {
             self.catalog.render(frame);
+            if let Some(actions) = &self.actions {
+                actions.draw(frame);
+            }
         }
     }
 
     fn library_title(&self) -> Option<String> {
         (self.reader.is_none() && self.overview.is_none()).then(|| {
+            if self.actions.is_some() {
+                return "Tap an action   •   ↑ ↓ focus   •   Enter select   •   Esc cancel".into();
+            }
             let search = &self.catalog.search;
             if search.focused() {
                 return format!(
@@ -118,14 +153,14 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
         if let Some(overview) = &mut self.overview {
             return overview.advance();
         }
-        self.reader.is_none() && self.catalog.advance()
+        self.reader.is_none() && self.actions.is_none() && self.catalog.advance()
     }
 
     fn toggle_statistics(&mut self) -> Change {
         if let Some(view) = &mut self.reader {
             return view.toggle_statistics();
         }
-        if self.search_focused() {
+        if self.search_focused() || self.actions.is_some() {
             return Change::None;
         }
         if self.overview.take().is_some() {
@@ -147,7 +182,9 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
     }
 
     fn menu_open(&self) -> bool {
-        self.overview.is_some() || self.reader.as_ref().is_some_and(|view| view.menu_open())
+        self.actions.is_some()
+            || self.overview.is_some()
+            || self.reader.as_ref().is_some_and(|view| view.menu_open())
     }
 
     fn lifecycle(&mut self, cause: Cause) {
@@ -176,6 +213,9 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
     }
 
     fn shortcut(&mut self, key: Shortcut, frame: &Frame) -> Change {
+        if self.actions.is_some() {
+            return Change::None;
+        }
         if let Some(view) = &mut self.reader {
             return match key {
                 Shortcut::Statistics | Shortcut::Dictionary => view.shortcut(key, frame),
@@ -197,7 +237,83 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
         Change::Redraw
     }
 
+    fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
+        if let Some(view) = &mut self.reader {
+            let change = view.touch(gesture, frame);
+            return self.reader_change(change);
+        }
+        if let Some(overview) = &self.overview {
+            return match gesture {
+                Gesture::Tap(x, y) if overview.back_at(frame, x, y) => self.toggle_statistics(),
+                _ => Change::None,
+            };
+        }
+        if let Some(menu) = &self.actions {
+            return match gesture {
+                Gesture::Tap(x, y)
+                    if let Some(row) = touch::list_row(frame, menu.rows.len(), x, y) =>
+                {
+                    self.choose_action(row, frame)
+                }
+                _ => Change::None,
+            };
+        }
+        if self.search_focused() {
+            return match gesture {
+                Gesture::Tap(..) => self.command(Command::Select, frame),
+                _ => Change::None,
+            };
+        }
+        let unit = frame.width().min(frame.height()) / 20;
+        match gesture {
+            Gesture::Swipe(Direction::Up) => self.command(Command::Right, frame),
+            Gesture::Swipe(Direction::Down) => self.command(Command::Left, frame),
+            Gesture::Swipe(_) => Change::None,
+            Gesture::Tap(x, y)
+                if unit >= 8
+                    && usize::from(x) < frame.width()
+                    && usize::from(y) < frame.height()
+                    && (usize::from(y) < 2 * unit
+                        || usize::from(y) >= frame.height() - 2 * unit) =>
+            {
+                self.actions = Some(Actions::library(&self.catalog));
+                Change::Opened
+            }
+            Gesture::Tap(x, y) | Gesture::Hold(x, y) => {
+                let count = self.catalog.navigation().visible().len();
+                let Some(row) = touch::library_row(frame, count, x, y) else {
+                    return Change::None;
+                };
+                if !self.catalog.focus_row(row) {
+                    return Change::None;
+                }
+                if matches!(gesture, Gesture::Hold(..)) {
+                    self.actions = Some(Actions::book(&self.catalog));
+                    Change::Opened
+                } else {
+                    self.command(Command::Select, frame)
+                }
+            }
+        }
+    }
+
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
+        if let Some(menu) = &mut self.actions {
+            let focus = menu.focus;
+            return match command {
+                Command::Select => self.choose_action(focus, frame),
+                Command::Back => {
+                    self.actions = None;
+                    Change::Closed
+                }
+                Command::Up | Command::Down => {
+                    menu.focus =
+                        sinopia_core::controls::move_focus(focus, menu.rows.len(), command);
+                    Change::Redraw
+                }
+                _ => Change::None,
+            };
+        }
         if self.overview.is_some() {
             return match command {
                 Command::Back | Command::Select => self.toggle_statistics(),
@@ -206,12 +322,7 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
         }
         if let Some(view) = &mut self.reader {
             let change = view.command(command, frame);
-            if change != Change::Exit {
-                return change;
-            }
-            view.lifecycle(Cause::Close);
-            self.reader = None;
-            return Change::Redraw;
+            return self.reader_change(change);
         }
         if command == Command::Back
             && (self.search_focused() || !self.catalog.search.query().is_empty())
