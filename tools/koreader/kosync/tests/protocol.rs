@@ -11,6 +11,8 @@ use fixture::{BOOK, sample};
 const DIGEST: &str = "cb7cb42d05988b4a87504f2163a6af36";
 const REMOTE: &str = "/body/DocFragment[2]/body/p[1]/em/text().0";
 const LOCAL: &str = "/body[1]/DocFragment[3]/body[1]/p[5]/text()[1].25";
+// Independently expected at chapter 1, byte 439. Only the display rounds.
+const EXPECTED_FRACTION: f64 = (642.0 + 413.0) / (642.0 + 777.0 + 461.0);
 
 type Reply = Result<Response, TransportError>;
 
@@ -23,10 +25,11 @@ fn response(status: u16, body: Value) -> Reply {
 }
 
 fn record(pointer: &str, time: u64) -> Reply {
+    // Different pointers may share a reported percentage. Compare the anchors.
     response(
         200,
         json!({
-            "document": DIGEST, "progress": pointer, "percentage": 0.5625,
+            "document": DIGEST, "progress": pointer, "percentage": EXPECTED_FRACTION,
             "timestamp": time, "device": "another reader", "device_id": "other"
         }),
     )
@@ -177,7 +180,10 @@ fn both_services_auth_preview_and_explicit_push_only_after_revalidation() {
             put.headers
                 .contains(&("content-type".into(), "application/json".into()))
         );
-        let mut expected = json!({"document":DIGEST,"progress":LOCAL,"percentage":0.5625,"device":"Sinopia","device_id":"local"});
+        let mut expected = json!({
+            "document": DIGEST, "progress": LOCAL, "percentage": EXPECTED_FRACTION,
+            "device": "Sinopia", "device_id": "local"
+        });
         if service == Service::BookOrbit {
             expected["timestamp"] = json!(100);
         }

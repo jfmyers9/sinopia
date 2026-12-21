@@ -34,10 +34,16 @@ fn main() -> Result<(), Error> {
         _ => panic!("choose keep, use or push"),
     };
     let (local, map) = fixture::sample();
+    let remote = map
+        .entries
+        .iter()
+        .find(|p| p.pointer == "/body/DocFragment[2]/body/p[1]/em/text().0")
+        .expect("synthetic sea passage");
     let server = Memory(json!({
         "document":local.document.digest(),
-        "progress":"/body/DocFragment[2]/body/p[1]/em/text().0",
-        "percentage":0.03, "device":"test reader", "device_id":"other", "timestamp":100,
+        "progress":remote.pointer,
+        "percentage":fixture::fraction(remote.position),
+        "device":"test reader", "device_id":"other", "timestamp":100,
     }));
     let mut client = Client::loopback(
         server,
@@ -51,8 +57,17 @@ fn main() -> Result<(), Error> {
     println!("Synthetic BookOrbit exchange in memory");
     let preview = client.pull(&local, &map)?;
     println!("{:?}", preview.relation());
-    println!("Remote   {}", preview.incoming().unwrap().text);
-    println!("Local    {}", preview.outgoing().unwrap().text);
+    println!("Whole-book progress by normalized Unicode scalar count");
+    println!(
+        "Remote {:6.2}%   {}",
+        preview.remote().unwrap().percentage * 100.0,
+        preview.incoming().unwrap().text
+    );
+    println!(
+        "Local  {:6.2}%   {}",
+        local.whole_book_fraction * 100.0,
+        preview.outgoing().unwrap().text
+    );
     match preview.decide(&local, decision) {
         Ok(outcome) => println!("{outcome:?}"),
         Err(Error::ReviewOnly) => {
