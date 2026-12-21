@@ -1,8 +1,11 @@
+//! Reading tools use the same in-place, high-contrast list as the Aa menu.
 use sinopia_core::{
     Frame, TextError, TextReader, View,
     controls::{Command, draw_list},
 };
 use sinopia_statistics::Totals;
+
+const TOOLS: [&str; 3] = ["Statistics", "Dictionary", "Back"];
 
 #[derive(Default, PartialEq, Eq, Clone, Copy, Debug)]
 pub(super) enum Panel {
@@ -17,8 +20,9 @@ pub(super) enum Panel {
 impl Panel {
     pub(super) fn next(self, key: Command) -> Self {
         match (self, key) {
+            (_, Command::Back) => Self::Closed,
             (Self::Menu(i), Command::Up) => Self::Menu(i.saturating_sub(1)),
-            (Self::Menu(i), Command::Down) => Self::Menu((i + 1).min(2)),
+            (Self::Menu(i), Command::Down) => Self::Menu((i + 1).min(TOOLS.len() - 1)),
             (Self::Menu(0), Command::Select) => Self::Statistics,
             (Self::Menu(1), Command::Select) => Self::Loading,
             (Self::Menu(_) | Self::Statistics, Command::Select) => Self::Closed,
@@ -32,26 +36,292 @@ impl Panel {
         frame: &mut Frame,
         font: &[u8],
         totals: &Totals,
-        _saved: bool,
+        saved: bool,
     ) -> Result<(), TextError> {
         reader.render(frame);
         match self {
-            Self::Menu(i) => draw_list(
+            Self::Menu(i) => draw_list(frame, font, "Reading tools", &TOOLS, i),
+            Self::Statistics => {
+                let summary = statistics(totals, saved);
+                // Five label/value pairs, storage status and the return action.
+                let mut rows = Vec::with_capacity(12);
+                rows.extend(summary.lines());
+                draw_list(frame, font, "Book statistics", &rows, rows.len() - 1)
+            }
+            // Validation is indeterminate. Back is handled by Tools, and
+            // another Select must not accidentally cancel the lookup.
+            Self::Loading => draw_list(
                 frame,
                 font,
-                "Reading tools",
-                &["Statistics", "Dictionary", "Back"],
-                i,
-            ),
-            Self::Statistics => draw_list(
-                frame,
-                font,
-                "Statistics",
-                &[&format!("Page turns  {}", totals.turns), "Back"],
+                "Dictionary",
+                &["Checking word index…", "Press Back to cancel"],
                 1,
             ),
-            Self::Loading => draw_list(frame, font, "Dictionary", &["Checking index", "Back"], 1),
             _ => Ok(()),
+        }
+    }
+}
+
+fn duration(ms: u64) -> String {
+    let seconds = ms / 1_000;
+    match seconds {
+        0 if ms > 0 => "< 1s".into(),
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m {:02}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {:02}m", seconds / 3600, seconds / 60 % 60),
+    }
+}
+
+fn statistics(totals: &Totals, saved: bool) -> String {
+    // Align the values in the bundled serif face. A full-width row fits
+    // 20 digits, but the label leaves room for only 10. Put larger values
+    // on their own line instead of rounding counts or clipping digits.
+    let mut summary = String::with_capacity(192);
+    let mut row = |label: &str, value: String| {
+        if value.len() > 10 {
+            summary.push_str(label.trim_end());
+            summary.push('\n');
+        } else {
+            summary.push_str(label);
+        }
+        summary.push_str(&value);
+        summary.push('\n');
+    };
+    row("Active time   ", duration(totals.active_ms));
+    row("Page turns     ", totals.turns.to_string());
+    row("Sessions        ", totals.sessions.to_string());
+    row(
+        "Today            ",
+        totals.today_ms.map_or_else(|| "No date".into(), duration),
+    );
+    row("Undated        ", duration(totals.undated_ms));
+    summary.push_str(if saved {
+        "Saved to disk"
+    } else {
+        "Not saved to disk"
+    });
+    summary.push_str("\nBack to reading");
+    summary
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Command::{Back, Down, Left, Right, Select, Turn, Up};
+    use Panel::*;
+    use sinopia_core::{Input, PixelFormat, TextStyle, controls::Change};
+
+    const FONT: &[u8] =
+        include_bytes!("../../../platforms/desktop/assets/fonts/LiberationSerif-Regular.ttf");
+
+    #[test]
+    fn three_buttons_and_back_stay_in_the_panel() {
+        assert_eq!(Menu(0).next(Up), Menu(0));
+        assert_eq!(Menu(0).next(Select), Statistics);
+        assert_eq!(Statistics.next(Select), Closed);
+        let lookup = Menu(0).next(Down);
+        assert_eq!(lookup.next(Up), Menu(0));
+        assert_eq!(lookup.next(Select), Loading);
+        assert_eq!(lookup.next(Down), Menu(2));
+        assert_eq!(Menu(2).next(Down), Menu(2));
+        assert_eq!(Menu(2).next(Up), lookup);
+        assert_eq!(Menu(2).next(Select), Closed);
+        for panel in [Menu(0), Menu(1), Menu(2), Statistics, Loading, Dictionary] {
+            assert_eq!(panel.next(Back), Closed);
+            for key in [
+                Turn(Input::Next),
+                Turn(Input::Previous),
+                Left,
+                Right,
+                Command::Menu,
+            ] {
+                assert_eq!(panel.next(key), panel);
+            }
+        }
+        for key in [Up, Down, Select] {
+            assert_eq!(Loading.next(key), Loading);
+        }
+    }
+
+    #[test]
+    fn dismissal_and_validation_cancel_return_to_the_same_passage() {
+        let text = include_str!("../../../examples/the-tide-clock.txt");
+        for (w, h) in [(480, 800), (800, 480)] {
+            let mut frame = Frame::with_format(w, h, PixelFormat::Mono1, 48_000).unwrap();
+            let mut reader = TextReader::new(text, FONT, &frame, TextStyle::new(24)).unwrap();
+            assert!(reader.try_turn(Input::Next).unwrap());
+            let anchor = reader.position();
+            let mut tools = crate::Tools::new(None);
+            for (moves, exit) in [(0, Select), (1, Back), (2, Select)] {
+                assert_eq!(tools.open(), Change::Opened);
+                assert_eq!(tools.command(Up, &reader, &frame, FONT), Change::None);
+                for _ in 0..moves {
+                    assert_eq!(tools.command(Down, &reader, &frame, FONT), Change::Redraw);
+                }
+                if moves < 2 {
+                    assert_eq!(tools.command(Select, &reader, &frame, FONT), Change::Redraw);
+                }
+                assert_eq!(tools.loading(), moves == 1);
+                assert!(tools.draw(&reader, &mut frame, FONT).unwrap());
+                assert_eq!(
+                    tools.command(Turn(Input::Next), &reader, &frame, FONT),
+                    Change::None
+                );
+                assert_eq!(tools.command(exit, &reader, &frame, FONT), Change::Closed);
+                assert!(!tools.draw(&reader, &mut frame, FONT).unwrap());
+                assert!(!tools.active());
+                assert_eq!(reader.position(), anchor);
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_unusable_panels_and_fonts() {
+        let mut small = Frame::new(100, 100, 10_000).unwrap();
+        let mut panel = Frame::new(480, 800, 384_000).unwrap();
+        let reader = TextReader::new("Page", FONT, &small, TextStyle::new(12)).unwrap();
+        for state in [Menu(0), Statistics, Loading] {
+            assert_eq!(
+                state.draw(&reader, &mut small, FONT, &sample(), true),
+                Err(TextError::PageTooSmall)
+            );
+            assert_eq!(
+                state.draw(&reader, &mut panel, &[], &sample(), true),
+                Err(TextError::InvalidFont)
+            );
+        }
+    }
+
+    fn sample() -> Totals {
+        Totals {
+            active_ms: 3_723_000,
+            turns: 172,
+            sessions: 6,
+            today_ms: None,
+            undated_ms: 60_999,
+        }
+    }
+
+    #[test]
+    fn distinguishes_unknown_dates_short_intervals_and_unsaved_totals() {
+        assert_eq!(duration(0), "0s");
+        assert_eq!(duration(125), "< 1s");
+        assert_eq!(duration(59_999), "59s");
+        assert_eq!(duration(60_000), "1m 00s");
+        assert_eq!(duration(3_599_999), "59m 59s");
+        assert_eq!(duration(3_600_000), "1h 00m");
+        let mut totals = sample();
+        let rows: Vec<_> = statistics(&totals, false)
+            .lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "Active time 1h 02m",
+                "Page turns 172",
+                "Sessions 6",
+                "Today No date",
+                "Undated 1m 00s",
+                "Not saved to disk",
+                "Back to reading"
+            ]
+        );
+        totals.today_ms = Some(0);
+        let saved = statistics(&totals, true);
+        assert!(
+            saved
+                .lines()
+                .any(|line| line.starts_with("Today") && line.ends_with(" 0s"))
+        );
+        assert!(saved.lines().any(|line| line == "Saved to disk"));
+    }
+
+    fn large(value: u64) -> Totals {
+        Totals {
+            active_ms: value,
+            turns: value,
+            sessions: value,
+            today_ms: Some(value),
+            undated_ms: value,
+        }
+    }
+
+    #[test]
+    fn maximum_totals_keep_every_digit() {
+        let summary = statistics(&large(u64::MAX), false);
+        assert_eq!(summary.matches(&u64::MAX.to_string()).count(), 2);
+        assert_eq!(summary.matches("5124095576030h 25m").count(), 3);
+        assert_eq!(summary.lines().count(), 12);
+        assert!(summary.len() <= 192);
+    }
+
+    // Mirror draw_list's inset and row geometry to check actual glyph bounds
+    // and focus. The text must leave a clear gap before the clipping edge.
+    fn check_rows(frame: &Frame, count: usize, focus: usize) {
+        let unit = (frame.width().min(frame.height()) / 20).min(frame.height() / (2 * count + 5));
+        let top = (frame.height() - (2 * count + 4) * unit) / 2;
+        let left = frame.width() / 2 - 6 * unit;
+        let right = left + 12 * unit;
+        for row in 0..count {
+            let bg = if focus == row { 0 } else { 255 };
+            let start = top + (3 + 2 * row) * unit;
+            let mut ink = false;
+            for y in start..start + 2 * unit {
+                assert_eq!(frame.gray_at(left - unit / 2, y), bg);
+                assert_eq!(
+                    frame.gray_at(right - 1, y),
+                    bg,
+                    "clipped row {row} of {count} at {}x{}",
+                    frame.width(),
+                    frame.height()
+                );
+                ink |= (left..right).any(|x| frame.gray_at(x, y) != bg);
+            }
+            assert!(ink, "empty row {row}");
+        }
+    }
+
+    #[test]
+    fn button_panels_fit_both_orientations_and_paperwhites() {
+        for (w, h, size) in [
+            (480u16, 800u16, 24),
+            (800, 480, 24),
+            (1236, 1648, 42),
+            (1264, 1680, 44),
+        ] {
+            for format in [PixelFormat::Mono1, PixelFormat::Gray8] {
+                let stride = if format == PixelFormat::Mono1 {
+                    w.div_ceil(8)
+                } else {
+                    w
+                };
+                let budget = usize::from(stride) * usize::from(h);
+                let mut frame = Frame::with_format(w, h, format, budget).unwrap();
+                let reader =
+                    TextReader::new("A passage to remember.", FONT, &frame, TextStyle::new(size))
+                        .unwrap();
+                let anchor = reader.position();
+                let pixels = frame.pixels().as_ptr();
+                for (panel, totals, saved, count, focus) in [
+                    (Menu(0), sample(), true, 3, 0),
+                    (Menu(1), sample(), true, 3, 1),
+                    (Menu(2), sample(), true, 3, 2),
+                    (Loading, sample(), true, 2, 1),
+                    (Statistics, sample(), false, 7, 6),
+                    (Statistics, large(9_999_999_999), true, 7, 6),
+                    (Statistics, large(99_999_999_999), true, 9, 8),
+                    (Statistics, large(u64::MAX), false, 12, 11),
+                ] {
+                    panel
+                        .draw(&reader, &mut frame, FONT, &totals, saved)
+                        .unwrap();
+                    check_rows(&frame, count, focus);
+                    assert_eq!(frame.pixels().as_ptr(), pixels);
+                    assert_eq!(frame.pixels().len(), budget);
+                    assert_eq!(reader.position(), anchor);
+                }
+            }
         }
     }
 }
