@@ -6,15 +6,14 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round seven · fonts and customization
+## Round seven · fonts and customization · integrated
 
-Start from local `main` at `0d208bd` plus the round-seven font and API
-commit. Keep Liberation Serif as the default. Offer Liberation Sans, size,
-margins and line spacing on desktop, Web, the Kindle filesystem simulator
-and Waveshare SD. Preserve explicit desktop font files and existing saves.
-Run the same trace at matched geometry where possible, including the
-480 × 800 X4 Pro host profile. Turn once, change face and spacing, cancel
-a draft, reopen and check the exact passage, settings, pixels and turn count.
+All nine sessions started at `12b340f` from local `main` at `0d208bd`.
+The integrated implementation and regression tests are at `e3eadfc`.
+Desktop, Web, the Kindle filesystem simulator and Waveshare SD offer
+Liberation Serif (default), Liberation Sans, size, margins and line
+spacing. Desktop also accepts local font files. Existing size records
+and older desktop and Web preferences remain readable.
 
 | Owner | Assigned files and deliverable | Acceptance check |
 | --- | --- | --- |
@@ -29,10 +28,33 @@ a draft, reopen and check the exact passage, settings, pixels and turn count.
 | KOReader | Standalone KOSync tests and guide. Exercise reviewed anchors across font, margin and line gap changes. | Check both services offline, including stale undo and valid restore. |
 | Integration | Font assets, core controls and metrics, device catalog, CLI, cross-host tests, docs and merges. | Verify matched pages, constrained memory, portable builds and combined suites. |
 
-Device adapters use `sinopia_device::typography` with the state root,
-preserve legacy size files and save supplementary settings only after a
-successful refresh. Use [AGENTS.md](../AGENTS.md) for other ownership and
-handoff rules. Keep deployment and live service writes outside this round.
+### Parity after round seven
+
+| Surface | Verified behavior |
+| --- | --- |
+| [Desktop](../README.md#desktop-controls) and [Web](../platforms/web/README.md#customize-the-page) | Both fonts matched byte for byte on two EPUB pages at X4 Pro, Waveshare, PW5 and PW6 geometry. Chromium exercised keyboard controls, reload and per-book overrides. |
+| [Kindle](../platforms/kindle/README.md#try-the-directory-library) and [Waveshare](../platforms/esp32/README.md) | On both hosts we changed all four fields, cancelled a later draft and reopened the same Sans page with one saved turn. PW5 and PW6 also matched desktop after a fresh process launch. |
+| [Shared typography](architecture.md#shared-filesystem-reading-tools) | Per-book records supplement the legacy size. A failed display update does not publish a draft. Unusable layouts fall back to the primary face. Both short and long chapter benchmarks peaked at 173.8 KiB of host heap against a 224 KiB limit, excluding static fonts and stack. |
+| [Device import](networking.md#stage-an-epub-for-kindle-or-waveshare) and [reviewed sync](../tools/koreader/kosync/HANDOFF.md) | Device staging checked first-page ink in both faces. Synthetic KOSync and BookOrbit reviews kept the exact source passage across reflow and rejected stale undo. |
+
+Run `cargo test --locked -p sinopia --test device_parity` for the
+[shared trace](../platforms/desktop/tests/device_parity.rs). Local checks
+passed for 236 default and 182 headless workspace tests, 54 Web tests,
+14 Chromium cases repeated three times, 18 loopback networking tests in
+each of two builds and 28 standalone KOSync tests. Formatting, Clippy,
+portable builds, memory budgets and host reference comparisons passed.
+
+**Waveshare packaging changed.** The SDK's default app partition is too
+small. Use the [offline packaging check](../platforms/esp32/firmware/package_waveshare.py)
+and the [3 MiB development partition](../platforms/esp32/firmware/waveshare.csv).
+The integrated normal and calibration images were 2,204,304 and 2,125,152
+bytes. Both fit. No board was flashed.
+
+Next, measure physical display quality, stack, flash layout and button
+latency before deployment. Test real sync clients separately. User-supplied
+font files remain desktop-only. The flash diagnostic and portable Kindle
+adapter retain size-only controls. The Linux desktop window restart check
+was outside this macOS run. Use [AGENTS.md](../AGENTS.md) for future assignments.
 
 ## Round six · Kindle and Waveshare · integrated
 
@@ -64,7 +86,7 @@ readable when statistics or dictionary files are missing or damaged.
 
 | Surface | Verified flow | Next check |
 | --- | --- | --- |
-| [Shared tools](architecture.md#shared-filesystem-reading-tools) | Both hosts displayed the expected StarDict definition, returned to the same page, recorded one session and one turn, and reopened the enlarged page at the saved anchor. | Measure dictionary validation latency and memory on hardware. Both hosts currently use undated totals and size-only Aa. |
+| [Shared tools](architecture.md#shared-filesystem-reading-tools) | Both hosts displayed the expected StarDict definition, returned to the same page, recorded one session and one turn, and reopened the enlarged page at the saved anchor. | Measure dictionary validation latency and memory on hardware. Both hosts used undated totals and size-only Aa in round six. |
 | [Kindle simulator](../platforms/kindle/README.md#try-the-directory-library) | Up opens tools. The shelf promotes up to four recent books by identity. PW5 and PW6 reopened the renamed book in a fresh process with the same anchor and pixels. | Verify physical input, display and suspend. Allow cancellation while the simulator validates a large dictionary. |
 | [Waveshare](../platforms/esp32/README.md#reading-tools) | Hold Up and Down together for 0.8 s. Button traces cover staggered releases, cancellation, display failure and SD restart. Both firmware configurations compiled. | Measure button response, SD latency, power loss recovery and panel refresh on the board. |
 | [Web](../platforms/web/README.md) and [Desktop](networking.md#stage-an-epub-for-kindle-or-waveshare) | Download the exact EPUB position from Aa. Stage a device-bound book with `--opds-device` and open it offline. | Transfer is manual. Check larger catalogs and the full range of device layouts. |

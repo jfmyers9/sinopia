@@ -107,6 +107,12 @@ only after a successful finish for the current selection.
 
 ## Window dispatch and statistics
 
+The Rust definition panel follows the applied reading size using the
+host's UI face. The line box has a 16 px minimum and a maximum of 96 px
+or one eighth of the shorter screen dimension, whichever is smaller.
+Paging and drawing share that geometry. The heading and controls keep
+their own scale, leaving space for at least three definition lines.
+
 1. The desktop dispatcher routes **D** to `overlay.open(screen.reader())`
    while the book page is visible. Keep one overlay per active book
    and use the current UI font for measurement and drawing.
