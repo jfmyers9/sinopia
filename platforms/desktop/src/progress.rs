@@ -13,6 +13,7 @@ use sinopia_core::dictionary::{DictionaryOverlay, LookupError, StarDict};
 use sinopia_core::{
     BookId, Frame, ProgressStore, Publication, ReadingPosition, View,
     controls::{Cause, Change, Command, ReaderScreen, ReadingEvent},
+    touch::{self, Direction, Gesture, PageAction},
 };
 use sinopia_reader::{Effects, Refresh, Session};
 use sinopia_storage::{FileProgressStore, FileReader};
@@ -342,6 +343,30 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
         self.apply(change, effects)
     }
 
+    fn open_dictionary(&mut self, selection: Option<DictionaryOverlay>, frame: &Frame) -> Change {
+        if self.dictionary.is_none() {
+            self.dictionary = DictionaryChain::from_settings(
+                env::var_os("SINOPIA_DICTIONARIES").as_deref(),
+                env::var_os("SINOPIA_DICTIONARY").as_deref(),
+            );
+        }
+        let change = if self.dictionary.is_none() {
+            self.overlay.message(
+                "Set SINOPIA_DICTIONARIES to a path list or SINOPIA_DICTIONARY to one StarDict .ifo file, then restart Sinopia.",
+            )
+        } else if let Some(selection) = selection {
+            // A hold already picked the word. Pause before reading dictionary
+            // files and present the result as one opening, without a cursor step.
+            self.overlay = selection;
+            self.overlay_changed(Change::Opened);
+            self.command(Command::Select, frame);
+            return Change::Opened;
+        } else {
+            self.overlay.open(self.screen.reader())
+        };
+        self.overlay_changed(change)
+    }
+
     fn emit(&mut self, cause: Cause) {
         let now = (self.now)();
         if cause == Cause::Open {
@@ -398,22 +423,7 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
                     self.command(Command::Select, frame)
                 }
             }
-            Shortcut::Dictionary if self.session.visible() => {
-                if self.dictionary.is_none() {
-                    self.dictionary = DictionaryChain::from_settings(
-                        env::var_os("SINOPIA_DICTIONARIES").as_deref(),
-                        env::var_os("SINOPIA_DICTIONARY").as_deref(),
-                    );
-                }
-                let change = if self.dictionary.is_some() {
-                    self.overlay.open(self.screen.reader())
-                } else {
-                    self.overlay.message(
-                        "Set SINOPIA_DICTIONARIES to a path list or SINOPIA_DICTIONARY to one StarDict .ifo file, then restart Sinopia.",
-                    )
-                };
-                self.overlay_changed(change)
-            }
+            Shortcut::Dictionary if self.session.visible() => self.open_dictionary(None, frame),
             _ => Change::None,
         }
     }
@@ -442,6 +452,46 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
 
     fn menu_open(&self) -> bool {
         self.summary.is_some() || self.screen.menu_open() || self.overlay.is_open()
+    }
+
+    fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
+        if self.started.is_none() || self.session.occluded() {
+            return Change::None;
+        }
+        // A modal consumes even a missed row or an unsupported gesture.
+        let command = if self.summary.is_some() || self.overlay.is_open() {
+            match gesture {
+                Gesture::Tap(x, y)
+                    if usize::from(x) < frame.width() && usize::from(y) < frame.height() =>
+                {
+                    Command::Back
+                }
+                Gesture::Swipe(Direction::Up | Direction::Left) => Command::Down,
+                Gesture::Swipe(Direction::Down | Direction::Right) => Command::Up,
+                _ => return Change::None,
+            }
+        } else if self.screen.menu_open() {
+            let Some(command) = self.screen.type_touch(frame, gesture) else {
+                return Change::None;
+            };
+            command
+        } else {
+            match touch::page(frame, gesture) {
+                Some(PageAction::Turn(input)) => Command::Turn(input),
+                Some(PageAction::Typography) => Command::Menu,
+                Some(PageAction::Tools) => return self.toggle_statistics(),
+                Some(PageAction::Library) => Command::Back,
+                Some(PageAction::Lookup(x, y)) => {
+                    let mut selection = DictionaryOverlay::default();
+                    if selection.open_at(self.screen.reader(), x, y) != Change::Opened {
+                        return Change::None;
+                    }
+                    return self.open_dictionary(Some(selection), frame);
+                }
+                None => return Change::None,
+            }
+        };
+        self.command(command, frame)
     }
 
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
@@ -1122,6 +1172,80 @@ mod tests {
         chain.cycle();
         assert_eq!(chain.lookup("sea"), Ok(Some("Ocean".into())));
         assert!(chain.title().contains("Automatic → 1/3 Primary"));
+    }
+
+    #[test]
+    fn touch_lookup_keeps_the_selected_word_until_dismissal_and_then_allows_swipes() {
+        use sinopia_core::touch::{Direction::*, Gesture::*};
+        use std::{cell::Cell, time::Duration};
+        let frame = sinopia_reader::Limits::embedded().frame(800, 480).unwrap();
+        let fixture = DictionaryFixture::new();
+        let path = fixture.write("Test", &[("tide", b"Rise and fall of the sea")]);
+        let seconds = Cell::new(0);
+        let start = Instant::now();
+        let mut view = trace_view(&frame, false);
+        view.now = Box::new(|| start + Duration::from_secs(seconds.get()));
+        view.dictionary = DictionaryChain::from_settings(None, Some(path.as_os_str()));
+        let anchor = view.screen.anchor();
+        view.lifecycle(Cause::Open);
+        assert_eq!(view.touch(Hold(0, 0), &frame), Change::None);
+        assert!(view.dictionary.as_ref().unwrap().cached.is_none());
+        assert!(!view.menu_open());
+
+        // Supply a selection at the hit-test boundary. Looking up the first
+        // word instead of the selected second word would miss this source.
+        let mut selection = DictionaryOverlay::default();
+        let reader = view.screen.reader();
+        assert_eq!(selection.open(reader), Change::Opened);
+        assert_eq!(
+            selection.command(
+                Command::Right,
+                reader,
+                &frame,
+                DEFAULT_FONT,
+                |_| unreachable!()
+            ),
+            Some(Change::Redraw)
+        );
+        seconds.set(3);
+        assert_eq!(
+            view.open_dictionary(Some(selection), &frame),
+            Change::Opened
+        );
+        assert_eq!(
+            view.overlay.selected_word(view.screen.reader()),
+            Some("Tide")
+        );
+        assert!(view.dictionary_title().unwrap().contains("1/1 Test"));
+        assert_eq!(view.touch(Swipe(Left), &frame), Change::None);
+        assert_eq!(view.touch(Hold(40, 40), &frame), Change::None);
+        assert_eq!(view.touch(Tap(800, 5), &frame), Change::None);
+        seconds.set(90);
+        assert_eq!(view.touch(Tap(790, 240), &frame), Change::Closed);
+        assert!(view.dictionary_title().is_none());
+        assert_eq!(view.screen.anchor(), anchor);
+        assert!(view.store.as_ref().unwrap().0.is_empty());
+
+        seconds.set(92);
+        assert_eq!(view.touch(Swipe(Left), &frame), Change::Turned);
+        let next = view.screen.anchor();
+        assert_ne!(next, anchor);
+        view.lifecycle(Cause::Close);
+        assert_eq!(view.store.unwrap().0, [next]);
+        assert_eq!(
+            view.events
+                .log
+                .iter()
+                .map(|e| (e.cause, e.elapsed.as_secs()))
+                .collect::<Vec<_>>(),
+            [
+                (Cause::Open, 0),
+                (Cause::Hidden, 3),
+                (Cause::Shown, 90),
+                (Cause::Turn, 92),
+                (Cause::Close, 92)
+            ]
+        );
     }
 
     #[test]

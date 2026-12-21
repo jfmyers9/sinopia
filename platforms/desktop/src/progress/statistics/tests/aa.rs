@@ -71,6 +71,10 @@ impl EventSink for Trace {
         self.log.push(event);
         self.sink.receive(event);
     }
+
+    fn summary(&self) -> Option<Summary> {
+        self.sink.summary()
+    }
 }
 
 fn open<'a>(
@@ -103,6 +107,90 @@ fn open<'a>(
     view.now = f.clock();
     view.lifecycle(Cause::Open);
     view
+}
+
+#[test]
+fn touch_turn_aa_statistics_and_exit_keep_one_saved_passage() {
+    use Cause::*;
+    use sinopia_core::touch::{Direction::*, Gesture::*};
+    let f = Fixture::new();
+    let mut frame = sinopia_reader::Limits::embedded().frame(480, 800).unwrap();
+    let catalog = Catalog::default();
+    let serif = TypeSettings {
+        font: 0,
+        style: TextStyle::new(32),
+    };
+    let mut view = open(&f, &frame, &catalog, serif);
+    let book = view.screen.reader().book_id();
+    assert_eq!(view.touch(Swipe(Right), &frame), Change::None);
+    f.seconds.set(4);
+    assert_eq!(view.touch(Tap(470, 400), &frame), Change::Turned);
+    let anchor = view.screen.anchor();
+    assert_ne!(anchor.byte_offset, 0);
+
+    f.seconds.set(6);
+    assert_eq!(view.touch(Tap(240, 400), &frame), Change::Opened);
+    view.draw(&mut frame);
+    // The same edge tap and a swipe must never reach the page under Aa.
+    for miss in [Tap(470, 400), Swipe(Left), Hold(100, 200)] {
+        assert_eq!(view.touch(miss, &frame), Change::None);
+    }
+    // Target the face, then Apply directly, skipping the intervening rows.
+    assert_eq!(view.touch(Tap(380, 328), &frame), Change::Redraw);
+    f.seconds.set(66);
+    assert_eq!(view.touch(Tap(240, 472), &frame), Change::Reflow);
+    let sans = TypeSettings { font: 1, ..serif };
+    assert_eq!(catalog.applied.get(), Some((book, sans)));
+    assert_eq!(view.screen.anchor(), anchor);
+    view.draw(&mut frame);
+    let page = frame.pixels().to_owned();
+
+    f.seconds.set(70);
+    assert_eq!(view.touch(Tap(240, 20), &frame), Change::Opened);
+    let title = view.statistics_title().unwrap();
+    assert!(title.contains("Active time   10s"));
+    assert!(title.contains("Page turns   1"));
+    let checkpoint = f.totals(book);
+    f.seconds.set(90);
+    assert_eq!(view.touch(Swipe(Up), &frame), Change::Redraw);
+    assert!(view.statistics_title().unwrap().contains("This session  •"));
+    assert_eq!(view.touch(Swipe(Left), &frame), Change::None);
+    assert_eq!(view.touch(Swipe(Down), &frame), Change::Redraw);
+    assert_eq!(view.statistics_title().unwrap(), title);
+    view.lifecycle(Hidden);
+    assert_eq!(view.touch(Tap(470, 400), &frame), Change::None);
+    view.lifecycle(Shown);
+    assert_eq!(f.totals(book), checkpoint);
+    f.seconds.set(100);
+    assert_eq!(view.touch(Tap(470, 400), &frame), Change::Closed);
+    view.draw(&mut frame);
+    assert!(page == frame.pixels());
+
+    f.seconds.set(104);
+    assert_eq!(view.touch(Tap(240, 400), &frame), Change::Opened);
+    assert_eq!(view.touch(Tap(380, 280), &frame), Change::Redraw);
+    f.seconds.set(120);
+    assert_eq!(view.touch(Tap(240, 520), &frame), Change::Closed);
+    assert_eq!(view.screen.settings(), sans);
+    f.seconds.set(121);
+    assert_eq!(view.touch(Tap(240, 790), &frame), Change::Exit);
+    view.lifecycle(Close);
+    assert_eq!(view.touch(Swipe(Left), &frame), Change::None);
+
+    assert_eq!(view.store.as_ref().unwrap().writes, [(book, anchor)]);
+    let log = &view.events.log;
+    assert!(log[1..].iter().all(|event| event.position == anchor));
+    assert_eq!(
+        log.iter().map(|event| event.cause).collect::<Vec<_>>(),
+        [
+            Open, Turn, Hidden, Reflow, Shown, Hidden, Shown, Hidden, Shown, Close
+        ]
+    );
+    let totals = f.totals(book);
+    assert_eq!(
+        (totals.sessions, totals.turns, totals.active_ms),
+        (1, 1, 15_000)
+    );
 }
 
 #[test]
