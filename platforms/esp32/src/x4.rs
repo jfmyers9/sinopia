@@ -129,3 +129,15 @@ impl<'a> App<'a> {
         Ok(())
     }
 }
+
+pub mod panel;
+
+/// CRC of the bytes on the simulated panel bus for an App frame.
+pub fn panel_crc(frame: &Frame) -> u32 {
+    let mut hash = crc32fast::Hasher::new();
+    let Ok(()) = panel::scan::<core::convert::Infallible>(frame, |_, bytes| {
+        hash.update(bytes);
+        Ok(())
+    });
+    hash.finalize()
+}
