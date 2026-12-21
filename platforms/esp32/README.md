@@ -190,6 +190,52 @@ with long UTF-8 names. The [reading session](src/sdcard.rs) streams from
 a seekable file. The [library browser](src/sdcard/library.rs) releases its
 rows and directory cursor when you return to reading.
 
+### Stage a book from a Tailscale shelf
+
+Use a computer already connected to the tailnet. It handles enrollment,
+MagicDNS, HTTPS and any account credentials. The Waveshare firmware has
+no Tailscale client, OPDS downloader or background sync. Reading and
+resume work with the computer disconnected. These instructions cover the
+Waveshare SD adapter. Native X4 Pro hardware support remains separate.
+
+1. Create an empty staging directory on the computer. From the repository
+   root, replace the example hostname with the private shelf's full HTTPS
+   MagicDNS name and supply the existing directory.
+
+   ```sh
+   cargo run --locked -p sinopia --no-default-features --features networking -- \
+     --tailscale-device https://books.example.ts.net/opds.xml /path/to/staging
+   ```
+
+2. Select one book and enter a new filename ending in `.epub`. Wait for
+   the [device import checks](../../docs/networking.md#stage-an-epub-for-kindle-or-the-esp32-s3-reader)
+   and the successful import message. Quit the catalog. The file stays
+   on the computer until you copy it.
+3. Power off the board and mount the FAT32 card on the computer. Copy
+   only the completed EPUB into `/Books` under an unused temporary name
+   such as `0001.epub.part`. Verify that the copy matches the download,
+   then rename it to an unused name such as `0001.epub`. The library skips
+   `.part` files. Retry an interrupted copy before renaming. Keep account
+   files, Tailscale keys, host settings and the rest of the staging folder
+   off the card. Leave the card's `/Sinopia` state intact.
+4. Eject the card safely, insert it with power off and start the reader.
+   If another book opens, hold Middle and select the new book. Turn a
+   page and restart to check the saved passage.
+
+For a host-only check, download the repository's unmodified *The Tide
+Clock* through the catalog and supply the completed file directly.
+
+```sh
+python3 platforms/esp32/verify_tailnet.py /path/to/staging/0001.epub
+```
+
+The [SD simulator test](tests/waveshare/tailnet.rs) copies the supplied
+bytes to a disposable card, checks an interrupted transfer and compares
+the finished file byte for byte with the fixture. It checks the SD path,
+both display planes, button turns, restart and the files left on the card.
+It runs offline and leaves the download untouched. It does not verify
+tailnet access, physical card I/O or other EPUBs.
+
 ### Review KOSync or BookOrbit progress on a computer
 
 The computer handles the service connection, credentials and review.
@@ -217,6 +263,18 @@ when it next opens the book. This workflow requires the desktop
    ```sh
    cargo run -p sinopia --no-default-features --features networking --example sync -- \
      SERVICE ORIGIN EPUB STATE_DIR [MAP] --fat
+   ```
+
+   For a sync service on the tailnet, put `--tailscale` before `kosync`
+   or `bookorbit`. Use the sync service's bare HTTPS origin and its own
+   credentials. The private shelf only serves books and reader assets.
+   Follow the [host review guide](../../docs/sync.md) for authentication
+   and verified maps. This example compares positions without a map.
+
+   ```sh
+   cargo run --locked -p sinopia --no-default-features --features networking --example sync -- \
+     --tailscale kosync https://sync.example.ts.net \
+     /Volumes/CARD/Books/0001.epub /Volumes/CARD/Sinopia --fat
    ```
 
 4. Compare the passages before accepting a change. Keep local progress
