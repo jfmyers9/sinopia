@@ -393,3 +393,189 @@ test('a blocked or corrupt cache does not break streaming or bypass chapter limi
   fallback.free();
   damaged.free();
 });
+
+function effects(reader) {
+  return [reader.event, reader.needs_refresh, reader.should_save_position];
+}
+
+test('session distinguishes turns across chapters, explicit jumps and silent restores', () => {
+  const book = new EpubBook(readFileSync('examples/the-tide-clock.epub'));
+  const reader = book.layout(480, 800, 24, 30, 6);
+  const none = [undefined, false, false];
+  assert.deepEqual(effects(reader), none);
+  assert.equal(reader.turn(false), false);
+  assert.deepEqual(effects(reader), none);
+  assert.ok(reader.turn(true));
+  assert.equal(reader.chapter, 1);
+  assert.deepEqual(effects(reader), ['Turn', true, true]);
+  assert.ok(reader.index_more(10) > 1);
+  assert.ok(reader.go_to_page(2));
+  const anchor = reader.start;
+  assert.deepEqual(effects(reader), ['Jump', true, true]);
+  assert.equal(reader.go_to_page(2), false);
+  assert.deepEqual(effects(reader), none);
+  assert.ok(reader.go_to_chapter(2));
+  assert.deepEqual(effects(reader), ['Jump', true, true]);
+  assert.throws(() => reader.go_to_chapter(3), /range/);
+  assert.deepEqual(effects(reader), none);
+  assert.equal(reader.chapter, 2);
+  reader.free();
+
+  const narrow = book.layout(320, 410, 22, 5, 7, 1);
+  assert.equal(narrow.restore_anchor(anchor), undefined);
+  assert.equal(narrow.index_more(0), undefined);
+  assert.equal(narrow.page_at(anchor), undefined);
+  assert.ok(narrow.index_more(100));
+  assert.equal(narrow.restore_anchor(anchor), true);
+  assert.ok(narrow.start <= anchor && narrow.start + Buffer.byteLength(narrow.content) > anchor);
+  assert.deepEqual(effects(narrow), none);
+  narrow.reflowed();
+  assert.deepEqual(effects(narrow), ['Reflow', true, false]);
+  assert.equal(narrow.restore_anchor(999999), false);
+  assert.deepEqual(effects(narrow), none);
+  narrow.free();
+  book.free();
+});
+
+test('one-page budgets advance only the index and leave an explicit save usable', () => {
+  const reader = new Reader('Été.\n'.repeat(10000), 120, 100, 20, 4, 3, 0);
+  const first = reader.content;
+  const end = Buffer.byteLength(first);
+  assert.equal(reader.index_more(0), undefined);
+  assert.equal(reader.page_at(end), undefined);
+  assert.equal(reader.index_more(1), undefined);
+  assert.equal(reader.page_at(end), 2);
+  assert.equal(reader.go_to_page(3), false);
+  assert.equal(reader.content, first);
+  assert.equal(reader.restore_anchor(1), false); // inside É
+  assert.deepEqual(effects(reader), [undefined, false, false]);
+  const writes = [];
+  reader.save_progress({ setItem: (_, value) => writes.push(value) });
+  assert.deepEqual(writes, ['1:-:0']);
+  reader.free();
+});
+
+// Exercise the staged browser entry point with real bindings. Keep cancelled
+// timers callable to simulate callbacks that have already left the timer queue.
+test('browser cancels stale restore and chapter work, paints before saving and tolerates denied writes', async t => {
+  const bytes = longChapter();
+  const book = new EpubBook(bytes);
+  const seed = book.layout(480, 800, 44, 2, 17, 1);
+  seed.index_more(50);
+  assert.ok(seed.go_to_page(45));
+  const anchor = seed.start;
+  seed.free();
+  book.free();
+
+  const trace = [];
+  const storage = {
+    getItem: key => key.startsWith('sinopia:progress:') ? '2:1:' + anchor : null,
+    setItem(key, value) {
+      trace.push(value);
+      throw Error('denied');
+    },
+  };
+  const elements = new Map();
+  function element(id) {
+    if (!elements.has(id)) elements.set(id, {
+      style: { setProperty() {} },
+      setAttribute(name, value) { this[name] = value; },
+    });
+    return elements.get(id);
+  }
+  const viewport = element('viewport');
+  Object.assign(viewport, { clientWidth: 240, clientHeight: 400 });
+  element('spacing').value = '0.39';
+  element('frontispiece').offsetHeight = 0;
+  const chapters = element('chapters');
+  Object.assign(chapters, { replaceChildren() {}, add() {}, selectedOptions: [{}] });
+  element('canvas').getContext = () => ({
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData: () => trace.push('paint'),
+  });
+  let resize;
+  const globals = {
+    document: { getElementById: element, querySelector: element, addEventListener() {} },
+    window: { localStorage: storage },
+    location: { search: '?sample=epub' },
+    Option: class {},
+    ResizeObserver: class { constructor(fn) { resize = fn; } observe() {} },
+    matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ color: 'rgb(0, 0, 0)' }),
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => {
+      if (old) Object.defineProperty(globalThis, key, old);
+      else delete globalThis[key];
+    });
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  t.mock.method(globalThis, 'fetch', async () => new Response(bytes));
+  const timers = new Map();
+  t.mock.method(globalThis, 'setTimeout', (fn, delay) => {
+    timers.set(fn, delay);
+    return fn;
+  });
+  t.mock.method(globalThis, 'clearTimeout', fn => timers.delete(fn));
+  t.mock.method(performance, 'now', () => 0);
+  const index = t.mock.method(Reader.prototype, 'index_more');
+  const render = t.mock.method(Reader.prototype, 'render');
+  function pending(delay = 0) {
+    return [...timers].find(([, ms]) => ms === delay)?.[0];
+  }
+  function run(delay) {
+    const fn = pending(delay);
+    assert.ok(fn);
+    timers.delete(fn);
+    fn();
+  }
+  function stale(fn) {
+    assert.ok(fn && !timers.has(fn));
+    const calls = index.mock.callCount();
+    fn();
+    assert.equal(index.mock.callCount(), calls);
+  }
+
+  await import(pathToFileURL(resolve(out, 'reader.js')));
+  assert.equal(element('status').textContent, 'Finding your place…');
+  assert.equal(element('progress').disabled, true);
+  run();
+  assert.deepEqual(index.mock.calls.map(call => call.arguments[0]), [0, ...Array(8).fill(1)]);
+  const oldLayout = pending();
+  viewport.clientWidth = 200;
+  resize();
+  run(100);
+  stale(oldLayout);
+  assert.deepEqual(trace, []);
+  for (let i = 0; i < 50 && !trace.length; i++) run();
+  assert.deepEqual(trace, ['paint']);
+  const reader = render.mock.calls[0].this;
+  assert.equal(reader.event, 'Reflow');
+  assert.ok(reader.start <= anchor && reader.start + Buffer.byteLength(reader.content) > anchor);
+  assert.equal(element('content').textContent, reader.content);
+  assert.equal(element('progress')['aria-valuetext'], element('number').textContent);
+
+  element('forward').onclick();
+  assert.equal(reader.event, 'Turn');
+  assert.deepEqual(trace, ['paint', 'paint', '2:1:' + reader.start]);
+  assert.match(element('error').textContent, /storage is unavailable/);
+  const oldChapter = pending();
+  chapters.selectedIndex = 2;
+  chapters.onchange({ target: chapters });
+  stale(oldChapter);
+  assert.equal(reader.event, 'Jump');
+  assert.deepEqual(trace.slice(-2), ['paint', '2:2:0']);
+  chapters.onchange({ target: chapters });
+  assert.equal(trace.length, 5);
+  while (pending()) run();
+  const slider = element('progress');
+  assert.equal(slider.disabled, false);
+  slider.valueAsNumber = 2;
+  slider.oninput();
+  assert.equal(reader.page, 2);
+  assert.equal(reader.event, 'Jump');
+  assert.deepEqual(trace.slice(-2), ['paint', '2:2:' + reader.start]);
+  assert.equal(element('content').textContent, reader.content);
+  reader.free();
+});

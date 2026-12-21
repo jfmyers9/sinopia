@@ -9,7 +9,7 @@ const viewport = $('viewport');
 let reader, source, total, pixels;
 let chapter, anchor, restoring, storageWarned;
 let size = matchMedia('(max-width: 600px)').matches ? 19 : 22;
-let layoutTimer, indexTimer, errorTimer;
+let layoutTimer, indexJob, errorTimer;
 let loadId = 0;
 
 function showError(message) {
@@ -104,37 +104,42 @@ function draw() {
   controls();
 }
 
-// Give input events a chance to run while building the optional page index.
-// Reflow retains a byte anchor, including across several successive resizes.
-function indexPages() {
-  try {
-    const deadline = performance.now() + 6;
-    do {
-      total = reader.index_more(2);
-      if (restoring) {
-        const target = reader.page_at(anchor);
-        if (target || total) {
-          // Validate after the cursor has reached the anchor. Validating a
-          // distant byte on open would synchronously replay the chapter.
-          if (target && reader.valid_start(anchor)) reader.go_to_page(target);
-          else anchor = 0;
-          restoring = false;
-          draw();
+function cancelIndex() {
+  clearTimeout(indexJob?.timer);
+  indexJob = undefined;
+}
+
+// A chapter change can reuse the same reader. Check the job itself before
+// touching WASM, even if a cancelled callback was already queued.
+function startIndex(reflow) {
+  const job = {};
+  indexJob = job;
+  function step() {
+    if (job !== indexJob) return;
+    try {
+      // Allow at most eight pages per task even with a coarse browser clock.
+      // A single page can still block on decoding or cache I/O.
+      const deadline = performance.now() + 6;
+      for (let i = 0; i < 8; i++) {
+        total = reader.index_more(1);
+        if (restoring) {
+          present(reflow);
+          if (!restoring) break;
         }
+        if (total || performance.now() >= deadline) break;
       }
-    } while (!total && performance.now() < deadline);
-    if (total) controls();
-    else indexTimer = setTimeout(indexPages, 0);
-  } catch (error) {
-    // The final block may fail CRC after earlier pages were displayed.
-    // Stop lookahead and keep page turns and chapter jumps usable.
-    if (restoring) {
-      restoring = false;
-      anchor = reader.start;
-      draw();
+      if (total) controls();
+      else job.timer = setTimeout(step, 0);
+    } catch (error) {
+      // A late CRC error stops lookahead. Keep the visible page usable.
+      if (restoring) {
+        anchor = reader.start;
+        present(reflow);
+      }
+      showError(error.message);
     }
-    showError(error.message);
   }
+  job.timer = setTimeout(step, 0);
 }
 
 function layout(opening = false) {
@@ -154,7 +159,7 @@ function layout(opening = false) {
     showError(error.message);
     return;
   }
-  clearTimeout(indexTimer);
+  cancelIndex();
   reader?.free();
   reader = next;
   canvas.width = width;
@@ -164,23 +169,34 @@ function layout(opening = false) {
   if (chapter !== reader.chapter) anchor = 0;
   chapter = reader.chapter;
   anchor ??= withProgress(store => reader.saved_start(store)) ?? 0;
-  // A matching cached index may already cover a distant saved page.
-  try {
-    const target = reader.page_at(anchor);
-    if (target && reader.valid_start(anchor)) reader.go_to_page(target);
-    else if (target || reader.index_more(0)) anchor = 0;
-  } catch (error) {
-    anchor = reader.start;
-    showError(error.message);
-  }
-  if (opening === true) return;
-  updatePages();
+  if (!opening) updatePages(true);
 }
 
-function updatePages() {
-  clearTimeout(indexTimer);
+// The first page or a cached index may already cover the anchor. Otherwise
+// keep the exact byte across resizes until a later batch can present it.
+function present(reflow) {
+  if (anchor !== reader.start) {
+    try {
+      const found = reader.restore_anchor(anchor);
+      if (found === undefined) {
+        restoring = true;
+        return;
+      }
+      if (!found) anchor = reader.start;
+    } catch (error) {
+      anchor = reader.start;
+      showError(error.message);
+    }
+  }
+  restoring = false;
+  if (reflow) reader.reflowed();
+  if (!reflow || reader.needs_refresh) draw();
+}
+
+function updatePages(reflow = false) {
+  cancelIndex();
   total = reader.index_more(0);
-  restoring = anchor > 0 && !reader.page_at(anchor) && !total;
+  present(reflow);
   if (restoring) {
     pixels = undefined;
     $('frontispiece').style.visibility = 'hidden';
@@ -189,10 +205,8 @@ function updatePages() {
     $('status').hidden = false;
     $('chapters').disabled = $('back').disabled = $('forward').disabled = progress.disabled = true;
     $('number').textContent = $('percent').textContent = $('chapter-title').textContent = '';
-  } else {
-    draw();
   }
-  if (!total) indexPages();
+  if (!total) startIndex(reflow);
 }
 
 function openBook(book, filename, title = '') {
@@ -242,23 +256,24 @@ function openBook(book, filename, title = '') {
 function navigate(action) {
   if (!reader || restoring) return;
   try {
-    if (!action(reader)) {
-      controls();
-      return;
-    }
+    action(reader);
   } catch (error) {
     controls();
     showError(error.message);
     return;
   }
-  anchor = reader.start;
-  if (reader.chapter !== chapter) {
-    chapter = reader.chapter;
-    updatePages();
+  if (reader.needs_refresh) {
+    anchor = reader.start;
+    if (reader.chapter !== chapter) {
+      chapter = reader.chapter;
+      updatePages();
+    } else {
+      draw();
+    }
   } else {
-    draw();
+    controls();
   }
-  withProgress(store => reader.save_progress(store));
+  if (reader.should_save_position) withProgress(store => reader.save_progress(store));
 }
 function turn(forward) {
   navigate(book => book.turn(forward));
