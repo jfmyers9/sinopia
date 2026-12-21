@@ -16,6 +16,7 @@ use sinopia::networking::{
     Cancellation, Client, Error, Limits, Url,
     http::{Request, StatusCode},
     opds::{BasicAuth, Catalog, CatalogLimits},
+    run_opds, run_opds_with_cancel,
 };
 use tempfile::tempdir;
 
@@ -164,6 +165,30 @@ fn feed(stream: &mut TcpStream, xml: &str) {
 }
 
 #[test]
+fn terminal_rejects_invalid_endpoints_and_honors_pre_cancelled_transfers() {
+    let directory = tempdir().unwrap();
+    for endpoint in [
+        "bad URL".to_owned(),
+        format!("http://127.0.0.1/{}", "a".repeat(4096)),
+    ] {
+        let error = run_opds(&endpoint, directory.path()).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<Error>(),
+            Some(Error::InvalidUrl)
+        ));
+    }
+    let server = Server::fixture(|_, _| panic!("cancelled command contacted the catalog"));
+    let cancel = Cancellation::default();
+    cancel.cancel();
+    let error =
+        run_opds_with_cancel(server.url(ROOT).as_str(), directory.path(), &cancel).unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<Error>(),
+        Some(Error::Cancelled)
+    ));
+}
+
+#[test]
 fn browses_bookorbit_sections_and_pages_and_preserves_epub_bytes() {
     // Synthetic feed uses BookOrbit's public route and relation shapes.
     let server = Server::fixture(|request, stream| {
@@ -230,6 +255,7 @@ fn browses_bookorbit_sections_and_pages_and_preserves_epub_bytes() {
             &cancel,
         )
         .unwrap();
+    drop(server);
     assert_eq!(
         path,
         directory
@@ -243,6 +269,22 @@ fn browses_bookorbit_sections_and_pages_and_preserves_epub_bytes() {
     let mut folder = sinopia_storage::library::Folder::new(directory.path());
     assert!(folder.advance(8.try_into().unwrap()).unwrap());
     assert_eq!(folder.library().len(), 1);
+
+    // Reopen the local copy in a fresh reader process with the fixture offline.
+    let export = std::process::Command::new(env!("CARGO_BIN_EXE_sinopia"))
+        .arg(&path)
+        .args(["--output", "-"])
+        .env("SINOPIA_CACHE_DIR", "")
+        .output()
+        .unwrap();
+    assert!(
+        export.status.success(),
+        "{}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+    let pixels = export.stdout.strip_prefix(b"P5\n480 800\n255\n").unwrap();
+    assert_eq!(pixels.len(), 480 * 800);
+    assert!(pixels.iter().any(|&pixel| pixel < 255));
 }
 
 #[test]
