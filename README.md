@@ -62,6 +62,20 @@ served together from any static directory with the `application/wasm` MIME
 type. To compare the compiled module with the desktop renderer, run
 `node --test platforms/web/reader.test.mjs` after building (Node 22.7+).
 
+To run the browser end-to-end tests, build the web site as above and run
+these commands from the repository root. Playwright serves `target/web`
+and runs the reader in Chromium at wide and narrow viewport sizes.
+
+```sh
+npm --prefix platforms/web/e2e ci
+npm --prefix platforms/web/e2e exec -- playwright install --only-shell chromium
+npm --prefix platforms/web/e2e test
+```
+
+The tests reopen a renamed EPUB after a reload, check the saved passage
+and canvas, and verify that a damaged file leaves the open book readable.
+CI saves screenshots and traces when a test fails.
+
 ## Read on desktop
 
 Install Rust with rustup. From the repository root, try the included short
