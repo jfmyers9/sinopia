@@ -1,4 +1,4 @@
-# Reading statistics handoff to A
+# Reading statistics
 
 Run the [shared trace](tests/common/mod.rs) from the workspace root.
 
@@ -12,29 +12,51 @@ With the example’s 30-second idle cap the suspend checkpoint has 49 seconds.
 Close brings the same session to 55 seconds and two turns. All time in this
 trace is undated. The [example](examples/replay.rs) uses no UI or files.
 
-## Desktop wiring
+## Desktop
 
-1. Enable the crate’s `filesystem` feature. Give `FileStore::new` a dedicated
-   statistics directory under local state, alongside progress. Call
-   `load(book)` once for the book and report any skipped records. Keep one
-   writer per book. On load error, continue reading without durable statistics.
-2. After restoring the passage, start a visible session with
-   `Session::start(history.next_id()?, open, idle_ms)`. Keep one monotonic
-   origin for that opening. Send `Event` with the current `BookId`, resulting
-   `ReadingPosition`, elapsed milliseconds, local day if known, and cause.
-3. Emit `Turn` only for deliberate Next/Previous returning `Ok(true)`.
-   A failed attempt may emit `FailedTurn`. Use `Jump` for remote navigation,
-   `Reflow` for layout, `Hidden`/`Shown` around menus or loss of visibility,
-   and `Suspend`/`Resume` for sleep. Emit nothing on redraw. Only a changed
-   visible turn or returning to visible reading renews the idle cap.
-4. On `Update::Flush` from suspend or close, insert `session.record()` into
-   history and call `store.save(session.record())`. Keep reading on errors
-   and retry the cumulative record. Extra checkpoints, e.g. after turns,
-   bound loss on a crash. Close before switching books.
-5. Query `history.totals(today)` per book. Dates are local days since
-   1970-01-01, effective from each event forward. Use `None` without a clock.
-   Send `Clock` at local midnight or when the date becomes known to split
-   intervals accurately. Calendar changes never affect elapsed time.
+Run the interactive reader with a private test directory. Press **S** to
+see this book’s sessions, page turns, active time, today and undated time.
+Press **S**, **Enter** or **Escape** to return to the same passage.
+
+```sh
+state=$(mktemp -d)
+SINOPIA_STATISTICS_DIR="$state/statistics" SINOPIA_PROGRESS_DIR="$state/progress" SINOPIA_CACHE_DIR="" cargo run --locked -p sinopia -- --pixel-format mono1 platforms/desktop/tests/fixtures/the-tide-clock.epub
+cargo test --locked -p sinopia --bin sinopia progress::
+cargo test --locked -p sinopia --test statistics
+```
+
+By default, history lives under `statistics` in Sinopia’s local state
+directory, independent of progress and the EPUB cache. Set
+`SINOPIA_STATISTICS_DIR` to an empty string for memory only. An unavailable
+directory or another writer for the same book leaves this opening in
+memory. A later write failure is retried on the next cumulative checkpoint.
+The summary flags unsaved data. Exports and calibration cards bypass the sink.
+
+## Integration with B, A and E
+
+- **Book switch.** Construct a fresh [ReadingView](../../platforms/desktop/src/progress.rs)
+  with `progress::statistics::Statistics::local()` as the final argument.
+  After restoring the passage and showing the book, send
+  `view.lifecycle(Cause::Open)`. Forward occlusion, suspend and resume.
+  Send `Cause::Close` before returning to the catalog or replacing a book,
+  even with a menu open. Close flushes and releases the per-book lock.
+  One sink consumes one opening. Repeated open and close deliveries are safe.
+- **Dispatch.** Forward `WindowView::toggle_statistics` to the active
+  reader for S. Check `statistics_title()` before the Aa title. Route
+  Escape and Enter to the open summary before handling library navigation.
+  `menu_open()` covers both Aa and statistics. The summary consumes page
+  gestures and leaves the progress anchor alone.
+- **Visibility.** Keep the existing hidden/visible pair around Aa and
+  reflow. Covering the page for dictionary lookup must also pause timing.
+  Combine any external overlay with window occlusion so the last cover
+  disappearing produces one `Shown`. Redraw emits no event.
+- **Accounting.** The [sink](../../platforms/desktop/src/progress/statistics.rs)
+  caps inactivity at five minutes. A successful visible turn or return
+  to visible reading renews that budget. Turns, hiding, suspend and close
+  checkpoint the session. The summary includes the current checkpoint.
+  Time uses monotonic milliseconds. Local calendar samples label intervals
+  and split an ordinary midnight crossing. A missing date leaves time
+  undated. Clock corrections never add elapsed time.
 
 ## Recovery
 

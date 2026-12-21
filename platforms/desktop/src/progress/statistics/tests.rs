@@ -226,6 +226,13 @@ fn failed_checkpoint_and_busy_writer_leave_page_turns_and_progress_usable() {
     let mut concurrent = f.open(TEXT, &frame);
     assert!(concurrent.events.opened.as_ref().unwrap().writer.is_none());
     assert_eq!(concurrent.command(Command::Right, &frame), Change::Turned);
+    concurrent.toggle_statistics();
+    assert!(
+        concurrent
+            .statistics_title()
+            .unwrap()
+            .contains("Not saved to disk")
+    );
     concurrent.lifecycle(Cause::Close);
     let blocked = f.root.join(book.to_string()).join("1.session");
     fs::create_dir(&blocked).unwrap();
@@ -336,4 +343,73 @@ fn desktop_statistics_key_opens_and_dismisses_only_the_active_book_summary() {
         Change::None
     );
     view.lifecycle(Cause::Close);
+}
+
+#[test]
+fn epub_restart_after_interrupted_suspend_keeps_only_the_last_checkpoint() {
+    use sinopia_core::Publication;
+    use sinopia_storage::FileReader;
+    let f = Fixture::new();
+    let frame = Frame::with_format(800, 480, PixelFormat::Mono1, 48000).unwrap();
+    let open = || {
+        let source = File::open("tests/fixtures/the-tide-clock.epub").unwrap();
+        let publication = Publication::open(FileReader::from(source)).unwrap();
+        let reader = TextReader::from_publication(
+            publication.into(),
+            0,
+            DEFAULT_FONT,
+            &frame,
+            TextStyle::new(24),
+        )
+        .unwrap();
+        let mut sink = Statistics::local();
+        sink.directory = Some(f.root.clone());
+        sink.calendar = Box::new(|| None);
+        let mut view = ReadingView::new(
+            ReaderScreen::new(reader, DEFAULT_FONT, 24),
+            Some(MemoryProgressStore::default()),
+            false,
+            None,
+            sink,
+        )
+        .unwrap();
+        let origin = Instant::now();
+        let seconds = f.seconds.clone();
+        view.now = Box::new(move || origin + Duration::from_secs(seconds.get()));
+        view.lifecycle(Cause::Open);
+        view
+    };
+    let mut first = open();
+    let book = first.screen.reader().book_id();
+    f.seconds.set(12);
+    assert_eq!(first.command(Command::Right, &frame), Change::Turned);
+    f.seconds.set(20);
+    first.lifecycle(Cause::Suspend);
+    drop(first); // no Close or Resume
+    f.seconds.set(0);
+    let mut second = open();
+    assert_eq!(f.totals(book).sessions, 1);
+    f.seconds.set(4);
+    second.toggle_statistics();
+    let title = second.statistics_title().unwrap();
+    for value in [
+        "Sessions   2",
+        "Page turns   1",
+        "Today   Unavailable",
+        "Undated   24s",
+    ] {
+        assert!(title.contains(value), "{title}");
+    }
+    f.seconds.set(600);
+    second.lifecycle(Cause::Close);
+    assert_eq!(
+        f.totals(book),
+        Totals {
+            sessions: 2,
+            turns: 1,
+            active_ms: 24000,
+            today_ms: Some(0),
+            undated_ms: 24000
+        }
+    );
 }
