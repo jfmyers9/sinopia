@@ -1,12 +1,13 @@
-//! Desktop font ownership and global reading preferences. Keep one Typography
+//! Desktop fonts and global or per-book reading preferences. Keep one Typography
 //! alive across book opens. Readers borrow its font bytes, never a file handle.
 use crate::{DEFAULT_FONT, Result};
 use sinopia_core::{
-    Frame, TextReader, TextStyle,
+    BookId, Frame, TextReader, TextStyle,
     controls::{TypeCatalog, TypeSettings},
 };
 use std::{
-    cell::{Cell, OnceCell},
+    cell::{Cell, OnceCell, RefCell},
+    collections::BTreeMap,
     env,
     fs::{self, File},
     io::{self, Read, Write},
@@ -35,6 +36,8 @@ pub fn settings_dir() -> Option<PathBuf> {
 
 #[derive(Default)]
 pub struct Overrides {
+    /// Save Aa changes under the current BookId and leave global defaults alone.
+    pub per_book: bool,
     pub font: Option<PathBuf>,
     pub size: Option<u16>,
     pub margin: Option<u16>,
@@ -43,14 +46,14 @@ pub struct Overrides {
 
 impl Overrides {
     pub fn any(&self) -> bool {
-        self.font.is_some()
+        self.per_book
+            || self.font.is_some()
             || self.size.is_some()
             || self.margin.is_some()
             || self.line_gap.is_some()
     }
 
-    fn style(&self, default_size: u16, saved: Option<TextStyle>) -> TextStyle {
-        let base = saved.unwrap_or_else(|| TextStyle::new(self.size.unwrap_or(default_size)));
+    fn apply_to(&self, base: TextStyle) -> TextStyle {
         TextStyle {
             font_size: self.size.unwrap_or(base.font_size),
             margin: self.margin.unwrap_or(base.margin),
@@ -81,7 +84,10 @@ fn read_settings(dir: &Path) -> Option<(TextStyle, Option<PathBuf>)> {
     if style.font_size == 0 || values.next().is_some() {
         return None;
     }
-    Some((style, Path::new(font).is_absolute().then(|| font.into())))
+    if !font.is_empty() && !Path::new(font).is_absolute() {
+        return None;
+    }
+    Some((style, (!font.is_empty()).then(|| font.into())))
 }
 
 fn save_settings(dir: &Path, style: TextStyle, font: Option<&Path>) -> io::Result<()> {
@@ -129,11 +135,31 @@ impl FontFile {
     }
 }
 
+// Files outside fonts/ may be known only when a specific book opens.
+// Append without moving or replacing bytes borrowed by already-open readers.
+struct ExtraFont {
+    file: FontFile,
+    next: OnceCell<Box<ExtraFont>>,
+}
+
+struct BookSettings {
+    #[cfg(feature = "window")]
+    options: Overrides,
+    // Session changes supersede startup flags even when persistence fails.
+    applied: RefCell<BTreeMap<BookId, TypeSettings>>,
+    extra: OnceCell<Box<ExtraFont>>,
+}
+
+fn book_dir(dir: &Path, id: BookId) -> PathBuf {
+    dir.join("books").join(id.to_string())
+}
+
 pub struct Typography {
     directory: Option<PathBuf>,
     // The bundled font always has index zero. Files start at one.
     files: Vec<FontFile>,
-    current: Cell<TypeSettings>,
+    global: Cell<TypeSettings>,
+    books: Option<BookSettings>,
 }
 
 impl Typography {
@@ -178,12 +204,13 @@ impl Typography {
             .collect();
         // Validate with the selected face. A layout from a larger profile
         // must not prevent opening the book, even after a font disappears.
+        let defaults = TextStyle::new(options.size.unwrap_or(default_size));
         let resolve = |bytes: &[u8]| -> Result<TextStyle> {
-            let style = options.style(default_size, saved_style);
+            let style = options.apply_to(saved_style.unwrap_or(defaults));
             match TextReader::new("", bytes, frame, style) {
                 Ok(_) => Ok(style),
                 Err(sinopia_core::TextError::PageTooSmall) if saved_style.is_some() => {
-                    let fallback = options.style(default_size, None);
+                    let fallback = options.apply_to(defaults);
                     TextReader::new("", bytes, frame, fallback)?;
                     Ok(fallback)
                 }
@@ -222,12 +249,26 @@ impl Typography {
         Ok(Self {
             directory,
             files,
-            current: Cell::new(current),
+            global: Cell::new(current),
+            books: options.per_book.then(|| BookSettings {
+                #[cfg(feature = "window")]
+                options,
+                applied: RefCell::default(),
+                extra: OnceCell::new(),
+            }),
         })
     }
 
+    fn fonts(&self) -> impl Iterator<Item = &FontFile> {
+        let first = self.books.as_ref().and_then(|books| books.extra.get());
+        let extra = std::iter::successors(first, |entry| entry.next.get()).map(|entry| &entry.file);
+        self.files.iter().chain(extra)
+    }
+
+    /// Initial layout before the book identity is known. Never inherits a
+    /// previous book's size, spacing or font.
     pub fn layout(&self) -> (&[u8], TextStyle) {
-        let current = self.current.get();
+        let current = self.global.get();
         // Both startup and Apply load and validate before committing a font.
         (
             self.font_bytes(current.font)
@@ -236,27 +277,121 @@ impl Typography {
         )
     }
 
+    /// Apply book settings before looking up a page number or restoring a
+    /// source position. For ordinary opens, screen() handles this directly.
+    #[cfg(feature = "window")]
+    #[must_use]
+    pub fn prepare<'a>(&'a self, reader: &mut TextReader<'a>) -> TypeSettings {
+        use sinopia_core::{EpubError, TextError};
+        let global = self.global.get();
+        let Some(books) = &self.books else {
+            return global;
+        };
+        let id = reader.book_id();
+        let mut settings = if let Some(applied) = books.applied.borrow().get(&id) {
+            *applied
+        } else {
+            let Some((style, path)) = self
+                .directory
+                .as_ref()
+                .and_then(|dir| read_settings(&book_dir(dir, id)))
+            else {
+                return global;
+            };
+            let font = if books.options.font.is_some() {
+                global.font
+            } else {
+                path.filter(|p| p.is_file())
+                    .map_or(0, |path| self.book_font(books, path))
+            };
+            TypeSettings {
+                font,
+                style: books.options.apply_to(style),
+            }
+        };
+        if settings == global {
+            return global;
+        }
+        let restyle = |reader: &mut TextReader<'a>, settings: TypeSettings| {
+            let bytes = self
+                .font_bytes(settings.font)
+                .ok_or(EpubError::Layout(TextError::InvalidFont))?;
+            reader.try_restyle(bytes, settings.style)
+        };
+        let mut result = restyle(reader, settings);
+        if matches!(result, Err(EpubError::Layout(TextError::InvalidFont))) {
+            settings.font = 0;
+            result = restyle(reader, settings);
+        }
+        match result {
+            Ok(true) => settings,
+            Ok(false) => global,
+            Err(error) => {
+                eprintln!("sinopia: ignoring book typography: {error}");
+                global
+            }
+        }
+    }
+
+    #[cfg(feature = "window")]
+    fn book_font(&self, books: &BookSettings, path: PathBuf) -> usize {
+        if let Some(index) = self.files.iter().position(|file| file.path == path) {
+            return index + 1;
+        }
+        let mut index = self.files.len() + 1;
+        let mut slot = &books.extra;
+        while let Some(entry) = slot.get() {
+            if entry.file.path == path {
+                return index;
+            }
+            index += 1;
+            slot = &entry.next;
+        }
+        slot.get_or_init(|| {
+            Box::new(ExtraFont {
+                file: FontFile {
+                    path,
+                    bytes: OnceCell::new(),
+                },
+                next: OnceCell::new(),
+            })
+        });
+        index
+    }
+
     #[cfg(feature = "window")]
     pub fn screen<'a>(
         &'a self,
-        reader: TextReader<'a>,
+        mut reader: TextReader<'a>,
     ) -> sinopia_core::controls::ReaderScreen<'a> {
-        sinopia_core::controls::ReaderScreen::with_typography(reader, self, self.current.get())
+        let settings = self.prepare(&mut reader);
+        sinopia_core::controls::ReaderScreen::with_typography(reader, self, settings)
+    }
+
+    fn save(&self, dir: &Path, settings: TypeSettings) {
+        let font = settings
+            .font
+            .checked_sub(1)
+            .and_then(|i| self.fonts().nth(i))
+            .map(|file| file.path.as_path());
+        if let Err(error) = save_settings(dir, settings.style, font) {
+            eprintln!("sinopia: could not save typography: {error}");
+        }
     }
 }
 
 impl TypeCatalog for Typography {
     fn font_count(&self) -> usize {
-        self.files.len() + 1
+        self.fonts().count() + 1
     }
 
     fn font_name(&self, index: usize) -> &str {
         if index == 0 {
             return "Liberation Serif";
         }
-        self.files[index - 1]
-            .path
-            .file_stem()
+        self.fonts()
+            .nth(index - 1)
+            .and_then(|file| file.path.file_stem())
             .and_then(|name| name.to_str())
             .unwrap_or("Custom")
     }
@@ -265,19 +400,23 @@ impl TypeCatalog for Typography {
         if index == 0 {
             return Some(DEFAULT_FONT);
         }
-        self.files.get(index - 1)?.load().ok()
+        self.fonts().nth(index - 1)?.load().ok()
     }
 
     fn applied(&self, settings: TypeSettings) {
-        self.current.set(settings);
-        let font = settings
-            .font
-            .checked_sub(1)
-            .map(|i| self.files[i].path.as_path());
-        if let Some(dir) = &self.directory
-            && let Err(error) = save_settings(dir, settings.style, font)
-        {
-            eprintln!("sinopia: could not save typography: {error}");
+        self.global.set(settings);
+        if let Some(dir) = &self.directory {
+            self.save(dir, settings);
+        }
+    }
+
+    fn applied_to(&self, book: BookId, settings: TypeSettings) {
+        let Some(books) = &self.books else {
+            return self.applied(settings);
+        };
+        books.applied.borrow_mut().insert(book, settings);
+        if let Some(dir) = &self.directory {
+            self.save(&book_dir(dir, book), settings);
         }
     }
 }
