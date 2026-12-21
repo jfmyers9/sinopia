@@ -23,6 +23,7 @@ _REQUIRED = (
     "preferences.mjs",
     "statistics.css",
     "statistics.mjs",
+    "sync.mjs",
     "sinopia_web.js",
     "sinopia_web_bg.wasm",
     "font-license.txt",

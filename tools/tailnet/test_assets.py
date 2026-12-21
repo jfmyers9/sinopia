@@ -15,7 +15,7 @@ RUNTIME = set("""
     books.mjs cache.mjs coast.svg dictionary.css dictionary.mjs font-license.txt
     index.html library.css library.mjs mark.svg position.mjs preferences.mjs
     reader.css reader.js sinopia_web.js sinopia_web_bg.wasm statistics.css
-    statistics.mjs the-tide-clock.epub the-tide-clock.txt
+    statistics.mjs sync.mjs the-tide-clock.epub the-tide-clock.txt
 """.split())
 
 
