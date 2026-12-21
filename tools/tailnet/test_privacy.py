@@ -18,7 +18,7 @@ DOWNLOAD = "/books/0001.epub"
 ASSETS = set("""
     index.html reader.js reader.css mark.svg coast.svg books.mjs cache.mjs
     dictionary.css dictionary.mjs library.css library.mjs statistics.css
-    statistics.mjs position.mjs preferences.mjs shelf.mjs sinopia_web.js
+    statistics.mjs sync.mjs position.mjs preferences.mjs shelf.mjs sinopia_web.js
     sinopia_web_bg.wasm font-license.txt the-tide-clock.txt the-tide-clock.epub
 """.split())
 

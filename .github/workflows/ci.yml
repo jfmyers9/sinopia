@@ -19,10 +19,12 @@ jobs:
       - run: cargo test --locked --workspace
       - run: cargo test --locked --workspace --no-default-features
       - run: cargo test --locked -p sinopia-reader --all-features
+      - run: cargo test --locked -p sinopia-core --features sync
       - run: cargo test --locked -p sinopia --example simulator
       - run: cargo build --locked -p sinopia --example simulator
       - run: python3 -B tests/conformance/simulator.py -v
       - run: python3 -B tests/conformance/bookorbit.py -v
+      - run: python3 -B tests/conformance/autosync.py -v
       - run: python3 -B tests/conformance/setup.py -v
       - run: python3 -B tests/conformance/touch.py -v
       - name: Check the opt-out window build
