@@ -15,6 +15,7 @@ const LIMITS: Limits = Limits {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Network {
     Standard,
+    #[allow(dead_code, reason = "Only the terminal exposes --tailscale")]
     Tailscale,
 }
 
@@ -243,7 +244,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::{
         io::{BufRead, BufReader, Cursor, Read, Write},
@@ -262,7 +263,7 @@ mod tests {
         }
     }
 
-    fn reply(status: &str, body: &str) -> String {
+    pub(crate) fn reply(status: &str, body: &str) -> String {
         format!(
             "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
@@ -270,7 +271,7 @@ mod tests {
     }
 
     // Keep accepting until the caller finishes so any replay is observable.
-    fn fixture(
+    pub(crate) fn fixture(
         mut respond: impl FnMut(usize, &str) -> String + Send,
         run: impl FnOnce(&str),
     ) -> usize {
