@@ -12,7 +12,7 @@ use sinopia_esp32::{
 };
 use std::{
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -203,16 +203,7 @@ fn focus_file(session: &mut Session<'_>, frame: &mut Frame, display: &mut Panel,
     assert_eq!(session.shelf().unwrap().focus(), target);
 }
 
-#[test]
-fn library_opens_the_selected_book_and_restores_the_other_after_restart() {
-    let card = Card::new();
-    let dir = card.0.join("Books");
-    fs::create_dir(&dir).unwrap();
-    fs::write(dir.join("invalid.epub"), b"not a zip").unwrap();
-    fs::write(dir.join("._metadata.epub"), EPUB).unwrap();
-    fs::write(dir.join("notes.txt"), "ignore").unwrap();
-    fs::create_dir(dir.join("folder.epub")).unwrap();
-    fs::write(dir.join("A.epub"), EPUB).unwrap();
+fn write_other_book(source: &Path, target: &Path) {
     // Make a second publication with a different content identity.
     let status = std::process::Command::new("python3")
         .args([
@@ -225,11 +216,120 @@ with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w") as o
         out.writestr(entry, data.replace(b"The Tide Clock", b"Another Tide Clock"))
 "#,
         ])
-        .arg(dir.join("A.epub"))
-        .arg(dir.join("B.epub"))
+        .arg(source)
+        .arg(target)
         .status()
         .unwrap();
     assert!(status.success());
+}
+
+#[test]
+fn renamed_book_wins_over_a_reused_filename_and_restores_its_own_passage() {
+    let card = Card::new();
+    let dir = card.0.join("Books");
+    fs::create_dir(&dir).unwrap();
+    let old = dir.join("original.epub");
+    let new = dir.join("Marée nouvelle.epub");
+    fs::write(&old, EPUB).unwrap();
+    let mut frame = framebuffer().unwrap();
+    let mut panel = Panel::default();
+    let mut session = card.open(&frame);
+    let id = session.reader().book_id().to_string();
+    let record = card.0.join("Sinopia/last.id");
+    let hint = card.0.join("Sinopia/last.txt");
+    assert!(!record.exists());
+    session.remember_book();
+    assert_eq!(fs::read_to_string(&record).unwrap(), id);
+    for key in [DOWN, DOWN, DOWN, Middle, DOWN, Middle] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+    }
+    let saved = session.screen().anchor();
+    let page = checksum(&frame);
+    drop(session);
+
+    fs::rename(&old, &new).unwrap();
+    write_other_book(&new, &old);
+    let resumed = card.open(&frame);
+    assert_eq!(resumed.path(), Some(new.as_path()));
+    assert_eq!(resumed.screen().anchor(), saved);
+    assert_eq!(resumed.screen().size(), 25);
+    render_screen(resumed.screen(), &mut frame).unwrap();
+    assert_eq!(checksum(&frame), page);
+    assert_eq!(fs::read_to_string(&hint).unwrap(), "original.epub");
+    resumed.remember_book();
+    assert_eq!(fs::read_to_string(&hint).unwrap(), "Marée nouvelle.epub");
+    assert!(!record.with_extension("bak").exists());
+    drop(resumed);
+
+    // A missing publication must not lend its position or size to its replacement.
+    fs::remove_file(new).unwrap();
+    let other = card.open(&frame);
+    assert_eq!(other.path(), Some(old.as_path()));
+    assert!(other.reader().is_first());
+    assert_eq!(other.screen().size(), 24);
+    other.remember_book();
+    assert_eq!(
+        fs::read_to_string(record.with_extension("bak")).unwrap(),
+        id
+    );
+    assert_eq!(
+        fs::read_to_string(record).unwrap(),
+        other.reader().book_id().to_string()
+    );
+}
+
+#[test]
+fn boot_validates_legacy_hints_and_recovers_a_rotated_identity_across_windows() {
+    let card = Card::new();
+    let dir = card.0.join("Books");
+    fs::create_dir(&dir).unwrap();
+    for i in 0..12 {
+        fs::write(dir.join(format!("{i}.epub")), b"broken").unwrap();
+    }
+    let files = sinopia_storage::library::EpubFiles::open(&dir)
+        .unwrap()
+        .collect::<io::Result<Vec<_>>>()
+        .unwrap();
+    fs::write(&files[11], EPUB).unwrap();
+    write_other_book(&files[11], &files[0]);
+    let frame = framebuffer().unwrap();
+    let state = card.0.join("Sinopia");
+    fs::create_dir(&state).unwrap();
+    let hint = state.join("last.txt");
+    let record = state.join("last.id");
+    fs::write(&hint, files[11].file_name().unwrap().as_encoded_bytes()).unwrap();
+    let legacy = card.open(&frame);
+    assert_eq!(legacy.path(), Some(files[11].as_path()));
+    assert!(!record.exists());
+    legacy.remember_book();
+    drop(legacy);
+    fs::rename(&record, record.with_extension("bak")).unwrap();
+    fs::write(record.with_extension("new"), "0000000000000000").unwrap();
+    fs::write(&record, b"torn").unwrap();
+    fs::write(&hint, files[0].file_name().unwrap().as_encoded_bytes()).unwrap();
+    assert_eq!(card.open(&frame).path(), Some(files[11].as_path()));
+    fs::remove_file(&hint).unwrap();
+    assert_eq!(card.open(&frame).path(), Some(files[11].as_path()));
+
+    // Neither a filename nor an ID from the card is a source of paths.
+    fs::rename(&files[11], card.0.join("outside.epub")).unwrap();
+    fs::write(&hint, "../outside.epub").unwrap();
+    assert_eq!(card.open(&frame).path(), Some(files[0].as_path()));
+    fs::write(record.with_extension("bak"), "../outside.epub").unwrap();
+    assert_eq!(card.open(&frame).path(), Some(files[0].as_path()));
+}
+
+#[test]
+fn library_opens_the_selected_book_and_restores_the_other_after_restart() {
+    let card = Card::new();
+    let dir = card.0.join("Books");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("invalid.epub"), b"not a zip").unwrap();
+    fs::write(dir.join("._metadata.epub"), EPUB).unwrap();
+    fs::write(dir.join("notes.txt"), "ignore").unwrap();
+    fs::create_dir(dir.join("folder.epub")).unwrap();
+    fs::write(dir.join("A.epub"), EPUB).unwrap();
+    write_other_book(&dir.join("A.epub"), &dir.join("B.epub"));
     fs::create_dir(card.0.join("Sinopia")).unwrap();
     let hint = card.0.join("Sinopia/last.txt");
     fs::write(&hint, "A.epub").unwrap();
@@ -238,6 +338,8 @@ with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w") as o
     let mut session = card.open(&frame);
     assert_eq!(session.path().unwrap(), dir.join("A.epub"));
     let first_id = session.reader().book_id();
+    let record = card.0.join("Sinopia/last.id");
+    session.remember_book();
     session.press(&mut frame, &mut display, DOWN).unwrap();
     let first_pos = session.reader().position();
     for key in [Middle, DOWN, Middle] {
@@ -274,6 +376,8 @@ with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w") as o
     assert!(session.press(&mut frame, &mut display, Middle).is_err());
     assert_eq!(session.path().unwrap(), dir.join("A.epub"));
     assert_eq!(fs::read_to_string(&hint).unwrap(), "A.epub");
+    assert_eq!(fs::read_to_string(&record).unwrap(), first_id.to_string());
+    assert!(!record.with_extension("bak").exists());
     display.fail = false;
     assert_eq!(
         session.press(&mut frame, &mut display, Middle).unwrap(),
@@ -282,6 +386,10 @@ with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w") as o
     assert!(!session.library_open());
     assert_eq!(session.path().unwrap(), dir.join("B.epub"));
     assert_ne!(first_id, session.reader().book_id());
+    assert_eq!(
+        fs::read_to_string(&record).unwrap(),
+        session.reader().book_id().to_string()
+    );
     assert!(session.reader().is_first());
     assert_eq!(session.screen().size(), 24);
     assert!(!card.size_path(&session).exists());

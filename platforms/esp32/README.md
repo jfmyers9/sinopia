@@ -111,9 +111,10 @@ adapter. Do not use this image on it.
    directory is absent, the firmware checks the root instead. It skips
    hidden files and subdirectories. EPUB extensions are case insensitive.
 2. With the board powered off, insert the card and start the normal
-   `waveshare` build. It reopens the last selected filename when available,
-   otherwise the first readable EPUB in directory order. If the card cannot
-   mount or no book opens, the bundled sample starts on page one. The
+   `waveshare` build. It reopens the last selected book by ID, even after
+   a rename. If the book is gone it opens the first readable EPUB in
+   directory order. If the card cannot mount or no book opens, the
+   bundled sample starts on page one. The
    firmware never formats the card. Power off before removing or replacing
    it. Hot swapping and exFAT are unsupported.
 3. Hold Middle while reading to open the library on the current book.
@@ -129,6 +130,9 @@ adapter. Do not use this image on it.
    passage and that `READER ready` reports its size. Select the first
    book in the library and verify that it restores its own passage and
    size. The `LIBRARY Closed` line reports the size of the selected book.
+6. With the board off, rename the first EPUB on the card and put a
+   different EPUB at its old name. Restart and check that the renamed
+   book opens with its original passage and size.
 
 The library reads up to five files at a time in directory order. It groups
 copies on the same page. Copies on different pages can appear separately
@@ -136,8 +140,16 @@ and share progress by book ID. Files with unreadable metadata show
 **Unavailable**. A failed open leaves you in the library with the previous
 book still available. Close and reopen the library to rescan.
 
-The firmware reserves `/Sinopia` on the card. `last.txt` holds the selected
-filename. For each book, `<book-id>.position` stores the chapter and
+The firmware reserves `/Sinopia` on the card. Once a book is displayed,
+the firmware saves its 16-digit hexadecimal book ID in `last.id` using
+the FAT backup scheme below, then updates the filename hint in `last.txt`.
+Startup compares the hint only against filenames found in the book
+directory. If the ID differs or the name is missing, startup can inspect
+every EPUB package, one at a time, to find the same book. It skips chapter
+layout and progress reads for mismatches. If neither `last.id` nor
+`last.bak` is valid, older cards can still resume by filename.
+
+For each book, `<book-id>.position` stores the chapter and
 normalized byte offset, and `sizes/<book-id>.txt` stores the applied font
 size. Both records follow the book ID when you rename the EPUB.
 

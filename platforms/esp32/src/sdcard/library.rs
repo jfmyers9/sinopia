@@ -168,8 +168,8 @@ impl Session<'_> {
                 };
                 if book.id.is_some() {
                     for path in &book.locations {
-                        match open_epub(path, frame, card) {
-                            Ok(screen) if book.id == Some(screen.reader().book_id()) => {
+                        match open_epub(path, frame, card, |id| book.id == Some(id)) {
+                            Ok(Some(screen)) => {
                                 render_screen(&screen, frame)?;
                                 display.present(frame)?;
                                 self.screen = screen;
@@ -178,7 +178,7 @@ impl Session<'_> {
                                 self.remember_book();
                                 return Ok(Change::Closed);
                             }
-                            Ok(_) => println!("SD book changed {}", path.display()),
+                            Ok(None) => println!("SD book changed {}", path.display()),
                             Err(error) => println!("SD cannot open {} {error}", path.display()),
                         }
                     }
