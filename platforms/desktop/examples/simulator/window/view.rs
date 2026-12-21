@@ -29,11 +29,41 @@ const KINDLE: &[Button] = &[
     (Key::Connect, "BookOrbit", 8),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Layout {
     width: usize,
     height: usize,
     bar: usize,
     buttons: &'static [Button],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Viewport {
+    left: usize,
+    top: usize,
+    width: usize,
+    height: usize,
+    pub frame: (usize, usize),
+}
+
+impl Viewport {
+    // Both the blit and the hit test sample the same source pixel.
+    fn sample(self, x: usize, y: usize) -> (usize, usize) {
+        (
+            x * self.frame.0 / self.width,
+            y * self.frame.1 / self.height,
+        )
+    }
+
+    pub fn pixel(self, point: PhysicalPosition<f64>) -> Option<(u16, u16)> {
+        if !(self.left as f64..(self.left + self.width) as f64).contains(&point.x)
+            || !(self.top as f64..(self.top + self.height) as f64).contains(&point.y)
+        {
+            return None;
+        }
+        let (x, y) = self.sample(point.x as usize - self.left, point.y as usize - self.top);
+        Some((x as u16, y as u16))
+    }
 }
 
 impl Layout {
@@ -44,6 +74,20 @@ impl Layout {
             height,
             bar: ((56.0 * scale).round() as usize).min(height / 3),
             buttons: if device.is_kindle() { KINDLE } else { SD },
+        }
+    }
+
+    pub fn viewport(&self, frame: &Frame) -> Viewport {
+        let (fw, fh) = (frame.width(), frame.height());
+        let area = self.height - self.bar;
+        let width = self.width.min(area * fw / fh).max(1);
+        let height = area.min(self.width * fh / fw).max(1);
+        Viewport {
+            left: (self.width - width) / 2,
+            top: (area - height) / 2,
+            width,
+            height,
+            frame: (fw, fh),
         }
     }
 
@@ -68,6 +112,19 @@ impl Layout {
             .map(|(_, button)| button.0)
     }
 
+    // Toolbar slop scales with the native control, independently of the
+    // resolution and aspect ratio of the simulated panel.
+    pub fn within_button(
+        &self,
+        start: PhysicalPosition<f64>,
+        point: PhysicalPosition<f64>,
+        key: Key,
+    ) -> bool {
+        let limit = (self.bar / 5).max(3) as f64;
+        (point.x - start.x).abs().max((point.y - start.y).abs()) <= limit
+            && self.hit(point) == Some(key)
+    }
+
     pub fn draw(
         &self,
         pixels: &mut [u32],
@@ -80,13 +137,12 @@ impl Layout {
         pixels.fill(0x191d20);
         if let Some(frame) = frame {
             // Nearest neighbour preserves individual grays and Mono1 values.
-            let (fw, fh) = (frame.width(), frame.height());
-            let w = width.min(height * fw / fh).max(1);
-            let h = height.min(width * fh / fw).max(1);
-            for y in 0..h {
-                let start = ((height - h) / 2 + y) * width + (width - w) / 2;
-                for (x, pixel) in pixels[start..start + w].iter_mut().enumerate() {
-                    *pixel = u32::from(frame.gray_at(x * fw / w, y * fh / h)) * 0x010101;
+            let view = self.viewport(frame);
+            for y in 0..view.height {
+                let start = (view.top + y) * width + view.left;
+                for (x, pixel) in pixels[start..start + view.width].iter_mut().enumerate() {
+                    let (sx, sy) = view.sample(x, y);
+                    *pixel = u32::from(frame.gray_at(sx, sy)) * 0x010101;
                 }
             }
         }

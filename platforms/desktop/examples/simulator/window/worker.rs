@@ -29,11 +29,23 @@ const QUEUE: usize = if cfg!(feature = "networking") {
 pub(super) struct Controls {
     keys: SyncSender<Key>,
     pending: Arc<AtomicUsize>,
+    request: Arc<AtomicUsize>,
     ack: SyncSender<()>,
     closing: Arc<AtomicBool>,
 }
 
 impl Controls {
+    // A pointer action belongs to exactly one input request. An empty
+    // queue alone is insufficient: the adapter could be processing a key,
+    // loading a book or waiting for the window to present the next frame.
+    pub fn ticket(&self) -> Option<usize> {
+        if self.pending.load(Ordering::Acquire) != 0 {
+            return None;
+        }
+        let request = self.request.load(Ordering::Acquire);
+        (request & 1 == 1).then_some(request)
+    }
+
     pub fn press(&self, key: Key, editing: bool) -> io::Result<()> {
         // One producer. Keep the original short button queue outside fields.
         // Never block winit, since the consumer can be waiting for its redraw.
@@ -114,9 +126,11 @@ pub(super) fn start(
     let (ack, received) = sync_channel(1);
     let closing = Arc::new(AtomicBool::new(false));
     let pending = Arc::new(AtomicUsize::new(0));
+    let request = Arc::new(AtomicUsize::new(0));
     let controls = Controls {
         keys,
         pending: pending.clone(),
+        request: request.clone(),
         ack,
         closing: closing.clone(),
     };
@@ -128,12 +142,17 @@ pub(super) fn start(
                 ack: received,
                 cancelled: false,
             };
-            let mut keys = input
-                .into_iter()
-                .inspect(|_| {
-                    pending.fetch_sub(1, Ordering::Relaxed);
-                })
-                .take_while(|_| !closing.load(Ordering::Acquire));
+            let mut keys = std::iter::from_fn(move || {
+                // Odd only while waiting. Retire the ticket before the
+                // single producer can observe an empty queue again.
+                request.fetch_add(1, Ordering::Release);
+                let key = input.recv().ok();
+                request.fetch_add(1, Ordering::Release);
+                let key = key?;
+                pending.fetch_sub(1, Ordering::Release);
+                (!closing.load(Ordering::Acquire)).then_some(key)
+            })
+            .fuse();
             let result = run(&mut panel, &mut keys);
             // Closing during a refresh rejects that frame at the adapter, but
             // is still a normal user exit. Native display errors are returned by open.
