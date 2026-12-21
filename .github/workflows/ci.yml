@@ -46,3 +46,15 @@ jobs:
       - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked --root target/web-tools
       - run: ./platforms/web/build.sh
       - run: node --test platforms/web/reader.test.mjs
+      - name: Run the browser end-to-end tests
+        working-directory: platforms/web/e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+          npm test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: web-playwright-results
+          path: platforms/web/e2e/test-results
+          if-no-files-found: ignore
