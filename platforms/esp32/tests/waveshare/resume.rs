@@ -35,7 +35,7 @@ impl<'a> Simulator<'a> {
         let simulator = Self {
             session,
             frame,
-            keys: Buttons::default(),
+            keys: Buttons::for_reader(),
             bus,
         };
         simulator.check_refresh();
@@ -72,6 +72,7 @@ impl<'a> Simulator<'a> {
             DOWN => ((false, false, true), 8),
             Middle => ((false, true, false), 8),
             HoldMiddle => ((false, true, false), 100),
+            Button::Tools => ((true, false, true), 100),
         };
         let released = (false, false, false);
         let samples = repeat_n(released, 4)

@@ -184,6 +184,7 @@ impl Session<'_> {
                 .is_some_and(|p| book.locations.contains(p))
         });
         match button {
+            Button::Tools => return Ok(Change::None),
             Button::Page(input) => {
                 if !browser.step(input, self.card.as_ref(), self.path.as_deref()) {
                     return Ok(Change::None);
