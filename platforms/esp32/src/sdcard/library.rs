@@ -6,37 +6,55 @@ use crate::{
 };
 use alloc::{format, string::String, vec::Vec};
 use sinopia_core::{
-    Display, Frame, Input, TextError,
+    Display, Frame, Input, ProgressStore, TextError,
     controls::{Change, LibraryRow, draw_library},
 };
 use sinopia_storage::library::{Availability, EpubShelf};
 use std::{path::Path, println};
 
-pub type Shelf = EpubShelf<5>;
+const WINDOW: usize = 5;
+pub type Shelf = EpubShelf<WINDOW>;
 
+#[derive(Default)]
 pub(super) struct Browser {
     pub shelf: Option<Shelf>,
+    resumable: [bool; WINDOW],
     message: Option<&'static str>,
+}
+
+// Snapshot one marker per distinct row. Never open chapter text to check
+// an anchor here. The reader validates it when the user selects the book.
+fn resume_flags(shelf: &Shelf, card: &Card<'_>, current: Option<&Path>) -> [bool; WINDOW] {
+    let mut flags = [false; WINDOW];
+    for (flag, book) in flags.iter_mut().zip(shelf.books()) {
+        if let Some(id) = book.id
+            && !current.is_some_and(|path| book.locations.iter().any(|p| p == path))
+        {
+            *flag = matches!(card.progress.load(id), Ok(Some(pos)) if pos.chapter.is_some());
+        }
+    }
+    flags
 }
 
 impl Browser {
     pub fn open(card: Option<&Card<'_>>, current: Option<&Path>) -> Self {
         let Some(card) = card else {
             return Self {
-                shelf: None,
                 message: Some("No SD card mounted"),
+                ..Self::default()
             };
         };
         match Shelf::open(&book_dir(card.root), current) {
             Ok(shelf) => Self {
+                resumable: resume_flags(&shelf, card, current),
                 shelf: Some(shelf),
                 message: None,
             },
             Err(error) => {
                 println!("SD library unavailable {error}");
                 Self {
-                    shelf: None,
                     message: Some("Cannot read the SD card"),
+                    ..Self::default()
                 }
             }
         }
@@ -78,11 +96,16 @@ impl Browser {
             .books()
             .iter()
             .zip(&details)
-            .map(|(book, detail)| {
+            .zip(self.resumable)
+            .map(|((book, detail), resume)| {
                 let status = if current.is_some_and(|p| book.locations.iter().any(|l| l == p)) {
                     "Reading"
                 } else if book.availability != Availability::Available {
                     "Unavailable"
+                } else if resume && book.locations.len() > 1 {
+                    "Resume · Copies"
+                } else if resume {
+                    "Resume"
                 } else if book.locations.len() > 1 {
                     "Copies"
                 } else {
@@ -106,13 +129,17 @@ impl Browser {
         draw_library(frame, FONT, &rows, Some(shelf.focus()), &page, footer)
     }
 
-    fn step(&mut self, input: Input) -> bool {
-        let Some(shelf) = &mut self.shelf else {
+    fn step(&mut self, input: Input, card: Option<&Card<'_>>, current: Option<&Path>) -> bool {
+        let (Some(shelf), Some(card)) = (&mut self.shelf, card) else {
             return false;
         };
+        let page = shelf.page_number();
         match shelf.step(input) {
             Ok(false) => false,
             Ok(true) => {
+                if page != shelf.page_number() {
+                    self.resumable = resume_flags(shelf, card, current);
+                }
                 self.message = None;
                 true
             }
@@ -158,7 +185,7 @@ impl Session<'_> {
         });
         match button {
             Button::Page(input) => {
-                if !browser.step(input) {
+                if !browser.step(input, self.card.as_ref(), self.path.as_deref()) {
                     return Ok(Change::None);
                 }
             }

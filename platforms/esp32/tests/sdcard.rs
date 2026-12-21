@@ -635,6 +635,56 @@ fn per_book_size_recovers_via_backup_then_legacy_then_default() {
 }
 
 #[test]
+fn resume_markers_follow_the_visible_window_and_stay_cached_during_redraws() {
+    let card = Card::new();
+    for i in 0..7 {
+        fs::write(card.0.join(format!("{i}.epub")), b"invalid").unwrap();
+    }
+    let files = sinopia_storage::library::EpubFiles::open(&card.0)
+        .unwrap()
+        .collect::<io::Result<Vec<_>>>()
+        .unwrap();
+    fs::write(&files[5], EPUB).unwrap();
+    write_other_book(&files[5], &files[0]);
+    let mut frame = framebuffer().unwrap();
+    let pixels = frame.pixels().as_ptr();
+    let mut panel = Panel::default();
+    let mut session = card.open(&frame);
+    assert_eq!(session.path(), Some(files[0].as_path()));
+    for key in [HoldMiddle, DOWN, DOWN, DOWN, DOWN, DOWN] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+    }
+    let shelf = session.shelf().unwrap();
+    assert_eq!((shelf.page_number(), shelf.focus()), (2, 0));
+    let id = shelf.selected().unwrap().id.unwrap();
+    let unmarked = checksum(&frame);
+    let position = card.0.join(format!("Sinopia/{id}.position"));
+    let backup = position.with_extension("bak");
+    fs::create_dir(card.0.join("Sinopia")).unwrap();
+    fs::write(&position, "broken").unwrap();
+    session.press(&mut frame, &mut panel, UP).unwrap();
+    assert_eq!(session.shelf().unwrap().page_number(), 1);
+
+    // Only entering the second window should notice the recovered record.
+    fs::write(&backup, "2:1:42").unwrap();
+    session.press(&mut frame, &mut panel, DOWN).unwrap();
+    let marked = checksum(&frame);
+    assert_ne!(marked, unmarked);
+    fs::remove_file(&backup).unwrap();
+    for key in [DOWN, UP] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+    }
+    assert_eq!(checksum(&frame), marked);
+    for key in [UP, DOWN] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+    }
+    assert_eq!(checksum(&frame), unmarked);
+    assert_eq!(frame.pixels().as_ptr(), pixels);
+    assert_eq!(fs::read_to_string(&position).unwrap(), "broken");
+    assert!(!card.0.join("Sinopia/last.id").exists());
+}
+
+#[test]
 fn library_window_boundaries_and_back_never_advance_the_book() {
     let card = Card::new();
     for i in 0..12 {
