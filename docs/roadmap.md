@@ -9,6 +9,21 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## X4 Pro sync priorities
+
+**MVP · Manual sync.** Open, read, save and close a book from the shelf
+without starting Wi-Fi, even after BookOrbit setup. When the reader
+requests [KOReader sync](bookorbit.md#manual-sync), compare the saved
+passages and let them choose which position to keep. A failed connection
+must leave the local book and save usable.
+
+**Later · Automatic sync on ordinary opens and closes.** Consider Desktop,
+Web and Kindle independently. On X4 Pro, first measure connection time,
+peak memory and energy per sync against offline reading, including a
+failed connection and return to sleep. The simulator uses the host network
+and cannot establish those costs. Its optional **Read with sync** mode
+remains available for individual sessions.
+
 ## Round seventeen · Bidirectional BookOrbit progress · integrated
 
 Baseline `ef1d2dc`. Integrated implementation `0f793f9`.

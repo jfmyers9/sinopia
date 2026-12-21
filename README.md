@@ -26,7 +26,9 @@ X4 Pro support still need device bring-up.
 
 Click **BookOrbit** or press **C** → **Set up BookOrbit**. Enter the
 server address, then sign in to OPDS for books or KOReader for progress.
-Choose **Read with sync** to receive and send progress for one book.
+Choose [**Review KOReader sync**](docs/bookorbit.md#manual-sync) to
+receive or send progress manually. **Read with sync** is optional for
+one opening.
 [Connected reading](docs/bookorbit.md) is included in the standard build.
 Reading offline needs no account. To explore with a disposable catalog
 instead of your own server, run

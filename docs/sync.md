@@ -6,7 +6,8 @@ matches. Statistics, credentials and bookmarks stay local.
 
 | Where you read | How to start | How to finish |
 | --- | --- | --- |
-| X4 Pro, Waveshare, PW5 or PW6 simulator | [BookOrbit → Read with sync](bookorbit.md#read-with-sync) | Return to the library or BookOrbit to see the result |
+| X4 Pro and other simulators, manual | [BookOrbit → Review KOReader sync](bookorbit.md#manual-sync) to compare or restore | Review again and confirm the upload when you want to send progress |
+| Any simulator, optional synced session | [BookOrbit → Read with sync](bookorbit.md#read-with-sync) | Return to the library or BookOrbit to see the result |
 | Desktop | [Launch the reader with sync](#read-on-desktop) | Close the window normally |
 | Web on the BookOrbit HTTPS origin | Reading settings → BookOrbit progress → Sign in and compare | With automatic sync enabled, choose Finish reading and sync |
 

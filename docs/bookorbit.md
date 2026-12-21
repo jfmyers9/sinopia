@@ -25,6 +25,23 @@ cargo run --locked -p sinopia --example simulator -- --device x4-pro
    OPDS** to download a book. Use the same EPUB bytes as KOReader.
    Downloading opens the book offline. Return to **BookOrbit** to sync.
 
+## Manual sync
+
+Open books from the shelf to read offline. On the X4 Pro simulator,
+signing in does not change how the shelf opens or closes books.
+
+1. Choose **BookOrbit → Review KOReader sync** and select a book with
+   a local save. For a new book, turn a page first to create a save.
+2. Compare the passages. Choose **Use remote** to restore an exact
+   passage locally, or **Keep** to leave both saves alone.
+3. To send progress after reading, return to **Review KOReader sync**.
+   With an in-app login, choose **Set BookOrbit to local now** and
+   confirm only if the local passage should replace the server position.
+   There is no remote undo.
+
+See [Browse and review](#browse-and-review) for approximate positions
+and [Read with sync](#read-with-sync) for optional single-session sync.
+
 ## Read with sync
 
 1. Choose **Read with sync** and tap the book. You can select a fresh

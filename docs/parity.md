@@ -9,9 +9,11 @@ adapters on the host. The X4 Pro column covers **480 × 800 portrait SD
 simulation with touch, mouse and Waveshare-style buttons**. No column
 certifies a physical device.
 
-**[BookOrbit → Read with sync](bookorbit.md#read-with-sync)** opens one
-book with sync enabled on the simulator. Click BookOrbit or press **C**.
-Use **Review KOReader sync** if the two saves already disagree. Supported
+**[Manual sync is the X4 Pro MVP](roadmap.md#x4-pro-sync-priorities).**
+Open books from the shelf to read offline. Choose
+[BookOrbit → Review KOReader sync](bookorbit.md#manual-sync) to compare
+and transfer progress. **Read with sync** is optional for one opening.
+Automatic sync on ordinary shelf opens and closes is future work. Supported
 passages work directly from the same EPUB bytes. A repack can change the
 book fingerprint. Unsupported locations may offer a local estimate.
 Estimates never trigger automatic restores or authorize uploads.
@@ -49,7 +51,7 @@ for the subset exercised specifically at portrait size.
 | [BookOrbit KOReader progress](sync.md) · compare | Reading settings | CLI | BookOrbit | BookOrbit | BookOrbit |
 | Exact restore, local undo and push | In app | CLI | In app | In app | In app |
 | Approximate local jump after confirmation | Yes | CLI | Yes | Yes | Yes |
-| Automatic sync on open and finish | [Opt in per tab, explicit Finish](../platforms/web/README.md#optional-automatic-sync) | [`sync --read`](sync.md#read-on-desktop) | Read with sync | Read with sync | Read with sync |
+| Optional sync for a reading session | [Opt in per tab, explicit Finish](../platforms/web/README.md#optional-automatic-sync) | [`sync --read`](sync.md#read-on-desktop) | Read with sync | Read with sync | Read with sync |
 | Standalone KOSync | File exchange | CLI | Host CLI | Host CLI | Host CLI |
 | [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import path only |
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | Size verified, rest via SD |
