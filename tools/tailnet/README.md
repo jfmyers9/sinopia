@@ -1,5 +1,7 @@
 # Private shelf integration contract
 
+For setup see the [Tailscale guide](../../docs/tailscale.md).
+
 Use Python 3.10+ with standard library imports from this directory.
 Run tests via `python3 -B -m unittest discover -s tools/tailnet`. Each
 builder writes to a fresh private temporary directory controlled by
@@ -40,3 +42,27 @@ The desktop flags are `--tailscale-opds URL DIRECTORY` and
 `--tailscale-device URL DIRECTORY`. Both use the existing interactive
 OPDS interface. Use a local staging folder before device transfer.
 The sync example accepts `--tailscale` before `kosync` or `bookorbit`.
+
+
+## Offline verification
+
+Build Web, the networking CLI and the device simulators first. Use the
+[Web test setup](../../platforms/web/README.md) for Chromium. From the
+repository root, with dependencies and toolchains available, run
+
+```sh
+./platforms/web/build.sh
+cargo build --locked -p sinopia --no-default-features --features networking
+cargo build --locked -p sinopia-esp32 --features sdcard --test waveshare
+cargo build --locked -p sinopia-kindle --features filesystem --example kindle_library
+cargo test --locked -p sinopia --no-default-features --features networking --lib
+python3 -B -m unittest discover -s tools/tailnet -v
+python3 -B tools/tailnet/verify.py --browser --devices
+```
+
+The suite uses the bundled sample and an ephemeral loopback server.
+It exercises both standard OPDS modes, then closes the server before
+the device simulators open the download. Chromium opens the real shelf
+and reopens a saved book while offline. Separate Rust tests inject
+DNS and connector results for the HTTPS-only client. No tailnet login,
+real service or device is used.

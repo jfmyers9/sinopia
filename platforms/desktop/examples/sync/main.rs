@@ -11,6 +11,7 @@ use sinopia_kosync::{
 use sinopia_storage::FileProgressStore;
 use std::{
     env,
+    ffi::OsString,
     fs::File,
     io::{self, Write},
     path::Path,
@@ -18,7 +19,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const HELP: &str = "Usage: sync (kosync|bookorbit) ORIGIN EPUB STATE_DIR [MAP.tsv] [--fat]
+const HELP: &str =
+    "Usage: sync [--tailscale] (kosync|bookorbit) ORIGIN EPUB STATE_DIR [MAP.tsv] [--fat]
+With --tailscale use https://machine.tailnet.ts.net[:port] without a trailing slash.
 Close the reader first. STATE_DIR must contain the book's .position file.
 Use --fat on a mounted ESP32 card. Without a client-verified map, review only.
 Set SINOPIA_SYNC_USER and SINOPIA_SYNC_PASSWORD in the environment.
@@ -104,35 +107,77 @@ fn passages(path: Option<&Path>, snapshot: &local::Snapshot) -> Result<Passages,
     verified_passages(file, &snapshot.epub).map_err(|e| format!("Invalid passage map ({e})."))
 }
 
-fn run() -> Result<(), String> {
-    let mut args: Vec<_> = env::args_os().skip(1).collect();
-    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        println!("{HELP}");
-        return Ok(());
+struct Options<'a> {
+    network: transport::Network,
+    service: Service,
+    origin: &'a str,
+    epub: &'a Path,
+    state: &'a Path,
+    map: Option<&'a Path>,
+    fat: bool,
+}
+
+fn options(args: &[OsString]) -> Result<Options<'_>, &'static str> {
+    let (network, args) = match args {
+        [flag, rest @ ..] if flag == "--tailscale" => (transport::Network::Tailscale, rest),
+        _ => (transport::Network::Standard, args),
+    };
+    // Never mistake a misplaced opt-in for a filename and use ordinary HTTP.
+    if args.iter().any(|arg| arg == "--tailscale") {
+        return Err(HELP);
     }
-    let fat = args.last().is_some_and(|arg| arg == "--fat");
-    if fat {
-        args.pop();
-    }
-    let [name, origin, epub, state, rest @ ..] = &args[..] else {
-        return Err(HELP.into());
+    let (fat, args) = match args {
+        [rest @ .., flag] if flag == "--fat" => (true, rest),
+        _ => (false, args),
+    };
+    let [name, origin, epub, state, rest @ ..] = args else {
+        return Err(HELP);
     };
     let service = match name.to_str() {
         Some("kosync") => Service::KoSync,
         Some("bookorbit") => Service::BookOrbit,
-        _ => return Err(HELP.into()),
+        _ => return Err(HELP),
     };
     let map = match rest {
         [] => None,
         [path] => Some(Path::new(path)),
-        _ => return Err(HELP.into()),
+        _ => return Err(HELP),
     };
-    let origin = origin.to_str().ok_or(HELP)?;
-    let (epub, state) = (Path::new(epub), Path::new(state));
+    Ok(Options {
+        network,
+        service,
+        origin: origin.to_str().ok_or(HELP)?,
+        epub: Path::new(epub),
+        state: Path::new(state),
+        map,
+        fat,
+    })
+}
+
+fn run() -> Result<(), String> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        println!("{HELP}");
+        return Ok(());
+    }
+    let Options {
+        network,
+        service,
+        origin,
+        epub,
+        state,
+        map,
+        fat,
+    } = options(&args)?;
+    // Reject the raw origin and any client setup failure before reading
+    // credentials, opening the EPUB or inspecting reader state.
+    let sender = transport::sender(origin, network, Cancellation::default())
+        .map_err(|_| match network {
+            transport::Network::Tailscale => "Cannot configure Tailscale sync. Use https://machine.tailnet.ts.net[:port] without a path.",
+            transport::Network::Standard => "Use a bare HTTPS origin or a literal loopback HTTP origin with a port.",
+        })?;
     let modified = event_time()?;
     let device = env::var("SINOPIA_SYNC_DEVICE_ID").unwrap_or_default();
-    let sender = transport::sender(origin, Cancellation::default())
-        .map_err(|_| "Use a bare HTTPS origin or a literal loopback HTTP origin with a port.")?;
     let snapshot = local::load(epub, state, fat, modified).map_err(|e| {
         format!("Cannot load EPUB or canonical save ({e}). Check STATE_DIR and Sync info.")
     })?;

@@ -418,6 +418,24 @@ at the same anchor with no additional turn. The shelf summary operates
 without opening a book. See the [statistics guide](../crates/sinopia-statistics/HANDOFF.md)
 for retention, recovery and per-step limits.
 
+## Private shelf over Tailscale
+
+The [publisher](../tools/tailnet/share.py) stages a trusted Web build
+and explicitly selected EPUBs in a temporary directory. It reads books
+in 64 KiB chunks, checks the ZIP directory without extraction and serves
+only exact routes. The computer provides Tailscale Serve and TLS. Web
+uses a same-origin JSON catalog. Desktop OPDS uses an Atom feed over
+the same snapshot. Neither protocol exposes the source directory.
+The device workflow uses the existing checked desktop importer. It
+changes no firmware dependencies or reading commands.
+
+The [desktop resolver](../platforms/desktop/src/networking/tailscale.rs)
+uses ureq's unversioned connector interfaces to validate the actual
+address list while keeping the HTTPS hostname intact. When updating
+ureq, rerun the restricted client tests and check that the connector
+consumes that list without a second lookup. See the
+[setup guide](tailscale.md) for live validation limits.
+
 ## Browser adapter
 
 `sinopia-web` compiles to `wasm32-unknown-unknown`. The build script runs
