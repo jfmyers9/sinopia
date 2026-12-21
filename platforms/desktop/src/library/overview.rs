@@ -92,6 +92,11 @@ impl AllBooks {
         lines
     }
 
+    pub(super) fn back_at(&self, frame: &Frame, x: u16, y: u16) -> bool {
+        let count = self.rows.len() + 2; // Scope, data, Cancel/Back.
+        sinopia_core::touch::list_row(frame, count, x, y) == Some(count - 1)
+    }
+
     pub(super) fn draw(&self, frame: &mut Frame) {
         frame.clear();
         let lines = self.lines();
