@@ -23,6 +23,7 @@ jobs:
       - run: cargo test --locked --manifest-path tools/koreader/kosync/Cargo.toml
       - run: cargo test --locked -p sinopia-esp32 --features sdcard
       - run: python3 platforms/esp32/verify.py
+      - run: python3 platforms/kindle/verify.py
       - run: cargo bench --locked -p sinopia --no-default-features --bench memory
 
   portable:
@@ -31,7 +32,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustc --version
       - run: rustup target add thumbv7em-none-eabi
-      - run: cargo check --locked -p sinopia-core -p sinopia-reader -p sinopia-storage -p sinopia-statistics -p sinopia-esp32 --target thumbv7em-none-eabi
+      - run: cargo check --locked -p sinopia-core -p sinopia-reader -p sinopia-storage -p sinopia-statistics -p sinopia-esp32 -p sinopia-kindle --target thumbv7em-none-eabi
       - run: cargo check --locked -p sinopia-reader --all-features --target thumbv7em-none-eabi
 
   web:

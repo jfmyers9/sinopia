@@ -1556,6 +1556,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sinopia-kindle"
+version = "0.1.0"
+dependencies = [
+ "sinopia-core",
+ "sinopia-reader",
+]
+
+[[package]]
 name = "sinopia-kosync"
 version = "0.1.0"
 dependencies = [

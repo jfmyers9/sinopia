@@ -3,7 +3,7 @@
 Run from the repository root with the locked dependencies available locally.
 
 ```sh
-cargo test --locked --manifest-path platforms/kindle/Cargo.toml
+cargo test --locked -p sinopia-kindle
 python3 platforms/kindle/verify.py
 ```
 
