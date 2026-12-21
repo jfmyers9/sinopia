@@ -1,7 +1,9 @@
 //! Modal dictionary controls. The host supplies files and routes the
 //! returned changes. All reader access is immutable.
+mod slots;
 mod stardict;
 
+pub use slots::{SlotPicker, SlotSelection};
 pub use stardict::{LookupError, StarDict, StarDictOpen};
 
 use crate::{
