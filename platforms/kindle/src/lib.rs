@@ -7,6 +7,8 @@ extern crate std;
 
 #[cfg(feature = "filesystem")]
 pub mod filesystem;
+#[cfg(feature = "filesystem")]
+mod tools;
 
 use alloc::rc::Rc;
 use core::fmt;
@@ -15,7 +17,7 @@ use sinopia_core::{
     ReadingPosition, TextError, TextReader, TextStyle,
     controls::{Cause, Change, Command, ReaderScreen},
 };
-use sinopia_reader::{Limits, Refresh, Session};
+use sinopia_reader::{Effects, Limits, Refresh, Session};
 
 /// Simulator defaults match the desktop profiles. A host can supply its own.
 #[derive(Clone, Copy, Debug)]
@@ -58,6 +60,58 @@ enum End {
     InputEnded,
 }
 
+struct Context<'a, H> {
+    host: &'a mut H,
+    #[cfg(feature = "filesystem")]
+    tools: Option<&'a mut tools::ReadingTools>,
+}
+
+impl<H: Host> Context<'_, H> {
+    fn event(&mut self, id: BookId, anchor: ReadingPosition, cause: Cause) {
+        self.host.event(id, anchor, cause);
+        #[cfg(feature = "filesystem")]
+        if let Some(tools) = &mut self.tools {
+            tools.event(id, anchor, cause);
+        }
+    }
+
+    fn next(
+        &mut self,
+        commands: &mut impl Iterator<Item = Command>,
+        policy: &mut Session,
+        screen: &mut ReaderScreen<'_>,
+        frame: &Frame,
+        _font: &[u8],
+    ) -> Result<Option<(Change, Effects)>, EpubError> {
+        #[cfg(feature = "filesystem")]
+        if let Some(tools) = &mut self.tools
+            && let Some(active) = &mut tools.active
+        {
+            return active.next(commands, screen, frame, _font);
+        }
+        commands
+            .next()
+            .map(|key| policy.dispatch(screen, key, frame))
+            .transpose()
+    }
+
+    fn draw(
+        &mut self,
+        screen: &ReaderScreen<'_>,
+        frame: &mut Frame,
+        font: &[u8],
+    ) -> Result<(), TextError> {
+        #[cfg(feature = "filesystem")]
+        if let Some(tools) = &self.tools
+            && let Some(active) = &tools.active
+            && active.tools.draw(screen.reader(), frame, font)?
+        {
+            return Ok(());
+        }
+        screen.render(frame, font)
+    }
+}
+
 impl Profile {
     /// Present the restored page, then pull one logical command at a time.
     /// Back outside Aa or end of input closes the session. Errors stop input
@@ -75,7 +129,12 @@ impl Profile {
             .frame(self.width, self.height)
             .map_err(Error::Frame)?;
         let book = Publication::with_limits(source, limits.epub).map_err(Error::Book)?;
-        self.read(book, font, &mut frame, display, host, commands)
+        let context = Context {
+            host,
+            #[cfg(feature = "filesystem")]
+            tools: None,
+        };
+        self.read(book, font, &mut frame, display, context, commands)
             .map(|(anchor, _)| anchor)
     }
 
@@ -87,12 +146,13 @@ impl Profile {
         font: &'a [u8],
         frame: &mut Frame,
         display: &mut D,
-        host: &mut H,
+        mut context: Context<'_, H>,
         commands: impl IntoIterator<Item = Command>,
     ) -> Result<(ReadingPosition, End), Error<D::Error, H::Error>> {
         let id = book.book_id();
-        let saved = host.load(id).map_err(Error::Store)?;
-        let mut size = host
+        let saved = context.host.load(id).map_err(Error::Store)?;
+        let mut size = context
+            .host
             .load_size(id)
             .map_err(Error::Store)?
             .unwrap_or(self.font_size);
@@ -116,41 +176,46 @@ impl Profile {
             screen.restore(position).map_err(Error::Book)?;
         }
 
-        let mut present = |screen: &ReaderScreen<'_>, frame: &mut Frame| {
-            screen
-                .render(frame, font)
-                .map_err(|e| Error::Book(EpubError::Layout(e)))?;
-            display.present(frame).map_err(Error::Display)
-        };
-        present(&screen, frame)?;
+        let mut present =
+            |context: &mut Context<'_, H>, screen: &ReaderScreen<'_>, frame: &mut Frame| {
+                context
+                    .draw(screen, frame, font)
+                    .map_err(|e| Error::Book(EpubError::Layout(e)))?;
+                display.present(frame).map_err(Error::Display)
+            };
+        present(&mut context, &screen, frame)?;
         let mut shown = screen.anchor();
-        host.event(id, shown, Cause::Open);
+        context.event(id, shown, Cause::Open);
         let mut session = Session::default();
         let result = (|| {
-            for command in commands {
-                let (change, effects) = session
-                    .dispatch(&mut screen, command, frame)
-                    .map_err(Error::Book)?;
+            let mut commands = commands.into_iter();
+            while let Some((change, effects)) = context
+                .next(&mut commands, &mut session, &mut screen, frame, font)
+                .map_err(Error::Book)?
+            {
                 if change == Change::Exit {
                     return Ok((shown, End::Back));
                 }
                 if effects.refresh != Refresh::None {
-                    present(&screen, frame)?;
+                    present(&mut context, &screen, frame)?;
                     shown = screen.anchor();
                 }
                 for cause in effects.events.into_iter().flatten() {
-                    host.event(id, shown, cause);
+                    context.event(id, shown, cause);
                 }
                 if effects.save_position {
-                    host.save(id, shown).map_err(Error::Store)?;
+                    context.host.save(id, shown).map_err(Error::Store)?;
                 }
                 if effects.save_settings {
-                    host.save_size(id, screen.size()).map_err(Error::Store)?;
+                    context
+                        .host
+                        .save_size(id, screen.size())
+                        .map_err(Error::Store)?;
                 }
             }
             Ok((shown, End::InputEnded))
         })();
-        host.event(id, shown, Cause::Close);
+        context.host.event(id, shown, Cause::Close);
         result
     }
 }

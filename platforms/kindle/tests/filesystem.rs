@@ -1,15 +1,20 @@
 #![cfg(feature = "filesystem")]
 
-use sinopia_core::{Display, Frame, ProgressStore, ReadingPosition, controls::Command::*};
+use sinopia_core::{
+    BookId, Display, Frame, Input, ProgressStore, ReadingPosition,
+    controls::{Cause, Command::*},
+};
 use sinopia_kindle::{
     Error, Host, Profile,
     filesystem::{FileHost, Library},
 };
 use sinopia_reader::Limits;
 use std::{
+    cell::RefCell,
     fs, io,
     path::PathBuf,
     process::Command,
+    rc::Rc,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -169,6 +174,7 @@ fn failed_turn_and_failed_apply_leave_prior_records_intact() {
             fail_at,
             ..Panel::default()
         };
+        let trace = observe(&mut library);
         let result = library.run(
             PROFILE,
             FONT,
@@ -177,6 +183,14 @@ fn failed_turn_and_failed_apply_leave_prior_records_intact() {
             input.iter().copied(),
         );
         assert!(matches!(result, Err(Error::Display(_))));
+        let events = trace.borrow();
+        assert!(events.iter().all(|e| e.1 == start));
+        let expected = if fail_at == 3 {
+            &[Cause::Open, Cause::Close][..]
+        } else {
+            &[Cause::Open, Cause::Hidden, Cause::Close][..]
+        };
+        assert_eq!(events.iter().map(|e| e.2).collect::<Vec<_>>(), expected);
         assert_eq!(host.load(id).unwrap(), Some(start));
         assert_eq!(host.load_size(id).unwrap(), Some(42));
     }
@@ -243,6 +257,9 @@ fn progress_write_failure_after_refresh_stops_before_the_next_command() {
     // The state directory becomes unavailable after the first page was read.
     let commands = input.by_ref().inspect(|command| {
         if *command == Right {
+            if dir.state().exists() {
+                fs::rename(dir.state(), dir.0.join("detached-state")).unwrap();
+            }
             fs::write(dir.state(), b"blocked").unwrap();
         }
     });
@@ -253,4 +270,159 @@ fn progress_write_failure_after_refresh_stops_before_the_next_command() {
     assert_eq!(input.next(), Some(Menu));
     assert_eq!(panel.frames.len(), 3);
     assert_eq!(fs::read(dir.state()).unwrap(), b"blocked");
+}
+
+type Trace = Rc<RefCell<Vec<(BookId, ReadingPosition, Cause)>>>;
+
+fn observe(library: &mut Library) -> Trace {
+    let trace = Trace::default();
+    let sink = trace.clone();
+    library.on_event(move |id, anchor, cause| sink.borrow_mut().push((id, anchor, cause)));
+    trace
+}
+
+#[test]
+fn tools_return_to_the_same_passage_and_aa_still_owns_its_arrows() {
+    use Cause::*;
+    let dir = Directory::new();
+    fs::write(dir.0.join("book.epub"), EPUB).unwrap();
+    let mut library = dir.open();
+    let id = library.shelf().selected().unwrap().id.unwrap();
+    let trace = observe(&mut library);
+    let mut panel = Panel::default();
+    let commands = [
+        Select,
+        Left,
+        Right, // first boundary, then one real turn
+        Up,
+        Up,
+        sinopia_core::controls::Command::Turn(Input::Next),
+        Menu,
+        Select,
+        Back, // statistics
+        Up,
+        Down,
+        Select,
+        Back, // loading, dictionary, dismiss
+        Menu,
+        Up,
+        Right,
+        Select, // Aa reflow
+        Back,
+        Select,
+        Back,
+        Back, // shelf, same book, shelf, exit
+    ];
+    let saved = library
+        .run(PROFILE, FONT, &Limits::embedded(), &mut panel, commands)
+        .unwrap()
+        .unwrap();
+    let host = FileHost::new(&dir.state());
+    assert_eq!(host.load(id).unwrap(), Some(saved));
+    assert_eq!(host.load_size(id).unwrap(), Some(PROFILE.font_size + 1));
+    let events = trace.borrow();
+    assert_eq!(
+        events.iter().map(|e| e.2).collect::<Vec<_>>(),
+        [
+            Open, Turn, Hidden, Shown, Hidden, Shown, Hidden, Reflow, Shown, Hidden, Shown, Hidden,
+            Close
+        ]
+    );
+    assert!(
+        events[1..]
+            .iter()
+            .all(|&(book, anchor, _)| book == id && anchor == saved)
+    );
+    let frames = &panel.frames;
+    assert_eq!(frames.len(), 17);
+    assert!(frames[2] != frames[3] && frames[3] != frames[4]);
+    assert!(frames[2] == frames[5] && frames[2] == frames[10]);
+    assert!(frames[7] != frames[8] && frames[8] != frames[9] && frames[9] != frames[10]);
+    assert!(frames[13] != frames[2] && frames[13] == frames[15]);
+
+    let mut resumed = Panel::default();
+    let anchor = dir
+        .open()
+        .run(PROFILE, FONT, &Limits::embedded(), &mut resumed, [Select])
+        .unwrap();
+    assert_eq!(anchor, Some(saved));
+    assert!(resumed.frames[1] == frames[13]);
+}
+
+#[test]
+fn cancel_and_menu_boundaries_do_not_save_or_turn() {
+    let dir = Directory::new();
+    fs::write(dir.0.join("book.epub"), EPUB).unwrap();
+    let mut library = dir.open();
+    let id = library.shelf().selected().unwrap().id.unwrap();
+    let trace = observe(&mut library);
+    let mut panel = Panel::default();
+    library
+        .run(
+            PROFILE,
+            FONT,
+            &Limits::embedded(),
+            &mut panel,
+            [Select, Up, Down, Back, Up, Down, Down, Down, Select],
+        )
+        .unwrap();
+    assert_eq!(panel.frames.len(), 9);
+    assert!(panel.frames[1] == panel.frames[4] && panel.frames[4] == panel.frames[8]);
+    assert_eq!(
+        trace.borrow().iter().map(|e| e.2).collect::<Vec<_>>(),
+        [
+            Cause::Open,
+            Cause::Hidden,
+            Cause::Shown,
+            Cause::Hidden,
+            Cause::Shown,
+            Cause::Close
+        ]
+    );
+    let host = FileHost::new(&dir.state());
+    assert_eq!(host.load(id).unwrap(), None);
+    assert_eq!(host.load_size(id).unwrap(), None);
+}
+
+#[test]
+fn failed_frames_never_publish_a_transition_or_switch_context() {
+    use Cause::{Close, Hidden, Open, Shown};
+    let dir = Directory::new();
+    dir.books();
+    // Library, first page, tools, page, library, next row, second page.
+    for (fail_at, expected) in [
+        (2, &[][..]),
+        (3, &[Open, Close][..]),
+        (4, &[Open, Hidden, Close][..]),
+        (5, &[Open, Hidden, Shown, Close][..]),
+        (7, &[Open, Hidden, Shown, Hidden, Close][..]),
+        (0, &[Open, Hidden, Shown, Hidden, Close, Open, Close][..]),
+    ] {
+        let mut library = dir.open();
+        let first = library.shelf().books()[0].id.unwrap();
+        let second = library.shelf().books()[1].id.unwrap();
+        let trace = observe(&mut library);
+
+        let mut panel = Panel {
+            fail_at,
+            ..Panel::default()
+        };
+        let result = library.run(
+            PROFILE,
+            FONT,
+            &Limits::embedded(),
+            &mut panel,
+            [Select, Up, Back, Back, Down, Select],
+        );
+        if fail_at == 0 {
+            result.unwrap();
+        } else {
+            assert!(matches!(result, Err(Error::Display(_))));
+        }
+        let events = trace.borrow();
+        assert_eq!(events.iter().map(|e| e.2).collect::<Vec<_>>(), expected);
+        for (i, &(book, _, _)) in events.iter().enumerate() {
+            assert_eq!(book, if i < 5 { first } else { second });
+        }
+    }
 }
