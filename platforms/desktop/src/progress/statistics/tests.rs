@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod aa;
+
 const TEXT: &str = include_str!("../../../tests/fixtures/the-tide-clock.txt");
 
 struct Fixture {
@@ -43,26 +45,33 @@ impl Fixture {
         }
     }
 
-    fn open(&self, text: &'static str, frame: &Frame) -> Reader {
+    fn sink(&self) -> Statistics {
         let date = self.date.clone();
         let seconds = self.seconds.clone();
-        let sink = Statistics {
+        Statistics {
             directory: Some(self.root.clone()),
             calendar: Box::new(move || date.get().map(|d| d + Duration::from_secs(seconds.get()))),
             opened: None,
-        };
+        }
+    }
+
+    fn clock(&self) -> Box<dyn Fn() -> Instant> {
+        let start = Instant::now();
+        let seconds = self.seconds.clone();
+        Box::new(move || start + Duration::from_secs(seconds.get()))
+    }
+
+    fn open(&self, text: &'static str, frame: &Frame) -> Reader {
         let reader = TextReader::new(text, DEFAULT_FONT, frame, TextStyle::new(24)).unwrap();
         let mut view = ReadingView::new(
             ReaderScreen::new(reader, DEFAULT_FONT, 24),
             Some(MemoryProgressStore::default()),
             false,
             None,
-            sink,
+            self.sink(),
         )
         .unwrap();
-        let start = Instant::now();
-        let seconds = self.seconds.clone();
-        view.now = Box::new(move || start + Duration::from_secs(seconds.get()));
+        view.now = self.clock();
         view.lifecycle(Cause::Open);
         view
     }
