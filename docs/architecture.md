@@ -8,7 +8,7 @@ without reimplementing page turns, anchors or session accounting.
 | Layer | Responsibility | Allowed direction |
 | --- | --- | --- |
 | `sinopia-core` | Documents, layout, anchors, frames and portable controls | Portable libraries including the tinyzip fork |
-| `sinopia-reader` | Commands, visibility, refresh, save requests, events and work budgets | Core |
+| `sinopia-reader` | Application navigation, commands, lifecycle, refresh, saves, work budgets and optional OPDS and sync policy | Core |
 | `sinopia-statistics` and `sinopia-storage` | Accounting and storage adapters, with host backends behind features | Core and reviewed backend dependencies |
 | `sinopia-fonts` | Bundled Liberation faces and their license | No dependencies |
 | `sinopia-device` | Shared button and touch controls for filesystem hosts | Core, fonts, statistics and storage |
@@ -43,6 +43,38 @@ and Web check that a turn requests a refresh, emits one Turn and saves
 the new position. An idle action must do none of these. Extend this
 fixture when the contract changes. The [device suite](../platforms/desktop/tests/device_parity.rs)
 compares the Kindle and ESP32 adapters at matching panel settings.
+
+## Application navigation
+
+After resolving a modal, the host passes the current surface and one
+intent to [`app::navigate`](../crates/sinopia-reader/src/app.rs).
+The host tells Rust whether the reader can show a library and whether the
+shelf can return to a live reader. That keeps filenames, handles and
+browser promises out of the router. Its inputs and result total at most
+five bytes in the host test, excluding call stack and host state.
+
+| User action | Shared decision | Adapter work |
+| --- | --- | --- |
+| Choose an available book | Open | Load locally, check identity and present before publishing the selection. Discard stale asynchronous results. |
+| Choose the retained reader | Resume | Web and SD can dismiss the shelf without another open. Desktop folders and Kindle release the reader and must reopen from storage. |
+| Choose an unavailable item | Stay | Keep the shelf and report a local error when appropriate. |
+| Back from a page | Library or Exit | A host with a shelf shows it. Standalone readers can exit. |
+| Back from the shelf | Resume, Exit or Stay | Return to a retained reader, close a closable root or keep a persistent root. |
+
+The [same-title replay](../tests/conformance/navigation.py) switches
+editions after a failed display and checks the recorded position, turns
+and cold restart. Each profile compares its own frames. Desktop checks
+[filtered shelf focus](../platforms/desktop/src/library/tests/navigation.rs)
+and Web checks [late and mismatched files](../platforms/web/e2e/resume.spec.mjs).
+
+Other decisions move into portable Rust independently. Desktop and SD
+share `Session::lifecycle` to suppress repeated opens, suspends, resumes
+and closes. A suspended session can remain hidden on wake. The CLI and
+simulator share [manual sync choices](../crates/sinopia-reader/src/sync/manual.rs)
+and [redirect limits](../crates/sinopia-reader/src/opds/transfer.rs).
+Filesystem devices use one [four-slot snapshot](../crates/sinopia-core/src/dictionary/slots.rs)
+per dictionary visit. Hosts still own the clock, credential store,
+HTTP transport, dictionary files and native controls.
 
 ## What runs today
 
@@ -611,13 +643,15 @@ Page keys feed the button sampler. Scripted gestures can enter directly
 after classification. The host still supplies menu shortcuts, a filesystem
 and any BookOrbit UI.
 
-Each refresh runs the [panel scan](../platforms/esp32/src/x4/panel.rs)
-over the portrait frame. It packs one 100-byte row at a time using the
-assumed clockwise rotation. The host allocates an extra 48,000 bytes to
-reconstruct the displayed image from these rows. The firmware diagnostic
-checksums the rows as they arrive and can reject the transfer. Neither
-path advances the acknowledged passage on a failed draw. Reopen the
-session after failed navigation because the reader may already have moved.
+The [virtual panel driver](../platforms/esp32/src/x4/panel.rs) streams
+480 rows through one 100-byte buffer using the assumed clockwise rotation.
+It requests refresh, samples BUSY at most eight times and requires a final
+acknowledgement. A transport failure aborts the transaction. The poll limit
+counts samples and gives no physical timing guarantee. The host reconstructs
+the image in an extra 48,000 bytes. The diagnostic checks the row order and
+injects a write error, stuck BUSY and a rejected acknowledgement.
+Neither path advances the acknowledged passage on a failed draw. Reopen
+the session after failed navigation because the reader may already have moved.
 
 Suspension keeps the current page or overlay in RAM, pauses statistics
 and ignores ordinary input. Wake reuses the frame and resumes accounting

@@ -46,7 +46,7 @@ pub enum Route {
 }
 
 /// Resolve one user intent in constant space. Open requests local loading only.
-/// A stale selection or unavailable explicit action has no side effects.
+/// Stay allows local feedback without changing books or advancing progress.
 pub const fn navigate(surface: Surface, intent: Intent) -> Route {
     use Surface::{Library, Reading};
     match (surface, intent) {
@@ -65,6 +65,12 @@ pub const fn navigate(surface: Surface, intent: Intent) -> Route {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routing_values_fit_in_five_bytes() {
+        // By-value inputs and result only. No persistent router or book data.
+        assert!(size_of::<Surface>() + size_of::<Intent>() + size_of::<Route>() <= 5);
+    }
 
     #[test]
     fn navigation_matrix() {
