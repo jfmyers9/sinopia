@@ -1,10 +1,14 @@
 #![cfg(feature = "sdcard")]
 
-use sinopia_core::{Display, Frame, Input, View};
+use sinopia_core::{Display, Frame, Input, controls::Change};
 use sinopia_esp32::{
     checksum,
     sdcard::Session,
-    waveshare::{Button, Buttons, framebuffer},
+    waveshare::{
+        Button,
+        Button::{HoldMiddle, Middle},
+        Buttons, framebuffer, render_screen,
+    },
 };
 use std::{
     fs, io,
@@ -13,6 +17,9 @@ use std::{
 };
 
 const EPUB: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
+
+const UP: Button = Button::Page(Input::Previous);
+const DOWN: Button = Button::Page(Input::Next);
 
 struct Card(PathBuf);
 
@@ -68,16 +75,18 @@ fn progress_follows_the_book_across_reboots_and_renames() {
     let path = card
         .0
         .join(format!("Sinopia/{}.position", session.reader().book_id()));
-    assert!(
-        !session
-            .turn(&mut frame, &mut display, Input::Previous)
-            .unwrap()
+    assert_eq!(
+        session.press(&mut frame, &mut display, UP).unwrap(),
+        Change::None
     );
     assert!(!session.next_book(&mut frame, &mut display).unwrap());
     assert_eq!(display.updates, 0);
     assert!(!path.exists());
     for _ in 0..3 {
-        assert!(session.turn(&mut frame, &mut display, Input::Next).unwrap());
+        assert_eq!(
+            session.press(&mut frame, &mut display, DOWN).unwrap(),
+            Change::Turned
+        );
     }
     let saved = session.reader().position();
     assert_eq!(saved.chapter, Some(1));
@@ -86,10 +95,10 @@ fn progress_follows_the_book_across_reboots_and_renames() {
     fs::rename(file, card.0.join("renamed.epub")).unwrap();
     let mut session = card.open(&frame);
     assert_eq!(session.reader().position(), saved);
-    session.reader().render(&mut frame);
+    render_screen(session.screen(), &mut frame).unwrap();
     assert_eq!(checksum(&frame), 0xa10f_631e);
     display.fail = true;
-    assert!(session.turn(&mut frame, &mut display, Input::Next).is_err());
+    assert!(session.press(&mut frame, &mut display, DOWN).is_err());
     drop(session);
     assert_eq!(card.open(&frame).reader().position(), saved);
 
@@ -101,9 +110,7 @@ fn progress_follows_the_book_across_reboots_and_renames() {
     let mut session = card.open(&frame);
     assert_eq!(session.reader().position(), saved);
     display.fail = false;
-    session
-        .turn(&mut frame, &mut display, Input::Previous)
-        .unwrap();
+    session.press(&mut frame, &mut display, UP).unwrap();
     assert_eq!(
         card.open(&frame).reader().position(),
         session.reader().position()
@@ -149,19 +156,31 @@ with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w") as o
     let mut session = card.open(&frame);
     assert_eq!(session.path().unwrap(), dir.join("A.epub"));
     let first_id = session.reader().book_id();
-    session.turn(&mut frame, &mut display, Input::Next).unwrap();
+    session.press(&mut frame, &mut display, DOWN).unwrap();
     let first_pos = session.reader().position();
+    for key in [Middle, DOWN, Middle] {
+        session.press(&mut frame, &mut display, key).unwrap();
+    }
+    assert_eq!(
+        session.press(&mut frame, &mut display, HoldMiddle).unwrap(),
+        Change::Exit
+    );
     assert!(session.next_book(&mut frame, &mut display).unwrap());
     assert_eq!(session.path().unwrap(), dir.join("B.epub"));
     assert_ne!(first_id, session.reader().book_id());
     assert!(session.reader().is_first());
-    assert_eq!(display.updates, 2);
+    assert_eq!(session.screen().size(), 25);
+    assert_eq!(display.updates, 5);
     drop(session);
     let mut session = card.open(&frame);
     assert_eq!(session.path().unwrap(), dir.join("B.epub"));
     assert!(session.next_book(&mut frame, &mut display).unwrap());
-    assert_eq!(session.reader().position(), first_pos);
+    assert_eq!(session.screen().size(), 25);
+    assert_eq!(session.screen().anchor(), first_pos);
     assert_eq!(session.path().unwrap(), dir.join("A.epub"));
+    for key in [Middle, UP, Middle] {
+        session.press(&mut frame, &mut display, key).unwrap();
+    }
     assert_eq!(checksum(&frame), 0x4a40_6388);
 }
 
@@ -173,7 +192,14 @@ fn missing_books_and_unwritable_storage_do_not_disrupt_reading() {
     fs::write(card.0.join("bad.epub"), b"bad").unwrap();
     let mut fallback = card.open(&frame);
     assert!(fallback.path().is_none());
-    assert!(fallback.turn(&mut frame, &mut panel, Input::Next).unwrap());
+    assert_eq!(
+        fallback.press(&mut frame, &mut panel, DOWN).unwrap(),
+        Change::Turned
+    );
+    for button in [Middle, DOWN, Middle] {
+        fallback.press(&mut frame, &mut panel, button).unwrap();
+    }
+    assert_eq!(fallback.screen().size(), 25);
     assert!(!card.0.join("Sinopia").exists());
 
     fs::write(card.0.join("Sinopia"), b"unrelated file").unwrap();
@@ -181,27 +207,164 @@ fn missing_books_and_unwritable_storage_do_not_disrupt_reading() {
     let mut book = card.open(&frame);
     assert!(book.path().is_some());
     book.remember_book();
-    assert!(book.turn(&mut frame, &mut panel, Input::Next).unwrap());
+    assert_eq!(
+        book.press(&mut frame, &mut panel, DOWN).unwrap(),
+        Change::Turned
+    );
+    for button in [Middle, UP, Middle] {
+        book.press(&mut frame, &mut panel, button).unwrap();
+    }
+    assert_eq!(book.screen().size(), 23);
     assert_eq!(fs::read(card.0.join("Sinopia")).unwrap(), b"unrelated file");
 }
 
 #[test]
-fn middle_key_debounces_and_rejects_chords() {
+fn middle_key_distinguishes_taps_holds_and_chords() {
     let mut keys = Buttons::default();
-    for _ in 0..4 {
-        assert_eq!(keys.sample(false, false, false), None);
+    let mut sample = |middle, down, count| {
+        (0..count)
+            .filter_map(|_| keys.sample(false, middle, down))
+            .collect::<Vec<_>>()
+    };
+    assert!(sample(true, false, 100).is_empty()); // Held at boot
+    assert!(sample(false, false, 4).is_empty());
+    assert!(sample(true, false, 3).is_empty());
+    assert!(sample(false, false, 4).is_empty());
+    assert!(sample(true, false, 10).is_empty());
+    assert!(sample(false, false, 3).is_empty()); // Release bounce
+    assert!(sample(true, false, 5).is_empty());
+    assert_eq!(sample(false, false, 4), [Middle]);
+    assert_eq!(sample(true, false, 300), [HoldMiddle]);
+    assert!(sample(false, false, 4).is_empty()); // No trailing tap
+    assert!(sample(true, false, 10).is_empty());
+    assert!(sample(true, true, 8).is_empty());
+    assert!(sample(true, false, 100).is_empty());
+    assert!(sample(false, false, 4).is_empty());
+}
+
+#[test]
+fn reflow_and_restart_keep_the_exact_anchor_until_the_next_turn() {
+    let card = Card::new();
+    fs::write(card.0.join("book.epub"), EPUB).unwrap();
+    let mut frame = framebuffer().unwrap();
+    let pixels = frame.pixels().as_ptr();
+    let mut panel = Panel::default();
+    let mut session = card.open(&frame);
+    for _ in 0..3 {
+        session.press(&mut frame, &mut panel, DOWN).unwrap();
     }
-    let presses: Vec<_> = (0..100)
-        .filter_map(|_| keys.sample(false, true, false))
-        .collect();
-    assert_eq!(presses, [Button::NextBook]);
-    for _ in 0..4 {
-        assert_eq!(keys.sample(false, false, false), None);
+    let anchor = session.screen().anchor();
+    assert_eq!(anchor.chapter, Some(1));
+    assert!(anchor.byte_offset > 0);
+    let page = checksum(&frame);
+    let path = card
+        .0
+        .join(format!("Sinopia/{}.position", session.reader().book_id()));
+    let saved = fs::read(&path).unwrap();
+    let size = card.0.join("Sinopia/size.txt");
+
+    for (key, expected) in [
+        (Middle, Change::Opened),
+        (UP, Change::Redraw),
+        (HoldMiddle, Change::Closed),
+    ] {
+        assert_eq!(
+            session.press(&mut frame, &mut panel, key).unwrap(),
+            expected
+        );
+        assert_eq!(session.screen().anchor(), anchor);
+        assert_eq!(checksum(&frame) == page, expected == Change::Closed);
     }
-    for _ in 0..8 {
-        assert_eq!(keys.sample(false, true, true), None);
+    assert!(!size.exists());
+    assert_eq!(session.screen().size(), 24);
+    assert_eq!(
+        session.press(&mut frame, &mut panel, Middle).unwrap(),
+        Change::Opened
+    );
+    for size in 25..=28 {
+        assert_eq!(
+            session.press(&mut frame, &mut panel, DOWN).unwrap(),
+            Change::Redraw
+        );
+        assert_eq!(session.screen().menu_size(), Some(size));
+        assert_eq!(session.screen().size(), 24);
     }
-    for _ in 0..8 {
-        assert_eq!(keys.sample(false, true, false), None);
+    assert!(!size.exists());
+    assert_eq!(
+        session.press(&mut frame, &mut panel, Middle).unwrap(),
+        Change::Reflow
+    );
+    assert_eq!(panel.updates, 12);
+    assert_eq!(frame.pixels().as_ptr(), pixels);
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    assert_eq!(session.screen().size(), 28);
+    assert_eq!(session.screen().anchor(), anchor);
+    assert_ne!(session.reader().position(), anchor);
+    let reflowed = checksum(&frame);
+    // Desktop export of The Tide Clock at 28 px, whole-book page 4.
+    assert_eq!(reflowed, 0x3448_703c);
+    drop(session);
+
+    let mut resumed = card.open(&frame);
+    assert_eq!(resumed.screen().size(), 28);
+    assert_eq!(resumed.screen().anchor(), anchor);
+    assert!(
+        resumed
+            .reader()
+            .page_range()
+            .contains(&(anchor.byte_offset as usize))
+    );
+    render_screen(resumed.screen(), &mut frame).unwrap();
+    assert_eq!(checksum(&frame), reflowed);
+    for button in [Middle, UP, UP, UP, UP, Middle] {
+        resumed.press(&mut frame, &mut panel, button).unwrap();
     }
+    assert_eq!(checksum(&frame), page);
+    assert_eq!(resumed.screen().anchor(), anchor);
+    assert_eq!(
+        resumed.press(&mut frame, &mut panel, DOWN).unwrap(),
+        Change::Turned
+    );
+    let next = resumed.screen().anchor();
+    assert_ne!(next, anchor);
+    drop(resumed);
+    assert_eq!(card.open(&frame).screen().anchor(), next);
+}
+
+#[test]
+fn size_limits_failed_refresh_and_interrupted_writes_preserve_the_last_good_setting() {
+    let card = Card::new();
+    fs::write(card.0.join("book.epub"), EPUB).unwrap();
+    fs::create_dir(card.0.join("Sinopia")).unwrap();
+    let size = card.0.join("Sinopia/size.txt");
+    let mut frame = framebuffer().unwrap();
+    let mut panel = Panel::default();
+    fs::write(&size, "65535").unwrap();
+    assert_eq!(card.open(&frame).screen().size(), 24);
+    for (bound, key) in [(12, UP), (64, DOWN)] {
+        fs::write(&size, bound.to_string()).unwrap();
+        let mut session = card.open(&frame);
+        assert_eq!(session.screen().size(), bound);
+        session.press(&mut frame, &mut panel, Middle).unwrap();
+        let updates = panel.updates;
+        assert_eq!(
+            session.press(&mut frame, &mut panel, key).unwrap(),
+            Change::None
+        );
+        assert_eq!(panel.updates, updates);
+    }
+    let mut session = card.open(&frame);
+    for button in [Middle, UP, Middle] {
+        session.press(&mut frame, &mut panel, button).unwrap();
+    }
+    assert_eq!(card.open(&frame).screen().size(), 63);
+    session.press(&mut frame, &mut panel, Middle).unwrap();
+    session.press(&mut frame, &mut panel, UP).unwrap();
+    panel.fail = true;
+    assert!(session.press(&mut frame, &mut panel, Middle).is_err());
+    drop(session);
+    assert_eq!(card.open(&frame).screen().size(), 63);
+    fs::remove_file(&size).unwrap();
+    fs::write(size.with_extension("new"), "62").unwrap();
+    assert_eq!(card.open(&frame).screen().size(), 64);
 }

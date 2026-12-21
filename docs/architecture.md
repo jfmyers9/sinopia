@@ -2,10 +2,12 @@
 
 ## What runs today
 
-The host owns the event loop. It translates a button or click to
-`Input` and pushes it into `View::handle`. A change requests one new
-render. A redraw caused by window exposure or resizing can reuse the
-previously rendered frame. The event loop waits when idle.
+The host owns the event loop. Desktop and Waveshare translate gestures
+into [`Command`](../crates/sinopia-core/src/controls.rs) values for
+`ReaderScreen`. The screen owns the type menu, the reading anchor and a
+`TextReader` that handles pagination. The host decides when to present a
+frame and save progress based on the returned `Change`. Page-only views
+can use `Input` and `View::handle` directly.
 
 `View::render` writes into one reusable frame. `Frame::new` defaults to
 Gray8, one byte per pixel with black at 0 and white at 255. For the X4 Pro,
@@ -318,17 +320,20 @@ host tests. Full refresh is synchronous and requires no second framebuffer.
 The Waveshare firmware keeps one streaming reader and frame on the main
 task. A separate task samples all three side keys every 10 ms and sends
 debounced button events through a channel with one pending slot. Only the
-main task accesses the book, framebuffer and display. It calls
-`TextReader::try_turn` to distinguish a book boundary from a decoding error.
-Only a successful turn triggers rendering and a full refresh. The button
-task keeps sampling during the refresh, so a second tap can be queued
-without sharing the reader across threads.
+main task accesses the book, framebuffer and display. It maps each gesture
+using the current menu state when dequeuing it. The shared screen draws
+the page and any type menu into the same 48,000-byte buffer. A visible
+change triggers one full refresh. Page and size limits cause no refresh.
+The button task keeps sampling during the refresh.
 
 The [SDMMC mount](../platforms/esp32/firmware/src/sdmmc.rs) outlives the
 [card session](../platforms/esp32/src/sdcard.rs). The session opens the
 EPUB with `ReadSeekReader<File>` and embedded limits. It restores directly
-at the saved spine item and saves the first visible byte after presentation.
-The middle button scans forward in directory order and wraps once without
+at the saved spine item using the card's font size. After a displayed
+page turn the session saves `ReaderScreen::anchor()`. Reflow preserves
+that exact byte even when the visible page starts earlier. Only the size
+record changes after a successful reflow. A long middle press in the
+reader scans forward in directory order and wraps once without
 retaining a catalog. While switching books, the old reader stays available
 until the replacement opens and its first frame is presented. A missing
 card or failed discovery selects the read-only sample. No SD-backed cache

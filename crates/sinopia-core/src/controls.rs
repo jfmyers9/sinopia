@@ -61,6 +61,14 @@ struct Aa {
     focus: usize,
 }
 
+/// Hosts can label the same controls with the gestures available on the device.
+pub struct TypeLabels<'a> {
+    pub smaller: &'a str,
+    pub larger: &'a str,
+    pub apply: &'a str,
+    pub cancel: &'a str,
+}
+
 pub struct ReaderScreen<'a> {
     reader: TextReader<'a>,
     font: &'a [u8],
@@ -96,6 +104,11 @@ impl<'a> ReaderScreen<'a> {
 
     pub fn menu_open(&self) -> bool {
         self.menu.is_some()
+    }
+
+    /// Pending value, separate from the applied size until reflow succeeds.
+    pub fn menu_size(&self) -> Option<u16> {
+        self.menu.as_ref().map(|menu| menu.size)
     }
 
     pub fn restore(&mut self, position: ReadingPosition) -> Result<bool, EpubError> {
@@ -158,14 +171,32 @@ impl<'a> ReaderScreen<'a> {
     }
 
     pub fn render(&self, frame: &mut Frame, ui_font: &[u8]) -> Result<(), TextError> {
+        self.render_with_labels(
+            frame,
+            ui_font,
+            TypeLabels {
+                smaller: "←",
+                larger: "→",
+                apply: "Apply",
+                cancel: "Cancel",
+            },
+        )
+    }
+
+    pub fn render_with_labels(
+        &self,
+        frame: &mut Frame,
+        ui_font: &[u8],
+        labels: TypeLabels<'_>,
+    ) -> Result<(), TextError> {
         self.reader.render(frame);
         if let Some(menu) = &self.menu {
-            let size = format!("←   {} px   →", menu.size);
+            let size = format!("{}   {} px   {}", labels.smaller, menu.size, labels.larger);
             draw_list(
                 frame,
                 ui_font,
                 "Aa    Type size",
-                &[&size, "Apply", "Cancel"],
+                &[&size, labels.apply, labels.cancel],
                 menu.focus,
             )?;
         }

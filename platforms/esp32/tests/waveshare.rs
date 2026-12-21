@@ -196,10 +196,10 @@ fn side_buttons_require_a_clean_press_and_release() {
 
 #[test]
 fn buttons_walk_the_entire_epub_in_both_directions_without_refreshing_at_edges() {
-    use sinopia_core::{Input, View};
+    use sinopia_core::{Input, controls::Change};
     use sinopia_esp32::{
-        sample_reader,
-        waveshare::{Buttons, turn_page},
+        sample_screen,
+        waveshare::{Buttons, handle_command, render_screen},
     };
 
     // Independent 800 × 480 desktop exports of the six pages of The Tide Clock.
@@ -213,8 +213,8 @@ fn buttons_walk_the_entire_epub_in_both_directions_without_refreshing_at_edges()
     ];
     let mut frame = framebuffer().unwrap();
     let pixels = frame.pixels().as_ptr();
-    let mut reader = sample_reader(&frame, |_| {}).unwrap();
-    reader.render(&mut frame);
+    let mut screen = sample_screen(&frame, |_| {}).unwrap();
+    render_screen(&screen, &mut frame).unwrap();
     assert_eq!(checksum(&frame), pages[0]);
     let mut keys = Buttons::default();
     let mut press = |input: Input, expected: Option<u32>| {
@@ -222,7 +222,7 @@ fn buttons_walk_the_entire_epub_in_both_directions_without_refreshing_at_edges()
             assert_eq!(keys.sample(false, false, false), None);
         }
         let mut probe = Probe::default();
-        let before = reader.position();
+        let before = screen.anchor();
         let mut changed = None;
         for _ in 0..12 {
             if let Some(Button::Page(key)) =
@@ -231,20 +231,29 @@ fn buttons_walk_the_entire_epub_in_both_directions_without_refreshing_at_edges()
                 assert_eq!(key, input);
                 assert_eq!(changed, None);
                 let mut display = Waveshare::new(&mut probe);
-                changed = Some(turn_page(&mut reader, &mut frame, &mut display, key).unwrap());
+                let command = Button::Page(key).command(screen.menu_open());
+                changed =
+                    Some(handle_command(&mut screen, &mut frame, &mut display, command).unwrap());
             }
         }
-        assert_eq!(changed, Some(expected.is_some()));
+        assert_eq!(
+            changed,
+            Some(if expected.is_some() {
+                Change::Turned
+            } else {
+                Change::None
+            })
+        );
         assert_eq!(frame.pixels().as_ptr(), pixels);
         if let Some(crc) = expected {
-            assert_ne!(reader.position(), before);
+            assert_ne!(screen.anchor(), before);
             assert_eq!(checksum(&frame), crc);
             assert_eq!(
                 probe.commands.iter().filter(|(op, _)| *op == 0x20).count(),
                 1
             );
         } else {
-            assert_eq!(reader.position(), before);
+            assert_eq!(screen.anchor(), before);
             assert!(probe.commands.is_empty() && probe.writes.is_empty());
         }
     };
@@ -257,5 +266,5 @@ fn buttons_walk_the_entire_epub_in_both_directions_without_refreshing_at_edges()
         press(Input::Previous, Some(crc));
     }
     press(Input::Previous, None);
-    assert!(reader.is_first());
+    assert!(screen.reader().is_first());
 }

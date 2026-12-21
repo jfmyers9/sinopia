@@ -33,29 +33,48 @@ impl FileProgressStore {
     fn path(&self, book: BookId) -> PathBuf {
         self.directory.join(format!("{book}.position"))
     }
+}
 
-    fn read_record(path: &Path) -> io::Result<Option<ReadingPosition>> {
-        let file = match File::open(path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let mut bytes = Vec::new();
-        file.take(64).read_to_end(&mut bytes)?;
-        Ok(std::str::from_utf8(&bytes).ok().and_then(record::decode))
+fn read_record<T>(path: &Path, decode: fn(&str) -> Option<T>) -> io::Result<Option<T>> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut bytes = Vec::new();
+    file.take(65).read_to_end(&mut bytes)?;
+    if bytes.len() > 64 {
+        return Ok(None);
+    }
+    Ok(std::str::from_utf8(&bytes).ok().and_then(decode))
+}
+
+/// Small, single-writer FAT records (up to 64 bytes of UTF-8). Reserve
+/// the same file stem with .new and .bak extensions for each record.
+pub mod fat {
+    use super::*;
+
+    pub fn load<T>(path: &Path, decode: fn(&str) -> Option<T>) -> io::Result<Option<T>> {
+        match read_record(path, decode)? {
+            None => read_record(&path.with_extension("bak"), decode),
+            value => Ok(value),
+        }
     }
 
-    fn save_fat(path: &Path, position: ReadingPosition) -> io::Result<()> {
+    pub fn save<T>(path: &Path, value: &str, decode: fn(&str) -> Option<T>) -> io::Result<()> {
+        if value.len() > 64 || decode(value).is_none() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let staged = path.with_extension("new");
         let backup = path.with_extension("bak");
         let mut file = File::create(&staged)?;
-        file.write_all(record::encode(position).as_bytes())?;
+        file.write_all(value.as_bytes())?;
         file.sync_all()?;
         drop(file);
 
         // Never remove the only valid record. A reset between the two
         // renames leaves the backup readable and the staging file reusable.
-        if Self::read_record(path)?.is_some() {
+        if read_record(path, decode)?.is_some() {
             if backup.try_exists()? {
                 fs::remove_file(&backup)?;
             }
@@ -96,9 +115,10 @@ impl ProgressStore for FileProgressStore {
 
     fn load(&self, book: BookId) -> io::Result<Option<ReadingPosition>> {
         let path = self.path(book);
-        match Self::read_record(&path)? {
-            None if self.fat => Self::read_record(&path.with_extension("bak")),
-            position => Ok(position),
+        if self.fat {
+            fat::load(&path, record::decode)
+        } else {
+            read_record(&path, record::decode)
         }
     }
 
@@ -107,7 +127,7 @@ impl ProgressStore for FileProgressStore {
         fs::create_dir_all(&self.directory)?;
         let path = self.path(book);
         if self.fat {
-            return Self::save_fat(&path, position);
+            return fat::save(&path, &record::encode(position), record::decode);
         }
         // Write beside the destination so a failed update leaves the old record intact.
         let (temp, mut file) = loop {

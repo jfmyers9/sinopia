@@ -48,10 +48,10 @@ fn run() -> Result<u32> {
 
 #[cfg(feature = "waveshare")]
 fn run() -> Result<()> {
-    use sinopia_core::{Display, View};
+    use sinopia_core::{Display, Input, View, controls::Change};
     use sinopia_esp32::{
         sdcard::Session,
-        waveshare::{Button, Scene, Waveshare, framebuffer},
+        waveshare::{Button, Scene, Waveshare, framebuffer, render_screen},
     };
     use std::time::Instant;
 
@@ -92,7 +92,7 @@ fn run() -> Result<()> {
         println!("SCENE {scene:?}");
         let start = Instant::now();
         if scene == Scene::Page {
-            session.reader().render(&mut frame);
+            render_screen(session.screen(), &mut frame)?;
             memory::checkpoint("rendered");
         } else {
             scene.render(&mut frame, memory::checkpoint)?;
@@ -117,39 +117,53 @@ fn run() -> Result<()> {
     #[cfg(feature = "dump-frame")]
     println!("SINOPIA PASS crc32={:08x}", checksum(&frame));
     println!(
-        "READER ready chapter={} page={} up=previous down=next middle=book",
+        "READER ready chapter={} page={} size={} up=previous down=next middle=Aa hold=book",
         session.reader().chapter_index().unwrap_or_default() + 1,
-        session.reader().page_number().unwrap_or_default()
+        session.reader().page_number().unwrap_or_default(),
+        session.screen().size()
     );
     read_buttons(keys, |button| {
         let start = Instant::now();
-        let action = match button {
-            Button::Page(input) => {
-                if !session.turn(&mut frame, &mut display, input)? {
+        let change = session.press(&mut frame, &mut display, button)?;
+        let action = match change {
+            Change::None => {
+                if let Button::Page(input) = button
+                    && !session.screen().menu_open()
+                {
                     println!("EDGE {input:?}");
-                    return Ok(());
                 }
-                match input {
-                    sinopia_core::Input::Next => "Next",
-                    sinopia_core::Input::Previous => "Previous",
-                }
+                return Ok(());
             }
-            Button::NextBook => {
+            Change::Exit => {
                 if !session.next_book(&mut frame, &mut display)? {
                     println!("SD no other readable book");
                     return Ok(());
                 }
-                "NextBook"
+                "TURN NextBook"
             }
+            Change::Turned if button == Button::Page(Input::Previous) => "TURN Previous",
+            Change::Turned => "TURN Next",
+            Change::Opened => "TYPE Opened",
+            Change::Redraw => "TYPE Redraw",
+            Change::Closed => "TYPE Closed",
+            Change::Reflow => "TYPE Reflow",
         };
         println!(
-            "TURN {action} chapter={} page={} elapsed_ms={} crc32={:08x}",
+            "{action} chapter={} page={} size={} elapsed_ms={} crc32={:08x}",
             session.reader().chapter_index().unwrap_or_default() + 1,
             session.reader().page_number().unwrap_or_default(),
+            session
+                .screen()
+                .menu_size()
+                .unwrap_or(session.screen().size()),
             start.elapsed().as_millis(),
             checksum(&frame)
         );
-        memory::checkpoint("turned");
+        memory::checkpoint(match change {
+            Change::Turned | Change::Exit => "turned",
+            Change::Reflow => "reflow",
+            _ => "menu",
+        });
         Ok(())
     })
 }

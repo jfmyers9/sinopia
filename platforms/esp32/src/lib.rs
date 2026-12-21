@@ -11,12 +11,14 @@ pub mod waveshare;
 
 use alloc::{boxed::Box, rc::Rc};
 use sinopia_core::{
-    EpubLimits, Frame, PixelFormat, ProgressStore, Publication, TextReader, TextStyle, View,
+    EpubLimits, Frame, PixelFormat, ProgressStore, Publication, TextReader, TextStyle,
+    controls::ReaderScreen,
 };
 use sinopia_storage::MemoryProgressStore;
 
 // Keep both inputs in read-only flash. A byte slice already implements ReadAt.
 const BOOK: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
+const DEFAULT_SIZE: u16 = 24;
 // One flash allocation shared by the bundled and card-backed readers.
 static FONT: &[u8] = include_bytes!("../../desktop/assets/fonts/LiberationSerif-Regular.ttf");
 
@@ -37,20 +39,21 @@ fn render_page(
     frame: &mut Frame,
     mut checkpoint: impl FnMut(&str),
 ) -> Result<(), Box<dyn core::error::Error>> {
-    let reader = sample_reader(frame, &mut checkpoint)?;
-    reader.render(frame);
+    let screen = sample_screen(frame, &mut checkpoint)?;
+    screen.render(frame, FONT)?;
     checkpoint("rendered");
     Ok(())
 }
 
 /// Keep the streaming EPUB open across page turns. Both inputs live in flash.
-pub fn sample_reader(
+pub fn sample_screen(
     frame: &Frame,
     mut checkpoint: impl FnMut(&str),
-) -> Result<TextReader<'static>, Box<dyn core::error::Error>> {
+) -> Result<ReaderScreen<'static>, Box<dyn core::error::Error>> {
     let book = Rc::new(Publication::with_limits(BOOK, EpubLimits::embedded())?);
     checkpoint("opened");
-    let reader = TextReader::from_publication(book.clone(), 0, FONT, frame, TextStyle::new(24))?;
+    let reader =
+        TextReader::from_publication(book.clone(), 0, FONT, frame, TextStyle::new(DEFAULT_SIZE))?;
     checkpoint("layout");
 
     // Exercise the storage boundary without mounting or modifying an SD card.
@@ -59,7 +62,7 @@ pub fn sample_reader(
     if book.saved_position(&mut progress)? != Some(reader.position()) {
         return Err("volatile progress round trip failed".into());
     }
-    Ok(reader)
+    Ok(ReaderScreen::new(reader, FONT, DEFAULT_SIZE))
 }
 
 pub fn checksum(frame: &Frame) -> u32 {

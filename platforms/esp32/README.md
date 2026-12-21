@@ -1,7 +1,7 @@
 # ESP32-S3 sample
 
 The [adapter](src/lib.rs) reads EPUBs from microSD or the bundled *The Tide Clock* using
-Liberation Serif Regular at 24 px and the core's embedded EPUB limits.
+Liberation Serif Regular at 24 px by default and the core's embedded EPUB limits.
 The [firmware](firmware/src/main.rs) checks that the packed pixels
 are in PSRAM and prints memory readings and a checksum to UART0 at 115200 baud.
 The sample and font live in read-only flash. The default headless build runs
@@ -102,7 +102,7 @@ adapter. Do not use this image on it.
 | SPI2 | 4 MHz, mode 0, SCK 11, MOSI 12, CS 10 active low |
 | Control | D/C 9, RESET 46 active low, BUSY 3 active high |
 | I²C0 | SDA 41, SCL 42, 100 kHz, AXP2101 at 0x34, ALDO3 at 3.3 V |
-| Side keys | Up 4 (previous), Middle 5 (next book), Down 6 (next), active low with internal pull-ups |
+| Side keys | Up 4, Middle 5, Down 6, active low with internal pull-ups |
 | SDMMC slot 1 | 4-bit, 20 MHz, CLK 16, CMD 17, D0 15, D1 7, D2 8, D3 18 |
 
 ### Read from microSD
@@ -117,17 +117,19 @@ adapter. Do not use this image on it.
    mount or no book opens, the bundled sample starts on page one. The
    firmware never formats the card. Power off before removing or replacing
    it. Hot swapping and exFAT are unsupported.
-3. Press the middle button to advance to the next readable book, wrapping
-   at the end. With just one book this does nothing. Up and Down turn pages.
-   To test resume, turn several pages, wait for the UART `TURN` line and
-   reset the board. Verify the same passage appears.
+3. Hold Middle while reading to advance to the next readable book, wrapping
+   at the end. With just one book this does nothing. To test resume, turn
+   several pages, change the type size and wait for the UART `TYPE Reflow`
+   line. Reset the board and verify the same passage and size reappear.
 
 The firmware reserves `/Sinopia` on the card. `last.txt` holds the selected
-filename. Each `<book-id>.position` stores the chapter and normalized byte
-offset, so renaming a book preserves its position. The FAT adapter syncs
+filename. `size.txt` holds the applied font size for all books on the card.
+Each `<book-id>.position` stores the chapter and normalized byte offset,
+so renaming a book preserves its position. The FAT adapter syncs
 a `.new` record before rotating the previous record to `.bak`. Leave these
 files together. A write failure is logged and reading can continue, but
-the new position may be lost. The bundled fallback never writes progress.
+the new position or size may be lost. The bundled fallback supports the
+same menu and starts each boot at 24 px without writing to the card.
 
 The [slot driver](firmware/src/sdmmc.rs) follows the
 [Waveshare SDMMC example](https://github.com/waveshareteam/ESP32-S3-ePaper-3.97/blob/main/examples/esp-idf/08_ESP32-S3_e-Paper-3.97/components/sdcard_bsp/sdcard_bsp.c)
@@ -137,7 +139,18 @@ a seekable file and retains no in-memory catalog.
 
 ### Read with the side buttons
 
-Tap **Down** to advance or **Up** to go back, including across chapters.
+| Gesture | Reading | Type size menu |
+| --- | --- | --- |
+| Up | Previous page | Decrease by 1 px |
+| Down | Next page | Increase by 1 px |
+| Tap Middle | Open Aa | Apply |
+| Hold Middle for about 0.8 s | Next book | Cancel |
+
+The type menu allows 12–64 px. The size shown is a preview value until
+you apply it. The new layout keeps the same passage visible. Only a
+successful page turn moves the saved position. A middle tap fires on
+release and a hold fires once, without a tap on release.
+
 BOOT remains unused. The [pin assignments and polarity](https://github.com/waveshareteam/ESP32-S3-ePaper-3.97/blob/main/examples/esp-idf/08_ESP32-S3_e-Paper-3.97/components/button_bsp/button_bsp.c)
 follow Waveshare's board example.
 
@@ -207,7 +220,7 @@ single-boot dump from the repository root with
 `python3 platforms/esp32/verify.py --log waveshare-uart.log`.
 
 Run `cargo test --locked -p sinopia-esp32 --features sdcard` with Python 3
-available to test book switching, progress recovery, button debounce,
+available to test book switching, progress and size recovery, button debounce,
 forward and backward navigation, frame checksums and refresh counts with
 a recording bus. Tests also cover missing BUSY, stuck BUSY and SPI failures.
 [ESP32-S3 QEMU](https://github.com/espressif/esp-toolchain-docs/blob/main/qemu/README.md)
@@ -230,7 +243,7 @@ since the monitor started. Subtract the final `min_free` from baseline
 and include system activity. `stack_min_free` is the main task's lifetime
 minimum unused stack, repeated for both pools. The interactive build
 requests a separate 6 KiB stack for input. Compare the `buttons` and
-`turned` checkpoints to see memory usage while the book stays open.
+`turned` checkpoints with `menu` and `reflow` while the book stays open.
 
 | Headless release in QEMU with frame dump | Baseline free | Minimum free | After release |
 | --- | ---: | ---: | ---: |

@@ -2,12 +2,33 @@
 //! are in the platform README. Only the full monochrome waveform is used.
 use alloc::boxed::Box;
 use core::fmt;
-use sinopia_core::{Card, Display, Frame, FrameError, Input, PixelFormat, TextReader, View};
+use sinopia_core::{
+    Card, Display, Frame, FrameError, Input, PixelFormat, TextError, View,
+    controls::{Change, Command, ReaderScreen, TypeLabels},
+};
+
+pub(crate) const SIZES: core::ops::RangeInclusive<u16> = 12..=64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Page(Input),
-    NextBook,
+    Middle,
+    HoldMiddle,
+}
+
+impl Button {
+    /// Resolve gestures on the reader task, after any queued screen changes.
+    pub fn command(self, menu_open: bool) -> Command {
+        match (self, menu_open) {
+            (Self::Page(Input::Previous), true) => Command::Left,
+            (Self::Page(Input::Next), true) => Command::Right,
+            (Self::Page(input), false) => Command::Turn(input),
+            (Self::Middle, false) => Command::Menu,
+            (Self::Middle, true) => Command::Select,
+            // Back cancels Aa. In the reader, Exit advances to the next book.
+            (Self::HoldMiddle, _) => Command::Back,
+        }
+    }
 }
 
 /// Sample the side keys every 10 ms. Four identical samples span 30 ms.
@@ -17,17 +38,19 @@ pub struct Buttons {
     candidate: Option<Button>,
     samples: u8,
     armed: bool,
+    middle_samples: u8,
 }
 
 impl Buttons {
     pub const POLL_MS: u64 = 10;
+    const HOLD_SAMPLES: u8 = (800 / Self::POLL_MS) as u8 + 1;
 
     pub fn sample(&mut self, up: bool, middle: bool, down: bool) -> Option<Button> {
         let key = match (up, middle, down) {
             (false, false, false) => None,
             (true, false, false) => Some(Button::Page(Input::Previous)),
             (false, false, true) => Some(Button::Page(Input::Next)),
-            (false, true, false) => Some(Button::NextBook),
+            (false, true, false) => Some(Button::Middle),
             _ => {
                 // A chord and its staggered release must not turn a page.
                 *self = Self::default();
@@ -39,35 +62,78 @@ impl Buttons {
             self.samples = 0;
         }
         self.samples = self.samples.saturating_add(1);
-        if self.samples < 4 {
+        // Defer a middle tap until a stable release. Bounce cannot fire a
+        // second gesture, and a long hold consumes the tap before release.
+        if self.middle_samples != 0 {
+            match key {
+                Some(Button::Middle) => {
+                    self.middle_samples += 1;
+                    if self.middle_samples >= Self::HOLD_SAMPLES {
+                        self.middle_samples = 0;
+                        return Some(Button::HoldMiddle);
+                    }
+                }
+                None if self.samples >= 4 => {
+                    self.middle_samples = 0;
+                    self.armed = true;
+                    return Some(Button::Middle);
+                }
+                Some(_) => self.middle_samples = 0,
+                None => {}
+            }
             return None;
         }
-        if key.is_none() {
-            self.armed = true;
-        } else if self.armed {
-            self.armed = false;
-            return key;
+        if self.samples >= 4 {
+            if key.is_none() {
+                self.armed = true;
+            } else if self.armed {
+                self.armed = false;
+                if key == Some(Button::Middle) {
+                    self.middle_samples = self.samples;
+                } else {
+                    return key;
+                }
+            }
         }
         None
     }
 }
 
+pub fn render_screen(screen: &ReaderScreen<'_>, frame: &mut Frame) -> Result<(), TextError> {
+    screen.render_with_labels(
+        frame,
+        super::FONT,
+        TypeLabels {
+            smaller: "Up −",
+            larger: "+ Down",
+            apply: "Tap middle to apply",
+            cancel: "Hold middle to cancel",
+        },
+    )
+}
+
 /// A boundary press leaves both the framebuffer and the panel untouched.
-pub fn turn_page<D: Display>(
-    reader: &mut TextReader<'_>,
+pub fn handle_command<D: Display>(
+    screen: &mut ReaderScreen<'_>,
     frame: &mut Frame,
     display: &mut D,
-    input: Input,
-) -> Result<bool, Box<dyn core::error::Error>>
+    command: Command,
+) -> Result<Change, Box<dyn core::error::Error>>
 where
     D::Error: core::error::Error + 'static,
 {
-    if !reader.try_turn(input)? {
-        return Ok(false);
+    if let Some(size) = screen.menu_size()
+        && ((command == Command::Left && size <= *SIZES.start())
+            || (command == Command::Right && size >= *SIZES.end()))
+    {
+        return Ok(Change::None);
     }
-    reader.render(frame);
-    display.present(frame)?;
-    Ok(true)
+    let change = screen.handle(command, frame)?;
+    if !matches!(change, Change::None | Change::Exit) {
+        render_screen(screen, frame)?;
+        display.present(frame)?;
+    }
+    Ok(change)
 }
 
 pub fn framebuffer() -> Result<Frame, FrameError> {

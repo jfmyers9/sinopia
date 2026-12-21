@@ -11,8 +11,10 @@ Kindle are planned e-paper targets for the same reading engine.
 
 On the Waveshare ESP32-S3 3.97-inch board, put EPUBs in `/Books` on a
 [FAT32 microSD card](platforms/esp32/README.md#read-from-microsd). Use
-**Down** to advance, **Up** to go back and the **middle button** to switch
-books. The firmware saves your place for each book on the card.
+**Down** to advance and **Up** to go back. Tap **Middle** for type size,
+adjust with Up and Down, then tap Middle to apply or hold it to cancel.
+Hold **Middle** while reading to switch books. The card stores one font
+size and a separate reading position for each book.
 
 ## Install the desktop app
 
