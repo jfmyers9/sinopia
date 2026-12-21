@@ -34,11 +34,11 @@ def expand(frame, width, stride):
     return pixels
 
 
-def desktop_page(profile, fmt, payload, size, page, book=EPUB):
+def desktop_page(profile, fmt, payload, size, page, book=EPUB, *, options=()):
     return cargo("-p", "sinopia", "--no-default-features", "--",
                  "--profile", profile, "--embedded-limits", "--pixel-format", fmt,
                  "--frame-budget", str(payload), "--font-size", str(size),
-                 "--page", str(page), "--output", "-", str(book))
+                 "--page", str(page), "--output", "-", *options, str(book))
 
 
 def verify(profile, width, height, size, fmt):
@@ -177,6 +177,31 @@ def verify_library(executable, profile, width, height, size):
     print(f"{profile} filesystem: same interior anchor and pixels after quit, rename and restart")
 
 
+def verify_typography(executable, profile, width, height, size):
+    with tempfile.TemporaryDirectory(prefix="sinopia-kindle-font-") as temp:
+        root = Path(temp)
+        books, state = root / "books", root / "state"
+        books.mkdir()
+        shutil.copyfile(EPUB, books / "book.epub")
+        # Page two starts at chapter two in both layouts. Apply Sans and
+        # increase both spacing fields, then discard a switch back to Serif.
+        actions = "select right menu down right down right down right select menu down left back"
+        output = subprocess.check_output(
+            [executable, profile, books, state], input="\n".join(actions.split()),
+            text=True, timeout=10,
+        )
+        events = re.findall(r"^[0-9a-f]+ (\w+) ReadingPosition ", output, re.MULTILINE)
+        if events != "Open Turn Hidden Reflow Shown Hidden Shown Close".split():
+            raise AssertionError(f"{profile}: unexpected Aa events {events}")
+        expected = desktop_page(profile, "gray8", width * height, size, 2, options=(
+            "--font", "platforms/desktop/assets/fonts/LiberationSans-Regular.ttf",
+            "--margin", str(size + size // 4 + 1), "--line-gap", str(size // 4 + 1),
+        ))
+        if (state / "screen.pgm").read_bytes() != expected:
+            raise AssertionError(f"{profile}: customized Sans page differs from desktop")
+    print(f"{profile} filesystem: Sans, margins and line gap match desktop after cancel")
+
+
 if __name__ == "__main__":
     for panel in PANELS:
         for encoding in ("gray8", "mono1"):
@@ -184,3 +209,4 @@ if __name__ == "__main__":
     library = build_library()
     for panel in PANELS:
         verify_library(library, *panel)
+        verify_typography(library, *panel)

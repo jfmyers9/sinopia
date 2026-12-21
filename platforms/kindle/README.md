@@ -21,7 +21,9 @@ profiles. It opens a book, turns to a passage inside a chapter, enlarges the
 type, returns to the shelf and quits. It renames the EPUB, puts a different
 book at the old name, and launches a fresh process with the same state.
 Reopening the renamed EPUB must preserve the exact passage anchor and match
-the reflowed desktop reference pixel for pixel. Desktop CI runs the verifier
+the reflowed desktop reference pixel for pixel. A second trace applies
+Liberation Sans with custom margins and line gap, cancels a switch back to
+Serif and compares the result with desktop. Desktop CI runs the verifier
 on Linux and macOS.
 
 | Desktop preset | Pixels | Initial size | Gray8 bytes | Mono1 bytes |
@@ -54,11 +56,19 @@ Page gestures are ignored while tools are open. Use `back` to dismiss a
 tool or Aa, then `back` again to return to the shelf. EOF keeps the last
 frame. Restart to rescan after renames.
 
+In the filesystem library, `menu` or `select` opens Aa. Use `up` and `down`
+to move between Size, Font, Margins, Line gap, Apply and Cancel. Use
+`left` and `right` to adjust a field. `select` on a field or Apply commits
+the draft. `back` or selecting Cancel discards it. For example,
+`menu down right select` switches from the default Liberation Serif to
+Liberation Sans. The interface keeps the primary font. Margins and line gap
+scale with size while both match the proportional defaults.
+
 The example logs acknowledged reading events through `Library::on_event`.
 A shelf visit hides the book. Reopening it resumes the session. Displaying
 another book closes the previous session and opens the new one. Exit or
 failure closes the last displayed book. A failed refresh cannot count a turn
-or commit a new size.
+or commit new typography.
 
 The shared tools save per-book totals in `$state/statistics/`. Place an
 uncompressed plain-text StarDict set named `dictionary.ifo`,
@@ -82,18 +92,23 @@ can revisit names from the start, and filtering can walk the whole directory.
 Opening tries up to five copies under the caller's EPUB limits. Cancellation
 is between commands. The reader and shelf share one frame.
 
-`FileHost` keys both records by publication ID. The shelf marks existing
-positions as Saved. Positions use `FileProgressStore`, and size records in
-`sizes/` use the shared single-writer backup scheme. Use one process per
-state directory. A display or save error ends the run. The filesystem tests
-use Python 3's standard library to repack a second local fixture.
+The shelf marks existing positions as Saved. Positions use
+`FileProgressStore`. After a changed layout reaches the display, the reader
+writes the legacy per-book size in `sizes/`, then passes the full settings to
+`sinopia_device::typography` under the same publication ID. When no supplementary
+settings are available, the legacy size still applies. An unusable layout
+falls back to the primary face at the legacy size, then the profile default,
+without rewriting preferences.
+Use one process per state directory. A display or save error ends the run.
+The filesystem tests use Python 3 to repack a second local fixture.
 
 ## Host contract
 
 `Profile::run` takes a random-access EPUB, font, reader limits, synchronous
 `Display`, `Host` implementing `ProgressStore`, and an iterator of shared
 `Command` values. Left/right navigate or change size. Menu or Select opens
-Aa. Up/down move focus and Select applies or cancels. Back dismisses Aa,
+the size-only Aa menu, even when the filesystem feature is compiled in.
+Up/down move focus and Select applies or cancels. Back dismisses Aa,
 then exits from reading. End of input also exits. The caller retains the
 display and store and can timestamp events.
 
