@@ -69,6 +69,68 @@ test('resumes a renamed EPUB after reflow and reload', async ({ page }) => {
   await expect.poll(() => frame(canvas)).toBe(enlargedFrame);
 });
 
+test('downloads only the requested EPUB position after reflow and interior restore', async ({ page }) => {
+  const id = '9ad7e5a436520384';
+  const key = 'sinopia:progress:' + id;
+  const settings = page.getByRole('button', { name: 'Reading settings' });
+  const action = page.getByRole('button', { name: 'Download reading position' });
+  const content = page.locator('#content');
+  const downloads = [];
+  page.on('download', file => downloads.push(file));
+  await page.addInitScript(key => {
+    window.progressWrites = [];
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key) window.progressWrites.push(value);
+      return save.call(this, name, value);
+    };
+  }, key);
+
+  async function download(expected) {
+    const before = await page.evaluate(() => window.progressWrites);
+    const passage = await content.textContent();
+    await settings.click();
+    await expect(action).toBeEnabled();
+    await action.focus();
+    const [file] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
+    expect(file.suggestedFilename()).toBe(id + '.position');
+    expect(readFileSync(await file.path())).toEqual(Buffer.from(expected));
+    await page.keyboard.press('Escape');
+    expect(await page.evaluate(() => window.progressWrites)).toEqual(before);
+    expect(await content.textContent()).toBe(passage);
+  }
+
+  await page.goto('/');
+  await expect(content).not.toBeEmpty();
+  await settings.click();
+  await expect(action).toBeHidden();
+  await page.keyboard.press('Escape');
+  await upload(page, 'renamed.epub');
+  await expectPosition(page, 1, 1);
+  await page.getByRole('combobox', { name: 'Go to chapter' }).selectOption({ label: 'The Green Buoy' });
+  await expectPosition(page, 2, 1);
+  const anchor = Buffer.byteLength(await content.textContent());
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expectPosition(page, 2, 2);
+  await enlarge(page);
+  await expect(content).not.toBeEmpty();
+  expect(downloads).toHaveLength(0);
+  // A changed store must not override the passage currently on screen.
+  await page.evaluate(key => localStorage.setItem(key, '2:1:19'), key);
+  await download('2:1:' + anchor);
+
+  await page.reload();
+  await expect(content).not.toBeEmpty();
+  await upload(page, 'another-name.epub');
+  await expectPosition(page, 2, 1);
+  await enlarge(page);
+  await expect(content).toContainText('Dad');
+  expect(downloads).toHaveLength(1);
+  await download('2:1:19');
+  expect(downloads).toHaveLength(2);
+  expect(await page.evaluate(() => window.progressWrites)).toEqual([]);
+});
+
 test('reopens a saved book with its own settings and one turn after visiting both tools', async ({ page }) => {
   const button = name => page.getByRole('button', { name, exact: true });
   const content = page.locator('#content');
