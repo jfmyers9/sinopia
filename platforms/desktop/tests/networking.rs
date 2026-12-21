@@ -1,0 +1,690 @@
+#![cfg(feature = "networking")]
+
+use std::{
+    fs,
+    io::{self, BufRead, BufReader, Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use sinopia::networking::{
+    Cancellation, Client, Error, Limits, Url,
+    http::{Request, StatusCode},
+    opds::{BasicAuth, Catalog, CatalogLimits},
+};
+use tempfile::tempdir;
+
+const EPUB: &[u8] = include_bytes!("fixtures/the-tide-clock.epub");
+const ROOT: &str = "/api/v1/opds";
+const BASIC: &str = "Basic Zml4dHVyZTpwdWJsaWMtdGVzdA==";
+
+struct Incoming {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Incoming {
+    fn header(&self, key: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+struct Server {
+    addr: SocketAddr,
+    done: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Server {
+    fn fixture(handler: impl Fn(Incoming, &mut TcpStream) + Send + 'static) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let done = Arc::new(AtomicBool::new(false));
+        let stop = done.clone();
+        let worker = thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        // Accepted sockets can inherit O_NONBLOCK on BSD and macOS.
+                        // The request parser expects blocking reads with a deadline.
+                        stream.set_nonblocking(false).unwrap();
+                        stream
+                            .set_read_timeout(Some(Duration::from_secs(2)))
+                            .unwrap();
+                        stream
+                            .set_write_timeout(Some(Duration::from_secs(2)))
+                            .unwrap();
+                        if let Some(request) = receive(&mut stream) {
+                            handler(request, &mut stream);
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(e) => panic!("fixture accept: {e}"),
+                }
+            }
+        });
+        Self {
+            addr,
+            done,
+            worker: Some(worker),
+        }
+    }
+
+    fn url(&self, path: &str) -> Url {
+        Url::parse(&format!("http://{}{path}", self.addr)).unwrap()
+    }
+
+    fn catalog(&self, limits: CatalogLimits) -> Catalog {
+        Catalog::new(
+            Client::default(),
+            self.url(ROOT),
+            Some(BasicAuth::new("fixture", "public-test").unwrap()),
+            limits,
+        )
+        .unwrap()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Relaxed);
+        let result = self.worker.take().unwrap().join();
+        if !thread::panicking() {
+            result.unwrap();
+        }
+    }
+}
+
+fn receive(stream: &mut TcpStream) -> Option<Incoming> {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).ok()? == 0 {
+        return None;
+    }
+    let mut request = line.split_whitespace();
+    let method = request.next()?.to_owned();
+    let path = request.next()?.to_owned();
+    let mut headers = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        if line.trim().is_empty() {
+            break;
+        }
+        let (key, value) = line.split_once(':').unwrap();
+        headers.push((key.to_owned(), value.trim().to_owned()));
+    }
+    let mut message = Incoming {
+        method,
+        path,
+        headers,
+        body: Vec::new(),
+    };
+    let size = message
+        .header("content-length")
+        .map_or(0, |s| s.parse().unwrap());
+    message.body.resize(size, 0);
+    reader.read_exact(&mut message.body).ok()?;
+    Some(message)
+}
+
+fn respond(stream: &mut TcpStream, status: &str, headers: &str, bytes: &[u8]) {
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n",
+        bytes.len(),
+    )
+    .unwrap();
+    stream.write_all(bytes).unwrap();
+}
+
+fn feed(stream: &mut TcpStream, xml: &str) {
+    let xml = format!(r#"<feed xmlns="http://www.w3.org/2005/Atom">{xml}</feed>"#);
+    respond(
+        stream,
+        "200 OK",
+        "Content-Type: application/atom+xml\r\n",
+        xml.as_bytes(),
+    );
+}
+
+#[test]
+fn browses_bookorbit_sections_and_pages_and_preserves_epub_bytes() {
+    // Synthetic feed uses BookOrbit's public route and relation shapes.
+    let server = Server::fixture(|request, stream| {
+        assert_eq!(request.header("authorization"), Some(BASIC));
+        match request.path.as_str() {
+            ROOT => feed(
+                stream,
+                r#"
+                <title>BookOrbit</title>
+                <entry><title>All Books</title>
+                <link rel="subsection" type="application/atom+xml;profile=opds-catalog;kind=acquisition"
+                    href="/api/v1/opds/catalog?page=1&amp;size=1"/></entry>"#,
+            ),
+            "/api/v1/opds/catalog?page=1&size=1" => feed(
+                stream,
+                r#"
+                <title>First Page</title>
+                <link rel="next" href="?page=2&amp;size=1"/>
+                <entry><title>Other format</title>
+                <link rel="http://opds-spec.org/acquisition" href="7/download?fileId=2" type="application/pdf"/>
+                </entry>"#,
+            ),
+            "/api/v1/opds/catalog?page=2&size=1" => feed(
+                stream,
+                r#"
+                <title>Second Page</title>
+                <link rel="previous" href="?page=1&amp;size=1"/>
+                <entry><title>The Tide &amp; Clock</title><author><name>Test Author</name></author>
+                <link rel="http://opds-spec.org/acquisition" type="application/epub+zip"
+                    href="8/download?fileId=3&amp;variant=original" title="EPUB (original)"/>
+                </entry>"#,
+            ),
+            "/api/v1/opds/8/download?fileId=3&variant=original" => respond(
+                stream,
+                "200 OK",
+                "Content-Type: application/epub+zip\r\nContent-Disposition: attachment; filename=\"../../escape.epub\"\r\n",
+                EPUB,
+            ),
+            _ => panic!("unexpected fixture path {}", request.path),
+        }
+    });
+    let cancel = Cancellation::default();
+    let catalog = server.catalog(CatalogLimits::default());
+    let root = catalog.start(&cancel).unwrap();
+    assert_eq!(root.title, "BookOrbit");
+    let first = catalog
+        .page(&root.entries[0].catalogs[0].url, &cancel)
+        .unwrap();
+    assert_eq!(first.title, "First Page");
+    assert!(first.entries[0].epubs.is_empty());
+    let second = catalog.page(first.next.as_ref().unwrap(), &cancel).unwrap();
+    assert_eq!(
+        second.previous,
+        Some(root.entries[0].catalogs[0].url.clone())
+    );
+    assert_eq!(second.entries[0].title, "The Tide & Clock");
+    assert_eq!(second.entries[0].authors, ["Test Author"]);
+    let directory = tempdir().unwrap();
+    let path = catalog
+        .import(
+            &second.entries[0].epubs[0].url,
+            directory.path(),
+            "The Tide Clock.epub",
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(
+        path,
+        directory
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("The Tide Clock.epub")
+    );
+    assert_eq!(fs::read(&path).unwrap(), EPUB);
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    let mut folder = sinopia_storage::library::Folder::new(directory.path());
+    assert!(folder.advance(8.try_into().unwrap()).unwrap());
+    assert_eq!(folder.library().len(), 1);
+}
+
+#[test]
+fn catalog_redirects_keep_same_origin_and_resolve_links_against_final_url() {
+    let server = Server::fixture(|request, stream| {
+        assert_eq!(request.header("authorization"), Some(BASIC));
+        match request.path.as_str() {
+            ROOT => respond(stream, "302 Found", "Location: /feeds/root\r\n", b""),
+            "/feeds/root" => feed(stream, r#"<link rel="next" xml:base="v1/" href="next"/>"#),
+            _ => panic!("unexpected fixture path"),
+        }
+    });
+    let page = server
+        .catalog(CatalogLimits::default())
+        .start(&Cancellation::default())
+        .unwrap();
+    assert_eq!(page.next, Some(server.url("/feeds/v1/next")));
+}
+
+#[test]
+fn cross_origin_downloads_drop_auth_and_never_restore_it_on_the_return_hop() {
+    let intermediate = Server::fixture(|request, stream| {
+        assert!(request.header("authorization").is_none());
+        let address = request.path.strip_prefix("/bounce/").unwrap();
+        respond(
+            stream,
+            "307 Temporary Redirect",
+            &format!("Location: http://{address}/public\r\n"),
+            b"",
+        );
+    });
+    let peer = intermediate.addr;
+    let server = Server::fixture(move |request, stream| match request.path.as_str() {
+        ROOT => {
+            assert_eq!(request.header("authorization"), Some(BASIC));
+            respond(
+                stream,
+                "302 Found",
+                &format!("Location: http://{peer}/blocked\r\n"),
+                b"",
+            );
+        }
+        "/private" => {
+            assert_eq!(request.header("authorization"), Some(BASIC));
+            let sender = request.header("host").unwrap();
+            respond(
+                stream,
+                "302 Found",
+                &format!("Location: http://{peer}/bounce/{sender}\r\n"),
+                b"",
+            );
+        }
+        "/public" => {
+            assert!(request.header("authorization").is_none());
+            respond(stream, "200 OK", "", EPUB);
+        }
+        _ => panic!("unexpected fixture path"),
+    });
+    let catalog = server.catalog(CatalogLimits::default());
+    let cancel = Cancellation::default();
+    assert!(matches!(catalog.start(&cancel), Err(Error::Origin)));
+    let dir = tempdir().unwrap();
+    let path = catalog
+        .import(&server.url("/private"), dir.path(), "Public.epub", &cancel)
+        .unwrap();
+    assert_eq!(fs::read(path).unwrap(), EPUB);
+}
+
+#[test]
+fn generic_exchange_preserves_status_headers_and_body_without_replaying() {
+    let server = Server::fixture(|request, stream| {
+        assert_eq!(request.path, "/sync/progress");
+        assert_eq!(request.method, "PUT");
+        assert_eq!(request.header("x-auth-key"), Some("fixture-key"));
+        assert_eq!(request.body, br#"{"progress":"fixture"}"#);
+        respond(
+            stream,
+            "307 Temporary Redirect",
+            "Location: /wrong\r\nX-Fixture: yes\r\n",
+            b"response",
+        );
+    });
+    let make_request = || {
+        Request::put(server.url("/sync/progress").as_str())
+            .header("X-Auth-Key", "fixture-key")
+            .body(br#"{"progress":"fixture"}"#.to_vec())
+            .unwrap()
+    };
+    let cancel = Cancellation::default();
+    let client = Client::default();
+    let response = client.send(make_request(), Limits::SYNC, &cancel).unwrap();
+    assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(response.headers()["location"], "/wrong");
+    assert_eq!(response.headers()["x-fixture"], "yes");
+    assert_eq!(response.body(), b"response");
+
+    let limits = Limits {
+        request_bytes: 0,
+        ..Limits::SYNC
+    };
+    assert!(matches!(
+        client.send(make_request(), limits, &cancel),
+        Err(Error::TooLarge)
+    ));
+    for url in [
+        "http://192.0.2.1/catalog",
+        "https://secret:fixture@example.invalid/",
+    ] {
+        let request = Request::get(url).body(Vec::new()).unwrap();
+        assert!(matches!(
+            client.send(request, Limits::SYNC, &cancel),
+            Err(Error::InvalidUrl)
+        ));
+    }
+}
+
+#[test]
+fn rejects_denial_bad_feeds_oversize_and_unavailable_routes() {
+    let server = Server::fixture(|request, stream| match request.path.as_str() {
+        ROOT => respond(stream, "401 Unauthorized", "", b"denied"),
+        "/forbidden" => respond(stream, "403 Forbidden", "", b"denied"),
+        "/missing" => respond(stream, "404 Not Found", "", b"missing"),
+        "/xml" => respond(
+            stream,
+            "200 OK",
+            "",
+            b"<!DOCTYPE feed [<!ENTITY x 'bad'>]><feed>&x;</feed>",
+        ),
+        "/large" => respond(stream, "200 OK", "", &[b'x'; 1025]),
+        "/chunked" => {
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n401\r\n"
+            )
+            .unwrap();
+            stream.write_all(&[b'x'; 1025]).unwrap();
+            let _ = stream.write_all(b"\r\n0\r\n\r\n");
+        }
+        "/cycle" => respond(
+            stream,
+            "308 Permanent Redirect",
+            "Location: /cycle\r\n",
+            b"",
+        ),
+        _ => panic!("unexpected fixture path"),
+    });
+    let limits = CatalogLimits {
+        feed_bytes: 1024,
+        ..CatalogLimits::default()
+    };
+    let catalog = server.catalog(limits);
+    let cancel = Cancellation::default();
+    assert!(matches!(
+        catalog.start(&cancel),
+        Err(Error::AccessDenied(StatusCode::UNAUTHORIZED))
+    ));
+    let get = |path| catalog.page(&server.url(path), &cancel);
+    assert!(matches!(
+        get("/forbidden"),
+        Err(Error::AccessDenied(StatusCode::FORBIDDEN))
+    ));
+    assert!(matches!(
+        get("/missing"),
+        Err(Error::Status(StatusCode::NOT_FOUND))
+    ));
+    assert!(matches!(get("/xml"), Err(Error::InvalidFeed)));
+    assert!(matches!(get("/large"), Err(Error::TooLarge)));
+    assert!(matches!(get("/chunked"), Err(Error::TooLarge)));
+    assert!(matches!(get("/cycle"), Err(Error::Redirect)));
+    let url = server.url(ROOT);
+    drop(server);
+    assert!(matches!(
+        catalog.page(&url, &cancel),
+        Err(Error::Unavailable)
+    ));
+}
+
+#[test]
+fn successful_connection_with_stalled_body_times_out_and_cleans_up() {
+    let server = Server::fixture(|_, stream| {
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            EPUB.len()
+        )
+        .unwrap();
+        stream.write_all(&EPUB[..128]).unwrap();
+        thread::sleep(Duration::from_millis(450));
+    });
+    let limits = CatalogLimits {
+        import_timeout: Duration::from_millis(150),
+        ..CatalogLimits::default()
+    };
+    let directory = tempdir().unwrap();
+    let result = server.catalog(limits).import(
+        &server.url("/slow"),
+        directory.path(),
+        "Stalled.epub",
+        &Cancellation::default(),
+    );
+    assert!(matches!(result, Err(Error::Timeout)));
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn cancellation_during_a_stream_never_exposes_a_partial_book() {
+    let (release, continue_transfer) = std::sync::mpsc::channel();
+    let server = Server::fixture(move |request, stream| {
+        assert_eq!(request.path, "/slow");
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            EPUB.len()
+        )
+        .unwrap();
+        stream.write_all(&EPUB[..128]).unwrap();
+        continue_transfer
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap();
+        let _ = stream.write_all(&EPUB[128..]);
+    });
+    let directory = tempdir().unwrap();
+    let cancel = Cancellation::default();
+    thread::scope(|scope| {
+        let publisher = scope.spawn(|| {
+            server.catalog(CatalogLimits::default()).import(
+                &server.url("/slow"),
+                directory.path(),
+                "Interrupted.epub",
+                &cancel,
+            )
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let entries: Vec<_> = fs::read_dir(directory.path())
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            if let Some(entry) = entries.first()
+                && entry.metadata().unwrap().len() > 0
+            {
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entry.path().extension().unwrap(), "part");
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "download never wrote its first bytes"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        cancel.cancel();
+        release.send(()).unwrap();
+        assert!(matches!(publisher.join().unwrap(), Err(Error::Cancelled)));
+    });
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn downloads_fail_closed_for_unsafe_names_bad_epubs_and_truncated_responses() {
+    let server = Server::fixture(|request, stream| match request.path.as_str() {
+        "/broken" => respond(stream, "200 OK", "", b"not a zip file"),
+        "/truncated" => {
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                EPUB.len() + 1
+            )
+            .unwrap();
+            stream.write_all(EPUB).unwrap();
+        }
+        "/partial" => respond(stream, "206 Partial Content", "", EPUB),
+        "/large" => respond(stream, "200 OK", "", EPUB),
+        _ => panic!("unexpected fixture path"),
+    });
+    let directory = tempdir().unwrap();
+    let catalog = server.catalog(CatalogLimits::default());
+    let cancel = Cancellation::default();
+    let import = |path, name| catalog.import(&server.url(path), directory.path(), name, &cancel);
+    for name in [
+        "../escape.epub",
+        "sub/escape.epub",
+        "sub\\escape.epub",
+        "/abs.epub",
+        "C:drive.epub",
+        "NUL.epub",
+        ".hidden.epub",
+        "bad.txt",
+    ] {
+        assert!(matches!(
+            import("/must-not-connect", name),
+            Err(Error::UnsafeName)
+        ));
+    }
+    assert!(matches!(
+        import("/broken", "Bad.epub"),
+        Err(Error::InvalidEpub)
+    ));
+    assert!(matches!(import("/truncated", "Bad.epub"), Err(Error::Http)));
+    assert!(matches!(
+        import("/partial", "Bad.epub"),
+        Err(Error::Status(StatusCode::PARTIAL_CONTENT))
+    ));
+    let small_catalog = server.catalog(CatalogLimits {
+        epub_bytes: 1024,
+        ..CatalogLimits::default()
+    });
+    assert!(matches!(
+        small_catalog.import(
+            &server.url("/large"),
+            directory.path(),
+            "Too Large.epub",
+            &cancel
+        ),
+        Err(Error::TooLarge)
+    ));
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+
+    let existing = directory.path().join("Existing.epub");
+    fs::write(&existing, b"keep").unwrap();
+    assert!(
+        matches!(import("/must-not-connect", "Existing.epub"), Err(Error::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(fs::read(existing).unwrap(), b"keep");
+    #[cfg(unix)]
+    {
+        let missing = directory.path().join("Missing.epub");
+        std::os::unix::fs::symlink(&missing, directory.path().join("Link.epub")).unwrap();
+        assert!(
+            matches!(import("/must-not-connect", "Link.epub"), Err(Error::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists)
+        );
+        assert!(!missing.exists());
+    }
+}
+
+// Exercise the two independently maintained protocol boundaries together.
+// This adapter is test-only and the mock service listens exclusively on loopback.
+#[test]
+fn bookorbit_review_rechecks_before_pushing_over_desktop_http() {
+    use sinopia_kosync as sync;
+    use std::{io::Cursor, sync::atomic::AtomicUsize};
+    struct Loopback(Client);
+    impl sync::Sender for Loopback {
+        fn send(&mut self, req: sync::Request) -> Result<sync::Response, sync::TransportError> {
+            let mut builder = Request::builder().method(req.method).uri(req.url);
+            for (name, value) in req.headers {
+                builder = builder.header(name, value);
+            }
+            let limits = Limits {
+                request_bytes: sync::BODY_LIMIT,
+                response_bytes: sync::BODY_LIMIT,
+                ..Limits::SYNC
+            };
+            let response = self
+                .0
+                .send(
+                    builder.body(req.body).unwrap(),
+                    limits,
+                    &Cancellation::default(),
+                )
+                .unwrap();
+            Ok(sync::Response {
+                status: response.status().as_u16(),
+                headers: response
+                    .headers()
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+                    .collect(),
+                body: response.into_body(),
+            })
+        }
+    }
+
+    let document = sync::Document::fingerprint(Cursor::new(EPUB)).unwrap();
+    let digest = document.digest().to_owned();
+    let pointer = "/body/DocFragment[2]/body/p[1]/em/text().0";
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counter = requests.clone();
+    let server = Server::fixture(move |req, stream| {
+        assert_eq!(req.header("x-auth-user"), Some("reader"));
+        assert!(req.header("x-auth-key").is_some());
+        assert!(req.header("authorization").is_none());
+        let reply = match counter.fetch_add(1, Ordering::SeqCst) {
+            0 | 1 => {
+                assert_eq!(req.method, "GET");
+                assert_eq!(
+                    req.path,
+                    format!("/api/v1/koreader/syncs/progress/{digest}")
+                );
+                "{}".to_owned()
+            }
+            2 => {
+                assert_eq!(req.method, "PUT");
+                assert_eq!(req.path, "/api/v1/koreader/syncs/progress");
+                let body = std::str::from_utf8(&req.body).unwrap();
+                assert!(body.contains(pointer) && body.contains(&digest));
+                format!(r#"{{"document":"{digest}","timestamp":100}}"#)
+            }
+            _ => panic!("unexpected retry"),
+        };
+        respond(
+            stream,
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            reply.as_bytes(),
+        );
+    });
+    let mut client = sync::Client::loopback(
+        Loopback(Client::default()),
+        server.addr.port(),
+        sync::Service::BookOrbit,
+        "reader",
+        "fixture",
+        "Sinopia",
+        "test",
+    )
+    .unwrap();
+    let position = sinopia_core::ReadingPosition {
+        chapter: Some(0),
+        byte_offset: 54,
+    };
+    let local = sync::Local {
+        document: document.clone(),
+        position,
+        whole_book_fraction: 0.03,
+        modified: 100,
+    };
+    let map = sync::Passages {
+        document,
+        entries: vec![sync::Passage {
+            position,
+            pointer: pointer.into(),
+            text: "sea went missing".into(),
+            evidence: sync::Evidence::Synthetic,
+        }],
+    };
+    let preview = client.pull(&local, &map).unwrap();
+    assert_eq!(preview.relation(), sync::Relation::Empty);
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        preview.decide(&local, sync::Decision::PushLocal).unwrap(),
+        sync::Outcome::Acknowledged { timestamp: 100 }
+    );
+    assert_eq!(requests.load(Ordering::SeqCst), 3);
+}

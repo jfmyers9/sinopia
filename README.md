@@ -129,7 +129,10 @@ Editing the text can give the book a new identity.
   Use the same browser profile, hostname and port to resume, including when
   upgrading from Rustle. Clearing site data removes these records.
 
-Progress stays local to each installation or browser. There is no syncing.
+Progress stays local to each installation or browser. Developers can
+exercise the [KOSync prototype](tools/koreader/kosync/HANDOFF.md) with
+synthetic positions or use the optional [desktop OPDS example](docs/networking.md)
+to import EPUBs.
 If storage is unavailable, you can continue reading. When older EPUB saves
 exist, opening a book without a new save can require a one-time scan of its
 chapters to recover the old position. Subsequent opens use the new key.

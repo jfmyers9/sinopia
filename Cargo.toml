@@ -8,6 +8,7 @@ members = [
     "platforms/web",
     "vendor/tinyzip",
 ]
+exclude = ["tools/koreader/kosync"]
 resolver = "3"
 
 [workspace.package]

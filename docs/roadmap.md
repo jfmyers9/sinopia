@@ -6,7 +6,18 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round two · active development
+## Round two · integrated
+
+The desktop library now opens books with shared typography, per-book
+statistics and offline dictionary lookup. See the [desktop controls](../README.md#desktop-controls).
+Waveshare uses the same list renderer and a five-file directory window.
+Both firmware builds passed. Verification on a physical board remains open.
+
+The [OPDS importer](networking.md) runs as an opt-in desktop example.
+The [KOSync prototype](../tools/koreader/kosync/HANDOFF.md) has been
+tested with the desktop transport against a local BookOrbit fixture.
+The interactive reader still keeps progress local. Real-client passage
+validation, live interoperability and the tailnet trial remain open.
 
 The shared baseline is `fe3f502`. Round one delivered the desktop Aa
 menu and reflow, a [paged catalog](../crates/sinopia-storage/src/library/mod.rs),
