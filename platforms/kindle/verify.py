@@ -320,7 +320,7 @@ def verify_typography(executable, profile, width, height, size):
         if events != "Open Turn Hidden Reflow Shown Hidden Shown Close".split():
             raise AssertionError(f"{profile}: unexpected Aa events {events}")
         expected = desktop_page(profile, "gray8", width * height, size, 2, options=(
-            "--font", "platforms/desktop/assets/fonts/LiberationSans-Regular.ttf",
+            "--font", "crates/sinopia-fonts/fonts/LiberationSans-Regular.ttf",
             "--margin", str(size + size // 4 + 1), "--line-gap", str(size // 4 + 1),
         ))
         if (state / "screen.pgm").read_bytes() != expected:

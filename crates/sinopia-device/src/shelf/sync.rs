@@ -69,8 +69,7 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering},
     };
 
-    const SERIF: &[u8] =
-        include_bytes!("../../../../platforms/desktop/assets/fonts/LiberationSerif-Regular.ttf");
+    const SERIF: &[u8] = sinopia_fonts::SERIF;
     const EPUB: &[u8] = include_bytes!("../../../../examples/the-tide-clock.epub");
     const ID: &str = "00000000000000af";
 

@@ -45,6 +45,13 @@ changes together with the matching lockfile.
 
 ## Shared reader and platform parity
 
+- Follow the [dependency rules](docs/architecture.md#dependency-rules).
+  Put new reading decisions in shared Rust first. Explain platform-specific
+  behavior in the PR and extend the shared scenario for affected hosts.
+- Run `python3 tools/check_architecture.py` before handoff. For a new
+  package, dependency exception or default feature, explain which host
+  needs it and why it belongs in that layer. Review policy changes with
+  integration and include a regression test.
 - Integration owns the public `sinopia-reader` interface and cross-platform
   fixtures. Use its session effects to decide when to save or redraw.
   Keep document layout and anchors in `sinopia-core`. Hosts map input,

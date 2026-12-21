@@ -1,0 +1,55 @@
+"""Regression tests for the architecture policy. No manifests are modified."""
+
+from pathlib import Path
+import unittest
+
+from check_architecture import ROOT, check_includes, check_package, packages
+
+
+class ArchitectureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.paths = {
+            p["name"]: Path(p["manifest_path"]).parent for p in packages()
+        }
+
+    def check(self, name, dependency, kind=None, **kwargs):
+        dep = dict(name=dependency, path=self.paths.get(dependency), kind=kind, **kwargs)
+        return list(check_package(dict(name=name, dependencies=[dep], features={}), self.paths))
+
+    def test_dev_exception_does_not_leak_to_production_or_build(self):
+        self.assertFalse(self.check("sinopia", "sinopia-kindle", "dev"))
+        for kind in (None, "build"):
+            self.assertTrue(self.check("sinopia", "sinopia-kindle", kind))
+
+    def test_inactive_and_renamed_dependencies_are_checked(self):
+        self.assertTrue(self.check("sinopia-reader", "sinopia-web", rename="ui",
+                                   optional=True, target='cfg(target_arch = "wasm32")'))
+        self.assertTrue(self.check("sinopia-core", "reqwest", optional=True))
+        self.assertTrue(self.check("sinopia-storage", "wasm-bindgen", optional=False))
+
+    def test_device_service_features_stay_opt_in(self):
+        reader = dict(name="sinopia-reader", features={"default": ["sync"]}, dependencies=[])
+        self.assertTrue(list(check_package(reader, self.paths)))
+        self.assertTrue(self.check("sinopia-esp32", "sinopia-reader", features=["opds"]))
+
+    def test_firmware_can_depend_on_its_adapter_only(self):
+        self.assertFalse(self.check("sinopia-s3", "sinopia-esp32"))
+        self.assertTrue(self.check("sinopia-s3", "sinopia-kindle"))
+
+    def test_unknown_packages_and_shadow_paths_need_review(self):
+        self.assertTrue(self.check("sinopia-new", "sinopia-core"))
+        dep = dict(name="sinopia-core", path=ROOT / "elsewhere", kind=None)
+        package = dict(name="sinopia-reader", dependencies=[dep], features={})
+        self.assertTrue(list(check_package(package, self.paths)))
+
+    def test_embedded_inputs_cannot_reach_into_another_host(self):
+        web = ROOT / "platforms/web/src/lib.rs"
+        device = ROOT / "crates/sinopia-device/src/lib.rs"
+        self.assertFalse(list(check_includes(web, 'include_str!("../README.md")')))
+        self.assertTrue(list(check_includes(web, 'include_bytes!("../../desktop/font")')))
+        self.assertTrue(list(check_includes(device, 'include!(\n"../../../platforms/web/src/lib.rs")')))
+
+
+if __name__ == "__main__":
+    unittest.main()

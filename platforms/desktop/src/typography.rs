@@ -32,7 +32,7 @@ const BUILTINS: &[Builtin] = &[
     Builtin {
         key: "builtin:sans",
         name: "Liberation Sans",
-        bytes: include_bytes!("../assets/fonts/LiberationSans-Regular.ttf"),
+        bytes: sinopia_fonts::SANS,
     },
 ];
 

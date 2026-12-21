@@ -1,5 +1,49 @@
 # Architecture and validation
 
+## Dependency rules
+
+A new host should be able to implement input, presentation and persistence
+without reimplementing page turns, anchors or session accounting.
+
+| Layer | Responsibility | Allowed direction |
+| --- | --- | --- |
+| `sinopia-core` | Documents, layout, anchors, frames and portable controls | Portable libraries including the tinyzip fork |
+| `sinopia-reader` | Commands, visibility, refresh, save requests, events and work budgets | Core |
+| `sinopia-statistics` and `sinopia-storage` | Accounting and storage adapters, with host backends behind features | Core and reviewed backend dependencies |
+| `sinopia-fonts` | Bundled Liberation faces and their license | No dependencies |
+| `sinopia-device` | Shared button-driven tools for filesystem hosts | Core, fonts, statistics and storage |
+| Platforms and tools | Input mapping, native UI, scheduling, clocks, I/O, transport and display acknowledgement | Shared packages and host libraries |
+
+Keep implementation details private to the crate. Pass host capabilities
+into shared code. For example, the session requests a position save and the
+host decides how to commit it after a successful action. A host with native
+controls can report the completed action to the session. Keep host-specific
+timing differences explicit in the behavior table below.
+
+Production hosts cannot depend on sibling hosts. The firmware consumes
+its own ESP32 adapter. Desktop and KOSync can bring in other adapters
+for parity tests through explicit dev dependencies. Keep shared assets
+outside platform trees. When releasing the desktop package, publish
+the matching font package first.
+
+Run `python3 tools/check_architecture.py` and
+`python3 -B tools/test_architecture.py` from a Git checkout. The
+[policy](../tools/check_architecture.py) checks direct dependencies in
+all four workspaces, including optional, renamed, build and target-specific
+declarations. It also checks tracked Rust files for literal `include!`,
+`include_bytes!` and `include_str!` paths into other hosts. Computed paths,
+transitive dependencies and runtime behavior require separate review.
+CI compiles the portable configuration for a bare-metal target.
+
+For behavior changes, replay a common action sequence on at least two
+hosts. Each row of the [turn trace](../tests/conformance/page-turns.txt)
+specifies direction, expected source byte and outcome for The Tide Clock
+text at 480 × 800, 24 px Serif, 30 px margin and 6 px line gap. Desktop
+and Web check that a turn requests a refresh, emits one Turn and saves
+the new position. An idle action must do none of these. Extend this
+fixture when the contract changes. The [device suite](../platforms/desktop/tests/device_parity.rs)
+compares the Kindle and ESP32 adapters at matching panel settings.
+
 ## What runs today
 
 Desktop, the ESP32-S3 reader and the [Kindle simulator](../platforms/kindle/README.md)

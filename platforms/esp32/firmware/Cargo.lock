@@ -951,6 +951,7 @@ name = "sinopia-device"
 version = "0.1.0"
 dependencies = [
  "sinopia-core",
+ "sinopia-fonts",
  "sinopia-statistics",
  "sinopia-storage",
 ]
@@ -962,9 +963,14 @@ dependencies = [
  "crc32fast",
  "sinopia-core",
  "sinopia-device",
+ "sinopia-fonts",
  "sinopia-reader",
  "sinopia-storage",
 ]
+
+[[package]]
+name = "sinopia-fonts"
+version = "0.1.0"
 
 [[package]]
 name = "sinopia-reader"

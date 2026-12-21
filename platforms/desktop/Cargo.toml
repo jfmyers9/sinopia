@@ -18,6 +18,7 @@ networking = ["sinopia-reader/opds", "dep:base64", "dep:ctrlc", "dep:roxmltree",
 [dependencies]
 sinopia-storage = { workspace = true, features = ["filesystem"] }
 sinopia-core.workspace = true
+sinopia-fonts.workspace = true
 sinopia-reader.workspace = true
 sinopia-statistics = { version = "0.1.0", path = "../../crates/sinopia-statistics", features = ["filesystem"], optional = true }
 time = { version = "0.3.55", features = ["local-offset"], optional = true }

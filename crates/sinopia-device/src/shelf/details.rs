@@ -82,8 +82,7 @@ mod tests {
     };
     use std::{env, fs, time::Duration};
 
-    const SERIF: &[u8] =
-        include_bytes!("../../../../platforms/desktop/assets/fonts/LiberationSerif-Regular.ttf");
+    const SERIF: &[u8] = sinopia_fonts::SERIF;
 
     #[test]
     fn details_read_lifetime_totals_without_creating_or_repairing_files() {
