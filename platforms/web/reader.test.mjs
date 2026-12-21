@@ -846,3 +846,43 @@ test('browser cancels stale restore and chapter work, paints before saving and t
   assert.equal(element('content').textContent, reader.content);
   reader.free();
 });
+
+test('WASM resolves framebuffer gestures without navigating or recording a turn', () => {
+  const reader = new Reader('A quiet harbour.\n'.repeat(100), 480, 800, 24, 30, 6, 0);
+  const at = (x, y, ms = 40, end = [x, y], far = end) =>
+    reader.page_action(new Uint16Array([x, y, ...far, ...end]), ms);
+  assert.equal(at(159, 100), 'previous');
+  assert.equal(at(160, 199), 'tools');
+  assert.equal(at(160, 200), 'typography');
+  assert.equal(at(319, 600), 'library');
+  assert.equal(at(320, 600), 'next');
+  assert.equal(at(120, 180, 499, [128, 184]), 'previous');
+  assert.equal(at(120, 180, 500, [128, 184]), 'lookup');
+  assert.equal(at(120, 180, 500, [120, 180], [170, 180]), undefined);
+  assert.equal(at(120, 180, 40, [120, 180], [133, 180]), undefined);
+  assert.equal(at(240, 400, 75, [48, 410]), 'next');
+  assert.equal(at(240, 400, 75, [432, 390]), 'previous');
+  for (const end of [[480, 400], [240, 800], [160, 315], [245, 650]]) {
+    assert.equal(at(240, 400, 75, end), undefined);
+  }
+  assert.equal(reader.word_at(5, 5), undefined);
+  assert.equal(reader.event, undefined);
+  assert.equal(reader.should_save_position, false);
+  assert.equal(reader.start, 0);
+  reader.free();
+});
+
+test('WASM word hit testing follows the rendered EPUB layout and text heading inset', () => {
+  const book = new EpubBook(readFileSync('examples/the-tide-clock.epub'));
+  const serif = book.layout(480, 800, 24, 30, 6);
+  const sans = book.layout(480, 800, 30, 48, 7, 0, 'sans');
+  assert.equal(serif.word_at(130, 55), 'Harbour');
+  assert.equal(serif.word_at(270, 115), 'morning');
+  assert.equal(sans.word_at(270, 115), undefined);
+  assert.equal(sans.word_at(270, 145), 'on');
+  assert.equal(sans.event, undefined);
+  const plain = new Reader('A café on the shore', 480, 800, 24, 30, 6, 40);
+  assert.equal(plain.word_at(80, 45), undefined);
+  assert.equal(plain.word_at(80, 80), 'café');
+  for (const item of [serif, sans, plain, book]) item.free();
+});

@@ -79,6 +79,7 @@ main {
 #frontispiece img { display: block; margin: auto; width: auto; height: clamp(56px, 11.4vh, 126px); max-width: 100% }
 h1 { font: normal clamp(34px, 4.8vh, 48px)/1.15 Georgia, "Times New Roman", serif; letter-spacing: -1.3px; margin: 12px 0 clamp(19px, 3.5vh, 38px) }
 #viewport { position: relative; flex: 1; min-height: 0; touch-action: pan-y pinch-zoom }
+#frontispiece, canvas { -webkit-touch-callout: none; user-select: none }
 canvas { display: block; width: 100%; height: 100%; position: absolute; inset: 0 }
 #status { position: absolute; top: 45%; left: 10%; right: 10%; color: var(--muted); text-align: center }
 .arrow { grid-row: 1; align-self: center; border-radius: 50%; background: var(--bar); border: 1px solid var(--line); width: 48px; height: 48px; box-shadow: 0 2px 3px #37281406 }
@@ -139,6 +140,10 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
 #reset-book { color: var(--accent); padding: 0 0 0 18px }
 #export-position, #import-position { margin-top: 8px; width: 100%; border: 1px solid var(--line) }
 #import-position-panel h3 { margin: 14px 0 4px; font-size: 1rem }
+.reading-tools { display: flex; gap: 8px; margin-top: 12px }
+.reading-tools button { flex: auto; border: 1px solid var(--line) }
+.touch-help { color: var(--muted); margin: 10px 0 0 }
+#settings { overscroll-behavior: contain }
 #import-position-panel p { margin: 4px 0 12px }
 #position-excerpt { margin: 8px 0 16px; padding-inline-start: 12px; border-inline-start: 3px solid var(--accent); font: 18px/1.4 Georgia, serif }
 .position-actions { display: flex; flex-wrap: wrap; gap: 6px }
@@ -177,4 +182,29 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
 @media (max-width: 340px) {
   header { padding-inline: 6px }
   nav > button, #contents { padding-inline: 5px }
+}
+@media (any-pointer: coarse) {
+  header nav > button, #open, #contents, .arrow, #settings button,
+  #tools button, #tools select, #tools input, #settings select, #settings label {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  #settings label { display: flex; align-items: center }
+  #settings select, #tools select, #tools input { font-size: 16px }
+  #settings .stepper { height: 46px }
+  #settings .setting { margin-block: 6px }
+  #progress { height: 44px }
+  #progress::-webkit-slider-thumb { width: 21px; height: 21px }
+  #progress::-moz-range-thumb { width: 21px; height: 21px }
+  #settings, #tools { overflow-y: auto }
+  #tools { scroll-padding-top: 80px }
+}
+@media (any-pointer: coarse) and (max-width: 370px) {
+  .brand { display: none }
+  header { padding-inline: 6px }
+  nav { gap: 0; justify-content: space-between; width: 100% }
+}
+@media (any-pointer: coarse) and (max-width: 760px) and (max-height: 600px) {
+  main { grid-template-rows: minmax(0, 1fr) 64px }
+  footer { padding: 0 }
 }

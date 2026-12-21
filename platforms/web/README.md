@@ -1,5 +1,24 @@
 # Reading in the browser
 
+## Read by touch
+
+Tap the left or right third of the text to turn one page. Swipe left to
+advance or right to go back. In the middle third, tap the center for type
+settings, the top quarter for reading tools or the bottom quarter for
+**Library**. Tap outside settings to dismiss them. Scroll shelves and
+dialogs vertically to reach more items.
+
+Hold a word still for at least half a second and release. **Dictionary**
+opens on that word and looks it up in the active local dictionary. If
+you have none loaded, choose the matching StarDict files to finish the
+lookup. Holding blank space leaves the page alone. Dragging away and back,
+adding a second touch or changing pages cancels a pending hold.
+
+The page buttons, arrow keys and Page Up and Page Down still turn pages.
+Use **Reading settings (Aa)**, **Library** (L), **Reading statistics** (S)
+or **Dictionary** (D) for the same controls. Choose **Word on this page**
+and **Look up** for a keyboard or button-only lookup.
+
 ## Find and manage saved books
 
 Open a local EPUB or text file, choose **Library** (L), then **Add current

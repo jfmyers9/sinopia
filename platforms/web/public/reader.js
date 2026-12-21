@@ -17,6 +17,7 @@ let reader, source, total, pixels;
 let chapter, anchor, restoring, storageWarned;
 let size = matchMedia('(max-width: 600px)').matches ? 19 : 22;
 let layoutTimer, indexJob, errorTimer;
+let contact;
 let loadId = 0;
 const tools = $('tools');
 const preferences = new Preferences({ size, spacing: '0.39', theme: 'paper' });
@@ -78,18 +79,22 @@ function visibility() {
 }
 
 const panels = { library, statistics, dictionary, 'import-position': positions };
-for (const [key, panel] of Object.entries(panels)) {
-  $(key).onclick = () => {
-    finishDialog();
-    if (tools.open || $(key).disabled) return;
-    activeTool = key;
-    $('tool-error').hidden = true;
-    $(key + '-panel').hidden = false;
-    $('tool-title').textContent = $(key).getAttribute('aria-label');
-    tools.showModal();
-    settings(false);
-    panel.show(key === 'dictionary' ? reader.content : undefined);
-  };
+for (const key of Object.keys(panels)) $(key).onclick = () => openTool(key);
+function openTool(key, held) {
+  finishDialog();
+  if (tools.open || $(key).disabled) return;
+  cancelContact();
+  // A shortcut in Settings disappears as the dialog opens. Give the
+  // browser a visible toolbar button to return focus to on dismissal.
+  if (!$('settings').hidden && key !== 'import-position') $(key).focus();
+  activeTool = key;
+  $('tool-error').hidden = true;
+  $(key + '-panel').hidden = false;
+  $('tool-title').textContent = $(key).getAttribute('aria-label');
+  tools.showModal();
+  settings(false);
+  if (key === 'dictionary') dictionary.show(reader.content, held);
+  else panels[key].show();
 }
 // Escape clears dialog.open before the browser delivers the close event.
 // Settle that transition before processing another command or opening a tool.
@@ -232,6 +237,7 @@ function controls() {
 }
 
 function draw() {
+  cancelContact();
   $('frontispiece').style.visibility = reader.page === 1 ? 'visible' : 'hidden';
   pixels = reader.render();
   paint();
@@ -469,25 +475,88 @@ progress.oninput = () => {
   progress.value = page;
   navigate(book => book.go_to_page(page));
 };
-let touchX;
-viewport.onpointerdown = event => { touchX = event.clientX; };
-viewport.onpointercancel = () => { touchX = undefined; };
-viewport.onpointerup = event => {
-  if (touchX === undefined || event.button !== 0 || !event.isPrimary) return;
-  const dx = event.clientX - touchX;
-  touchX = undefined;
-  if (Math.abs(dx) > 40) turn(dx < 0);
-  else if (Math.abs(dx) < 8) turn(event.clientX > viewport.getBoundingClientRect().left + viewport.clientWidth / 2);
+// One primary contact on an unchanged page. The native dialog and settings
+// keep browser scrolling, pinch zoom, controls and text selection.
+function cancelContact() { contact = undefined; }
+document.addEventListener('pointerdown', cancelContact, true);
+document.addEventListener('visibilitychange', cancelContact);
+window.addEventListener('blur', cancelContact);
+window.addEventListener('pagehide', cancelContact);
+viewport.onpointercancel = viewport.onlostpointercapture = cancelContact;
+viewport.oncontextmenu = event => {
+  if (event.pointerType === 'touch' || contact?.touch) event.preventDefault();
 };
 
-function settings(open) {
+function point(event, rect) {
+  const x = Math.floor((event.clientX - rect.left) * canvas.width / rect.width);
+  const y = Math.floor((event.clientY - rect.top) * canvas.height / rect.height);
+  if (x >= 0 && x < canvas.width && y >= 0 && y < canvas.height) return [x, y];
+}
+
+viewport.onpointerdown = event => {
+  if (!event.isPrimary || event.button !== 0 || !reader || restoring || tools.open) return;
+  if (!$('settings').hidden) return settings(false);
+  const rect = canvas.getBoundingClientRect();
+  const start = point(event, rect);
+  if (!start) return;
+  viewport.setPointerCapture(event.pointerId);
+  contact = { id: event.pointerId, touch: event.pointerType === 'touch', time: event.timeStamp,
+    rect, start, far: start, distance: 0 };
+};
+
+viewport.onpointermove = event => {
+  if (contact?.id !== event.pointerId) return;
+  const path = event.getCoalescedEvents?.();
+  for (const sample of path?.length ? path : [event]) {
+    const at = point(sample, contact.rect);
+    if (!at) return cancelContact();
+    const distance = Math.max(Math.abs(at[0] - contact.start[0]), Math.abs(at[1] - contact.start[1]));
+    if (distance > contact.distance) {
+      contact.distance = distance;
+      contact.far = at;
+    }
+  }
+};
+
+viewport.onpointerup = event => {
+  if (contact?.id !== event.pointerId) return;
+  const { start, far, rect, time } = contact;
+  cancelContact();
+  if (!event.isPrimary || event.button !== 0 || restoring || tools.open || !$('settings').hidden) return;
+  const now = canvas.getBoundingClientRect();
+  if (['left', 'top', 'width', 'height'].some(key => now[key] !== rect[key])) return;
+  const end = point(event, rect);
+  if (!end) return;
+  const points = new Uint16Array([...start, ...far, ...end]);
+  switch (reader.page_action(points, Math.max(0, event.timeStamp - time))) {
+    case 'previous': return turn(false);
+    case 'next': return turn(true);
+    case 'library': return openTool('library');
+    case 'tools': return settings(true, true);
+    case 'typography': return settings(true);
+    case 'lookup': {
+      const word = reader.word_at(...start);
+      if (word) openTool('dictionary', word);
+    }
+  }
+};
+
+function settings(open, shortcuts = false) {
+  if (open) cancelContact();
   $('settings').hidden = !open;
   $('type').setAttribute('aria-expanded', open);
+  if (open) {
+    for (const key of ['dictionary', 'statistics']) $('tool-' + key).disabled = $(key).disabled;
+    $('settings').scrollTop = shortcuts ? $('settings').scrollHeight : 0;
+  }
   visibility();
 }
 $('type').onclick = () => settings($('settings').hidden);
+$('tool-dictionary').onclick = () => openTool('dictionary');
+$('tool-statistics').onclick = () => openTool('statistics');
 document.addEventListener('click', event => {
-  if (!event.target.closest('#type, #settings')) settings(false);
+  // The click synthesized after pointerup must not dismiss the new panel.
+  if (!event.target.closest('#type, #settings, #viewport')) settings(false);
 });
 document.addEventListener('keydown', event => {
   if (tools.open) return;

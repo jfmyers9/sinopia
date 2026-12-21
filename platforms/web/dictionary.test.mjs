@@ -339,3 +339,26 @@ test('Cancel import drops a pending replacement even if a data slice resolves la
   assert.deepEqual(view.warnings, []);
   view.dispose();
 });
+
+test('a held word uses the active dictionary or waits for the first successful import', async () => {
+  const view = dialog();
+  view.show('Sea Tide', 'Tide');
+  assert.equal(view.words.value, 'Tide');
+  await view.importFiles([]);
+  assert.equal(view.words.value, 'Tide');
+  await view.importFiles(fixture([['Sea', 'Ocean'], ['Tide', 'Current']]).files);
+  assert.equal(view.result.textContent, 'Current');
+  view.close();
+  view.show('Sea Tide', 'Sea');
+  assert.equal(view.words.value, 'Sea');
+  assert.equal(view.result.textContent, 'Ocean');
+  view.dispose();
+
+  view.show('Sea Tide', 'Tide');
+  view.words.value = 'Sea';
+  view.words.onchange();
+  await view.importFiles(fixture([['Sea', 'Ocean']]).files);
+  assert.equal(view.result.textContent, '');
+  assert.equal(view.find('Sea'), 'Ocean');
+  view.dispose();
+});

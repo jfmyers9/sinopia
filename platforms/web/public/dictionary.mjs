@@ -31,7 +31,10 @@ async function read(file, offset, length) {
   return bytes;
 }
 
-function* pageWords(text) {
+function* pageWords(text, held) {
+  // Rust hit testing uses the reader's Unicode boundaries. Preserve that
+  // exact word even where the browser segments the same line differently.
+  if (held) yield held;
   if (typeof Intl.Segmenter === 'function') {
     const words = new Intl.Segmenter(undefined, { granularity: 'word' });
     for (const part of words.segment(text)) {
@@ -91,7 +94,7 @@ export function createDictionary({ root, notify }) {
 
   const sets = [];
   const dialog = root.closest?.('dialog');
-  let selected = 0, replacing = false, pending;
+  let selected = 0, replacing = false, pending, lookupAfterLoad = false;
 
   function clearResult() {
     status.textContent = '';
@@ -180,6 +183,7 @@ export function createDictionary({ root, notify }) {
           sets[target] = { name, bytes, dictionary };
           selected = target;
           listSources();
+          request.loaded = true;
           return;
         }
         // Each WASM call validates at most 1,024 records.
@@ -196,6 +200,10 @@ export function createDictionary({ root, notify }) {
         picker.value = '';
         cancel();
         update();
+        if (request.loaded && lookupAfterLoad) {
+          lookupAfterLoad = false;
+          lookup.click();
+        }
         if (restoreFocus) (sets.length ? sources : choose).focus();
       }
     }
@@ -221,7 +229,10 @@ export function createDictionary({ root, notify }) {
     (sets.length ? sources : choose).focus();
   };
 
-  words.onchange = clearResult;
+  words.onchange = () => {
+    lookupAfterLoad = false;
+    clearResult();
+  };
   lookup.onclick = () => {
     const active = sets[selected];
     if (pending || !active || !words.value) return;
@@ -237,6 +248,7 @@ export function createDictionary({ root, notify }) {
 
   function close() {
     cancel();
+    lookupAfterLoad = false;
     replacing = false;
     picker.value = '';
     words.replaceChildren();
@@ -252,11 +264,11 @@ export function createDictionary({ root, notify }) {
     close();
   }
 
-  function show(text) {
+  function show(text, held) {
     close();
     const seen = new Set();
     const encoder = new TextEncoder();
-    for (const word of pageWords(text)) {
+    for (const word of pageWords(text, held)) {
       if (seen.has(word) || word.length > 255 || encoder.encode(word).length > 255) continue;
       seen.add(word);
       const option = element('option', word);
@@ -265,6 +277,13 @@ export function createDictionary({ root, notify }) {
     }
     clearResult();
     update();
+    if (held && seen.has(held)) {
+      words.value = held;
+      if (sets.length) lookup.click();
+      else lookupAfterLoad = true;
+    } else if (held) {
+      result.textContent = 'This word is too long to look up.';
+    }
   }
 
   return { show, close, dispose };
