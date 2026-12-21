@@ -27,6 +27,42 @@ Using remote returns a review warning because the mapping is synthetic.
 Pushing sends a second GET, then one PUT to the in-memory BookOrbit fixture.
 A final pull shows the same position. No invocation persists any state.
 
+## Portable review policy
+
+Enable the optional `sync` feature of [sinopia-reader](../../../crates/sinopia-reader/src/sync.rs).
+The KOSync host re-exports its `Decision`, `Evidence` and `Relation` types.
+The host still validates identity, resolves both directions of each passage
+and handles all credentials, HTTP, JSON and storage. It maps an absent
+record to `Remote::Empty` and a present record without a unique match to
+`Remote::Unmapped`. Confusing those states would allow an unsafe first push.
+
+1. Build a `Review` with the saved position, time, remote mapping and a
+   borrowed outbound location only when the host permits sending it.
+   `relation()` is informational. Neither timestamps nor fractions trigger writes.
+2. Give `decide` the user's choice and both complete local snapshots.
+   A no-op ends the review immediately. A blocked decision returns
+   `Changed` or `ReviewOnly`. Otherwise the host receives a one-use `Pending`.
+3. Re-fetch the remote record. Drop the pending decision on failure or
+   cancellation. Call `confirm` with the original and fresh snapshots,
+   including absence. Only then can the host receive a push pointer or a
+   verified restore plan with the original position for undo. Snapshot
+   equality must cover the full record, including device, identity and time.
+
+The policy uses no heap or I/O. The host size test bounds `Review` at
+96 bytes and `Pending` at 40 bytes each and checks that a 4 KiB location
+stays borrowed. These bounds exclude stack frames and host-owned strings,
+records, passage maps and transport buffers. Work per step is constant
+apart from one caller-defined snapshot comparison. Here the remote record
+comes from a response capped at 16 KiB. The host can cancel between steps
+or while fetching. Cancelling after a PUT cannot undo a server write.
+
+Run the portable checks from the repository root with the target installed.
+
+```sh
+cargo test --locked --offline -p sinopia-reader --features sync
+cargo check --locked --offline -p sinopia-reader --no-default-features --features sync --target thumbv7em-none-eabi
+```
+
 ## Whole-book progress
 
 Call [`whole_book_fraction(&publication, position)`](src/progress.rs) with

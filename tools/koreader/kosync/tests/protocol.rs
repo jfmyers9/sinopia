@@ -325,6 +325,49 @@ fn stale_local_or_remote_snapshot_requires_new_decision() {
 }
 
 #[test]
+fn revalidation_compares_full_snapshots_and_stops_on_failed_get() {
+    let (local, mut map) = sample();
+    // Simulate a trusted pair so both directions reach the revalidation gate.
+    map.entries
+        .iter_mut()
+        .find(|p| p.pointer == REMOTE)
+        .unwrap()
+        .evidence = Evidence::ClientVerified;
+    for decision in [Decision::UseRemote, Decision::PushLocal] {
+        let mut fake = Fake::default();
+        let changed_device = response(
+            200,
+            json!({
+                "document": DIGEST, "progress": REMOTE, "percentage": EXPECTED_FRACTION,
+                "timestamp": 100, "device": "another reader", "device_id": "replacement"
+            }),
+        );
+        let mut client = fake.client(
+            Service::BookOrbit,
+            [
+                record(REMOTE, 100),
+                record(REMOTE, 100),
+                changed_device,
+                record(REMOTE, 100),
+                Err(TransportError::Cancelled),
+            ],
+        );
+        let mut changed = local.clone();
+        changed.whole_book_fraction = 0.8;
+        for (current, error) in [
+            (&changed, Error::Changed),
+            (&local, Error::Changed),
+            (&local, Error::Transport(TransportError::Cancelled)),
+        ] {
+            let preview = client.pull(&local, &map).unwrap();
+            assert_eq!(preview.relation(), Relation::Conflict);
+            assert_eq!(preview.decide(current, decision), Err(error));
+        }
+        assert_eq!(fake.methods(), ["GET"; 5]);
+    }
+}
+
+#[test]
 fn offline_then_lost_put_acknowledgement_repulls_without_duplicate_write() {
     let (local, map) = sample();
     let mut fake = Fake::default();
