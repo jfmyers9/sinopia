@@ -6,9 +6,11 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round five · close the offline feature gaps
+## Round five · close the offline feature gaps · integrated
 
-Start from the integration commit following `3540adc`. Use the bundled
+All nine sessions started at `82dc0b7` and are integrated at `6061dd2`.
+The browser restart tests that landed during the round are included.
+Use the bundled
 EPUB to open, turn, change size, return to the shelf, restart and reopen
 at the same passage. Compare the source anchor across layouts. A menu
 must never count as a page turn. Keep progress independent of optional
@@ -27,18 +29,26 @@ storage, network access and dictionary loading.
 | KOReader | Apply and undo a reviewed remote passage through the shared progress store. | Test restart, local changes, invalid anchors, rejected evidence and failed writes using offline fixtures. |
 | Integration | Wire Web features, CLI dispatch and workspace dependencies. | Exercise combined flows, compare host frames and run the workspace, WASM, constrained heap and firmware checks. |
 
-### Ownership for this round
+### Parity after round five
 
-Integration owns Web `src/lib.rs`, `public/reader.js`, `index.html`, shared
-styles, build and integration tests. Under `platforms/web`, Library owns
-`public/books.mjs`, Web owns `public/library.mjs`, Reader Experience owns
-`public/preferences.mjs`, Statistics owns `src/statistics.rs` and
-`public/statistics.mjs`, and Dictionaries owns `src/dictionary.rs` and
-`public/dictionary.mjs`. Each owns the corresponding named test and
-scoped stylesheet. Networking owns the OPDS command implementation and
-integration owns desktop argument dispatch. Otherwise follow
-[AGENTS.md](../AGENTS.md). Use local fixtures and simulators. Device
-deployment, live service writes and automatic sync remain separate.
+| Surface | Verified flow | Remaining gap |
+| --- | --- | --- |
+| [Desktop](../README.md#read-on-desktop) | Local reading, history, lookup and optional terminal OPDS import followed by offline rendering. | Catalog browsing inside the reader window and live sync. |
+| [Web](../README.md#read-in-the-browser) | Opt-in recent shelf, per-book settings, local dictionary and seven-day statistics. Chromium reopened the same passage and frame after reload. | Reopening the site still requires its assets. Dictionary files must be selected again in a new tab. |
+| [Kindle simulator](../platforms/kindle/README.md) | Five-file shelf, two-book restart and rename with durable size and position. | Recent ordering, statistics, lookup and physical display and input. |
+| [Waveshare](../platforms/esp32/README.md) | Button-driven shelf, resume indicators, saved size and rename recovery even when another book occupies the old name. | Measure actual SD scan latency, memory, buttons and panel behavior. Add statistics and lookup within those budgets. |
+| X4 Pro | Desktop and ESP32 host frame comparison at 480 × 800 in Mono1. | Confirm the board and panel, then run the offline flow on the device. |
+
+The integrated suite passed 164 default and 116 headless workspace tests,
+50 Web tests, and ten Chromium cases across two viewport sizes, repeated
+three times. Both Waveshare firmware configurations compiled. The Linux
+native desktop restart job remains a separate CI check.
+
+The [KOReader prototype](../tools/koreader/kosync/HANDOFF.md) exercised
+reviewed restore and undo with simulated evidence and local files. Check
+the actual passage with a real client before considering live writes.
+The temporary Web module assignments have ended. Use the standing
+[ownership table](../AGENTS.md) for further changes.
 
 ## Round four · shared reader and platform parity · integrated
 

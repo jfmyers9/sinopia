@@ -333,6 +333,36 @@ replace the WASM reader, explicitly free the previous instance and use the
 current source byte to restore the passage. Changing colors only repaints
 the existing pixel snapshot.
 
+The [browser library](../platforms/web/public/books.mjs) stores a file
+only on explicit add. Metadata and file changes share a transaction.
+Titles and filenames are display labels. The same Rust book ID keys
+positions, library entries, preferences and statistics independently.
+Listing recent books reads metadata only. A browser can refuse storage
+and the current book remains readable.
+
+The browser passes reading events to the portable statistics session.
+Automatic samples wait for deliberate navigation. A book switch ends a
+session, while reflow can replace the WASM reader without restarting the
+clock. Dialogs, reading settings, hidden tabs and pending restoration pause
+the visible interval. Session checkpoints are cumulative and bounded to
+64 recent sessions per book. Concurrent tab conflict detection is best
+effort. A crash can lose time since the last checkpoint.
+
+The [dictionary adapter](../platforms/web/public/dictionary.mjs) reads
+256 KiB chunks and checks up to 1,024 index records before yielding.
+The file limits are 8 KiB for metadata, 8 MiB for the index and 32 MiB
+for definitions. Keeping the previous dictionary usable during import
+can temporarily require space for both dictionaries.
+
+## Kindle simulator
+
+The optional [filesystem host](../platforms/kindle/src/filesystem.rs)
+uses a five-file EPUB window. The shelf hands a checked publication and
+its one frame to the reader. The host saves the position and size by
+book ID after successful presentation. The portable adapter still builds
+without filesystem support. See the [simulator guide](../platforms/kindle/README.md)
+for controls and on-device prerequisites.
+
 ## ESP32-S3 adapter
 
 The [sample](../platforms/esp32/src/lib.rs) uses the same `Publication`,
@@ -368,6 +398,12 @@ page turn the session saves `ReaderScreen::anchor()`. Reflow preserves
 that exact byte even when the visible page starts earlier. Only the size
 record changes after a successful reflow. A missing card or failed startup
 discovery selects the read-only sample.
+
+The card stores the last displayed book ID separately from the filename
+hint. Boot verifies the hint against the ID when available. A mismatch
+can require checking every package in the directory, one at a time.
+The library caches up to five resume markers for the current window.
+Opening a book verifies its saved source anchor.
 
 A long middle press opens the [library](../platforms/esp32/src/sdcard/library.rs)
 on the current file. The shared [`EpubShelf`](../crates/sinopia-storage/src/library/shelf.rs)

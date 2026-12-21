@@ -53,14 +53,25 @@ Use the arrow keys, page buttons, taps on either side of the text or swipes
 to turn pages. Use the EPUB chapter menu to jump directly to a chapter.
 The page count, percentage and slider apply to the current chapter. The
 slider becomes available after indexing.
-Use **Aa** to change text size, line spacing or page color. Reflow keeps the
-current passage in view. Reloading opens the sample at its saved position.
-To resume a local file, select it again or drop it onto the page.
+
+| Control | What it does |
+| --- | --- |
+| **Library** or **L** | Choose **Add current book** to keep a local copy. Select a saved book to reopen it. Removing the copy preserves its progress. |
+| **Aa** | Set text size, spacing and page color. Enable separate settings for a book to override your defaults. Turn it off to return to the defaults. |
+| **Statistics** or **S** | See active time, turns and a seven-day summary for this book. Hidden tabs and open menus pause the timer. |
+| **Dictionary** or **D** | Choose matching uncompressed StarDict `.ifo`, `.idx` and `.dict` files together, pick a visible word and select **Look up**. The dictionary stays in this tab. |
+
+Press **Escape** to return to the page. Reloading opens the sample.
+Reopen a saved book from the library or select the original file again.
+The library uses IndexedDB for up to 64 books and 256 MiB of files,
+subject to browser quota. Progress, preferences and the most recent
+64 sessions per book use local storage. Clearing site data removes these
+copies and records. Keep original files elsewhere.
 
 Rebuild after editing Rust or web assets. The files in `target/web` can be
 served together from any static directory with the `application/wasm` MIME
 type. To compare the compiled module with the desktop renderer, run
-`node --test platforms/web/reader.test.mjs` after building (Node 22.7+).
+`node --test platforms/web/*.test.mjs` after building (Node 22.7+).
 
 To run the browser end-to-end tests, build the web site as above and run
 these commands from the repository root. Playwright serves `target/web`
@@ -73,7 +84,8 @@ npm --prefix platforms/web/e2e test
 ```
 
 The tests reopen a renamed EPUB after a reload, check the saved passage
-and canvas, and verify that a damaged file leaves the open book readable.
+and canvas, exercise the library, statistics and local dictionary, and
+verify that a damaged file leaves the open book readable.
 CI saves screenshots and traces when a test fails.
 
 ## Read on desktop
@@ -156,8 +168,9 @@ Editing the text can give the book a new identity.
 
 Progress stays local to each installation or browser. Developers can
 exercise the [KOSync prototype](tools/koreader/kosync/HANDOFF.md) with
-synthetic positions or use the optional [desktop OPDS example](docs/networking.md)
-to browse, search supported catalogs and import EPUBs.
+synthetic positions, including a reviewed restore and undo. In desktop builds
+with the `networking` feature, use [`sinopia --opds URL DIRECTORY`](docs/networking.md)
+to browse, search supported catalogs and import EPUBs into an existing folder.
 If storage is unavailable, you can continue reading. When older EPUB saves
 exist, opening a book without a new save can require a one-time scan of its
 chapters to recover the old position. Subsequent opens use the new key.
@@ -281,6 +294,7 @@ cargo test --locked --workspace
 cargo test --locked --workspace --no-default-features
 cargo test --locked -p sinopia-reader --all-features
 cargo test --locked -p sinopia-esp32 --features sdcard
+cargo test --locked -p sinopia-kindle --features filesystem
 python3 platforms/esp32/verify.py
 python3 platforms/kindle/verify.py
 rustup target add thumbv7em-none-eabi
