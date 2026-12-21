@@ -1,5 +1,5 @@
 //! Share the Waveshare list renderer, including its five-row landscape limit.
-use super::catalog::{Catalog, Order, PAGE};
+use super::catalog::{Catalog, Order};
 use crate::DEFAULT_FONT;
 use sinopia_core::{
     Frame, Input, View,
@@ -9,7 +9,7 @@ use sinopia_storage::library::Availability;
 
 impl View for Catalog {
     fn handle(&mut self, input: Input) -> bool {
-        self.step(input, PAGE)
+        self.turn_page(input)
     }
 
     fn render(&self, frame: &mut Frame) {
@@ -41,7 +41,7 @@ impl View for Catalog {
                 },
             })
             .collect();
-        let focus = if rows.is_empty() {
+        if rows.is_empty() {
             rows.push(LibraryRow {
                 title: if self.scanning {
                     "Scanning…"
@@ -57,18 +57,17 @@ impl View for Catalog {
                 },
                 status: "",
             });
-            None
-        } else {
-            Some(self.focus % PAGE)
-        };
+        }
+        let nav = self.navigation();
+        let focus = nav.focus_in_page();
         let label = match (self.filtered, self.order) {
             (true, Order::Continue) => "Fav · Recent",
             (true, Order::Title) => "Fav · Title",
             (true, Order::Author) => "Fav · Author",
-            (false, Order::Continue) if self.pages() > 9 => "Recent",
+            (false, Order::Continue) if nav.page_count() > 9 => "Recent",
             _ => self.order.label(),
         };
-        let page = format!("{label}   {}/{}", self.focus / PAGE + 1, self.pages());
+        let page = format!("{label}   {}/{}", nav.page_number(), nav.page_count());
         let footer = if self.filtered {
             "F Unmark   V All books   Tab Sort   R Rescan"
         } else {

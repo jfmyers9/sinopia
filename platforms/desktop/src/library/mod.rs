@@ -7,7 +7,7 @@ mod recent;
 mod render;
 mod state;
 
-use self::catalog::{Catalog, PAGE};
+use self::catalog::Catalog;
 use crate::{
     Result,
     window::{Shortcut, WindowView},
@@ -138,16 +138,16 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
             Command::Select => self.select(frame),
             Command::Menu => self.catalog.cycle(),
             Command::Up => {
-                self.catalog.step(Input::Previous, 1);
+                self.catalog.step(Input::Previous);
             }
             Command::Down => {
-                self.catalog.step(Input::Next, 1);
+                self.catalog.step(Input::Next);
             }
             Command::Left => {
-                self.catalog.step(Input::Previous, PAGE);
+                self.catalog.turn_page(Input::Previous);
             }
             Command::Right => {
-                self.catalog.step(Input::Next, PAGE);
+                self.catalog.turn_page(Input::Next);
             }
             Command::Turn(input) => {
                 self.catalog.handle(input);
