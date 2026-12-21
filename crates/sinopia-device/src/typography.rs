@@ -1,9 +1,10 @@
 //! Two immutable faces. Construct a catalog with the host's primary font.
 //! Saving belongs to the adapter after a successful display acknowledgement.
 use sinopia_core::{
-    TextStyle,
-    controls::{TypeCatalog, TypeSettings},
+    EpubError, Frame, Publication, TextError, TextReader, TextStyle,
+    controls::{ReaderScreen, TypeCatalog, TypeSettings},
 };
+use std::rc::Rc;
 
 mod records;
 pub use records::{load, save};
@@ -12,6 +13,42 @@ pub const SANS: &[u8] =
     include_bytes!("../../../platforms/desktop/assets/fonts/LiberationSans-Regular.ttf");
 
 pub struct Fonts<'a>(pub &'a [u8]);
+
+impl Fonts<'_> {
+    /// Open the requested spine item before restoring the exact source byte.
+    /// A layout from a larger screen may no longer fit. Keep the stored size
+    /// if possible, then try the host default. Never retry an I/O error.
+    pub fn open<'a>(
+        &'a self,
+        book: &Rc<Publication<'a>>,
+        chapter: usize,
+        frame: &Frame,
+        saved: TypeSettings,
+        default_size: u16,
+    ) -> Result<ReaderScreen<'a>, EpubError> {
+        let layout = |settings: TypeSettings| {
+            let font = self
+                .font_bytes(settings.font)
+                .ok_or(EpubError::Layout(TextError::InvalidFont))?;
+            let reader =
+                TextReader::from_publication(book.clone(), chapter, font, frame, settings.style)?;
+            Ok(ReaderScreen::with_typography(reader, self, settings))
+        };
+        let mut settings = saved;
+        let mut result = layout(saved);
+        for size in [saved.style.font_size, default_size] {
+            let fallback = TypeSettings {
+                font: 0,
+                style: TextStyle::new(size),
+            };
+            if matches!(result, Err(EpubError::Layout(_))) && settings != fallback {
+                settings = fallback;
+                result = layout(settings);
+            }
+        }
+        result
+    }
+}
 
 impl TypeCatalog for Fonts<'_> {
     fn font_count(&self) -> usize {
@@ -49,12 +86,39 @@ impl TypeCatalog for Fonts<'_> {
 mod tests {
     use super::*;
     use sinopia_core::{
-        Frame, PixelFormat, TextReader,
-        controls::{Change, Command::*, ReaderScreen},
+        PixelFormat,
+        controls::{Change, Command::*},
     };
 
     const SERIF: &[u8] =
         include_bytes!("../../../platforms/desktop/assets/fonts/LiberationSerif-Regular.ttf");
+
+    #[test]
+    fn fallback_keeps_the_requested_chapter_and_uses_the_closest_fitting_style() {
+        let fonts = Fonts(SERIF);
+        let frame = Frame::with_format(800, 480, PixelFormat::Mono1, 48_000).unwrap();
+        let source = include_bytes!("../../../examples/the-tide-clock.epub");
+        let book = Rc::new(Publication::open(&source[..]).unwrap());
+        for (size, expected) in [(32, 32), (u16::MAX, 24)] {
+            let saved = TypeSettings {
+                font: 1,
+                style: TextStyle {
+                    font_size: size,
+                    margin: 240,
+                    line_gap: 8,
+                },
+            };
+            let screen = fonts.open(&book, 1, &frame, saved, 24).unwrap();
+            assert_eq!(screen.reader().chapter_index(), Some(1));
+            assert_eq!(
+                screen.settings(),
+                TypeSettings {
+                    font: 0,
+                    style: TextStyle::new(expected)
+                }
+            );
+        }
+    }
 
     #[test]
     fn cycling_fields_preserves_a_draft_and_never_lands_on_cancel() {
