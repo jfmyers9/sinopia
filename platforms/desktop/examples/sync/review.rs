@@ -1,6 +1,7 @@
 //! A single terminal review. The caller rechecks the snapshots before applying a choice.
 use sinopia_core::ReadingPosition;
-use sinopia_kosync::{Decision, Evidence, Local, Passage, Preview, Relation, Sender};
+use sinopia_kosync::{Evidence, Local, Passage, Preview, Sender};
+use sinopia_reader::sync::manual::{Choice, Review, Status};
 use std::io::{self, BufRead, Read, Write};
 
 // Quote untrusted fields on one line, escaping control and formatting characters.
@@ -59,14 +60,13 @@ fn command(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<Vec<
 }
 
 /// Review the same local snapshot used for the pull. Times are advisory.
-/// The host supplies whether the service's required upload settings are present.
 pub fn choose<S: Sender>(
     local: &Local,
     preview: &Preview<'_, S>,
-    push_ready: bool,
+    review: &Review,
     input: &mut impl BufRead,
     output: &mut impl Write,
-) -> io::Result<Decision> {
+) -> io::Result<Choice> {
     let digest = local.document.digest();
     if preview.remote().is_some_and(|r| r.document != digest)
         || preview
@@ -79,7 +79,7 @@ pub fn choose<S: Sender>(
             output,
             "Local snapshot mismatch. Keep both positions unchanged."
         )?;
-        return Ok(Decision::KeepLocal);
+        return Ok(Choice::KeepLocal);
     }
 
     writeln!(output, "Document {digest}  (chapters and bytes start at 0)")?;
@@ -118,63 +118,54 @@ pub fn choose<S: Sender>(
         passage(output, preview.incoming())?;
     }
 
-    let relation = preview.relation();
-    let estimate = preview
-        .incoming()
-        .is_some_and(|p| p.evidence == Evidence::Approximate);
-    let summary = match relation {
-        _ if estimate => {
+    let summary = match review.status() {
+        Status::Approximate => {
             "Estimated from percentage. Check the excerpt before jumping. Upload disabled."
         }
-        Relation::Empty => "No remote record.",
-        Relation::Same => "Both positions match.",
-        Relation::Unmapped => {
+        Status::Empty => "No remote record.",
+        Status::Same => "Both positions match.",
+        Status::Unmapped => {
             "Remote position unresolved. A percentage alone cannot identify a passage."
         }
-        _ if local.modified == 0
-            || preview.remote().and_then(|r| r.timestamp).unwrap_or(0) == 0 =>
-        {
-            "Conflict. Different passages with unknown event order."
-        }
-        Relation::Conflict => "Conflict. Different passages with equal timestamps.",
-        Relation::RemoteOlder => "Remote event is older. Using it replaces a newer local position.",
-        Relation::RemoteNewer => {
-            "Remote event is newer. Sending local progress could overwrite it."
-        }
+        Status::UnknownOrder => "Conflict. Different passages with unknown event order.",
+        Status::EqualTimes => "Conflict. Different passages with equal timestamps.",
+        Status::RemoteOlder => "Remote event is older. Using it replaces a newer local position.",
+        Status::RemoteNewer => "Remote event is newer. Sending local progress could overwrite it.",
     };
     writeln!(output, "{summary}")?;
 
-    let mapped = super::session::mapped(preview);
-    let can_use = mapped.receive;
-    let mapped_for_push = mapped.send;
-    if mapped_for_push && !push_ready {
+    if review.missing_settings() {
         writeln!(
             output,
             "Cannot send progress. Missing SINOPIA_SYNC_DEVICE_ID or, for BookOrbit, SINOPIA_SYNC_MODIFIED."
         )?;
     }
-    let can_push = mapped_for_push && push_ready;
-    if !can_use && !can_push {
+    let choices = review.choices();
+    if choices.len() == 1 {
         writeln!(output, "Keep both positions unchanged.")?;
-        return Ok(Decision::KeepLocal);
+        return Ok(Choice::KeepLocal);
     }
-    writeln!(output, "  keep  Leave both positions unchanged (default)")?;
-    if can_use && estimate {
-        writeln!(output, "  near  Jump to the approximate passage locally")?;
-    } else if can_use {
-        writeln!(
-            output,
-            "  use   Replace the local save with the remote position"
-        )?;
+    for choice in choices {
+        let line = match choice {
+            Choice::KeepLocal => "  keep  Leave both positions unchanged (default)",
+            Choice::UseRemote => "  use   Replace the local save with the remote position",
+            Choice::JumpNear => "  near  Jump to the approximate passage locally",
+            Choice::PushLocal => "  push  Send the local position to the server",
+            // The terminal cannot create a new BookOrbit event.
+            Choice::SetNow => return Ok(Choice::KeepLocal),
+        };
+        writeln!(output, "{line}")?;
     }
-    if can_push {
-        writeln!(output, "  push  Send the local position to the server")?;
-    }
-    Ok(match command(input, output)?.as_slice() {
-        b"near" if can_use && estimate => Decision::UseRemote,
-        b"use" if can_use && !estimate => Decision::UseRemote,
-        b"push" if can_push => Decision::PushLocal,
-        _ => Decision::KeepLocal,
+    let selected = match command(input, output)?.as_slice() {
+        b"near" => Choice::JumpNear,
+        b"use" => Choice::UseRemote,
+        b"push" => Choice::PushLocal,
+        _ => Choice::KeepLocal,
+    };
+    Ok(if choices.contains(&selected) {
+        selected
+    } else {
+        Choice::KeepLocal
     })
 }
 
@@ -251,11 +242,28 @@ mod tests {
         .unwrap()
     }
 
-    fn review(local: &Local, map: &Passages, fields: &str, mut input: &[u8]) -> (Decision, String) {
+    fn prompt(
+        local: &Local,
+        preview: &Preview<'_, impl Sender>,
+        ready: bool,
+        input: &mut impl BufRead,
+        output: &mut impl Write,
+    ) -> io::Result<Choice> {
+        use sinopia_reader::sync::manual::Upload;
+        let upload = if ready {
+            Upload::KoSync
+        } else {
+            Upload::NoDevice
+        };
+        let review = crate::session::manual(local, preview, upload);
+        choose(local, preview, &review, input, output)
+    }
+
+    fn review(local: &Local, map: &Passages, fields: &str, mut input: &[u8]) -> (Choice, String) {
         let mut client = client(Service::KoSync, local, fields);
         let preview = client.pull(local, map).unwrap();
         let mut output = vec![];
-        let decision = choose(local, &preview, true, &mut input, &mut output).unwrap();
+        let decision = prompt(local, &preview, true, &mut input, &mut output).unwrap();
         (decision, String::from_utf8(output).unwrap())
     }
 
@@ -268,8 +276,8 @@ mod tests {
             let mut input = &b"use\r\nundo\r\n"[..];
             let mut output = vec![];
             assert_eq!(
-                choose(&local, &preview, true, &mut input, &mut output).unwrap(),
-                Decision::UseRemote
+                prompt(&local, &preview, true, &mut input, &mut output).unwrap(),
+                Choice::UseRemote
             );
             let screen = String::from_utf8(output).unwrap();
             for field in [
@@ -295,8 +303,8 @@ mod tests {
             assert!(undo(&mut input, &mut vec![]).unwrap());
             assert!(input.is_empty());
             assert_eq!(
-                choose(&local, &preview, true, &mut &b"push\n"[..], &mut vec![]).unwrap(),
-                Decision::PushLocal
+                prompt(&local, &preview, true, &mut &b"push\n"[..], &mut vec![]).unwrap(),
+                Choice::PushLocal
             );
         }
     }
@@ -309,8 +317,8 @@ mod tests {
             let preview = client.pull(&local, &map).unwrap();
             let mut output = vec![];
             assert_eq!(
-                choose(&local, &preview, false, &mut &b"push\n"[..], &mut output).unwrap(),
-                Decision::KeepLocal
+                prompt(&local, &preview, false, &mut &b"push\n"[..], &mut output).unwrap(),
+                Choice::KeepLocal
             );
             let screen = String::from_utf8(output).unwrap();
             assert!(!screen.contains("  push "));
@@ -319,8 +327,8 @@ mod tests {
             if preview.remote().is_some() {
                 assert!(screen.contains("  use "));
                 assert_eq!(
-                    choose(&local, &preview, false, &mut &b"use\n"[..], &mut vec![]).unwrap(),
-                    Decision::UseRemote
+                    prompt(&local, &preview, false, &mut &b"use\n"[..], &mut vec![]).unwrap(),
+                    Choice::UseRemote
                 );
             }
         }
@@ -330,14 +338,14 @@ mod tests {
     fn empty_slot_allows_only_verified_push_and_keep() {
         let (local, mut map) = snapshots();
         let (choice, screen) = review(&local, &map, "", b"push\n");
-        assert_eq!(choice, Decision::PushLocal);
+        assert_eq!(choice, Choice::PushLocal);
         assert!(screen.contains("No remote record"));
         assert!(!screen.contains("  use "));
-        assert_eq!(review(&local, &map, "", b"use\n").0, Decision::KeepLocal);
+        assert_eq!(review(&local, &map, "", b"use\n").0, Choice::KeepLocal);
         map.entries[0].evidence = Evidence::Synthetic;
-        assert_eq!(review(&local, &map, "", b"push\n").0, Decision::KeepLocal);
+        assert_eq!(review(&local, &map, "", b"push\n").0, Choice::KeepLocal);
         map.entries.clear();
-        assert_eq!(review(&local, &map, "", b"push\n").0, Decision::KeepLocal);
+        assert_eq!(review(&local, &map, "", b"push\n").0, Choice::KeepLocal);
     }
 
     #[test]
@@ -350,12 +358,9 @@ mod tests {
                 map.entries.remove(0);
             }
             let (choice, screen) = review(&local, &map, REMOTE, b"push\n");
-            assert_eq!(choice, Decision::KeepLocal);
+            assert_eq!(choice, Choice::KeepLocal);
             assert!(!screen.contains("  push "));
-            assert_eq!(
-                review(&local, &map, REMOTE, b"use\n").0,
-                Decision::UseRemote
-            );
+            assert_eq!(review(&local, &map, REMOTE, b"use\n").0, Choice::UseRemote);
         }
     }
 
@@ -365,7 +370,7 @@ mod tests {
         let read_only = |map: &Passages, fields: &str| {
             for command in [b"use\n".as_slice(), b"push\n"] {
                 let (choice, screen) = review(&local, map, fields, command);
-                assert_eq!(choice, Decision::KeepLocal);
+                assert_eq!(choice, Choice::KeepLocal);
                 assert!(!screen.contains("  use ") && !screen.contains("  push "));
             }
         };
@@ -400,7 +405,7 @@ mod tests {
         ] {
             local.modified = modified;
             let (choice, screen) = review(&local, &map, fields, b"\n");
-            assert_eq!(choice, Decision::KeepLocal);
+            assert_eq!(choice, Choice::KeepLocal);
             assert!(screen.contains(description));
             if description == "unknown event order" {
                 assert!(!screen.contains("older") && !screen.contains("newer"));
@@ -434,14 +439,44 @@ mod tests {
         let mut changed = local.clone();
         changed.position.byte_offset += 1;
         assert_eq!(
-            choose(&changed, &preview, true, &mut input, &mut vec![]).unwrap(),
-            Decision::KeepLocal
+            prompt(&changed, &preview, true, &mut input, &mut vec![]).unwrap(),
+            Choice::KeepLocal
         );
-        assert!(choose(&local, &preview, true, &mut input, &mut &mut [][..]).is_err());
+        assert!(prompt(&local, &preview, true, &mut input, &mut &mut [][..]).is_err());
         assert_eq!(input, b"use\n");
         let mut input = &b"undo\n"[..];
         assert!(undo(&mut input, &mut &mut [][..]).is_err());
         assert_eq!(input, b"undo\n");
+    }
+
+    #[test]
+    fn near_and_use_are_not_interchangeable_and_a_cancelled_jump_does_no_io() {
+        use sinopia_reader::sync::manual::Upload;
+        let (local, mut map) = snapshots();
+        assert_eq!(review(&local, &map, REMOTE, b"near\n").0, Choice::KeepLocal);
+        map.entries[1].evidence = Evidence::Approximate;
+        for service in [Service::KoSync, Service::BookOrbit] {
+            let mut client = client(service, &local, REMOTE);
+            let preview = client.pull(&local, &map).unwrap();
+            for (mut input, expected) in [
+                (b"near\n".as_slice(), Choice::JumpNear),
+                (b"use\n", Choice::KeepLocal),
+                (b"push\n", Choice::KeepLocal),
+                (b"", Choice::KeepLocal),
+            ] {
+                let review = crate::session::manual(&local, &preview, Upload::KoSync);
+                let mut screen = vec![];
+                let choice = choose(&local, &preview, &review, &mut input, &mut screen).unwrap();
+                let screen = String::from_utf8(screen).unwrap();
+                assert!(screen.contains("  near ") && screen.contains("Upload disabled"));
+                assert!(!screen.contains("  use ") && !screen.contains("  push "));
+                assert_eq!(choice, expected);
+                assert_eq!(
+                    review.confirm(choice, || true, || panic!("cancelled")),
+                    Ok(None)
+                );
+            }
+        }
     }
 
     #[test]
@@ -463,7 +498,7 @@ mod tests {
             b"use\r",
             b"no\npush\n",
         ] {
-            assert_eq!(review(&local, &map, REMOTE, invalid).0, Decision::KeepLocal);
+            assert_eq!(review(&local, &map, REMOTE, invalid).0, Choice::KeepLocal);
             assert!(!undo(&mut invalid, &mut vec![]).unwrap());
         }
         let mut client = client(Service::KoSync, &local, REMOTE);
@@ -471,8 +506,8 @@ mod tests {
         let mut oversized = Cursor::new([b'x'; 4096]);
         oversized.get_mut()[..4].copy_from_slice(b"push");
         assert_eq!(
-            choose(&local, &preview, true, &mut oversized, &mut vec![]).unwrap(),
-            Decision::KeepLocal
+            prompt(&local, &preview, true, &mut oversized, &mut vec![]).unwrap(),
+            Choice::KeepLocal
         );
         assert_eq!(oversized.position(), 7);
         oversized.set_position(0);

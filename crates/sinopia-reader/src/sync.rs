@@ -4,6 +4,8 @@
 //! local and remote snapshots. They can discard the review or pending action
 //! at any time. Neither step writes anything or retains a copy of a record.
 
+pub mod manual;
+
 use sinopia_core::ReadingPosition;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

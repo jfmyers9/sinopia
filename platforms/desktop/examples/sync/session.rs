@@ -1,9 +1,11 @@
 //! One guarded transaction shared by the terminal and device simulator.
 use sinopia::networking::Cancellation;
+use sinopia_core::EpubLimits;
 use sinopia_kosync::{
-    Client, Decision, Error, Evidence, Outcome, Preview, Relation, Request, Response, RestoreError,
-    Sender, Service, TransportError,
+    Client, Decision, Error, Local, Outcome, Preview, Request, Response, RestoreError, Sender,
+    Service, TransportError,
 };
+use sinopia_reader::sync::manual::{Choice, Request as Change, Review, Upload};
 use sinopia_storage::FileProgressStore;
 use std::{
     env::VarError,
@@ -61,32 +63,22 @@ pub trait Prompts {
         &mut self,
         snapshot: &local::Snapshot,
         preview: &Preview<'_, impl Sender>,
-        push_ready: bool,
-    ) -> io::Result<Decision>;
+        review: &Review,
+    ) -> io::Result<Choice>;
     fn undo(&mut self) -> io::Result<bool>;
 }
 
-// An existing unresolved remote must never be treated as an empty slot.
-// Receiving does not require a mapping for the previous local position.
-pub struct Mapped {
-    pub receive: bool,
-    pub send: bool,
-}
-
-pub fn mapped(preview: &Preview<'_, impl Sender>) -> Mapped {
-    let relation = preview.relation();
-    let evidence = preview.incoming().map(|p| p.evidence);
-    let receive = relation != Relation::Same
-        && matches!(
-            evidence,
-            Some(Evidence::ClientVerified | Evidence::EpubDerived | Evidence::Approximate)
-        );
-    let send = (receive || relation == Relation::Empty)
-        && evidence != Some(Evidence::Approximate)
-        && preview.outgoing().is_some_and(|p| {
-            matches!(p.evidence, Evidence::ClientVerified | Evidence::EpubDerived)
-        });
-    Mapped { receive, send }
+// Translate the host-owned snapshot once. The same portable review drives
+// both prompts and validates their response before protocol confirmation.
+pub fn manual(local: &Local, preview: &Preview<'_, impl Sender>, upload: Upload) -> Review {
+    Review::new(
+        preview.relation(),
+        preview.incoming().map(|p| p.evidence),
+        preview.outgoing().map(|p| p.evidence),
+        local.modified,
+        preview.remote().and_then(|r| r.timestamp),
+        upload,
+    )
 }
 
 // A confirmation GET can take seconds. Check the local files again after
@@ -95,16 +87,17 @@ pub fn mapped(preview: &Preview<'_, impl Sender>) -> Mapped {
 struct Guarded<'a, S> {
     inner: S,
     snapshot: &'a local::Snapshot,
+    cancel: &'a Cancellation,
 }
 
 impl<S: Sender> Sender for Guarded<'_, S> {
     fn send(&mut self, request: Request) -> Result<Response, TransportError> {
-        if request.method == "PUT" && !self.snapshot.unchanged() {
+        if self.cancel.check().is_err() || request.method == "PUT" && !self.snapshot.unchanged() {
             return Err(TransportError::Cancelled);
         }
         let check = request.method == "GET" && request.url.contains("/syncs/progress/");
         let response = self.inner.send(request)?;
-        if check && !self.snapshot.unchanged() {
+        if check && (!self.snapshot.unchanged() || self.cancel.check().is_err()) {
             return Err(TransportError::Cancelled);
         }
         Ok(response)
@@ -182,7 +175,7 @@ pub fn run(
     } = options;
     // Reject the raw origin and any client setup failure before reading
     // credentials, opening the EPUB or inspecting reader state.
-    let sender = transport::sender(origin, network, cancel)
+    let sender = transport::sender(origin, network, cancel.clone())
         .map_err(|_| match network {
             transport::Network::Tailscale => "Cannot configure Tailscale sync. Use https://machine.tailnet.ts.net[:port] without a path.",
             transport::Network::Standard => "Use a bare HTTPS origin or a literal loopback HTTP origin with a port.",
@@ -191,14 +184,19 @@ pub fn run(
     let device = var("SINOPIA_SYNC_DEVICE_ID").unwrap_or_default();
     let mut snapshot = local::load(epub, state, fat, modified).map_err(Failure::Load)?;
     let passages = snapshot.passages(map)?;
-    let set_now = prompts.set_now() && service == Service::BookOrbit && map.is_none();
-    let push_ready =
-        !device.trim().is_empty() && (service != Service::BookOrbit || modified != 0 || set_now);
+    let cancelled = || cancel.check().is_err();
+    let upload = match service {
+        _ if device.trim().is_empty() => Upload::NoDevice,
+        Service::KoSync => Upload::KoSync,
+        Service::BookOrbit if prompts.set_now() && map.is_none() => Upload::SetBookOrbitNow,
+        Service::BookOrbit => Upload::BookOrbit,
+    };
 
     let mut client = authorize(
         Guarded {
             inner: sender,
             snapshot: &snapshot,
+            cancel: &cancel,
         },
         service,
         (
@@ -211,39 +209,41 @@ pub fn run(
     let preview = if map.is_some() {
         client.pull(&snapshot.local, &passages)
     } else {
-        client.pull_epub(&snapshot.local, &snapshot.epub)
+        client.pull_epub_at(
+            &snapshot.local,
+            &snapshot.epub.as_slice(),
+            EpubLimits::default(),
+            cancelled,
+        )
     }
     .map_err(failure)?;
-    let allowed = mapped(&preview);
-    let decision = prompts
-        .choose(&snapshot, &preview, push_ready)
-        .map_err(Failure::Display)?;
-    if decision == Decision::KeepLocal {
+    let review = manual(&snapshot.local, &preview, upload);
+    if cancelled() {
         return Ok(Completion::Kept);
     }
-    if !snapshot.unchanged() {
-        return Err(failure(Error::Changed).into());
-    }
-    if decision == Decision::PushLocal {
-        if !push_ready || !allowed.send {
-            return Err(failure(Error::ReviewOnly).into());
-        }
-        let outcome = if set_now {
+    let choice = prompts
+        .choose(&snapshot, &preview, &review)
+        .map_err(Failure::Display)?;
+    let Some(change) = review
+        .confirm(choice, cancelled, || snapshot.unchanged())
+        .map_err(|blocked| failure(blocked.into()))?
+    else {
+        return Ok(Completion::Kept);
+    };
+    if matches!(change, Change::Push | Change::PublishNow) {
+        let outcome = if change == Change::PublishNow {
             let timestamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_err(|_| Failure::Message("Check the device clock.".into()))?
                 .as_secs();
             preview.publish_now(&snapshot.local, timestamp)
         } else {
-            preview.decide(&snapshot.local, decision)
+            preview.decide(&snapshot.local, Decision::PushLocal)
         };
         return match outcome.map_err(failure)? {
             Outcome::Acknowledged { timestamp } => Ok(Completion::Pushed(timestamp)),
             _ => Err(failure(Error::ReviewOnly).into()),
         };
-    }
-    if !allowed.receive {
-        return Err(failure(Error::ReviewOnly).into());
     }
 
     let mut store = if fat {
@@ -257,7 +257,14 @@ pub fn run(
         .map_err(failure)?
         .position;
     let undo = preview
-        .apply_remote(&snapshot.local, snapshot.book, &snapshot.epub, &mut store)
+        .apply_remote_at(
+            &snapshot.local,
+            snapshot.book,
+            &snapshot.epub.as_slice(),
+            EpubLimits::default(),
+            cancelled,
+            &mut store,
+        )
         .map_err(|error| match error {
             RestoreError::Review(error) => failure(error),
             _ => "Cannot restore this passage. Check the local save before retrying.".into(),
@@ -268,14 +275,20 @@ pub fn run(
     let restored = snapshot
         .restored(target)
         .map_err(|_| "Cannot verify the new position. Undo cancelled.".to_owned())?;
-    if !prompts.undo().map_err(Failure::Display)? {
+    if cancelled() || !prompts.undo().map_err(Failure::Display)? || cancelled() {
         return Ok(Completion::Saved);
     }
     if !restored() {
         return Err(failure(Error::Changed).into());
     }
     token
-        .undo(target, &snapshot.epub, &mut store)
+        .undo_at(
+            target,
+            &snapshot.epub.as_slice(),
+            EpubLimits::default(),
+            cancelled,
+            &mut store,
+        )
         .map_err(|_| "Undo failed. Check the local save.".to_owned())?;
     Ok(Completion::Undone)
 }

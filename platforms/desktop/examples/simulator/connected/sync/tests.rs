@@ -392,3 +392,84 @@ fn selected_map_cannot_follow_a_retargeted_link_or_be_a_fat_sidecar() {
     assert_eq!(count, 2);
     assert_eq!(fs::read(&card.save).unwrap(), b"2:1:439");
 }
+
+#[test]
+fn cancellation_at_the_menu_or_fresh_get_blocks_both_changes() {
+    for fat in [true, false] {
+        for selection in [1, 2] {
+            for at_menu in [true, false] {
+                let card = Card::new();
+                let cancel = Cancellation::default();
+                let count = fixture(
+                    |index, request| {
+                        assert!(index < 3, "cancelled review attempted a PUT");
+                        if index == 2 {
+                            cancel.cancel();
+                        }
+                        response(index, request)
+                    },
+                    |origin| {
+                        let message = run(
+                            card.options(origin, fat),
+                            &cancel,
+                            &mut |_, choices| {
+                                assert_eq!(choices, ["Keep", "Use remote", "Push local"]);
+                                if at_menu {
+                                    cancel.cancel();
+                                }
+                                Ok(selection)
+                            },
+                            settings,
+                        )
+                        .unwrap();
+                        assert!(
+                            message.contains(if at_menu { "Kept" } else { "cancelled" }),
+                            "{message}"
+                        );
+                    },
+                );
+                assert_eq!(count, if at_menu { 2 } else { 3 });
+                assert_eq!(fs::read(&card.save).unwrap(), b"2:1:439");
+                assert!(!card.save.with_extension("bak").exists());
+                assert!(!card.save.with_extension("new").exists());
+            }
+        }
+    }
+}
+
+#[test]
+fn cancelled_undo_preserves_the_already_confirmed_save() {
+    for fat in [false, true] {
+        let card = Card::new();
+        let cancel = Cancellation::default();
+        let count = fixture(response, |origin| {
+            let mut prompts = 0;
+            let message = run(
+                card.options(origin, fat),
+                &cancel,
+                &mut |_, choices| {
+                    prompts += 1;
+                    if prompts == 2 {
+                        assert_eq!(choices, ["Keep", "Undo"]);
+                        assert_eq!(fs::read(&card.save).unwrap(), b"2:0:54");
+                        cancel.cancel();
+                    }
+                    Ok(1)
+                },
+                settings,
+            )
+            .unwrap();
+            assert_eq!(prompts, 2);
+            assert!(message.contains("Saved"), "{message}");
+        });
+        assert_eq!(count, 3);
+        assert_eq!(fs::read(&card.save).unwrap(), b"2:0:54");
+        if fat {
+            assert_eq!(
+                fs::read(card.save.with_extension("bak")).unwrap(),
+                b"2:1:439"
+            );
+        }
+        assert!(!card.save.with_extension("new").exists());
+    }
+}
