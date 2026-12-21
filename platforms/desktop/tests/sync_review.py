@@ -134,10 +134,49 @@ class SyncReview(unittest.TestCase):
                 self.assertEqual(data.get("timestamp"), 200 if service == "bookorbit" else None)
                 self.assertEqual(self.save.read_bytes(), b"2:1:439")
 
-    def test_unknown_or_missing_evidence(self):
-        for choice in ("push", "use"):
-            self.run_review("kosync", choice + "\n", mapped=False)
+    def test_epub_without_map_restores_and_sends_a_reusable_pointer(self):
+        for service in ("kosync", "bookorbit"):
+            with self.subTest(service=service):
+                # No TSV. A deliberately different percentage must not win.
+                self.remote.update(progress=REMOTE, percentage=0.82)
+                result = self.run_review(service, "use\n\n", mapped=False)
+                self.assertEqual(result.returncode, 0, result)
+                self.assertEqual(self.save.read_bytes(), b"2:0:54")
+                self.assertIn("sea went missing", result.stdout)
+                self.assertEqual(len(self.requests), 3)
+                self.save.write_bytes(b"2:1:439")
+                result = self.run_review(service, "push\n", mapped=False)
+                self.assertEqual(result.returncode, 0, result)
+                self.assertEqual(len(self.requests), 4)
+                data = json.loads(self.requests[-1][-1])
+                self.assertEqual(data["document"], DIGEST)
+                self.assertIn("/DocFragment[3]/", data["progress"])
+                self.remote.update(progress=data["progress"])
+                self.save.write_bytes(b"2:0:54")
+                result = self.run_review(service, "use\n\n", mapped=False)
+                self.assertEqual(result.returncode, 0, result)
+                self.assertEqual(self.save.read_bytes(), b"2:1:439")
+
+    def test_percentage_needs_a_separate_choice_and_never_unlocks_push(self):
+        self.remote.update(progress=None, percentage=0.03)
+        for choice in ("push", "use", ""):
+            result = self.run_review("bookorbit", choice + "\n", mapped=False)
+            self.assertEqual(result.returncode, 0, result)
+            self.assertIn("Estimated from percentage", result.stdout)
+            self.assertIn("went missing", result.stdout)
             self.assertEqual(len(self.requests), 2)
+            self.assertEqual(self.save.read_bytes(), b"2:1:439")
+        result = self.run_review("bookorbit", "near\nundo\n", mapped=False)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(len(self.requests), 3)
+        self.assertEqual(self.save.read_bytes(), b"2:1:439")
+        self.on_confirm = lambda: self.remote.update(percentage=0.9)
+        result = self.run_review("bookorbit", "near\n", mapped=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.requests), 3)
+        self.assertEqual(self.save.read_bytes(), b"2:1:439")
+
+    def test_unknown_or_missing_evidence(self):
         self.run_review("bookorbit", "push\n", time=None)
         self.assertEqual(len(self.requests), 2)
         self.remote["progress"] = None

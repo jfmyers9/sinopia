@@ -110,7 +110,7 @@ impl<'a, R: ReadAt<Error: core::fmt::Display>> Files<'a, R> {
         })
     }
 
-    fn blocks(
+    pub(super) fn blocks(
         &mut self,
         name: &str,
         limit: usize,

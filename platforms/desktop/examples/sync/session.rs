@@ -51,6 +51,12 @@ impl From<String> for Failure {
 }
 
 pub trait Prompts {
+    /// Only an interactive surface offering a separate, confirmed "set now"
+    /// action can create a new reading event from an untimed local save.
+    fn set_now(&self) -> bool {
+        false
+    }
+
     fn choose(
         &mut self,
         snapshot: &local::Snapshot,
@@ -69,14 +75,17 @@ pub struct Mapped {
 
 pub fn mapped(preview: &Preview<'_, impl Sender>) -> Mapped {
     let relation = preview.relation();
+    let evidence = preview.incoming().map(|p| p.evidence);
     let receive = relation != Relation::Same
-        && preview
-            .incoming()
-            .is_some_and(|p| p.evidence == Evidence::ClientVerified);
+        && matches!(
+            evidence,
+            Some(Evidence::ClientVerified | Evidence::EpubDerived | Evidence::Approximate)
+        );
     let send = (receive || relation == Relation::Empty)
-        && preview
-            .outgoing()
-            .is_some_and(|p| p.evidence == Evidence::ClientVerified);
+        && evidence != Some(Evidence::Approximate)
+        && preview.outgoing().is_some_and(|p| {
+            matches!(p.evidence, Evidence::ClientVerified | Evidence::EpubDerived)
+        });
     Mapped { receive, send }
 }
 
@@ -110,7 +119,7 @@ fn failure(error: Error) -> String {
         }
         Error::WrongDocument => "The server returned a different document.".into(),
         Error::Pending => "Still pending. Review again before retrying.".into(),
-        Error::ReviewOnly => "No verified mapping for that action.".into(),
+        Error::ReviewOnly => "No matching passage for that action.".into(),
         Error::Http(status) => {
             format!("Sync returned HTTP {status}. Check progress before retrying.")
         }
@@ -182,7 +191,9 @@ pub fn run(
     let device = var("SINOPIA_SYNC_DEVICE_ID").unwrap_or_default();
     let mut snapshot = local::load(epub, state, fat, modified).map_err(Failure::Load)?;
     let passages = snapshot.passages(map)?;
-    let push_ready = !device.trim().is_empty() && (service != Service::BookOrbit || modified != 0);
+    let set_now = prompts.set_now() && service == Service::BookOrbit && map.is_none();
+    let push_ready =
+        !device.trim().is_empty() && (service != Service::BookOrbit || modified != 0 || set_now);
 
     let mut client = authorize(
         Guarded {
@@ -197,7 +208,12 @@ pub fn run(
         &device,
     )
     .map_err(failure)?;
-    let preview = client.pull(&snapshot.local, &passages).map_err(failure)?;
+    let preview = if map.is_some() {
+        client.pull(&snapshot.local, &passages)
+    } else {
+        client.pull_epub(&snapshot.local, &snapshot.epub)
+    }
+    .map_err(failure)?;
     let allowed = mapped(&preview);
     let decision = prompts
         .choose(&snapshot, &preview, push_ready)
@@ -212,7 +228,16 @@ pub fn run(
         if !push_ready || !allowed.send {
             return Err(failure(Error::ReviewOnly).into());
         }
-        return match preview.decide(&snapshot.local, decision).map_err(failure)? {
+        let outcome = if set_now {
+            let timestamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| Failure::Message("Check the device clock.".into()))?
+                .as_secs();
+            preview.publish_now(&snapshot.local, timestamp)
+        } else {
+            preview.decide(&snapshot.local, decision)
+        };
+        return match outcome.map_err(failure)? {
             Outcome::Acknowledged { timestamp } => Ok(Completion::Pushed(timestamp)),
             _ => Err(failure(Error::ReviewOnly).into()),
         };

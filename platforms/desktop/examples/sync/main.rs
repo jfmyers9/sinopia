@@ -1,4 +1,5 @@
-//! Manual, single-writer KOSync review. See docs/sync.md.
+//! Manual KOSync review or opt-in BookOrbit desktop reading. See docs/sync.md.
+mod desktop;
 mod review;
 mod session;
 
@@ -13,14 +14,24 @@ use std::{
     process::ExitCode,
 };
 
-const HELP: &str =
-    "Usage: sync [--tailscale] (kosync|bookorbit) ORIGIN EPUB STATE_DIR [MAP.tsv] [--fat]
+const HELP: &str = "\
+Usage: sync --read bookorbit ORIGIN EPUB STATE_DIR
+       sync [--tailscale] (kosync|bookorbit) ORIGIN EPUB STATE_DIR [MAP.tsv] [--fat]
+
+Use a bare HTTPS origin. Set SINOPIA_SYNC_USER and SINOPIA_SYNC_PASSWORD
+in the environment. Close other readers using this save before starting.
+
+--read checks BookOrbit before launching the desktop reader and syncs
+changed progress after a clean exit. Offline reading keeps progress local.
+Set SINOPIA_SYNC_DEVICE_ID to distinguish desktops (default sinopia-desktop).
+Build both programs with cargo build --locked -p sinopia --bin sinopia --example sync
+
+Omit --read to review an existing .position file and resolve conflicts.
+An optional client-verified TSV supplies passage mappings. Use --fat for a
+mounted ESP32 card. Manual push requires SINOPIA_SYNC_DEVICE_ID and, for
+BookOrbit, SINOPIA_SYNC_MODIFIED (reading event time in Unix seconds).
 With --tailscale use https://machine.tailnet.ts.net[:port] without a trailing slash.
-Close the reader first. STATE_DIR must contain the book's .position file.
-Use --fat on a mounted ESP32 card. Without a client-verified map, review only.
-Set SINOPIA_SYNC_USER and SINOPIA_SYNC_PASSWORD in the environment.
-Push also requires SINOPIA_SYNC_DEVICE_ID and, for BookOrbit,
-SINOPIA_SYNC_MODIFIED (reading event time in Unix seconds). See docs/sync.md.";
+See docs/sync.md.";
 
 fn main() -> ExitCode {
     match run() {
@@ -38,7 +49,10 @@ fn options(args: &[OsString]) -> Result<Options<'_>, &'static str> {
         _ => (transport::Network::Standard, args),
     };
     // Never mistake a misplaced opt-in for a filename and use ordinary HTTP.
-    if args.iter().any(|arg| arg == "--tailscale") {
+    if args
+        .iter()
+        .any(|arg| arg == "--tailscale" || arg == "--read")
+    {
         return Err(HELP);
     }
     let (fat, args) = match args {
@@ -74,6 +88,11 @@ fn run() -> Result<(), String> {
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
         println!("{HELP}");
         return Ok(());
+    }
+    if let [flag, rest @ ..] = args.as_slice()
+        && flag == "--read"
+    {
+        return desktop::read(rest);
     }
     let result = session::run(
         options(&args)?,
