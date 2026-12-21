@@ -9,13 +9,14 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round sixteen · Touch-first interaction and navigation · in progress
+## Round sixteen · Touch-first interaction and navigation · integrated
 
-Baseline `b32eb11`. A pointer-only user should be able to set up
-BookOrbit, download a book, navigate, change typography and look up
-a word on a virtual X4 Pro. Retain keyboard, accessible browser controls
-and button workflows. Shared gestures are expressed in framebuffer
-coordinates. Only the host manages contacts, scaling and time.
+Baseline `b32eb11`. Integrated implementation `8003ae8`.
+The [touch walkthrough](simulator.md#try-the-touch-walkthrough) takes
+you from BookOrbit setup to a definition on a virtual X4 Pro using
+only the pointer. Web, desktop and all four simulated profiles share
+page gestures and word targeting. Hosts handle contacts, scaling and
+time. Keyboard, button and accessible browser controls remain available.
 
 | Owner | Scope | Acceptance check |
 | --- | --- | --- |
@@ -29,6 +30,20 @@ coordinates. Only the host manages contacts, scaling and time.
 | Kindle | Paperwhite simulator and Kindle adapter | Both profiles support shelf, page, Aa and tools gestures |
 | Web | Web reader and browser tests | Touch page navigation and long-press lookup with accessible alternatives |
 | Integration | Shared gesture and row geometry, device shelf Actions, simulator Key and final shelf hints after handoff, replay, CI and docs | Pointer-only connected reading with disposable accounts, cross-host checks and rejected refreshes |
+
+The [panel replay](../tests/conformance/touch.py) downloaded *The Tide
+Clock*, turned one page, enlarged the text and opened the same **Buoy**
+definition as the button workflow. All four profiles restored the passage
+after changing type and restarting. Dismissing the **Harbour** definition
+restored the original page on each profile.
+
+The workspace passed 392 default tests and 268 without default features.
+The simulator passed 124 default tests and 42 with networking disabled.
+Chromium passed 150 runs across two widths. The portable build, memory
+benchmarks, ESP32 and Kindle host frame comparisons and macOS window
+replays passed. Linux X11 pointer injection is configured in CI and
+was skipped locally. Physical touch drivers, device validation and live
+accounts remain outside this round. See [feature parity](parity.md).
 
 ## Round fifteen · Discoverability and in-app BookOrbit setup · integrated
 

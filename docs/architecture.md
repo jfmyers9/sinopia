@@ -11,7 +11,7 @@ without reimplementing page turns, anchors or session accounting.
 | `sinopia-reader` | Commands, visibility, refresh, save requests, events and work budgets | Core |
 | `sinopia-statistics` and `sinopia-storage` | Accounting and storage adapters, with host backends behind features | Core and reviewed backend dependencies |
 | `sinopia-fonts` | Bundled Liberation faces and their license | No dependencies |
-| `sinopia-device` | Shared button-driven tools for filesystem hosts | Core, fonts, statistics and storage |
+| `sinopia-device` | Shared button and touch controls for filesystem hosts | Core, fonts, statistics and storage |
 | Platforms and tools | Input mapping, native UI, scheduling, clocks, I/O, transport and display acknowledgement | Shared packages and host libraries |
 
 Keep implementation details private to the crate. Pass host capabilities
@@ -550,8 +550,8 @@ least one tenth of the short side and twice as much motion along its
 main axis as across it. Ambiguous drags have no effect. Hosts supply time,
 scale coordinates, cancel interrupted contacts and own native event handling.
 The simulator checks that a release belongs to the same outstanding input
-request as the press. It ignores synthesized mouse clicks for 600 ms after touch and new
-touches for 600 ms after a successful click. This avoids duplicate
+request as the press. It ignores synthesized mouse clicks for 600 ms
+after touch and new touches for 600 ms after a successful click. This avoids duplicate
 activation but can also suppress a rapid switch between input devices.
 
 Route input to the frontmost panel first. A missed control never turns a

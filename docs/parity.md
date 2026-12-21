@@ -1,12 +1,13 @@
 # Feature parity by platform
 
-Round fifteen · implementation `73cc11c` · [Try BookOrbit](bookorbit.md) · [Roadmap](roadmap.md)
+Round sixteen · implementation `8003ae8` · [Try touch](simulator.md#try-the-touch-walkthrough) · [Try BookOrbit](bookorbit.md) · [Roadmap](roadmap.md)
 
 **All four simulated profiles can reopen a book at a checked passage
 after a turn, a type change and a rejected refresh.** Web and Desktop
 have their own host tests. Kindle and Waveshare use their filesystem
 adapters on the host. The X4 Pro column covers **480 × 800 portrait SD
-simulation with Waveshare controls**. No column certifies a physical device.
+simulation with touch, mouse and Waveshare-style buttons**. No column
+certifies a physical device.
 
 **[BookOrbit](bookorbit.md) is in the standard simulator.** Click the
 toolbar button or press **C**. Set up a server, browse OPDS and compare
@@ -14,11 +15,10 @@ KOReader progress without launch flags or environment variables. The
 simulator uses the computer’s connection. Only an explicitly remembered
 address persists. Verified writes still need a passage map and confirmation.
 
-## Round sixteen · in progress
-
-Track panel taps, swipes, on-screen entry, typography and held-word
-lookup separately from hardware driver support. Keep round fifteen as
-the evidence baseline until integrated pointer workflows pass.
+**Touch navigation** works on the page. Tap a side or swipe horizontally
+to turn. Tap the center for typography. Hold a word for half a second
+and release to look it up with an installed dictionary. The simulator
+also has an on-screen keyboard for BookOrbit setup and search.
 
 ## What you can do
 
@@ -29,11 +29,15 @@ for the subset exercised specifically at portrait size.
 | Workflow | Web | Desktop | Kindle PW5/PW6 simulator | Waveshare SD simulator | X4 Pro profile |
 | --- | --- | --- | --- | --- | --- |
 | Read an EPUB and reopen at the saved passage | Yes | Yes | Yes | Yes | Yes |
+| Tap or swipe to turn, tap center for typography | Yes | Yes | Yes | Yes | Yes |
+| Hold a rendered word for lookup | Yes | Yes | Yes | Yes | Yes |
+| Tap a book to open it | Yes | Folder view | Yes | Yes | Yes |
 | [Library](roadmap.md#parity-after-round-eight) · favourite and finished marks | Yes | Yes | Yes | Yes | Yes |
 | Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | SD |
 | [Statistics](roadmap.md#parity-after-round-nine) · book, session and all books | Yes | Yes | Yes | Yes | SD |
 | Seven-day history | Yes | Yes | No | No | No |
 | [BookOrbit setup](bookorbit.md) | Same-origin OPDS | CLI | In app | In app | In app |
+| BookOrbit text entry | Browser fields | CLI | On-screen keyboard | On-screen keyboard | On-screen keyboard |
 | [BookOrbit OPDS](bookorbit.md) · browse and import | Same-origin Web library | CLI | BookOrbit | BookOrbit | BookOrbit |
 | Search advertised OPDS feeds | No | CLI | BookOrbit | BookOrbit | BookOrbit |
 | [BookOrbit KOReader progress](sync.md) · compare | File exchange | CLI | BookOrbit | BookOrbit | BookOrbit |
@@ -49,6 +53,9 @@ for the subset exercised specifically at portrait size.
 
 | Check | Evidence | Limit |
 | --- | --- | --- |
+| [Pointer replay](../tests/conformance/touch.py) | All four profiles checked a rejected turn, type change, shelf return, restart, swipe and exact held-word definition. X4 Pro also went from on-screen sign-in to a downloaded book and lookup after reflow. | Local sample accounts. The native macOS window replay used internal events through download and a swipe. [Linux CI](../.github/workflows/desktop-e2e.yml) covers X11 clicks separately. |
+| [Desktop gestures](../platforms/desktop/src/library/tests/gestures.rs) | Tap a visible row, manage a book, return to the shelf and reopen a real EPUB at the same passage. [Window tests](../platforms/desktop/src/window.rs) reject drags returning to the press point. | Host tests. Folder search still uses typing. |
+| [Web touch](../platforms/web/e2e/touch.spec.mjs) | Browser touch events checked taps, swipes, cancellation, held words, saved progress, statistics and scrolling a catalog without downloading. | Chromium at two widths. Other browsers and physical touch panels remain unverified. |
 | [In-app setup](../tests/conformance/setup.py) | X4 Pro first launch, sign-in to separate services, download, compare, restart, forget and temporary server override. Waveshare changes servers, PW5 cancels and signs out, PW6 signs in after a challenge and searches. | Disposable loopback accounts. macOS replay supplies input internally. The X11 typing test is configured for Linux CI. |
 | [BookOrbit simulation](../tests/conformance/bookorbit.py) | All four profiles imported a distinct book, opened it, turned a page, compared progress and restarted offline. The X4 Pro profile also ran a native Mac replay and button search. | Disposable loopback server. Search depends on a supported OPDS advertisement. No live service or hardware claim. |
 | [Verified review](../platforms/desktop/examples/simulator/connected/sync/tests.rs) | SD and Kindle restore and undo, explicit push, changed files, stale remote review, missing mappings and failed confirmation display. [History](../platforms/desktop/tests/connected_statistics.rs) and [dictionary](../platforms/desktop/tests/connected_dictionary.rs) tests check offline recovery. | Tests simulate verified client captures. No maps ship for real books. No automatic synchronization. |

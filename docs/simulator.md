@@ -16,8 +16,8 @@ before tapping again. Resizing scales the panel.
 
 Use a finger or the primary mouse button. A gesture takes effect on
 release. When switching between mouse and touch, pause briefly so the
-simulator can ignore duplicate clicks. Keep the pointer inside the displayed page, clear of the dark
-borders and toolbar.
+simulator can ignore duplicate clicks. Keep the pointer inside the
+displayed page, clear of the dark borders and toolbar.
 
 | Where | Gesture | Result |
 | --- | --- | --- |
