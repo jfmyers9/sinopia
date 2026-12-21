@@ -338,6 +338,7 @@ fn search_rejects_unsupported_advertisements_and_bounds_input() {
             <link rel="search" type="application/atom+xml" href="/{searchTerms}?q=fixed"/>
             <link rel="search" type="application/atom+xml" href="/unused?{searchTerms}=fixed"/>
             <link rel="search" type="application/atom+xml" href="/unused?q={searchTerms}&amp;n={count}"/>
+            <link rel="search" type="application/atom+xml" href="/{count}/../unused?q={searchTerms}"/>
             <link rel="search" type="application/atom+xml" href="/unused?q=%7BsearchTerms%7D"/>"#,
         ),
         "/described" => feed(
@@ -414,6 +415,43 @@ fn search_rejects_unsupported_advertisements_and_bounds_input() {
     assert!(matches!(
         catalog.search(&page, "tide", &cancel),
         Err(Error::Cancelled)
+    ));
+}
+
+#[test]
+fn search_bounds_the_full_resolved_url_after_encoding() {
+    let server = Server::fixture(|request, stream| {
+        assert_eq!(request.header("authorization"), Some(BASIC));
+        let origin = format!("http://{}", request.header("host").unwrap());
+        match request.path.as_str() {
+            ROOT => {
+                let padding = 4096 - origin.len() - "/find?scope=&q=%E6%99%82%E8%A8%88".len();
+                feed(
+                    stream,
+                    &format!(
+                        r#"<link rel="search" type="application/atom+xml"
+                        href="/find?scope={}&amp;q={{searchTerms}}"/>"#,
+                        "a".repeat(padding)
+                    ),
+                );
+            }
+            path => {
+                assert_eq!(origin.len() + path.len(), 4096);
+                assert!(path.ends_with("&q=%E6%99%82%E8%A8%88"));
+                feed(stream, "<title>Exact fit</title>");
+            }
+        }
+    });
+    let catalog = server.catalog(CatalogLimits::default());
+    let cancel = Cancellation::default();
+    let page = catalog.start(&cancel).unwrap();
+    assert_eq!(
+        catalog.search(&page, "時計", &cancel).unwrap().title,
+        "Exact fit"
+    );
+    assert!(matches!(
+        catalog.search(&page, "時計x", &cancel),
+        Err(Error::InvalidUrl)
     ));
 }
 

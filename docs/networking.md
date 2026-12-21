@@ -51,6 +51,26 @@ certificate chain and hostname against public roots by default.
 `Client::with_ca_pem` can explicitly trust a private CA instead. The
 connector uses host routing and DNS with environment proxies disabled.
 
+### Portable search policy
+
+The desktop `networking` feature enables
+[`sinopia-reader/opds`](../crates/sinopia-reader/src/opds.rs).
+`SearchTerms::new` trims and validates the input before a description
+request. The host bounds the raw input, resolves the advertised URL and
+passes both the original template and the parsed query component to
+`QueryTemplate::parse`. Checking both catches extra placeholders that URL
+normalization could remove. The host sets the expanded query through its
+URL library and applies the usual origin and credential rules.
+
+The portable code borrows the inputs and uses constant working storage
+plus the caller's output buffer. `QueryTemplate::expand` measures the
+encoded length before writing. A short buffer stays untouched. The two
+passes over the terms each cover at most 512 bytes and produce at most
+1,536 encoded bytes plus the fixed query parameters. Desktop supplies
+a 4,096-byte stack buffer and deducts the rest of the resolved URL from
+the available capacity. This bound excludes the host URL, XML and HTTP
+allocations. The host checks cancellation between synchronous operations.
+
 ### Handoff to the library (B)
 
 Call `Catalog::import(&link.url, library_dir, basename, &cancel)` on a
@@ -120,6 +140,8 @@ validation reads. If a peer stalls mid-body, cancellation may wait for the
 current read to return or the deadline to expire.
 
 ```sh
+cargo test --locked --offline -p sinopia-reader --no-default-features --features opds
+cargo check --locked --offline -p sinopia-reader --no-default-features --features opds --target thumbv7em-none-eabi
 cargo test --locked -p sinopia --no-default-features --features networking --test networking
 cargo clippy --locked -p sinopia --all-targets --all-features -- -D warnings
 ```
