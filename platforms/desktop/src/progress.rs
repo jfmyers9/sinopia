@@ -1,6 +1,8 @@
 //! Desktop adapter for the shared reading session. Exports bypass this view.
 pub mod statistics;
 mod summary;
+#[cfg(test)]
+mod sync_tests;
 use summary::Summary;
 
 use crate::{
