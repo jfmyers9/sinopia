@@ -24,18 +24,18 @@ pub(super) struct Reading {
 // a remembered server and a signed-out account must never consult the shell.
 fn credentials(
     login: &Login,
-    device: Device,
+    state: &Path,
     var: impl Fn(&str) -> Option<String>,
 ) -> Option<(String, String, String)> {
-    let profile = || format!("sinopia-{}", device.name());
+    let card_id = || super::sync::card_id(state);
     match login {
-        Login::Session(user, password) => Some((user.clone(), password.clone(), profile())),
+        Login::Session(user, password) => Some((user.clone(), password.clone(), card_id())),
         Login::FromLaunch => Some((
             var("SINOPIA_SYNC_USER")?,
             var("SINOPIA_SYNC_PASSWORD")?,
             var("SINOPIA_SYNC_DEVICE_ID")
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(profile),
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(card_id),
         )),
         Login::SignedOut => None,
     }
@@ -67,13 +67,17 @@ pub(super) fn choose<D: Display<Error = io::Error>>(
     let Some(index) = menu.pick("Read with sync", &details, &titles)? else {
         return Ok(None);
     };
-    let path = paths.into_iter().nth(index).unwrap();
-    let mut pair = credentials(&config.sync, device, |key| env::var(key).ok());
+    let path = paths
+        .into_iter()
+        .nth(index)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let state = root.join("Sinopia");
+    let mut pair = credentials(&config.sync, &state, |key| env::var(key).ok());
     if pair.is_none() {
         if !setup::sign_in(menu, config, setup::Service::Progress)? || menu.ended() {
             return Ok(None);
         }
-        pair = credentials(&config.sync, device, |_| None);
+        pair = credentials(&config.sync, &state, |_| None);
     }
     let Some((user, password, device_id)) = pair else {
         return Ok(None);
@@ -89,7 +93,7 @@ pub(super) fn choose<D: Display<Error = io::Error>>(
     let result = automatic::open(
         &account,
         &path,
-        &root.join("Sinopia"),
+        &state,
         !device.is_kindle(),
         config.cancel.clone(),
     );
