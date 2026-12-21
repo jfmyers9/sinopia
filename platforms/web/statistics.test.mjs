@@ -6,7 +6,7 @@ import test from 'node:test';
 
 const out = resolve(process.env.CARGO_TARGET_DIR || 'target', 'web');
 const glue = file => import(pathToFileURL(resolve(out, file)));
-const { initSync, Reader, EpubBook, ReadingStatistics } = await glue('sinopia_web.js');
+const { initSync, Reader, EpubBook, ReadingStatistics, SavedStatistics } = await glue('sinopia_web.js');
 initSync({ module: readFileSync(resolve(out, 'sinopia_web_bg.wasm')) });
 const text = readFileSync('examples/the-tide-clock.txt', 'utf8');
 const openText = (source = text) => new Reader(source, 480, 800, 24, 30, 6, 0);
@@ -53,6 +53,13 @@ test('WASM bounds per-book records, rejects oversized input and skips damaged or
   assert.equal(records.length, 64);
   const stats = new ReadingStatistics(reader, stored, 0);
   assert.deepEqual([...stats.summary()], [64, 0, 64000, 0]);
+  const saved = new SavedStatistics(0);
+  assert.equal(saved.push(reader.book_id, stored + 'bad\n'), false);
+  assert.equal(saved.push(reader.book_id, 'x'.repeat(ReadingStatistics.max_length() + 1)), false);
+  assert.ok(saved.push(reader.book_id, stored));
+  assert.equal(saved.books, 1);
+  assert.deepEqual([...saved.summary()], [64, 0, 64000, 0, 64000, 0, 0, 0, 0, 0, 0]);
+  saved.free();
   stats.free();
   const damaged = new ReadingStatistics(reader, 'bad\n' + records.at(-1) + '\n', 0);
   assert.ok(damaged.damaged);
@@ -68,6 +75,38 @@ test('WASM bounds per-book records, rejects oversized input and skips damaged or
   empty.free();
   other.free();
   reader.free();
+});
+
+test('WASM saved overview validates identity, merges checkpoints and weights sessions across dates', () => {
+  function checkpoint(reader, day, ms, prior = '') {
+    const stats = new ReadingStatistics(reader, prior, day);
+    stats.lifecycle('Close', ms, day);
+    const data = stats.checkpoint();
+    stats.free();
+    return data;
+  }
+  const one = openText();
+  const two = openText(text + ' Another book');
+  const first = checkpoint(one, 10, 2000);
+  const both = checkpoint(one, undefined, 5000, first);
+  const second = checkpoint(two, 9, 9001);
+  const saved = new SavedStatistics(10);
+  assert.equal(saved.average_session_ms(), undefined);
+  assert.equal(saved.push(one.book_id.toUpperCase(), both), false);
+  assert.equal(saved.push(one.book_id, second), false);
+  assert.equal(saved.books, 0);
+  assert.equal(saved.push(one.book_id, 'bad\n' + first + both), false);
+  assert.ok(saved.push(two.book_id, second));
+  assert.equal(saved.books, 2);
+  assert.equal(saved.average_session_ms(), 5333);
+  assert.deepEqual([...saved.summary()], [3, 0, 16001, 5000, 2000, 9001, 0, 0, 0, 0, 0]);
+  saved.free();
+  const noDate = new SavedStatistics(undefined);
+  assert.ok(noDate.push(one.book_id, both));
+  assert.deepEqual([...noDate.summary()], [2, 0, 7000, 5000]);
+  noDate.free();
+  one.free();
+  two.free();
 });
 
 const { createStatistics } = await glue('statistics.mjs');
