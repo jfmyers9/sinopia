@@ -61,18 +61,6 @@ impl Book {
             *ms = ms.saturating_add(record.time_ms(today));
         }
     }
-
-    fn finish(&self, overview: &mut Overview) {
-        let previous = overview.totals.today_ms;
-        overview.push(&self.totals, self.days);
-        // For the first six representable days the shared overview has no
-        // week from which to recover today's total. The day itself is valid.
-        if self.days.is_none()
-            && let (Some(before), Some(today)) = (previous, self.totals.today_ms)
-        {
-            overview.totals.today_ms = Some(before.saturating_add(today));
-        }
-    }
 }
 
 fn checkpoint(entry: DirEntry, book: BookId, buffer: &mut Vec<u8>) -> io::Result<Option<Record>> {
@@ -145,7 +133,7 @@ impl OverviewScan {
                     }
                     continue;
                 }
-                book.finish(&mut self.overview);
+                self.overview.push(&book.totals, book.days);
                 self.current = None;
             }
 

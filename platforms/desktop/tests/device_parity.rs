@@ -459,3 +459,83 @@ fn both_shelves_manage_marks_without_changing_the_reading_session() {
         );
     }
 }
+
+#[test]
+fn statistics_pages_share_one_visibility_interval_and_keep_the_turn() {
+    use std::{cell::RefCell, rc::Rc};
+    let card = fixture();
+    let kindle = fixture();
+    let sd = card.path().join("Sinopia");
+    let host = kindle.path().join("state");
+    let mut frame = framebuffer().unwrap();
+    let mut panel = Panel::default();
+    let mut session = Session::open(Some(card.path()), &frame, |_| {}).unwrap();
+    render_screen(session.screen(), &mut frame).unwrap();
+    panel.present(&frame).unwrap();
+    session.presented();
+    let down = Button::Page(Input::Next);
+    let up = Button::Page(Input::Previous);
+    session.press(&mut frame, &mut panel, down).unwrap();
+    let anchor = session.screen().anchor();
+    let id = session.reader().book_id();
+    let path = format!("{id}.position");
+    let progress = fs::read(sd.join(&path)).unwrap();
+    session
+        .press(&mut frame, &mut panel, Button::Tools)
+        .unwrap();
+    let hidden = session.tools().totals();
+    let checkpoint = sd.join(format!("statistics/{id}.txt"));
+    let saved = fs::read(&checkpoint).unwrap();
+    for key in [Middle, down, up] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+        assert_eq!(session.tools().totals(), hidden);
+        assert_eq!(fs::read(&checkpoint).unwrap(), saved);
+    }
+    session.press(&mut frame, &mut panel, HoldMiddle).unwrap();
+    assert_eq!(session.screen().anchor(), anchor);
+    assert_eq!(fs::read(sd.join(&path)).unwrap(), progress);
+    let mut library = Library::open(&kindle.path().join("Books"), &host).unwrap();
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let observer = trace.clone();
+    library.on_event(move |_, _, cause| observer.borrow_mut().push(cause));
+    let mut simulator = Panel::default();
+    let result = library
+        .run(
+            PROFILE,
+            FONT,
+            &Limits::embedded(),
+            &mut simulator,
+            [Select, Right, Up, Select, Down, Up, Back],
+        )
+        .unwrap();
+    assert_eq!(result, Some(anchor));
+    assert_eq!(
+        &*trace.borrow(),
+        &[
+            Cause::Open,
+            Cause::Turn,
+            Cause::Hidden,
+            Cause::Shown,
+            Cause::Close
+        ]
+    );
+    assert_eq!(fs::read(host.join(path)).unwrap(), progress);
+    // Initial page, turned page, tools, book, session, book, turned page.
+    // Compare timed summaries only within the same reading session.
+    for frames in [&panel.0[..], &simulator.0[1..]] {
+        assert_eq!(frames.len(), 7);
+        assert_ne!(frames[3], frames[4]);
+        assert_eq!(frames[3], frames[5]);
+        assert_eq!(frames[1], frames[6]);
+    }
+    assert_eq!(panel.0.last(), simulator.0.last());
+    for root in [&host, &sd] {
+        let mut scan = sinopia_device::overview::OverviewScan::open(root).unwrap();
+        assert!(scan.advance(16).unwrap());
+        let sum = scan.overview();
+        assert_eq!(
+            (sum.books, sum.totals.sessions, sum.totals.turns),
+            (1, 1, 1)
+        );
+    }
+}
