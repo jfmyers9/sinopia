@@ -597,18 +597,41 @@ fn per_book_size_recovers_via_backup_then_legacy_then_default() {
             Change::None
         );
         assert_eq!(panel.updates, updates);
+        for row in 1..=3 {
+            assert_eq!(
+                session
+                    .press(&mut frame, &mut panel, Button::Tools)
+                    .unwrap(),
+                Change::Redraw
+            );
+            assert_eq!(
+                session.press(&mut frame, &mut panel, key).unwrap(),
+                Change::Redraw
+            );
+            let (draft, focus) = session.screen().menu_draft().unwrap();
+            assert_eq!(focus, row);
+            assert_eq!(draft.style.font_size, bound);
+        }
+        assert_eq!(
+            session.press(&mut frame, &mut panel, HoldMiddle).unwrap(),
+            Change::Closed
+        );
+        assert_eq!(fs::read_to_string(&size).unwrap(), bound.to_string());
     }
     let mut session = card.open(&frame);
     for button in [Middle, UP, Middle] {
         session.press(&mut frame, &mut panel, button).unwrap();
     }
     assert_eq!(card.open(&frame).screen().size(), 63);
-    session.press(&mut frame, &mut panel, Middle).unwrap();
-    session.press(&mut frame, &mut panel, UP).unwrap();
+    let applied = session.screen().settings();
+    for key in [Middle, UP, Button::Tools, DOWN, Button::Tools, DOWN] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+    }
+    assert_eq!(session.screen().menu_draft().unwrap().0.font, 1);
     panel.fail = true;
     assert!(session.press(&mut frame, &mut panel, Middle).is_err());
     drop(session);
-    assert_eq!(card.open(&frame).screen().size(), 63);
+    assert_eq!(card.open(&frame).screen().settings(), applied);
     let backup = size.with_extension("bak");
     assert_eq!(fs::read_to_string(&backup).unwrap(), "64");
     // Simulate a reset after the FAT rotation and before publishing the new size.

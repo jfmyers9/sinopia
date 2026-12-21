@@ -4,7 +4,7 @@ The [adapter](src/lib.rs) reads EPUBs from microSD or the bundled *The Tide Cloc
 Liberation Serif Regular at 24 px by default and the core's embedded EPUB limits.
 The [firmware](firmware/src/main.rs) checks that the packed pixels
 are in PSRAM and prints memory readings and a checksum to UART0 at 115200 baud.
-The sample and font live in read-only flash. The default headless build runs
+The sample and bundled fonts live in read-only flash. The default headless build runs
 once and needs no SD card, display driver or network. Enable
 [`waveshare`](#waveshare-full-refresh) only on the matching board.
 
@@ -162,8 +162,12 @@ size. Both records follow the book ID when you rename the EPUB.
 The firmware tries the book's size record first, then its `.bak` if the
 record is missing or malformed. If neither yields a valid size, it tries
 the legacy card-wide `/Sinopia/size.txt` and its backup, then uses 24 px.
-Applying a new size saves it for the open book after the display refresh
-succeeds. The FAT adapter syncs a `.new` record before rotating the
+After the display acknowledges a typography change, the firmware saves the
+size first, then passes the applied settings and book ID to the shared
+[typography store](../../crates/sinopia-device/src/typography.rs) under
+`/Sinopia`. If the saved layout cannot fit, the reader retries the same
+chapter in Liberation Serif at the recovered size before restoring the
+passage. The FAT adapter syncs a `.new` record before rotating the
 previous record to `.bak`. Leave these files together. If a write fails,
 the firmware logs the error and you can keep reading. The bundled sample
 starts each boot at 24 px and keeps any size changes for that session only.
@@ -177,18 +181,31 @@ rows and directory cursor when you return to reading.
 
 ### Read with the side buttons
 
-| Gesture | Reading | Type size menu | Library |
+| Gesture | Reading | Aa on microSD | Library |
 | --- | --- | --- | --- |
-| Up | Previous page | Decrease by 1 px | Previous row |
-| Down | Next page | Increase by 1 px | Next row |
+| Up | Previous page | Decrease or previous font | Previous row |
+| Down | Next page | Increase or next font | Next row |
 | Tap Middle | Open Aa | Apply | Open selection |
 | Hold Middle for about 0.8 s | Open library | Cancel | Return to reading |
-| Hold Up and Down together for about 0.8 s | Open reading tools | Ignored | Ignored |
+| Hold Up and Down together for about 0.8 s | Open reading tools | Next field | Ignored |
 
-The type menu allows 12–64 px. The size shown is a preview value until
-you apply it. The new layout keeps the same passage visible. Only a
-successful page turn moves the saved position. A middle tap fires on
-release and a hold fires once, without a tap on release.
+For a card book, tap Middle to open **Aa** on **Size** (12–64 px).
+Hold Up and Down together, then release both, to move through **Font**,
+**Margins**, **Line gap** and back to **Size**. Choose Liberation Serif
+(the default) or Liberation Sans. Margins and line gap scale with size
+until you adjust either value. The bundled sample retains its size-only
+menu for calibration.
+
+Tap Middle on any field to apply the entire draft. Hold Middle to discard
+it. A hold fires once, without a tap on release. If the text does not fit,
+reduce the size or margins and apply again. Changing the layout keeps
+the same passage visible. Only a successful page turn moves the saved
+position.
+
+To check the controls, turn a page, open Aa, cycle to Font, select Sans
+and increase Line gap. Apply and note the `TYPE Reflow` checksum. Open
+Aa again, change the draft and cancel. Check that `TYPE Closed` restores
+that checksum and that Statistics still shows the same turn count.
 
 BOOT remains unused. The [pin assignments and polarity](https://github.com/waveshareteam/ESP32-S3-ePaper-3.97/blob/main/examples/esp-idf/08_ESP32-S3_e-Paper-3.97/components/button_bsp/button_bsp.c)
 follow Waveshare's board example.
@@ -248,12 +265,16 @@ From `platforms/esp32/firmware` with the ESP environment loaded, build the
 board image. Use `--features waveshare,dump-frame` in place of
 `--features waveshare` to run the two calibration cards before reading
 and dump all three startup frames over UART. This build bypasses microSD.
+The [Waveshare partition table](firmware/waveshare.csv) keeps the factory
+app at `0x10000` and gives it 3 MiB for the reader and both fonts. The
+SDK's default 1500 KiB app slot is too small. Run the offline packaging
+check after each build and stop if the image does not fit.
 
 ```sh
 cargo +esp build --release --locked --features waveshare
 D=target/xtensa-esp32s3-espidf/release
 PY=$(echo .embuild/espressif/python_env/idf5.5_*/bin/python)
-"$PY" -m esptool --chip esp32s3 elf2image --flash_size 16MB --flash_mode dio --flash_freq 80m -o "$D/app.bin" "$D/sinopia-s3"
+"$PY" package_waveshare.py
 ```
 
 **The following command overwrites the bootloader, partition table and
@@ -263,7 +284,7 @@ device. Keep the three binaries from the same build together.
 
 ```sh
 "$PY" -m esptool --chip esp32s3 --port "${PORT:?Set PORT to the Waveshare device}" write_flash \
-  0x0 "$D/bootloader.bin" 0x8000 "$D/partition-table.bin" 0x10000 "$D/app.bin"
+  0x0 "$D/bootloader.bin" 0x8000 "$D/waveshare-partitions.bin" 0x10000 "$D/waveshare-app.bin"
 ```
 
 ### Optional calibration capture

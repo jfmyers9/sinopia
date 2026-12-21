@@ -4,7 +4,7 @@ mod library;
 mod tools;
 use crate::{
     DEFAULT_SIZE, FONT, sample_screen,
-    waveshare::{Button, SIZES, dispatch},
+    waveshare::{Button, SIZES, dispatch, render_screen},
 };
 use alloc::{
     boxed::Box,
@@ -15,10 +15,14 @@ use alloc::{
 use library::Browser;
 pub use library::Shelf;
 use sinopia_core::{
-    BookId, Display, Frame, ProgressStore, Publication, ReadingPosition, TextReader, TextStyle,
-    controls::{Change, ReaderScreen},
+    BookId, Display, EpubError, Frame, ProgressStore, Publication, ReadingPosition, TextError,
+    TextReader, TextStyle,
+    controls::{Change, ReaderScreen, TypeCatalog, TypeLabels, TypeSettings},
 };
-use sinopia_device::Tools;
+use sinopia_device::{
+    Tools,
+    typography::{self, Fonts},
+};
 use sinopia_reader::{Limits, Refresh, Session as ReaderSession};
 use sinopia_storage::{FileProgressStore, ReadSeekReader, fat, library::EpubFiles};
 use std::{
@@ -34,6 +38,7 @@ type Result<T> = core::result::Result<T, Box<dyn core::error::Error>>;
 // directory so a size record cannot share staging or backup with progress.
 const SIZE_DIR: &str = "Sinopia/sizes";
 const LAST_ID: &str = "Sinopia/last.id";
+static FONTS: Fonts<'static> = Fonts(FONT);
 
 pub struct Session<'a> {
     policy: ReaderSession,
@@ -72,10 +77,11 @@ impl Card<'_> {
             .unwrap_or(DEFAULT_SIZE)
     }
 
-    fn save_size(&self, book: BookId, size: u16) -> io::Result<()> {
+    fn save_settings(&self, book: BookId, settings: TypeSettings) -> io::Result<()> {
         let path = self.size_path(book);
         fs::create_dir_all(self.root.join(SIZE_DIR))?;
-        fat::save(&path, &size.to_string(), decode_size)
+        fat::save(&path, &settings.style.font_size.to_string(), decode_size)?;
+        typography::save(&self.root.join("Sinopia"), book, settings)
     }
 }
 
@@ -173,19 +179,37 @@ impl<'a> Session<'a> {
         if self.library_open() {
             return self.browse(frame, display, button);
         }
-        if self.tools.active() || button == Button::Tools {
-            return self.press_tools(frame, display, button);
-        }
         let previous = self.screen.anchor();
-        let command = button.command(self.screen.menu_open());
-        let (change, effects) =
-            dispatch(&mut self.policy, &mut self.screen, frame, display, command)?;
+        let (change, effects) = if button == Button::Tools && self.screen.menu_open() {
+            let change = self.screen.cycle_type_field();
+            (change, self.policy.changed(change))
+        } else if self.tools.active() || button == Button::Tools {
+            return self.press_tools(frame, display, button);
+        } else {
+            let command = button.command(self.screen.menu_open());
+            dispatch(&mut self.policy, &mut self.screen, frame, command)?
+        };
         if change == Change::Exit {
             return self.browse(frame, display, button);
         }
         if effects.refresh == Refresh::None {
             return Ok(change);
         }
+        if self.path.is_some() && self.screen.menu_open() {
+            self.screen.render_with_labels(
+                frame,
+                FONT,
+                TypeLabels {
+                    smaller: "↑−",
+                    larger: "↓+",
+                    apply: "Hold Up+Down for row",
+                    cancel: "Mid · tap set / hold cancel",
+                },
+            )?;
+        } else {
+            render_screen(&self.screen, frame)?;
+        }
+        display.present(frame)?;
         self.acknowledge(previous, effects);
         let (Some(card), Some(_)) = (&mut self.card, &self.path) else {
             return Ok(change);
@@ -197,9 +221,9 @@ impl<'a> Session<'a> {
             println!("SD position save failed after {change:?}: {error}");
         }
         if effects.save_settings
-            && let Err(error) = card.save_size(book, self.screen.size())
+            && let Err(error) = card.save_settings(book, self.screen.settings())
         {
-            println!("SD size save failed after {change:?}: {error}");
+            println!("SD typography save failed after {change:?}: {error}");
         }
         Ok(change)
     }
@@ -306,10 +330,8 @@ fn open_epub(
     }
     let book = Rc::new(book);
     let size = card.load_size(id);
-    let open = |chapter| {
-        TextReader::from_publication(book.clone(), chapter, FONT, frame, TextStyle::new(size))
-            .map(|reader| ReaderScreen::new(reader, FONT, size))
-    };
+    let settings = typography::load(&card.root.join("Sinopia"), id, size);
+    let open = |chapter| open_chapter(&book, frame, chapter, settings, size);
     // Start at the saved spine item without paginating preceding chapters.
     match card.progress.load(id) {
         Ok(Some(pos)) => {
@@ -326,4 +348,86 @@ fn open_epub(
         Ok(None) => {}
     }
     Ok(Some(open(0)?))
+}
+
+fn open_chapter(
+    book: &Rc<Publication<'static>>,
+    frame: &Frame,
+    chapter: usize,
+    settings: TypeSettings,
+    legacy_size: u16,
+) -> core::result::Result<ReaderScreen<'static>, EpubError> {
+    let layout = |settings: TypeSettings| {
+        let font = FONTS
+            .font_bytes(settings.font)
+            .ok_or(EpubError::Layout(TextError::InvalidFont))?;
+        let reader =
+            TextReader::from_publication(book.clone(), chapter, font, frame, settings.style)?;
+        Ok(ReaderScreen::with_typography(reader, &FONTS, settings))
+    };
+    let fallback = TypeSettings {
+        font: 0,
+        style: TextStyle::new(legacy_size),
+    };
+    // A valid record from a larger panel may not fit. Retry the same
+    // chapter at the known size before checking its saved source anchor.
+    if settings != fallback && SIZES.contains(&settings.style.font_size) {
+        match layout(settings) {
+            Err(EpubError::Layout(_)) => (),
+            result => return result,
+        }
+    }
+    layout(fallback)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BOOK, checksum};
+
+    #[test]
+    fn opening_a_saved_chapter_uses_the_selected_face_or_a_safe_legacy_layout() {
+        let mut frame = crate::waveshare::framebuffer().unwrap();
+        let book = Rc::new(Publication::with_limits(BOOK, Limits::embedded().epub).unwrap());
+        let legacy = TypeSettings {
+            font: 0,
+            style: TextStyle::new(28),
+        };
+        let original = open_chapter(&book, &frame, 1, legacy, 28).unwrap();
+        let anchor = original.anchor();
+        render_screen(&original, &mut frame).unwrap();
+        let serif = checksum(&frame);
+        drop(original);
+
+        let sans = TypeSettings { font: 1, ..legacy };
+        let screen = open_chapter(&book, &frame, 1, sans, 28).unwrap();
+        assert_eq!(screen.settings(), sans);
+        render_screen(&screen, &mut frame).unwrap();
+        assert_ne!(checksum(&frame), serif);
+        drop(screen);
+
+        for invalid in [
+            TypeSettings {
+                font: usize::MAX,
+                ..legacy
+            },
+            TypeSettings {
+                style: TextStyle::new(65),
+                ..sans
+            },
+            TypeSettings {
+                style: TextStyle {
+                    margin: 240,
+                    ..legacy.style
+                },
+                ..sans
+            },
+        ] {
+            let screen = open_chapter(&book, &frame, 1, invalid, 28).unwrap();
+            assert_eq!(screen.settings(), legacy);
+            assert_eq!(screen.anchor(), anchor);
+            render_screen(&screen, &mut frame).unwrap();
+            assert_eq!(checksum(&frame), serif);
+        }
+    }
 }

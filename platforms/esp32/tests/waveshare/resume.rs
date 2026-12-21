@@ -133,6 +133,89 @@ impl<'a> Simulator<'a> {
 }
 
 #[test]
+fn aa_cycles_four_fields_and_reflows_without_advancing_the_passage() {
+    use Button::Tools;
+    use sinopia_core::{TextStyle, controls::TypeSettings};
+
+    let card = Card::new();
+    fs::write(card.0.join("book.epub"), EPUB).unwrap();
+    let mut sim = Simulator::boot(&card);
+    let pixels = sim.frame.pixels().as_ptr();
+    let id = sim.session.reader().book_id();
+    let size = card.0.join(format!("Sinopia/sizes/{id}.txt"));
+    let position = card.0.join(format!("Sinopia/{id}.position"));
+    assert_eq!(sim.press(DOWN), Change::Turned);
+    let anchor = sim.session.screen().anchor();
+    let saved = fs::read(&position).unwrap();
+    let serif = checksum(&sim.frame);
+    let initial = sim.session.screen().settings();
+    assert_eq!(
+        initial,
+        TypeSettings {
+            font: 0,
+            style: TextStyle::new(24)
+        }
+    );
+
+    assert_eq!(sim.press(Middle), Change::Opened);
+    let first_row = checksum(&sim.frame);
+    for row in [1, 2, 3, 0] {
+        assert_eq!(sim.press(Tools), Change::Redraw);
+        assert_eq!(sim.session.screen().menu_draft(), Some((initial, row)));
+        assert_eq!(checksum(&sim.frame) == first_row, row == 0);
+        assert!(!sim.session.tools().active());
+    }
+    assert_eq!(sim.press(Middle), Change::Closed);
+    assert_eq!(checksum(&sim.frame), serif);
+    assert!(!size.exists());
+
+    // Only the face changes. A repeated chord cannot leak into reading tools.
+    assert_eq!(sim.press(Middle), Change::Opened);
+    assert_eq!(sim.press(Tools), Change::Redraw);
+    assert_eq!(sim.press(DOWN), Change::Redraw);
+    let sans = TypeSettings { font: 1, ..initial };
+    assert_eq!(sim.session.screen().menu_draft(), Some((sans, 1)));
+    assert_eq!(sim.session.screen().settings(), initial);
+    assert!(!size.exists());
+    assert_eq!(sim.press(Middle), Change::Reflow);
+    assert_eq!(sim.session.screen().settings(), sans);
+    let changed = checksum(&sim.frame);
+    assert_ne!(changed, serif);
+    assert_eq!(fs::read_to_string(&size).unwrap(), "24");
+
+    for key in [Middle, Tools, UP, Tools, DOWN, Tools, DOWN] {
+        sim.press(key);
+    }
+    assert_eq!(sim.press(HoldMiddle), Change::Closed);
+    assert_eq!(sim.session.screen().settings(), sans);
+    assert_eq!(checksum(&sim.frame), changed);
+    assert!(!size.with_extension("bak").exists());
+
+    assert_eq!(sim.press(Middle), Change::Opened);
+    // Custom margins and gap survive resizing after cycling back to size.
+    for key in [Tools, Tools, DOWN, DOWN, Tools, DOWN, Tools, DOWN] {
+        assert_eq!(sim.press(key), Change::Redraw);
+    }
+    let custom = TypeSettings {
+        font: 1,
+        style: TextStyle {
+            font_size: 25,
+            margin: 32,
+            line_gap: 7,
+        },
+    };
+    assert_eq!(sim.session.screen().menu_draft(), Some((custom, 0)));
+    assert_eq!(sim.press(Middle), Change::Reflow);
+    assert_eq!(sim.session.screen().settings(), custom);
+    assert_eq!(fs::read_to_string(&size).unwrap(), "25");
+    assert_ne!(checksum(&sim.frame), changed);
+    assert_eq!(sim.session.screen().anchor(), anchor);
+    assert_eq!(sim.session.tools().totals().turns, 1);
+    assert_eq!(fs::read(position).unwrap(), saved);
+    assert_eq!(sim.frame.pixels().as_ptr(), pixels);
+}
+
+#[test]
 fn tools_preserve_the_displayed_passage_and_exclude_modal_time() {
     let card = Card::new();
     fs::write(card.0.join("book.epub"), EPUB).unwrap();
@@ -177,10 +260,10 @@ fn tools_preserve_the_displayed_passage_and_exclude_modal_time() {
         assert_eq!(sim.poll(), Change::None);
         assert_eq!(checksum(&sim.frame), page);
     }
-    for open in [Middle, HoldMiddle] {
+    for (open, chord) in [(Middle, Change::Redraw), (HoldMiddle, Change::None)] {
         assert_eq!(sim.press(open), Change::Opened);
         let hidden = sim.session.tools().totals();
-        assert_eq!(sim.press(Button::Tools), Change::None);
+        assert_eq!(sim.press(Button::Tools), chord);
         assert_eq!(sim.press(HoldMiddle), Change::Closed);
         assert_eq!(sim.session.tools().totals(), hidden);
         assert_eq!(checksum(&sim.frame), page);
