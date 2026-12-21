@@ -101,7 +101,7 @@ impl View for Catalog {
             self.message.as_deref().unwrap_or(if self.scanning {
                 "Scanning…"
             } else {
-                "/ Search   F Fav   X Finish   V/C Filters"
+                "/ Search   S Stats   F Fav   X Done   V/C Filters"
             })
         };
         if let Err(error) = draw_library(frame, DEFAULT_FONT, &rows, focus, &page, status) {
