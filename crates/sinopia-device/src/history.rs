@@ -361,6 +361,8 @@ mod tests {
         let card = Card::new();
         let metadata = "StarDict's dict ifo file\nversion=3.0.0\nbookname=Sea\n\
                         wordcount=1\nidxfilesize=12\nsametypesequence=m\n";
+        // Include a damaged second set to exercise the chooser while hidden.
+        fs::write(card.0.join("dictionary4.ifo"), b"invalid").unwrap();
         fs::write(card.0.join("dictionary.ifo"), metadata).unwrap();
         fs::write(card.0.join("dictionary.idx"), b"sea\0\0\0\0\0\0\0\0\x05").unwrap();
         fs::write(card.0.join("dictionary.dict"), b"Ocean").unwrap();
@@ -393,7 +395,7 @@ mod tests {
             |tools: &mut Tools, frame: &Frame, key| tools.command(key, &reader, frame, FONT);
         for (destination, hidden, active_ms, exit) in [
             (Panel::Session, 5000, 5000, Command::Select),
-            (Panel::Dictionary, 608_000, 8000, Command::Select),
+            (Panel::Dictionary, 608_000, 8000, Command::Back),
             (Panel::Session, 1_212_000, 12_000, Command::Back),
         ] {
             assert_eq!(tools.open(), Change::Opened);
@@ -411,6 +413,9 @@ mod tests {
 
             if destination == Panel::Dictionary {
                 assert_eq!(press(&mut tools, &frame, Command::Down), Change::Redraw);
+                assert_eq!(press(&mut tools, &frame, Command::Select), Change::Redraw);
+                assert!(!tools.loading());
+                assert_eq!(tools.advance(&reader), Change::None);
                 assert_eq!(press(&mut tools, &frame, Command::Select), Change::Redraw);
                 assert!(tools.loading());
                 assert_eq!(tools.advance(&reader), Change::Redraw);

@@ -1,9 +1,73 @@
-# Offline dictionary handoff
+# Offline dictionaries
 
-The desktop reader uses `sinopia_core::dictionary::StarDict` and
-`DictionaryOverlay` for offline lookup. The
-[desktop harness](../platforms/desktop/tests/dictionary.rs) uses generated
-files through the production `FileReader` adapter.
+Look up a word on the current page without leaving your passage. Desktop,
+Web, Kindle and the ESP32-S3 SD reader share the same Rust StarDict lookup.
+The reader keeps the query on the host. A definition, a miss or a damaged
+entry doesn't advance your reading position.
+
+## Try two dictionaries
+
+From the repository root, generate two small original dictionaries for
+*The Tide Clock*. The first gives ordinary meanings and the second gives
+story notes. For example, compare **Harbour** in the opening heading.
+The [generator](../tools/dictionaries/README.md) uses Python 3.10 or
+newer and refuses to overwrite an existing set. Pick a fresh output
+directory for a rerun.
+
+```sh
+python3 tools/dictionaries/sample.py target/tide-words
+cargo build --locked -p sinopia --no-default-features --example dictionary
+target/debug/examples/dictionary check target/tide-words/dictionary.ifo
+target/debug/examples/dictionary lookup target/tide-words/dictionary.ifo "Reader’s"
+SINOPIA_DICTIONARIES="target/tide-words/dictionary.ifo:target/tide-words/dictionary2.ifo" cargo run --locked -p sinopia -- examples/the-tide-clock.epub
+```
+
+On Desktop press **D**, move to **Harbour**, then press **Enter**.
+Press **Enter** again to return to that word. Press **D** to cycle from
+automatic search to the first dictionary, then the second. Check the
+window title and press **Enter** to see the story note. **Esc** closes
+lookup. The next visit starts with automatic search.
+
+On [Web](../platforms/web/README.md#look-up-words-in-local-dictionaries),
+open **Dictionary**. Choose `dictionary.ifo`, `dictionary.idx` and
+`dictionary.dict` together, then use **Add dictionary** for the three
+`dictionary2` files. Choose the source and the word and select **Look up**.
+The 64 MiB file budget covers up to four sets and any pending replacement.
+Reloading the page clears the dictionaries.
+
+## Install on a device
+
+Close the reader and keep the source and destination stable. Use an
+existing state folder, such as `Sinopia` at the root of a mounted
+[SD card](../platforms/esp32/README.md#reading-tools) or the state path
+passed to the [Kindle simulator](../platforms/kindle/README.md). This
+example uses a new local test folder.
+
+```sh
+mkdir -p target/test-card/Sinopia
+target/debug/examples/dictionary install target/tide-words/dictionary.ifo target/test-card/Sinopia 1
+target/debug/examples/dictionary install target/tide-words/dictionary2.ifo target/test-card/Sinopia 2
+```
+
+The [installer](../platforms/desktop/examples/dictionary/main.rs) accepts
+slots 1 through 4, with base names `dictionary`, `dictionary2`,
+`dictionary3` and `dictionary4`. It checks file sizes, metadata and index
+structure before copying. It verifies the copied bytes and writes the
+`.ifo` last. Definitions are decoded on lookup, so a successful check
+cannot guarantee that every definition is readable. Use `lookup` to
+probe a particular word.
+
+The installer refuses occupied and partial slots. An interruption can
+leave files behind. Inspect all three filenames before removing a partial
+copy or use another empty slot. Keep a backup before replacing a set.
+The installer assumes one writer and a trusted local destination.
+
+On a device, open **Tools → Dictionary**. A single installed set opens directly.
+With several, choose by slot number using Up, Down and Select. On
+Waveshare, Middle acts as Select and holding Middle acts as Back.
+Select a word, use the arrows to page through longer definitions and
+press Select to return to the same word. Back returns to the book.
+Reopen the tool to switch slots or retry after fixing a damaged set.
 
 ## Desktop configuration
 
@@ -19,11 +83,13 @@ SINOPIA_DICTIONARIES="/books/dicts/English.ifo:/books/dicts/Nautical Terms.ifo" 
 
 Press **D** inside a book, move to a word with the arrows, and press
 **Enter** to look it up. **Esc** returns to the same passage. File reads
-start when you select a word. The first dictionary with a usable
+start when you select a word. In automatic mode the first set with a usable
 definition wins. A missing file, invalid index, or damaged entry is
 skipped so a later dictionary can provide the definition. If every lookup
 misses, the overlay shows “No definition found.” If nothing is found and
-a dictionary failed, it shows the first error.
+a dictionary failed, it shows the first error. When you pick a single
+source, only that source is searched. Switching from a definition returns
+to the same highlighted word and clears the old result.
 
 Each book view keeps the highest-priority dictionary it has successfully
 opened warm. Other dictionaries are opened only when needed and released
@@ -39,12 +105,20 @@ the index and data sources stable until the dictionary is closed. Desktop
 can use `FileReader`. A device can supply its own `ReadAt` adapter.
 
 The supported subset is uncompressed StarDict 2.4.2 and 3.0.0 with 32-bit
-offsets and plain UTF-8 definitions (`sametypesequence=m`). Lookup tries the
-source spelling, then its ASCII lowercase form, and returns the first
-duplicate. Non-ASCII spelling uses the source bytes, so precomposed and
-decomposed accents need corresponding index spellings. Compression, synonym
-files, markup, and alternate data sequences are outside this subset.
-[StarDict file format](https://github.com/huzheng001/stardict-3/blob/master/dict/doc/StarDictFileFormat)
+offsets and plain UTF-8 definitions (`sametypesequence=m`). Compression,
+synonym files, markup and alternate data sequences are outside this subset.
+See the
+[StarDict file format](https://github.com/huzheng001/stardict-3/blob/master/dict/doc/StarDictFileFormat).
+
+Within a set, lookup tries the exact spelling first, then ASCII lowercase
+and finally Unicode lowercase per character. With a curly apostrophe
+(`’`), it repeats that order using straight apostrophes (`'`). The first
+duplicate wins. For instance, `Reader’s` can match `reader's` and `ÉCOLE`
+can match `école`. The lookup skips duplicate probes and expansions over
+255 bytes. It neither strips accents nor normalizes combining marks.
+A query can make at most six index searches using one 255-byte scratch
+buffer. The index keeps its original ASCII-insensitive sort order and
+bytewise tie break.
 
 | Limit | Maximum |
 | --- | ---: |
@@ -121,8 +195,8 @@ their own scale, leaving space for at least three definition lines.
    Fall through to the reader only for the outer `None`. Arrows move by
    visible word, Select looks up the underlined word, and Back returns
    directly to the passage. In a long definition, arrows scroll a screenful
-   and Select also dismisses. The host can show these controls in its title
-   or device-specific button labels.
+   and Select returns to the same word. A standalone setup message or
+   wordless page closes with Select or Back.
 3. Call `overlay.draw(screen.reader(), frame, ui_font)` before drawing the
    reading view. When it returns `Ok(false)`, draw the usual reading view.
    Keep page changes and layout changes outside the modal. Selection uses
@@ -140,7 +214,19 @@ mapping and physical display refresh remain hardware integration checks.
 
 ## Replay
 
+The [device comparison](../platforms/desktop/tests/device_parity.rs)
+checks the chooser, lookup, return to the selection and a miss on the
+next word. The [desktop and WASM comparison](../tests/conformance/dictionaries.test.mjs)
+installs both samples in temporary storage and checks their definitions
+against the real Web build.
+
 ```sh
+python3 -B -m unittest discover -s tools/dictionaries -v
+cargo test --locked -p sinopia --no-default-features --example dictionary
+cargo build --locked -p sinopia --no-default-features --example dictionary
+./platforms/web/build.sh
+node --test tests/conformance/dictionaries.test.mjs
+cargo test --locked -p sinopia --test device_parity
 cargo test --locked -p sinopia-core --lib dictionary
 cargo test --locked -p sinopia --bin sinopia dictionary
 cargo test --locked -p sinopia --test dictionary -- --nocapture

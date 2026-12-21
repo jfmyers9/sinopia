@@ -6,6 +6,57 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round twelve · Offline dictionaries · integrated
+
+All nine sessions started at `bfd2e26` from local `main` at `070c524`.
+The shared changes landed at `81e9ce2`. The combined work landed at
+`17de721`. Readers can now choose a source, look up several words and
+resume the same passage without a page turn. Try the [two sample
+dictionaries](dictionaries.md#try-two-dictionaries) with *The Tide Clock*.
+
+These assignments applied only during round twelve.
+
+| Owner | Scope | Acceptance check |
+| --- | --- | --- |
+| Dictionaries | Core `dictionary/stardict.rs` and its submodules | Prefer exact headwords, then try bounded lowercase and apostrophe variants. Check Unicode expansion, storage errors and memory limits. |
+| Reader Experience | Core `dictionary.rs` and desktop `tests/dictionary.rs` | Select returns from a definition to the selected word. Back closes. Show navigation hints and test repeated lookup on a small screen. |
+| Networking | `crates/sinopia-device/src/` | Share a four-slot chooser across devices. Validate one set at a time in cancellable batches and recover from damaged files. |
+| Reading Statistics | Desktop `progress.rs`, `progress/`, `window.rs` and `library/mod.rs` | Let D cycle sources in the overlay, show the choice and preserve automatic search. Check reading time, saves and event order. |
+| Library | Desktop `examples/dictionary/` | Check a set, probe a word or install into an empty numbered device slot. Reject partial or conflicting targets without overwriting files. |
+| KOReader Compatibility | `tools/dictionaries/` | Generate two small original offline dictionaries for The Tide Clock. Test reproducibility and safe output. |
+| Hardware | `platforms/esp32/` | Exercise SD discovery, physical button mapping, cancellation and repeated lookup in simulation. Document deployment limits. |
+| Kindle | `platforms/kindle/` | Verify slot choice, recovery and unchanged reading state on both Paperwhite simulators. |
+| Web | `platforms/web/` | Switch, replace and remove tab-local dictionaries under a memory cap. Test cancellation and accessible controls at both browser widths. |
+| Integration | Shared scenarios, CI and guides | Exercise the generated dictionaries through real hosts, test the combined tree and merge reviewed commits into local main. |
+
+### Parity after round twelve
+
+| Host | Behavior and evidence |
+| --- | --- |
+| [Desktop](dictionaries.md#desktop-configuration) | D cycles through up to eight configured sets and automatic search. The library test switched sources on a hit, miss and error. It counted seven seconds of reading outside the overlay, zero turns and no progress writes. |
+| [Web](../platforms/web/README.md#look-up-words-in-local-dictionaries) | Add, replace, remove and switch up to four sources in the tab. The 64 MiB file budget includes a pending replacement. Chromium exercised keyboard controls and cancellation at both widths. |
+| [Kindle](../platforms/kindle/README.md#look-up-words-offline) | Both Paperwhite profiles recovered from a bad slot. With two installed samples, each choice matched its single-source reference frame. |
+| [Waveshare](../platforms/esp32/README.md#offline-dictionaries-on-microsd) | SD simulation exercised four-slot discovery through shared tools, cancellation between 64-record batches, repeated lookup and matching screen contents on return. Only one set stays open. |
+
+The [installation check](../tests/conformance/dictionaries.test.mjs)
+compared both sets byte for byte and verified that the desktop command
+and WASM agree on `ÉCOLE` → `école` and `Reader’s` → `reader's`.
+The [device test](../platforms/desktop/tests/device_parity.rs) compared
+every displayed frame at matching geometry. With a 250,000-entry index
+and an 8 KiB definition, tools used 28,189 additional host heap bytes
+against a 48 KiB limit, excluding the open book, frame, stack and drivers.
+
+**Validation.** The workspace passed 325 default and 244 headless tests.
+The installer passed ten tests in each build. All 73 Web Node tests and
+102 Chromium runs passed. Both Waveshare firmware variants built and fit
+the app partition. The regular image left 29% free.
+
+**Still open.** Measure cancellation latency, stack and heap on real
+hardware. Desktop still validates uncached indexes synchronously, as
+does the Kindle simulator. Web clears dictionary files on reload.
+Support covers [uncompressed plain-text StarDict](dictionaries.md#files-and-limits).
+Physical Kindle and X4 Pro bring-up remain separate.
+
 ## Round eleven · Tailscale access · integrated
 
 All nine sessions started at `d6eb76d` from local `main` at `3ad917e`.

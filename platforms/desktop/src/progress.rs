@@ -41,8 +41,21 @@ fn load_dictionary(path: &Path) -> Result<FileDictionary, LookupError> {
     )
 }
 
+#[derive(Default)]
+enum LookupStatus {
+    #[default]
+    Selecting,
+    // A miss or lookup error shows a panel without a matching source.
+    Definition(Option<usize>),
+}
+
+#[derive(Default)]
 struct DictionaryChain {
     paths: Vec<PathBuf>,
+    // None searches all configured sources in priority order. The choice
+    // lasts only for this overlay, independent of the open-file cache.
+    choice: Option<usize>,
+    status: LookupStatus,
     // Keep the highest priority dictionary that opened successfully warm.
     // Other dictionaries are opened only when reached and immediately dropped.
     cached: Option<(usize, FileDictionary)>,
@@ -66,13 +79,45 @@ impl DictionaryChain {
         }
         Some(Self {
             paths,
-            cached: None,
+            ..Self::default()
         })
+    }
+
+    fn cycle(&mut self) {
+        let next = self.choice.map_or(0, |i| i + 1);
+        self.choice = (next < self.paths.len()).then_some(next);
+    }
+
+    fn label(&self, index: usize) -> String {
+        let name = self.paths[index]
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy();
+        let short: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
+        format!("{}/{} {short}", index + 1, self.paths.len())
+    }
+
+    fn title(&self) -> String {
+        let source = match (self.choice, &self.status) {
+            (Some(index), _) => self.label(index),
+            (None, LookupStatus::Definition(Some(index))) => {
+                format!("Automatic → {}", self.label(*index))
+            }
+            _ => "Automatic".into(),
+        };
+        let action = match self.status {
+            LookupStatus::Selecting => "Arrows move  •  Enter look up",
+            _ => "Enter return to word",
+        };
+        format!("Dictionary  •  D switch  •  {source}  •  {action}  •  Esc close")
     }
 
     fn lookup(&mut self, word: &str) -> Result<Option<String>, LookupError> {
         let mut first_error = None;
         for (index, path) in self.paths.iter().enumerate() {
+            if self.choice.is_some_and(|selected| selected != index) {
+                continue;
+            }
             let result = match &self.cached {
                 Some((cached, dictionary)) if *cached == index => dictionary.lookup(word),
                 _ => load_dictionary(path).and_then(|dictionary| {
@@ -88,7 +133,10 @@ impl DictionaryChain {
                 }),
             };
             match result {
-                Ok(Some(definition)) => return Ok(Some(definition)),
+                Ok(Some(definition)) => {
+                    self.status = LookupStatus::Definition(Some(index));
+                    return Ok(Some(definition));
+                }
                 Ok(None) => {}
                 Err(error) => {
                     eprintln!("sinopia: {}: {error}", path.display());
@@ -96,6 +144,7 @@ impl DictionaryChain {
                 }
             }
         }
+        self.status = LookupStatus::Definition(None);
         first_error.map_or(Ok(None), Err)
     }
 }
@@ -105,6 +154,7 @@ fn open_dictionary(path: &Path) -> Result<DictionaryChain, LookupError> {
     Ok(DictionaryChain {
         paths: vec![path.to_owned()],
         cached: Some((0, load_dictionary(path)?)),
+        ..DictionaryChain::default()
     })
 }
 
@@ -318,13 +368,36 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
         self.screen.reader()
     }
 
-    fn dictionary_open(&self) -> bool {
-        self.overlay.is_open()
+    fn dictionary_title(&self) -> Option<String> {
+        self.overlay.is_open().then(|| {
+            if let Some(chain) = &self.dictionary
+                && self.overlay.selected_word(self.screen.reader()).is_some()
+            {
+                return chain.title();
+            }
+            "Dictionary  •  Esc close".into()
+        })
     }
 
-    fn shortcut(&mut self, key: Shortcut, _: &Frame) -> Change {
+    fn shortcut(&mut self, key: Shortcut, frame: &Frame) -> Change {
         match key {
             Shortcut::Statistics => self.toggle_statistics(),
+            Shortcut::Dictionary if self.overlay.is_open() && !self.session.occluded() => {
+                let Some(chain) = &mut self.dictionary else {
+                    return Change::None;
+                };
+                if self.overlay.selected_word(self.screen.reader()).is_none() {
+                    return Change::None;
+                }
+                chain.cycle();
+                if matches!(chain.status, LookupStatus::Selecting) {
+                    self.overlay_changed(Change::Redraw)
+                } else {
+                    // Use the shared return-to-word transition to discard the
+                    // old definition (including errors) without moving the cursor.
+                    self.command(Command::Select, frame)
+                }
+            }
             Shortcut::Dictionary if self.session.visible() => {
                 if self.dictionary.is_none() {
                     self.dictionary = DictionaryChain::from_settings(
@@ -368,7 +441,7 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn menu_open(&self) -> bool {
-        self.summary.is_some() || self.screen.menu_open() || self.dictionary_open()
+        self.summary.is_some() || self.screen.menu_open() || self.overlay.is_open()
     }
 
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
@@ -379,6 +452,14 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
             let change = summary.navigate(command);
             return self.overlay_changed(change);
         }
+        if self.overlay.is_open()
+            && command == Command::Select
+            && let Some(chain) = &mut self.dictionary
+        {
+            // A lookup below sets a fresh result. Select on a definition
+            // simply returns to the word and drops the previous source.
+            chain.status = LookupStatus::Selecting;
+        }
         if let Some(change) =
             self.overlay
                 .command(command, self.screen.reader(), frame, DEFAULT_FONT, |word| {
@@ -388,6 +469,12 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
                         .lookup(word)
                 })
         {
+            if change == Change::Closed
+                && let Some(chain) = &mut self.dictionary
+            {
+                chain.choice = None;
+                chain.status = LookupStatus::Selecting;
+            }
             return self.overlay_changed(change);
         }
         match self.session.dispatch(&mut self.screen, command, frame) {
@@ -925,24 +1012,19 @@ mod tests {
         assert!(view.store.unwrap().0.is_empty());
     }
 
-    struct DictionaryFixture(PathBuf);
+    struct DictionaryFixture(tempfile::TempDir);
 
     impl DictionaryFixture {
         fn new() -> Self {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let root = env::temp_dir().join(format!(
-                "sinopia-dictionaries-{}-{stamp}",
-                std::process::id()
-            ));
-            std::fs::create_dir(&root).unwrap();
-            Self(root)
+            Self(tempfile::tempdir().unwrap())
+        }
+
+        fn root(&self) -> &Path {
+            self.0.path()
         }
 
         fn write(&self, name: &str, entries: &[(&str, &[u8])]) -> PathBuf {
-            let path = self.0.join(name).with_extension("ifo");
+            let path = self.root().join(name).with_extension("ifo");
             let mut index = Vec::new();
             let mut data = Vec::new();
             for (word, body) in entries {
@@ -963,12 +1045,6 @@ mod tests {
             std::fs::write(path.with_extension("idx"), index).unwrap();
             std::fs::write(path.with_extension("dict"), data).unwrap();
             path
-        }
-    }
-
-    impl Drop for DictionaryFixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
@@ -1029,6 +1105,187 @@ mod tests {
     }
 
     #[test]
+    fn dictionary_choice_is_exclusive_even_on_miss_or_unavailable_source() {
+        let fixture = DictionaryFixture::new();
+        let first = fixture.write("Primary", &[("sea", b"Ocean")]);
+        let last = fixture.write("Fallback", &[("salt", b"Mineral"), ("sea", b"Water")]);
+        let list = env::join_paths([first, fixture.root().join("Missing.ifo"), last]).unwrap();
+        let mut chain = DictionaryChain::from_settings(Some(&list), None).unwrap();
+        assert_eq!(chain.lookup("salt"), Ok(Some("Mineral".into())));
+        assert!(chain.title().contains("Automatic → 3/3 Fallback"));
+        chain.cycle();
+        assert_eq!(chain.lookup("salt"), Ok(None));
+        chain.cycle();
+        assert_eq!(chain.lookup("sea"), Err(LookupError::Io));
+        chain.cycle();
+        assert_eq!(chain.lookup("sea"), Ok(Some("Water".into())));
+        chain.cycle();
+        assert_eq!(chain.lookup("sea"), Ok(Some("Ocean".into())));
+        assert!(chain.title().contains("Automatic → 1/3 Primary"));
+    }
+
+    #[test]
+    fn dictionary_setup_and_occlusion_do_not_cycle_sources() {
+        let frame = sinopia_reader::Limits::embedded().frame(800, 480).unwrap();
+        let mut view = trace_view(&frame, false);
+        view.lifecycle(Cause::Open);
+        // Avoid mutating process-wide environment variables in a parallel test.
+        let setup = view.overlay.message("No dictionary configured.");
+        assert_eq!(view.overlay_changed(setup), Change::Opened);
+        assert!(!view.dictionary_title().unwrap().contains("D switch"));
+        assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::None);
+        assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+
+        view.dictionary = DictionaryChain::from_settings(None, Some(OsStr::new("Only.ifo")));
+        assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::Opened);
+        let automatic = view.dictionary_title();
+        view.lifecycle(Cause::Hidden);
+        assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::None);
+        view.lifecycle(Cause::Shown);
+        assert_eq!(view.dictionary_title(), automatic);
+        assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::Redraw);
+        assert!(view.dictionary_title().unwrap().contains("1/1 Only"));
+        assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::Redraw);
+        assert_eq!(view.dictionary_title(), automatic);
+        assert!(view.dictionary.as_ref().unwrap().cached.is_none());
+        assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+        assert!(view.store.unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn library_dictionary_keys_keep_the_word_and_a_single_hidden_interval() {
+        use crate::{
+            library::Browser,
+            window::{handle_key, title},
+        };
+        use sinopia_statistics::FileStore;
+        use std::{cell::Cell, fs, time::Duration};
+        use winit::keyboard::{Key, NamedKey};
+
+        let fixture = DictionaryFixture::new();
+        let first = fixture.write("Primary", &[("sea", b"Ocean")]);
+        let last = fixture.write("Fallback", &[("salt", b"Mineral")]);
+        let list = env::join_paths([first, fixture.root().join("Missing.ifo"), last]).unwrap();
+        let source = "Sea salt lies on the rocks.\n".repeat(60);
+        fs::write(fixture.root().join("story.txt"), &source).unwrap();
+        let mut frame = sinopia_reader::Limits::embedded().frame(800, 480).unwrap();
+        let reader = TextReader::new(source, DEFAULT_FONT, &frame, TextStyle::new(24)).unwrap();
+        let book = reader.book_id();
+        let mut screen = ReaderScreen::new(reader, DEFAULT_FONT, 24);
+        let anchor = ReadingPosition {
+            chapter: None,
+            byte_offset: 4,
+        };
+        assert!(screen.restore(anchor).unwrap());
+        let progress = fixture.root().join("progress");
+        let history = fixture.root().join("statistics");
+        let mut stats = statistics::Statistics::new(Some(history.clone()));
+        let mut log = Vec::new();
+        let seconds = Cell::new(0);
+        let start = Instant::now();
+        let mut view = ReadingView::new(
+            screen,
+            Some(FileProgressStore::new(&progress)),
+            false,
+            None,
+            |event: ReadingEvent| {
+                log.push((event.cause, event.elapsed.as_secs(), event.position));
+                stats.receive(event);
+            },
+        )
+        .unwrap();
+        view.now = Box::new(|| start + Duration::from_secs(seconds.get()));
+        view.dictionary = DictionaryChain::from_settings(Some(&list), None);
+        let mut pending = Some(view);
+        let mut app = Browser::with_state(
+            fixture.root().to_owned(),
+            None,
+            statistics::Statistics::new(None),
+            move |_, _| Ok((book, Box::new(pending.take().unwrap()))),
+        );
+        let d = Key::Character("d".into());
+        let enter = Key::Named(NamedKey::Enter);
+        let esc = Key::Named(NamedKey::Escape);
+        let right = Key::Named(NamedKey::ArrowRight);
+        while app.advance() {}
+        assert_eq!(handle_key(&mut app, &d, &frame), Change::None);
+        assert_eq!(handle_key(&mut app, &enter, &frame), Change::Redraw);
+        app.draw(&mut frame);
+        let original = frame.pixels().to_vec();
+        seconds.set(5);
+        assert_eq!(handle_key(&mut app, &d, &frame), Change::Opened);
+        let automatic = title("", &frame, &app);
+        assert!(automatic.contains("Automatic") && automatic.contains("D switch"));
+        assert_eq!(handle_key(&mut app, &right, &frame), Change::Redraw);
+        app.draw(&mut frame);
+        let salt = frame.pixels().to_vec();
+        assert_eq!(handle_key(&mut app, &enter, &frame), Change::Redraw);
+        assert!(title("", &frame, &app).contains("Automatic → 3/3 Fallback"));
+        app.draw(&mut frame);
+        let mineral = frame.pixels().to_vec();
+        assert!(mineral != salt);
+
+        // Cycle out of a definition, a miss and an unavailable dictionary.
+        // No previous panel or first-word reset may survive the change.
+        seconds.set(600);
+        for name in ["1/3 Primary", "2/3 Missing", "3/3 Fallback"] {
+            assert_eq!(handle_key(&mut app, &d, &frame), Change::Redraw);
+            let label = title("", &frame, &app);
+            assert!(
+                label.contains(name) && !label.contains("Automatic"),
+                "{label}"
+            );
+            app.draw(&mut frame);
+            assert!(frame.pixels() == salt);
+            assert_eq!(handle_key(&mut app, &enter, &frame), Change::Redraw);
+            app.draw(&mut frame);
+            assert_eq!(frame.pixels() == mineral, name == "3/3 Fallback");
+        }
+        assert_eq!(handle_key(&mut app, &d, &frame), Change::Redraw);
+        assert_eq!(title("", &frame, &app), automatic);
+        assert_eq!(
+            handle_key(&mut app, &Key::Named(NamedKey::ArrowLeft), &frame),
+            Change::Redraw
+        );
+        assert_eq!(handle_key(&mut app, &enter, &frame), Change::Redraw);
+        assert!(title("", &frame, &app).contains("Automatic → 1/3 Primary"));
+        assert_eq!(handle_key(&mut app, &enter, &frame), Change::Redraw);
+        assert_eq!(title("", &frame, &app), automatic);
+        assert_eq!(handle_key(&mut app, &d, &frame), Change::Redraw);
+        assert_eq!(handle_key(&mut app, &esc, &frame), Change::Closed);
+        assert!(app.dictionary_title().is_none());
+        app.draw(&mut frame);
+        assert!(frame.pixels() == original);
+        assert!(!progress.exists());
+        seconds.set(602);
+        assert_eq!(handle_key(&mut app, &d, &frame), Change::Opened);
+        assert_eq!(title("", &frame, &app), automatic);
+        seconds.set(610);
+        assert_eq!(handle_key(&mut app, &esc, &frame), Change::Closed);
+        assert_eq!(handle_key(&mut app, &esc, &frame), Change::Redraw);
+        drop(app);
+        assert!(!progress.exists());
+        assert_eq!(
+            log,
+            [
+                (Cause::Open, 0, anchor),
+                (Cause::Hidden, 5, anchor),
+                (Cause::Shown, 600, anchor),
+                (Cause::Hidden, 602, anchor),
+                (Cause::Shown, 610, anchor),
+                (Cause::Close, 610, anchor),
+            ]
+        );
+        let (saved, skipped) = FileStore::new(history).load(book).unwrap();
+        assert_eq!(skipped, 0);
+        let totals = saved.totals(None);
+        assert_eq!(
+            (totals.active_ms, totals.turns, totals.sessions),
+            (7_000, 0, 1)
+        );
+    }
+
+    #[test]
     fn dictionary_fallback_modal_excludes_time_and_restores_the_passage() {
         use sinopia_core::PixelFormat;
         use sinopia_statistics::FileStore;
@@ -1052,7 +1309,7 @@ mod tests {
             byte_offset: 4,
         };
         assert!(screen.restore(anchor).unwrap());
-        let directory = fixture.0.join("statistics");
+        let directory = fixture.root().join("statistics");
         let stats = statistics::Statistics::new(Some(directory.clone()));
         let seconds = Cell::new(0);
         let start = Instant::now();

@@ -1,5 +1,8 @@
 //! Reading tools use the same in-place, high-contrast list as the Aa menu.
-use crate::history::Activity;
+use crate::{
+    history::Activity,
+    lexicon::{Lexicon, Slots},
+};
 use sinopia_core::{
     Frame, TextError, TextReader, View,
     controls::{Command, draw_list},
@@ -15,18 +18,34 @@ pub(super) enum Panel {
     Menu(usize),
     Statistics,
     Session,
-    Loading,
+    Choose(Slots, u8),
+    Loading(u8),
     Dictionary,
 }
 
 impl Panel {
-    pub(super) fn next(self, key: Command) -> Self {
+    pub(super) fn next(self, key: Command, lexicon: &Lexicon) -> Self {
         match (self, key) {
             (_, Command::Back) => Self::Closed,
             (Self::Menu(i), Command::Up) => Self::Menu(i.saturating_sub(1)),
             (Self::Menu(i), Command::Down) => Self::Menu((i + 1).min(TOOLS.len() - 1)),
             (Self::Menu(0), Command::Select) => Self::Statistics,
-            (Self::Menu(1), Command::Select) => Self::Loading,
+            (Self::Menu(1), Command::Select) => {
+                let slots = lexicon.slots();
+                if slots.count > 1 {
+                    Self::Choose(slots, 0)
+                } else {
+                    // With no installation the primary slot shows setup guidance.
+                    Self::Loading(slots.indices[0])
+                }
+            }
+            (Self::Choose(slots, i), Command::Up) => Self::Choose(slots, i.saturating_sub(1)),
+            (Self::Choose(slots, i), Command::Down) => {
+                Self::Choose(slots, (i + 1).min(slots.count - 1))
+            }
+            (Self::Choose(slots, i), Command::Select) => {
+                Self::Loading(slots.indices[usize::from(i)])
+            }
             (Self::Statistics, Command::Down) => Self::Session,
             (Self::Session, Command::Up) => Self::Statistics,
             (Self::Menu(_) | Self::Statistics | Self::Session, Command::Select) => Self::Closed,
@@ -58,9 +77,25 @@ impl Panel {
                 rows.extend(summary.lines());
                 draw_list(frame, font, title, &rows, rows.len() - 1)
             }
+            Self::Choose(slots, i) => {
+                let labels = [
+                    "Dictionary 1",
+                    "Dictionary 2",
+                    "Dictionary 3",
+                    "Dictionary 4",
+                ];
+                let rows = slots.indices.map(|slot| labels[usize::from(slot)]);
+                draw_list(
+                    frame,
+                    font,
+                    "Choose dictionary",
+                    &rows[..usize::from(slots.count)],
+                    usize::from(i),
+                )
+            }
             // Validation is indeterminate. Back is handled by Tools, and
             // another Select must not accidentally cancel the lookup.
-            Self::Loading => draw_list(
+            Self::Loading(_) => draw_list(
                 frame,
                 font,
                 "Dictionary",
@@ -142,34 +177,40 @@ mod tests {
     use sinopia_core::{Input, PixelFormat, TextStyle, controls::Change};
 
     const FONT: &[u8] = sinopia_fonts::SERIF;
+    const ALL: Slots = Slots {
+        indices: [0, 1, 2, 3],
+        count: 4,
+    };
 
     #[test]
     fn three_buttons_and_back_stay_in_the_panel() {
-        assert_eq!(Menu(0).next(Up), Menu(0));
-        assert_eq!(Menu(0).next(Select), Statistics);
-        assert_eq!(Statistics.next(Up), Statistics);
-        assert_eq!(Statistics.next(Down), Session);
-        assert_eq!(Session.next(Down), Session);
-        assert_eq!(Session.next(Up), Statistics);
-        assert_eq!(Statistics.next(Select), Closed);
-        assert_eq!(Session.next(Select), Closed);
-        let lookup = Menu(0).next(Down);
-        assert_eq!(lookup.next(Up), Menu(0));
-        assert_eq!(lookup.next(Select), Loading);
-        assert_eq!(lookup.next(Down), Menu(2));
-        assert_eq!(Menu(2).next(Down), Menu(2));
-        assert_eq!(Menu(2).next(Up), lookup);
-        assert_eq!(Menu(2).next(Select), Closed);
+        let lexicon = Lexicon::new(None);
+        assert_eq!(Menu(0).next(Up, &lexicon), Menu(0));
+        assert_eq!(Menu(0).next(Select, &lexicon), Statistics);
+        assert_eq!(Statistics.next(Up, &lexicon), Statistics);
+        assert_eq!(Statistics.next(Down, &lexicon), Session);
+        assert_eq!(Session.next(Down, &lexicon), Session);
+        assert_eq!(Session.next(Up, &lexicon), Statistics);
+        assert_eq!(Statistics.next(Select, &lexicon), Closed);
+        assert_eq!(Session.next(Select, &lexicon), Closed);
+        let lookup = Menu(0).next(Down, &lexicon);
+        assert_eq!(lookup.next(Up, &lexicon), Menu(0));
+        assert_eq!(lookup.next(Select, &lexicon), Loading(0));
+        assert_eq!(lookup.next(Down, &lexicon), Menu(2));
+        assert_eq!(Menu(2).next(Down, &lexicon), Menu(2));
+        assert_eq!(Menu(2).next(Up, &lexicon), lookup);
+        assert_eq!(Menu(2).next(Select, &lexicon), Closed);
         for panel in [
             Menu(0),
             Menu(1),
             Menu(2),
             Statistics,
             Session,
-            Loading,
+            Choose(ALL, 0),
+            Loading(0),
             Dictionary,
         ] {
-            assert_eq!(panel.next(Back), Closed);
+            assert_eq!(panel.next(Back, &lexicon), Closed);
             for key in [
                 Turn(Input::Next),
                 Turn(Input::Previous),
@@ -177,11 +218,11 @@ mod tests {
                 Right,
                 Command::Menu,
             ] {
-                assert_eq!(panel.next(key), panel);
+                assert_eq!(panel.next(key, &lexicon), panel);
             }
         }
         for key in [Up, Down, Select] {
-            assert_eq!(Loading.next(key), Loading);
+            assert_eq!(Loading(0).next(key, &lexicon), Loading(0));
         }
     }
 
@@ -223,7 +264,7 @@ mod tests {
         let mut panel = Frame::new(480, 800, 384_000).unwrap();
         let reader = TextReader::new("Page", FONT, &small, TextStyle::new(12)).unwrap();
         let activity = Activity::default();
-        for state in [Menu(0), Statistics, Session, Loading] {
+        for state in [Menu(0), Statistics, Session, Loading(0)] {
             assert_eq!(
                 state.draw(&reader, &mut small, FONT, &sample(), activity, true),
                 Err(TextError::PageTooSmall)
@@ -403,7 +444,8 @@ mod tests {
                     (Menu(0), sample(), true, 3, 0),
                     (Menu(1), sample(), true, 3, 1),
                     (Menu(2), sample(), true, 3, 2),
-                    (Loading, sample(), true, 2, 1),
+                    (Choose(ALL, 3), sample(), true, 4, 3),
+                    (Loading(0), sample(), true, 2, 1),
                     (Statistics, sample(), false, 8, 7),
                     (Statistics, large(9_999_999_999), true, 8, 7),
                     (Statistics, large(99_999_999_999), true, 10, 9),

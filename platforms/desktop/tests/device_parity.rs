@@ -51,7 +51,7 @@ fn fixture() -> TempDir {
 
 // Repeated headwords exercise the maximum sparse index without requiring
 // a language-specific word list. Generate the files outside heap measurements.
-fn dictionary(state: &Path, reader: &TextReader<'_>, count: usize, body: &str) -> u32 {
+fn dictionary(state: &Path, stem: &str, reader: &TextReader<'_>, count: usize, body: &str) -> u32 {
     let mut overlay = DictionaryOverlay::default();
     overlay.open(reader);
     let mut record = overlay.selected_word(reader).unwrap().as_bytes().to_vec();
@@ -63,9 +63,9 @@ fn dictionary(state: &Path, reader: &TextReader<'_>, count: usize, body: &str) -
         count * record.len()
     );
     fs::create_dir_all(state).unwrap();
-    fs::write(state.join("dictionary.ifo"), info).unwrap();
-    fs::write(state.join("dictionary.idx"), record.repeat(count)).unwrap();
-    fs::write(state.join("dictionary.dict"), body).unwrap();
+    fs::write(state.join(stem).with_extension("ifo"), info).unwrap();
+    fs::write(state.join(stem).with_extension("idx"), record.repeat(count)).unwrap();
+    fs::write(state.join(stem).with_extension("dict"), body).unwrap();
 
     // Render the known definition independently of filesystem lookup.
     let mut expected = framebuffer().unwrap();
@@ -82,7 +82,7 @@ fn tools_stay_within_a_small_additional_heap_budget() {
     let reader = session.reader();
     let state = dir.path().join("Sinopia");
     const WORDS: usize = 250_000;
-    let expected = dictionary(&state, reader, WORDS, &"a".repeat(8192));
+    let expected = dictionary(&state, "dictionary", reader, WORDS, &"a".repeat(8192));
     // Measure incremental allocations only. Excludes the open book, font,
     // framebuffer, fixture creation, stack, OS buffers and driver resources.
     let peak = allocation_counter::measure(|| {
@@ -115,6 +115,82 @@ fn tools_stay_within_a_small_additional_heap_budget() {
 }
 
 #[test]
+fn both_readers_choose_the_second_dictionary_and_reuse_the_selection() {
+    let card = fixture();
+    let kindle = fixture();
+    let sd = card.path().join("Sinopia");
+    let host = kindle.path().join("state");
+    let mut frame = framebuffer().unwrap();
+    let mut session = Session::open(Some(card.path()), &frame, |_| {}).unwrap();
+    let anchor = session.screen().anchor();
+    let reader = session.reader();
+    let id = reader.book_id();
+    // A valid primary hit would mask a chooser that ignored Down.
+    for root in [&sd, &host] {
+        dictionary(root, "dictionary", reader, 1, "Wrong source.");
+    }
+    let expected = dictionary(&sd, "dictionary2", reader, 65, DEFINITION);
+    dictionary(&host, "dictionary2", reader, 65, DEFINITION);
+    let mut panel = Panel::default();
+    render_screen(session.screen(), &mut frame).unwrap();
+    panel.present(&frame).unwrap();
+    session.presented();
+    let down = Button::Page(Input::Next);
+    for key in [
+        Button::Tools,
+        down,
+        Middle,
+        down,
+        Middle,
+        Middle,
+        Middle,
+        down,
+        Middle,
+        HoldMiddle,
+    ] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+        while session.tools().loading() {
+            session.poll_tools(&mut frame, &mut panel).unwrap();
+        }
+    }
+    assert_eq!(session.screen().anchor(), anchor);
+    assert_eq!(session.tools().totals().turns, 0);
+    drop(session);
+
+    let mut simulator = Panel::default();
+    let result = Library::open(&kindle.path().join("Books"), &host)
+        .unwrap()
+        .run(
+            PROFILE,
+            FONT,
+            &Limits::embedded(),
+            &mut simulator,
+            [
+                Select, Up, Down, Select, Down, Select, Select, Select, Down, Select, Back,
+            ],
+        )
+        .unwrap();
+    assert_eq!(result, Some(anchor));
+    // Skip Kindle's initial library. Compare every acknowledged frame,
+    // including loading, both selections and the second word's miss.
+    let frames = panel.0;
+    assert_eq!(frames, simulator.0[1..]);
+    assert_eq!(frames.len(), 12);
+    assert_ne!(frames[3], frames[4]);
+    assert_eq!(frames[7], expected);
+    assert_eq!(frames[8], frames[6]);
+    assert_ne!(frames[9], frames[6]);
+    assert_ne!(frames[10], expected);
+    assert_eq!(frames[11], frames[0]);
+    for root in [&host, &sd] {
+        assert!(!root.join(format!("{id}.position")).exists());
+        let mut tools = Tools::new(Some(root));
+        tools.event(id, anchor, Cause::Open);
+        assert_eq!(tools.totals().turns, 0);
+    }
+}
+
+#[test]
 fn both_readers_show_the_same_definition_and_reopen_at_the_only_turn() {
     let card = fixture();
     let kindle = fixture();
@@ -133,8 +209,8 @@ fn both_readers_show_the_same_definition_and_reopen_at_the_only_turn() {
     let reader = session.reader();
     let id = reader.book_id();
     let anchor = reader.position();
-    let expected = dictionary(&sd, reader, 130, DEFINITION);
-    dictionary(&host, reader, 130, DEFINITION);
+    let expected = dictionary(&sd, "dictionary", reader, 130, DEFINITION);
+    dictionary(&host, "dictionary", reader, 130, DEFINITION);
     for key in [
         Button::Tools,
         Middle,

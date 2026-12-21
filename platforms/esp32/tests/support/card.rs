@@ -36,6 +36,10 @@ impl Drop for Card {
 
 /// Create a distinct book identity with the same chapter layout.
 pub(super) fn another_epub(source: &Path, destination: &Path) {
+    rewrite_epub(source, destination, "The Tide Clock", "Another Tide Clock");
+}
+
+pub(super) fn rewrite_epub(source: &Path, destination: &Path, old: &str, new: &str) {
     let status = Command::new("python3")
         .args([
             "-c",
@@ -44,10 +48,11 @@ import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w") as out:
     for entry in src.infolist():
         data = src.read(entry)
-        out.writestr(entry, data.replace(b"The Tide Clock", b"Another Tide Clock"))
+        out.writestr(entry, data.replace(sys.argv[3].encode(), sys.argv[4].encode()))
 "#,
         ])
         .args([source, destination])
+        .args([old, new])
         .status()
         .unwrap();
     assert!(status.success());
