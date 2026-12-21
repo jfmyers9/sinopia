@@ -212,7 +212,6 @@ impl Session<'_> {
         self.browser.as_ref()?.shelf.as_ref()
     }
 
-    #[cfg(not(target_os = "espidf"))]
     pub(super) fn touch_shelf<D: Display>(
         &mut self,
         frame: &mut Frame,
