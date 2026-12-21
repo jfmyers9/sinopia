@@ -1,9 +1,9 @@
 // The host owns the dialog and all reader transitions. Only the Add button
 // hands file contents to storage. The shelf itself uses metadata throughout.
-export function createLibrary({ root, store, openFile, notify }) {
+export function createLibrary({ root, store, openFile, notify, matches }) {
   const doc = root.ownerDocument;
   const dialog = root.closest('dialog');
-  let book, books, opening;
+  let book, books, opening, searchTimer;
   let generation = 0;
   let writes = Promise.resolve();
 
@@ -28,6 +28,31 @@ export function createLibrary({ root, store, openFile, notify }) {
   add.disabled = true;
   now.append(title, add);
   const hint = element('p', 'library-hint');
+  const controls = element('div', 'library-controls');
+  const search = element('input', 'library-search');
+  search.type = 'search';
+  search.maxLength = 64;
+  search.placeholder = 'Title, author or filename';
+  search.setAttribute('aria-label', 'Search saved books');
+  controls.append(search);
+  function choice(field, caption, options) {
+    const label = element('label', 'library-choice', caption);
+    const select = element('select', 'library-' + field);
+    for (const [value, text] of Object.entries(options)) {
+      const option = element('option', '', text);
+      option.value = value;
+      select.append(option);
+    }
+    label.append(select);
+    controls.append(label);
+    return select;
+  }
+  const filter = choice('filter', 'Filter', {
+    all: 'All books', favourite: 'Favourites', finished: 'Finished', unfinished: 'Unfinished',
+  });
+  const sort = choice('sort', 'Sort by', { recent: 'Recent', title: 'Title', name: 'Filename' });
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  search.oninput = filter.onchange = sort.onchange = () => display();
   const status = element('p', 'library-status');
   status.setAttribute('role', 'status');
   status.tabIndex = -1;
@@ -35,17 +60,19 @@ export function createLibrary({ root, store, openFile, notify }) {
   retry.hidden = true;
   const list = element('ol', 'library-list');
   list.setAttribute('role', 'list');
-  list.setAttribute('aria-label', 'Saved books, most recent first');
-  root.append(now, hint, status, retry, list);
+  list.setAttribute('aria-label', 'Saved books');
+  root.append(now, hint, controls, status, retry, list);
 
   function updateCurrent() {
     const saved = books?.some(item => item.id === book?.id);
+    now.hidden = !book?.file && Boolean(books?.length);
     title.textContent = book?.title || book?.name || 'No book open';
     add.disabled = !books || saved || !book?.file;
     add.textContent = saved ? 'In library' : 'Add current book';
     hint.textContent = !book?.file && !saved
       ? 'Open a local EPUB or text file to add it here.'
-      : 'Added books are stored in this browser for offline reading. Removing a copy keeps your progress.';
+      : saved ? 'Removing a copy keeps your progress and marks.'
+        : 'Add a copy in this browser for offline reading.';
   }
 
   // Serialize metadata touches with explicit writes. A new view waits for
@@ -64,11 +91,9 @@ export function createLibrary({ root, store, openFile, notify }) {
     book = next;
     const reopening = opening?.id === next.id && active(opening.token);
     if (next.file) {
-      write(async () => {
-        if (book !== next) return;
-        if (reopening || (await store.list()).some(item => item.id === next.id)) {
-          if (book === next) await store.touch(next.id);
-        }
+      // touch ignores unsaved IDs and never needs to read marks or files.
+      write(() => {
+        if (book === next) return store.touch(next.id);
       }).catch(() => {
         if (book === next) notify('Could not update recently opened books.');
       });
@@ -83,6 +108,8 @@ export function createLibrary({ root, store, openFile, notify }) {
     root.setAttribute('aria-busy', 'true');
     status.textContent = message;
     retry.hidden = true;
+    controls.hidden = !books?.length;
+    search.disabled = filter.disabled = sort.disabled = true;
     add.disabled = true;
     for (const node of list.querySelectorAll('button')) node.disabled = true;
   }
@@ -90,6 +117,8 @@ export function createLibrary({ root, store, openFile, notify }) {
   function ready(message) {
     root.setAttribute('aria-busy', 'false');
     updateCurrent();
+    controls.hidden = !books?.length;
+    search.disabled = filter.disabled = sort.disabled = false;
     for (const node of list.querySelectorAll('button')) node.disabled = false;
     status.textContent = message;
   }
@@ -107,7 +136,7 @@ export function createLibrary({ root, store, openFile, notify }) {
 
   function row(item, index) {
     const li = element('li', 'library-row');
-    const name = item.title || item.name;
+    const name = [item.title || item.name, item.author].filter(Boolean).join(' — ');
     const label = name === item.name ? name : `${name} (${item.name})`;
     const open = button('library-open', '', () => reopen(item, open));
     open.setAttribute('aria-label', 'Open ' + label);
@@ -117,26 +146,67 @@ export function createLibrary({ root, store, openFile, notify }) {
       : Math.ceil(item.size / 1000) + ' KB';
     open.append(element('bdi', 'library-title', name),
       element('bdi', 'library-detail', name === item.name ? size : item.name + ' · ' + size));
+    function mark(field, caption) {
+      const toggle = button('library-' + field, caption, () => toggleMark(item, field, toggle, index));
+      toggle.setAttribute('aria-label', caption + ' ' + label);
+      toggle.setAttribute('aria-pressed', String(Boolean(item[field])));
+      return toggle;
+    }
     const remove = button('library-remove', 'Remove', () => change(item, index));
     remove.setAttribute('aria-label', 'Remove ' + label + ' from library');
-    li.append(open, remove);
+    li.append(open, mark('favourite', 'Favourite'), mark('finished', 'Finished'), remove);
     return li;
   }
 
-  async function load(token, message = '', index) {
+  // Search up to five of the 64 metadata entries per task. Changing the
+  // query or leaving the dialog cancels the next batch.
+  function display(message = '', index, field = 'open') {
+    clearTimeout(searchTimer);
+    const token = ++generation;
+    const query = search.value.slice(0, search.maxLength).trim();
+    const results = [];
+    const mode = filter.value;
+    let cursor = 0;
+    list.replaceChildren();
+    function step() {
+      if (!active(token)) return;
+      const end = query ? Math.min(cursor + 5, books.length) : books.length;
+      for (; cursor < end; cursor++) {
+        const item = books[cursor];
+        if (mode === 'unfinished' && item.finished) continue;
+        if (mode === 'finished' && !item.finished) continue;
+        if (mode === 'favourite' && !item.favourite) continue;
+        if (!query || matches(query, item.title, item.author || '', item.name)) results.push(item);
+      }
+      if (cursor < books.length) {
+        status.textContent = 'Searching…';
+        searchTimer = setTimeout(step, 0);
+        return;
+      }
+      const key = sort.value;
+      if (key !== 'recent') results.sort((a, b) => collator.compare(a[key], b[key]));
+      list.replaceChildren(...results.map(row));
+      let summary = results.length + (results.length === 1 ? ' book' : ' books');
+      if (!results.length) summary = books.length ? 'No matching books.' : 'No saved books yet.';
+      status.textContent = [message, summary].filter(Boolean).join(' ');
+      if (index !== undefined) {
+        const targets = list.querySelectorAll('.library-' + field);
+        const fallback = books.length ? search : add.disabled ? status : add;
+        focus(targets[Math.min(index, targets.length - 1)] || fallback);
+      }
+    }
+    step();
+  }
+
+  async function load(token, message = '', index, field) {
     try {
       await writes;
       if (!active(token)) return;
       const items = await store.list();
       if (!active(token)) return;
       books = items;
-      list.replaceChildren(...books.map(row));
-      const empty = books.length ? '' : 'No saved books yet.';
-      ready([message, empty].filter(Boolean).join(' '));
-      if (index !== undefined) {
-        const rows = list.querySelectorAll('.library-open');
-        focus(rows[Math.min(index, rows.length - 1)] || (add.disabled ? status : add));
-      }
+      ready('');
+      display(message, index, field);
     } catch {
       if (!active(token)) return;
       books = undefined;
@@ -144,6 +214,26 @@ export function createLibrary({ root, store, openFile, notify }) {
       retry.hidden = false;
       failure('Could not load saved books. Check browser storage access and try again.');
     }
+  }
+
+  async function toggleMark(item, field, trigger, index) {
+    const token = ++generation;
+    busy('Updating book…');
+    try {
+      await write(() => store.setMark(item.id, field, !item[field]));
+    } catch {
+      const message = 'Could not update this book. Check browser storage and try again.';
+      if (!active(token)) return notify(message);
+      // The live result count doubles as the error message and is replaced
+      // on retry. Avoid a second, stale alert below the list.
+      ready(message);
+      focus(trigger);
+      return;
+    }
+    const message = field === 'favourite'
+      ? (item.favourite ? 'Removed from favourites.' : 'Added to favourites.')
+      : (item.finished ? 'Marked unfinished.' : 'Marked finished.');
+    if (active(token)) await load(token, message, index, field);
   }
 
   function show() {
@@ -213,9 +303,12 @@ export function createLibrary({ root, store, openFile, notify }) {
     const buttons = [...list.querySelectorAll('button')];
     const at = buttons.indexOf(event.target);
     if (at < 0) return;
+    const columns = 4;
+    const column = at % columns;
     const next = {
-      ArrowUp: at - 2, ArrowDown: at + 2, ArrowLeft: at - at % 2, ArrowRight: at - at % 2 + 1,
-      Home: at % 2, End: buttons.length - 2 + at % 2,
+      ArrowUp: at - columns, ArrowDown: at + columns,
+      ArrowLeft: column ? at - 1 : at, ArrowRight: column + 1 < columns ? at + 1 : at,
+      Home: column, End: buttons.length - columns + column,
     }[event.key];
     if (next === undefined) return;
     event.preventDefault();

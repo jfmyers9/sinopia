@@ -1,5 +1,30 @@
 # Reading in the browser
 
+## Find and manage saved books
+
+Open a local EPUB or text file, choose **Library** (L), then **Add current
+book** to keep an offline copy in this browser. Search accepts up to 64
+characters. Each word can match part of the title, author or filename.
+For example, `clock sinopia` finds *The Tide Clock* by Sinopia.
+
+Filter by **Favourites**, **Finished** or **Unfinished**, and sort by
+recent use, title or filename. Searching and sorting leave recent order
+intact. Clear the search and choose **All books** to see every saved copy.
+Tab moves through the controls. In the list, use Left and Right to choose
+an action, Up and Down to move between books, and Enter or Space to act.
+
+**Favourite** and **Finished** are independent. Press either again to undo
+it. Neither changes your passage, settings or reading statistics. **Remove**
+deletes the saved copy from this browser. Your original file stays in place.
+Adding the same book again restores its marks, even after a rename.
+
+The existing IndexedDB library holds up to 64 books and 256 MiB of file
+data, subject to browser quota. Listing reads the catalog and one mark
+record per saved identity. Each marked identity keeps a separate record
+until both marks are cleared, including after removal. Search checks up to
+five entries per task and stops between batches if you change the search
+or close the library. These operations read only metadata.
+
 ## Customize the page
 
 Open **Reading settings** (Aa) to adjust EPUB or plain text. **Font**
