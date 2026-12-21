@@ -114,7 +114,7 @@ class Trial:
                 if item.filename.endswith(".opf"):
                     data = data.replace(b"The Tide Clock", b"Welcome").replace(b"d9a1cc3e", b"e3a1cc3e")
                 if item.filename.endswith("part 1.xhtml"):
-                    data = b"<html><body><h1>Press C to connect</h1><p>Browse OPDS and download The Tide Clock.</p></body></html>"
+                    data = b"<html><body><h1>Open BookOrbit</h1><p>Browse OPDS and download The Tide Clock.</p></body></html>"
                 dst.writestr(item, data)
 
     def run(self, keys, *, mapped=False, extra=(), fail=False, native=False):
@@ -252,7 +252,7 @@ class BookOrbit(unittest.TestCase):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--play" and sys.argv[2] in PROFILES:
         with trial(sys.argv[2]) as session:
-            print("Disposable local BookOrbit. Press C, browse OPDS and download The Tide Clock.")
+            print("Disposable local BookOrbit. Open BookOrbit, browse OPDS and download The Tide Clock.")
             subprocess.run([*session.args, "--book", session.start], env=session.env, check=True)
     else:
         unittest.main()

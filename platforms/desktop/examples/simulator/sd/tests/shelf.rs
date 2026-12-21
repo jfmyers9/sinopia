@@ -34,7 +34,7 @@ fn visible(actual: &[u8], text: &str) {
 }
 
 #[test]
-fn keyboard_hints_fit_both_shelves_and_return_from_actions() {
+fn touch_and_keyboard_hints_fit_both_shelves_and_return_from_actions() {
     for device in [Device::X4Pro, Device::Waveshare] {
         let root = card();
         let mut panel = Footers::default();
@@ -42,10 +42,7 @@ fn keyboard_hints_fit_both_shelves_and_return_from_actions() {
         run(device, root.path(), &mut panel, keys.into_iter()).unwrap();
         let frames = panel.0;
         assert_eq!(frames.len(), 5);
-        visible(
-            &frames[1],
-            "C BookOrbit · Enter open · M actions · Esc back",
-        );
+        visible(&frames[1], "C BookOrbit · Tap to open · Hold for actions");
         visible(&frames[2], "Esc back");
         assert_eq!(frames[1], frames[3]);
         assert_eq!(frames[0], frames[4]);

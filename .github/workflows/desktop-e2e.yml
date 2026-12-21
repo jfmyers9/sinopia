@@ -38,6 +38,10 @@ jobs:
         run: |
           xvfb-run -a -s '-screen 0 1024x1000x24' \
             python3 -B tests/conformance/setup.py -v Setup.test_keyboard
+      - name: Tap the reader, typography controls and BookOrbit keyboard
+        run: |
+          SINOPIA_TEST_WINDOW=1 xvfb-run -a -s '-screen 0 1024x1000x24' \
+            python3 -B tests/conformance/touch.py -v Touch.test_window Touch.test_x11
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

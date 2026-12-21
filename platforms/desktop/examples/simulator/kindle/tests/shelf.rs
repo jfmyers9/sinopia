@@ -14,7 +14,7 @@ fn shelf_shortcut_and_empty_instructions_follow_host_support() -> io::Result<()>
         let (page, footer) = if connected {
             (
                 "C BookOrbit  ·  Page 1",
-                "↑↓ Move   Enter Open   M Actions   Esc Exit",
+                "Tap to open  ·  Hold for actions  ·  Swipe to move",
             )
         } else {
             ("Page 1", "↑↓ Move   Menu Actions   Select Open   Back Exit")
@@ -44,7 +44,7 @@ fn shelf_shortcut_and_empty_instructions_follow_host_support() -> io::Result<()>
         let (shortcut, detail, footer) = if connected {
             (
                 "C BookOrbit",
-                "Press C to browse and download books.",
+                "Use BookOrbit to browse and download books.",
                 "Esc Exit",
             )
         } else {

@@ -24,6 +24,7 @@ jobs:
       - run: python3 -B tests/conformance/simulator.py -v
       - run: python3 -B tests/conformance/bookorbit.py -v
       - run: python3 -B tests/conformance/setup.py -v
+      - run: python3 -B tests/conformance/touch.py -v
       - name: Check the opt-out window build
         run: cargo test --locked -p sinopia --no-default-features --features window --example simulator
       - run: cargo test --locked -p sinopia --no-default-features --example dictionary

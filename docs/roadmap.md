@@ -28,7 +28,7 @@ coordinates. Only the host manages contacts, scaling and time.
 | Hardware | SD simulator and ESP32 adapter | Portrait and landscape reading, Aa, tools, library and action routing |
 | Kindle | Paperwhite simulator and Kindle adapter | Both profiles support shelf, page, Aa and tools gestures |
 | Web | Web reader and browser tests | Touch page navigation and long-press lookup with accessible alternatives |
-| Integration | Shared gesture and row geometry, device shelf Actions, simulator Key, replay, CI and docs | Pointer-only connected reading with disposable accounts, cross-host checks and rejected refreshes |
+| Integration | Shared gesture and row geometry, device shelf Actions, simulator Key and final shelf hints after handoff, replay, CI and docs | Pointer-only connected reading with disposable accounts, cross-host checks and rejected refreshes |
 
 ## Round fifteen · Discoverability and in-app BookOrbit setup · integrated
 
