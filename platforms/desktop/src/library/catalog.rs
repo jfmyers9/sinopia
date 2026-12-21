@@ -3,7 +3,7 @@ use super::{
     recent::Recent,
 };
 use sinopia_core::{BookId, Frame, Input};
-use sinopia_storage::library::{Availability, Book, Folder};
+use sinopia_storage::library::{Availability, Book, Folder, PagedSelection};
 use std::{
     collections::HashSet,
     num::NonZeroUsize,
@@ -37,9 +37,10 @@ pub struct Catalog {
     favourites: Favourites,
     pub filtered: bool,
     return_focus: Option<Selection>,
+    // The desktop owns the sort/filter index. Navigation only needs its length.
     rows: Vec<usize>,
+    navigation: PagedSelection,
     pub order: Order,
-    pub focus: usize,
     pub scanning: bool,
     pub message: Option<String>,
     // A fresh list starts at the top of the final ordering unless the
@@ -74,7 +75,7 @@ impl Catalog {
             return_focus: None,
             rows: Vec::new(),
             order: Order::Continue,
-            focus: 0,
+            navigation: PagedSelection::new(0, NonZeroUsize::new(PAGE).unwrap()),
             scanning: true,
             message,
             moved: false,
@@ -92,7 +93,8 @@ impl Catalog {
     }
 
     pub fn selected(&self) -> Option<&Book<PathBuf>> {
-        self.rows.get(self.focus).map(|&i| &self.books()[i])
+        let index = self.navigation.selected()?;
+        Some(&self.books()[self.rows[index]])
     }
 
     fn selection(&self) -> Option<Selection> {
@@ -106,15 +108,13 @@ impl Catalog {
     }
 
     pub fn page(&self) -> impl Iterator<Item = &Book<PathBuf>> {
-        let first = self.focus / PAGE * PAGE;
-        self.rows[first..]
+        self.rows[self.navigation.visible()]
             .iter()
-            .take(PAGE)
             .map(|&i| &self.books()[i])
     }
 
-    pub fn pages(&self) -> usize {
-        self.rows.len().div_ceil(PAGE).max(1)
+    pub fn navigation(&self) -> &PagedSelection {
+        &self.navigation
     }
 
     pub fn is_recent(&self, book: &Book<PathBuf>) -> bool {
@@ -146,7 +146,7 @@ impl Catalog {
         } else if let Some(original) = self.return_focus.take() {
             selected = Some(original);
         }
-        self.reorder(selected);
+        self.reorder(selected, 0);
     }
 
     pub fn toggle_favourite(&mut self, frame: &Frame) {
@@ -177,9 +177,7 @@ impl Catalog {
         self.moved = true;
         if self.filtered {
             // Removal selects the successor, or the preceding book at EOF.
-            let index = self.focus;
-            self.reorder(None);
-            self.focus = index.min(self.rows.len().saturating_sub(1));
+            self.reorder(None, self.navigation.selected().unwrap_or(0));
             self.return_focus = self.rows.is_empty().then_some(Selection {
                 key: Some(id.to_string()),
                 path,
@@ -187,7 +185,7 @@ impl Catalog {
         }
     }
 
-    fn reorder(&mut self, selection: Option<Selection>) {
+    fn reorder(&mut self, selection: Option<Selection>, fallback: usize) {
         let books = self.books();
         // A rescan can retain the old, identified text row as missing
         // until its newly named copy is opened and resolved by the reader.
@@ -244,7 +242,8 @@ impl Catalog {
                         .position(|&i| books[i].locations.contains(&selected.path))
                 })
         });
-        self.focus = focus.unwrap_or(0);
+        self.navigation
+            .restore(rows.len(), focus.unwrap_or(fallback));
         self.rows = rows;
     }
 
@@ -270,6 +269,7 @@ impl Catalog {
                             self.rows.push(i);
                         }
                     }
+                    self.navigation.resize(self.rows.len());
                 }
                 return true;
             }
@@ -288,7 +288,7 @@ impl Catalog {
             }
         }
         self.scanning = false;
-        self.reorder(selected);
+        self.reorder(selected, 0);
         true
     }
 
@@ -296,9 +296,7 @@ impl Catalog {
         self.folder.cancel();
         self.recent.cancel_scan();
         self.rows.truncate(self.folder.library().len());
-        if self.rows.is_empty() {
-            self.focus = 0;
-        }
+        self.navigation.resize(self.rows.len());
         self.moved = self.selected().is_some();
         self.scanning = true;
         self.message = None;
@@ -311,21 +309,26 @@ impl Catalog {
             Order::Author => Order::Continue,
         };
         self.moved = true;
-        self.reorder(self.selection());
+        self.reorder(self.selection(), 0);
     }
 
-    pub fn step(&mut self, input: Input, count: usize) -> bool {
-        let previous = self.focus;
-        self.focus = match input {
-            Input::Previous => self.focus.saturating_sub(count),
-            Input::Next => (self.focus + count).min(self.rows.len().saturating_sub(1)),
-        };
+    pub fn step(&mut self, input: Input) -> bool {
+        let changed = self.navigation.step(input);
+        self.after_move(changed)
+    }
+
+    pub fn turn_page(&mut self, input: Input) -> bool {
+        let changed = self.navigation.turn_page(input);
+        self.after_move(changed)
+    }
+
+    fn after_move(&mut self, changed: bool) -> bool {
         self.moved = true;
-        if self.focus != previous {
+        if changed {
             self.return_focus = None;
         }
         let cleared = self.message.take().is_some();
-        previous != self.focus || cleared
+        changed || cleared
     }
 
     pub fn opened(&mut self, path: &Path, id: BookId) {
@@ -347,9 +350,12 @@ impl Catalog {
                 "Recent order unsaved".into()
             });
         self.moved = true;
-        self.reorder(Some(Selection {
-            key: Some(id.to_string()),
-            path: path.to_owned(),
-        }));
+        self.reorder(
+            Some(Selection {
+                key: Some(id.to_string()),
+                path: path.to_owned(),
+            }),
+            0,
+        );
     }
 }

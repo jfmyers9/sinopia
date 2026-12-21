@@ -8,6 +8,9 @@ use alloc::{
 };
 use sinopia_core::{BookId, Publication};
 
+mod selection;
+pub use selection::PagedSelection;
+
 #[cfg(feature = "filesystem")]
 mod folder;
 #[cfg(feature = "filesystem")]

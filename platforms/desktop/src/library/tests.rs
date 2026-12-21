@@ -1,6 +1,6 @@
 use super::*;
 use crate::{progress::statistics::Statistics, typography::Typography};
-use catalog::Order;
+use catalog::{Order, PAGE};
 use sinopia_core::{EpubLimits, PixelFormat, controls::Command::*};
 use sinopia_storage::FileProgressStore;
 use std::{
@@ -102,7 +102,7 @@ fn continue_reading_survives_restart_and_rename_in_both_orientations() {
         app.command(Back, &frame);
         assert!(app.reader.is_none());
         assert_eq!(app.catalog.selected().unwrap().title, "The Tide Clock");
-        assert_eq!(app.catalog.focus, 0);
+        assert_eq!(app.catalog.navigation().selected(), Some(0));
         assert_eq!(app.command(Back, &frame), Change::Exit);
         drop(app);
 
@@ -147,16 +147,19 @@ fn navigation_during_scan_sort_and_return_preserves_selected_book() {
     let mut app = temp.browser();
     assert!(app.advance());
     assert!(app.catalog.scanning);
-    assert_eq!(app.catalog.pages(), 2);
+    assert_eq!(app.catalog.navigation().page_count(), 2);
     app.command(Right, &frame);
-    assert_eq!(app.catalog.focus, PAGE);
+    assert_eq!(app.catalog.navigation().selected(), Some(PAGE));
     let selected = app.catalog.selected().unwrap().locations.clone();
     while app.advance() {}
-    assert_eq!(app.catalog.pages(), 18usize.div_ceil(PAGE));
+    assert_eq!(
+        app.catalog.navigation().page_count(),
+        18usize.div_ceil(PAGE)
+    );
     assert_eq!(app.catalog.selected().unwrap().locations, selected);
     app.shortcut(Shortcut::Order, &frame);
     assert!(app.catalog.order == Order::Title);
-    for _ in 0..app.catalog.pages() {
+    for _ in 0..app.catalog.navigation().page_count() {
         app.command(Left, &frame);
     }
     assert_eq!(app.catalog.selected().unwrap().title, "entry-00.txt");
@@ -168,21 +171,21 @@ fn navigation_during_scan_sort_and_return_preserves_selected_book() {
     );
     app.command(Select, &frame);
     app.command(Back, &frame);
-    assert_eq!(app.catalog.focus, PAGE + 1);
+    assert_eq!(app.catalog.navigation().selected(), Some(PAGE + 1));
     app.shortcut(Shortcut::Order, &frame);
     assert!(app.catalog.order == Order::Author);
     assert_eq!(
         app.catalog.selected().unwrap().title,
         format!("entry-{:02}.txt", PAGE + 1)
     );
-    for _ in 0..app.catalog.pages() {
+    for _ in 0..app.catalog.navigation().page_count() {
         app.command(Left, &frame);
     }
     assert_eq!(app.catalog.selected().unwrap().author, "Sinopia");
     app.shortcut(Shortcut::Order, &frame);
     assert!(app.catalog.order == Order::Continue);
     assert_eq!(app.catalog.selected().unwrap().author, "Sinopia");
-    for _ in 0..app.catalog.pages() {
+    for _ in 0..app.catalog.navigation().page_count() {
         app.command(Left, &frame);
     }
     assert_eq!(
@@ -251,7 +254,7 @@ fn retry_an_empty_folder_and_open_another_copy_if_the_first_disappears() {
     app.command(Select, &frame);
     assert!(app.reader.is_some());
     app.command(Back, &frame);
-    assert_eq!(app.catalog.focus, 0);
+    assert_eq!(app.catalog.navigation().selected(), Some(0));
 }
 
 #[test]
@@ -274,7 +277,7 @@ fn interrupted_rescan_retains_text_order_after_restart() {
     app.advance();
     fs::rename(temp.books(), temp.0.join("removed")).unwrap();
     while app.advance() {}
-    assert_eq!(app.catalog.focus, 0);
+    assert_eq!(app.catalog.navigation().selected(), Some(0));
     assert_eq!(app.catalog.selected().unwrap().title, format!("{PAGE}.txt"));
 }
 
@@ -331,7 +334,7 @@ fn favourites_survive_rename_rescan_restart_and_filtering() {
         let unmarked = draw(&app, &mut frame);
         assert_eq!(press(&mut app, "f", &frame), Change::Redraw);
         assert_ne!(unmarked, draw(&app, &mut frame));
-        assert_eq!(app.catalog.focus, 2);
+        assert_eq!(app.catalog.navigation().selected(), Some(2));
         press(&mut app, "V", &frame);
         draw(&app, &mut frame);
         assert_eq!(app.catalog.page().count(), 1);
@@ -344,7 +347,7 @@ fn favourites_survive_rename_rescan_restart_and_filtering() {
             [root.join("moved.epub")]
         );
         press(&mut app, "v", &frame);
-        assert_eq!(app.catalog.focus, 2);
+        assert_eq!(app.catalog.navigation().selected(), Some(2));
         app.command(Up, &frame);
         press(&mut app, "v", &frame);
         press(&mut app, "v", &frame);
@@ -377,17 +380,17 @@ fn favourites_survive_rename_rescan_restart_and_filtering() {
         assert_eq!(page, draw(&app, &mut frame));
         app.command(Back, &frame);
         assert!(app.catalog.filtered);
-        assert_eq!(app.catalog.focus, 0);
+        assert_eq!(app.catalog.navigation().selected(), Some(0));
         assert_eq!(app.catalog.selected().unwrap().id, Some(id));
         app.shortcut(Shortcut::Order, &frame);
-        assert_eq!(app.catalog.focus, 1);
+        assert_eq!(app.catalog.navigation().selected(), Some(1));
         app.shortcut(Shortcut::Order, &frame);
-        assert_eq!(app.catalog.focus, 0);
+        assert_eq!(app.catalog.navigation().selected(), Some(0));
         press(&mut app, "f", &frame);
         assert_eq!(app.catalog.selected().unwrap().title, "c.txt");
         press(&mut app, "f", &frame);
         assert!(app.catalog.selected().is_none());
-        assert_eq!(app.catalog.pages(), 1);
+        assert_eq!(app.catalog.navigation().page_count(), 1);
         let empty = draw(&app, &mut frame);
         press(&mut app, "v", &frame);
         assert_eq!(app.catalog.selected().unwrap().title, "c.txt");
@@ -435,16 +438,16 @@ fn favourites_filter_never_leaks_unmarked_preview_rows_and_clamps_focus() {
             );
         }
     }
-    assert_eq!(app.catalog.pages(), 2);
+    assert_eq!(app.catalog.navigation().page_count(), 2);
     app.command(Right, &frame);
-    assert_eq!(app.catalog.focus, PAGE);
+    assert_eq!(app.catalog.navigation().selected(), Some(PAGE));
     press(&mut app, "F", &frame);
-    assert_eq!(app.catalog.focus, PAGE - 1);
-    assert_eq!(app.catalog.pages(), 1);
+    assert_eq!(app.catalog.navigation().selected(), Some(PAGE - 1));
+    assert_eq!(app.catalog.navigation().page_count(), 1);
     assert_eq!(app.catalog.page().count(), PAGE);
     press(&mut app, "r", &frame);
     while app.advance() {}
-    assert_eq!(app.catalog.focus, PAGE - 1);
+    assert_eq!(app.catalog.navigation().selected(), Some(PAGE - 1));
 }
 
 #[test]
@@ -465,7 +468,7 @@ fn favourites_retry_preserves_previous_file_and_focused_row() {
     fs::create_dir(&blocked).unwrap();
     press(&mut app, "f", &frame);
     assert!(app.catalog.message.as_ref().unwrap().contains("retry"));
-    assert_eq!(app.catalog.focus, 1);
+    assert_eq!(app.catalog.navigation().selected(), Some(1));
     assert!(!app.catalog.is_favourite(app.catalog.selected().unwrap()));
     assert_eq!(fs::read(&file).unwrap(), previous);
     fs::remove_dir(blocked).unwrap();
@@ -499,4 +502,95 @@ fn favourites_keep_the_live_text_row_on_an_in_place_rename() {
     while app.advance() {}
     assert_eq!(app.catalog.selected().unwrap().title, "new.txt");
     assert_eq!(app.catalog.page().count(), 2);
+}
+
+#[test]
+fn paged_navigation_needs_no_heap_for_virtual_or_desktop_rows() {
+    use sinopia_storage::library::PagedSelection;
+    use std::{hint::black_box, num::NonZeroUsize};
+
+    let page_size = NonZeroUsize::new(PAGE).unwrap();
+    assert_eq!(size_of::<PagedSelection>(), 3 * size_of::<usize>());
+    let virtual_list = allocation_counter::measure(|| {
+        let len = black_box(usize::MAX);
+        let mut nav = PagedSelection::new(len, page_size);
+        nav.restore(len, len - 2);
+        assert!(nav.turn_page(Input::Next));
+        assert_eq!(nav.selected(), Some(len - 1));
+        assert_eq!(nav.visible().end, len);
+        assert!(nav.step(Input::Previous));
+        assert!(nav.turn_page(Input::Previous));
+        nav.resize(0);
+        assert!(nav.visible().is_empty());
+        nav.restore(len, len / 2);
+        assert!(nav.visible().len() <= PAGE);
+        black_box(nav);
+    });
+    assert_eq!(virtual_list.count_total, 0);
+
+    // Exclude the filesystem, desktop ordering index and rendering. Exercise
+    // the actual input path and read only the borrowed rows on each page.
+    let temp = LibraryDir::new();
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    let len = 2 * PAGE + 1;
+    for i in 0..len {
+        fs::write(temp.books().join(format!("{i:02}.txt")), []).unwrap();
+    }
+    let mut app = temp.browser();
+    while app.advance() {}
+    let desktop = allocation_counter::measure(|| {
+        for (command, expected) in [
+            (Down, 1),
+            (Right, PAGE + 1),
+            (Turn(Input::Next), len - 1),
+            (Right, len - 1),
+            (Turn(Input::Previous), PAGE),
+            (Up, PAGE - 1),
+            (Left, 0),
+        ] {
+            app.command(command, &frame);
+            let nav = app.catalog.navigation();
+            assert_eq!(nav.selected(), Some(expected));
+            assert_eq!(app.catalog.page().count(), nav.visible().len());
+            assert_eq!(
+                app.catalog.page().nth(nav.focus_in_page().unwrap()),
+                app.catalog.selected()
+            );
+        }
+    });
+    assert_eq!(desktop.count_total, 0);
+}
+
+#[test]
+fn rescan_and_empty_favourites_restore_the_selected_book_on_its_new_page() {
+    let temp = LibraryDir::new();
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    for i in 0..2 * PAGE {
+        fs::write(temp.books().join(format!("book-{i:02}.txt")), []).unwrap();
+    }
+    let mut app = temp.browser();
+    assert!(app.advance());
+    app.command(Right, &frame);
+    app.shortcut(Shortcut::Rescan, &frame);
+    assert_eq!(app.catalog.navigation().visible(), 0..0);
+    assert!(app.catalog.selected().is_none());
+    while app.advance() {}
+
+    app.command(Right, &frame);
+    app.command(Up, &frame);
+    let selected = app.catalog.selected().unwrap().locations.clone();
+    press(&mut app, "v", &frame);
+    assert_eq!(app.catalog.navigation().focus_in_page(), None);
+    assert!(app.catalog.page().next().is_none());
+    app.command(Right, &frame);
+    fs::write(temp.books().join("a.txt"), []).unwrap();
+    press(&mut app, "r", &frame);
+    while app.advance() {
+        assert!(app.catalog.navigation().selected().is_none());
+        assert_eq!(app.catalog.page().count(), 0);
+    }
+    press(&mut app, "v", &frame);
+    assert_eq!(app.catalog.selected().unwrap().locations, selected);
+    assert_eq!(app.catalog.navigation().visible(), PAGE..2 * PAGE);
+    assert_eq!(app.catalog.navigation().focus_in_page(), Some(0));
 }
