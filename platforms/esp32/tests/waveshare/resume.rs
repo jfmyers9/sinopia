@@ -19,6 +19,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "dictionary.rs"]
+mod dictionary;
 #[path = "overview.rs"]
 mod overview;
 #[path = "sync.rs"]
