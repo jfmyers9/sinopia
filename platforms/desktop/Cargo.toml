@@ -13,15 +13,26 @@ workspace = true
 [features]
 default = ["window"]
 window = ["dep:softbuffer", "dep:winit"]
+networking = ["dep:base64", "dep:roxmltree", "dep:tempfile", "dep:ureq", "dep:url"]
 
 [dependencies]
 sinopia-storage = { workspace = true, features = ["filesystem"] }
 sinopia-core.workspace = true
+base64 = { version = "0.23", optional = true }
+roxmltree = { version = "0.21", optional = true }
+tempfile = { version = "3", optional = true }
+ureq = { version = "3.4", optional = true, default-features = false, features = ["rustls"] }
+url = { version = "2.5", optional = true }
 softbuffer = { version = "0.4.6", optional = true, default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 winit = { version = "0.30.12", optional = true }
 
 [dev-dependencies]
 allocation-counter = "0.8"
+ctrlc = "3.5"
+
+[[example]]
+name = "opds"
+required-features = ["networking"]
 
 [[bench]]
 name = "memory"
