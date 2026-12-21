@@ -75,8 +75,8 @@ fn aa_survives_restart_reordered_fonts_cache_loss_and_a_missing_font() {
         };
         let anchor = {
             let typography = fixture.load(&frame, Overrides::default());
-            assert_eq!(typography.font_count(), 2);
-            assert_eq!(typography.font_name(1), "Reader Serif");
+            assert_eq!(typography.font_count(), 3);
+            assert_eq!(typography.font_name(2), "Reader Serif");
             let mut screen = fixture.epub(&typography, &frame);
             assert_eq!(screen.handle(Right, &frame), Ok(Change::Turned));
             let anchor = screen.anchor();
@@ -86,7 +86,9 @@ fn aa_survives_restart_reordered_fonts_cache_loss_and_a_missing_font() {
                 .unwrap();
             screen.render(&mut frame, DEFAULT_FONT).unwrap();
             let page = frame.pixels().to_vec();
-            for command in [Menu, Right, Down, Right, Down, Left, Down, Right, Down] {
+            for command in [
+                Menu, Right, Down, Right, Right, Down, Left, Down, Right, Down,
+            ] {
                 screen.handle(command, &frame).unwrap();
             }
             screen.render(&mut frame, DEFAULT_FONT).unwrap();
@@ -94,10 +96,10 @@ fn aa_survives_restart_reordered_fonts_cache_loss_and_a_missing_font() {
             assert_eq!(frame.pixels().len(), 48000);
             assert!(!fixture.0.join(FILE).exists());
             assert_eq!(screen.handle(Select, &frame), Ok(Change::Reflow));
-            assert_eq!(screen.settings(), TypeSettings { font: 1, style });
+            assert_eq!(screen.settings(), TypeSettings { font: 2, style });
             assert_eq!(
                 read_settings(&fixture.0),
-                Some((style, Some(custom.clone())))
+                Some((style, Face::File(custom.clone())))
             );
             assert_passage(&screen, anchor);
             // Repeated changes use the initial byte even when the new page starts earlier.
@@ -117,16 +119,16 @@ fn aa_survives_restart_reordered_fonts_cache_loss_and_a_missing_font() {
             }
             let typography = fixture.load(&frame, Overrides::default());
             let mut screen = fixture.epub(&typography, &frame);
-            assert_eq!(screen.settings(), TypeSettings { font: 2, style });
+            assert_eq!(screen.settings(), TypeSettings { font: 3, style });
             assert_passage(&screen, anchor);
             for command in [Menu, Left, Down, Left, Back] {
                 screen.handle(command, &frame).unwrap();
             }
             assert_eq!(
                 read_settings(&fixture.0),
-                Some((style, Some(custom.clone())))
+                Some((style, Face::File(custom.clone())))
             );
-            assert_eq!(screen.settings(), TypeSettings { font: 2, style });
+            assert_eq!(screen.settings(), TypeSettings { font: 3, style });
         }
         fs::remove_file(custom).unwrap();
         let typography = fixture.load(&frame, Overrides::default());
@@ -157,9 +159,10 @@ fn explicit_options_override_individual_fields_but_only_apply_writes_them() {
         margin: 18,
         line_gap: 12,
     };
-    save_settings(&fixture.0, saved, None).unwrap();
+    save_settings(&fixture.0, saved, "").unwrap();
     let overrides = Overrides {
         per_book: false,
+        builtin: None,
         font: Some(custom.clone()),
         size: Some(26),
         line_gap: Some(0),
@@ -172,20 +175,20 @@ fn explicit_options_override_individual_fields_but_only_apply_writes_them() {
         margin: 18,
         line_gap: 0,
     };
-    assert_eq!(screen.settings(), TypeSettings { font: 1, style });
+    assert_eq!(screen.settings(), TypeSettings { font: 2, style });
     screen.handle(Menu, &frame).unwrap();
     screen.handle(Back, &frame).unwrap();
-    assert_eq!(read_settings(&fixture.0), Some((saved, None)));
+    assert_eq!(read_settings(&fixture.0), Some((saved, Face::Builtin(0))));
     screen.handle(Menu, &frame).unwrap();
     assert_eq!(screen.handle(Select, &frame), Ok(Change::Closed));
-    assert_eq!(read_settings(&fixture.0), Some((style, Some(custom))));
+    assert_eq!(read_settings(&fixture.0), Some((style, Face::File(custom))));
     let reopened = fixture.load(&frame, Overrides::default());
     let mut next = text(&reopened, &frame);
     assert_eq!(next.settings(), screen.settings());
-    for command in [Menu, Down, Left, Select] {
+    for command in [Menu, Down, Right, Select] {
         next.handle(command, &frame).unwrap();
     }
-    assert_eq!(read_settings(&fixture.0), Some((style, None)));
+    assert_eq!(read_settings(&fixture.0), Some((style, Face::Builtin(0))));
 }
 
 #[test]
@@ -202,7 +205,7 @@ fn corrupt_preferences_invalid_fonts_and_write_failures_leave_the_book_readable(
     }
     let invalid = fixture.0.join("broken.ttf");
     fs::write(&invalid, b"broken font").unwrap();
-    save_settings(&fixture.0, TextStyle::new(25), Some(&invalid)).unwrap();
+    save_settings(&fixture.0, TextStyle::new(25), invalid.to_str().unwrap()).unwrap();
     let typography = fixture.load(&frame, Overrides::default());
     let mut screen = text(&typography, &frame);
     assert_eq!(
@@ -251,7 +254,7 @@ fn library_applies_settings_by_content_before_resume_across_restart_and_rename()
         )
         .unwrap();
         let global = TextStyle::new(24);
-        save_settings(&fixture.0, global, None).unwrap();
+        save_settings(&fixture.0, global, "").unwrap();
         let progress = || FileProgressStore::new(fixture.0.join("progress"));
         let cache = || Some(FileCache::open(fixture.0.join("cache")).unwrap());
         let types = fixture.load(&frame, per_book());
@@ -272,7 +275,13 @@ fn library_applies_settings_by_content_before_resume_across_restart_and_rename()
         for (id, view, step) in [(a, &mut first, Right), (b, &mut second, Left)] {
             assert_eq!(view.command(Right, &frame), Change::Turned);
             let saved = progress().load(id).unwrap().unwrap();
-            for command in [Menu, step, step, Down, Down, step, Down, step] {
+            for command in [Menu, step, step, Down] {
+                view.command(command, &frame);
+            }
+            if id == b {
+                view.command(Right, &frame); // The renamed EPUB uses Sans.
+            }
+            for command in [Down, step, Down, step] {
                 view.command(command, &frame);
             }
             assert_eq!(view.command(Select, &frame), Change::Reflow);
@@ -281,8 +290,8 @@ fn library_applies_settings_by_content_before_resume_across_restart_and_rename()
             view.draw(&mut frame);
             pages.push(frame.pixels().to_vec());
         }
-        assert_eq!(read_settings(&fixture.0), Some((global, None)));
-        for (id, size, margin, line_gap) in [(a, 26, 31, 7), (b, 22, 29, 5)] {
+        assert_eq!(read_settings(&fixture.0), Some((global, Face::Builtin(0))));
+        for (id, face, size, margin, line_gap) in [(a, 0, 26, 31, 7), (b, 1, 22, 29, 5)] {
             let style = TextStyle {
                 font_size: size,
                 margin,
@@ -290,7 +299,7 @@ fn library_applies_settings_by_content_before_resume_across_restart_and_rename()
             };
             assert_eq!(
                 read_settings(&book_dir(&fixture.0, id)),
-                Some((style, None))
+                Some((style, Face::Builtin(face)))
             );
         }
         drop((first, second));
@@ -331,7 +340,7 @@ fn per_book_explicit_overrides_cancel_external_font_and_fallback() {
     let frame = Frame::new(480, 800, 384000).unwrap();
     let fixture = Fixture::new();
     let global = TextStyle::new(21);
-    save_settings(&fixture.0, global, None).unwrap();
+    save_settings(&fixture.0, global, "").unwrap();
     let custom = fixture.0.join("External font.ttf");
     fs::write(&custom, DEFAULT_FONT).unwrap();
     let options = Overrides {
@@ -351,7 +360,10 @@ fn per_book_explicit_overrides_cancel_external_font_and_fallback() {
     reader.handle(Menu, &frame).unwrap();
     assert_eq!(reader.handle(Select, &frame), Ok(Change::Closed));
     let saved = reader.settings().style;
-    assert_eq!(read_settings(&record), Some((saved, Some(custom.clone()))));
+    assert_eq!(
+        read_settings(&record),
+        Some((saved, Face::File(custom.clone())))
+    );
     let other_options = Overrides {
         line_gap: Some(13),
         ..per_book()
@@ -361,18 +373,21 @@ fn per_book_explicit_overrides_cancel_external_font_and_fallback() {
     assert_eq!(
         reader.settings(),
         TypeSettings {
-            font: 1,
+            font: 2,
             style: TextStyle {
                 line_gap: 13,
                 ..saved
             }
         }
     );
-    assert_eq!(restarted.font_name(1), "External font");
+    assert_eq!(restarted.font_name(2), "External font");
     for command in [Menu, Right, Down, Down, Down, Down, Down, Select] {
         reader.handle(command, &frame).unwrap();
     }
-    assert_eq!(read_settings(&record), Some((saved, Some(custom.clone()))));
+    assert_eq!(
+        read_settings(&record),
+        Some((saved, Face::File(custom.clone())))
+    );
     let another = fixture.0.join("Explicit.ttf");
     fs::write(&another, DEFAULT_FONT).unwrap();
     let cli = fixture.load(
@@ -412,7 +427,7 @@ fn per_book_explicit_overrides_cancel_external_font_and_fallback() {
         let fallback = fixture.load(&frame, per_book());
         assert_eq!(text(&fallback, &frame).settings().style, global);
     }
-    assert_eq!(read_settings(&fixture.0), Some((global, None)));
+    assert_eq!(read_settings(&fixture.0), Some((global, Face::Builtin(0))));
 }
 
 #[test]
@@ -449,7 +464,7 @@ fn failed_book_write_is_session_local_and_does_not_touch_the_global_record() {
     let frame = Frame::new(480, 800, 384000).unwrap();
     let fixture = Fixture::new();
     let global = TextStyle::new(23);
-    save_settings(&fixture.0, global, None).unwrap();
+    save_settings(&fixture.0, global, "").unwrap();
     fs::write(
         fixture.0.join("books"),
         b"cannot create a subdirectory here",
@@ -463,7 +478,192 @@ fn failed_book_write_is_session_local_and_does_not_touch_the_global_record() {
     assert_eq!(book.handle(Right, &frame), Ok(Change::Turned));
     assert_eq!(text(&types, &frame).size(), 24);
     assert_eq!(fixture.epub(&types, &frame).settings().style, global);
-    assert_eq!(read_settings(&fixture.0), Some((global, None)));
+    assert_eq!(read_settings(&fixture.0), Some((global, Face::Builtin(0))));
     let restarted = fixture.load(&frame, per_book());
     assert_eq!(text(&restarted, &frame).settings().style, global);
+}
+
+#[test]
+fn bundled_aa_reflows_cancels_and_reopens_the_exact_passage() {
+    for (width, height) in [(480, 800), (800, 480)] {
+        let mut frame = Frame::with_format(width, height, PixelFormat::Mono1, 48_000).unwrap();
+        let fixture = Fixture::new();
+        let types = fixture.load(&frame, Overrides::default());
+        assert_eq!(types.font_count(), 2);
+        assert_eq!(types.font_name(0), "Liberation Serif");
+        assert_eq!(types.font_name(1), "Liberation Sans");
+        assert!(types.layout().0 == DEFAULT_FONT);
+        let mut book = fixture.epub(&types, &frame);
+        assert_eq!(book.handle(Right, &frame), Ok(Change::Turned));
+        let anchor = book.anchor();
+        let mut progress = FileProgressStore::new(fixture.0.join("progress"));
+        progress.save(book.reader().book_id(), anchor).unwrap();
+        book.render(&mut frame, DEFAULT_FONT).unwrap();
+        let serif = frame.pixels().to_vec();
+
+        for key in [Menu, Down, Right] {
+            book.handle(key, &frame).unwrap();
+        }
+        assert_eq!(book.menu_draft().unwrap().0.font, 1);
+        assert!(!fixture.0.join(FILE).exists());
+        assert_eq!(book.handle(Select, &frame), Ok(Change::Reflow));
+        assert_passage(&book, anchor);
+        book.render(&mut frame, DEFAULT_FONT).unwrap();
+        assert!(frame.pixels() != serif);
+        for key in [Menu, Down, Down, Down, Right, Select] {
+            book.handle(key, &frame).unwrap();
+        }
+        let record = || fs::read_to_string(fixture.0.join(FILE)).unwrap();
+        assert_eq!(record(), "24 30 7\nbuiltin:sans");
+        book.render(&mut frame, DEFAULT_FONT).unwrap();
+        let sans = frame.pixels().to_vec();
+        for key in [Menu, Down, Left, Down, Right, Back] {
+            book.handle(key, &frame).unwrap();
+        }
+        book.render(&mut frame, DEFAULT_FONT).unwrap();
+        assert!(frame.pixels() == sans);
+        assert_eq!(record(), "24 30 7\nbuiltin:sans");
+        assert_passage(&book, anchor);
+
+        // A user file with the same display name must not shadow the built-in.
+        let fonts = fixture.0.join("fonts");
+        fs::create_dir(&fonts).unwrap();
+        fs::write(fonts.join("Liberation Sans.ttf"), DEFAULT_FONT).unwrap();
+        for cold in [false, true] {
+            if cold {
+                fs::remove_dir_all(fixture.0.join("cache")).unwrap();
+            }
+            let restarted = fixture.load(&frame, Overrides::default());
+            let resumed = fixture.epub(&restarted, &frame);
+            assert_eq!(resumed.settings(), book.settings());
+            assert_passage(&resumed, anchor);
+            resumed.render(&mut frame, DEFAULT_FONT).unwrap();
+            assert!(frame.pixels() == sans);
+        }
+        for key in [Menu, Down, Left, Select] {
+            book.handle(key, &frame).unwrap();
+        }
+        assert_eq!(record(), "24 30 7\nbuiltin:serif");
+        assert_passage(&book, anchor);
+    }
+}
+
+#[test]
+fn explicit_builtin_overrides_legacy_paths_and_book_faces_without_writing() {
+    let fixture = Fixture::new();
+    let frame = Frame::new(480, 800, 384_000).unwrap();
+    let custom = fixture.0.join("Outside.ttf");
+    fs::write(&custom, DEFAULT_FONT).unwrap();
+    let legacy = format!("21 18 4\n{}", custom.display());
+    fs::write(fixture.0.join(FILE), &legacy).unwrap();
+    let types = fixture.load(&frame, per_book());
+    let book = text(&types, &frame);
+    assert_eq!(types.font_name(book.settings().font), "Outside");
+    let record = book_dir(&fixture.0, book.reader().book_id());
+    let style = TextStyle::new(26);
+    for (saved, forced) in [("builtin:sans", 0), ("", 1)] {
+        save_settings(&record, style, saved).unwrap();
+        let before = fs::read(record.join(FILE)).unwrap();
+        let options = Overrides {
+            builtin: Some(forced),
+            ..Default::default()
+        };
+        assert!(options.any());
+        let types = fixture.load(
+            &frame,
+            Overrides {
+                per_book: true,
+                ..options
+            },
+        );
+        assert_eq!(types.layout().1.font_size, 21);
+        assert!(types.layout().0 == types.font_bytes(forced).unwrap());
+        let mut book = text(&types, &frame);
+        assert_eq!(
+            book.settings(),
+            TypeSettings {
+                font: forced,
+                style
+            }
+        );
+        for key in [Menu, Down, Right, Back] {
+            book.handle(key, &frame).unwrap();
+        }
+        assert_eq!(fs::read(record.join(FILE)).unwrap(), before);
+        assert_eq!(fs::read_to_string(fixture.0.join(FILE)).unwrap(), legacy);
+        let plain = fixture.load(&frame, per_book());
+        assert_eq!(text(&plain, &frame).settings().font, 1 - forced);
+    }
+}
+
+#[test]
+fn headless_builtin_matches_explicit_font_and_rejects_invalid_choices() {
+    let frame = Frame::new(480, 800, 384_000).unwrap();
+    let load = |builtin, font| {
+        Typography::load(
+            &frame,
+            24,
+            Overrides {
+                builtin,
+                font,
+                ..Default::default()
+            },
+            None,
+        )
+    };
+    let sans =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts/LiberationSans-Regular.ttf");
+    let default = load(None, None).unwrap();
+    let serif = load(Some(0), None).unwrap();
+    let builtin = load(Some(1), None).unwrap();
+    let file = load(None, Some(sans.clone())).unwrap();
+    assert!(default.layout().0 == DEFAULT_FONT);
+    assert!(default.layout() == serif.layout());
+    assert!(builtin.layout() == file.layout());
+    assert!(builtin.layout().0 != DEFAULT_FONT);
+    assert!(load(Some(2), None).is_err());
+    assert!(load(Some(0), Some(sans)).is_err());
+    assert!(builtin.font_bytes(usize::MAX).is_none());
+}
+
+#[test]
+fn unknown_saved_face_and_invalid_draft_keep_the_last_readable_layout() {
+    let fixture = Fixture::new();
+    let frame = Frame::new(480, 800, 384_000).unwrap();
+    let fonts = fixture.0.join("fonts");
+    fs::create_dir(&fonts).unwrap();
+    let invalid = fonts.join("broken.ttf");
+    fs::write(&invalid, "not a font").unwrap();
+    let record = "28 17 4\nbuiltin:future";
+    fs::write(fixture.0.join(FILE), record).unwrap();
+    let types = fixture.load(&frame, Overrides::default());
+    let mut book = text(&types, &frame);
+    assert_eq!(book.settings().font, 0);
+    assert_eq!(book.size(), 28);
+    let anchor = book.anchor();
+    for key in [Menu, Down, Left] {
+        book.handle(key, &frame).unwrap();
+    }
+    assert_eq!(book.menu_draft().unwrap().0.font, 2);
+    assert_eq!(book.handle(Select, &frame), Ok(Change::Redraw));
+    assert!(book.menu_open());
+    assert_eq!(book.settings().font, 0);
+    assert_passage(&book, anchor);
+    assert_eq!(fs::read_to_string(fixture.0.join(FILE)).unwrap(), record);
+    assert!(
+        Typography::load(
+            &frame,
+            24,
+            Overrides {
+                font: Some(invalid),
+                ..Default::default()
+            },
+            None
+        )
+        .is_err()
+    );
+    book.handle(Left, &frame).unwrap();
+    assert_eq!(book.handle(Select, &frame), Ok(Change::Reflow));
+    assert_eq!(book.settings().font, 1);
+    assert_passage(&book, anchor);
 }
