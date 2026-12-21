@@ -1,54 +1,16 @@
 //! A bounded MRU list. Only a freshly opened reader supplies a progress key.
 //! Text has no ID at discovery time, so a file stamp is a sorting hint only.
+use super::state::{save_records, stamp};
 use sinopia_core::BookId;
 use sinopia_storage::library::{Availability, Book};
 use std::{
     collections::HashMap,
-    env, fs,
-    io::{self, Read, Write},
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
 const LIMIT: usize = 64;
-
-pub fn directory() -> Option<PathBuf> {
-    let configured = |name| {
-        env::var_os(name)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    if let Some(path) =
-        configured("SINOPIA_PROGRESS_DIR").or_else(|| configured("RUSTLE_PROGRESS_DIR"))
-    {
-        return Some(path);
-    }
-    if let Some(root) = configured("XDG_STATE_HOME").filter(|p| p.is_absolute()) {
-        return Some(root.join("sinopia"));
-    }
-    Some(env::home_dir()?.join(if cfg!(target_os = "macos") {
-        "Library/Application Support/Sinopia"
-    } else {
-        ".local/state/sinopia"
-    }))
-}
-
-fn stamp(path: &Path) -> Option<String> {
-    let file = fs::metadata(path).ok()?;
-    let time = file
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_nanos();
-    #[cfg(unix)]
-    let key = {
-        use std::os::unix::fs::MetadataExt;
-        format!("{}-{}", file.dev(), file.ino())
-    };
-    #[cfg(not(unix))]
-    let key = String::new();
-    Some(format!("{key}-{}-{time}", file.len()))
-}
 
 pub struct Recent {
     directory: Option<PathBuf>,
@@ -94,8 +56,8 @@ impl Recent {
 
     // Gather text metadata alongside each batch. Sorting and rendering
     // must never stat an entire folder in response to a key press.
-    pub fn observe(&mut self, books: &[Book<PathBuf>]) {
-        if !self.entries.iter().any(|(_, hint)| !hint.is_empty()) {
+    pub fn observe(&mut self, books: &[Book<PathBuf>], include_text: bool) {
+        if !include_text && !self.entries.iter().any(|(_, hint)| !hint.is_empty()) {
             return;
         }
         for book in books {
@@ -107,6 +69,20 @@ impl Recent {
                 }
             }
         }
+    }
+
+    pub fn text_hint(&self, path: &Path, preview: bool) -> Option<&str> {
+        let stamps = if preview { &self.pending } else { &self.stamps };
+        stamps.get(path).map(String::as_str)
+    }
+
+    pub fn remember_text(&mut self, path: &Path, hint: String, preview: bool) {
+        let stamps = if preview {
+            &mut self.pending
+        } else {
+            &mut self.stamps
+        };
+        stamps.insert(path.to_owned(), hint);
     }
 
     pub fn rank(&self, book: &Book<PathBuf>) -> Option<usize> {
@@ -133,19 +109,6 @@ impl Recent {
         let Some(dir) = &self.directory else {
             return Ok(());
         };
-        fs::create_dir_all(dir)?;
-        let path = dir.join(NAME);
-        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-        let mut file = fs::File::create_new(&temp)?;
-        let result = self
-            .entries
-            .iter()
-            .try_for_each(|(id, hint)| writeln!(file, "{id} {hint}"));
-        drop(file);
-        let result = result.and_then(|()| fs::rename(&temp, path));
-        if result.is_err() {
-            let _ = fs::remove_file(temp);
-        }
-        result
+        save_records(dir, NAME, self.entries.iter().map(|(id, hint)| (id, hint)))
     }
 }

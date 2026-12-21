@@ -37,7 +37,7 @@ impl LibraryDir {
     fn browser<'a>(&'a self) -> Browser<'a, impl FnMut(&Path, &Frame) -> Result<Opened<'a>>> {
         let progress = self.0.join("progress");
         Browser {
-            catalog: Catalog::new(self.books(), Recent::load(Some(self.0.join("state")))),
+            catalog: Catalog::new(self.books(), Some(self.0.join("state"))),
             reader: None,
             open: move |path: &Path, frame: &Frame| {
                 reader::Options {
