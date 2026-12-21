@@ -281,6 +281,40 @@ test('WASM exports only visible EPUB anchors as exact device record bytes', () =
   book.free();
 });
 
+test('position files require a matching EPUB and a canonical record, then an exact visible UTF-8 anchor', () => {
+  const source = new EpubBook(readFileSync('examples/the-tide-clock.epub'));
+  const name = source.book_id + '.position';
+  const bytes = Buffer.from('2:1:19');
+  for (const file of [name.toUpperCase(), '0000000000000000.position', name + '.txt', '../' + name]) {
+    assert.equal(source.position_file(file, bytes), undefined);
+  }
+  for (const record of ['', '1:1:19', '1:-:19', '2:-:19', '2:1:-1', '2:1:+19', '2:01:19',
+    '2:1:019', '2:1:19\n', '2:3:0', '2:1:4294967296', '2:1:18446744073709551616']) {
+    assert.equal(source.position_file(name, Buffer.from(record)), undefined, record);
+  }
+  assert.equal(source.position_file(name, Buffer.from([255])), undefined);
+  const [chapter, byte] = source.position_file(name, bytes);
+  assert.deepEqual([chapter, byte], [1, 19]);
+  const candidate = source.layout(480, 800, 24, 30, 6, chapter);
+  candidate.index_more(100);
+  const writes = [];
+  const storage = { setItem: (key, value) => writes.push([key, value]) };
+  for (const invalid of [17, 18, 999999]) {
+    assert.equal(candidate.restore_anchor(invalid), false);
+    assert.equal(candidate.position_excerpt(invalid), undefined);
+    assert.throws(() => candidate.save_anchor(invalid, storage), /Invalid position/);
+  }
+  assert.ok(candidate.restore_anchor(byte));
+  assert.match(candidate.position_excerpt(byte), /^Dad/);
+  assert.throws(() => candidate.save_anchor(byte, { setItem() { throw Error('Quota'); } }), /Quota/);
+  assert.deepEqual(writes, []);
+  candidate.save_anchor(byte, storage);
+  assert.deepEqual(writes, [['sinopia:progress:' + source.book_id, '2:1:19']]);
+  assert.deepEqual(effects(candidate), [undefined, false, false]);
+  candidate.free();
+  source.free();
+});
+
 test('previous EPUB progress migrates to a direct spine position on first reopen', () => {
   const oldKey = 'rustle:progress:8ba99b939a7053a0';
   const values = new Map([[oldKey, '1:1:22']]);
@@ -374,6 +408,65 @@ test('long streamed chapter supports seeking, reverse transitions and reflow fro
   assert.ok(next.start <= anchor && next.start + Buffer.byteLength(next.content) > anchor);
   next.free();
   reopened.free();
+});
+
+test('review bounds file reads and indexing and releases superseded or cancelled candidates', async t => {
+  const { createPositionReview } = await import(pathToFileURL(resolve(out, 'position.mjs')));
+  const source = new EpubBook(longChapter());
+  const reader = source.layout(480, 800, 24, 30, 6, 0);
+  const original = reader.content;
+  const controls = new Map();
+  function get(id) {
+    if (!controls.has(id)) controls.set(id, {});
+    return controls.get(id);
+  }
+  get('tools').open = true;
+  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const writes = [];
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true, value: { getItem: () => null, setItem: (_, value) => writes.push(value) },
+  });
+  t.after(() => storage ? Object.defineProperty(globalThis, 'localStorage', storage) : delete globalThis.localStorage);
+  const timers = new Set();
+  t.mock.method(globalThis, 'setTimeout', fn => { timers.add(fn); return fn; });
+  t.mock.method(globalThis, 'clearTimeout', fn => timers.delete(fn));
+  t.mock.method(performance, 'now', () => 0);
+  const free = t.mock.method(Reader.prototype, 'free');
+  const index = t.mock.method(Reader.prototype, 'index_more');
+  let applied;
+  const review = createPositionReview({
+    get, current: () => ({ reader, source, anchor: 0 }),
+    layout: chapter => source.layout(480, 800, 24, 30, 6, chapter),
+    apply: next => { applied = next; },
+  });
+  function choose(arrayBuffer, size = 9) {
+    get('position-file').files = [{ name: source.book_id + '.position', size, arrayBuffer }];
+    get('position-file').onchange();
+  }
+  review.show();
+  const oversized = t.mock.fn();
+  choose(oversized, 34);
+  assert.equal(oversized.mock.callCount(), 0);
+  let resolveFile;
+  choose(() => new Promise(resolve => { resolveFile = resolve; }));
+  choose(async () => Buffer.from('2:1:99000'));
+  await Promise.resolve();
+  assert.deepEqual(index.mock.calls.map(c => c.arguments[0]), Array(8).fill(1));
+  assert.equal(get('position-apply').disabled, true);
+  const [stale] = timers;
+  resolveFile(Buffer.from('2:1:0'));
+  await Promise.resolve();
+  assert.equal(get('position-apply').disabled, true);
+  review.dismiss();
+  assert.equal(timers.size, 0);
+  stale();
+  assert.equal(index.mock.callCount(), 8);
+  assert.equal(free.mock.callCount(), 1);
+  assert.equal(reader.content, original);
+  assert.equal(applied, undefined);
+  assert.deepEqual(writes, []);
+  reader.free();
+  source.free();
 });
 
 test('late CRC failure stops lookahead without losing the displayed page', () => {
@@ -667,6 +760,7 @@ test('browser cancels stale restore and chapter work, paints before saving and t
   await import(pathToFileURL(resolve(out, 'reader.js')));
   assert.equal(element('status').textContent, 'Finding your place…');
   assert.equal(element('export-position').disabled, true);
+  assert.equal(element('import-position').disabled, true);
   const exporting = t.mock.method(Reader.prototype, 'export_position');
   element('export-position').onclick();
   assert.equal(exporting.mock.callCount(), 0);
@@ -682,6 +776,7 @@ test('browser cancels stale restore and chapter work, paints before saving and t
   for (let i = 0; i < 50 && !trace.length; i++) run();
   assert.deepEqual(trace, ['paint']);
   assert.equal(element('export-position').disabled, false);
+  assert.equal(element('import-position').disabled, false);
   const reader = render.mock.calls[0].this;
   assert.equal(reader.event, 'Reflow');
   assert.ok(reader.start <= anchor && reader.start + Buffer.byteLength(reader.content) > anchor);

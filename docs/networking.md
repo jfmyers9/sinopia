@@ -182,7 +182,14 @@ hardware memory and card filesystems remain unverified.
 Staging uses no saved paths, progress, settings or caches.
 It leaves copying the file to the device as a separate step.
 
-### Handoff to KOSync (C)
+### KOReader and BookOrbit
+
+Use the [desktop sync example](sync.md) for a manual review. Its
+[transport](../platforms/desktop/examples/sync/transport.rs) pins the
+three protocol routes to one user-selected origin, rejects redirects and
+uses a separate account from OPDS. It checks the parsed headers before
+copying the body and limits each exchange to ten seconds, 16 KiB per
+body, 64 headers and 8 KiB of combined header names and values.
 
 The [networking integration suite](../platforms/desktop/tests/networking.rs)
 uses a test-only adapter to run a BookOrbit pull, recheck and explicit

@@ -137,7 +137,14 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
 @media (max-width: 370px) { header:has(#contents:not([hidden])) .brand { font-size: 0; gap: 0 } }
 
 #reset-book { color: var(--accent); padding: 0 0 0 18px }
-#export-position { margin-top: 10px; width: 100%; border: 1px solid var(--line) }
+#export-position, #import-position { margin-top: 8px; width: 100%; border: 1px solid var(--line) }
+#import-position-panel h3 { margin: 14px 0 4px; font-size: 1rem }
+#import-position-panel p { margin: 4px 0 12px }
+#position-excerpt { margin: 8px 0 16px; padding-inline-start: 12px; border-inline-start: 3px solid var(--accent); font: 18px/1.4 Georgia, serif }
+.position-actions { display: flex; flex-wrap: wrap; gap: 6px }
+.position-actions button { border: 1px solid var(--line) }
+.position-actions:last-child { justify-content: flex-end }
+#position-apply:enabled { background: var(--ink); color: var(--paper) }
 @media (max-height: 540px) {
   #settings { padding: 10px 14px; max-height: calc(100dvh - 66px) }
   .setting { margin-bottom: 6px }

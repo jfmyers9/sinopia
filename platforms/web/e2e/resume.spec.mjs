@@ -238,7 +238,7 @@ test('reopens a saved book with its own settings and one turn after visiting bot
   index.writeUInt32BE(data.length, index.length - 4);
   const info = Buffer.from("StarDict's dict ifo file\nversion=2.4.2\nwordcount=1\nidxfilesize=" +
     index.length + "\nbookname=Small\nsametypesequence=m\n");
-  await dialog.locator('input[type=file]').setInputFiles(
+  await dialog.locator('#dictionary-panel input[type=file]').setInputFiles(
     [['ifo', info], ['idx', index], ['dict', data]].map(([ext, buffer]) =>
       ({ name: 'small.' + ext, mimeType: 'application/octet-stream', buffer })));
   await button('Look up').click();

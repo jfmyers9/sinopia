@@ -220,9 +220,14 @@ Editing the text can give the book a new identity.
   Use the same browser profile, hostname and port to resume, including when
   upgrading from Rustle. Clearing site data removes these records.
 
-Progress stays local to each installation or browser. Developers can
-exercise the [KOSync prototype](tools/koreader/kosync/HANDOFF.md) with
-synthetic positions, including a reviewed restore and undo. In desktop builds
+Progress stays local by default. To compare your place with **KOReader
+or BookOrbit**, use the [desktop sync command](docs/sync.md). It can
+review desktop saves, Web position files, Kindle simulator state and
+mounted ESP32 cards. Restoring or sending progress requires a manually
+verified passage map for that EPUB. There are no bundled real-client
+captures. The command never syncs statistics.
+
+In desktop builds
 with the `networking` feature, use [`sinopia --opds URL DIRECTORY`](docs/networking.md)
 to browse, search supported catalogs and import EPUBs into an existing folder.
 Use [`--opds-device URL DIRECTORY`](docs/networking.md#stage-an-epub-for-kindle-or-the-esp32-s3-reader)

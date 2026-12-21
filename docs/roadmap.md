@@ -6,6 +6,62 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round ten · KOReader and BookOrbit progress sync · integrated
+
+All nine sessions started at `46d5bac` from local `main` at `bf9148a`.
+The [desktop command](sync.md) and device changes landed at `5ab7a59`.
+The combined tree with Web landed at `bd2f312`. Users can compare one
+saved EPUB position with a KOReader sync server or BookOrbit and choose
+which passage to keep. Credentials and HTTP stay on the computer.
+
+The following assignments applied only during round ten.
+Example paths are under `platforms/desktop/examples/sync/`. The example
+uses the existing host protocol dependency and the networking feature.
+
+| Owner | Scope | Acceptance check |
+| --- | --- | --- |
+| KOReader | Standalone KOSync crate and guide. Load a bounded, explicitly client-verified passage map. | Check digest, BookId, exact normalized text and anchor uniqueness in both directions. Reject synthetic fixture files. |
+| Networking | Example `transport.rs` and desktop `networking/`. Connect the protocol sender to the bounded HTTP client. | Pin one HTTPS origin or literal HTTP loopback, isolate credentials, refuse redirects and exercise both services offline. |
+| Reader Experience | Example `review.rs`. Present the review and prompt for a decision and optional undo. | Show safe local and remote details, only offer applicable choices and default to keep on empty input. |
+| Library | Example `local.rs`. Read a bounded EPUB and canonical save, compute the local snapshot and detect changes. | Reject missing or invalid anchors. Check file replacement and both desktop and FAT saves without touching shelf metadata. |
+| Reading Statistics | Desktop `progress.rs` test hook and `progress/sync_tests.rs`. Verify a transferred position across a real reader restart. | Check history, idle and turn accounting before and after transfer and the next real turn. |
+| Dictionaries | Shared device `shelf.rs` and `shelf/`. Add read-only **Sync info** at action index 7 before Back. | Show the selected BookId and saved chapter and byte, including missing or damaged saves. Preserve focus and avoid writes. |
+| Hardware | `platforms/esp32/`. Exercise an offline position transfer and the Sync info screen on the SD host. | Verify button input, FAT saves, actual restart and exact passage with no added turns. Use `Actions::on_fat` for SD backup recovery and document safe card transfer. |
+| Kindle | `platforms/kindle/`. Exercise offline transfer and Sync info on both simulated displays. | Verify selection, exact restart anchor, unchanged history and button-only exit. Document the state directory. |
+| Web | `platforms/web/`. Import a reviewed position for the open EPUB alongside export. | Match filename and anchor, preview and confirm, cancel safely, preserve history and verify reload in Chromium. |
+| Integration | Example `main.rs`, workspace manifests, cross-service tests, documentation and merges. | Recheck both snapshots, test keep, use, undo and push against local servers and run combined platform checks. |
+
+### Parity after round ten
+
+| Host | Workflow and verification |
+| --- | --- |
+| [Desktop](sync.md) | Close the reader. Review the existing save, keep both positions, restore locally with optional undo, or push once. Tests covered changed files and remote records during confirmation, HTTP 202 and missing evidence. |
+| [Web](../platforms/web/README.md#review-a-koreader-or-bookorbit-position) | Download the position, review it on the host and import the resulting file. Check the passage before accepting. Undo lasts until navigation, book replacement or reload. |
+| [Kindle](../platforms/kindle/README.md) | Review the simulator's state directory while it is closed. Both Paperwhite profiles showed **Sync info** and reopened the transferred passage without an extra turn. |
+| [ESP32-S3](../platforms/esp32/README.md) | Review a mounted card with `--fat` while the device is off. **Sync info** honors FAT backup recovery. The Waveshare SD simulation preserved the exact interior byte, settings and history on restart. |
+
+For both service fixtures, a narrow Chromium window exported chapter 1,
+byte 0 of The Tide Clock. The command replaced that file after review.
+The browser previewed “sea went missing” and reopened at chapter 0,
+byte 54 after reload. The [command regressions](../platforms/desktop/tests/sync_review.py)
+use only disposable loopback servers and simulated evidence.
+
+**Validation.** The combined workspace passed 304 default and 227
+headless tests. The sync example passed 19 tests and the networking
+suite passed 20 in each of two builds. The standalone protocol passed
+41 tests, plus six Python compatibility checks and four command tests.
+Web passed 65 Node tests and 72 Chromium runs across two widths.
+Formatting, Clippy, portable builds, memory budgets and host frame
+comparisons passed. Waveshare release images fit the 3 MiB partition
+with 29% free normally and 32% with frame dumping.
+
+**Still open.** Capture and check real KOReader XPointers in both
+directions at two layouts, then verify a disposable account on each
+service. No captured maps ship with Sinopia. A manually attested map
+is required for changes. Unknown pointers and percentages alone remain
+read-only. No physical panel, X4 Pro transfer, live service, background
+sync or device networking was exercised. Reading history remains local.
+
 ## Round nine · reading statistics · integrated
 
 All nine sessions started at `99efdc1` from local `main` at `41f4fa4`.

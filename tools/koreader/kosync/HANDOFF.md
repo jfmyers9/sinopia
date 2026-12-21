@@ -27,6 +27,80 @@ Using remote returns a review warning because the mapping is synthetic.
 Pushing sends a second GET, then one PUT to the in-memory BookOrbit fixture.
 A final pull shows the same position. No invocation persists any state.
 
+## Import a manually verified passage map
+
+Use [`verified_passages(input, epub)`](src/verified.rs) only with a trusted,
+manually checked map for the exact EPUB being reviewed. Pass an open file
+or another `std::io::Read` and the same immutable EPUB byte slice used for
+local review. On success, pass the returned `Passages` by reference to
+`Client::pull`. On `MapError`, stop the review. Errors identify malformed
+rows by one-based line number without printing their contents.
+
+**The person creating the file attests to every row.** Follow the
+[offline client procedure](../VALIDATION.md#real-client-validation-still-required)
+before writing `client-verified`. Check the same sentence in both directions
+and at two layouts, record the build and DOM version separately, and keep
+page progress distinct from annotation starts. Omit approximate matches.
+The loader cannot authenticate the author, run crengine or determine that
+an XPointer resolves to the intended sentence. The bundled
+[`synthetic.tsv`](../synthetic.tsv) is rejected. Never relabel predictions
+as captures.
+
+### Version 1 layout
+
+Use literal tabs between fields. Replace the placeholders with values
+from your EPUB and offline client. The first line has five fields.
+The second line names the four columns in every subsequent row.
+
+```tsv
+sinopia-kosync	1	client-verified	<BookId>	<partial_md5_checksum>
+chapter	byte	xpointer	excerpt
+<chapter>	<byte>	<captured XPointer>	<exact text starting at byte>
+```
+
+- Use UTF-8 without a BOM, LF or CRLF, and an optional final newline.
+  The complete file may contain at most 65,536 bytes and 1–256 data rows.
+  Blank lines, comments, escaping and quoted field syntax are unsupported.
+- Copy the 16 lowercase hex digits from `Publication::book_id()` and
+  the 32 lowercase hex digits from `Document::fingerprint(...).digest()`.
+  The latter must match KOReader's binary `partial_md5_checksum`. Neither
+  identifier is a signature.
+- Use unsigned decimal numbers without signs or extra leading zeros.
+  Chapter is the zero-based linear XHTML spine index, counting empty
+  items. Byte is the zero-based UTF-8 offset of a Unicode scalar in the
+  normalized chapter returned by `Publication::open_chapter`. For example,
+  run the following command here to inspect the sample's first chapter.
+  The first output line is the BookId. Count bytes from the next line.
+
+  ```sh
+  cargo run --offline --locked --quiet --manifest-path ../Cargo.toml -- ../../../examples/the-tide-clock.epub 0
+  ```
+
+- Copy the raw progress pointer exactly, up to 1,024 bytes. It must
+  start with `/` and have no empty components, whitespace or controls.
+  Lookup uses the exact string. Different spellings are never resolved
+  as DOM aliases. Each pointer and each chapter/byte pair may occur once.
+- Include a recognizable single-line excerpt of at most 512 UTF-8 bytes
+  starting at that exact offset. No controls, Unicode line or paragraph
+  separators, or whitespace-only excerpts. Spaces count. The comparison
+  preserves case, punctuation and combining sequences. There is no search
+  for a nearby match or fallback to percentage.
+
+The loader reads up to 65,537 bytes including an oversize probe. It checks
+at most 32,640 pairs for duplicates. It groups rows by chapter and decodes
+each referenced item once, retaining one collected chapter at a time under
+the default EPUB limits (8 MiB expanded XHTML per item). It returns entries
+in file order only after the entire map passes. Budget for the borrowed
+EPUB, package metadata, decoder, normalized text, row descriptors and
+owned output strings in addition to the input buffer. Loading is synchronous.
+Cancel before loading or interrupt the input reader with a non-retryable
+I/O error. There is no cancellation hook during chapter decoding.
+
+Run `cargo test --locked --offline verified` here for the
+[simulated imports and service checks](tests/protocol/verified.rs) and
+[Unicode and empty-chapter cases](tests/progress.rs). The tests build
+attestations in memory. No verified client capture ships with the project.
+
 ## Reviewed restore and undo
 
 Run the [offline persistence tests](tests/protocol/restore.rs) from this
@@ -309,7 +383,9 @@ never authorizes an XPointer restore.
    A digest can match after an unsampled edit. It cannot validate a passage.
 2. Provide `Local` with the original chapter and normalized UTF-8 byte,
    the computed whole-book fraction and reading event time in Unix seconds.
-3. Supply a small `Passages` set tied to that file. The [fixture loader](fixture.rs)
+3. Supply a small `Passages` set tied to that file. For trusted captures,
+   use the [manual map loader](#import-a-manually-verified-passage-map).
+   The [fixture loader](fixture.rs)
    uses only the 19 [synthetic pairs](../synthetic.tsv) already checked by
    the [one-chapter replay](../compat.py). The wire client does no XML
    parsing. A host can pull with an empty set to inspect the raw pointer,
@@ -344,7 +420,9 @@ and body bytes. Preserve HTTP error statuses. Enforce `BODY_LIMIT` (16 KiB),
 `MAX_HEADERS` (64) and `HEADER_LIMIT` (8 KiB of header names and values)
 during receipt. Set a separate deadline and cancellation policy for sync.
 Do not follow redirects, replay requests, log headers or bodies, or reuse
-OPDS credentials. Restrict integration to a disposable loopback test service.
+OPDS credentials. Run automated integration checks only with disposable loopback
+services. The [manual desktop command](../../../docs/sync.md) supplies
+a separate sender that pins these routes to a configured origin.
 No URL from a response is used to build another request.
 
 | Operation | Stock KOSync | BookOrbit |
