@@ -7,6 +7,8 @@ use sinopia_core::{
     EpubError, EpubLimits, Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader,
     TextStyle, View,
     controls::{Cause, Change},
+    dictionary::DictionaryOverlay,
+    touch::{self, Gesture, PageAction},
 };
 use sinopia_reader::{Effects, Refresh, Session, WorkBudget};
 use sinopia_storage::{MemoryReader, WebCache, WebStorage, record};
@@ -113,6 +115,48 @@ impl Reader {
     pub fn render(&mut self) -> Vec<u8> {
         self.book.render(&mut self.frame);
         self.frame.pixels().to_vec()
+    }
+
+    /// Resolve the release without moving or recording a turn. The host
+    /// retains the furthest sample to reject a drag back to the start.
+    pub fn page_action(&self, points: &[u16], elapsed_ms: u32) -> Option<String> {
+        let &[x, y, far_x, far_y, end_x, end_y] = points else {
+            return None;
+        };
+        let classify = |end| {
+            touch::classify(
+                self.frame.width(),
+                self.frame.height(),
+                (x, y),
+                end,
+                elapsed_ms.into(),
+            )
+        };
+        let gesture = classify((end_x, end_y))?;
+        if !matches!(gesture, Gesture::Swipe(_)) && classify((far_x, far_y))? != gesture {
+            return None;
+        }
+        Some(
+            match touch::page(&self.frame, gesture)? {
+                PageAction::Turn(Input::Previous) => "previous",
+                PageAction::Turn(Input::Next) => "next",
+                PageAction::Typography => "typography",
+                PageAction::Tools => "tools",
+                PageAction::Library => "library",
+                PageAction::Lookup(_, _) => "lookup",
+            }
+            .into(),
+        )
+    }
+
+    /// Hit-test the actual layout, including headings and first-page insets.
+    /// The browser's existing dictionary owns the subsequent StarDict lookup.
+    pub fn word_at(&self, x: u16, y: u16) -> Option<String> {
+        let mut selection = DictionaryOverlay::default();
+        if selection.open_at(&self.book, x, y) != Change::Opened {
+            return None;
+        }
+        selection.selected_word(&self.book).map(String::from)
     }
 
     pub fn turn(&mut self, forward: bool) -> Result<bool, JsError> {
