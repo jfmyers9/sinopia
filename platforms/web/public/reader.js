@@ -4,7 +4,7 @@ import { createLibrary } from './library.mjs';
 import { createStatistics } from './statistics.mjs';
 import { createDictionary } from './dictionary.mjs';
 import { Preferences } from './preferences.mjs';
-import init, { EpubBook, Reader } from './sinopia_web.js';
+import init, { EpubBook, Reader, library_matches } from './sinopia_web.js';
 
 const $ = id => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -25,7 +25,7 @@ const notify = message => {
   $('tool-error').textContent = message;
 };
 const library = createLibrary({
-  root: $('library-panel'), store: new BookStore(), notify,
+  root: $('library-panel'), store: new BookStore(), notify, matches: library_matches,
   openFile: file => openFile(file, { fromLibrary: true }),
 });
 const statistics = createStatistics({ root: $('statistics-panel'), notify });
@@ -354,18 +354,18 @@ function openBook(book, filename, { title = '', file = null, sample = false } = 
   exportPosition.hidden = !epub;
   progress.setAttribute('aria-label', epub ? 'Go to page in chapter' : 'Go to page');
   $('chapters').replaceChildren();
-  let label = filename;
+  const bookTitle = epub ? book.title || filename : filename;
+  const author = epub ? book.author : '';
   if (epub) {
     const chapters = book.chapters;
     chapters.forEach((label, index) => $('chapters').add(new Option(label, index)));
-    label = [book.title || filename, book.author].filter(Boolean).join(' — ');
   }
 
-  $('filename').textContent = label;
-  document.title = ((epub ? book.title : title) || filename) + ' — Sinopia';
+  $('filename').textContent = [bookTitle, author].filter(Boolean).join(' — ');
+  document.title = (title || bookTitle) + ' — Sinopia';
   preview = sample;
   updatePages();
-  library.current({ id: reader.book_id, name: filename, title: label, file });
+  library.current({ id: reader.book_id, name: filename, title: bookTitle, author, file });
   return true;
 }
 
@@ -567,6 +567,7 @@ new ResizeObserver(() => {
 const ready = init();
 try {
   await ready;
+  $('library').disabled = false;
   const epub = new URLSearchParams(location.search).get('sample') === 'epub';
   const filename = epub ? 'the-tide-clock.epub' : 'the-tide-clock.txt';
   const response = await fetch(filename);

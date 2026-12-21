@@ -339,3 +339,157 @@ test('keeps the current page usable after opening a damaged EPUB', async ({ page
   await expect(content).not.toHaveText(originalText);
   await expect.poll(() => frame(canvas)).not.toBe(originalFrame);
 });
+
+test('library search and reversible marks survive restart and renamed re-add without reader writes', async ({ page }) => {
+  const dialog = page.getByRole('dialog');
+  const library = page.getByRole('button', { name: 'Library', exact: true });
+  const search = dialog.getByRole('searchbox', { name: 'Search saved books' });
+  const filter = dialog.getByRole('combobox', { name: 'Filter' });
+  const sort = dialog.getByRole('combobox', { name: 'Sort by' });
+  const rows = dialog.getByRole('button', { name: /^Open / });
+  const favourite = dialog.getByRole('button', { name: /^Favourite The Tide Clock/ });
+  const finished = dialog.getByRole('button', { name: /^Finished The Tide Clock/ });
+  const content = page.locator('#content');
+  const close = async () => {
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  };
+  const save = async () => {
+    await library.click();
+    await dialog.getByRole('button', { name: 'Add current book' }).click();
+    await expect(dialog.getByRole('button', { name: 'In library' })).toBeVisible();
+  };
+  await page.goto('/');
+  await expect(content).not.toBeEmpty();
+  await upload(page, 'alpha.epub');
+  await expectPosition(page, 1, 1);
+  await page.getByRole('combobox', { name: 'Go to chapter' }).selectOption({ label: 'The Green Buoy' });
+  await expectPosition(page, 2, 1);
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expectPosition(page, 2, 2);
+  await enlarge(page);
+  await expect(content).not.toBeEmpty();
+  const passage = await content.textContent();
+  const pixels = await frame(page.locator('canvas'));
+  await save();
+  const state = () => page.evaluate(() => Object.fromEntries(Object.entries(localStorage)
+    .filter(([key]) => /^sinopia:(progress|preferences|statistics):/.test(key))));
+  const before = await state();
+  await search.fill('SINOPIA alpha tide');
+  await expect(rows).toHaveCount(1);
+  await rows.first().focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(favourite).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(favourite).toHaveAttribute('aria-pressed', 'true');
+  await expect(favourite).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(finished).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(finished).toHaveAttribute('aria-pressed', 'true');
+  await expect(favourite).toHaveAttribute('aria-pressed', 'true');
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await filter.selectOption('unfinished');
+  await expect(dialog).toContainText('No matching books');
+  await search.fill('');
+  await filter.selectOption('all');
+  expect(await state()).toEqual(before);
+  await close();
+  await expect(content).toHaveText(passage);
+
+  await page.locator('#file').setInputFiles({
+    name: 'zulu.txt', mimeType: 'text/plain', buffer: Buffer.from('A different book.'),
+  });
+  await expect(content).toHaveText('A different book.');
+  await save();
+  await expect(rows.first()).toHaveAccessibleName('Open zulu.txt');
+  await sort.selectOption('name');
+  await expect(rows.first()).toHaveAccessibleName(/alpha.epub/);
+  await sort.selectOption('recent');
+  await expect(rows.first()).toHaveAccessibleName('Open zulu.txt');
+  await page.reload();
+  await expect(content).not.toBeEmpty();
+  await library.click();
+  await filter.selectOption('favourite');
+  await expect(rows).toHaveCount(1);
+  await expect(finished).toHaveAttribute('aria-pressed', 'true');
+  await filter.selectOption('finished');
+  await rows.first().click();
+  await expect(dialog).toBeHidden();
+  await expect(content).toHaveText(passage);
+  expect(await frame(page.locator('canvas'))).toBe(pixels);
+  await library.click();
+  await dialog.getByRole('button', { name: /^Remove .*alpha.epub/ }).click();
+  await expect(dialog).toContainText('Book removed');
+  await close();
+  await page.reload();
+  await expect(content).not.toBeEmpty();
+  await upload(page, 'renamed.epub');
+  await expect(content).toHaveText(passage);
+  await save();
+  await expect(rows.first()).toHaveAccessibleName(/renamed.epub/);
+  await expect(favourite).toHaveAttribute('aria-pressed', 'true');
+  await expect(finished).toHaveAttribute('aria-pressed', 'true');
+  await favourite.click();
+  await expect(favourite).toHaveAttribute('aria-pressed', 'false');
+  await expect(finished).toHaveAttribute('aria-pressed', 'true');
+  await filter.selectOption('finished');
+  await finished.click();
+  await expect(dialog).toContainText('No matching books');
+  await filter.selectOption('all');
+  await expect(finished).toHaveAttribute('aria-pressed', 'false');
+  await close();
+  await page.keyboard.press('s');
+  await expect(dialog.locator('div:has(> dt:text-is("Page turns")) > dd')).toHaveText('1');
+});
+
+test('legacy IndexedDB books remain searchable and a failed mark can be retried', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#content')).not.toBeEmpty();
+  await page.evaluate(async bytes => {
+    // The original v1 store combined the title and author in one field.
+    await new Promise((resolve, reject) => {
+      const open = indexedDB.open('sinopia:books', 1);
+      open.onupgradeneeded = () => {
+        open.result.createObjectStore('catalog');
+        open.result.createObjectStore('files');
+      };
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const tx = db.transaction(['catalog', 'files'], 'readwrite');
+        const id = '9ad7e5a436520384';
+        const name = 'legacy.epub';
+        const file = new File([new Uint8Array(bytes)], name);
+        tx.objectStore('catalog').put([{ id, name, title: 'The Tide Clock — Sinopia', size: file.size }], 'recent');
+        tx.objectStore('files').put(file, id);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onabort = () => reject(tx.error);
+      };
+    });
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = put.call(this, value, key);
+      if (this.name === 'catalog' && key.startsWith('marks:')) {
+        IDBObjectStore.prototype.put = put;
+        this.transaction.abort();
+      }
+      return request;
+    };
+  }, [...epub]);
+  await page.keyboard.press('l');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('searchbox').fill('SINOPIA legacy');
+  const favourite = dialog.getByRole('button', { name: /^Favourite / });
+  await expect(favourite).toHaveAttribute('aria-pressed', 'false');
+  await favourite.click();
+  await expect(dialog.getByRole('status')).toContainText('Could not update');
+  await expect(favourite).toHaveAttribute('aria-pressed', 'false');
+  await expect(favourite).toBeFocused();
+  await favourite.click();
+  await expect(favourite).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog).not.toContainText('Could not update');
+  await dialog.getByRole('button', { name: /^Open / }).click();
+  await expect(dialog).toBeHidden();
+  await expectPosition(page, 1, 1);
+});

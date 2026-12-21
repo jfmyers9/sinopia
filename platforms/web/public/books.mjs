@@ -2,7 +2,7 @@
 // independent of progress, settings, history and disposable EPUB caches.
 //
 // Up to 64 books, 256 MiB of file data in total (including any single book),
-// and 1,024 UTF-16 code units each for name and title. Browser quota and
+// and 1,024 UTF-16 code units each for name, title and author. Browser quota and
 // metadata overhead may reduce capacity. Reject excess saves, never evict.
 // A single bounded metadata array records most recently saved/touched first.
 // list() and touch() never access file bodies. Each other operation accesses
@@ -21,13 +21,12 @@ function bookId(value) {
   return value.toLowerCase();
 }
 
-function metadata({ id, name, title, size }) {
-  if (typeof name !== 'string' || typeof title !== 'string' ||
-      name.length > 1024 || title.length > 1024 ||
+function metadata({ id, name, title, author = '', size }) {
+  if ([name, title, author].some(field => typeof field !== 'string' || field.length > 1024) ||
       !Number.isSafeInteger(size) || size < 0) {
     throw new TypeError('Invalid saved book metadata.');
   }
-  return { id: bookId(id), name, title, size };
+  return { id: bookId(id), name, title, author, size };
 }
 
 function checkCapacity(books) {
@@ -69,7 +68,8 @@ function openDatabase() {
   });
 }
 
-// Queue all dependent writes synchronously in the initial read callback.
+// Queue dependent requests synchronously in a read callback. The transaction
+// completes only after all those reads and writes have finished.
 // Overlapping readwrite transactions serialize the read/check/write cycle
 // even across tabs. A request's success alone doesn't imply a durable save.
 async function transact(stores, mode, key, apply) {
@@ -81,15 +81,18 @@ async function transact(stores, mode, key, apply) {
       let failure;
       tx.oncomplete = () => resolve(result);
       tx.onabort = () => reject(failure ?? tx.error ?? new Error('Library transaction aborted.'));
-      const request = tx.objectStore(stores[0]).get(key);
-      request.onsuccess = () => {
-        try {
-          result = apply(request.result, tx);
-        } catch (error) {
-          failure = error;
-          tx.abort();
-        }
-      };
+      function read(key, callback) {
+        const request = tx.objectStore(stores[0]).get(key);
+        request.onsuccess = () => {
+          try {
+            callback(request.result);
+          } catch (error) {
+            failure = error;
+            tx.abort();
+          }
+        };
+      }
+      read(key, value => { result = apply(value, tx, read); });
     });
   } finally {
     db.close();
@@ -97,22 +100,50 @@ async function transact(stores, mode, key, apply) {
 }
 
 function withCatalog(stores, mode, apply) {
-  return transact(stores, mode, recent, (data = [], tx) => {
+  return transact(stores, mode, recent, (data = [], tx, read) => {
     if (!Array.isArray(data) || data.length > maxBooks) throw new Error('Invalid saved library.');
     const books = Array.from(data, metadata);
     checkCapacity(books);
-    return apply(books, tx);
+    return apply(books, tx, read);
   });
 }
 
+// One small value per marked identity in the existing v1 catalog. Removing
+// the saved file leaves this key intact. Never enumerate removed identities.
+const marksKey = id => 'marks:' + id;
+const marks = value => ({ favourite: value?.favourite === true, finished: value?.finished === true });
+
 export class BookStore {
   list() {
-    return withCatalog([catalog], 'readonly', books => books);
+    return withCatalog([catalog], 'readonly', (books, tx, read) => {
+      for (const item of books) {
+        read(marksKey(item.id), value => Object.assign(item, marks(value)));
+      }
+      return books;
+    });
   }
 
-  async save({ id, name, title, file }) {
+  async setMark(id, field, enabled) {
+    const key = bookId(id);
+    if (!['favourite', 'finished'].includes(field) || typeof enabled !== 'boolean') {
+      throw new TypeError('Invalid library mark.');
+    }
+    return withCatalog([catalog], 'readwrite', (books, tx, read) => {
+      if (!books.some(book => book.id === key)) throw new Error('Book no longer saved.');
+      read(marksKey(key), value => {
+        const next = marks(value);
+        if (next[field] === enabled) return;
+        next[field] = enabled;
+        const store = tx.objectStore(catalog);
+        if (next.favourite || next.finished) store.put(next, marksKey(key));
+        else store.delete(marksKey(key));
+      });
+    });
+  }
+
+  async save({ id, name, title, author, file }) {
     if (!(file instanceof File)) throw new TypeError('Expected a File.');
-    const entry = metadata({ id, name, title, size: file.size });
+    const entry = metadata({ id, name, title, author, size: file.size });
     return withCatalog([catalog, files], 'readwrite', (books, tx) => {
       const next = [entry, ...books.filter(book => book.id !== entry.id)];
       checkCapacity(next);

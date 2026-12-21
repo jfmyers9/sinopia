@@ -1,16 +1,28 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { createLibrary } from './public/library.mjs';
+
+const out = resolve(process.env.CARGO_TARGET_DIR || 'target', 'web');
+const { initSync, library_matches } = await import(pathToFileURL(resolve(out, 'sinopia_web.js')));
+initSync({ module: readFileSync(resolve(out, 'sinopia_web_bg.wasm')) });
 
 // Exercise the injected view without loading the reader, IndexedDB or a DOM package.
 class Node {
+  disabled = false;
+  value = '';
   children = [];
   attributes = new Map();
   classList = { add: value => this.className = value };
   constructor(tag, doc) { this.tag = tag; this.ownerDocument = doc; }
   setAttribute(name, value) { this.attributes.set(name, value); }
   getAttribute(name) { return this.attributes.get(name); }
-  append(...nodes) { this.children.push(...nodes); }
+  append(...nodes) {
+    if (this.tag === 'select' && !this.children.length) this.value = nodes[0].value;
+    this.children.push(...nodes);
+  }
   replaceChildren(...nodes) {
     const doc = this.ownerDocument;
     if (this.contains(doc.activeElement)) doc.activeElement = doc.body;
@@ -44,17 +56,21 @@ function setup(...initial) {
   const errors = [];
   const store = {
     async list() {
-      return rows.map(({ id, name, title, file }) => ({ id, name, title, size: file.size }));
+      return rows.map(({ file, ...entry }) => ({ ...entry, size: file.size }));
     },
     async save(entry) {
       calls.push(['save', entry]);
       rows.unshift(entry);
     },
     async touch(id) {
-      calls.push(['touch', id]);
       const index = rows.findIndex(row => row.id === id);
-      assert.ok(index >= 0);
+      if (index < 0) return;
+      calls.push(['touch', id]);
       rows.unshift(...rows.splice(index, 1));
+    },
+    async setMark(id, field, enabled) {
+      calls.push([field, id, enabled]);
+      rows.find(row => row.id === id)[field] = enabled;
     },
     async file(id) {
       calls.push(['file', id]);
@@ -74,6 +90,7 @@ function setup(...initial) {
   };
   const library = createLibrary({
     root, store, openFile: file => host.openFile(file), notify: message => errors.push(message),
+    matches: library_matches,
   });
   const all = name => root.querySelectorAll('.library-' + name);
   const get = (name, index = 0) => all(name)[index];
@@ -134,6 +151,10 @@ test('safe titles and named native buttons support keyboard navigation and remov
   assert.equal(key('PageDown'), false);
   assert.ok(key('ArrowDown'));
   assert.equal(ui.doc.activeElement, ui.get('open', 1));
+  key('ArrowRight');
+  assert.equal(ui.doc.activeElement, ui.get('favourite', 1));
+  key('ArrowRight');
+  assert.equal(ui.doc.activeElement, ui.get('finished', 1));
   key('ArrowRight');
   key('End');
   assert.equal(ui.doc.activeElement, ui.get('remove', 2));
@@ -262,4 +283,84 @@ test('failure to update recency cannot undo a successful host open', async () =>
   await ui.show();
   assert.equal(ui.get('title').textContent, b.title);
   assert.equal(ui.get('add').disabled, true);
+});
+
+function choose(ui, name, value) {
+  const control = ui.get(name);
+  control.value = value;
+  if (name === 'search') control.oninput();
+  else control.onchange();
+}
+
+test('shared WASM search matches across fields, combines with filters and preserves recent order', async () => {
+  const one = { ...a, title: 'Été', author: 'José', favourite: true };
+  const two = { ...b, title: 'Almanac', finished: true };
+  const ui = setup(one, two);
+  await ui.show();
+  choose(ui, 'search', '  BOOK-1  ÉTÉ  josé ');
+  assert.equal(ui.all('open').length, 1);
+  assert.match(ui.get('open').getAttribute('aria-label'), /Été.*José/);
+  choose(ui, 'filter', 'finished');
+  assert.match(ui.get('status').textContent, /No matching/);
+  choose(ui, 'search', '');
+  assert.match(ui.get('open').getAttribute('aria-label'), /Almanac/);
+  choose(ui, 'filter', 'unfinished');
+  assert.equal(ui.all('open').length, 1);
+  assert.match(ui.get('open').getAttribute('aria-label'), /Été/);
+  choose(ui, 'filter', 'all');
+  choose(ui, 'sort', 'title');
+  assert.match(ui.get('open').getAttribute('aria-label'), /Almanac/);
+  choose(ui, 'sort', 'name');
+  assert.match(ui.get('open').getAttribute('aria-label'), /Été/);
+  choose(ui, 'sort', 'recent');
+  assert.match(ui.get('open').getAttribute('aria-label'), /Été/);
+  assert.deepEqual(ui.calls, []);
+});
+
+test('mark actions target filtered IDs, keep keyboard focus and show only committed state', async () => {
+  const ui = setup({ ...b }, { ...a });
+  await ui.show();
+  choose(ui, 'sort', 'title');
+  await ui.get('favourite').click();
+  assert.equal(ui.doc.activeElement, ui.get('favourite'));
+  assert.equal(ui.get('favourite').getAttribute('aria-pressed'), 'true');
+  choose(ui, 'filter', 'favourite');
+  assert.equal(ui.all('open').length, 1);
+  await ui.get('finished').click();
+  assert.equal(ui.get('finished').getAttribute('aria-pressed'), 'true');
+  assert.equal(ui.get('favourite').getAttribute('aria-pressed'), 'true');
+  await ui.get('favourite').click();
+  assert.equal(ui.all('open').length, 0);
+  assert.equal(ui.doc.activeElement, ui.get('search'));
+  assert.deepEqual(ui.calls, [['favourite', a.id, true], ['finished', a.id, true], ['favourite', a.id, false]]);
+  choose(ui, 'filter', 'finished');
+  ui.store.setMark = async () => { throw Error('quota'); };
+  await ui.get('finished').click();
+  assert.equal(ui.doc.activeElement, ui.get('finished'));
+  assert.equal(ui.get('finished').getAttribute('aria-pressed'), 'true');
+  assert.equal(ui.get('finished').disabled, false);
+  assert.match(ui.get('status').textContent, /Could not update/);
+  assert.ok(ui.dialog.open);
+});
+
+test('a full library cancels superseded searches without file reads', async t => {
+  const timers = [];
+  t.mock.method(globalThis, 'setTimeout', fn => timers.push(fn));
+  t.mock.method(globalThis, 'clearTimeout', () => {});
+  const ui = setup(...Array.from({ length: 64 }, (_, i) => book(i, 'Volume ' + i)));
+  await ui.show();
+  choose(ui, 'search', 'volume');
+  const stale = timers.shift();
+  choose(ui, 'search', 'volume 63');
+  stale();
+  assert.equal(timers.length, 1);
+  for (let i = 0; i < 12; i++) timers.shift()();
+  assert.equal(timers.length, 0);
+  assert.equal(ui.all('open').length, 1);
+  assert.match(ui.get('open').getAttribute('aria-label'), /Volume 63/);
+  choose(ui, 'search', 'volume');
+  ui.dialog.close();
+  timers.shift()();
+  assert.equal(timers.length, 0);
+  assert.deepEqual(ui.calls, []);
 });

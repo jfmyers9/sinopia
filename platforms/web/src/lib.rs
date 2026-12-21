@@ -13,6 +13,11 @@ use sinopia_storage::{MemoryReader, WebCache, WebStorage, record};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
+#[wasm_bindgen]
+pub fn library_matches(query: &str, title: &str, author: &str, filename: &str) -> bool {
+    sinopia_storage::library::search::matches(query, title, author, filename)
+}
+
 fn font(face: Option<&str>) -> &'static [u8] {
     match face {
         Some("sans") => include_bytes!("../../desktop/assets/fonts/LiberationSans-Regular.ttf"),
