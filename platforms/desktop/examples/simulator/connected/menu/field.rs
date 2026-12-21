@@ -1,4 +1,6 @@
 //! Local BookOrbit field editing. Only explicit submission returns a value.
+mod touch;
+
 use super::{Key, Menu, invalid};
 use sinopia_core::{
     Display, PixelFormat,
@@ -38,13 +40,16 @@ const GROUPS: [&str; 11] = [
 
 #[derive(Clone, Copy)]
 enum Keyboard {
-    Hidden,
+    Typing,
     Groups,
     Characters(&'static str),
 }
 
 enum Edit {
     Submit,
+    Cancel,
+    Shift,
+    Symbols,
     Delete,
     Clear,
     Add(char),
@@ -55,7 +60,7 @@ impl Keyboard {
     fn rows(self, blocked: bool) -> Vec<String> {
         let submit = if blocked { "Done unavailable" } else { "Done" };
         match self {
-            Self::Hidden => vec![submit.into()],
+            Self::Typing => Vec::new(),
             Self::Groups => {
                 let actions = [submit, "Delete last", "Clear all", "Space"];
                 let groups = GROUPS
@@ -73,7 +78,7 @@ impl Keyboard {
 
     fn select(self, focus: usize) -> Edit {
         match (self, focus) {
-            (Self::Hidden, _) | (Self::Groups, 0) => Edit::Submit,
+            (Self::Typing, _) | (Self::Groups, 0) => Edit::Submit,
             (Self::Groups, 1) => Edit::Delete,
             (Self::Groups, 2) => Edit::Clear,
             (Self::Groups, 3) => Edit::Add(' '),
@@ -121,43 +126,69 @@ impl<D: Display<Error = io::Error>> Menu<'_, D> {
             return Err(invalid("Invalid initial field value"));
         }
         let mut value = initial.to_owned();
-        let mut keyboard = Keyboard::Hidden;
-        let mut warning = None;
+        let mut keyboard = Keyboard::Typing;
+        let mut layout = touch::Layout::default();
+        let mut painted = None;
+        let mut warning: Option<String> = None;
         let toolbar = match self.frame.format() {
             PixelFormat::Mono1 => "Tools",
             PixelFormat::Gray8 => "Menu",
         };
 
         while !self.ended {
-            let hint = match keyboard {
-                Keyboard::Hidden => format!("Type or press {toolbar} for keys"),
-                Keyboard::Groups => format!("Choose a group · {toolbar} to type"),
-                Keyboard::Characters(_) => format!("Choose a key · {toolbar} for groups"),
-            };
-            let mut details = vec![preview(&value, secret), hint];
-            details.extend(warning.iter().cloned());
+            let mut details = vec![preview(&value, secret)];
             let rows = keyboard.rows(warning.is_some());
             let mut focus = 0;
-            let edit = loop {
+            if matches!(keyboard, Keyboard::Typing) {
+                let state = (layout, warning.is_some());
+                if painted != Some(state) {
+                    layout.draw(&mut self.frame, warning.is_some())?;
+                    painted = Some(state);
+                }
+                touch::header(
+                    &mut self.frame,
+                    title,
+                    &details[0],
+                    toolbar,
+                    warning.as_deref(),
+                )?;
+                self.display.present(&self.frame)?;
+            } else {
+                painted = None;
+                details.push(if matches!(keyboard, Keyboard::Groups) {
+                    format!("Choose a group · {toolbar} to type")
+                } else {
+                    format!("Choose a key · {toolbar} for groups")
+                });
+                details.extend(warning.iter().cloned());
                 self.show(title, &details, &rows, focus)?;
+            }
+            let edit = loop {
                 let direction = match self.keys.next() {
                     Some(Key::Up | Key::Left) => Command::Up,
                     Some(Key::Down | Key::Right) => Command::Down,
-                    Some(Key::Touch(_)) => continue,
+                    Some(Key::Touch(gesture)) => {
+                        if matches!(keyboard, Keyboard::Typing)
+                            && let Some(edit) = layout.hit(&self.frame, gesture)
+                        {
+                            break edit;
+                        }
+                        continue;
+                    }
                     Some(Key::Back | Key::Connect) => return Ok(None),
                     Some(Key::Menu) => {
                         break Edit::Show(match keyboard {
-                            Keyboard::Groups => Keyboard::Hidden,
+                            Keyboard::Groups => Keyboard::Typing,
                             _ => Keyboard::Groups,
                         });
                     }
                     Some(Key::Select) => break keyboard.select(focus),
                     Some(Key::Text(c)) => {
-                        keyboard = Keyboard::Hidden;
+                        keyboard = Keyboard::Typing;
                         break Edit::Add(c);
                     }
                     Some(Key::Erase) => {
-                        keyboard = Keyboard::Hidden;
+                        keyboard = Keyboard::Typing;
                         break Edit::Delete;
                     }
                     None => {
@@ -165,14 +196,20 @@ impl<D: Display<Error = io::Error>> Menu<'_, D> {
                         return Ok(None);
                     }
                 };
-                focus = move_focus(focus, rows.len(), direction);
+                if !rows.is_empty() {
+                    focus = move_focus(focus, rows.len(), direction);
+                    self.show(title, &details, &rows, focus)?;
+                }
             };
             // After picking a character, offer the groups again with Done
-            // focused. Physical typing always returns to the plain field.
+            // focused. Physical typing always returns to the touch field.
             if matches!(keyboard, Keyboard::Characters(_)) {
                 keyboard = Keyboard::Groups;
             }
             match edit {
+                Edit::Cancel => return Ok(None),
+                Edit::Shift => layout.shift(),
+                Edit::Symbols => layout.symbols(),
                 Edit::Show(next) => keyboard = next,
                 Edit::Clear => {
                     value.clear();
@@ -202,9 +239,12 @@ mod tests {
     use super::*;
     use crate::{
         Device,
-        Key::{Back, Down, Erase, Select, Text},
+        Key::{Back, Down, Erase, Select, Text, Touch},
     };
-    use sinopia_core::Frame;
+    use sinopia_core::{
+        Frame,
+        touch::{Direction, Gesture::*},
+    };
 
     #[derive(Default)]
     struct Panel {
@@ -235,6 +275,106 @@ mod tests {
         let mut menu = Menu::new(device, &mut panel, &mut keys).unwrap();
         let result = menu.edit("Field", initial, secret, limit).unwrap();
         (result, menu.ended(), panel.frames)
+    }
+
+    // Independent of the drawing code, like a replay in framebuffer pixels.
+    fn center(w: usize, h: usize, row: usize, col: usize) -> Key {
+        let x = (2 * col + 1) * w / if row == 5 { 12 } else { 20 };
+        let y = h / 3 + (2 * row + 1) * (h - h / 3) / 12;
+        Touch(Tap(x as u16, y as u16))
+    }
+
+    #[test]
+    fn touch_alone_enters_a_server_and_username() {
+        let tap = |r, c| center(480, 800, r, c);
+        let rows = "1234567890qwertyuiopasdfghjkl:zxcvbnm./-@_?!#&=+%~";
+        for target in ["https://127.0.0.1:8123", "a_b-4@example.org"] {
+            let keys = target
+                .chars()
+                .map(|c| {
+                    let i = rows.find(c).unwrap();
+                    tap(i / 10, i % 10)
+                })
+                .chain([tap(5, 5)]);
+            let (value, ended, _) = edit(Device::X4Pro, "", false, 160, keys);
+            assert_eq!(value.as_deref(), Some(target));
+            assert!(!ended);
+        }
+    }
+
+    #[test]
+    fn masked_taps_never_echo_a_key_and_block_partial_submission() {
+        let tap = |r, c| center(800, 480, r, c);
+        let enter = |column, expected| {
+            let keys = [
+                tap(5, 0),
+                tap(1, column),
+                tap(2, column), // Shift stays on
+                tap(5, 1),
+                tap(2, 0),
+                tap(5, 1), // [
+                tap(0, 1),
+                tap(5, 5), // overflow, Done must fail
+                tap(5, 3),
+                tap(3, column),
+                tap(5, 5),
+            ];
+            let (value, ended, frames) = edit(Device::Waveshare, "", true, 3, keys);
+            assert!(value.as_deref() == Some(expected) && !ended);
+            frames
+        };
+        let frames = enter(0, "QAZ");
+        assert_eq!(frames, enter(1, "WSX"));
+        assert_ne!(frames[1], frames[2]);
+    }
+
+    #[test]
+    fn button_groups_and_typing_can_return_to_the_same_touch_layout() {
+        let tap = |r, c| center(480, 800, r, c);
+        let keys = [
+            tap(5, 1),
+            Key::Menu,
+            Key::Menu, // show symbols again
+            tap(2, 9),
+            tap(5, 1),
+            tap(5, 0),
+            tap(1, 0),
+            Key::Menu,
+            Text('é'),
+            tap(5, 0),
+            tap(1, 0),
+            tap(5, 5),
+        ];
+        let (value, _, frames) = edit(Device::X4Pro, "", false, 5, keys);
+        assert_eq!(frames[1], frames[3]);
+        assert_eq!(value.as_deref(), Some("\\Qéq"));
+    }
+
+    #[test]
+    fn search_ignores_gutters_stray_gestures_and_cancels_without_submitting() {
+        for (device, w, h) in [(Device::Pw5, 1236, 1648), (Device::Pw6, 1264, 1680)] {
+            let tap = |r, c| center(w, h, r, c);
+            let mut keys = [
+                tap(2, 0),
+                Touch(Tap(1, 1)),
+                Touch(Tap((w / 10) as u16, (h / 2) as u16)),
+                Touch(Tap(w as u16, h as u16)),
+                Touch(Swipe(Direction::Right)),
+                Touch(Hold((11 * w / 12) as u16, (17 * h / 18) as u16)),
+                tap(5, 2),
+                tap(3, 4),
+                tap(5, 5),
+                tap(1, 1),
+                tap(5, 4),
+            ]
+            .into_iter();
+            let mut panel = Panel::default();
+            let mut menu = Menu::new(device, &mut panel, &mut keys).unwrap();
+            assert_eq!(menu.query().unwrap().as_deref(), Some("a b"));
+            assert_eq!(menu.query().unwrap(), None);
+            assert!(!menu.ended());
+            assert_eq!(panel.frames.len(), 6);
+        }
     }
 
     #[test]
