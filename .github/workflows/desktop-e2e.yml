@@ -25,6 +25,8 @@ jobs:
         run: |
           SINOPIA_TEST_WINDOW=1 xvfb-run -a -s '-screen 0 1024x1000x24' \
             python3 -B tests/conformance/simulator.py -v Simulator.test_window
+          SINOPIA_TEST_WINDOW=1 xvfb-run -a -s '-screen 0 1024x1000x24' \
+            python3 -B tests/conformance/x4_power.py -v Power.test_window
       - name: Check native simulator input, presentation and restart
         run: |
           xvfb-run -a -s '-screen 0 1024x1000x24' \

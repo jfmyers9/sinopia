@@ -386,6 +386,96 @@ fn exercise(host: Host, first: ReadingPosition, next: ReadingPosition) -> [Event
 }
 
 #[test]
+fn x4_seekable_review_survives_sleep_and_a_rejected_turn() {
+    use sinopia_core::{EpubLimits, location, xpointer};
+    use sinopia_esp32::{
+        sdcard::ShelfLabels,
+        x4::{App, Event},
+    };
+    use sinopia_kosync::Document;
+    use sinopia_storage::ReadSeekReader;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("clock.epub");
+    fs::write(&path, EPUB).unwrap();
+    let state = root.path().join("Sinopia");
+    fs::create_dir(&state).unwrap();
+    let mut store = FileProgressStore::on_fat(&state);
+    let limits = EpubLimits {
+        collected_chapter_bytes: 0,
+        ..EpubLimits::embedded()
+    };
+    let card = ReadSeekReader::new(fs::File::open(&path).unwrap());
+    let book = Publication::with_limits(xpointer::bounded(&card, &|| false), limits).unwrap();
+    let id = book.book_id();
+    let position = at(1, 0);
+    store.save(id, position).unwrap();
+    let local = Local {
+        document: Document::fingerprint_at(&card, || false).unwrap(),
+        position,
+        whole_book_fraction: location::fraction(&book, position).unwrap(),
+        modified: 10,
+    };
+    drop(book);
+    let mut client = Client::loopback(
+        BookOrbit,
+        1,
+        Service::BookOrbit,
+        "-",
+        "-",
+        "fixture",
+        "test",
+    )
+    .unwrap();
+    let review = client
+        .pull_epub_at(&local, &card, limits, || false)
+        .unwrap();
+    assert_eq!(review.incoming().unwrap().position, TARGET);
+    let undo = review
+        .apply_remote_at(&local, id, &card, limits, || false, &mut store)
+        .unwrap()
+        .unwrap();
+
+    struct Screen(bool);
+    impl Display for Screen {
+        type Error = std::io::Error;
+        fn present(&mut self, frame: &Frame) -> Result<(), Self::Error> {
+            if self.0 {
+                return Err(std::io::Error::other("panel busy"));
+            }
+            check_passage(Host::Sd(480, 800), checksum(frame));
+            Ok(())
+        }
+    }
+    let frame = Limits::embedded().frame(480, 800).unwrap();
+    let session = Session::open(Some(root.path()), &frame, |_| {}).unwrap();
+    let mut app = App::new(session, frame).unwrap();
+    let mut panel = Screen(false);
+    let labels = &ShelfLabels::BUTTONS;
+    app.start(&mut panel).unwrap();
+    app.step(&mut panel, Event::Sleep, labels).unwrap();
+    panel.0 = true;
+    assert!(app.step(&mut panel, Event::Wake, labels).is_err());
+    assert!(app.sleeping());
+    panel.0 = false;
+    app.step(&mut panel, Event::Wake, labels).unwrap();
+    panel.0 = true;
+    let next = Event::Button(Button::Page(Input::Next));
+    assert!(app.step(&mut panel, next, labels).is_err());
+    assert_ne!(app.session().screen().anchor(), TARGET);
+    assert_eq!(app.session().displayed(), Some(TARGET));
+    // Subsequent input must never publish the rejected frame.
+    panel.0 = false;
+    assert!(app.step(&mut panel, next, labels).is_err());
+    assert_eq!(app.session().tools().totals().turns, 0);
+    drop(app);
+    assert_eq!(store.load(id).unwrap(), Some(TARGET));
+    undo.undo_at(TARGET, &card, limits, || false, &mut store)
+        .unwrap();
+    assert_eq!(store.load(id).unwrap(), Some(position));
+}
+
+#[test]
 fn sd_review_and_reopen() {
     // After "need the other key", portrait reaches "which the swifts came
     // in each April". Landscape and both Paperwhites reach "The Other Key".

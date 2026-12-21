@@ -21,7 +21,12 @@ jobs:
       - run: cargo test --locked -p sinopia-reader --all-features
       - run: cargo test --locked -p sinopia-core --features sync
       - run: cargo test --locked -p sinopia --example simulator
-      - run: cargo build --locked -p sinopia --example simulator
+      - run: cargo build --locked -p sinopia --bin sinopia --example simulator
+      - name: Compare X4 firmware replay, card recovery and offline reading
+        run: |
+          python3 -B tests/conformance/x4_power.py -v
+          python3 -B tests/conformance/x4_resume.py -v
+          python3 -B tests/conformance/x4_offline.py -v
       - run: python3 -B tests/conformance/simulator.py -v
       - run: python3 -B tests/conformance/bookorbit.py -v
       - run: python3 -B tests/conformance/autosync.py -v
@@ -66,6 +71,10 @@ jobs:
       - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked --root target/web-tools
       - run: ./platforms/web/build.sh
       - run: node --test platforms/web/*.test.mjs tests/conformance/crengine.test.mjs
+      - name: Match portrait pixels across the X4 Pro and WASM readers
+        run: |
+          cargo build --locked -p sinopia --example simulator
+          node --test tests/conformance/x4_web.test.mjs
       - name: Check the same installed dictionaries on desktop and Web
         run: |
           cargo build --locked -p sinopia --no-default-features --example dictionary

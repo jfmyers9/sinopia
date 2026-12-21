@@ -91,6 +91,8 @@ class Offline(unittest.TestCase):
             self.check_page(s)
             resumed, = self.replay(s, "restart", "")
             self.assertEqual(resumed, turned)
+            before, wake = self.replay(s, "sleep", "sleep connect select right wake")
+            self.assertEqual((before, wake), (turned, turned))
             self.check_page(s)
             self.assertEqual(s.server.connections, 0)
 
