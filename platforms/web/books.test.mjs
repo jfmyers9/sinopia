@@ -330,3 +330,19 @@ test('invalid input cannot create or change any record', async t => {
   }
   assert.equal(log.opens, 0);
 });
+
+test('an offline import is insert-only and checks cancellation before committing', async t => {
+  const log = storage(t);
+  const store = new BookStore();
+  const controller = new AbortController();
+  const options = { ifAbsent: true, signal: controller.signal };
+  const pending = store.save(tide, options);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.deepEqual(log.writes, []);
+  assert.equal(await store.save(tide, { ifAbsent: true }), true);
+  const writes = log.writes.length;
+  assert.equal(await store.save({ ...tide, name: 'duplicate.epub' }, { ifAbsent: true }), false);
+  assert.equal(log.writes.length, writes);
+  assert.equal((await store.list())[0].name, tide.name);
+});
