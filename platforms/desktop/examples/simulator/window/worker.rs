@@ -6,8 +6,8 @@ use std::{
     io,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, SyncSender, sync_channel},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
     },
     thread::{self, JoinHandle},
 };
@@ -17,18 +17,40 @@ pub(super) enum Event {
     Finished,
 }
 
-const QUEUE: usize = 8;
+const BUTTON_QUEUE: usize = 8;
+// A field may redraw after every character. Reserve room for a burst of
+// typing plus corrections and Enter while waiting on slow refreshes.
+const QUEUE: usize = if cfg!(feature = "networking") {
+    512
+} else {
+    BUTTON_QUEUE
+};
 
 pub(super) struct Controls {
     keys: SyncSender<Key>,
+    pending: Arc<AtomicUsize>,
     ack: SyncSender<()>,
     closing: Arc<AtomicBool>,
 }
 
 impl Controls {
-    pub fn press(&self, key: Key) {
-        // Never block native events on a slow page or accumulate auto-repeat.
-        let _ = self.keys.try_send(key);
+    pub fn press(&self, key: Key, editing: bool) -> io::Result<()> {
+        // One producer. Keep the original short button queue outside fields.
+        // Never block winit, since the consumer can be waiting for its redraw.
+        if !editing && self.pending.load(Ordering::Relaxed) >= BUTTON_QUEUE {
+            return Ok(());
+        }
+        self.pending.fetch_add(1, Ordering::Relaxed);
+        if let Err(error) = self.keys.try_send(key) {
+            self.pending.fetch_sub(1, Ordering::Relaxed);
+            if editing && matches!(error, TrySendError::Full(_)) {
+                // Fail closed rather than submitting a silently shortened value.
+                return Err(io::Error::other(
+                    "BookOrbit input queue full. Editing cancelled.",
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub fn presented(&self) -> io::Result<()> {
@@ -91,8 +113,10 @@ pub(super) fn start(
     let (keys, input) = sync_channel(QUEUE);
     let (ack, received) = sync_channel(1);
     let closing = Arc::new(AtomicBool::new(false));
+    let pending = Arc::new(AtomicUsize::new(0));
     let controls = Controls {
         keys,
+        pending: pending.clone(),
         ack,
         closing: closing.clone(),
     };
@@ -106,6 +130,9 @@ pub(super) fn start(
             };
             let mut keys = input
                 .into_iter()
+                .inspect(|_| {
+                    pending.fetch_sub(1, Ordering::Relaxed);
+                })
                 .take_while(|_| !closing.load(Ordering::Acquire));
             let result = run(&mut panel, &mut keys);
             // Closing during a refresh rejects that frame at the adapter, but

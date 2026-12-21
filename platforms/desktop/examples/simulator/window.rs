@@ -18,10 +18,10 @@ use view::{Labels, Layout};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
-    event::{ElementState, MouseButton, TouchPhase, WindowEvent},
+    event::{ElementState, Ime, MouseButton, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{Key as LogicalKey, NamedKey},
-    window::{CursorIcon, Window, WindowId},
+    keyboard::{Key as LogicalKey, ModifiersState, NamedKey},
+    window::{CursorIcon, ImePurpose, Window, WindowId},
 };
 use worker::{Controls, Event};
 
@@ -85,10 +85,18 @@ pub fn open(
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
     Press(Key),
+    Text,
     Quit,
 }
 
-fn keyboard(device: Device, key: &LogicalKey) -> Option<Action> {
+fn editing() -> bool {
+    #[cfg(feature = "networking")]
+    return crate::EDITING.load(std::sync::atomic::Ordering::Acquire);
+    #[cfg(not(feature = "networking"))]
+    false
+}
+
+fn keyboard(device: Device, key: &LogicalKey, editing: bool) -> Option<Action> {
     Some(Action::Press(match key {
         LogicalKey::Named(NamedKey::ArrowUp) => Key::Up,
         LogicalKey::Named(NamedKey::ArrowDown) => Key::Down,
@@ -98,6 +106,9 @@ fn keyboard(device: Device, key: &LogicalKey) -> Option<Action> {
         LogicalKey::Named(NamedKey::ArrowRight) => Key::Down,
         LogicalKey::Named(NamedKey::Enter) => Key::Select,
         LogicalKey::Named(NamedKey::Escape) => Key::Back,
+        LogicalKey::Named(NamedKey::Backspace | NamedKey::Delete) if editing => Key::Erase,
+        // Never fall through to a shortcut when a field has keyboard focus.
+        _ if editing => return Some(Action::Text),
         #[cfg(feature = "networking")]
         LogicalKey::Character(c) if c.eq_ignore_ascii_case("c") => Key::Connect,
         LogicalKey::Character(c) if c.eq_ignore_ascii_case("m") => Key::Menu,
@@ -106,12 +117,51 @@ fn keyboard(device: Device, key: &LogicalKey) -> Option<Action> {
     }))
 }
 
+fn type_text(controls: &Controls, text: &str) -> io::Result<()> {
+    for ch in text.chars() {
+        if !ch.is_control() && !matches!(ch, '\u{2028}' | '\u{2029}') {
+            controls.press(Key::Text(ch), true)?;
+        }
+    }
+    Ok(())
+}
+
+fn typed<'a>(key: &'a LogicalKey, text: Option<&'a str>, modifiers: ModifiersState) -> &'a str {
+    // Prefer the OS keyboard layout and dead-key output. AltGr can present
+    // as Ctrl+Alt. Never turn clipboard shortcuts into literal letters.
+    if modifiers.super_key() || (modifiers.control_key() && !modifiers.alt_key()) {
+        return "";
+    }
+    text.or_else(|| key.to_text()).unwrap_or_default()
+}
+
+fn title(device: Device, editing: bool) -> String {
+    if editing {
+        return format!(
+            "Sinopia · {}   BookOrbit · Enter select · Esc back",
+            device.name()
+        );
+    }
+    let menu = if device.is_kindle() { "menu" } else { "tools" };
+    let navigation = if cfg!(feature = "networking") {
+        "C BookOrbit"
+    } else {
+        "Arrows"
+    };
+    format!(
+        "Sinopia · {}   {navigation} · Enter select · Esc back · M {menu} · Q quit",
+        device.name()
+    )
+}
+
 struct Screen {
     window: Rc<Window>,
     surface: Surface<Rc<Window>, Rc<Window>>,
     labels: Labels,
     hover: Option<Key>,
     hidden: bool,
+    editing: bool,
+    modifiers: ModifiersState,
 }
 
 impl Screen {
@@ -127,18 +177,8 @@ impl Screen {
             let logical = monitor.size().to_logical::<u32>(monitor.scale_factor());
             height = height.min(logical.height * 9 / 10);
         }
-        let menu = if device.is_kindle() { "menu" } else { "tools" };
-        let navigation = if cfg!(feature = "networking") {
-            "C connect"
-        } else {
-            "Arrows"
-        };
-        let title = format!(
-            "Sinopia · {}   {navigation} · Enter select · Esc back · M {menu} · Q quit",
-            device.name()
-        );
         let attrs = Window::default_attributes()
-            .with_title(title)
+            .with_title(title(device, false))
             .with_inner_size(LogicalSize::new(width, height))
             .with_min_inner_size(LogicalSize::new(336, 240));
         let window = Rc::new(events.create_window(attrs).map_err(native)?);
@@ -150,6 +190,8 @@ impl Screen {
             labels: Labels::default(),
             hover: None,
             hidden: false,
+            editing: false,
+            modifiers: ModifiersState::empty(),
         })
     }
 
@@ -286,57 +328,76 @@ impl ApplicationHandler<Event> for App {
         }
         let size = screen.window.inner_size();
         let layout = Layout::new(self.device, size, screen.window.scale_factor());
-        match event {
-            WindowEvent::CloseRequested | WindowEvent::Destroyed => events.exit(),
+        let editing = editing();
+        if editing != screen.editing {
+            screen.editing = editing;
+            screen.window.set_title(&title(self.device, editing));
+            // Fields may contain passwords. Do not request predictive input.
+            screen.window.set_ime_purpose(ImePurpose::Password);
+            screen.window.set_ime_allowed(editing);
+        }
+        let result = match event {
+            WindowEvent::CloseRequested | WindowEvent::Destroyed => return events.exit(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                screen.modifiers = modifiers.state();
+                return;
+            }
+            WindowEvent::Ime(Ime::Commit(text)) if editing => type_text(&self.controls, &text),
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,
                 ..
-            } if event.state.is_pressed() && !event.repeat => {
-                match keyboard(self.device, &event.logical_key) {
-                    Some(Action::Press(key)) => self.controls.press(key),
-                    Some(Action::Quit) => events.exit(),
-                    None => {}
+            } if event.state.is_pressed() => {
+                match keyboard(self.device, &event.logical_key, editing) {
+                    Some(Action::Text) => type_text(
+                        &self.controls,
+                        typed(&event.logical_key, event.text.as_deref(), screen.modifiers),
+                    ),
+                    Some(Action::Press(key)) if !event.repeat || key == Key::Erase => {
+                        self.controls.press(key, editing)
+                    }
+                    Some(Action::Quit) if !event.repeat => return events.exit(),
+                    _ => return,
                 }
             }
-            WindowEvent::CursorMoved { position, .. } => screen.hover(layout.hit(position)),
-            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => screen.hover(None),
+            WindowEvent::CursorMoved { position, .. } => return screen.hover(layout.hit(position)),
+            WindowEvent::Focused(false) => {
+                screen.modifiers = ModifiersState::empty();
+                return screen.hover(None);
+            }
+            WindowEvent::CursorLeft { .. } => return screen.hover(None),
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
                 state: ElementState::Pressed,
                 ..
-            } => {
-                if let Some(key) = screen.hover {
-                    self.controls.press(key);
-                }
-            }
-            WindowEvent::Touch(touch) if touch.phase == TouchPhase::Started => {
-                if let Some(key) = layout.hit(touch.location) {
-                    self.controls.press(key);
-                }
-            }
+            } => screen
+                .hover
+                .map_or(Ok(()), |key| self.controls.press(key, editing)),
+            WindowEvent::Touch(touch) if touch.phase == TouchPhase::Started => layout
+                .hit(touch.location)
+                .map_or(Ok(()), |key| self.controls.press(key, editing)),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 screen.hover(None);
-                screen.window.request_redraw();
+                return screen.window.request_redraw();
             }
             WindowEvent::Occluded(hidden) => {
                 screen.hidden = hidden;
                 if !hidden {
                     screen.window.request_redraw();
                 }
+                return;
             }
             WindowEvent::RedrawRequested if !screen.hidden => {
-                if let Err(error) = self
-                    .frames
+                self.frames
                     .redraw(size, &self.controls, |frame, dimensions| {
                         screen.draw(&layout, frame, dimensions)
                     })
-                {
-                    self.error = Some(error);
-                    events.exit();
-                }
             }
-            _ => {}
+            _ => return,
+        };
+        if let Err(error) = result {
+            self.error = Some(error);
+            events.exit();
         }
     }
 }
