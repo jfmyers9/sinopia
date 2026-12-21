@@ -76,9 +76,11 @@ impl Display for Panel {
 }
 
 impl Device {
-    fn new(host: Host) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("sinopia-sync-{host:?}-{}", std::process::id()));
+    fn new(host: Host, case: &str) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "sinopia-sync-{host:?}-{case}-{}",
+            std::process::id()
+        ));
         fs::create_dir(&root).unwrap();
         let state = root.join(match host {
             Host::Kindle => "state",
@@ -260,7 +262,7 @@ impl Device {
 #[test]
 fn kindle_library_review_reflow_restart_undo_and_turn() {
     for service in [Service::KoSync, Service::BookOrbit] {
-        let device = Device::new(Host::Kindle);
+        let device = Device::new(Host::Kindle, "reflow");
         device.trace(service, FileHost::new(&device.state));
     }
 }
@@ -268,7 +270,10 @@ fn kindle_library_review_reflow_restart_undo_and_turn() {
 #[test]
 fn waveshare_sd_review_reflow_restart_undo_and_turn() {
     for service in [Service::KoSync, Service::BookOrbit] {
-        let device = Device::new(Host::Waveshare);
+        let device = Device::new(Host::Waveshare, "reflow");
         device.trace(service, FileProgressStore::on_fat(&device.state));
     }
 }
+
+#[path = "statistics.rs"]
+mod statistics;

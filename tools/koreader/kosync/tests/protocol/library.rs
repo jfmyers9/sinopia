@@ -34,9 +34,19 @@ const BOTH: Marks = Marks {
     finished: true,
 };
 
-enum Mark {
+pub(super) enum Mark {
     Favourite,
     Finished,
+}
+
+pub(super) fn toggle_mark(state: &Path, shelf: &mut EpubShelf<5>, mark: Mark) {
+    let mut actions = Actions::new(state);
+    actions.refresh(shelf);
+    assert_eq!(actions.open(shelf), Change::Opened);
+    if let Mark::Finished = mark {
+        assert_eq!(actions.command(Command::Down, shelf), Change::Redraw);
+    }
+    assert_eq!(actions.command(Command::Select, shelf), Change::Closed);
 }
 
 struct Library {
@@ -97,14 +107,7 @@ impl Library {
     }
 
     fn toggle(&self, path: &Path, mark: Mark) {
-        let mut shelf = self.shelf(path);
-        let mut actions = Actions::new(&self.state);
-        actions.refresh(&shelf);
-        assert_eq!(actions.open(&shelf), Change::Opened);
-        if let Mark::Finished = mark {
-            assert_eq!(actions.command(Command::Down, &mut shelf), Change::Redraw);
-        }
-        assert_eq!(actions.command(Command::Select, &mut shelf), Change::Closed);
+        toggle_mark(&self.state, &mut self.shelf(path), mark);
     }
 
     fn check(&self, path: &Path, flags: Marks, position: ReadingPosition) {
