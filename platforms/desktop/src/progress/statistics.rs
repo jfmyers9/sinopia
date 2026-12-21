@@ -86,6 +86,10 @@ impl Statistics {
             Some(path) => (!path.is_empty()).then(|| PathBuf::from(path)),
             None => super::state_dirs().map(|(current, _)| current.join("statistics")),
         };
+        Self::new(directory)
+    }
+
+    pub(crate) fn new(directory: Option<PathBuf>) -> Self {
         Self {
             directory,
             calendar: Box::new(|| OffsetDateTime::now_local().ok()),

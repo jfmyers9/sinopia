@@ -1,4 +1,6 @@
 #[cfg(feature = "window")]
+mod library;
+#[cfg(feature = "window")]
 mod progress;
 mod typography;
 #[cfg(feature = "window")]
@@ -24,6 +26,7 @@ const DEFAULT_FONT: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Regu
 const HELP: &str = "\
 Sinopia desktop reader
     FILE                                Open a reflowable EPUB or UTF-8 text file
+    DIRECTORY                           Browse EPUB and TXT books in a window
     --epub FILE | --text FILE           Specify the format explicitly
     --embedded-limits                   Apply embedded EPUB memory limits
     --chapter-limit BYTES               Expanded XHTML limit per chapter (default 8 MiB)
@@ -43,12 +46,15 @@ Windowed reading resumes locally unless --chapter or --page is supplied.
 Exports ignore saved progress and typography. Set SINOPIA_PROGRESS_DIR to choose the local directory.
 Set SINOPIA_CACHE_DIR for the EPUB cache, or set it to an empty string to disable caching.
 Left/right arrows or click either half to turn pages or switch cards.
+Library: up/down selects, left/right pages, Enter opens, Tab sorts and R rescans.
+Escape returns from a book to its library, or exits from the list.
 A or Enter opens Aa. Up/down moves focus, left/right changes the selected value.
 Enter applies the settings or selects Cancel. Escape cancels Aa or quits reading.
 Set SINOPIA_SETTINGS_DIR to choose the settings directory. Put .ttf or .otf files
 in its fonts subdirectory for Aa. Explicit type options override saved values until
 you apply in Aa, which saves all four settings.
 Set SINOPIA_STATISTICS_DIR for reading history, or leave it empty for memory only.
+D selects words. Set SINOPIA_DICTIONARY to an uncompressed StarDict .ifo file.
 S shows reading statistics for this book. S, Enter or Escape returns to reading.";
 
 fn local_cache(export: bool) -> Option<FileCache> {
@@ -205,6 +211,32 @@ fn run() -> Result<()> {
         }
         return export(&card.unwrap_or_default(), frame);
     };
+    let settings = output.is_none().then(typography::settings_dir).flatten();
+    let typography = typography::Typography::load(&frame, default_size, types, settings)?;
+    if path.is_dir() {
+        if output.is_some() || epub.is_some() || chapter.is_some() || page.is_some() {
+            return Err("directory mode requires a window and no file-specific options".into());
+        }
+        #[cfg(feature = "window")]
+        {
+            let options = library::reader::Options {
+                typography: &typography,
+                limits,
+            };
+            let mut browser = library::Browser::new(path, |file, panel| {
+                options.open(
+                    file,
+                    panel,
+                    progress::local_store(),
+                    || local_cache(false),
+                    progress::statistics::Statistics::local(),
+                )
+            });
+            return window::run(profile, &mut browser, frame);
+        }
+        #[cfg(not(feature = "window"))]
+        return Err("directory mode requires the window feature".into());
+    }
     let mut file =
         BufReader::new(File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?);
     let epub = match epub {
@@ -215,8 +247,6 @@ fn run() -> Result<()> {
                 || file.fill_buf()?.starts_with(b"PK\x03\x04")
         }
     };
-    let settings = output.is_none().then(typography::settings_dir).flatten();
-    let typography = typography::Typography::load(&frame, default_size, types, settings)?;
     let (bytes, style) = typography.layout();
     #[cfg(feature = "window")]
     let mut resume = None;

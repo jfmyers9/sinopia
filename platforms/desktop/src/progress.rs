@@ -3,13 +3,26 @@ pub mod statistics;
 mod summary;
 use summary::Summary;
 
-use crate::{DEFAULT_FONT, window::WindowView};
+use crate::{
+    DEFAULT_FONT,
+    window::{Shortcut, WindowView},
+};
+use sinopia_core::dictionary::{DictionaryOverlay, LookupError, StarDict};
 use sinopia_core::{
     BookId, Frame, ProgressStore, Publication, ReadingPosition, View,
     controls::{Cause, Change, Command, ReaderScreen, ReadingEvent},
 };
-use sinopia_storage::FileProgressStore;
+use sinopia_storage::{FileProgressStore, FileReader};
 use std::{env, fmt::Display, io, path::PathBuf, time::Instant};
+
+fn open_dictionary(path: &std::path::Path) -> crate::Result<StarDict<FileReader, FileReader>> {
+    let open = |path: &std::path::Path| std::fs::File::open(path).map(FileReader::from);
+    Ok(StarDict::open(
+        open(path)?,
+        open(&path.with_extension("idx"))?,
+        open(&path.with_extension("dict"))?,
+    )?)
+}
 
 pub struct LocalProgress {
     current: FileProgressStore,
@@ -122,6 +135,8 @@ pub struct ReadingView<'a, S, F> {
     now: Box<dyn Fn() -> Instant + 'a>,
     occluded: bool,
     summary: Option<Summary>,
+    dictionary: Option<StarDict<FileReader, FileReader>>,
+    overlay: DictionaryOverlay,
 }
 
 impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
@@ -153,6 +168,8 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             now: Box::new(Instant::now),
             occluded: false,
             summary: None,
+            dictionary: None,
+            overlay: DictionaryOverlay::default(),
         };
         if explicit_start {
             view.save();
@@ -188,6 +205,40 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
         self.screen.reader()
     }
 
+    fn dictionary_open(&self) -> bool {
+        self.overlay.is_open()
+    }
+
+    fn shortcut(&mut self, key: Shortcut, _: &Frame) -> Change {
+        match key {
+            Shortcut::Statistics if !self.dictionary_open() => self.toggle_statistics(),
+            Shortcut::Dictionary if !self.menu_open() && !self.occluded => {
+                self.emit(Cause::Hidden);
+                if self.dictionary.is_none() {
+                    let Some(path) = env::var_os("SINOPIA_DICTIONARY")
+                        .filter(|p| !p.is_empty())
+                        .map(PathBuf::from)
+                    else {
+                        return self.overlay.message(
+                            "Set SINOPIA_DICTIONARY to a StarDict .ifo file and restart Sinopia.",
+                        );
+                    };
+                    match open_dictionary(&path) {
+                        Ok(dict) => self.dictionary = Some(dict),
+                        Err(error) => {
+                            eprintln!("sinopia: {error}");
+                            return self.overlay.message(
+                                "Cannot open dictionary. Check the .ifo, .idx and .dict files.",
+                            );
+                        }
+                    }
+                }
+                self.overlay.open(self.screen.reader())
+            }
+            _ => Change::None,
+        }
+    }
+
     fn toggle_statistics(&mut self) -> Change {
         if self.summary.take().is_some() {
             if !self.occluded {
@@ -213,7 +264,7 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn menu_open(&self) -> bool {
-        self.summary.is_some() || self.screen.menu_open()
+        self.summary.is_some() || self.screen.menu_open() || self.dictionary_open()
     }
 
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
@@ -223,10 +274,21 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
                 _ => Change::None,
             };
         }
-        let change = self.screen.handle(command, frame).unwrap_or_else(|error| {
-            eprintln!("sinopia: could not update page: {error}");
-            Change::None
-        });
+        let change = if let Some(change) =
+            self.overlay
+                .command(command, self.screen.reader(), frame, DEFAULT_FONT, |word| {
+                    self.dictionary
+                        .as_ref()
+                        .ok_or(LookupError::Io)?
+                        .lookup(word)
+                }) {
+            change
+        } else {
+            self.screen.handle(command, frame).unwrap_or_else(|error| {
+                eprintln!("sinopia: could not update page: {error}");
+                Change::None
+            })
+        };
         match change {
             Change::Turned => {
                 self.emit(Cause::Turn);
@@ -261,6 +323,11 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn draw(&self, frame: &mut Frame) {
+        match self.overlay.draw(self.screen.reader(), frame, DEFAULT_FONT) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => eprintln!("sinopia: could not draw dictionary: {error}"),
+        }
         if let Err(error) = self.screen.render(frame, DEFAULT_FONT) {
             eprintln!("sinopia: could not draw menu: {error}");
         }

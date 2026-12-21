@@ -35,6 +35,19 @@ impl DictionaryOverlay {
         self.state.is_some()
     }
 
+    /// Show setup guidance when the host has no dictionary configured.
+    pub fn message(&mut self, body: &'static str) -> Change {
+        if self.is_open() {
+            return Change::None;
+        }
+        self.state = Some(State::Definition {
+            word: None,
+            body: body.into(),
+            first_line: 0,
+        });
+        Change::Opened
+    }
+
     /// Activate on the first visible word. Hosts can bind this to D or a
     /// device menu item. A second activation leaves the current modal intact.
     pub fn open(&mut self, reader: &TextReader<'_>) -> Change {

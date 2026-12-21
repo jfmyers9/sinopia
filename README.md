@@ -67,6 +67,7 @@ Install Rust with rustup. From the repository root, try the included short
 story or pass a path to your own EPUB or plain text file.
 
 ```sh
+cargo run --locked -- examples
 cargo run --locked -- examples/the-tide-clock.epub
 cargo run --locked -- --epub examples/the-tide-clock.epub --chapter 2
 cargo run --locked -- examples/the-tide-clock.txt
@@ -75,7 +76,7 @@ cargo run --locked --no-default-features -- examples/the-tide-clock.txt --page 2
 ```
 
 Use **←** and **→**, or click the left or right half of the window, to turn
-pages. **Esc** quits. Resizing scales the preview while keeping the simulated
+pages. **Esc** leaves the current overlay, returns to the library or quits. Resizing scales the preview while keeping the simulated
 panel fixed. The window title shows the page within the current EPUB chapter.
 Use `--chapter N` to jump directly to a linear XHTML spine item. Use
 `--page N` for a page across the whole book. Sinopia reuses available
@@ -84,6 +85,20 @@ chapter indexes and paginates the remaining text as needed. Both start at 1. Pag
 The default typeface is [Liberation Serif Regular 2.1.5](platforms/desktop/assets/fonts/LICENSE).
 Pass `--font path/to/font.ttf` to use another outline font. The default em
 size is 24 panel pixels on X4 Pro and Waveshare, 42 on PW5 and 44 on PW6.
+
+### Desktop controls
+
+| Key | Action |
+| --- | --- |
+| ↑ / ↓, ← / →, Enter | In a folder, select a book, change pages and open the selection. Tab switches between Continue Reading, title and author. R rescans. |
+| A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. Changes persist across books. |
+| S | Show [local reading statistics](crates/sinopia-statistics/HANDOFF.md). Set `SINOPIA_STATISTICS_DIR` to an empty string to keep them in memory only. |
+| D | Select a word with the arrow keys, press Enter to look it up and Esc to return. Set `SINOPIA_DICTIONARY` to a [StarDict .ifo file](docs/dictionaries.md). |
+
+Use `SINOPIA_SETTINGS_DIR` to choose a settings directory. Put TTF or OTF
+files in its `fonts` subdirectory before launching. Command-line typography
+overrides apply to this run until you save them in Aa. Headless exports
+ignore stored typography and do not record reading activity.
 
 ### Preview 1-bit text
 

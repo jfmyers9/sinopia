@@ -9,6 +9,7 @@ use sinopia_storage::MemoryProgressStore;
 use std::{
     cell::Cell,
     rc::Rc,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -24,12 +25,14 @@ type Reader = ReadingView<'static, MemoryProgressStore, Statistics>;
 
 impl Fixture {
     fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
         let stamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let root = env::temp_dir().join(format!(
-            "sinopia-desktop-stats-{}-{stamp}",
+            "sinopia-desktop-stats-{}-{stamp}-{seq}",
             std::process::id()
         ));
         fs::create_dir(&root).unwrap();
@@ -412,4 +415,41 @@ fn epub_restart_after_interrupted_suspend_keeps_only_the_last_checkpoint() {
             undated_ms: 24000
         }
     );
+}
+
+#[test]
+fn dictionary_lookup_hides_reading_and_consumes_page_keys() {
+    use crate::window::Shortcut;
+    let f = Fixture::new();
+    let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();
+    let mut view = f.open("Sea salt", &frame);
+    let path = f.root.join("words.ifo");
+    fs::write(&path,"StarDict's dict ifo file\nversion=3.0.0\nbookname=Test\nwordcount=1\nidxfilesize=12\nsametypesequence=m\n").unwrap();
+    fs::write(path.with_extension("idx"), b"sea\0\0\0\0\0\0\0\0\x05").unwrap();
+    fs::write(path.with_extension("dict"), "Ocean").unwrap();
+    view.dictionary = Some(crate::progress::open_dictionary(&path).unwrap());
+    let book = view.screen.reader().book_id();
+    let anchor = view.screen.anchor();
+    view.draw(&mut frame);
+    let pixels = frame.pixels().to_owned();
+    f.seconds.set(5);
+    assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::Opened);
+    assert_eq!(view.command(Command::Select, &frame), Change::Redraw);
+    view.draw(&mut frame);
+    assert_ne!(frame.pixels(), pixels);
+    assert_eq!(view.shortcut(Shortcut::Statistics, &frame), Change::None);
+    assert_eq!(view.command(Command::Right, &frame), Change::None);
+    view.lifecycle(Cause::Hidden);
+    f.seconds.set(45);
+    assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+    f.seconds.set(55);
+    view.lifecycle(Cause::Shown);
+    view.draw(&mut frame);
+    assert_eq!(frame.pixels(), pixels);
+    assert_eq!(view.screen.anchor(), anchor);
+    f.seconds.set(57);
+    view.lifecycle(Cause::Close);
+    assert_eq!(f.totals(book).active_ms, 7000);
+    assert_eq!(f.totals(book).turns, 0);
+    assert_eq!(view.store.unwrap().load(book).unwrap(), None);
 }

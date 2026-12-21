@@ -85,8 +85,39 @@ pub trait WindowView {
     fn statistics_title(&self) -> Option<String> {
         None
     }
+    fn dictionary_open(&self) -> bool {
+        false
+    }
+    fn shortcut(&mut self, _key: Shortcut, _frame: &Frame) -> Change {
+        Change::None
+    }
+    /// Process one pending batch between input events. Stop polling when idle.
+    fn advance(&mut self) -> bool {
+        false
+    }
+    fn library_title(&self) -> Option<String> {
+        None
+    }
     fn menu_open(&self) -> bool {
         false
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Order,
+    Rescan,
+    Statistics,
+    Dictionary,
+}
+
+fn shortcut(key: &Key) -> Option<Shortcut> {
+    match key {
+        Key::Named(NamedKey::Tab) => Some(Shortcut::Order),
+        Key::Character(k) if k.eq_ignore_ascii_case("r") => Some(Shortcut::Rescan),
+        Key::Character(k) if k.eq_ignore_ascii_case("s") => Some(Shortcut::Statistics),
+        Key::Character(k) if k.eq_ignore_ascii_case("d") => Some(Shortcut::Dictionary),
+        _ => None,
     }
 }
 
@@ -125,8 +156,8 @@ fn key_command(key: &Key) -> Option<Command> {
 }
 
 pub(crate) fn handle_key(view: &mut dyn WindowView, key: &Key, frame: &Frame) -> Change {
-    if matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("s")) {
-        return view.toggle_statistics();
+    if let Some(action) = shortcut(key) {
+        return view.shortcut(action, frame);
     }
     match key_command(key) {
         Some(command) => view.command(command, frame),
@@ -147,13 +178,19 @@ fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
     if let Some(summary) = view.statistics_title() {
         return summary;
     }
+    if view.dictionary_open() {
+        return "Dictionary  •  Arrows move  •  Enter select  •  Esc close".into();
+    }
+    if let Some(title) = view.library_title() {
+        return title;
+    }
     if view.menu_open() {
-        return "Aa  •  ← / → size  •  ↑ / ↓ focus  •  Enter select  •  Esc cancel".into();
+        return "Aa  •  ← / → change  •  ↑ / ↓ focus  •  Enter select  •  Esc cancel".into();
     }
     let view = view.content();
     if let Some(page) = view.page_number() {
         return format!(
-            "Page {page}  •  {}  •  A for type size  •  S for statistics",
+            "Page {page}  •  {}  •  A  Type  •  S  Stats  •  D  Dictionary",
             view.chapter_title().unwrap_or("Sinopia")
         );
     }
@@ -165,6 +202,21 @@ fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
 }
 
 impl ApplicationHandler for App<'_> {
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if let Some(screen) = &self.screen
+            && self.view.advance()
+        {
+            self.view.draw(&mut self.frame);
+            screen
+                .window
+                .set_title(&title(&self.profile, &self.frame, self.view));
+            screen.window.request_redraw();
+            events.set_control_flow(ControlFlow::Poll);
+        } else {
+            events.set_control_flow(ControlFlow::Wait);
+        }
+    }
+
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.view.lifecycle(Cause::Suspend);
     }
@@ -291,6 +343,16 @@ mod tests {
             Some(Command::Menu)
         );
         assert_eq!(key_command(&Key::Character("x".into())), None);
+        assert_eq!(shortcut(&Key::Named(NamedKey::Tab)), Some(Shortcut::Order));
+        for (key, expected) in [
+            ("R", Shortcut::Rescan),
+            ("s", Shortcut::Statistics),
+            ("D", Shortcut::Dictionary),
+        ] {
+            let key = Key::Character(key.into());
+            assert_eq!(key_command(&key), None);
+            assert_eq!(shortcut(&key), Some(expected));
+        }
     }
 
     #[test]

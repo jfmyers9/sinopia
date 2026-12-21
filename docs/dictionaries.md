@@ -38,7 +38,7 @@ range and one bounded definition in memory.
 
 ## Window dispatch and statistics
 
-1. B's dispatcher should route **D** to `overlay.open(screen.reader())`
+1. The desktop dispatcher routes **D** to `overlay.open(screen.reader())`
    while the book page is visible. Keep one overlay per active book
    and use the current UI font for measurement and drawing.
 2. While the modal is open, send commands through
@@ -60,8 +60,9 @@ range and one bounded definition in memory.
    visibility changes. Dictionary input cannot produce a turn, jump,
    reflow or resume-position save.
 
-The D key and the user-facing dictionary file chooser or setting are
-desktop integration points. The host test exercises the handoff without a
+In the desktop reader, set `SINOPIA_DICTIONARY` to the full path of
+the `.ifo` file before launching. Press **D** inside a book to select
+a word. The dictionary opens on demand. **Esc** returns to reading. The host test exercises the handoff without a
 window server. Firmware button mapping and physical display refresh remain
 hardware integration checks.
 
