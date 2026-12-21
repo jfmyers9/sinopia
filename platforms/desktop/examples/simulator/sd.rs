@@ -1,6 +1,6 @@
 //! Both profiles use the production SD reader and its three-button controls.
 use super::{Device, Display, Key};
-use sinopia_core::Input;
+use sinopia_core::{Frame, Input};
 use sinopia_esp32::{
     sdcard::Session,
     waveshare::{Button, render_screen},
@@ -28,21 +28,25 @@ fn sd_error(error: Box<dyn std::error::Error>) -> io::Error {
     }
 }
 
+fn framebuffer(device: Device) -> io::Result<Frame> {
+    let (width, height) = match device {
+        Device::X4Pro => (480, 800),
+        Device::Waveshare => (800, 480),
+        Device::Pw5 | Device::Pw6 => return Err(io::ErrorKind::InvalidInput.into()),
+    };
+    Limits::embedded()
+        .frame(width, height)
+        .map_err(io::Error::other)
+}
+
 pub fn run(
     device: Device,
     root: &Path,
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
-    let (width, height) = match device {
-        Device::X4Pro => (480, 800),
-        Device::Waveshare => (800, 480),
-        Device::Pw5 | Device::Pw6 => return Err(io::ErrorKind::InvalidInput.into()),
-    };
-    let mut frame = Limits::embedded()
-        .frame(width, height)
-        .map_err(io::Error::other)?;
-    let mut session = Session::open(Some(root), &frame, |_| {}).map_err(sd_error)?;
+    let frame = framebuffer(device)?;
+    let session = Session::open(Some(root), &frame, |_| {}).map_err(sd_error)?;
     // A firmware fallback to the flash sample would hide a failed card import.
     if session.path().is_none() {
         return Err(io::Error::new(
@@ -50,6 +54,35 @@ pub fn run(
             "No readable EPUB on the virtual SD card",
         ));
     }
+    read(session, frame, display, keys)
+}
+
+/// Connect has closed the previous session. Read the current save from
+/// disk even if the reviewed book was already the last displayed book.
+#[cfg(feature = "networking")]
+pub fn run_book(
+    device: Device,
+    root: &Path,
+    book: &Path,
+    display: &mut impl Display<Error = io::Error>,
+    keys: impl Iterator<Item = Key>,
+) -> io::Result<()> {
+    let frame = framebuffer(device)?;
+    let session = Session::open_book(root, book, &frame).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Cannot open the selected card EPUB",
+        )
+    })?;
+    read(session, frame, display, keys)
+}
+
+fn read(
+    mut session: Session<'_>,
+    mut frame: Frame,
+    display: &mut impl Display<Error = io::Error>,
+    keys: impl Iterator<Item = Key>,
+) -> io::Result<()> {
     render_screen(session.screen(), &mut frame).map_err(io::Error::other)?;
     display.present(&frame)?;
     session.presented();
