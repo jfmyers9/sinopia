@@ -317,6 +317,7 @@ fn last_seven_days_include_both_ends_and_only_dated_time_for_this_book() {
         ..other
     });
     assert!(!history.insert(foreign.record()));
+    assert!(!history.aggregate(Some(2)).push(foreign.record()));
 
     let week = history.last_seven_days(Some(2)).unwrap();
     assert_eq!(week.map(|d| d.active_ms), [24, 0, 4, 0, 0, 0, 2]);
@@ -365,4 +366,48 @@ fn last_seven_days_preserve_the_idle_cap_across_midnight_and_checkpoint_replay()
             .map(|d| d.active_ms),
         [250, 750, 0, 0, 0, 0, 0]
     );
+}
+
+#[test]
+fn shared_events_preserve_the_anchor_and_cause_with_a_separate_calendar() {
+    use core::time::Duration;
+    use sinopia_core::controls::{Cause as ReaderCause, ReadingEvent};
+
+    let sample = trace().nth(1).unwrap();
+    for (cause, expected) in [
+        (ReaderCause::Open, Open),
+        (ReaderCause::Turn, Turn),
+        (ReaderCause::Jump, Jump),
+        (ReaderCause::Reflow, Reflow),
+        (ReaderCause::Hidden, Hidden),
+        (ReaderCause::Shown, Shown),
+        (ReaderCause::Suspend, Suspend),
+        (ReaderCause::Resume, Resume),
+        (ReaderCause::Close, Close),
+    ] {
+        let reading = ReadingEvent {
+            book: sample.book,
+            position: sample.position,
+            elapsed: Duration::from_micros(1_234_999),
+            cause,
+        };
+        let event = Event::from_reading_event(reading, Some(-1));
+        assert_eq!(event.book, sample.book);
+        assert_eq!(event.position, sample.position);
+        assert_eq!(event.elapsed_ms, 1234);
+        assert_eq!(event.day, Some(-1));
+        assert_eq!(event.cause, expected);
+    }
+
+    let undated = Event::from_reading_event(
+        ReadingEvent {
+            book: sample.book,
+            position: sample.position,
+            elapsed: Duration::MAX,
+            cause: ReaderCause::Close,
+        },
+        None,
+    );
+    assert_eq!(undated.elapsed_ms, u64::MAX);
+    assert_eq!(undated.day, None);
 }

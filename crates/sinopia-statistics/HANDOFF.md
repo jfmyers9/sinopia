@@ -12,6 +12,36 @@ With the example’s 30-second idle cap the suspend checkpoint has 49 seconds.
 Close brings the same session to 55 seconds and two turns. All time in this
 trace is undated. The [example](examples/replay.rs) uses no UI or files.
 
+## Portable event and history APIs
+
+Use `Event::from_reading_event(reading, day)` for each shared
+`sinopia_core::controls::ReadingEvent` in order. The host supplies the
+local date or `None`. Elapsed time is truncated to whole milliseconds
+and saturates at `u64::MAX`. Hosts still supply `Cause::Clock` when an
+interval needs splitting at midnight.
+
+For a stream of cumulative checkpoints, create `Accumulator::new(book, today)`
+and call `push(&record)` in increasing session id order. Sample `totals()`
+and `last_seven_days()` at any point. The accumulator keeps counts before
+and after the latest id, so a newer revision of that open session replaces
+its contribution even if a previous sum saturated. Each sum saturates at
+`u64::MAX`. Replays, older ids, other books and changes to a closed session
+return false. For a late correction to an earlier open id, update the
+authoritative history first and fold it again. Rebuild when the date changes
+as well. A raw filesystem directory listing has no guaranteed id order.
+
+`History::aggregate(today)` folds its sorted records once for both results.
+The extra space is constant. Each accepted record takes one pass over its
+date buckets. Pause or cancel between pushes. The desktop test below
+measures Rust allocations for the fold and numeric outputs on the calling
+thread. It excludes storage, record construction, stack usage and UI text.
+The desktop still holds the full per-book history in memory.
+
+```sh
+cargo test --locked -p sinopia-statistics --test accumulator
+cargo test --locked -p sinopia --bin sinopia history_fold -- --nocapture
+```
+
 ## Desktop
 
 Run the interactive reader with a private test directory. Press **S** to
