@@ -16,7 +16,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'python3 -m http.server 8045 --bind 127.0.0.1 --directory target/web',
+    command: 'python3 platforms/web/e2e/serve.py',
     cwd: fileURLToPath(new URL('../../../', import.meta.url)),
     url: `${origin}/sinopia_web_bg.wasm`,
   },
