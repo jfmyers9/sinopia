@@ -56,8 +56,20 @@ pub fn check(origin: &str, credentials: (&str, &str), cancel: &Cancellation) -> 
         })
 }
 
+/// Group automatic and manual reading events from this virtual card without
+/// sending the local path. This is a device label, never an access token.
+pub(super) fn card_id(state: &Path) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut id = DefaultHasher::new();
+    state
+        .canonicalize()
+        .as_deref()
+        .unwrap_or(state)
+        .hash(&mut id);
+    format!("sinopia-{:016x}", id.finish())
+}
+
 /// Never import shell credentials or timestamps into an in-app review.
-/// The simulator identifies the virtual card, without sending its path.
 #[allow(
     clippy::too_many_arguments,
     reason = "Simulator review contract plus explicit account"
@@ -73,9 +85,6 @@ pub fn review_account(
     ask: &mut Ask<'_>,
 ) -> io::Result<String> {
     let options = bookorbit(origin, epub, state, fat, map);
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut id = DefaultHasher::new();
-    state.hash(&mut id);
     let mut menu = Menu {
         ask,
         has_map: map.is_some(),
@@ -84,7 +93,7 @@ pub fn review_account(
     review_with(options, cancel, &mut menu, |key| match key {
         "SINOPIA_SYNC_USER" => Ok(credentials.0.to_owned()),
         "SINOPIA_SYNC_PASSWORD" => Ok(credentials.1.to_owned()),
-        "SINOPIA_SYNC_DEVICE_ID" if map.is_none() => Ok(format!("sinopia-{:016x}", id.finish())),
+        "SINOPIA_SYNC_DEVICE_ID" if map.is_none() => Ok(card_id(state)),
         _ => Err(env::VarError::NotPresent),
     })
 }
