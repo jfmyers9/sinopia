@@ -181,9 +181,8 @@ fn position(label: &str, fraction: f64, position: Option<ReadingPosition>) -> St
     let percent = fraction * 100.0;
     match position {
         Some(ReadingPosition {
-            chapter: Some(ch),
-            byte_offset,
-        }) => format!("{label} {percent:.2}%  Ch {ch}, byte {byte_offset}"),
+            chapter: Some(ch), ..
+        }) => format!("{label} {percent:.2}%  ·  Chapter {}", ch + 1),
         _ => format!("{label} {percent:.2}%  Unmapped"),
     }
 }
@@ -249,10 +248,13 @@ impl Prompts for Menu<'_, '_> {
             Relation::RemoteNewer => "The remote position is newer.",
         };
         details.push(status.into());
-        if !self.has_map
-            && let Some(incoming) = preview.incoming()
-        {
-            details.push(format!("Remote · {}", incoming.text));
+        if !self.has_map {
+            if let Some(outgoing) = preview.outgoing() {
+                details.push(format!("Local · {}", outgoing.text));
+            }
+            if let Some(incoming) = preview.incoming() {
+                details.push(format!("Remote · {}", incoming.text));
+            }
         }
         if mapped.send && self.set_now {
             details.push("Set now replaces server progress with a new event.".into());

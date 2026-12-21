@@ -213,6 +213,7 @@ fn in_app_set_now_checks_the_remote_again_and_sends_the_local_epub_pointer() {
                     assert_eq!(items, ["Keep", "Use remote", "Set BookOrbit to local now"]);
                     let text = details.join(" ");
                     safe(&text);
+                    assert!(text.contains("need the other key"));
                     assert!(text.contains("sea went missing") && text.contains("new event"));
                     Ok(2)
                 },

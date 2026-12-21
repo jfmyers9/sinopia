@@ -108,8 +108,8 @@ fn verified_decisions_include_immediate_undo_on_both_stores() {
                     let text = details.join(" ");
                     assert!(!text.contains("private-") && !text.contains("/fixture/"));
                     if menus == 1 {
-                        assert!(text.contains("Local 56.12%  Ch 1, byte 439"));
-                        assert!(text.contains("Remote 3.00%  Ch 0, byte 54"));
+                        assert!(text.contains("Local 56.12%  ·  Chapter 2"));
+                        assert!(text.contains("Remote 3.00%  ·  Chapter 1"));
                         assert!(text.contains("older"));
                         assert_eq!(items, ["Keep", "Use remote", "Push local"]);
                         Ok(choice)
