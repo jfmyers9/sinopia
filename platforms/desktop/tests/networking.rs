@@ -22,6 +22,9 @@ use sinopia::networking::{
 };
 use tempfile::tempdir;
 
+#[path = "networking/recovery.rs"]
+mod recovery;
+
 const EPUB: &[u8] = include_bytes!("fixtures/the-tide-clock.epub");
 const ROOT: &str = "/api/v1/opds";
 const BASIC: &str = "Basic Zml4dHVyZTpwdWJsaWMtdGVzdA==";
@@ -205,6 +208,11 @@ blob = io.BytesIO()
 with zipfile.ZipFile(sys.argv[2]) as src, zipfile.ZipFile(blob, "w") as dst:
     for entry in src.infolist():
         data = src.read(entry)
+        if case == "retry":
+            if entry.filename.endswith(".opf"):
+                data = data.replace(b"The Tide Clock", b"The Lantern")
+            if entry.filename.endswith("part 1.xhtml"):
+                data = b"<html><body><p>The lantern lit the jetty.</p></body></html>"
         if case == "metadata" and entry.filename.endswith(".opf"):
             data += b" " * (256 * 1024)
         if entry.filename.endswith("part 1.xhtml"):
@@ -1136,6 +1144,28 @@ fn cancellation_during_a_stream_never_exposes_a_partial_book() {
     }
 }
 
+// Wait for bytes on disk rather than assuming a socket write has already
+// reached the importer. The server holds the rest of the body until released.
+fn wait_for_part(directory: &Path, expected: &[u8]) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "part")
+                && path.metadata().unwrap().len() >= expected.len() as u64
+            {
+                assert_eq!(fs::read(path).unwrap(), expected);
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "download never staged the expected bytes"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn interrupt_import(target: ImportTarget) {
     let (release, continue_transfer) = std::sync::mpsc::channel();
     let server = Server::fixture(move |request, stream| {
@@ -1148,7 +1178,7 @@ fn interrupt_import(target: ImportTarget) {
         .unwrap();
         stream.write_all(&EPUB[..128]).unwrap();
         continue_transfer
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(8))
             .unwrap();
         let _ = stream.write_all(&EPUB[128..]);
     });
@@ -1164,25 +1194,8 @@ fn interrupt_import(target: ImportTarget) {
                 &cancel,
             )
         });
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            let entries: Vec<_> = fs::read_dir(directory.path())
-                .unwrap()
-                .map(Result::unwrap)
-                .collect();
-            if let Some(entry) = entries.first()
-                && entry.metadata().unwrap().len() > 0
-            {
-                assert_eq!(entries.len(), 1);
-                assert_eq!(entry.path().extension().unwrap(), "part");
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "download never wrote its first bytes"
-            );
-            thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_part(directory.path(), &EPUB[..128]);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
         cancel.cancel();
         release.send(()).unwrap();
         assert!(matches!(publisher.join().unwrap(), Err(Error::Cancelled)));
