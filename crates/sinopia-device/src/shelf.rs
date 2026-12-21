@@ -36,7 +36,7 @@ enum Panel {
     #[default]
     Closed,
     Menu(usize),
-    Info(Vec<String>),
+    Info(&'static str, Vec<String>),
     Search(Find, Box<Shelf>),
     Overview(Box<OverviewScan>),
 }
@@ -97,7 +97,7 @@ impl Actions {
     }
 
     fn message(&mut self, text: &str) -> Change {
-        self.panel = Panel::Info(vec![text.into()]);
+        self.panel = Panel::Info("Book actions", vec![text.into()]);
         Change::Redraw
     }
 
@@ -167,21 +167,10 @@ impl Actions {
             Err(_) => return self.message("Scan failed"),
             Ok(true) => {}
         }
-        let summary = scan.overview();
-        let totals = &summary.totals;
-        let mut rows = vec![
-            format!("Books  {}", summary.books),
-            format!("Sessions  {}", totals.sessions),
-            format!("Turns  {}", totals.turns),
-            format!("Active  {}s", totals.active_ms / 1000),
-        ];
-        if let Some(ms) = totals.average_session_ms() {
-            rows.push(format!("Avg/session  {}s", ms / 1000));
-        }
-        if scan.skipped() != 0 {
-            rows.push("Some skipped".into());
-        }
-        self.panel = Panel::Info(rows);
+        self.panel = Panel::Info(
+            "All books",
+            details::overview(scan.overview(), scan.skipped()),
+        );
         Change::Redraw
     }
 
@@ -204,7 +193,7 @@ impl Actions {
             return self.message("No book ID");
         };
         if i == 2 {
-            self.panel = Panel::Info(details::lines(&self.root, id));
+            self.panel = Panel::Info("Book details", details::lines(&self.root, id));
             return Change::Redraw;
         }
         let Ok(mut flags) = marks::load(&self.root, id) else {
@@ -225,7 +214,7 @@ impl Actions {
     pub fn command(&mut self, key: Command, shelf: &mut Shelf) -> Change {
         match (&self.panel, key) {
             (Panel::Closed, _) => return Change::None,
-            (_, Command::Back | Command::Menu) | (Panel::Info(_), Command::Select) => {
+            (_, Command::Back | Command::Menu) | (Panel::Info(..), Command::Select) => {
                 return self.close();
             }
             (Panel::Overview(_), Command::Select) => return self.advance_overview(),
@@ -241,10 +230,10 @@ impl Actions {
     pub fn draw(&self, frame: &mut Frame, font: &[u8]) -> Result<(), TextError> {
         match &self.panel {
             Panel::Closed => Ok(()),
-            Panel::Info(info) => {
+            Panel::Info(title, info) => {
                 let mut rows: Vec<_> = info.iter().map(String::as_str).collect();
                 rows.push("Back");
-                draw_list(frame, font, "Book details", &rows, rows.len() - 1)
+                draw_list(frame, font, title, &rows, rows.len() - 1)
             }
             Panel::Overview(scan) => draw_list(
                 frame,

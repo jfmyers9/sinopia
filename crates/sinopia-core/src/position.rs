@@ -94,6 +94,23 @@ mod tests {
     const SAMPLE: &[u8] = include_bytes!("../tests/fixtures/the-tide-clock.epub");
 
     #[test]
+    fn saved_keys_are_canonical() {
+        for id in [BookId(0), BookId(0x123abc), BookId(u64::MAX)] {
+            assert_eq!(BookId::from_key(&alloc::format!("{id}")), Some(id));
+        }
+        for key in [
+            "",
+            "123abc",
+            "+000000000123abc",
+            "0000000000123ABC",
+            "00000000000123abc",
+            "0000000000123ab/",
+        ] {
+            assert_eq!(BookId::from_key(key), None);
+        }
+    }
+
+    #[test]
     fn text_resumes_in_a_new_layout_and_validates_saved_bytes() {
         let text = "Été sur la côte. A ship sailed past.\n".repeat(80);
         let big = Frame::new(480, 800, 384000).unwrap();

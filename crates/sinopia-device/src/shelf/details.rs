@@ -1,6 +1,6 @@
 use crate::history::saved_totals;
 use sinopia_core::BookId;
-use sinopia_statistics::Totals;
+use sinopia_statistics::{Overview, Totals};
 use std::path::Path;
 
 /// Snapshot on selection. The shelf caches these rows and adds Back on paint.
@@ -12,24 +12,62 @@ pub(super) fn lines(root: &Path, book: BookId) -> Vec<String> {
     }
 }
 
-fn rows(totals: Totals) -> Vec<String> {
-    let mut rows = Vec::with_capacity(4);
-    rows.push(format!("Sessions  {}", totals.sessions));
-    rows.push(format!("Turns  {}", totals.turns));
-    let seconds = totals.active_ms / 1000;
-    let time = match seconds {
-        0 if totals.active_ms > 0 => "< 1s".into(),
+fn duration(ms: u64) -> String {
+    let seconds = ms / 1000;
+    match seconds {
+        0 if ms > 0 => "< 1s".into(),
         0..60 => format!("{seconds}s"),
         60..3600 => format!("{}m {:02}s", seconds / 60, seconds % 60),
         _ => format!("{}h {:02}m", seconds / 3600, seconds / 60 % 60),
-    };
-    // Device counts fit ten digits. A u64 millisecond total can need
-    // thirteen digits just for hours, so let it use the full row.
-    if time.len() > 9 {
-        rows.push("Active time".into());
-        rows.push(time);
+    }
+}
+
+// Long counts and durations get their own line in the fixed-width list.
+fn metric(rows: &mut Vec<String>, label: &str, value: String, limit: usize) {
+    if value.len() > limit {
+        rows.push(label.into());
+        rows.push(value);
     } else {
-        rows.push(format!("Active time  {time}"));
+        rows.push(format!("{label}  {value}"));
+    }
+}
+
+// The two bundled fonts fit 18 digits. Show an explicit approximation
+// in millions only when even a dedicated count row would overflow.
+fn count(n: u64) -> String {
+    if n >= 1_000_000_000_000_000_000 {
+        format!("~{}M", n / 1_000_000)
+    } else {
+        n.to_string()
+    }
+}
+
+fn activity(rows: &mut Vec<String>, totals: &Totals) {
+    metric(rows, "Sessions", count(totals.sessions), 10);
+    metric(rows, "Turns", count(totals.turns), 10);
+    metric(rows, "Active time", duration(totals.active_ms), 9);
+}
+
+fn rows(totals: Totals) -> Vec<String> {
+    let mut rows = Vec::with_capacity(4);
+    activity(&mut rows, &totals);
+    rows
+}
+
+pub(super) fn overview(summary: &Overview, skipped: u64) -> Vec<String> {
+    let mut rows = Vec::with_capacity(12);
+    if summary.books == 0 {
+        rows.push("No saved activity".into());
+    } else {
+        rows.push("Saved activity".into());
+        metric(&mut rows, "Books", count(summary.books), 10);
+        activity(&mut rows, &summary.totals);
+        if let Some(ms) = summary.totals.average_session_ms() {
+            metric(&mut rows, "Avg/session", duration(ms), 8);
+        }
+    }
+    if skipped > 0 {
+        metric(&mut rows, "Skipped", count(skipped), 10);
     }
     rows
 }
@@ -140,6 +178,36 @@ mod tests {
     }
 
     #[test]
+    fn overview_labels_saved_scope_and_separates_empty_from_damaged() {
+        let mut sum = Overview::new(None);
+        assert_eq!(overview(&sum, 0), ["No saved activity"]);
+        assert_eq!(overview(&sum, 2), ["No saved activity", "Skipped  2"]);
+        for turns in [3, 5] {
+            sum.push(
+                &Totals {
+                    sessions: 2,
+                    turns,
+                    active_ms: 65000,
+                    undated_ms: 65000,
+                    today_ms: None,
+                },
+                None,
+            );
+        }
+        assert_eq!(
+            overview(&sum, 0),
+            [
+                "Saved activity",
+                "Books  2",
+                "Sessions  4",
+                "Turns  8",
+                "Active time  2m 10s",
+                "Avg/session  32s"
+            ]
+        );
+    }
+
+    #[test]
     fn longest_rows_fit_the_shared_list_with_back_on_both_devices() {
         for ms in [9_999 * 3_600_000 + 59 * 60_000, u64::MAX] {
             let info = rows(Totals {
@@ -148,42 +216,56 @@ mod tests {
                 active_ms: ms,
                 ..Totals::default()
             });
-            let mut labels: Vec<_> = info.iter().map(String::as_str).collect();
-            labels.push("Back");
-            for (w, h, format) in [
-                (480, 800, PixelFormat::Mono1),
-                (800, 480, PixelFormat::Mono1),
-                (1236, 1648, PixelFormat::Gray8),
-                (1264, 1680, PixelFormat::Gray8),
-            ] {
-                let budget = if format == PixelFormat::Mono1 {
-                    48_000
-                } else {
-                    usize::from(w) * usize::from(h)
-                };
-                let mut frame = Frame::with_format(w, h, format, budget).unwrap();
-                for font in [SERIF, SANS] {
-                    draw_list(&mut frame, font, "Book details", &labels, info.len()).unwrap();
-                    // The list reserves twelve units for a row. Check the
-                    // rendered ink with a clear gutter before the clip edge.
-                    let unit = frame.width().min(frame.height()) / 20;
-                    let top = (frame.height() - (2 * labels.len() + 4) * unit) / 2;
-                    let right = frame.width() / 2 + 6 * unit;
-                    for (row, label) in info.iter().enumerate() {
-                        let y = top + (3 + 2 * row) * unit;
-                        let mut band = y..y + 2 * unit;
-                        assert!(
-                            band.clone()
-                                .any(|y| (right - 12 * unit..right)
-                                    .any(|x| frame.gray_at(x, y) == 0))
-                        );
-                        assert!(
-                            band.all(
-                                |y| (right - unit / 4..right).all(|x| frame.gray_at(x, y) == 255)
-                            ),
-                            "{label} at {w}x{h}"
-                        );
-                    }
+            check_ink(&info);
+        }
+        let mut sum = Overview::new(None);
+        sum.books = u64::MAX;
+        sum.totals = Totals {
+            sessions: u64::MAX,
+            turns: u64::MAX,
+            active_ms: u64::MAX,
+            ..Totals::default()
+        };
+        check_ink(&overview(&sum, u64::MAX));
+        sum.books = 999_999_999_999_999_999;
+        sum.totals.sessions = 1;
+        check_ink(&overview(&sum, 1));
+    }
+
+    fn check_ink(info: &[String]) {
+        let mut labels: Vec<_> = info.iter().map(String::as_str).collect();
+        labels.push("Back");
+        for (w, h, format) in [
+            (480, 800, PixelFormat::Mono1),
+            (800, 480, PixelFormat::Mono1),
+            (1236, 1648, PixelFormat::Gray8),
+            (1264, 1680, PixelFormat::Gray8),
+        ] {
+            let budget = if format == PixelFormat::Mono1 {
+                48_000
+            } else {
+                usize::from(w) * usize::from(h)
+            };
+            let mut frame = Frame::with_format(w, h, format, budget).unwrap();
+            for font in [SERIF, SANS] {
+                draw_list(&mut frame, font, "Book details", &labels, info.len()).unwrap();
+                // The list reserves twelve units for a row. Check the
+                // rendered ink with a clear gutter before the clip edge.
+                let unit = (frame.width().min(frame.height()) / 20)
+                    .min(frame.height() / (2 * labels.len() + 5));
+                let top = (frame.height() - (2 * labels.len() + 4) * unit) / 2;
+                let right = frame.width() / 2 + 6 * unit;
+                for (row, label) in info.iter().enumerate() {
+                    let y = top + (3 + 2 * row) * unit;
+                    let mut band = y..y + 2 * unit;
+                    assert!(
+                        band.clone()
+                            .any(|y| (right - 12 * unit..right).any(|x| frame.gray_at(x, y) == 0))
+                    );
+                    assert!(
+                        band.all(|y| (right - unit / 4..right).all(|x| frame.gray_at(x, y) == 255)),
+                        "{label} at {w}x{h}"
+                    );
                 }
             }
         }
