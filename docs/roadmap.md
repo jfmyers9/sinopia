@@ -6,19 +6,15 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round ten · KOReader and BookOrbit progress sync · in progress
+## Round ten · KOReader and BookOrbit progress sync · integrated
 
-Start from local `main` at `bf9148a` plus the round-ten assignment commit.
-Use one explicit desktop review for the same EPUB and an existing
-`<BookId>.position` save. The reader must be closed while the host owns
-the save. Transfer Web saves by file and use the offline device state
-directory for Kindle and ESP32. Keep credentials and HTTP on the host.
-An unknown XPointer, ambiguous passage or percentage alone cannot
-authorize a write. Real KOReader captures and live service testing are
-still outstanding. Keep reading events, background sync and native
-device networking out of this round.
+All nine sessions started at `46d5bac` from local `main` at `bf9148a`.
+The [desktop command](sync.md) and device changes landed at `5ab7a59`.
+The combined tree with Web landed at `bd2f312`. Users can compare one
+saved EPUB position with a KOReader sync server or BookOrbit and choose
+which passage to keep. Credentials and HTTP stay on the computer.
 
-These temporary assignments supersede the usual ownership for this round.
+The following assignments applied only during round ten.
 Example paths are under `platforms/desktop/examples/sync/`. The example
 uses the existing host protocol dependency and the networking feature.
 
@@ -35,9 +31,36 @@ uses the existing host protocol dependency and the networking feature.
 | Web | `platforms/web/`. Import a reviewed position for the open EPUB alongside export. | Match filename and anchor, preview and confirm, cancel safely, preserve history and verify reload in Chromium. |
 | Integration | Example `main.rs`, workspace manifests, cross-service tests, documentation and merges. | Recheck both snapshots, test keep, use, undo and push against local servers and run combined platform checks. |
 
-Hardware and Kindle can start with restart tests. Integrate the shared
-shelf change before testing the new screen. Use local fixtures only.
-All example modules build against the existing protocol types.
+### Parity after round ten
+
+| Host | Workflow and verification |
+| --- | --- |
+| [Desktop](sync.md) | Close the reader. Review the existing save, keep both positions, restore locally with optional undo, or push once. Tests covered changed files and remote records during confirmation, HTTP 202 and missing evidence. |
+| [Web](../platforms/web/README.md#review-a-koreader-or-bookorbit-position) | Download the position, review it on the host and import the resulting file. Check the passage before accepting. Undo lasts until navigation, book replacement or reload. |
+| [Kindle](../platforms/kindle/README.md) | Review the simulator's state directory while it is closed. Both Paperwhite profiles showed **Sync info** and reopened the transferred passage without an extra turn. |
+| [ESP32-S3](../platforms/esp32/README.md) | Review a mounted card with `--fat` while the device is off. **Sync info** honors FAT backup recovery. The Waveshare SD simulation preserved the exact interior byte, settings and history on restart. |
+
+For both service fixtures, a narrow Chromium window exported chapter 1,
+byte 0 of The Tide Clock. The command replaced that file after review.
+The browser previewed “sea went missing” and reopened at chapter 0,
+byte 54 after reload. The [command regressions](../platforms/desktop/tests/sync_review.py)
+use only disposable loopback servers and simulated evidence.
+
+**Validation.** The combined workspace passed 304 default and 227
+headless tests. The sync example passed 19 tests and the networking
+suite passed 20 in each of two builds. The standalone protocol passed
+41 tests, plus six Python compatibility checks and four command tests.
+Web passed 65 Node tests and 72 Chromium runs across two widths.
+Formatting, Clippy, portable builds, memory budgets and host frame
+comparisons passed. Waveshare release images fit the 3 MiB partition
+with 29% free normally and 32% with frame dumping.
+
+**Still open.** Capture and check real KOReader XPointers in both
+directions at two layouts, then verify a disposable account on each
+service. No captured maps ship with Sinopia. A manually attested map
+is required for changes. Unknown pointers and percentages alone remain
+read-only. No physical panel, X4 Pro transfer, live service, background
+sync or device networking was exercised. Reading history remains local.
 
 ## Round nine · reading statistics · integrated
 
