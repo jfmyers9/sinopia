@@ -548,3 +548,6 @@ fn invalid_local_state_unmapped_anchor_and_large_payload_never_send_put() {
     );
     assert_eq!(fake.methods(), ["GET", "GET", "GET"]);
 }
+
+#[path = "protocol/restore.rs"]
+mod restore;
