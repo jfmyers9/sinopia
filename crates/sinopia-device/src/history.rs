@@ -350,6 +350,137 @@ mod tests {
     }
 
     #[test]
+    fn recovered_history_distinguishes_a_presented_turn_from_a_rejected_frame() {
+        use crate::{Tools, overview::OverviewScan};
+        use sinopia_core::{
+            Display, Input, PixelFormat, Publication,
+            controls::{Change, Command, ReaderScreen},
+        };
+        use sinopia_fonts::SERIF;
+
+        struct Panel {
+            reject: bool,
+        }
+
+        impl Display for Panel {
+            type Error = io::Error;
+
+            fn present(&mut self, frame: &Frame) -> io::Result<()> {
+                assert!(frame.pixels().iter().any(|&byte| byte != 0xff));
+                if self.reject {
+                    return Err(io::Error::other("refresh failed"));
+                }
+                Ok(())
+            }
+        }
+
+        // Device adapters supply only acknowledged events. Inject elapsed
+        // times at the tracker boundary instead of sleeping in Tools::event.
+        let replay = |reject| {
+            let card = Card::new();
+            let epub = include_bytes!("../../sinopia-core/tests/fixtures/the-tide-clock.epub");
+            let book = Publication::open(&epub[..]).unwrap();
+            let id = book.book_id();
+            let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+            let reader =
+                TextReader::from_publication(book.into(), 0, SERIF, &frame, TextStyle::new(24))
+                    .unwrap();
+            let mut screen = ReaderScreen::new(reader, SERIF, 24);
+            let mut tools = Tools::new(Some(&card.0));
+            let mut panel = Panel { reject: false };
+            let event = |position, cause, ms| ReadingEvent {
+                book: id,
+                position,
+                cause,
+                elapsed: Duration::from_millis(ms),
+            };
+            screen.render(&mut frame, SERIF).unwrap();
+            panel.present(&frame).unwrap();
+            tools.tracker.event(event(screen.anchor(), Cause::Open, 0));
+            let turn = Command::Turn(Input::Next);
+            assert_eq!(screen.handle(turn, &frame).unwrap(), Change::Turned);
+            screen.render(&mut frame, SERIF).unwrap();
+            panel.present(&frame).unwrap();
+            let mut displayed = screen.anchor();
+            tools.tracker.event(event(displayed, Cause::Turn, 1_250));
+            assert!(tools.tracker.saved());
+            let path = card.path(id);
+            let committed = fs::read(&path).unwrap();
+
+            // Block rotation after the new snapshot is written and synced.
+            // A second reader must still see only the first 1.25 seconds.
+            let backup = path.with_extension("bak");
+            let staged = path.with_extension("new");
+            fs::create_dir(&backup).unwrap();
+            assert_eq!(tools.open(), Change::Opened);
+            assert!(tools.draw(screen.reader(), &mut frame, SERIF).unwrap());
+            panel.present(&frame).unwrap();
+            tools.tracker.event(event(displayed, Cause::Hidden, 4_500));
+            assert!(!tools.tracker.saved());
+            check(&tools.tracker, 1, 1, 4_500);
+            assert!(staged.is_file());
+            assert_eq!(fs::read(&path).unwrap(), committed);
+            assert_eq!(saved_totals(&card.0, id).unwrap().unwrap().active_ms, 1_250);
+            fs::remove_dir(&backup).unwrap();
+
+            let press = |tools: &mut Tools, key| tools.command(key, screen.reader(), &frame, SERIF);
+            assert_eq!(press(&mut tools, Command::Select), Change::Redraw);
+            assert_eq!(press(&mut tools, turn), Change::None);
+            assert_eq!(press(&mut tools, Command::Back), Change::Closed);
+            screen.render(&mut frame, SERIF).unwrap();
+            panel.present(&frame).unwrap();
+            tools.tracker.event(event(displayed, Cause::Shown, 654_500));
+            assert_eq!(screen.handle(turn, &frame).unwrap(), Change::Turned);
+            assert_ne!(screen.anchor(), displayed);
+            screen.render(&mut frame, SERIF).unwrap();
+            panel.reject = reject;
+            if panel.present(&frame).is_ok() {
+                displayed = screen.anchor();
+                tools.tracker.event(event(displayed, Cause::Turn, 656_750));
+            }
+            tools.tracker.event(event(displayed, Cause::Close, 656_750));
+            assert!(tools.tracker.saved());
+            assert_eq!(fs::read(&backup).unwrap(), committed);
+            assert!(!staged.exists());
+            drop(tools);
+
+            // Restart twice with fresh clock origins. Only the first restart
+            // earns a session. A zero-time reopen must not rotate the backup.
+            let mut restart = Tools::new(Some(&card.0));
+            restart.tracker.event(event(displayed, Cause::Open, 0));
+            assert_eq!(restart.totals().active_ms, 6_750);
+            restart.tracker.event(event(displayed, Cause::Close, 500));
+            drop(restart);
+            let before = fs::read(&backup).unwrap();
+            let mut restart = Tools::new(Some(&card.0));
+            restart.tracker.event(event(displayed, Cause::Open, 0));
+            restart.tracker.event(event(displayed, Cause::Close, 0));
+            assert_eq!(fs::read(&backup).unwrap(), before);
+            let mut scan = OverviewScan::open(&card.0).unwrap();
+            while !scan.advance(1).unwrap() {}
+            assert_eq!(scan.skipped(), 0);
+            assert_eq!(scan.overview().books, 1);
+            assert_eq!(scan.overview().totals, restart.totals());
+            restart.totals()
+        };
+
+        // 4.5s before Tools + 2.25s after Tools + 0.5s on restart.
+        // The successful trace supplies a deliberately wrong count for
+        // the rejected frame, with all other expected fields identical.
+        let expected = |turns| Totals {
+            sessions: 2,
+            turns,
+            active_ms: 7_250,
+            undated_ms: 7_250,
+            today_ms: None,
+        };
+        assert_eq!(replay(false), expected(2));
+        let rejected = replay(true);
+        assert_ne!(rejected, expected(2));
+        assert_eq!(rejected, expected(1));
+    }
+
+    #[test]
     fn statistics_and_dictionary_share_only_the_visible_reading_intervals() {
         use crate::{Tools, menu::Panel};
         use sinopia_core::{
