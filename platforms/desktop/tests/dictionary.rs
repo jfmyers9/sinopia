@@ -60,12 +60,62 @@ impl Drop for Fixture {
 
 fn open_local(ifo: &Path) -> StarDict<FileReader, FileReader> {
     let open = |path: &Path| FileReader::from(File::open(path).unwrap());
-    StarDict::open(
+    let mut job = StarDict::begin_open(
         open(ifo),
         open(&ifo.with_extension("idx")),
         open(&ifo.with_extension("dict")),
+        1024,
     )
-    .unwrap()
+    .unwrap();
+    assert!(!job.step(1).unwrap());
+    assert!(job.step(1).unwrap());
+    job.finish().unwrap()
+}
+
+#[test]
+fn maximum_word_count_fits_the_sparse_index_heap_budget() {
+    const WORDS: usize = 250_000;
+    const CHECKPOINT_BYTES: usize = WORDS.div_ceil(64) * size_of::<u32>();
+    // Generate outside the measured interval. Slice readers borrow the fixture.
+    let index = b"sea\0\0\0\0\0\0\0\0\x01".repeat(WORDS);
+    let meta = format!(
+        "StarDict's dict ifo file\nversion=3.0.0\nbookname=Sea\nwordcount={WORDS}\nidxfilesize={}\nsametypesequence=m\n",
+        index.len()
+    );
+    let begin = |limit| StarDict::begin_open(meta.as_bytes(), index.as_slice(), &b"x"[..], limit);
+    for (budget, peak) in [(meta.len() - 1, 0), (CHECKPOINT_BYTES - 1, meta.len())] {
+        let failed = allocation_counter::measure(|| {
+            assert_eq!(begin(budget).err(), Some(LookupError::Limit));
+        });
+        assert!(failed.bytes_max <= peak as u64);
+        assert_eq!(failed.bytes_current, 0);
+    }
+
+    let cancelled = allocation_counter::measure(|| {
+        let mut job = begin(CHECKPOINT_BYTES).unwrap();
+        assert!(!job.step(65).unwrap());
+    });
+    assert_eq!(cancelled.bytes_current, 0);
+
+    let mut inline_bytes = 0;
+    let completed = allocation_counter::measure(|| {
+        let mut job = begin(CHECKPOINT_BYTES).unwrap();
+        inline_bytes = size_of_val(&job);
+        while !job.step(31).unwrap() {}
+        assert_eq!(job.remaining(), 0);
+        std::hint::black_box(job.finish().unwrap());
+    });
+    println!(
+        "StarDict open: {} peak heap bytes, {inline_bytes} inline bytes",
+        completed.bytes_max
+    );
+    assert!(inline_bytes <= 2560);
+    for measured in [cancelled, completed] {
+        assert!(measured.bytes_max <= CHECKPOINT_BYTES as u64);
+        assert_eq!(measured.bytes_current, 0);
+        // One metadata buffer and one reservation for the entire sparse index.
+        assert!(measured.count_total <= 2);
+    }
 }
 
 #[test]

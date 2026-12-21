@@ -62,6 +62,49 @@ and checks its range before allocating. An invalid definition leaves other
 words searchable. The modal reuses the existing frame and keeps the selected
 range and one bounded definition in memory.
 
+## Resumable index validation
+
+Use `StarDict::begin_open(ifo, index, data, max_heap_bytes)` to create a
+`StarDictOpen` job. It checks the metadata and index sizes, reads and
+parses the metadata, then reserves all checkpoint offsets. The caller's
+byte limit applies to the two allocations separately. The metadata buffer
+is freed before the checkpoint reservation. Either request can return
+`LookupError::Limit` if it exceeds the budget or allocation fails.
+
+Keep the job between host callbacks and call `job.step(records_per_step)`
+once per batch. A host using `sinopia_reader::WorkBudget` can charge one
+`take_one()` for each `step(1)`. Core accepts a plain record count.
+
+- `Ok(false)` means more records remain. `job.remaining()` reports the
+  number still to validate. `step(0)` polls without reading.
+- `Ok(true)` means all declared records have been checked, including
+  the exact end of the index. Call `job.finish()` to query the data size
+  and obtain the dictionary. Calling `finish()` early synchronously
+  validates the remainder. `StarDict::open` uses this same path.
+- On error, discard the job. Further calls return the same error. Drop
+  a pending job to cancel, release the sources and free its checkpoints.
+  A later attempt starts with a fresh job.
+
+One unit validates one record of at most 264 bytes, including a headword
+of up to 255 bytes. It makes at most one index read of up to 2 KiB.
+The job retains the read buffer and the prior headword across batches
+to preserve sort checks. Steps allocate no additional index storage.
+Cancellation takes effect between calls. A blocking source read can
+still delay a batch, and the record quota gives no elapsed-time guarantee.
+
+On a 64-bit macOS host the 250,000-record fixture used 15,628 peak live
+Rust heap bytes and a 2,400-byte inline job with slice readers. The
+heap measurement covers opening only. It excludes fixture storage, stack
+space, allocator overhead, host I/O buffers and subsequent definition
+lookups. Inline size depends on the source types and target.
+
+The desktop fallback chain still uses blocking `StarDict::open`. Each
+uncached dictionary reached can require a full index scan, up to eight
+in one search. Host file opening, metadata parsing, size queries, lookup
+and definition reads are synchronous. A host adopting batches should
+drop pending work when the overlay or book closes and publish a result
+only after a successful finish for the current selection.
+
 ## Window dispatch and statistics
 
 1. The desktop dispatcher routes **D** to `overlay.open(screen.reader())`
@@ -94,7 +137,7 @@ mapping and physical display refresh remain hardware integration checks.
 ```sh
 cargo test --locked -p sinopia-core --lib dictionary
 cargo test --locked -p sinopia --bin sinopia dictionary
-cargo test --locked -p sinopia --test dictionary
+cargo test --locked -p sinopia --test dictionary -- --nocapture
 cargo check --locked -p sinopia-core -p sinopia-storage -p sinopia-esp32 --target thumbv7em-none-eabi
 ```
 
