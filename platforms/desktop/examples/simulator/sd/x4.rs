@@ -10,25 +10,44 @@ use std::io;
 /// Virtual panel RAM belongs to the computer. Reconstruct the image from
 /// the transferred bytes so an orientation or bit-order mistake is visible.
 struct Panel<'a, D> {
-    visible: Frame,
+    staged: Frame,
     display: &'a mut D,
+    refreshing: bool,
 }
 
-impl<D: Display<Error = io::Error>> Display for Panel<'_, D> {
-    type Error = io::Error;
+impl<D: Display<Error = io::Error>> panel::Transport for Panel<'_, D> {
+    fn begin(&mut self) -> io::Result<()> {
+        self.staged.clear();
+        Ok(())
+    }
 
-    fn present(&mut self, frame: &Frame) -> io::Result<()> {
-        self.visible.clear();
-        panel::scan(frame, |x, scanline| {
-            for (y, row) in self.visible.rows_mut().enumerate() {
-                let column = 799 - y;
-                if scanline[column / 8] & (0x80 >> (column % 8)) == 0 {
-                    row[x / 8] &= !(0x80 >> (x % 8));
-                }
+    fn write_row(&mut self, x: usize, scanline: &[u8]) -> io::Result<()> {
+        for (y, row) in self.staged.rows_mut().enumerate() {
+            let column = 799 - y;
+            if scanline[column / 8] & (0x80 >> (column % 8)) == 0 {
+                row[x / 8] &= !(0x80 >> (x % 8));
             }
-            Ok::<_, io::Error>(())
-        })?;
-        self.display.present(&self.visible)
+        }
+        Ok(())
+    }
+
+    fn refresh(&mut self) -> io::Result<()> {
+        // One busy sample per transfer, independent of host scheduling.
+        self.refreshing = true;
+        Ok(())
+    }
+
+    fn busy(&mut self) -> io::Result<bool> {
+        Ok(std::mem::take(&mut self.refreshing))
+    }
+
+    fn acknowledge(&mut self) -> io::Result<()> {
+        self.display.present(&self.staged)
+    }
+
+    fn abort(&mut self) {
+        self.refreshing = false;
+        self.staged.clear();
     }
 }
 
@@ -64,10 +83,11 @@ pub(super) fn read<D: Display<Error = io::Error>>(
     mut keys: impl Iterator<Item = Key>,
     mut on_shelf: Option<ShelfReturn<'_, D>>,
 ) -> io::Result<()> {
-    let mut panel = Panel {
-        visible: framebuffer(Device::X4Pro)?,
+    let mut panel = panel::Driver::new(Panel {
+        staged: framebuffer(Device::X4Pro)?,
         display,
-    };
+        refreshing: false,
+    });
     let mut app = App::new(session, frame).map_err(sd_error)?;
     app.start(&mut panel).map_err(sd_error)?;
     while let Some(key) = keys.next() {
@@ -91,7 +111,7 @@ pub(super) fn read<D: Display<Error = io::Error>>(
         if app.session().library_open()
             && let Some(finish) = on_shelf.take()
         {
-            if !finish(panel.display, &mut keys)? {
+            if !finish(panel.transport_mut().display, &mut keys)? {
                 break;
             }
             panel.present(app.frame())?;
