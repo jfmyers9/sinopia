@@ -25,7 +25,7 @@ impl Button {
             (Self::Page(input), false) => Command::Turn(input),
             (Self::Middle, false) => Command::Menu,
             (Self::Middle, true) => Command::Select,
-            // Back cancels Aa. In the reader, Exit advances to the next book.
+            // Back cancels Aa. In the reader, Exit opens the library.
             (Self::HoldMiddle, _) => Command::Back,
         }
     }

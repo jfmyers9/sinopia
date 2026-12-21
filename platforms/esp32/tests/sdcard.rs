@@ -79,7 +79,6 @@ fn progress_follows_the_book_across_reboots_and_renames() {
         session.press(&mut frame, &mut display, UP).unwrap(),
         Change::None
     );
-    assert!(!session.next_book(&mut frame, &mut display).unwrap());
     assert_eq!(display.updates, 0);
     assert!(!path.exists());
     for _ in 0..3 {
@@ -121,8 +120,23 @@ fn progress_follows_the_book_across_reboots_and_renames() {
     assert!(card.open(&frame).reader().is_first());
 }
 
+// Directory order varies by filesystem. These targets are in one window.
+fn focus_file(session: &mut Session<'_>, frame: &mut Frame, display: &mut Panel, name: &str) {
+    let shelf = session.shelf().unwrap();
+    let target = shelf
+        .books()
+        .iter()
+        .position(|b| b.locations[0].ends_with(name))
+        .unwrap();
+    let key = if target < shelf.focus() { UP } else { DOWN };
+    for _ in 0..target.abs_diff(shelf.focus()) {
+        assert_eq!(session.press(frame, display, key).unwrap(), Change::Redraw);
+    }
+    assert_eq!(session.shelf().unwrap().focus(), target);
+}
+
 #[test]
-fn cycle_skips_bad_files_wraps_and_reopens_the_selected_book() {
+fn library_opens_the_selected_book_and_restores_the_other_after_restart() {
     let card = Card::new();
     let dir = card.0.join("Books");
     fs::create_dir(&dir).unwrap();
@@ -161,20 +175,58 @@ with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w") as o
     for key in [Middle, DOWN, Middle] {
         session.press(&mut frame, &mut display, key).unwrap();
     }
+    let pixels = frame.pixels().as_ptr();
+    let page = checksum(&frame);
     assert_eq!(
         session.press(&mut frame, &mut display, HoldMiddle).unwrap(),
-        Change::Exit
+        Change::Opened
     );
-    assert!(session.next_book(&mut frame, &mut display).unwrap());
+    assert_ne!(checksum(&frame), page);
+    let shelf = session.shelf().unwrap();
+    assert_eq!(shelf.books().len(), 3);
+    assert_eq!(shelf.selected().unwrap().id, Some(first_id));
+    assert_eq!(shelf.selected().unwrap().title, "The Tide Clock");
+    assert_eq!(shelf.selected().unwrap().author, "Sinopia");
+    focus_file(&mut session, &mut frame, &mut display, "invalid.epub");
+    assert!(session.shelf().unwrap().selected().unwrap().id.is_none());
+    assert_eq!(
+        session.press(&mut frame, &mut display, Middle).unwrap(),
+        Change::Redraw
+    );
+    assert!(session.library_open());
+    assert_eq!(session.screen().anchor(), first_pos);
+    assert_eq!(
+        session.press(&mut frame, &mut display, HoldMiddle).unwrap(),
+        Change::Closed
+    );
+    assert_eq!(checksum(&frame), page);
+    session.press(&mut frame, &mut display, HoldMiddle).unwrap();
+    focus_file(&mut session, &mut frame, &mut display, "B.epub");
+    display.fail = true;
+    assert!(session.press(&mut frame, &mut display, Middle).is_err());
+    assert_eq!(session.path().unwrap(), dir.join("A.epub"));
+    assert_eq!(fs::read_to_string(&hint).unwrap(), "A.epub");
+    display.fail = false;
+    assert_eq!(
+        session.press(&mut frame, &mut display, Middle).unwrap(),
+        Change::Closed
+    );
+    assert!(!session.library_open());
     assert_eq!(session.path().unwrap(), dir.join("B.epub"));
     assert_ne!(first_id, session.reader().book_id());
     assert!(session.reader().is_first());
     assert_eq!(session.screen().size(), 25);
-    assert_eq!(display.updates, 5);
+    assert_eq!(frame.pixels().as_ptr(), pixels);
     drop(session);
     let mut session = card.open(&frame);
     assert_eq!(session.path().unwrap(), dir.join("B.epub"));
-    assert!(session.next_book(&mut frame, &mut display).unwrap());
+    session.press(&mut frame, &mut display, HoldMiddle).unwrap();
+    assert_eq!(
+        session.shelf().unwrap().selected().unwrap().id,
+        Some(session.reader().book_id())
+    );
+    focus_file(&mut session, &mut frame, &mut display, "A.epub");
+    session.press(&mut frame, &mut display, Middle).unwrap();
     assert_eq!(session.screen().size(), 25);
     assert_eq!(session.screen().anchor(), first_pos);
     assert_eq!(session.path().unwrap(), dir.join("A.epub"));
@@ -367,4 +419,92 @@ fn size_limits_failed_refresh_and_interrupted_writes_preserve_the_last_good_sett
     fs::remove_file(&size).unwrap();
     fs::write(size.with_extension("new"), "62").unwrap();
     assert_eq!(card.open(&frame).screen().size(), 64);
+}
+
+#[test]
+fn library_window_boundaries_and_back_never_advance_the_book() {
+    let card = Card::new();
+    for i in 0..12 {
+        fs::write(card.0.join(format!("{i}.epub")), b"invalid").unwrap();
+    }
+    // Set the first and last entries to valid EPUBs without changing directory order.
+    let files = sinopia_storage::library::EpubFiles::open(&card.0)
+        .unwrap()
+        .collect::<io::Result<Vec<_>>>()
+        .unwrap();
+    fs::write(&files[0], EPUB).unwrap();
+    fs::write(&files[11], EPUB).unwrap();
+    let mut frame = framebuffer().unwrap();
+    let mut panel = Panel::default();
+    let mut session = card.open(&frame);
+    session.press(&mut frame, &mut panel, DOWN).unwrap();
+    let page = checksum(&frame);
+    let saved = session.screen().anchor();
+    session.press(&mut frame, &mut panel, HoldMiddle).unwrap();
+    let updates = panel.updates;
+    assert_eq!(
+        session.press(&mut frame, &mut panel, UP).unwrap(),
+        Change::None
+    );
+    assert_eq!(panel.updates, updates);
+    for i in 1..12 {
+        assert_eq!(
+            session.press(&mut frame, &mut panel, DOWN).unwrap(),
+            Change::Redraw
+        );
+        let shelf = session.shelf().unwrap();
+        assert_eq!((shelf.page_number(), shelf.focus()), (i / 5 + 1, i % 5));
+        assert!(shelf.books().len() <= 5);
+    }
+    assert_eq!(
+        session.press(&mut frame, &mut panel, DOWN).unwrap(),
+        Change::None
+    );
+    assert_eq!(panel.updates, updates + 11);
+    for _ in 0..2 {
+        session.press(&mut frame, &mut panel, UP).unwrap();
+    }
+    assert_eq!(session.shelf().unwrap().page_number(), 2);
+    assert_eq!(session.shelf().unwrap().focus(), 4);
+    session.press(&mut frame, &mut panel, HoldMiddle).unwrap();
+    assert_eq!(checksum(&frame), page);
+    assert_eq!(session.screen().anchor(), saved);
+    session.press(&mut frame, &mut panel, HoldMiddle).unwrap();
+    for _ in 0..11 {
+        session.press(&mut frame, &mut panel, DOWN).unwrap();
+    }
+    session.press(&mut frame, &mut panel, Middle).unwrap();
+    assert_eq!(session.path().unwrap(), files[11]);
+    assert_eq!(session.screen().anchor(), saved);
+    assert_eq!(checksum(&frame), page);
+    drop(session);
+    let mut resumed = card.open(&frame);
+    resumed.press(&mut frame, &mut panel, HoldMiddle).unwrap();
+    assert_eq!(resumed.shelf().unwrap().page_number(), 3);
+    assert_eq!(resumed.shelf().unwrap().focus(), 1);
+}
+
+#[test]
+fn empty_library_and_no_card_return_to_the_sample() {
+    let card = Card::new();
+    let mut frame = framebuffer().unwrap();
+    let mut display = Panel::default();
+    for root in [None, Some(card.0.as_path())] {
+        let mut session = Session::open(root, &frame, |_| {}).unwrap();
+        session.press(&mut frame, &mut display, DOWN).unwrap();
+        let page = checksum(&frame);
+        session.press(&mut frame, &mut display, HoldMiddle).unwrap();
+        assert!(session.library_open());
+        assert_ne!(checksum(&frame), page);
+        for key in [UP, DOWN, Middle] {
+            assert_eq!(
+                session.press(&mut frame, &mut display, key).unwrap(),
+                Change::None
+            );
+        }
+        session.press(&mut frame, &mut display, HoldMiddle).unwrap();
+        assert_eq!(checksum(&frame), page);
+        assert!(!session.library_open());
+    }
+    assert!(!card.0.join("Sinopia").exists());
 }

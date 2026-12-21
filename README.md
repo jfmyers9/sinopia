@@ -13,8 +13,9 @@ On the Waveshare ESP32-S3 3.97-inch board, put EPUBs in `/Books` on a
 [FAT32 microSD card](platforms/esp32/README.md#read-from-microsd). Use
 **Down** to advance and **Up** to go back. Tap **Middle** for type size,
 adjust with Up and Down, then tap Middle to apply or hold it to cancel.
-Hold **Middle** while reading to switch books. The card stores one font
-size and a separate reading position for each book.
+Hold **Middle** while reading to open the library. Browse with Up and
+Down, tap Middle to open a book, or hold Middle to return to the current
+page. The card stores one font size and a separate position for each book.
 
 ## Install the desktop app
 

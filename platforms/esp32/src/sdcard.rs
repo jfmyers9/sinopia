@@ -1,19 +1,22 @@
 //! Reading session on a mounted card. The board owns the mount and the display.
-//! Only the active book and a directory cursor are needed, even on a large card.
+//! Keep the active book while browsing a bounded window of EPUB metadata.
+mod library;
 use crate::{
     DEFAULT_SIZE, FONT, sample_screen,
-    waveshare::{Button, SIZES, handle_command, render_screen},
+    waveshare::{Button, SIZES, handle_command},
 };
 use alloc::{
     boxed::Box,
     rc::Rc,
     string::{String, ToString},
 };
+use library::Browser;
+pub use library::Shelf;
 use sinopia_core::{
     Display, EpubLimits, Frame, ProgressStore, Publication, TextReader, TextStyle,
     controls::{Change, ReaderScreen},
 };
-use sinopia_storage::{FileProgressStore, ReadSeekReader, fat};
+use sinopia_storage::{FileProgressStore, ReadSeekReader, fat, library::EpubFiles};
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
@@ -24,13 +27,14 @@ use std::{
 type Result<T> = core::result::Result<T, Box<dyn core::error::Error>>;
 
 pub struct Session<'a> {
-    screen: ReaderScreen<'a>,
-    card: Option<CardBook<'a>>,
+    screen: ReaderScreen<'static>,
+    path: Option<PathBuf>,
+    card: Option<Card<'a>>,
+    browser: Option<Browser>,
 }
 
-struct CardBook<'a> {
+struct Card<'a> {
     root: &'a Path,
-    path: PathBuf,
     progress: FileProgressStore,
 }
 
@@ -41,7 +45,12 @@ impl<'a> Session<'a> {
         frame: &Frame,
         mut checkpoint: impl FnMut(&str),
     ) -> Result<Self> {
-        if let Some(root) = root {
+        let card = root.map(|root| Card {
+            root,
+            progress: FileProgressStore::on_fat(root.join("Sinopia")),
+        });
+        if let Some(storage) = &card {
+            let root = storage.root;
             let size = match fat::load(&root.join(SIZE_PATH), decode_size) {
                 Ok(value) => value.unwrap_or(DEFAULT_SIZE),
                 Err(error) => {
@@ -49,10 +58,15 @@ impl<'a> Session<'a> {
                     DEFAULT_SIZE
                 }
             };
-            match Self::discover(root, None, frame, size) {
-                Ok(Some(session)) => {
+            match discover(storage, frame, size) {
+                Ok(Some((screen, path))) => {
                     checkpoint("restored");
-                    return Ok(session);
+                    return Ok(Self {
+                        screen,
+                        path: Some(path),
+                        card,
+                        browser: None,
+                    });
                 }
                 Ok(None) => println!("SD no readable EPUB"),
                 Err(error) => println!("SD scan failed {error}"),
@@ -61,107 +75,31 @@ impl<'a> Session<'a> {
         println!("BOOK bundled sample");
         Ok(Self {
             screen: sample_screen(frame, checkpoint)?,
-            card: None,
+            path: None,
+            card,
+            browser: None,
         })
     }
 
-    pub fn reader(&self) -> &TextReader<'a> {
+    pub fn reader(&self) -> &TextReader<'static> {
         self.screen.reader()
     }
 
-    pub fn screen(&self) -> &ReaderScreen<'a> {
+    pub fn screen(&self) -> &ReaderScreen<'static> {
         &self.screen
     }
 
     pub fn path(&self) -> Option<&Path> {
-        self.card.as_ref().map(|card| card.path.as_path())
-    }
-
-    /// Use the directory's native order. Scan past the current book and
-    /// wrap once. Never treat a path from the last-book hint as trusted.
-    fn discover(
-        root: &'a Path,
-        current: Option<&Path>,
-        frame: &Frame,
-        size: u16,
-    ) -> io::Result<Option<Self>> {
-        let books = root.join("Books");
-        let dir = if books.is_dir() {
-            books.as_path()
-        } else {
-            root
-        };
-        let mut entries = fs::read_dir(dir)?;
-        if let Some(current) = current {
-            for entry in entries.by_ref() {
-                if entry?.path() == current {
-                    break;
-                }
-            }
-        } else if let Ok(last) = last_name(root) {
-            for entry in entries.by_ref() {
-                let entry = entry?;
-                if entry.file_name() == last.as_str() {
-                    if let Some(book) = Self::candidate(root, entry, frame, size) {
-                        return Ok(Some(book));
-                    }
-                    break;
-                }
-            }
-            entries = fs::read_dir(dir)?;
-        }
-        for entry in entries {
-            if let Some(book) = Self::candidate(root, entry?, frame, size) {
-                return Ok(Some(book));
-            }
-        }
-        if let Some(current) = current {
-            for entry in fs::read_dir(dir)? {
-                let entry = entry?;
-                if entry.path() == current {
-                    break;
-                }
-                if let Some(book) = Self::candidate(root, entry, frame, size) {
-                    return Ok(Some(book));
-                }
-            }
-        }
-        Ok(None)
-    }
-
-    fn candidate(root: &'a Path, entry: fs::DirEntry, frame: &Frame, size: u16) -> Option<Self> {
-        let path = entry.path();
-        if !path.extension()?.eq_ignore_ascii_case("epub")
-            || entry.file_name().as_encoded_bytes().starts_with(b".")
-            || !entry.file_type().ok()?.is_file()
-        {
-            return None;
-        }
-        let progress = FileProgressStore::on_fat(root.join("Sinopia"));
-        match open_epub(&path, frame, &progress, size) {
-            Ok(screen) => {
-                println!("BOOK {} id={}", path.display(), screen.reader().book_id());
-                Some(Self {
-                    screen,
-                    card: Some(CardBook {
-                        root,
-                        path,
-                        progress,
-                    }),
-                })
-            }
-            Err(error) => {
-                println!("SD skipping {} {error}", path.display());
-                None
-            }
-        }
+        self.path.as_deref()
     }
 
     /// Remember only a successfully displayed selection. A read-only card
     /// can still be used for the entire session.
     pub fn remember_book(&self) {
-        let Some(card) = &self.card else { return };
-        let name = card.path.file_name().unwrap().to_string_lossy();
+        let (Some(card), Some(path)) = (&self.card, &self.path) else {
+            return;
+        };
+        let name = path.file_name().unwrap().to_string_lossy();
         if last_name(card.root).is_ok_and(|last| last == name) {
             return;
         }
@@ -176,30 +114,7 @@ impl<'a> Session<'a> {
         }
     }
 
-    pub fn next_book<D: Display>(&mut self, frame: &mut Frame, display: &mut D) -> Result<bool>
-    where
-        D::Error: core::error::Error + 'static,
-    {
-        let Some(card) = &self.card else {
-            return Ok(false);
-        };
-        let next = match Self::discover(card.root, Some(&card.path), frame, self.screen.size()) {
-            Ok(Some(next)) => next,
-            Ok(None) => return Ok(false),
-            Err(error) => {
-                println!("SD scan failed {error}");
-                return Ok(false);
-            }
-        };
-        render_screen(&next.screen, frame)?;
-        display.present(frame)?;
-        next.remember_book();
-        *self = next;
-        Ok(true)
-    }
-
     /// Only persist changes after the panel has acknowledged the new frame.
-    /// Exit leaves the book switch to the host.
     pub fn press<D: Display>(
         &mut self,
         frame: &mut Frame,
@@ -209,9 +124,15 @@ impl<'a> Session<'a> {
     where
         D::Error: core::error::Error + 'static,
     {
+        if self.library_open() {
+            return self.browse(frame, display, button);
+        }
         let command = button.command(self.screen.menu_open());
         let change = handle_command(&mut self.screen, frame, display, command)?;
-        let Some(card) = &mut self.card else {
+        if change == Change::Exit {
+            return self.browse(frame, display, button);
+        }
+        let (Some(card), Some(_)) = (&mut self.card, &self.path) else {
             return Ok(change);
         };
         let saved = match change {
@@ -226,6 +147,51 @@ impl<'a> Session<'a> {
         }
         Ok(change)
     }
+}
+
+fn book_dir(root: &Path) -> PathBuf {
+    let books = root.join("Books");
+    if books.is_dir() {
+        books
+    } else {
+        root.to_path_buf()
+    }
+}
+
+// Resume without constructing a catalog or trusting the saved name as a path.
+fn discover(
+    card: &Card<'_>,
+    frame: &Frame,
+    size: u16,
+) -> io::Result<Option<(ReaderScreen<'static>, PathBuf)>> {
+    let directory = book_dir(card.root);
+    let candidate = |path: PathBuf| match open_epub(&path, frame, &card.progress, size) {
+        Ok(screen) => {
+            println!("BOOK {} id={}", path.display(), screen.reader().book_id());
+            Some((screen, path))
+        }
+        Err(error) => {
+            println!("SD skipping {} {error}", path.display());
+            None
+        }
+    };
+    if let Ok(last) = last_name(card.root) {
+        for entry in EpubFiles::open(&directory)? {
+            let path = entry?;
+            if path.file_name().is_some_and(|name| name == last.as_str()) {
+                if let Some(book) = candidate(path) {
+                    return Ok(Some(book));
+                }
+                break;
+            }
+        }
+    }
+    for entry in EpubFiles::open(&directory)? {
+        if let Some(book) = candidate(entry?) {
+            return Ok(Some(book));
+        }
+    }
+    Ok(None)
 }
 
 const SIZE_PATH: &str = "Sinopia/size.txt";

@@ -117,30 +117,29 @@ fn run() -> Result<()> {
     #[cfg(feature = "dump-frame")]
     println!("SINOPIA PASS crc32={:08x}", checksum(&frame));
     println!(
-        "READER ready chapter={} page={} size={} up=previous down=next middle=Aa hold=book",
+        "READER ready chapter={} page={} size={} up=previous down=next middle=Aa hold=library",
         session.reader().chapter_index().unwrap_or_default() + 1,
         session.reader().page_number().unwrap_or_default(),
         session.screen().size()
     );
     read_buttons(keys, |button| {
         let start = Instant::now();
+        let browsing = session.library_open();
         let change = session.press(&mut frame, &mut display, button)?;
         let action = match change {
             Change::None => {
                 if let Button::Page(input) = button
+                    && !browsing
                     && !session.screen().menu_open()
                 {
                     println!("EDGE {input:?}");
                 }
                 return Ok(());
             }
-            Change::Exit => {
-                if !session.next_book(&mut frame, &mut display)? {
-                    println!("SD no other readable book");
-                    return Ok(());
-                }
-                "TURN NextBook"
-            }
+            Change::Opened if session.library_open() => "LIBRARY Opened",
+            Change::Redraw if browsing => "LIBRARY Redraw",
+            Change::Closed if browsing => "LIBRARY Closed",
+            Change::Exit => return Ok(()),
             Change::Turned if button == Button::Page(Input::Previous) => "TURN Previous",
             Change::Turned => "TURN Next",
             Change::Opened => "TYPE Opened",
@@ -160,7 +159,8 @@ fn run() -> Result<()> {
             checksum(&frame)
         );
         memory::checkpoint(match change {
-            Change::Turned | Change::Exit => "turned",
+            _ if browsing || session.library_open() => "library",
+            Change::Turned => "turned",
             Change::Reflow => "reflow",
             _ => "menu",
         });

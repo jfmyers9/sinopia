@@ -237,3 +237,73 @@ fn text_identity_and_utf8_errors_are_resolved_on_open() {
     assert_eq!(text.id, Some(id));
     assert_eq!(text.locations, [renamed]);
 }
+
+#[test]
+fn bounded_shelf_groups_only_the_visible_copies_and_recovers_a_missing_selection() {
+    use sinopia_core::Input;
+    use sinopia_storage::library::EpubShelf;
+
+    let temp = TempDir::new();
+    let dir = &temp.0;
+    for i in 0..13 {
+        fs::write(dir.join(format!("copy-{i}.EPUB")), SAMPLE).unwrap();
+    }
+    fs::write(dir.join(".hidden.epub"), SAMPLE).unwrap();
+    fs::write(dir.join("unrelated.txt"), "notes").unwrap();
+    fs::create_dir(dir.join("skip.epub")).unwrap();
+    let mut shelf = EpubShelf::<5>::open(dir, Some(&dir.join("missing.epub"))).unwrap();
+    let mut files = Vec::new();
+    for (i, count) in [5, 5, 3].into_iter().enumerate() {
+        assert_eq!(shelf.page_number(), i + 1);
+        assert_eq!(shelf.has_next_page(), i != 2);
+        let [book] = shelf.books() else { panic!() };
+        assert_eq!(book.title, "The Tide Clock");
+        assert_eq!(book.locations.len(), count);
+        files.extend(book.locations.iter().cloned());
+        assert_eq!(shelf.step(Input::Next).unwrap(), i != 2);
+    }
+    assert!(shelf.step(Input::Previous).unwrap());
+    assert_eq!(&shelf.selected().unwrap().locations, &files[5..10]);
+    files.sort();
+    files.dedup();
+    assert_eq!(files.len(), 13);
+}
+
+#[test]
+fn shelf_defers_metadata_until_entry_and_does_not_read_chapters() {
+    use sinopia_core::Input;
+    use sinopia_storage::library::{EpubFiles, EpubShelf};
+
+    let temp = TempDir::new();
+    let dir = temp.0.join("Books");
+    fs::create_dir(&dir).unwrap();
+    for name in ["one.epub", "two.epub"] {
+        fs::write(dir.join(name), b"broken").unwrap();
+    }
+    let second = EpubFiles::open(&dir).unwrap().nth(1).unwrap().unwrap();
+    let mut shelf = EpubShelf::<1>::open(&dir, None).unwrap();
+    assert!(matches!(
+        shelf.selected().unwrap().availability,
+        Availability::Unreadable(_)
+    ));
+    let mut damaged = SAMPLE.to_vec();
+    let i = damaged.windows(6).position(|s| s == b"<body>").unwrap();
+    damaged[i] = 0xff;
+    fs::write(&second, damaged).unwrap();
+    assert!(shelf.step(Input::Next).unwrap());
+    assert_eq!(
+        shelf.selected().unwrap().availability,
+        Availability::Available
+    );
+    assert_eq!(shelf.selected().unwrap().title, "The Tide Clock");
+    // A backward step reopens the directory. A failed scan keeps the
+    // displayed page usable, and a retry can resume when the path returns.
+    let moved = temp.0.join("moved");
+    fs::rename(&dir, &moved).unwrap();
+    assert!(shelf.step(Input::Previous).is_err());
+    assert_eq!(shelf.page_number(), 2);
+    assert_eq!(shelf.selected().unwrap().title, "The Tide Clock");
+    fs::rename(moved, dir).unwrap();
+    assert!(shelf.step(Input::Previous).unwrap());
+    assert_eq!(shelf.page_number(), 1);
+}

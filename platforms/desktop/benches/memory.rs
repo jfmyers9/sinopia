@@ -3,7 +3,7 @@
 use sinopia_core::{
     EpubError, EpubLimits, Frame, Input, PixelFormat, Publication, TextReader, TextStyle, View,
 };
-use sinopia_storage::{FileCache, FileReader};
+use sinopia_storage::{FileCache, FileReader, library::EpubShelf};
 use std::{
     fs::{self, File},
     path::Path,
@@ -104,6 +104,27 @@ fn check_zip_stack() {
         .unwrap();
 }
 
+// Measure the browser separately from the active reader and display.
+fn browse(dir: &Path, count: usize) -> u64 {
+    let directory = dir.join(format!("shelf-{count}"));
+    peak(&format!("{count} EPUBs: five-file window"), 128, || {
+        let mut shelf = EpubShelf::<5>::open(&directory, None).unwrap();
+        let mut seen = 0;
+        loop {
+            assert!(shelf.selected().unwrap().id.is_some());
+            seen += 1;
+            if !shelf.step(Input::Next).unwrap() {
+                break;
+            }
+        }
+        assert_eq!(seen, count);
+        for _ in 0..5 {
+            assert!(shelf.step(Input::Previous).unwrap());
+        }
+        assert_eq!(shelf.page_number(), count / 5 - 1);
+    })
+}
+
 fn main() {
     check_zip_stack();
     let dir = std::env::temp_dir().join(format!("sinopia-memory-{}", std::process::id()));
@@ -142,6 +163,9 @@ fn main() {
     peak("2,000 additional entries", 512, || {
         assert_eq!(open(&dir, "manifest").unwrap().spine().len(), 1);
     });
+    let small = browse(&dir, 10);
+    let large = browse(&dir, 1000);
+    assert!(large <= small + 4096, "heap grew with the book count");
     for (format, frame_kib) in [(PixelFormat::Gray8, 375), (PixelFormat::Mono1, 47)] {
         println!("{format:?}");
         let short = exercise(&dir, "short", format, frame_kib);

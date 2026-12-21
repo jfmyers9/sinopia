@@ -109,18 +109,27 @@ adapter. Do not use this image on it.
 
 1. Copy DRM-free reflowable EPUBs into `/Books` on a FAT32 card. If that
    directory is absent, the firmware checks the root instead. It skips
-   hidden files, subdirectories and books that fail to open. EPUB
-   extensions are case insensitive.
+   hidden files and subdirectories. EPUB extensions are case insensitive.
 2. With the board powered off, insert the card and start the normal
    `waveshare` build. It reopens the last selected filename when available,
    otherwise the first readable EPUB in directory order. If the card cannot
    mount or no book opens, the bundled sample starts on page one. The
    firmware never formats the card. Power off before removing or replacing
    it. Hot swapping and exFAT are unsupported.
-3. Hold Middle while reading to advance to the next readable book, wrapping
-   at the end. With just one book this does nothing. To test resume, turn
-   several pages, change the type size and wait for the UART `TYPE Reflow`
-   line. Reset the board and verify the same passage and size reappear.
+3. Hold Middle while reading to open the library on the current book.
+   Use Up and Down to move the highlight across rows and pages. Tap
+   Middle to open the selection, or hold Middle to return to your page.
+   An arrow beside the page number means there are more files below.
+4. To check resume, turn several pages and change the type size. Wait for
+   `TYPE Reflow` on UART, then open a second book. After `LIBRARY Closed`,
+   reset the board. Check that the second book reopens and that selecting
+   the first book restores the same passage and size.
+
+The library reads up to five files at a time in directory order. It groups
+copies on the same page. Copies on different pages can appear separately
+and share progress by book ID. Files with unreadable metadata show
+**Unavailable**. A failed open leaves you in the library with the previous
+book still available. Close and reopen the library to rescan.
 
 The firmware reserves `/Sinopia` on the card. `last.txt` holds the selected
 filename. `size.txt` holds the applied font size for all books on the card.
@@ -135,16 +144,17 @@ The [slot driver](firmware/src/sdmmc.rs) follows the
 [Waveshare SDMMC example](https://github.com/waveshareteam/ESP32-S3-ePaper-3.97/blob/main/examples/esp-idf/08_ESP32-S3_e-Paper-3.97/components/sdcard_bsp/sdcard_bsp.c)
 and uses [ESP-IDF FatFs](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32s3/api-reference/storage/fatfs.html)
 with long UTF-8 names. The [reading session](src/sdcard.rs) streams from
-a seekable file and retains no in-memory catalog.
+a seekable file. The [library browser](src/sdcard/library.rs) releases its
+rows and directory cursor when you return to reading.
 
 ### Read with the side buttons
 
-| Gesture | Reading | Type size menu |
-| --- | --- | --- |
-| Up | Previous page | Decrease by 1 px |
-| Down | Next page | Increase by 1 px |
-| Tap Middle | Open Aa | Apply |
-| Hold Middle for about 0.8 s | Next book | Cancel |
+| Gesture | Reading | Type size menu | Library |
+| --- | --- | --- | --- |
+| Up | Previous page | Decrease by 1 px | Previous row |
+| Down | Next page | Increase by 1 px | Next row |
+| Tap Middle | Open Aa | Apply | Open selection |
+| Hold Middle for about 0.8 s | Open library | Cancel | Return to reading |
 
 The type menu allows 12–64 px. The size shown is a preview value until
 you apply it. The new layout keeps the same passage visible. Only a
@@ -220,7 +230,8 @@ single-boot dump from the repository root with
 `python3 platforms/esp32/verify.py --log waveshare-uart.log`.
 
 Run `cargo test --locked -p sinopia-esp32 --features sdcard` with Python 3
-available to test book switching, progress and size recovery, button debounce,
+available to test library paging, book switching, progress and size recovery,
+button debounce,
 forward and backward navigation, frame checksums and refresh counts with
 a recording bus. Tests also cover missing BUSY, stuck BUSY and SPI failures.
 [ESP32-S3 QEMU](https://github.com/espressif/esp-toolchain-docs/blob/main/qemu/README.md)
@@ -243,7 +254,9 @@ since the monitor started. Subtract the final `min_free` from baseline
 and include system activity. `stack_min_free` is the main task's lifetime
 minimum unused stack, repeated for both pools. The interactive build
 requests a separate 6 KiB stack for input. Compare the `buttons` and
-`turned` checkpoints with `menu` and `reflow` while the book stays open.
+`turned` checkpoints with `menu`, `reflow` and `library` while the book stays
+open. For a browser-only regression check on the host, run the
+[memory benchmark](../../docs/architecture.md#memory-regression-checks).
 
 | Headless release in QEMU with frame dump | Baseline free | Minimum free | After release |
 | --- | ---: | ---: | ---: |

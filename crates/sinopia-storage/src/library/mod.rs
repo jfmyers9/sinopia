@@ -12,6 +12,10 @@ use sinopia_core::{BookId, Publication};
 mod folder;
 #[cfg(feature = "filesystem")]
 pub use folder::Folder;
+#[cfg(feature = "filesystem")]
+mod shelf;
+#[cfg(feature = "filesystem")]
+pub use shelf::{EpubFiles, EpubShelf};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Availability {
@@ -144,16 +148,27 @@ impl<L: Ord + Clone> Scan<L> {
     /// Index package metadata only. The caller can drop the publication
     /// and release its source immediately after this call.
     pub fn publication(&mut self, location: L, book: &Publication<'_>, filename: String) {
+        self.publication_with_limit(location, book, &filename, usize::MAX);
+    }
+
+    fn publication_with_limit(
+        &mut self,
+        location: L,
+        book: &Publication<'_>,
+        filename: &str,
+        limit: usize,
+    ) {
         let title = if book.title().is_empty() {
             filename
         } else {
-            String::from(book.title())
+            book.title()
         };
+        let label = |s: &str| String::from(&s[..s.floor_char_boundary(limit)]);
         self.add(
             location,
             Some(book.book_id()),
-            title,
-            String::from(book.author()),
+            label(title),
+            label(book.author()),
             Availability::Available,
         );
     }

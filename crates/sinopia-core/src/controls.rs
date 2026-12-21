@@ -257,13 +257,82 @@ pub fn draw_list(
             Some(right - 2 * unit),
         );
         if i == focus {
-            for row in y..y + 2 * unit {
-                for x in left + unit..right - unit {
-                    frame.set_gray(x, row, 255 - frame.gray_at(x, row));
-                }
-            }
+            invert_row(frame, left + unit, right - unit, y, 2 * unit);
         }
     }
+    Ok(())
+}
+
+fn invert_row(frame: &mut Frame, left: usize, right: usize, y: usize, height: usize) {
+    for row in y..y + height {
+        for x in left..right {
+            frame.set_gray(x, row, 255 - frame.gray_at(x, row));
+        }
+    }
+}
+
+/// Presentation only. Locations, progress and file handles stay with the host.
+pub struct LibraryRow<'a> {
+    pub title: &'a str,
+    pub detail: &'a str,
+    pub status: &'a str,
+}
+
+/// Draw a single page directly into the reader's framebuffer. Row geometry
+/// stays fixed on the last page, even when only one book remains.
+pub fn draw_library(
+    frame: &mut Frame,
+    font: &[u8],
+    rows: &[LibraryRow<'_>],
+    focus: Option<usize>,
+    page: &str,
+    footer: &str,
+) -> Result<(), TextError> {
+    let unit = frame.width().min(frame.height()) / 20;
+    if unit < 8 || rows.len() > (frame.height() / unit - 5) / 3 {
+        return Err(TextError::PageTooSmall);
+    }
+    let face = FontRef::try_from_slice(font).map_err(|_| TextError::InvalidFont)?;
+    let heading = face.clone().into_scaled(unit as f32 * 1.8);
+    let title = face.clone().into_scaled(unit as f32 * 1.3);
+    let small = face.into_scaled(unit as f32);
+    let mid = frame.width() / 2;
+    let right = frame.width() - unit;
+    let footer_y = frame.height() - 2 * unit;
+    frame.clear();
+    let line = |frame: &mut Frame,
+                font: &ab_glyph::PxScaleFont<FontRef<'_>>,
+                x,
+                y: usize,
+                text: &str,
+                end| {
+        draw_line(frame, font, x, y as f32 + font.ascent(), text, Some(end));
+    };
+    let right_align = |label: &str| {
+        let width = label
+            .chars()
+            .map(|ch| small.h_advance(small.glyph_id(ch)))
+            .sum::<f32>();
+        right.saturating_sub(width as usize).max(mid)
+    };
+    let page_x = right_align(page);
+    line(frame, &heading, unit, unit / 4, "Library", page_x - unit);
+    line(frame, &small, page_x, unit, page, right);
+    for x in unit..right {
+        frame.set_gray(x, 2 * unit + unit / 4, 0);
+        frame.set_gray(x, footer_y + unit / 4, 0);
+    }
+    for (i, row) in rows.iter().enumerate() {
+        let y = 5 * unit / 2 + i * 3 * unit;
+        let x = right_align(row.status);
+        line(frame, &title, unit, y + unit / 4, row.title, x - unit / 2);
+        line(frame, &small, x, y + unit / 2, row.status, right);
+        line(frame, &small, unit, y + 3 * unit / 2, row.detail, right);
+        if focus == Some(i) {
+            invert_row(frame, unit / 2, right + unit / 2, y, 3 * unit);
+        }
+    }
+    line(frame, &small, unit, footer_y + 2 * unit / 3, footer, right);
     Ok(())
 }
 

@@ -181,6 +181,13 @@ Opening a package padded with 240 KiB of stored or deflated data has a
 default limits. Rejecting that package under embedded limits has an 80 KiB
 ceiling. Opening a package with 2,000 extra resources has a 512 KiB ceiling.
 
+The folder browser benchmark traverses 10 and 1,000 distinct small EPUBs,
+including a backward page change. Each run must stay under 128 KiB of
+live Rust heap, with at most 4 KiB of growth between runs. This measures
+the five-file browser in isolation. The active reader, frame, and display
+transfers require separate budgets. Metadata-heavy books can still reach
+the package discovery limits above.
+
 | Workload | Gray8 heap ceiling | Mono1 heap ceiling |
 | --- | ---: | ---: |
 | Cold pagination and rendering of 64 KiB and 4 MiB chapters | 512 KiB | 184 KiB |
@@ -332,12 +339,25 @@ EPUB with `ReadSeekReader<File>` and embedded limits. It restores directly
 at the saved spine item using the card's font size. After a displayed
 page turn the session saves `ReaderScreen::anchor()`. Reflow preserves
 that exact byte even when the visible page starts earlier. Only the size
-record changes after a successful reflow. A long middle press in the
-reader scans forward in directory order and wraps once without
-retaining a catalog. While switching books, the old reader stays available
-until the replacement opens and its first frame is presented. A missing
-card or failed discovery selects the read-only sample. No SD-backed cache
-is required for progress.
+record changes after a successful reflow. A missing card or failed startup
+discovery selects the read-only sample.
+
+A long middle press opens the [library](../platforms/esp32/src/sdcard/library.rs)
+on the current file. The shared [`EpubShelf`](../crates/sinopia-storage/src/library/shelf.rs)
+builds a fresh `Scan` for at most five files in directory order. It uses
+the same library rows and copy grouping as the desktop folder scanner
+within that window. It keeps one directory cursor with one filename of
+lookahead. No global list of IDs, paths or page offsets grows with the card.
+The cursor advances sequentially. To find the current file or go back,
+the browser can walk earlier filenames again. Only the destination window
+needs package reads. Each publication is dropped before opening the next,
+and displayed title and author fields are capped at 192 UTF-8 bytes each.
+
+The shared list renderer reuses the reading framebuffer. The current reader
+stays open until the replacement has loaded and its first frame has been
+presented. This temporarily costs up to two readers during book selection.
+Closing the library drops the window and directory handle. Browsing and
+canceling never update progress or the last selection.
 
 The [verification guide](../platforms/esp32/README.md) covers comparing a
 UART capture against the desktop simulator and interpreting the readings.
