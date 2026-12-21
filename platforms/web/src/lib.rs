@@ -1,9 +1,11 @@
 //! Browser bridge. The font lives in the module, the text belongs to the
 //! reader, and each returned pixel buffer is a snapshot safe across WASM calls.
 use sinopia_core::{
-    EpubLimits, Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader, TextStyle,
-    View,
+    EpubError, EpubLimits, Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader,
+    TextStyle, View,
+    controls::{Cause, Change},
 };
+use sinopia_reader::{Effects, Refresh, Session, WorkBudget};
 use sinopia_storage::{MemoryReader, WebCache, WebStorage};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -14,6 +16,34 @@ const FONT: &[u8] = include_bytes!("../../desktop/assets/fonts/LiberationSerif-R
 pub struct Reader {
     book: TextReader<'static>,
     frame: Frame,
+    session: Session,
+    effects: Effects,
+}
+
+impl Reader {
+    fn from_layout(book: TextReader<'static>, frame: Frame) -> Self {
+        Self {
+            book,
+            frame,
+            session: Session::default(),
+            effects: Effects::default(),
+        }
+    }
+
+    // Keep the boolean navigation API. Even an error must replace the
+    // previous action's effects before control returns to JavaScript.
+    fn navigation(
+        &mut self,
+        result: Result<bool, EpubError>,
+        success: impl FnOnce(&mut Session) -> Effects,
+    ) -> Result<bool, JsError> {
+        self.effects = Effects::default();
+        let moved = result?;
+        if moved {
+            self.effects = success(&mut self.session);
+        }
+        Ok(moved)
+    }
 }
 
 #[wasm_bindgen]
@@ -36,7 +66,7 @@ impl Reader {
         };
 
         let book = TextReader::with_first_page_inset(text, FONT, &frame, style, inset)?;
-        Ok(Self { book, frame })
+        Ok(Self::from_layout(book, frame))
     }
 
     #[wasm_bindgen(getter)]
@@ -50,11 +80,39 @@ impl Reader {
     }
 
     pub fn turn(&mut self, forward: bool) -> Result<bool, JsError> {
-        Ok(self.book.try_turn(if forward {
+        let result = self.book.try_turn(if forward {
             Input::Next
         } else {
             Input::Previous
-        })?)
+        });
+        self.navigation(result, |session| session.changed(Change::Turned))
+    }
+
+    /// Last navigation or layout effect. Native browser controls have no
+    /// modal visibility transition paired with these events.
+    #[wasm_bindgen(getter)]
+    pub fn event(&self) -> Option<String> {
+        match self.effects.events[0]? {
+            Cause::Turn => Some("Turn".into()),
+            Cause::Jump => Some("Jump".into()),
+            Cause::Reflow => Some("Reflow".into()),
+            _ => None,
+        }
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn needs_refresh(&self) -> bool {
+        self.effects.refresh != Refresh::None
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn should_save_position(&self) -> bool {
+        self.effects.save_position
+    }
+
+    /// Called after a replacement layout has located the original passage.
+    pub fn reflowed(&mut self) {
+        self.effects = self.session.changed(Change::Reflow);
     }
 
     #[wasm_bindgen(getter)]
@@ -68,7 +126,8 @@ impl Reader {
     }
 
     pub fn go_to_chapter(&mut self, index: usize) -> Result<bool, JsError> {
-        Ok(self.book.go_to_chapter(index)?)
+        let result = self.book.go_to_chapter(index);
+        self.navigation(result, |session| session.jumped())
     }
 
     pub fn valid_start(&self, byte: usize) -> bool {
@@ -87,16 +146,33 @@ impl Reader {
             .and_then(|position| self.book.position_offset(position)))
     }
 
+    /// An explicit save always writes the visible page, including on retry.
     pub fn save_progress(&self, mut storage: WebStorage) -> Result<(), JsValue> {
         storage.save(self.book.book_id(), self.book.position())
     }
 
     pub fn index_more(&mut self, limit: usize) -> Result<Option<usize>, JsError> {
-        Ok(self.book.try_index_more(limit)?)
+        Ok(WorkBudget::new(limit).index_pages(&mut self.book)?)
     }
 
     pub fn go_to_page(&mut self, number: usize) -> Result<bool, JsError> {
-        Ok(self.book.try_go_to_page(number)?)
+        let result = self.book.try_go_to_page(number);
+        self.navigation(result, |session| session.jumped())
+    }
+
+    /// Return undefined while indexing, false for an invalid byte and true
+    /// for a silent restore. Defer validation until the index covers the byte
+    /// to avoid synchronously replaying a distant chapter offset.
+    pub fn restore_anchor(&mut self, byte: usize) -> Result<Option<bool>, JsError> {
+        self.effects = Effects::default();
+        let Some(page) = self.book.try_page_at(byte)? else {
+            return Ok(self.index_more(0)?.map(|_| false));
+        };
+        if !self.valid_start(byte) {
+            return Ok(Some(false));
+        }
+        self.book.try_go_to_page(page)?;
+        Ok(Some(true))
     }
 
     pub fn page_at(&self, byte: usize) -> Result<Option<usize>, JsError> {
@@ -195,6 +271,6 @@ impl EpubBook {
             &frame,
             style,
         )?;
-        Ok(Reader { book, frame })
+        Ok(Reader::from_layout(book, frame))
     }
 }
