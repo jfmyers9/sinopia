@@ -2,15 +2,17 @@
 //! owns input. Both views share the window, frame and event loop.
 mod catalog;
 mod marks;
+mod overview;
 pub mod reader;
 mod recent;
 mod render;
 mod search;
 mod state;
 
-use self::{catalog::Catalog, marks::Mark};
+use self::{catalog::Catalog, marks::Mark, overview::AllBooks};
 use crate::{
     Result,
+    progress::statistics::Statistics,
     window::{Shortcut, WindowView},
 };
 use sinopia_core::{
@@ -24,6 +26,8 @@ pub type Opened<'a> = (BookId, Box<dyn WindowView + 'a>);
 
 pub struct Browser<'a, F> {
     catalog: Catalog,
+    statistics: Statistics,
+    overview: Option<AllBooks>,
     reader: Option<Box<dyn WindowView + 'a>>,
     open: F,
 }
@@ -32,6 +36,8 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> Browser<'a, F> {
     pub fn new(root: PathBuf, open: F) -> Self {
         Self {
             catalog: Catalog::new(root, state::directory()),
+            statistics: Statistics::local(),
+            overview: None,
             reader: None,
             open,
         }
@@ -77,13 +83,15 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
     fn draw(&self, frame: &mut Frame) {
         if let Some(view) = &self.reader {
             view.draw(frame);
+        } else if let Some(overview) = &self.overview {
+            overview.draw(frame);
         } else {
             self.catalog.render(frame);
         }
     }
 
     fn library_title(&self) -> Option<String> {
-        self.reader.is_none().then(|| {
+        (self.reader.is_none() && self.overview.is_none()).then(|| {
             let search = &self.catalog.search;
             if search.focused() {
                 return format!(
@@ -92,15 +100,36 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
                 );
             }
             let name = self.catalog.selected().map_or("Library", |b| &b.title);
-            format!("↑ ↓ select  •  ← → page  •  Enter open  •  Tab sort  •  R rescan  •  {name}")
+            format!("↑ ↓ select  •  ← → page  •  Enter open  •  S statistics  •  Tab sort  •  R rescan  •  {name}")
         })
     }
 
     fn advance(&mut self) -> bool {
+        // Hold the folder cursor and its current selection for the entire modal.
+        if let Some(overview) = &mut self.overview {
+            return overview.advance();
+        }
         self.reader.is_none() && self.catalog.advance()
     }
 
+    fn toggle_statistics(&mut self) -> Change {
+        if let Some(view) = &mut self.reader {
+            return view.toggle_statistics();
+        }
+        if self.search_focused() {
+            return Change::None;
+        }
+        if self.overview.take().is_some() {
+            return Change::Closed;
+        }
+        self.overview = Some(AllBooks::open(self.statistics.overview()));
+        Change::Opened
+    }
+
     fn statistics_title(&self) -> Option<String> {
+        if let Some(overview) = &self.overview {
+            return Some(overview.title());
+        }
         self.reader.as_ref()?.statistics_title()
     }
 
@@ -111,7 +140,7 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
     }
 
     fn menu_open(&self) -> bool {
-        self.reader.as_ref().is_some_and(|view| view.menu_open())
+        self.overview.is_some() || self.reader.as_ref().is_some_and(|view| view.menu_open())
     }
 
     fn lifecycle(&mut self, cause: Cause) {
@@ -147,6 +176,8 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
             };
         }
         match key {
+            Shortcut::Statistics => return self.toggle_statistics(),
+            _ if self.overview.is_some() => return Change::None,
             Shortcut::Search => self.catalog.search.focus(),
             Shortcut::Favourite => self.catalog.toggle_mark(Mark::Favourite, frame),
             Shortcut::Finished => self.catalog.toggle_mark(Mark::Finished, frame),
@@ -154,12 +185,18 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
             Shortcut::FinishedFilter => self.catalog.toggle_filter(Mark::Finished),
             Shortcut::Order => self.catalog.cycle(),
             Shortcut::Rescan => self.catalog.rescan(),
-            Shortcut::Statistics | Shortcut::Dictionary => return Change::None,
+            Shortcut::Dictionary => return Change::None,
         }
         Change::Redraw
     }
 
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
+        if self.overview.is_some() {
+            return match command {
+                Command::Back | Command::Select => self.toggle_statistics(),
+                _ => Change::None,
+            };
+        }
         if let Some(view) = &mut self.reader {
             let change = view.command(command, frame);
             if change != Change::Exit {
