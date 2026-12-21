@@ -9,6 +9,65 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round fourteen · Connected reading through BookOrbit · in progress
+
+Baseline `f211e19`. The first milestone is a real book from the OPDS
+catalog to an offline page and a reviewed KOReader position, all in
+the simulator window. Networking stays opt-in. A single writer owns the
+card. Stop the adapter before opening Connect and reload from disk on
+return. Keep credentials out of cards, URLs, frames and logs. Require
+an explicit decision and a verified passage map for writes. Use local
+servers and disposable accounts for tests. Track evidence in [parity](parity.md).
+
+Paths below are relative to `platforms/desktop/examples/simulator/` unless
+qualified. Integration owns the launcher, menu coordinator, search input,
+replay, shared API, CI, cross-feature fixtures and documentation.
+
+| Owner | Scope | Acceptance |
+| --- | --- | --- |
+| Reader Experience | window and connected/panel.rs | C and clickable Connect, readable menus at all four sizes |
+| Library | connected/books.rs | Bounded discovery of unambiguous saved EPUBs after rename |
+| Networking | connected/catalog.rs and desktop networking | Browse, search and import via a pinned OPDS endpoint with device limits |
+| KOReader Compatibility | connected/sync.rs, desktop sync example and KOReader tools | Compare, guarded use, undo and push against local BookOrbit fixtures |
+| Hardware | sd.rs and ESP32 SD adapter | Open the exact downloaded or reviewed file in portrait and landscape |
+| Kindle | kindle.rs and Kindle adapter | Open exact path on PW5 and PW6, then return to shelf |
+| Web | platforms/web | User-initiated same-origin BookOrbit catalog and offline import |
+| Reading Statistics | desktop tests/connected_statistics.rs | No synthetic turn or reading interval from reviewing a save |
+| Dictionaries | desktop tests/connected_dictionary.rs | Offline lookup survives a reviewed position and preserves that passage |
+
+### Round fourteen integration contracts
+
+Integration intercepts `Key::Connect` as input EOF before passing control
+to the network menu. Networking-only modules are declared by integration
+in `connected.rs`. Use public members with these signatures. All paths
+are borrowed unless owned. Failures shown to the reader must be safe
+for display. No service uses the other's credentials.
+
+```rust
+// sd.rs and kindle.rs, behind cfg(feature = "networking"), in addition to run
+pub fn run_book(device: Device, root: &Path, book: &Path, display: &mut impl Display<Error = io::Error>, keys: impl Iterator<Item = Key>) -> io::Result<()>;
+// connected/panel.rs, draw into the supplied device frame, no I/O
+pub fn draw(frame: &mut Frame, title: &str, details: &[String], items: &[String], selected: usize) -> io::Result<()>;
+// connected/books.rs, paths suitable for local::load and run_book
+pub fn saved(root: &Path) -> io::Result<Vec<(String, PathBuf)>>;
+// connected/catalog.rs, Cancellation from sinopia::networking
+pub struct Browser { /* private state */ }
+impl Browser {
+    pub fn open(origin: &str, cancel: &Cancellation) -> io::Result<Self>;
+    pub fn title(&self) -> &str;
+    pub fn items(&self) -> Vec<String>;
+    pub fn can_search(&self) -> bool;
+    pub fn search(&mut self, query: &str, cancel: &Cancellation) -> io::Result<()>;
+    pub fn is_download(&self, index: usize) -> bool;
+    // Navigate (None) or publish to Books and return exact local path (Some).
+    pub fn choose(&mut self, index: usize, books: &Path, cancel: &Cancellation) -> io::Result<Option<PathBuf>>;
+}
+// connected/sync.rs, caller supplies a menu. First choice always safe.
+// A menu display failure must propagate. Ok(message) is safe for display.
+pub fn review(origin: &str, epub: &Path, state: &Path, fat: bool, map: Option<&Path>, cancel: &Cancellation,
+    ask: &mut dyn FnMut(&[String], &[&str]) -> io::Result<usize>) -> io::Result<String>;
+```
+
 ## Round thirteen · Interactive simulation and confidence · integrated
 
 All nine sessions started at `bdb8e3d` from local `main` at `32d280f`.

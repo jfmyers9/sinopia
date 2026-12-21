@@ -1,5 +1,7 @@
 //! Run the filesystem adapters with a host display and a virtual card.
 mod card;
+#[cfg(feature = "networking")]
+mod connected;
 mod kindle;
 mod replay;
 mod sd;
@@ -40,6 +42,7 @@ pub enum Key {
     Select,
     Back,
     Menu,
+    Connect,
 }
 
 pub fn run(

@@ -18,6 +18,8 @@ pub fn parse(script: &str) -> io::Result<Vec<Key>> {
             "right" => Ok(Key::Right),
             "select" => Ok(Key::Select),
             "back" => Ok(Key::Back),
+            #[cfg(feature = "networking")]
+            "connect" => Ok(Key::Connect),
             "menu" => Ok(Key::Menu),
             _ => Err(invalid(format!("Unknown simulator key {key:?}"))),
         })

@@ -1,0 +1,1 @@
+//! BookOrbit panel adapter.

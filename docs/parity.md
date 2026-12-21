@@ -8,6 +8,13 @@ have their own host tests. Kindle and Waveshare use their filesystem
 adapters on the host. The X4 Pro column covers **480 × 800 portrait SD
 simulation with Waveshare controls**. No column certifies a physical device.
 
+## Round fourteen · in progress
+
+Keep the round thirteen ratings until integrated checks pass. Check browse,
+search, device import, offline reopen and guarded BookOrbit review separately.
+Distinguish simulated host networking, browser imports and physical device
+networking. Automatic sync and live interoperability remain unverified.
+
 ## What you can do
 
 Yes means the workflow is implemented on that host. “SD” means the

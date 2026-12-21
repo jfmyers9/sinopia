@@ -1,0 +1,1 @@
+//! BookOrbit books adapter.
