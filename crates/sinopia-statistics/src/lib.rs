@@ -14,7 +14,10 @@ mod filesystem;
 pub use filesystem::FileStore;
 
 use alloc::collections::BTreeMap;
-use sinopia_core::{BookId, ReadingPosition};
+use sinopia_core::{
+    BookId, ReadingPosition,
+    controls::{Cause as ReaderCause, ReadingEvent},
+};
 
 /// Host-local calendar day (days since 1970-01-01). Never used for elapsed time.
 pub type Day = i32;
@@ -45,6 +48,31 @@ pub struct Event {
     /// Date effective from this event forward. None means undated.
     pub day: Option<Day>,
     pub cause: Cause,
+}
+
+impl Event {
+    /// Attach the host's optional local day to a shared reader event.
+    /// Truncate fractional milliseconds and saturate durations above u64::MAX ms.
+    /// A host can also send a separate [Cause::Clock] at a date boundary.
+    pub fn from_reading_event(event: ReadingEvent, day: Option<Day>) -> Self {
+        Self {
+            book: event.book,
+            position: event.position,
+            elapsed_ms: event.elapsed.as_millis().try_into().unwrap_or(u64::MAX),
+            day,
+            cause: match event.cause {
+                ReaderCause::Open => Cause::Open,
+                ReaderCause::Turn => Cause::Turn,
+                ReaderCause::Jump => Cause::Jump,
+                ReaderCause::Reflow => Cause::Reflow,
+                ReaderCause::Hidden => Cause::Hidden,
+                ReaderCause::Shown => Cause::Shown,
+                ReaderCause::Suspend => Cause::Suspend,
+                ReaderCause::Resume => Cause::Resume,
+                ReaderCause::Close => Cause::Close,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

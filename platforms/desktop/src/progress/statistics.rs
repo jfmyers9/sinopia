@@ -60,26 +60,6 @@ fn day(now: OffsetDateTime) -> Day {
     now.date().to_julian_day() - OffsetDateTime::UNIX_EPOCH.date().to_julian_day()
 }
 
-fn convert(event: ReadingEvent, now: Option<OffsetDateTime>) -> Event {
-    Event {
-        book: event.book,
-        position: event.position,
-        elapsed_ms: event.elapsed.as_millis().try_into().unwrap_or(u64::MAX),
-        day: now.map(day),
-        cause: match event.cause {
-            Cause::Open => Action::Open,
-            Cause::Turn => Action::Turn,
-            Cause::Jump => Action::Jump,
-            Cause::Reflow => Action::Reflow,
-            Cause::Hidden => Action::Hidden,
-            Cause::Shown => Action::Shown,
-            Cause::Suspend => Action::Suspend,
-            Cause::Resume => Action::Resume,
-            Cause::Close => Action::Close,
-        },
-    }
-}
-
 impl Statistics {
     pub fn local() -> Self {
         let directory = match env::var_os("SINOPIA_STATISTICS_DIR") {
@@ -184,7 +164,7 @@ impl EventSink for Statistics {
 
     fn receive(&mut self, reading: ReadingEvent) {
         let now = (self.calendar)();
-        let event = convert(reading, now);
+        let event = Event::from_reading_event(reading, now.map(day));
         if reading.cause == Cause::Open {
             if self.opened.is_none() {
                 self.opened = Some(self.start(event, now));
