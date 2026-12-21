@@ -572,5 +572,8 @@ fn rejected_face_refresh_keeps_default_layout_and_does_not_create_a_size_record(
 #[path = "filesystem/actions.rs"]
 mod actions;
 
+#[path = "filesystem/direct.rs"]
+mod direct;
+
 #[path = "filesystem/overview.rs"]
 mod overview;

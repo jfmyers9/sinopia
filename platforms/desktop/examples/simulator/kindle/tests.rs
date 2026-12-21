@@ -58,6 +58,85 @@ fn turns(state: &Path) -> u64 {
     scan.overview().totals.turns
 }
 
+#[cfg(feature = "networking")]
+#[test]
+fn connected_book_starts_in_reading_and_returns_to_the_shelf() -> io::Result<()> {
+    use super::run_book;
+    use sinopia_storage::library::{EpubFiles, marks};
+
+    for (device, width, height, _) in PROFILES {
+        let root = card();
+        let state = root.path().join("Sinopia");
+        // Choose the last of six entries in native order, outside the first
+        // shelf window. Only the requested file is a readable publication.
+        let books = root.path().join("Books");
+        for n in 0..5 {
+            fs::write(books.join(format!("{n}.epub")), b"incomplete")?;
+        }
+        fs::write(books.join("The Tide Clock.epub"), b"incomplete")?;
+        let book = EpubFiles::open(&books)?.last().unwrap()?.canonicalize()?;
+        fs::write(&book, EPUB)?;
+        let mut imported = Panel::new(width, height);
+        run_book(
+            device,
+            root.path(),
+            &book,
+            &mut imported,
+            [Right].into_iter(),
+        )?;
+        assert_eq!(imported.shown, 2); // The book is the very first frame.
+        let recent = fs::read_to_string(state.join("recent.ids"))?;
+        let id = BookId::from_key(&recent).unwrap();
+        let saved = state.join(format!("{id}.position"));
+        assert_eq!(fs::read(&saved)?, b"2:1:0");
+        assert_eq!(turns(&state), 1);
+
+        // The host reviewed a position with the previous session stopped.
+        fs::write(&saved, b"2:2:0")?;
+        let mut reviewed = Panel::new(width, height);
+        run_book(
+            device,
+            root.path(),
+            &book,
+            &mut reviewed,
+            std::iter::empty(),
+        )?;
+        assert_eq!(reviewed.shown, 1);
+        assert!(reviewed.last != imported.last);
+        let mut normal = Panel::new(width, height);
+        run(device, root.path(), &mut normal, [Select].into_iter())?;
+        assert!(reviewed.last == normal.last);
+        let mut keys = [Back, Menu, Select, Back, Right].into_iter();
+        run_book(device, root.path(), &book, &mut reviewed, &mut keys)?;
+        assert_eq!(keys.next(), Some(Right));
+        assert!(marks::load(&state, id)?.favourite);
+        assert_eq!(fs::read(saved)?, b"2:2:0");
+        assert_eq!(turns(&state), 1);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "networking")]
+#[test]
+fn rejected_connected_open_does_not_promote_or_save_the_book() {
+    for (device, width, height, _) in PROFILES {
+        let root = card();
+        let state = root.path().join("Sinopia");
+        let book = root.path().join("Books/The Tide Clock.epub");
+        let recent = state.join("recent.ids");
+        let previous = b"0000000000000001";
+        fs::write(&recent, previous).unwrap();
+        let mut panel = Panel::new(width, height);
+        panel.fail_at = Some(1);
+        let mut keys = [Right].into_iter();
+        let error = super::run_book(device, root.path(), &book, &mut panel, &mut keys).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(keys.next(), Some(Right));
+        assert_eq!(fs::read(recent).unwrap(), previous);
+        assert_eq!(fs::read_dir(state).unwrap().count(), 1);
+    }
+}
+
 #[test]
 fn turn_customize_and_reopen_with_the_same_passage_and_pixels() {
     for (device, width, height, size) in PROFILES {
