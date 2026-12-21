@@ -6,6 +6,35 @@ Tools on macOS). The first build downloads rules, Rust and registry crates.
 The test suite uses Python 3 and the lockfile check needs Python 3.11 or
 later. Run these commands from the repository root.
 
+## Development
+
+```sh
+bazel run //:fmt -- --check
+bazel build --config=clippy //...
+bazel run //:ide
+bazel test //... --test_output=errors
+bazel run -c opt //platforms/desktop:memory
+```
+
+Drop `-- --check` to format tracked and new, non-ignored Rust sources,
+including the standalone firmware. For a cacheable subset, use
+`bazel build --config=fmt //crates/...`. Clippy treats warnings as errors.
+The [verification script](../tools/bazel/verify.sh) also lints the actual
+WASM target and checks the portable libraries on Thumb and WASM. Xtensa
+remains a separate build. The optimized benchmark measures peak live
+allocations on the calling thread, excluding static fonts, fixture
+generation, filesystem caches and stack space.
+
+Generate `rust-project.json` after cloning and whenever dependencies,
+targets or toolchains change. Use `BAZEL=bazelisk bazelisk run //:ide`
+if the executable is named bazelisk. Open [the optional VS Code
+workspace](../sinopia-bazel.code-workspace) with rust-analyzer. It uses
+the generated graph and explicit Bazel tasks instead of Cargo checks on
+save. CodeLLDB enables the desktop debug launch. Other editors can link
+the same JSON file. It contains machine-local paths, and includes the
+ESP32 host adapter. For the Xtensa-specific crate, open its standalone
+manifest with the ESP toolchain.
+
 ## Web reader
 
 On macOS or Linux (arm64 or x86-64), build and serve the site with

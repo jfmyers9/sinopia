@@ -1,3 +1,4 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 platform(
@@ -84,3 +85,18 @@ sh_test(
 
 exports_files(["tests/conformance/simulator.py"], visibility = ["//platforms/desktop:__pkg__"])
 exports_files(["tests/conformance/dictionaries.test.mjs"], visibility = ["//platforms/web:__pkg__"])
+
+sh_binary(
+    name = "ide",
+    srcs = ["tools/bazel/ide.sh"],
+    args = ["$(rootpath @rules_rust//tools/rust_analyzer:gen_rust_project)"],
+    data = ["@rules_rust//tools/rust_analyzer:gen_rust_project"],
+    tags = ["manual"],
+)
+
+sh_binary(
+    name = "fmt",
+    srcs = ["tools/bazel/fmt.sh"],
+    args = ["$(rootpath @rules_rust//rust/toolchain:current_rustfmt_toolchain)"],
+    data = ["@rules_rust//rust/toolchain:current_rustfmt_toolchain"],
+)
