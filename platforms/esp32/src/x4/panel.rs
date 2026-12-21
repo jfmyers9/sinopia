@@ -1,10 +1,86 @@
 //! Virtual X4 Pro panel assumption: clockwise rotation maps portrait (x, y)
 //! to native (799 - y, x). Physical controller orientation is unverified.
-use sinopia_core::{Frame, PixelFormat};
+use sinopia_core::{Display, Frame, PixelFormat};
+use std::io;
 
 const WIDTH: usize = 480;
 const HEIGHT: usize = 800;
 const STRIDE: usize = WIDTH / 8;
+
+/// Virtual poll budget per refresh. This is a count, not a hardware timing.
+pub const MAX_BUSY_POLLS: usize = 8;
+
+/// Synchronous virtual transport. Each call must do bounded work. Stage
+/// rows until acknowledge succeeds. Abort must discard any staged state
+/// even if begin itself failed. No controller commands are implied.
+pub trait Transport {
+    fn begin(&mut self) -> io::Result<()>;
+    fn write_row(&mut self, index: usize, row: &[u8]) -> io::Result<()>;
+    fn refresh(&mut self) -> io::Result<()>;
+    /// Sample once. Return true if still busy.
+    fn busy(&mut self) -> io::Result<bool>;
+    fn acknowledge(&mut self) -> io::Result<()>;
+    fn abort(&mut self);
+}
+
+/// Only a successful acknowledgement completes a presentation.
+pub struct Driver<T> {
+    transport: T,
+    transfer_crc: Option<u32>,
+}
+
+impl<T: Transport> Driver<T> {
+    pub fn new(transport: T) -> Self {
+        Self {
+            transport,
+            transfer_crc: None,
+        }
+    }
+
+    pub fn transport(&self) -> &T {
+        &self.transport
+    }
+
+    pub fn transport_mut(&mut self) -> &mut T {
+        &mut self.transport
+    }
+
+    /// Native bytes of the latest complete transfer, even when refresh
+    /// or acknowledgement failed. Never treat this as a displayed anchor.
+    pub fn transfer_crc(&self) -> Option<u32> {
+        self.transfer_crc
+    }
+
+    fn transact(&mut self, frame: &Frame) -> io::Result<()> {
+        self.transport.begin()?;
+        let mut hash = crc32fast::Hasher::new();
+        scan(frame, |index, bytes| {
+            self.transport.write_row(index, bytes)?;
+            hash.update(bytes);
+            Ok::<_, io::Error>(())
+        })?;
+        self.transfer_crc = Some(hash.finalize());
+        self.transport.refresh()?;
+        for _ in 0..MAX_BUSY_POLLS {
+            if !self.transport.busy()? {
+                return self.transport.acknowledge();
+            }
+        }
+        Err(io::ErrorKind::TimedOut.into())
+    }
+}
+
+impl<T: Transport> Display for Driver<T> {
+    type Error = io::Error;
+
+    fn present(&mut self, frame: &Frame) -> io::Result<()> {
+        self.transfer_crc = None;
+        if (frame.width(), frame.height(), frame.format()) != (WIDTH, HEIGHT, PixelFormat::Mono1) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.transact(frame).inspect_err(|_| self.transport.abort())
+    }
+}
 
 /// Scan a caller-validated 480 × 800 Mono1 frame in native row order.
 /// One 100-byte scratch row, no heap allocation. Each callback follows 800
