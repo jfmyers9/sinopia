@@ -51,6 +51,12 @@ impl From<String> for Failure {
 }
 
 pub trait Prompts {
+    /// Only an interactive surface offering a separate, confirmed "set now"
+    /// action can create a new reading event from an untimed local save.
+    fn set_now(&self) -> bool {
+        false
+    }
+
     fn choose(
         &mut self,
         snapshot: &local::Snapshot,
@@ -185,7 +191,9 @@ pub fn run(
     let device = var("SINOPIA_SYNC_DEVICE_ID").unwrap_or_default();
     let mut snapshot = local::load(epub, state, fat, modified).map_err(Failure::Load)?;
     let passages = snapshot.passages(map)?;
-    let push_ready = !device.trim().is_empty() && (service != Service::BookOrbit || modified != 0);
+    let set_now = prompts.set_now() && service == Service::BookOrbit && map.is_none();
+    let push_ready =
+        !device.trim().is_empty() && (service != Service::BookOrbit || modified != 0 || set_now);
 
     let mut client = authorize(
         Guarded {
@@ -220,7 +228,16 @@ pub fn run(
         if !push_ready || !allowed.send {
             return Err(failure(Error::ReviewOnly).into());
         }
-        return match preview.decide(&snapshot.local, decision).map_err(failure)? {
+        let outcome = if set_now {
+            let timestamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| Failure::Message("Check the device clock.".into()))?
+                .as_secs();
+            preview.publish_now(&snapshot.local, timestamp)
+        } else {
+            preview.decide(&snapshot.local, decision)
+        };
+        return match outcome.map_err(failure)? {
             Outcome::Acknowledged { timestamp } => Ok(Completion::Pushed(timestamp)),
             _ => Err(failure(Error::ReviewOnly).into()),
         };

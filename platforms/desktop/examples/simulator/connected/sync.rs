@@ -56,8 +56,8 @@ pub fn check(origin: &str, credentials: (&str, &str), cancel: &Cancellation) -> 
         })
 }
 
-/// In-app setup supplies only a sync account. Never import a shell account,
-/// device ID or event time into this review, even for an empty credential.
+/// Never import shell credentials or timestamps into an in-app review.
+/// The simulator identifies the virtual card, without sending its path.
 #[allow(
     clippy::too_many_arguments,
     reason = "Simulator review contract plus explicit account"
@@ -73,9 +73,18 @@ pub fn review_account(
     ask: &mut Ask<'_>,
 ) -> io::Result<String> {
     let options = bookorbit(origin, epub, state, fat, map);
-    run(options, cancel, ask, |key| match key {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut id = DefaultHasher::new();
+    state.hash(&mut id);
+    let mut menu = Menu {
+        ask,
+        has_map: map.is_some(),
+        set_now: map.is_none(),
+    };
+    review_with(options, cancel, &mut menu, |key| match key {
         "SINOPIA_SYNC_USER" => Ok(credentials.0.to_owned()),
         "SINOPIA_SYNC_PASSWORD" => Ok(credentials.1.to_owned()),
+        "SINOPIA_SYNC_DEVICE_ID" if map.is_none() => Ok(format!("sinopia-{:016x}", id.finish())),
         _ => Err(env::VarError::NotPresent),
     })
 }
@@ -120,8 +129,18 @@ fn run(
     let mut menu = Menu {
         ask,
         has_map: options.map.is_some(),
+        set_now: false,
     };
-    let message = match session::run(options, cancel.clone(), var, &mut menu) {
+    review_with(options, cancel, &mut menu, var)
+}
+
+fn review_with(
+    options: Options<'_>,
+    cancel: &Cancellation,
+    menu: &mut Menu<'_, '_>,
+    var: impl Fn(&str) -> Result<String, env::VarError>,
+) -> io::Result<String> {
+    let message = match session::run(options, cancel.clone(), var, menu) {
         Ok(Completion::Kept) => "Kept both positions unchanged.".into(),
         Ok(Completion::Saved) => "Saved the remote position locally.".into(),
         Ok(Completion::Undone) => "Restored the previous local position.".into(),
@@ -144,6 +163,7 @@ fn run(
 struct Menu<'a, 'b> {
     ask: &'a mut Ask<'b>,
     has_map: bool,
+    set_now: bool,
 }
 
 // Only show validated numbers and excerpts taken from the local EPUB.
@@ -160,6 +180,10 @@ fn position(label: &str, fraction: f64, position: Option<ReadingPosition>) -> St
 }
 
 impl Prompts for Menu<'_, '_> {
+    fn set_now(&self) -> bool {
+        self.set_now
+    }
+
     fn choose(
         &mut self,
         snapshot: &Snapshot,
@@ -192,7 +216,12 @@ impl Prompts for Menu<'_, '_> {
             actions.push((label, Decision::UseRemote));
         }
         if mapped.send && push_ready {
-            actions.push(("Push local", Decision::PushLocal));
+            let label = if self.set_now {
+                "Set BookOrbit to local now"
+            } else {
+                "Push local"
+            };
+            actions.push((label, Decision::PushLocal));
         }
 
         let status = match preview.relation() {
@@ -216,7 +245,9 @@ impl Prompts for Menu<'_, '_> {
         {
             details.push(format!("Remote · {}", incoming.text));
         }
-        if approximate {
+        if mapped.send && self.set_now {
+            details.push("Set now replaces server progress with a new event.".into());
+        } else if approximate {
             details.push("Estimated from percentage. Upload disabled.".into());
         } else if mapped.send && !push_ready {
             details.push("Push needs device ID and time.".into());
