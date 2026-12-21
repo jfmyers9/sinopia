@@ -69,11 +69,21 @@ pub(super) struct LibraryContext<'a, E> {
     pub save_typography: fn(&Path, BookId, TypeSettings) -> Result<(), E>,
 }
 
+/// Optional host keyboard hints. These labels do not register input handlers.
+pub struct ShelfHints {
+    pub shortcut: &'static str,
+    pub navigation: &'static str,
+    pub actions: &'static str,
+    pub empty_detail: &'static str,
+    pub empty_footer: &'static str,
+}
+
 pub struct Library {
     shelf: EpubShelf<5>,
     host: FileHost,
     tools: ReadingTools,
     initial: Option<PathBuf>,
+    hints: Option<&'static ShelfHints>,
 }
 
 impl Library {
@@ -84,6 +94,7 @@ impl Library {
             host: FileHost::new(state),
             tools: ReadingTools::new(state),
             initial: None,
+            hints: None,
         })
     }
 
@@ -138,6 +149,10 @@ impl Library {
         &self.shelf
     }
 
+    pub fn set_shelf_hints(&mut self, hints: &'static ShelfHints) {
+        self.hints = Some(hints);
+    }
+
     // Read progress when the window changes or a reader returns, never on paint.
     fn statuses(&self) -> [&'static str; 5] {
         core::array::from_fn(
@@ -159,12 +174,16 @@ impl Library {
     ) -> Result<(), TextError> {
         let books = self.shelf.books();
         if books.is_empty() {
+            let (shortcut, detail, footer) = match self.hints {
+                Some(hints) => (hints.shortcut, hints.empty_detail, hints.empty_footer),
+                None => ("", "Add books and reopen the library.", "Back to exit"),
+            };
             let row = LibraryRow {
                 title: "No EPUBs found",
-                detail: "Add books and reopen the library.",
+                detail,
                 status: "",
             };
-            return draw_library(frame, font, &[row], None, "", "Back to exit");
+            return draw_library(frame, font, &[row], None, shortcut, footer);
         }
         let mut rows = [const {
             LibraryRow {
@@ -178,22 +197,31 @@ impl Library {
             row.detail = &book.author;
             row.status = actions.status(i, statuses[i]);
         }
-        let page = format!(
-            "Page {}{}",
-            self.shelf.page_number(),
-            if self.shelf.has_next_page() {
-                " ↓"
-            } else {
-                ""
-            }
-        );
+        let number = self.shelf.page_number();
+        let more = if self.shelf.has_next_page() {
+            " ↓"
+        } else {
+            ""
+        };
+        let page = match self.hints {
+            // The header has half a frame for both labels. Keep the next-page
+            // arrow visible when the page number grows.
+            Some(hints) if number >= 10 => format!("{} · p. {number}{more}", hints.shortcut),
+            Some(hints) => format!("{}  ·  Page {number}{more}", hints.shortcut),
+            None => format!("Page {number}{more}"),
+        };
+        let footer = match self.hints {
+            Some(hints) if actions.active() => hints.actions,
+            Some(hints) => hints.navigation,
+            None => "↑↓ Move   Menu Actions   Select Open   Back Exit",
+        };
         draw_library(
             frame,
             font,
             &rows[..books.len()],
             Some(self.shelf.focus()),
             &page,
-            message.unwrap_or("↑↓ Move   Menu Actions   Select Open   Back Exit"),
+            message.unwrap_or(footer),
         )?;
         if actions.active() {
             actions.draw(frame, font)?;

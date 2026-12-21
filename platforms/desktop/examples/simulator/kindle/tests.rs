@@ -4,6 +4,8 @@ use sinopia_core::{BookId, Frame};
 use sinopia_device::{overview::OverviewScan, typography};
 use std::{fs, path::Path};
 
+mod shelf;
+
 const EPUB: &[u8] = include_bytes!("../../../../../examples/the-tide-clock.epub");
 const PROFILES: [(Device, usize, usize, u16); 2] =
     [(Device::Pw5, 1236, 1648, 42), (Device::Pw6, 1264, 1680, 44)];

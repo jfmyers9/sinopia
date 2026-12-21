@@ -68,6 +68,14 @@ fn play(
         Some(path) => Library::open_book(&books, &state, path)?,
         None => Library::open(&books, &state)?,
     };
+    #[cfg(feature = "networking")]
+    library.set_shelf_hints(&sinopia_kindle::filesystem::ShelfHints {
+        shortcut: "C BookOrbit",
+        navigation: "↑↓ Move   Enter Open   M Actions   Esc Exit",
+        actions: "↑↓ Move   Enter Select   Esc Back to shelf",
+        empty_detail: "Press C to browse and download books.",
+        empty_footer: "Esc Exit",
+    });
     // Library waits for display acknowledgement before committing each turn.
     library
         .run(
