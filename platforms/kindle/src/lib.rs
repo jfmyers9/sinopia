@@ -15,7 +15,7 @@ use core::fmt;
 use sinopia_core::{
     BookId, Display, EpubError, Frame, FrameError, ProgressStore, Publication, ReadAt,
     ReadingPosition, TextError, TextReader, TextStyle,
-    controls::{Cause, Change, Command, ReaderScreen},
+    controls::{Cause, Change, Command, ReaderScreen, TypeCatalog, TypeSettings},
 };
 use sinopia_reader::{Effects, Limits, Refresh, Session};
 
@@ -60,26 +60,23 @@ enum End {
     InputEnded,
 }
 
-struct Context<'a, H> {
+struct Context<'a, H: Host> {
     host: &'a mut H,
     #[cfg(feature = "filesystem")]
-    library: Option<(
-        &'a mut tools::ReadingTools,
-        &'a sinopia_storage::library::EpubShelf<5>,
-    )>,
+    library: Option<filesystem::LibraryContext<'a, H::Error>>,
 }
 
 impl<H: Host> Context<'_, H> {
     fn event(&mut self, id: BookId, anchor: ReadingPosition, cause: Cause) {
         self.host.event(id, anchor, cause);
         #[cfg(feature = "filesystem")]
-        if let Some((tools, shelf)) = &mut self.library {
+        if let Some(library) = &mut self.library {
             if cause == Cause::Open {
                 // Only a presented book should move to the front on restart.
                 // Reading remains available if this optional record fails.
-                let _ = shelf.remember(id);
+                let _ = library.shelf.remember(id);
             }
-            tools.event(id, anchor, cause);
+            library.tools.event(id, anchor, cause);
         }
     }
 
@@ -92,8 +89,8 @@ impl<H: Host> Context<'_, H> {
         _font: &[u8],
     ) -> Result<Option<(Change, Effects)>, EpubError> {
         #[cfg(feature = "filesystem")]
-        if let Some((tools, _)) = &mut self.library
-            && let Some(active) = &mut tools.active
+        if let Some(library) = &mut self.library
+            && let Some(active) = &mut library.tools.active
         {
             return active.next(commands, screen, frame, _font);
         }
@@ -110,8 +107,8 @@ impl<H: Host> Context<'_, H> {
         font: &[u8],
     ) -> Result<(), TextError> {
         #[cfg(feature = "filesystem")]
-        if let Some((tools, _)) = &self.library
-            && let Some(active) = &tools.active
+        if let Some(library) = &self.library
+            && let Some(active) = &library.tools.active
             && active.tools.draw(screen.reader(), frame, font)?
         {
             return Ok(());
@@ -146,6 +143,48 @@ impl Profile {
             .map(|(anchor, _)| anchor)
     }
 
+    fn screen<'a>(
+        self,
+        book: Publication<'a>,
+        primary: &'a [u8],
+        frame: &Frame,
+        legacy_size: u16,
+        typography: Option<(&'a dyn TypeCatalog, TypeSettings)>,
+    ) -> Result<ReaderScreen<'a>, EpubError> {
+        let book = Rc::new(book);
+        let defaults = |size| TypeSettings {
+            font: 0,
+            style: TextStyle::new(size),
+        };
+        let open = |settings: TypeSettings| {
+            let bytes = match typography {
+                Some((fonts, _)) => fonts
+                    .font_bytes(settings.font)
+                    .ok_or(EpubError::Layout(TextError::InvalidFont))?,
+                None => primary,
+            };
+            let reader =
+                TextReader::from_publication(book.clone(), 0, bytes, frame, settings.style)?;
+            Ok(match typography {
+                Some((fonts, _)) => ReaderScreen::with_typography(reader, fonts, settings),
+                None => ReaderScreen::new(reader, primary, settings.style.font_size),
+            })
+        };
+
+        // Saved spacing or even the legacy size may not fit a different panel.
+        // Retry only layout failures, leaving the stored preferences untouched.
+        let legacy = defaults(legacy_size);
+        let mut settings = typography.map_or(legacy, |(_, saved)| saved);
+        let mut result = open(settings);
+        for fallback in [legacy, defaults(self.font_size)] {
+            if matches!(result, Err(EpubError::Layout(_))) && settings != fallback {
+                settings = fallback;
+                result = open(settings);
+            }
+        }
+        result
+    }
+
     // The filesystem shelf hands over its frame and the publication whose
     // identity it just checked. Leave subsequent commands for the shelf.
     fn read<'a, D: Display, H: Host>(
@@ -159,26 +198,23 @@ impl Profile {
     ) -> Result<(ReadingPosition, End), Error<D::Error, H::Error>> {
         let id = book.book_id();
         let saved = context.host.load(id).map_err(Error::Store)?;
-        let mut size = context
+        let size = context
             .host
             .load_size(id)
             .map_err(Error::Store)?
             .unwrap_or(self.font_size);
-        let book = Rc::new(book);
-        let layout =
-            |size| TextReader::from_publication(book.clone(), 0, font, frame, TextStyle::new(size));
-        // A saved size from another panel may no longer fit.
-        let reader = match layout(size) {
-            Err(EpubError::Layout(TextError::InvalidSize | TextError::PageTooSmall))
-                if size != self.font_size =>
-            {
-                size = self.font_size;
-                layout(size)
-            }
-            result => result,
-        }
-        .map_err(Error::Book)?;
-        let mut screen = ReaderScreen::new(reader, font, size);
+        #[cfg(feature = "filesystem")]
+        let fonts = sinopia_device::typography::Fonts(font);
+        #[cfg(feature = "filesystem")]
+        let typography = context.library.as_ref().map(|library| {
+            let settings = sinopia_device::typography::load(library.tools.root(), id, size);
+            (&fonts as &dyn TypeCatalog, settings)
+        });
+        #[cfg(not(feature = "filesystem"))]
+        let typography = None;
+        let mut screen = self
+            .screen(book, font, frame, size, typography)
+            .map_err(Error::Book)?;
         if let Some(position) = saved {
             // A stale position leaves the first readable page in place.
             screen.restore(position).map_err(Error::Book)?;
@@ -219,11 +255,90 @@ impl Profile {
                         .host
                         .save_size(id, screen.size())
                         .map_err(Error::Store)?;
+                    #[cfg(feature = "filesystem")]
+                    if let Some(library) = &context.library {
+                        (library.save_typography)(library.tools.root(), id, screen.settings())
+                            .map_err(Error::Store)?;
+                    }
                 }
             }
             Ok((shown, End::InputEnded))
         })();
         context.host.event(id, shown, Cause::Close);
         result
+    }
+}
+
+#[cfg(all(test, feature = "filesystem"))]
+mod tests {
+    use super::*;
+    use sinopia_core::View;
+    use sinopia_device::typography::{Fonts, SANS};
+
+    #[test]
+    fn initial_layout_uses_the_saved_face_or_a_fitting_primary_layout() {
+        let primary = include_bytes!("../../desktop/assets/fonts/LiberationSerif-Regular.ttf");
+        let fonts = Fonts(primary);
+        let epub = || {
+            Publication::open(&include_bytes!("../../../examples/the-tide-clock.epub")[..]).unwrap()
+        };
+        let profile = Profile {
+            width: 480,
+            height: 800,
+            font_size: 24,
+        };
+        let mut actual = Limits::embedded().frame(480, 800).unwrap();
+        let mut expected = Limits::embedded().frame(480, 800).unwrap();
+        let saved = TypeSettings {
+            font: 1,
+            style: TextStyle {
+                font_size: 30,
+                margin: 47,
+                line_gap: 10,
+            },
+        };
+        let screen = profile
+            .screen(epub(), primary, &actual, 30, Some((&fonts, saved)))
+            .unwrap();
+        assert_eq!(screen.settings(), saved);
+        screen.render(&mut actual, primary).unwrap();
+        TextReader::from_publication(epub().into(), 0, SANS, &expected, saved.style)
+            .unwrap()
+            .render(&mut expected);
+        assert!(actual.pixels() == expected.pixels());
+
+        for (invalid, legacy, fallback) in [
+            (TypeSettings { font: 99, ..saved }, 30, 30),
+            (
+                TypeSettings {
+                    style: TextStyle {
+                        margin: 240,
+                        ..saved.style
+                    },
+                    ..saved
+                },
+                30,
+                30,
+            ),
+            (
+                TypeSettings {
+                    style: TextStyle::new(u16::MAX),
+                    ..saved
+                },
+                u16::MAX,
+                24,
+            ),
+        ] {
+            let screen = profile
+                .screen(epub(), primary, &actual, legacy, Some((&fonts, invalid)))
+                .unwrap();
+            assert_eq!(
+                screen.settings(),
+                TypeSettings {
+                    font: 0,
+                    style: TextStyle::new(fallback)
+                }
+            );
+        }
     }
 }

@@ -33,6 +33,10 @@ impl ReadingTools {
         }
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn event(&mut self, id: BookId, anchor: ReadingPosition, cause: Cause) {
         if cause == Cause::Open {
             if let Some(active) = &mut self.active

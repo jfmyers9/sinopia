@@ -465,3 +465,106 @@ fn failed_frames_never_publish_a_transition_or_switch_context() {
         }
     }
 }
+
+#[test]
+fn full_aa_reflows_once_and_cancel_and_unchanged_apply_do_not_write() {
+    use sinopia_core::{Publication, TextReader, TextStyle, View};
+    use sinopia_device::typography::SANS;
+    let dir = Directory::new();
+    fs::write(dir.0.join("book.epub"), EPUB).unwrap();
+    let mut library = dir.open();
+    let id = library.shelf().selected().unwrap().id.unwrap();
+    let trace = observe(&mut library);
+    let mut panel = Panel::default();
+    // Resize after customizing both spacing fields.
+    let apply = [
+        Select, Right, Menu, Down, Right, Down, Right, Down, Left, Up, Up, Up, Right, Select,
+    ];
+    let cancel = [Menu, Down, Left, Back];
+    let unchanged = [Menu, Select];
+    let commands = apply.into_iter().chain(cancel).chain(unchanged);
+    let anchor = library
+        .run(PROFILE, FONT, &Limits::embedded(), &mut panel, commands)
+        .unwrap()
+        .unwrap();
+    let host = FileHost::new(&dir.state());
+    assert!(anchor.byte_offset > 0);
+    assert_eq!(host.load(id).unwrap(), Some(anchor));
+    assert_eq!(host.load_size(id).unwrap(), Some(45));
+    // A second legacy write would have rotated the first into a backup.
+    assert!(!dir.state().join("sizes").join(format!("{id}.bak")).exists());
+    let events = trace.borrow();
+    assert_eq!(
+        events.iter().map(|e| e.2).collect::<Vec<_>>(),
+        [
+            Cause::Open,
+            Cause::Turn,
+            Cause::Hidden,
+            Cause::Reflow,
+            Cause::Shown,
+            Cause::Hidden,
+            Cause::Shown,
+            Cause::Hidden,
+            Cause::Shown,
+            Cause::Close
+        ]
+    );
+    assert!(events[1..].iter().all(|e| e.1 == anchor));
+
+    let mut expected = Limits::embedded().frame(480, 800).unwrap();
+    let mut style = TextStyle::new(44);
+    style.font_size += 1;
+    style.margin += 1;
+    style.line_gap -= 1;
+    let mut reader = TextReader::from_publication(
+        Publication::open(EPUB).unwrap().into(),
+        0,
+        SANS,
+        &expected,
+        style,
+    )
+    .unwrap();
+    assert!(reader.try_restore_position(anchor).unwrap());
+    reader.render(&mut expected);
+    // The initial shelf is frame zero. Each command here changes the display.
+    let after_cancel = apply.len() + cancel.len();
+    for i in [apply.len(), after_cancel, after_cancel + unchanged.len()] {
+        assert!(
+            panel.frames[i] == expected.pixels(),
+            "unexpected layout at frame {i}"
+        );
+    }
+}
+
+#[test]
+fn rejected_face_refresh_keeps_default_layout_and_does_not_create_a_size_record() {
+    let dir = Directory::new();
+    fs::write(dir.0.join("book.epub"), EPUB).unwrap();
+    let mut library = dir.open();
+    let id = library.shelf().selected().unwrap().id.unwrap();
+    let trace = observe(&mut library);
+    let mut panel = Panel {
+        fail_at: 6,
+        ..Panel::default()
+    };
+    let result = library.run(
+        PROFILE,
+        FONT,
+        &Limits::embedded(),
+        &mut panel,
+        [Select, Menu, Down, Right, Select],
+    );
+    assert!(matches!(result, Err(Error::Display(_))));
+    assert_eq!(
+        trace.borrow().iter().map(|e| e.2).collect::<Vec<_>>(),
+        [Cause::Open, Cause::Hidden, Cause::Close]
+    );
+    let host = FileHost::new(&dir.state());
+    assert_eq!(host.load_size(id).unwrap(), None);
+    assert_eq!(host.load(id).unwrap(), None);
+    let mut reopened = Panel::default();
+    dir.open()
+        .run(PROFILE, FONT, &Limits::embedded(), &mut reopened, [Select])
+        .unwrap();
+    assert!(reopened.frames[1] == panel.frames[1]);
+}
