@@ -27,7 +27,8 @@ use ureq::{
 use url::Host;
 
 const MAX_HEADERS: usize = 32 * 1024;
-const MAX_URL: usize = 4096;
+/// Maximum serialized URL length in bytes.
+pub const MAX_URL: usize = 4096;
 
 #[derive(Clone, Default)]
 pub struct Cancellation(Arc<AtomicBool>);
@@ -162,10 +163,23 @@ impl Client {
         limits: Limits,
         cancel: &Cancellation,
     ) -> Result<Response<Vec<u8>>, Error> {
+        self.send_checked(request, limits, cancel, |_, _| Ok(()))
+    }
+
+    /// Apply narrower protocol limits to the parsed response head before
+    /// copying any body bytes. The transport's raw header cap still applies.
+    pub fn send_checked(
+        &self,
+        request: Request<Vec<u8>>,
+        limits: Limits,
+        cancel: &Cancellation,
+        check: impl FnOnce(StatusCode, &http::HeaderMap) -> Result<(), Error>,
+    ) -> Result<Response<Vec<u8>>, Error> {
         let operation = Operation::new(limits.timeout, cancel)?;
         let (parts, mut body) = self
             .open(request, limits.request_bytes, &operation)?
             .into_parts();
+        check(parts.status, &parts.headers)?;
         let mut bytes = Vec::new();
         copy_body(&mut body, &mut bytes, limits.response_bytes, &operation)?;
         Ok(Response::from_parts(parts, bytes))
