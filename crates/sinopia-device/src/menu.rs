@@ -1,4 +1,5 @@
 //! Reading tools use the same in-place, high-contrast list as the Aa menu.
+use crate::history::Activity;
 use sinopia_core::{
     Frame, TextError, TextReader, View,
     controls::{Command, draw_list},
@@ -13,6 +14,7 @@ pub(super) enum Panel {
     Closed,
     Menu(usize),
     Statistics,
+    Session,
     Loading,
     Dictionary,
 }
@@ -25,7 +27,9 @@ impl Panel {
             (Self::Menu(i), Command::Down) => Self::Menu((i + 1).min(TOOLS.len() - 1)),
             (Self::Menu(0), Command::Select) => Self::Statistics,
             (Self::Menu(1), Command::Select) => Self::Loading,
-            (Self::Menu(_) | Self::Statistics, Command::Select) => Self::Closed,
+            (Self::Statistics, Command::Down) => Self::Session,
+            (Self::Session, Command::Up) => Self::Statistics,
+            (Self::Menu(_) | Self::Statistics | Self::Session, Command::Select) => Self::Closed,
             _ => self,
         }
     }
@@ -36,17 +40,23 @@ impl Panel {
         frame: &mut Frame,
         font: &[u8],
         totals: &Totals,
+        activity: Activity,
         saved: bool,
     ) -> Result<(), TextError> {
         reader.render(frame);
         match self {
             Self::Menu(i) => draw_list(frame, font, "Reading tools", &TOOLS, i),
-            Self::Statistics => {
-                let summary = statistics(totals, saved);
-                // Five label/value pairs, storage status and the return action.
-                let mut rows = Vec::with_capacity(12);
+            Self::Statistics | Self::Session => {
+                let (title, current) = if self == Self::Session {
+                    ("This session", Some(activity))
+                } else {
+                    ("Book statistics", None)
+                };
+                let summary = statistics(totals, current, saved);
+                // At most five label/value pairs, status and two controls.
+                let mut rows = Vec::with_capacity(13);
                 rows.extend(summary.lines());
-                draw_list(frame, font, "Book statistics", &rows, rows.len() - 1)
+                draw_list(frame, font, title, &rows, rows.len() - 1)
             }
             // Validation is indeterminate. Back is handled by Tools, and
             // another Select must not accidentally cancel the lookup.
@@ -72,11 +82,11 @@ fn duration(ms: u64) -> String {
     }
 }
 
-fn statistics(totals: &Totals, saved: bool) -> String {
+fn statistics(totals: &Totals, current: Option<Activity>, saved: bool) -> String {
     // Align the values in the bundled serif face. A full-width row fits
     // 20 digits, but the label leaves room for only 10. Put larger values
     // on their own line instead of rounding counts or clipping digits.
-    let mut summary = String::with_capacity(192);
+    let mut summary = String::with_capacity(208);
     let mut row = |label: &str, value: String| {
         if value.len() > 10 {
             summary.push_str(label.trim_end());
@@ -87,19 +97,39 @@ fn statistics(totals: &Totals, saved: bool) -> String {
         summary.push_str(&value);
         summary.push('\n');
     };
-    row("Active time   ", duration(totals.active_ms));
-    row("Page turns     ", totals.turns.to_string());
-    row("Sessions        ", totals.sessions.to_string());
-    row(
-        "Today            ",
-        totals.today_ms.map_or_else(|| "No date".into(), duration),
-    );
-    row("Undated        ", duration(totals.undated_ms));
-    summary.push_str(if saved {
-        "Saved to disk"
-    } else {
-        "Not saved to disk"
+    let activity = current.unwrap_or(Activity {
+        turns: totals.turns,
+        active_ms: totals.active_ms,
     });
+    row("Active time   ", duration(activity.active_ms));
+    row("Page turns     ", activity.turns.to_string());
+    if current.is_some() {
+        summary.push_str("Book avg. per session\n");
+        match totals.average_session_ms() {
+            Some(ms) => summary.push_str(&duration(ms)),
+            None => summary.push_str("No sessions yet"),
+        }
+        // Devices checkpoint only cumulative book totals.
+        summary.push_str(if saved {
+            "\nBook totals saved"
+        } else {
+            "\nTotals not saved"
+        });
+        summary.push_str("\n↑ Book totals");
+    } else {
+        row("Sessions        ", totals.sessions.to_string());
+        row(
+            "Today            ",
+            totals.today_ms.map_or_else(|| "No date".into(), duration),
+        );
+        row("Undated        ", duration(totals.undated_ms));
+        summary.push_str(if saved {
+            "Saved to disk"
+        } else {
+            "Not saved to disk"
+        });
+        summary.push_str("\n↓ This session");
+    }
     summary.push_str("\nBack to reading");
     summary
 }
@@ -118,7 +148,12 @@ mod tests {
     fn three_buttons_and_back_stay_in_the_panel() {
         assert_eq!(Menu(0).next(Up), Menu(0));
         assert_eq!(Menu(0).next(Select), Statistics);
+        assert_eq!(Statistics.next(Up), Statistics);
+        assert_eq!(Statistics.next(Down), Session);
+        assert_eq!(Session.next(Down), Session);
+        assert_eq!(Session.next(Up), Statistics);
         assert_eq!(Statistics.next(Select), Closed);
+        assert_eq!(Session.next(Select), Closed);
         let lookup = Menu(0).next(Down);
         assert_eq!(lookup.next(Up), Menu(0));
         assert_eq!(lookup.next(Select), Loading);
@@ -126,7 +161,15 @@ mod tests {
         assert_eq!(Menu(2).next(Down), Menu(2));
         assert_eq!(Menu(2).next(Up), lookup);
         assert_eq!(Menu(2).next(Select), Closed);
-        for panel in [Menu(0), Menu(1), Menu(2), Statistics, Loading, Dictionary] {
+        for panel in [
+            Menu(0),
+            Menu(1),
+            Menu(2),
+            Statistics,
+            Session,
+            Loading,
+            Dictionary,
+        ] {
             assert_eq!(panel.next(Back), Closed);
             for key in [
                 Turn(Input::Next),
@@ -180,13 +223,14 @@ mod tests {
         let mut small = Frame::new(100, 100, 10_000).unwrap();
         let mut panel = Frame::new(480, 800, 384_000).unwrap();
         let reader = TextReader::new("Page", FONT, &small, TextStyle::new(12)).unwrap();
-        for state in [Menu(0), Statistics, Loading] {
+        let activity = Activity::default();
+        for state in [Menu(0), Statistics, Session, Loading] {
             assert_eq!(
-                state.draw(&reader, &mut small, FONT, &sample(), true),
+                state.draw(&reader, &mut small, FONT, &sample(), activity, true),
                 Err(TextError::PageTooSmall)
             );
             assert_eq!(
-                state.draw(&reader, &mut panel, &[], &sample(), true),
+                state.draw(&reader, &mut panel, &[], &sample(), activity, true),
                 Err(TextError::InvalidFont)
             );
         }
@@ -211,7 +255,7 @@ mod tests {
         assert_eq!(duration(3_599_999), "59m 59s");
         assert_eq!(duration(3_600_000), "1h 00m");
         let mut totals = sample();
-        let rows: Vec<_> = statistics(&totals, false)
+        let rows: Vec<_> = statistics(&totals, None, false)
             .lines()
             .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
             .collect();
@@ -224,17 +268,54 @@ mod tests {
                 "Today No date",
                 "Undated 1m 00s",
                 "Not saved to disk",
+                "↓ This session",
                 "Back to reading"
             ]
         );
         totals.today_ms = Some(0);
-        let saved = statistics(&totals, true);
+        let saved = statistics(&totals, None, true);
         assert!(
             saved
                 .lines()
                 .any(|line| line.starts_with("Today") && line.ends_with(" 0s"))
         );
         assert!(saved.lines().any(|line| line == "Saved to disk"));
+    }
+
+    #[test]
+    fn session_displays_its_own_activity_and_the_books_average() {
+        let activity = Activity {
+            active_ms: 1500,
+            turns: 2,
+        };
+        let session = statistics(&sample(), Some(activity), true);
+        let rows: Vec<_> = session
+            .lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "Active time 1s",
+                "Page turns 2",
+                "Book avg. per session",
+                "10m 20s",
+                "Book totals saved",
+                "↑ Book totals",
+                "Back to reading"
+            ]
+        );
+        let empty = statistics(&Totals::default(), Some(Activity::default()), false);
+        assert!(empty.contains("No sessions yet\nTotals not saved"));
+        let zero = statistics(
+            &Totals {
+                sessions: 1,
+                ..Totals::default()
+            },
+            Some(activity),
+            false,
+        );
+        assert!(zero.contains("Book avg. per session\n0s\n"));
     }
 
     fn large(value: u64) -> Totals {
@@ -249,11 +330,27 @@ mod tests {
 
     #[test]
     fn maximum_totals_keep_every_digit() {
-        let summary = statistics(&large(u64::MAX), false);
+        let summary = statistics(&large(u64::MAX), None, false);
         assert_eq!(summary.matches(&u64::MAX.to_string()).count(), 2);
         assert_eq!(summary.matches("5124095576030h 25m").count(), 3);
-        assert_eq!(summary.lines().count(), 12);
-        assert!(summary.len() <= 192);
+        assert_eq!(summary.lines().count(), 13);
+        assert!(summary.len() <= 208);
+        let current = Activity {
+            active_ms: u64::MAX,
+            turns: u64::MAX,
+        };
+        let session = statistics(
+            &Totals {
+                sessions: 1,
+                ..large(u64::MAX)
+            },
+            Some(current),
+            false,
+        );
+        assert_eq!(session.matches("5124095576030h 25m").count(), 2);
+        assert!(session.contains(&u64::MAX.to_string()));
+        assert_eq!(session.lines().count(), 9);
+        assert!(session.len() <= 208);
     }
 
     // Mirror draw_list's inset and row geometry to check actual glyph bounds
@@ -308,13 +405,29 @@ mod tests {
                     (Menu(1), sample(), true, 3, 1),
                     (Menu(2), sample(), true, 3, 2),
                     (Loading, sample(), true, 2, 1),
-                    (Statistics, sample(), false, 7, 6),
-                    (Statistics, large(9_999_999_999), true, 7, 6),
-                    (Statistics, large(99_999_999_999), true, 9, 8),
-                    (Statistics, large(u64::MAX), false, 12, 11),
+                    (Statistics, sample(), false, 8, 7),
+                    (Statistics, large(9_999_999_999), true, 8, 7),
+                    (Statistics, large(99_999_999_999), true, 10, 9),
+                    (Statistics, large(u64::MAX), false, 13, 12),
+                    (Session, Totals::default(), false, 7, 6),
+                    (Session, sample(), true, 7, 6),
+                    (
+                        Session,
+                        Totals {
+                            sessions: 1,
+                            ..large(u64::MAX)
+                        },
+                        false,
+                        9,
+                        8,
+                    ),
                 ] {
+                    let activity = Activity {
+                        turns: totals.turns,
+                        active_ms: totals.active_ms,
+                    };
                     panel
-                        .draw(&reader, &mut frame, FONT, &totals, saved)
+                        .draw(&reader, &mut frame, FONT, &totals, activity, saved)
                         .unwrap();
                     check_rows(&frame, count, focus);
                     assert_eq!(frame.pixels().as_ptr(), pixels);

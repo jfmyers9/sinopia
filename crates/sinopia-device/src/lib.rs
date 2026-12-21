@@ -147,6 +147,7 @@ impl Tools {
                     frame,
                     font,
                     &self.tracker.totals(),
+                    self.tracker.activity(),
                     self.tracker.saved(),
                 )?;
                 Ok(true)
