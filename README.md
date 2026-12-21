@@ -18,6 +18,17 @@ Use **Down** to advance, **Enter** for typography, **M** for tools,
 Waveshare controls. Other profiles are `waveshare`, `pw5` and `pw6`.
 Physical Kindle and X4 Pro support still need device bring-up.
 
+For [connected reading](docs/bookorbit.md), try a disposable BookOrbit
+catalog and KOReader progress review. Press **C** to connect.
+
+```sh
+cargo build --locked -p sinopia --features networking --example simulator
+python3 -B tests/conformance/bookorbit.py --play x4-pro
+```
+
+The [Web library](platforms/web/README.md#import-from-bookorbit) can
+also import from a BookOrbit catalog on the same origin.
+
 The ESP32-S3 reader runs on the Waveshare ESP32-S3-ePaper-3.97. Put EPUBs in `/Books` on a
 [FAT32 microSD card](platforms/esp32/README.md#read-from-microsd). Use
 **Down** to advance and **Up** to go back. Tap **Middle** for Aa.

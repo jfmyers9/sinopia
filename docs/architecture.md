@@ -560,6 +560,28 @@ dictionary validation in batches before it consumes another key, so a
 slow validation can delay Back. Host memory and timing do not predict
 firmware heap, button latency or panel refresh.
 
+### Connect on a virtual card
+
+When compiled with desktop networking, the [coordinator](../platforms/desktop/examples/simulator/connected.rs)
+intercepts Connect at the input iterator. The adapter sees end of input,
+closes its history and drops all open reader state. Only then may the
+host list saves, import an EPUB or replace a position. After a successful
+handoff the adapter resolves the exact published path, reloads progress
+and acknowledges a fresh page before recording the book as recent. No
+device crate depends on an HTTP stack. The simulator menu runs on the
+worker, with one extra device-sized frame while the reader is closed.
+
+The catalog retains one bounded page. Device validation uses the
+[desktop importer](networking.md#stage-an-epub-for-kindle-or-the-esp32-s3-reader).
+The saved book chooser scans at most 256 entries and 64 EPUBs, reading
+one package at a time. The button editor accepts 32 ASCII characters.
+The [review session](../platforms/desktop/examples/sync/session.rs)
+is shared by the CLI and simulator. It can retain the entire EPUB
+(up to 64 MiB) and map on the computer. The host rechecks the input
+files and server record before a change. A closing window signals
+transport cancellation. Filesystem scans and blocking requests can delay
+shutdown. The review still assumes one writer per card.
+
 ## Kindle simulator
 
 The optional [filesystem host](../platforms/kindle/src/filesystem.rs)

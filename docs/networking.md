@@ -1,7 +1,9 @@
 # Desktop OPDS and HTTP
 
 Enable the desktop package's `networking` feature to use
-`sinopia::networking` from desktop code.
+`sinopia::networking` from desktop code. For an interactive catalog, see
+[BookOrbit in the simulator](bookorbit.md) or [Web library import](../platforms/web/README.md#import-from-bookorbit).
+Both of those surfaces limit downloads to their catalog origin.
 
 ## BookOrbit catalog, search and import
 
@@ -194,7 +196,8 @@ body, 64 headers and 8 KiB of combined header names and values.
 The [networking integration suite](../platforms/desktop/tests/networking.rs)
 uses a test-only adapter to run a BookOrbit pull, recheck and explicit
 push against a disposable loopback server. It uses synthetic credentials
-and positions. The interactive reader never starts this exchange.
+and positions. The simulator starts a review only when you choose a saved book in
+**Connect**. Ordinary page turns never start this exchange.
 
 Use a separate `Client` for the sync account and pass the method,
 absolute URI, caller-owned headers and bytes as an

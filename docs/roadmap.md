@@ -9,15 +9,14 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round fourteen · Connected reading through BookOrbit · in progress
+## Round fourteen · Connected reading through BookOrbit · integrated
 
-Baseline `f211e19`. The first milestone is a real book from the OPDS
-catalog to an offline page and a reviewed KOReader position, all in
-the simulator window. Networking stays opt-in. A single writer owns the
-card. Stop the adapter before opening Connect and reload from disk on
-return. Keep credentials out of cards, URLs, frames and logs. Require
-an explicit decision and a verified passage map for writes. Use local
-servers and disposable accounts for tests. Track evidence in [parity](parity.md).
+All nine sessions started at `e199094` from local `main` at `f211e19`.
+The combined implementation landed at `7d91d7d`. Try the
+[disposable BookOrbit demo](bookorbit.md). A networking build can now
+browse and search OPDS, download an EPUB, open it offline and compare a
+saved passage with BookOrbit from the simulator window. Web supports
+same-origin browsing and import. See [feature parity](parity.md) for scope.
 
 Paths below are relative to `platforms/desktop/examples/simulator/` unless
 qualified. Integration owns the launcher, menu coordinator, search input,
@@ -35,38 +34,19 @@ replay, shared API, CI, cross-feature fixtures and documentation.
 | Reading Statistics | desktop tests/connected_statistics.rs | No synthetic turn or reading interval from reviewing a save |
 | Dictionaries | desktop tests/connected_dictionary.rs | Offline lookup survives a reviewed position and preserves that passage |
 
-### Round fourteen integration contracts
+### Results and remaining checks
 
-Integration intercepts `Key::Connect` as input EOF before passing control
-to the network menu. Networking-only modules are declared by integration
-in `connected.rs`. Use public members with these signatures. All paths
-are borrowed unless owned. Failures shown to the reader must be safe
-for display. No service uses the other's credentials.
+The four simulator profiles imported a different book from the one on the
+starting shelf, turned a page, compared positions and restarted offline.
+The SD and Kindle stores passed restore and immediate undo. Cancellation,
+a stale remote record and a failed confirmation display left the original
+save intact. Tests kept the catalog and sync credentials separate. Browser
+tests covered import, sign-in, failure and preservation of existing books.
 
-```rust
-// sd.rs and kindle.rs, behind cfg(feature = "networking"), in addition to run
-pub fn run_book(device: Device, root: &Path, book: &Path, display: &mut impl Display<Error = io::Error>, keys: impl Iterator<Item = Key>) -> io::Result<()>;
-// connected/panel.rs, draw into the supplied device frame, no I/O
-pub fn draw(frame: &mut Frame, title: &str, details: &[String], items: &[String], selected: usize) -> io::Result<()>;
-// connected/books.rs, paths suitable for local::load and run_book
-pub fn saved(root: &Path) -> io::Result<Vec<(String, PathBuf)>>;
-// connected/catalog.rs, Cancellation from sinopia::networking
-pub struct Browser { /* private state */ }
-impl Browser {
-    pub fn open(origin: &str, cancel: &Cancellation) -> io::Result<Self>;
-    pub fn title(&self) -> &str;
-    pub fn items(&self) -> Vec<String>;
-    pub fn can_search(&self) -> bool;
-    pub fn search(&mut self, query: &str, cancel: &Cancellation) -> io::Result<()>;
-    pub fn is_download(&self, index: usize) -> bool;
-    // Navigate (None) or publish to Books and return exact local path (Some).
-    pub fn choose(&mut self, index: usize, books: &Path, cancel: &Cancellation) -> io::Result<Option<PathBuf>>;
-}
-// connected/sync.rs, caller supplies a menu. First choice always safe.
-// A menu display failure must propagate. Ok(message) is safe for display.
-pub fn review(origin: &str, epub: &Path, state: &Path, fat: bool, map: Option<&Path>, cancel: &Cancellation,
-    ask: &mut dyn FnMut(&[String], &[&str]) -> io::Result<usize>) -> io::Result<String>;
-```
+Real client mappings and live BookOrbit interoperability remain open.
+A percentage alone cannot authorize a write. Sync is manual, and the
+simulator uses the host network. Firmware networking, physical testing
+and automatic background sync remain outside this milestone.
 
 ## Round thirteen · Interactive simulation and confidence · integrated
 

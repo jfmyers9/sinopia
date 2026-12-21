@@ -1,10 +1,13 @@
 # Review a KOReader or BookOrbit position
 
 Sinopia can compare one saved EPUB position with a KOSync server or
-BookOrbit. The desktop example is the only component that connects.
-Without a passage map, you can inspect the remote XPointer and compare
-progress without changing either copy. A write requires an explicit
-decision and a mapping you have independently checked in KOReader.
+BookOrbit. Use the desktop command below for either service. The
+[simulator Connect menu](bookorbit.md) also supports BookOrbit and uses
+the same guarded review. The terminal displays the raw pointer, while
+the simulator shows percentages and available mapped coordinates.
+Without a passage map you can compare progress without changing either
+copy. A write requires an explicit decision and a mapping you have
+independently checked in KOReader.
 
 **Experimental.** Automated tests simulate verified captures and run
 against disposable local servers. We have no verified client captures

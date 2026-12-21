@@ -1,6 +1,6 @@
 # Feature parity by platform
 
-Round thirteen · implementation `f1fd2fa` · [Try the simulator](simulator.md) · [Roadmap](roadmap.md)
+Round fourteen · implementation `7d91d7d` · [Try BookOrbit](bookorbit.md) · [Roadmap](roadmap.md)
 
 **All four simulated profiles can reopen a book at a checked passage
 after a turn, a type change and a rejected refresh.** Web and Desktop
@@ -8,12 +8,10 @@ have their own host tests. Kindle and Waveshare use their filesystem
 adapters on the host. The X4 Pro column covers **480 × 800 portrait SD
 simulation with Waveshare controls**. No column certifies a physical device.
 
-## Round fourteen · in progress
-
-Keep the round thirteen ratings until integrated checks pass. Check browse,
-search, device import, offline reopen and guarded BookOrbit review separately.
-Distinguish simulated host networking, browser imports and physical device
-networking. Automatic sync and live interoperability remain unverified.
+The [Connect menu](bookorbit.md) runs in the networking-enabled simulator.
+The computer supplies its connection. The physical readers gained no
+network access. BookOrbit review works without a map. Applying or sending
+positions requires a verified map and explicit confirmation.
 
 ## What you can do
 
@@ -28,7 +26,11 @@ for the subset exercised specifically at portrait size.
 | Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | SD |
 | [Statistics](roadmap.md#parity-after-round-nine) · book, session and all books | Yes | Yes | Yes | Yes | SD |
 | Seven-day history | Yes | Yes | No | No | No |
-| [KOReader and BookOrbit](sync.md) · reviewed position transfer | File exchange | Experimental CLI | Host edits offline save | Host edits mounted card | SD save format only |
+| [BookOrbit OPDS](bookorbit.md) · browse and import | Same-origin Web library | CLI | Connect | Connect | Connect |
+| Search advertised OPDS feeds | No | CLI | Connect | Connect | Connect |
+| [BookOrbit KOReader progress](sync.md) · compare | File exchange | CLI | Connect | Connect | Connect |
+| Verified restore, undo and push | File exchange via CLI | CLI | Connect | Connect | Connect |
+| Standalone KOSync | File exchange | CLI | Host CLI | Host CLI | Host CLI |
 | Automatic progress sync | No | No | No | No | No |
 | [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import path only |
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | Size verified, rest via SD |
@@ -39,9 +41,12 @@ for the subset exercised specifically at portrait size.
 
 | Check | Evidence | Limit |
 | --- | --- | --- |
+| [BookOrbit simulation](../tests/conformance/bookorbit.py) | All four profiles imported a distinct book, opened it, turned a page, compared progress and restarted offline. The X4 Pro profile also ran a native Mac replay and button search. | Disposable loopback server. Search depends on a supported OPDS advertisement. No live service or hardware claim. |
+| [Verified review](../platforms/desktop/examples/simulator/connected/sync/tests.rs) | SD and Kindle restore and undo, explicit push, changed files, stale remote review, missing mappings and failed confirmation display. [History](../platforms/desktop/tests/connected_statistics.rs) and [dictionary](../platforms/desktop/tests/connected_dictionary.rs) tests check offline recovery. | Tests simulate verified client captures. No maps ship for real books. No automatic synchronization. |
+| [Web OPDS](../platforms/web/e2e/bookorbit.spec.mjs) | Chromium checks sign-in, navigation, local import, restart, duplicates, failure and cancellation with a simulated HTTPS origin. | Requires a trusted same-origin deployment. Web supports a [subset of BookOrbit routes](../platforms/web/README.md#import-from-bookorbit) and file-based progress exchange. |
 | Correct passage | [Fresh-process replay](../tests/conformance/simulator.py) reads the sample XHTML independently. After one turn the portrait and both Kindle profiles reach *The Green Buoy*. Landscape reaches *been, a narrow road* at byte 519. A changed save four bytes into the right heading fails the passage check. | Fixed book and settings. Other EPUBs can paginate differently. |
 | State after restart | The same replay checks size, both shelf marks, one turn, rejected presentation and exact reopened pixels on all four profiles. Portrait and both Kindles also switch between two dictionaries for two words. | Uses disposable host files. A rejected frame is one failure mode, distinct from physical power loss. |
-| Native presentation | All four profiles passed a native window turn and restart on macOS. [Window tests](../platforms/desktop/examples/simulator/window/tests.rs) cover controls, resize, delayed frames, failed presentation and shutdown. | Native replay supplies keys internally. The [X11 keyboard, click and pixel check](../platforms/desktop/tests/native_simulator.py) awaits its first Linux CI run. |
+| Native presentation | All four profiles passed a native window turn and restart on macOS. [Window tests](../platforms/desktop/examples/simulator/window/tests.rs) cover controls, resize, delayed frames, failed presentation and shutdown. | Native replay supplies keys internally. The [X11 keyboard, click and pixel check](../platforms/desktop/tests/native_simulator.py) runs separately in Linux CI. |
 | Shared rendering | [Device comparisons](../platforms/desktop/tests/device_parity.rs), [Kindle](../platforms/kindle/verify.py) and [ESP32](../platforms/esp32/verify.py) compare frames at matching settings. | A shared renderer can reproduce the same bug on both hosts. |
 | Web and Desktop | [Fixed turn trace](../tests/conformance/page-turns.txt), [Web byte offsets](../platforms/web/reader.test.mjs) and [Chromium restarts](../platforms/web/e2e/resume.spec.mjs) cover page boundaries, silent resume and interrupted browser saves. | Chromium ran at two widths. Desktop [native restart](../platforms/desktop/tests/native_resume.py) is a separate Linux CI workflow. |
 | Time and memory | [Controlled history](../crates/sinopia-device/src/history.rs) checks hidden time, rejected turns and retries. [Dictionary stress](../platforms/desktop/tests/dictionary.rs) runs 192 queries per path per configuration under 48 KiB incremental Rust heap. | Excludes open readers, indexes, fonts, frames, stack and OS buffers. The full window has extra frame copies. |

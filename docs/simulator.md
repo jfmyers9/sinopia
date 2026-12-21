@@ -11,6 +11,11 @@ Press **Down** to reach *The Green Buoy*. Press **Enter**, **Down**,
 again. The passage and size should be unchanged. For a slower display,
 add `--delay-ms 350` (0–5000 ms). Resizing the window scales the panel.
 
+To browse, download and compare progress, try the
+[BookOrbit demo](bookorbit.md#try-it-without-an-account). A networking
+build adds the **Connect** button, **C** shortcut and `connect` script key.
+The default build stays offline.
+
 ## Choose a profile
 
 | `--device` | Panel | Start | Turn | Typography | Reading tools |
