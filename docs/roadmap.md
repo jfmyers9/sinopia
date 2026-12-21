@@ -6,6 +6,36 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round twelve · Offline dictionaries · in progress
+
+Start from local `main` at `070c524`. Open a book, choose a local
+dictionary, look up two words and resume the same passage. The second
+lookup must not require reopening the book or count as a page turn.
+Use the existing plain-text StarDict subset. Keep books, queries and
+dictionary files local.
+
+These assignments override the usual ownership for this round only.
+
+| Owner | Scope | Acceptance check |
+| --- | --- | --- |
+| Dictionaries | Core `dictionary/stardict.rs` and its submodules | Prefer exact headwords, then try bounded lowercase and apostrophe variants. Check Unicode expansion, storage errors and memory limits. |
+| Reader Experience | Core `dictionary.rs` and desktop `tests/dictionary.rs` | Select returns from a definition to the selected word. Back closes. Show navigation hints and test repeated lookup on a small screen. |
+| Networking | `crates/sinopia-device/src/` | Share a four-slot chooser across devices. Validate one set at a time in cancellable batches and recover from damaged files. |
+| Reading Statistics | Desktop `progress.rs`, `progress/`, `window.rs` and `library/mod.rs` | Let D cycle sources in the overlay, show the choice and preserve automatic search. Check reading time, saves and event order. |
+| Library | Desktop `examples/dictionary/` | Check a set, probe a word or install into an empty numbered device slot. Reject partial or conflicting targets without overwriting files. |
+| KOReader Compatibility | `tools/dictionaries/` | Generate two small original offline dictionaries for The Tide Clock. Test reproducibility and safe output. |
+| Hardware | `platforms/esp32/` | Exercise SD discovery, physical button mapping, cancellation and repeated lookup in simulation. Document deployment limits. |
+| Kindle | `platforms/kindle/` | Verify slot choice, recovery and unchanged reading state on both Paperwhite simulators. |
+| Web | `platforms/web/` | Switch, replace and remove tab-local dictionaries under a memory cap. Test cancellation and accessible controls at both browser widths. |
+| Integration | Shared scenarios, CI and guides | Exercise the generated dictionaries through real hosts, test the combined tree and merge reviewed commits into local main. |
+
+The device slots use `dictionary`, `dictionary2`, `dictionary3` and
+`dictionary4` in the state folder. Tools → Dictionary opens a lone set
+directly. With multiple sets, Down then Select opens the second available
+set. Hardware and Kindle retest after the three shared Rust changes land.
+Web uses the same Rust lookup through WASM. Verify both `ÉCOLE` → `école`
+and `Reader’s` → `reader's` against the first sample.
+
 ## Round eleven · Tailscale access · integrated
 
 All nine sessions started at `d6eb76d` from local `main` at `3ad917e`.
