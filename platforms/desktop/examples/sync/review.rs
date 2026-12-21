@@ -61,9 +61,11 @@ fn command(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<Vec<
 }
 
 /// Review the same local snapshot used for the pull. Times are advisory.
+/// The host supplies whether the service's required upload settings are present.
 pub fn choose<S: Sender>(
     local: &Local,
     preview: &Preview<'_, S>,
+    push_ready: bool,
     input: &mut impl BufRead,
     output: &mut impl Write,
 ) -> io::Result<Decision> {
@@ -141,7 +143,14 @@ pub fn choose<S: Sender>(
     // Never overwrite an existing unresolved or synthetic remote record.
     // A verified incoming position can be restored without an outgoing pair.
     let can_use = verified(preview.incoming()) && relation != Relation::Same;
-    let can_push = verified(preview.outgoing()) && (relation == Relation::Empty || can_use);
+    let mapped_for_push = verified(preview.outgoing()) && (relation == Relation::Empty || can_use);
+    if mapped_for_push && !push_ready {
+        writeln!(
+            output,
+            "Cannot send progress. Missing SINOPIA_SYNC_DEVICE_ID or, for BookOrbit, SINOPIA_SYNC_MODIFIED."
+        )?;
+    }
+    let can_push = mapped_for_push && push_ready;
     if !can_use && !can_push {
         writeln!(output, "Keep both positions unchanged.")?;
         return Ok(Decision::KeepLocal);
@@ -240,7 +249,7 @@ mod tests {
         let mut client = client(Service::KoSync, local, fields);
         let preview = client.pull(local, map).unwrap();
         let mut output = vec![];
-        let decision = choose(local, &preview, &mut input, &mut output).unwrap();
+        let decision = choose(local, &preview, true, &mut input, &mut output).unwrap();
         (decision, String::from_utf8(output).unwrap())
     }
 
@@ -253,7 +262,7 @@ mod tests {
             let mut input = &b"use\r\nundo\r\n"[..];
             let mut output = vec![];
             assert_eq!(
-                choose(&local, &preview, &mut input, &mut output).unwrap(),
+                choose(&local, &preview, true, &mut input, &mut output).unwrap(),
                 Decision::UseRemote
             );
             let screen = String::from_utf8(output).unwrap();
@@ -280,9 +289,34 @@ mod tests {
             assert!(undo(&mut input, &mut vec![]).unwrap());
             assert!(input.is_empty());
             assert_eq!(
-                choose(&local, &preview, &mut &b"push\n"[..], &mut vec![]).unwrap(),
+                choose(&local, &preview, true, &mut &b"push\n"[..], &mut vec![]).unwrap(),
                 Decision::PushLocal
             );
+        }
+    }
+
+    #[test]
+    fn missing_upload_settings_block_push_without_blocking_a_verified_restore() {
+        let (local, map) = snapshots();
+        for fields in ["", REMOTE] {
+            let mut client = client(Service::BookOrbit, &local, fields);
+            let preview = client.pull(&local, &map).unwrap();
+            let mut output = vec![];
+            assert_eq!(
+                choose(&local, &preview, false, &mut &b"push\n"[..], &mut output).unwrap(),
+                Decision::KeepLocal
+            );
+            let screen = String::from_utf8(output).unwrap();
+            assert!(!screen.contains("  push "));
+            assert!(screen.contains("SINOPIA_SYNC_DEVICE_ID"));
+            assert!(screen.contains("BookOrbit") && screen.contains("SINOPIA_SYNC_MODIFIED"));
+            if preview.remote().is_some() {
+                assert!(screen.contains("  use "));
+                assert_eq!(
+                    choose(&local, &preview, false, &mut &b"use\n"[..], &mut vec![]).unwrap(),
+                    Decision::UseRemote
+                );
+            }
         }
     }
 
@@ -394,10 +428,10 @@ mod tests {
         let mut changed = local.clone();
         changed.position.byte_offset += 1;
         assert_eq!(
-            choose(&changed, &preview, &mut input, &mut vec![]).unwrap(),
+            choose(&changed, &preview, true, &mut input, &mut vec![]).unwrap(),
             Decision::KeepLocal
         );
-        assert!(choose(&local, &preview, &mut input, &mut &mut [][..]).is_err());
+        assert!(choose(&local, &preview, true, &mut input, &mut &mut [][..]).is_err());
         assert_eq!(input, b"use\n");
         let mut input = &b"undo\n"[..];
         assert!(undo(&mut input, &mut &mut [][..]).is_err());
@@ -431,7 +465,7 @@ mod tests {
         let mut oversized = Cursor::new([b'x'; 4096]);
         oversized.get_mut()[..4].copy_from_slice(b"push");
         assert_eq!(
-            choose(&local, &preview, &mut oversized, &mut vec![]).unwrap(),
+            choose(&local, &preview, true, &mut oversized, &mut vec![]).unwrap(),
             Decision::KeepLocal
         );
         assert_eq!(oversized.position(), 7);
