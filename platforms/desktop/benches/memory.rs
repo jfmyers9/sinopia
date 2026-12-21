@@ -2,8 +2,9 @@
 //! fixture generation, filesystem cache pages and stack space are excluded.
 use sinopia_core::{
     EpubError, EpubLimits, Frame, Input, PixelFormat, Publication, TextReader, TextStyle, View,
-    controls::{Command as Key, ReaderScreen},
+    controls::{Command as Key, ReaderScreen, TypeSettings},
 };
+use sinopia_device::typography::Fonts;
 use sinopia_reader::{Limits, Refresh, Session};
 use sinopia_storage::{FileCache, FileReader, library::EpubShelf};
 use std::{
@@ -88,13 +89,18 @@ fn exercise(dir: &Path, name: &str, format: PixelFormat, frame_kib: u64) -> u64 
 // Include the displayed page while preparing its replacement, without
 // first indexing the book or warming the filesystem checkpoint cache.
 fn interactive(dir: &Path, name: &str) -> u64 {
-    peak(&format!("{name}: turn + menu + reflow"), 224, || {
+    peak(&format!("{name}: turn + Aa + Sans reflow"), 224, || {
         let mut frame = Limits::embedded().frame(480, 800).unwrap();
         let book = open(dir, name).unwrap();
         let reader =
             TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(24))
                 .unwrap();
-        let mut screen = ReaderScreen::new(reader, FONT, 24);
+        let fonts = Fonts(FONT);
+        let settings = TypeSettings {
+            font: 0,
+            style: TextStyle::new(24),
+        };
+        let mut screen = ReaderScreen::with_typography(reader, &fonts, settings);
         let mut session = Session::default();
         screen.render(&mut frame, FONT).unwrap();
         let mut anchor = None;
@@ -102,6 +108,12 @@ fn interactive(dir: &Path, name: &str) -> u64 {
             (Key::Left, Refresh::None),
             (Key::Right, Refresh::Page),
             (Key::Menu, Refresh::Overlay),
+            (Key::Right, Refresh::Overlay),
+            (Key::Down, Refresh::Overlay),
+            (Key::Right, Refresh::Overlay),
+            (Key::Down, Refresh::Overlay),
+            (Key::Left, Refresh::Overlay),
+            (Key::Down, Refresh::Overlay),
             (Key::Right, Refresh::Overlay),
             (Key::Select, Refresh::Layout),
         ] {
@@ -115,6 +127,17 @@ fn interactive(dir: &Path, name: &str) -> u64 {
             }
         }
         assert_eq!(anchor, Some(screen.anchor()));
+        assert_eq!(
+            screen.settings(),
+            TypeSettings {
+                font: 1,
+                style: TextStyle {
+                    font_size: 25,
+                    margin: 30,
+                    line_gap: 7
+                },
+            }
+        );
         std::hint::black_box(frame.pixels());
     })
 }
