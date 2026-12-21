@@ -109,6 +109,15 @@ impl<'a> Review<'a> {
             _ => (),
         }
         let action = match (decision, self.remote) {
+            // Estimating a local passage gives us no authority to replace
+            // the server's original, unresolved location.
+            (
+                Decision::PushLocal,
+                Remote::Mapped {
+                    evidence: Evidence::Approximate,
+                    ..
+                },
+            ) => return Err(Blocked::ReviewOnly),
             (Decision::PushLocal, _) => {
                 let pointer = self
                     .outgoing
@@ -198,6 +207,29 @@ mod tests {
             panic!("expected explicit push");
         };
         assert!(core::ptr::eq(sent, pointer));
+    }
+
+    #[test]
+    fn approximate_location_only_supports_an_explicit_local_restore() {
+        let item = || review(mapped(Some(101), Evidence::Approximate));
+        assert_eq!(
+            item().decide(Decision::PushLocal, &LOCAL, &LOCAL).err(),
+            Some(Blocked::ReviewOnly)
+        );
+        let pending = || {
+            item()
+                .decide(Decision::UseRemote, &LOCAL, &LOCAL)
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(pending().confirm(&OTHER, &LOCAL), Err(Blocked::Changed));
+        assert_eq!(
+            pending().confirm(&OTHER, &OTHER),
+            Ok(Action::Restore {
+                target: OTHER,
+                undo: LOCAL
+            })
+        );
     }
 
     #[test]

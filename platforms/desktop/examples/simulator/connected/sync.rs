@@ -9,7 +9,9 @@ mod tests;
 use session::{Completion, Failure, Options, Prompts, local::Snapshot, transport::Network};
 use sinopia::networking::Cancellation;
 use sinopia_core::ReadingPosition;
-use sinopia_kosync::{Decision, Error, Preview, Relation, Sender, Service, TransportError};
+use sinopia_kosync::{
+    Decision, Error, Evidence, Preview, Relation, Sender, Service, TransportError,
+};
 use std::{
     env,
     io::{self, ErrorKind},
@@ -144,8 +146,8 @@ struct Menu<'a, 'b> {
     has_map: bool,
 }
 
-// Show numbers from the validated snapshots. Never draw raw server fields,
-// credentials, filenames, or pointers, even when no passage map was supplied.
+// Only show validated numbers and excerpts taken from the local EPUB.
+// The server's opaque location and account fields never reach the panel.
 fn position(label: &str, fraction: f64, position: Option<ReadingPosition>) -> String {
     let percent = fraction * 100.0;
     match position {
@@ -177,20 +179,28 @@ impl Prompts for Menu<'_, '_> {
             },
         ];
         let mapped = session::mapped(preview);
+        let approximate = preview
+            .incoming()
+            .is_some_and(|p| p.evidence == Evidence::Approximate);
         let mut actions = vec![("Keep", Decision::KeepLocal)];
         if mapped.receive {
-            actions.push(("Use remote", Decision::UseRemote));
+            let label = if approximate {
+                "Jump near this % locally"
+            } else {
+                "Use remote"
+            };
+            actions.push((label, Decision::UseRemote));
         }
         if mapped.send && push_ready {
             actions.push(("Push local", Decision::PushLocal));
         }
 
         let status = match preview.relation() {
-            _ if !self.has_map => "Review only. No verified map.",
+            _ if approximate => "Approximate. Check the passage below.",
             Relation::Unmapped => "Review only. Remote is unmapped.",
             Relation::Same => "Both positions match.",
             Relation::Empty if !mapped.send => "Review only. Local is unmapped.",
-            Relation::Empty => "Local position verified.",
+            Relation::Empty => "Local passage ready.",
             _ if local.modified == 0
                 || preview.remote().and_then(|r| r.timestamp).unwrap_or(0) == 0 =>
             {
@@ -201,15 +211,17 @@ impl Prompts for Menu<'_, '_> {
             Relation::RemoteNewer => "The remote position is newer.",
         };
         details.push(status.into());
-        if !self.has_map {
-            details.push("A percentage cannot identify the exact passage.".into());
-            details.push(
-                "To restore, supply a passage map verified in KOReader for this EPUB.".into(),
-            );
+        if !self.has_map
+            && let Some(incoming) = preview.incoming()
+        {
+            details.push(format!("Remote · {}", incoming.text));
+        }
+        if approximate {
+            details.push("Estimated from percentage. Upload disabled.".into());
         } else if mapped.send && !push_ready {
             details.push("Push needs device ID and time.".into());
         } else if mapped.receive && !mapped.send {
-            details.push("No verified local mapping.".into());
+            details.push("Cannot send this local passage.".into());
         }
         let labels: Vec<_> = actions.iter().map(|(label, _)| *label).collect();
         let selected = (self.ask)(&details, &labels)?;

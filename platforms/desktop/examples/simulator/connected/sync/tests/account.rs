@@ -95,7 +95,7 @@ fn bad_origins_empty_accounts_and_cancellation_do_not_connect() {
 }
 
 #[test]
-fn review_without_map_explains_how_to_restore() {
+fn unknown_pointer_previews_an_estimate_without_sending_or_saving() {
     let card = Card::new();
     let count = fixture(account_response, |origin| {
         let note = review_account(
@@ -107,11 +107,11 @@ fn review_without_map_explains_how_to_restore() {
             &Cancellation::default(),
             ACCOUNT,
             &mut |details, items| {
-                assert_eq!(items, ["Keep"]);
+                assert_eq!(items, ["Keep", "Jump near this % locally"]);
                 let text = details.join(" ");
                 safe(&text);
-                assert!(text.contains("Remote 3.00%") && text.contains("Review only"));
-                assert!(text.contains("passage map verified in KOReader"));
+                assert!(text.contains("Remote 3.00%") && text.contains("Approximate"));
+                assert!(text.contains("went missing") && text.contains("Upload disabled"));
                 Ok(0)
             },
         )

@@ -69,14 +69,17 @@ pub struct Mapped {
 
 pub fn mapped(preview: &Preview<'_, impl Sender>) -> Mapped {
     let relation = preview.relation();
+    let evidence = preview.incoming().map(|p| p.evidence);
     let receive = relation != Relation::Same
-        && preview
-            .incoming()
-            .is_some_and(|p| p.evidence == Evidence::ClientVerified);
+        && matches!(
+            evidence,
+            Some(Evidence::ClientVerified | Evidence::EpubDerived | Evidence::Approximate)
+        );
     let send = (receive || relation == Relation::Empty)
-        && preview
-            .outgoing()
-            .is_some_and(|p| p.evidence == Evidence::ClientVerified);
+        && evidence != Some(Evidence::Approximate)
+        && preview.outgoing().is_some_and(|p| {
+            matches!(p.evidence, Evidence::ClientVerified | Evidence::EpubDerived)
+        });
     Mapped { receive, send }
 }
 
@@ -110,7 +113,7 @@ fn failure(error: Error) -> String {
         }
         Error::WrongDocument => "The server returned a different document.".into(),
         Error::Pending => "Still pending. Review again before retrying.".into(),
-        Error::ReviewOnly => "No verified mapping for that action.".into(),
+        Error::ReviewOnly => "No matching passage for that action.".into(),
         Error::Http(status) => {
             format!("Sync returned HTTP {status}. Check progress before retrying.")
         }
@@ -197,7 +200,12 @@ pub fn run(
         &device,
     )
     .map_err(failure)?;
-    let preview = client.pull(&snapshot.local, &passages).map_err(failure)?;
+    let preview = if map.is_some() {
+        client.pull(&snapshot.local, &passages)
+    } else {
+        client.pull_epub(&snapshot.local, &snapshot.epub)
+    }
+    .map_err(failure)?;
     let allowed = mapped(&preview);
     let decision = prompts
         .choose(&snapshot, &preview, push_ready)
