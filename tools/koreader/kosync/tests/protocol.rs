@@ -551,3 +551,6 @@ fn invalid_local_state_unmapped_anchor_and_large_payload_never_send_put() {
 
 #[path = "protocol/restore.rs"]
 mod restore;
+
+#[path = "protocol/verified.rs"]
+mod verified;

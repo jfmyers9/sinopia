@@ -132,3 +132,50 @@ fn later_collection_error_does_not_yield_partial_progress() {
         Err(ProgressError::Publication(EpubError::Limit))
     );
 }
+
+// As in the progress tests above, offsets are bytes in normalized chapter text.
+// The pointers and the client's attestation are simulated only in test memory.
+#[test]
+fn verified_map_matches_exact_unicode_bytes_across_empty_spine_items() {
+    use sinopia_kosync::{Document, MapError, verified_passages};
+    use std::io::Cursor;
+
+    let excerpt = format!("{}ab", "界".repeat(170));
+    assert_eq!(excerpt.len(), 512);
+    let bytes = with_bodies([
+        "<p> A   🦀e&#x301; </p>",
+        "<p>   </p>",
+        &format!("<p>{excerpt}x</p>"),
+    ]);
+    let id = Publication::open(bytes.as_slice()).unwrap().book_id();
+    let digest = Document::fingerprint(Cursor::new(&bytes)).unwrap();
+    let header = format!(
+        "sinopia-kosync\t1\tclient-verified\t{id}\t{}\nchapter\tbyte\txpointer\texcerpt\n",
+        digest.digest()
+    );
+    let row = |chapter, offset, text: &str| {
+        let map = format!("{header}{chapter}\t{offset}\t/body/p/text().0\t{text}");
+        verified_passages(map.as_bytes(), &bytes)
+    };
+    for (chapter, offset, text) in [
+        (0, 1, " 🦀"),
+        (0, 2, "🦀e\u{301}"),
+        (0, 7, "\u{301}"),
+        (2, 0, excerpt.as_str()),
+    ] {
+        let map = row(chapter, offset, text).unwrap();
+        assert_eq!(map.entries[0].text, text);
+        assert_eq!(map.entries[0].position, at(chapter, offset));
+    }
+    for (chapter, offset) in [(0, 3), (0, 8), (0, 10), (1, 0), (2, 2)] {
+        assert_eq!(
+            row(chapter, offset, "x").err(),
+            Some(MapError::InvalidAnchor(3))
+        );
+    }
+    assert_eq!(row(0, 6, "é").err(), Some(MapError::ExcerptMismatch(3)));
+    assert_eq!(
+        row(2, 0, &format!("{excerpt}x")).err(),
+        Some(MapError::InvalidRow(3))
+    );
+}
