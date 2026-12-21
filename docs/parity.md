@@ -1,5 +1,10 @@
 # Feature parity by platform
 
+**Round eighteen in progress.** Compare the same X4 Pro application on
+the host and in ESP32-S3 firmware. Track input, frame transfer, suspended
+reading, rejected frames and restart separately. The table below records
+the previous integrated build until these checks finish.
+
 Round seventeen · implementation `0f793f9` · [Try sync](sync.md) · [Try touch](simulator.md#try-the-touch-walkthrough) · [Try BookOrbit](bookorbit.md) · [Roadmap](roadmap.md)
 
 **All four simulated profiles can reopen a book at a checked passage

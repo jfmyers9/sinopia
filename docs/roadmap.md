@@ -24,6 +24,31 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round eighteen · X4 Pro firmware and simulator convergence · in progress
+
+Baseline `d006bd6`. Run the same Rust reading application on the X4 Pro
+simulator and in ESP32-S3 firmware with virtual peripherals. Start a
+book, turn by touch and button, suspend, ignore input, wake at the same
+passage and reject a failed presentation. Keep ordinary opens offline.
+Use the desktop renderer as an independent reference for the panel.
+
+| Owner | Scope and acceptance |
+| --- | --- |
+| Integration | `platforms/esp32/src/{lib,x4,sdcard}.rs`, `sdcard/library.rs`, simulator dispatch, CI and cross-host replay. Share presentation, input and sleep transitions. |
+| Hardware | ESP32 firmware, `src/x4/input.rs` and ESP32 guide. Build a pin-free X4 Pro diagnostic and compare Xtensa execution with a host trace. Keep the Waveshare build separate. |
+| Reader Experience | `platforms/esp32/src/x4/panel.rs`. Stream portrait Mono1 pixels to a virtual landscape panel in bounded rows and verify orientation and errors. |
+| Reading Statistics | `platforms/esp32/src/sdcard/tools.rs` and device history. Exclude suspended time, preserve overlay visibility and count only acknowledged turns. |
+| Library | Storage and `platforms/esp32/tests/x4_storage.rs`. Check restart and recovery on an interrupted FAT save, stale last-book hint and damaged media. |
+| Dictionaries | `platforms/esp32/tests/x4_dictionary.rs` and dictionary implementation. Check lookup and cancellation under bounded SD reads, with no extra turn. |
+| KOReader Compatibility | Core EPUB XPointer and KOSync helpers. Resolve both directions from seekable storage with embedded limits and no whole-book buffer. |
+| Networking | Simulator connected service and transport tests. Verify no ambient requests on ordinary reading, bounded failure and offline recovery after an explicit request. |
+| Kindle | Kindle and `tests/conformance/x4_resume.py`. Independently compare durable passage, presentation failure and fresh restart across X4 Pro and Paperwhite. |
+| Web | Web and `tests/conformance/x4_web.test.mjs`. Compare portrait pixels and passage against WASM after matched input and restart. |
+
+Use host fixtures and emulation only. Separate simulated peripheral
+behavior from physical measurements. No device writes or live accounts.
+Track results and remaining blockers in the [parity tracker](parity.md).
+
 ## Round seventeen · Bidirectional BookOrbit progress · integrated
 
 Baseline `ef1d2dc`. Integrated implementation `0f793f9`.
