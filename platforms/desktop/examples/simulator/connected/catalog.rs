@@ -58,8 +58,8 @@ pub(super) fn endpoint(input: &str) -> Option<Url> {
     (url.as_str().len() <= MAX_URL).then_some(url)
 }
 
-// Use the transport's redacted Display text. Don't attach underlying I/O
-// errors, request URLs or response bodies to a message the panel can show.
+// Keep connection advice independent of server text and account details.
+// The remaining transfer errors already have redacted Display messages.
 fn failure(error: Error) -> io::Error {
     let kind = match error {
         Error::Cancelled => ErrorKind::Interrupted,
@@ -68,10 +68,40 @@ fn failure(error: Error) -> io::Error {
         Error::Io(ref e) => e.kind(),
         _ => ErrorKind::Other,
     };
-    io::Error::new(kind, error.to_string())
+    let message = match error {
+        Error::InvalidCredentials => "Enter a valid OPDS username and password.",
+        Error::AccessDenied(status) if status.as_u16() == 401 => {
+            "Sign in or check your OPDS username and password."
+        }
+        Error::AccessDenied(_) => "Check your account's OPDS access.",
+        Error::Status(status) if status.is_server_error() => {
+            "BookOrbit is unavailable. Try again later."
+        }
+        Error::InvalidFeed | Error::Status(_) => "Check the BookOrbit server and OPDS settings.",
+        Error::Unavailable | Error::Http => "Check the server address and network connection.",
+        Error::Tls => "Check the server's HTTPS certificate.",
+        Error::Timeout => "Connection timed out. Try again.",
+        _ => return io::Error::new(kind, error.to_string()),
+    };
+    io::Error::new(kind, message)
 }
 
 impl Browser {
+    /// Read-only catalog check and first page for in-app setup. None always
+    /// means anonymous, even when the process has a legacy OPDS account.
+    pub fn connect(
+        origin: &str,
+        credentials: Option<(&str, &str)>,
+        cancel: &Cancellation,
+    ) -> io::Result<Self> {
+        Self::start(origin, cancel, || {
+            credentials
+                .map(|(user, password)| BasicAuth::new(user, password))
+                .transpose()
+        })
+    }
+
+    /// Only the explicit CLI configuration may use shell credentials.
     pub fn open(origin: &str, cancel: &Cancellation) -> io::Result<Self> {
         Self::open_with(origin, cancel, |key| env::var(key))
     }
@@ -81,16 +111,26 @@ impl Browser {
         cancel: &Cancellation,
         read: impl Fn(&str) -> Result<String, env::VarError>,
     ) -> io::Result<Self> {
+        Self::start(origin, cancel, || {
+            match (read("SINOPIA_OPDS_USER"), read("SINOPIA_OPDS_PASSWORD")) {
+                (Err(env::VarError::NotPresent), Err(env::VarError::NotPresent)) => Ok(None),
+                (Ok(user), Ok(password)) => BasicAuth::new(&user, &password).map(Some),
+                _ => Err(Error::InvalidCredentials),
+            }
+        })
+    }
+
+    fn start(
+        origin: &str,
+        cancel: &Cancellation,
+        auth: impl FnOnce() -> Result<Option<BasicAuth>, Error>,
+    ) -> io::Result<Self> {
         let start = endpoint(origin).ok_or_else(|| {
-            crate::invalid("Expected a bare BookOrbit HTTPS origin or HTTP loopback IP with port")
+            crate::invalid("Use an HTTPS server without a path, or HTTP loopback with a port.")
         })?;
         cancel.check().map_err(failure)?;
+        let auth = auth().map_err(failure)?;
         let client = Client::same_origin(&start).map_err(failure)?;
-        let auth = match (read("SINOPIA_OPDS_USER"), read("SINOPIA_OPDS_PASSWORD")) {
-            (Err(env::VarError::NotPresent), Err(env::VarError::NotPresent)) => None,
-            (Ok(user), Ok(password)) => Some(BasicAuth::new(&user, &password).map_err(failure)?),
-            _ => return Err(failure(Error::InvalidCredentials)),
-        };
         let catalog =
             Catalog::new(client, start, auth, CatalogLimits::default()).map_err(failure)?;
         let page = catalog.start(cancel).map_err(failure)?;
@@ -294,8 +334,7 @@ mod tests {
         }
     }
 
-    // Script the exact requests, including whether Basic is allowed. Never
-    // read or change the test process's credentials.
+    // Script the exact requests, including whether Basic is allowed.
     fn fixture(auth: bool, script: &[(&str, Reply<'_>)], run: impl FnOnce(&str)) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -326,11 +365,16 @@ mod tests {
                         name.eq_ignore_ascii_case("authorization")
                             .then(|| value.trim())
                     });
-                    assert_eq!(
-                        credentials.next(),
-                        auth.then_some("Basic Zml4dHVyZTpwdWJsaWMtdGVzdA==")
+                    assert!(
+                        credentials.next() == auth.then_some("Basic Zml4dHVyZTpwdWJsaWMtdGVzdA=="),
+                        "unexpected OPDS authorization"
                     );
                     assert!(credentials.next().is_none());
+                    assert!(
+                        headers
+                            .iter()
+                            .all(|line| !line.to_ascii_lowercase().starts_with("x-auth-"))
+                    );
                     reply.send(stream);
                 }
             });
@@ -421,7 +465,81 @@ mod tests {
                     });
                 assert_eq!(result.err().unwrap().kind(), ErrorKind::PermissionDenied);
             }
+            for pair in [
+                ("", "secret"),
+                ("private", ""),
+                ("private:user", "secret"),
+                ("private", "bad\nsecret"),
+            ] {
+                let error = Browser::connect(origin, Some(pair), &Cancellation::default())
+                    .err()
+                    .unwrap();
+                assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+                assert_eq!(
+                    error.to_string(),
+                    "Enter a valid OPDS username and password."
+                );
+                let debug = format!("{error:?}");
+                assert!(!debug.contains("private") && !debug.contains("secret"));
+            }
         });
+    }
+
+    #[test]
+    fn anonymous_check_reads_only_the_root_and_never_retries_with_an_account() {
+        let cancel = Cancellation::default();
+        let root = r#"<title>Public books</title><link rel="next" href="/more"/>
+            <entry><title>Book</title>
+            <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/book"/>
+            </entry>"#;
+        fixture(false, &[(ROOT, Reply::Feed(root))], |origin| {
+            let browser = Browser::connect(origin, None, &cancel).unwrap();
+            assert_eq!(browser.title(), "Public books");
+            assert!(browser.is_download(0));
+        });
+        for account in [None, Some(("fixture", "public-test"))] {
+            fixture(account.is_some(), &[(ROOT, Reply::Denied)], |origin| {
+                let error = Browser::connect(origin, account, &cancel).err().unwrap();
+                assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+                assert_eq!(
+                    error.to_string(),
+                    "Sign in or check your OPDS username and password."
+                );
+                let debug = format!("{error:?}");
+                for secret in ["fixture", "public-test", "private", "Zml4dHVy", origin] {
+                    assert!(!debug.contains(secret));
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn explicit_connection_validates_origin_and_cancellation_before_credentials() {
+        let cancel = Cancellation::default();
+        let invalid = Some(("", "secret"));
+        let error = Browser::connect("https://private@host", invalid, &cancel)
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(!error.to_string().contains("private"));
+        cancel.cancel();
+        let error = Browser::connect("https://host", invalid, &cancel)
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn legacy_configuration_still_reads_only_opds_credentials() {
+        fixture(
+            true,
+            &[(ROOT, Reply::Feed("<title>Legacy</title>"))],
+            |origin| {
+                let browser =
+                    Browser::open_with(origin, &Cancellation::default(), opds_only).unwrap();
+                assert_eq!(browser.title(), "Legacy");
+            },
+        );
     }
 
     #[test]
@@ -459,7 +577,8 @@ mod tests {
                 ("/api/v1/opds", Reply::Feed(root)),
             ],
             |origin| {
-                let mut browser = Browser::open_with(origin, &cancel, opds_only).unwrap();
+                let mut browser =
+                    Browser::connect(origin, Some(("fixture", "public-test")), &cancel).unwrap();
                 assert_eq!(browser.title(), "BookOrbit");
                 assert_eq!(browser.items(), ["All books", "Next page"]);
                 assert!(!browser.is_download(0));
