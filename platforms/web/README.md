@@ -27,17 +27,20 @@ or close the library. These operations read only metadata.
 
 ## Import from BookOrbit
 
-Serve Sinopia on a trusted HTTPS origin that also serves BookOrbit's
-`/api/v1/opds` directly. The local test server at `http://127.0.0.1`
-supports anonymous browsing only. The separate **Shared shelf** action
-keeps its own host and path restrictions.
+Choose **Library** (L) → **BookOrbit** to see setup instructions before
+contacting a catalog. The reader uses only its own server. Open Sinopia on
+a trusted HTTPS site that serves BookOrbit's `/api/v1/opds` directly on
+the same host and port. There is no separate server field. On unsupported
+sites the setup screen explains how to connect and leaves browsing off.
+You can always use **Open file** and the local library without an account.
 
-1. Choose **Library** (L) → **BookOrbit**. Check the displayed endpoint.
-   **Browse catalog** sends the first request. If the server returns
-   HTTP 401 over HTTPS, enter dedicated OPDS credentials and choose
-   **Sign in**. The reader uses HTTP Basic in memory for this catalog
-   visit. Back to library, Escape, a successful import or leaving the
-   page clears the credentials from the reader.
+1. Check the displayed address. **Browse catalog** sends the first
+   request. If prompted over HTTPS, use the dedicated credentials from
+   **BookOrbit Settings → OPDS**. Keep your KOReader sync login separate.
+   Tab between fields and press Enter to sign in. The reader uses HTTP
+   Basic in memory for this visit. **Clear sign-in** returns to setup
+   without a request. **Back to library**, Escape, a successful import
+   or leaving the page also clears the credentials from the reader.
 2. Choose a section, **Next page**, **Previous page**, **Up one level**
    or **Catalog home**. Up, Down, Home and End move among results.
    **Cancel** stops a download. **Retry** repeats the selected request.
@@ -46,6 +49,16 @@ keeps its own host and path restrictions.
    The library opens with the new copy selected. An existing book with
    the same identity stays intact. Opening a saved copy uses local
    progress and works without the catalog once the reader is loaded.
+
+The default local Web build has no catalog. The HTTP test server on
+`127.0.0.1` permits anonymous browsing only. If a catalog is missing,
+check that the server serves the OPDS path without redirects. **Retry**
+repeats the request. **Back to library** returns to your saved books.
+**Shared shelf** keeps its separate host and path restrictions.
+
+Web does not sync progress with BookOrbit. With an EPUB open, use
+**Reading settings (Aa)** → **Download reading position** or
+**Import reading position** to exchange a position file manually.
 
 Requests use only this origin, omit cookies and referrers, reject redirects
 and time out after two minutes. Sinopia sends no reading state. It accepts

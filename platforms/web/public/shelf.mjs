@@ -59,6 +59,7 @@ export async function fetchShelf(signal, book) {
 // One bounded buffer per request. Count decoded bytes too, including with
 // compression or no length header. Only BookOrbit can supply a Basic header.
 const signIn = Symbol('sign in');
+const missing = Symbol('missing catalog');
 async function download(url, signal, limit, { exact, authorization, types }) {
   const response = await fetch(url, {
     mode: 'same-origin', credentials: 'omit', redirect: 'error',
@@ -69,7 +70,8 @@ async function download(url, signal, limit, { exact, authorization, types }) {
   try {
     signal.throwIfAborted();
     requireValid(!response.redirected && response.url === url);
-    if (types && response.status === 401 && url.startsWith('https:')) throw signIn;
+    if (types && response.status === 401) throw signIn;
+    if (types && response.status === 404) throw missing;
     requireValid(stream && response.status === 200);
     if (types) requireValid(types.includes(mediaType(response.headers.get('Content-Type'))));
     const length = response.headers.get('Content-Length');
@@ -211,9 +213,8 @@ export function createShelf({ get, openFile, importBook, showLibrary }) {
   const browse = get('shared-shelf');
   const orbit = get('bookorbit');
   const endpoint = orbitEndpoint(location.href);
-  if (!endpoint) return;
+  const secure = endpoint?.startsWith('https:');
   browse.hidden = !shelfOrigin(location.href);
-  orbit.hidden = false;
   const dialog = get('tools');
   const local = get('library-panel');
   const panel = get('shelf-panel');
@@ -223,6 +224,9 @@ export function createShelf({ get, openFile, importBook, showLibrary }) {
   const retry = get('shelf-retry');
   const back = get('shelf-back');
   const controls = get('orbit-controls');
+  const setup = get('orbit-setup');
+  const account = get('orbit-account');
+  const clear = get('orbit-clear');
   const connect = get('orbit-connect');
   const home = get('orbit-home');
   const login = get('orbit-login');
@@ -230,19 +234,31 @@ export function createShelf({ get, openFile, importBook, showLibrary }) {
   const password = get('orbit-password');
   let request, timer, bookOrbit, authorization;
 
+  // Setup stays reachable even when this origin cannot make catalog requests.
+  get('orbit-endpoint').hidden = !endpoint;
+  get('orbit-address').textContent = endpoint || '';
+  connect.hidden = !endpoint;
+  if (!endpoint) back.setAttribute('aria-describedby', 'shelf-status orbit-account orbit-offline');
+  account.textContent = secure
+    ? 'Use the login from BookOrbit Settings → OPDS. Keep KOReader sync credentials separate.'
+    : endpoint
+      ? 'Local test server · Anonymous access only. Sign-in requires HTTPS.'
+      : 'Open Sinopia on the same trusted HTTPS server as BookOrbit. The catalog must be at /api/v1/opds.';
+
   function stop() {
     clearTimeout(timer);
     request?.abort();
     request = undefined;
     cancel.hidden = true;
     home.disabled = false;
+    clear.hidden = !authorization;
     list.removeAttribute('aria-busy');
     for (const button of list.querySelectorAll('button')) button.disabled = false;
   }
 
   function dismiss() {
-    stop();
     authorization = undefined;
+    stop();
     user.value = password.value = '';
     panel.hidden = true;
     list.replaceChildren();
@@ -272,6 +288,7 @@ export function createShelf({ get, openFile, importBook, showLibrary }) {
   }
 
   async function load(item) {
+    if (bookOrbit && !endpoint) return;
     stop();
     const controller = new AbortController();
     request = controller;
@@ -283,7 +300,7 @@ export function createShelf({ get, openFile, importBook, showLibrary }) {
       : item ? 'Opening shared book…' : 'Loading shared shelf…';
     list.setAttribute('aria-busy', 'true');
     for (const button of list.querySelectorAll('button')) button.disabled = true;
-    retry.hidden = connect.hidden = login.hidden = true;
+    retry.hidden = setup.hidden = account.hidden = login.hidden = clear.hidden = true;
     user.value = password.value = '';
     home.disabled = true;
     retry.onclick = () => load(item);
@@ -325,25 +342,36 @@ export function createShelf({ get, openFile, importBook, showLibrary }) {
       if (!active()) return;
       const focus = document.activeElement === cancel || cancel.hidden;
       stop();
-      if (bookOrbit && error === signIn) {
+      if (bookOrbit && secure && error === signIn) {
         const refused = Boolean(authorization);
         authorization = undefined;
+        clear.hidden = true;
         list.replaceChildren();
         home.hidden = !item;
-        login.hidden = false;
+        account.hidden = login.hidden = false;
         status.textContent = (refused ? 'Sign-in failed. ' : '') +
-          'Sign in with dedicated BookOrbit OPDS credentials. Leaving the catalog clears them.';
+          'Sign in for this visit only. Leaving clears your credentials.';
         if (focus) user.focus();
         return;
       }
-      status.textContent = bookOrbit
-        ? importing ? 'Could not import this EPUB. Check the file and available browser storage.'
-          : 'BookOrbit unavailable. Check the catalog and connection.'
-        : item ? 'Could not open this shared EPUB. Try again or choose another book.'
+      if (bookOrbit) {
+        status.textContent = orbitFailure(error, importing, item);
+      } else {
+        status.textContent = item ? 'Could not open this shared EPUB. Try again or choose another book.'
           : 'Shared shelf unavailable. Check your connection or return to the library.';
+      }
       retry.hidden = false;
       if (focus) retry.focus();
     }
+  }
+
+  function orbitFailure(error, importing, item) {
+    if (error === signIn) return 'Sign-in requires HTTPS. Open this reader on the trusted BookOrbit server.';
+    if (importing) return 'Could not import this EPUB. Check the connection, file and available browser storage.';
+    if (error === missing && !item) {
+      return 'BookOrbit catalog missing. This server must provide /api/v1/opds. Return to your library to read offline.';
+    }
+    return 'BookOrbit unavailable. Check the connection and retry, or return to your library to read offline.';
   }
 
   function enter(isOrbit) {
@@ -354,21 +382,31 @@ export function createShelf({ get, openFile, importBook, showLibrary }) {
     get('tool-title').textContent = isOrbit ? 'BookOrbit' : 'Shared shelf';
     get('shelf-hint').hidden = isOrbit;
     controls.hidden = !isOrbit;
+    setup.hidden = account.hidden = false;
     login.hidden = home.hidden = retry.hidden = true;
     list.setAttribute('aria-label', isOrbit ? 'BookOrbit catalog' : 'Shared books');
     if (!isOrbit) return load();
-    get('orbit-endpoint').textContent = 'Continue only if you trust ' + endpoint;
-    status.textContent = 'Import saves a copy in this browser for offline reading.';
-    connect.hidden = false;
-    connect.focus();
+    status.textContent = endpoint ? '' : 'BookOrbit needs HTTPS. Your local library still works offline.';
+    (endpoint ? connect : back).focus();
   }
   browse.onclick = () => enter(false);
   orbit.onclick = () => enter(true);
+  clear.onclick = () => {
+    dismiss();
+    enter(true);
+    status.textContent = 'Sign-in cleared. Browse again to start without credentials.';
+  };
   connect.onclick = home.onclick = () => load();
   get('orbit-submit').onclick = () => {
-    if (!user.value || !password.value || /[:\p{Cc}]/u.test(user.value) || /\p{Cc}/u.test(password.value)) {
-      status.textContent = 'Enter an OPDS username without a colon and a password.';
+    if (!secure || login.hidden) return;
+    if (!user.value || /[:\p{Cc}]/u.test(user.value)) {
+      status.textContent = 'Enter an OPDS username without a colon.';
       user.focus();
+      return;
+    }
+    if (!password.value || /\p{Cc}/u.test(password.value)) {
+      status.textContent = 'Enter your OPDS password.';
+      password.focus();
       return;
     }
     const bytes = new TextEncoder().encode(user.value + ':' + password.value);

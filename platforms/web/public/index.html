@@ -136,24 +136,34 @@
     <div id="library-panel" hidden>
       <div class="shelf-actions">
         <button type="button" id="shared-shelf" hidden>Shared shelf</button>
-        <button type="button" id="bookorbit" hidden>BookOrbit</button>
+        <button type="button" id="bookorbit" aria-label="BookOrbit" aria-describedby="orbit-purpose">
+          BookOrbit <span id="orbit-purpose">Import EPUBs</span>
+        </button>
       </div>
     </div>
     <div id="shelf-panel" class="web-library" hidden>
       <div class="shelf-actions">
         <button type="button" id="shelf-back">Back to library</button>
         <button type="button" id="orbit-home" hidden>Catalog home</button>
+        <button type="button" id="orbit-clear" hidden>Clear sign-in</button>
         <button type="button" id="shelf-cancel" hidden>Cancel</button>
-        <button type="button" id="shelf-retry" hidden>Retry</button>
+        <button type="button" id="shelf-retry" aria-describedby="shelf-status" hidden>Retry</button>
       </div>
       <p class="library-status" id="shelf-status" role="status"></p>
       <p class="library-hint" id="shelf-hint">Open a book, then choose Add current book in Library to save a copy in this browser.</p>
       <div id="orbit-controls" hidden>
-        <p class="library-hint" id="orbit-endpoint"></p>
-        <button class="library-add" type="button" id="orbit-connect" aria-describedby="orbit-endpoint">Browse catalog</button>
+        <p id="orbit-endpoint">Continue only if you trust this reader’s server.
+          <bdi id="orbit-address" dir="ltr"></bdi>
+        </p>
+        <p id="orbit-account" class="library-hint"></p>
+        <div id="orbit-setup">
+          <p id="orbit-offline">Import a copy for offline reading. Progress does not sync with BookOrbit.</p>
+          <p class="library-hint">Transfer a position by file in <strong>Reading settings (Aa)</strong> → Download or Import reading position with an EPUB open.</p>
+          <button class="library-add" type="button" id="orbit-connect" aria-describedby="orbit-endpoint orbit-account orbit-offline">Browse catalog</button>
+        </div>
         <div id="orbit-login" hidden>
-          <label>OPDS username<input id="orbit-user" class="library-search" maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-          <label>OPDS password<input id="orbit-password" class="library-search" maxlength="256" type="password" autocomplete="off"></label>
+          <label>OPDS username<input id="orbit-user" class="library-search" maxlength="128" aria-describedby="shelf-status orbit-endpoint orbit-account" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+          <label>OPDS password<input id="orbit-password" class="library-search" maxlength="256" type="password" aria-describedby="orbit-account" autocomplete="off"></label>
           <button class="library-add" type="button" id="orbit-submit" aria-describedby="orbit-endpoint">Sign in</button>
         </div>
       </div>
