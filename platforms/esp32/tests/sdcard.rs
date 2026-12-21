@@ -44,6 +44,34 @@ impl Display for Panel {
 }
 
 #[test]
+fn failed_panel_never_opens_a_session_or_counts_an_unseen_turn() {
+    let card = Card::new();
+    fs::write(card.0.join("book.epub"), EPUB).unwrap();
+    let mut frame = framebuffer().unwrap();
+    let mut session = card.open(&frame);
+    let mut panel = Panel {
+        fail: true,
+        ..Panel::default()
+    };
+    assert!(
+        session
+            .press(&mut frame, &mut panel, Button::Tools)
+            .is_err()
+    );
+    assert_eq!(session.tools().totals().sessions, 0);
+    drop(session);
+
+    let mut session = card.open(&frame);
+    panel.fail = false;
+    session.press(&mut frame, &mut panel, DOWN).unwrap();
+    let before = session.tools().totals();
+    assert_eq!(before.turns, 1);
+    panel.fail = true;
+    assert!(session.press(&mut frame, &mut panel, DOWN).is_err());
+    assert_eq!(session.tools().totals(), before);
+}
+
+#[test]
 fn panel_acknowledges_each_change_before_its_first_sd_write() {
     struct BeforeSave {
         record: PathBuf,
@@ -327,8 +355,11 @@ fn library_opens_the_selected_book_and_restores_the_other_after_restart() {
     assert_eq!(checksum(&frame), page);
     session.press(&mut frame, &mut display, HoldMiddle).unwrap();
     focus_file(&mut session, &mut frame, &mut display, "B.epub");
+    let first_totals = session.tools().totals();
+    assert_eq!(first_totals.turns, 1);
     display.fail = true;
     assert!(session.press(&mut frame, &mut display, Middle).is_err());
+    assert_eq!(session.tools().totals(), first_totals);
     assert_eq!(session.path().unwrap(), dir.join("A.epub"));
     assert_eq!(fs::read_to_string(&hint).unwrap(), "A.epub");
     assert_eq!(fs::read_to_string(&record).unwrap(), first_id.to_string());
@@ -341,6 +372,8 @@ fn library_opens_the_selected_book_and_restores_the_other_after_restart() {
     assert!(!session.library_open());
     assert_eq!(session.path().unwrap(), dir.join("B.epub"));
     assert_ne!(first_id, session.reader().book_id());
+    assert_eq!(session.tools().totals().turns, 0);
+    assert_eq!(session.tools().totals().sessions, 1);
     assert_eq!(
         fs::read_to_string(&record).unwrap(),
         session.reader().book_id().to_string()
@@ -615,7 +648,7 @@ fn resume_markers_follow_the_visible_window_and_stay_cached_during_redraws() {
     let unmarked = checksum(&frame);
     let position = card.0.join(format!("Sinopia/{id}.position"));
     let backup = position.with_extension("bak");
-    fs::create_dir(card.0.join("Sinopia")).unwrap();
+    fs::create_dir_all(card.0.join("Sinopia")).unwrap();
     fs::write(&position, "broken").unwrap();
     session.press(&mut frame, &mut panel, UP).unwrap();
     assert_eq!(session.shelf().unwrap().page_number(), 1);
@@ -727,6 +760,12 @@ fn empty_library_and_no_card_return_to_the_sample() {
         session.press(&mut frame, &mut display, HoldMiddle).unwrap();
         assert_eq!(checksum(&frame), page);
         assert!(!session.library_open());
+        for key in [Button::Tools, DOWN, DOWN, Middle] {
+            session.press(&mut frame, &mut display, key).unwrap();
+        }
+        assert!(!session.tools().active());
+        assert_eq!(session.tools().totals().turns, 1);
+        assert_eq!(checksum(&frame), page);
     }
     assert!(!card.0.join("Sinopia").exists());
 }

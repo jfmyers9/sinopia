@@ -183,6 +183,7 @@ rows and directory cursor when you return to reading.
 | Down | Next page | Increase by 1 px | Next row |
 | Tap Middle | Open Aa | Apply | Open selection |
 | Hold Middle for about 0.8 s | Open library | Cancel | Return to reading |
+| Hold Up and Down together for about 0.8 s | Open reading tools | Ignored | Ignored |
 
 The type menu allows 12–64 px. The size shown is a preview value until
 you apply it. The new layout keeps the same passage visible. Only a
@@ -194,7 +195,9 @@ follow Waveshare's board example.
 
 Release all keys after boot and between presses. Four consecutive samples
 10 ms apart confirm each press and release. Holding a key does not repeat.
-Pressing multiple keys together suppresses navigation until all are released.
+Up and Down act on release, so either key can start the tools gesture.
+Releasing the pair one key at a time never turns a page. Short chords
+and combinations with Middle are ignored until all keys are released.
 One extra tap can wait during a refresh. Further taps while that slot is
 full are ignored. The first and last pages stay put at the book edges.
 
@@ -204,6 +207,28 @@ of two pages each. Expect an initial `EDGE Previous`, five `TURN Next` lines
 and a final `EDGE Next`. Press Up five times to return to the opening page.
 Each `TURN` reports one-based chapter and chapter-local page, elapsed time
 including refresh, and framebuffer CRC-32. An `EDGE` must cause no flash.
+
+### Reading tools
+
+Hold Up and Down together while reading, then release both. Tap Middle
+for **Statistics**, or press Down once and tap Middle for **Dictionary**.
+Down twice from the first row selects **Back**. Hold Middle anywhere in
+the tools to return to the same passage, including during dictionary
+validation. Use Up and Down to move between words and tap Middle to look
+up a selection when a dictionary is available.
+
+The [tools controller](../../crates/sinopia-device/src/lib.rs) uses the
+card's `/Sinopia` directory for a card book. The bundled sample has no
+state directory. A missing dictionary shows guidance. The firmware checks
+for input between index batches and waits for a gesture when idle. Loading
+and completion each need a refresh. Intermediate batches leave the panel
+alone.
+
+To verify, turn once and note the `TURN` checksum. Open Statistics, return
+to reading, then try Dictionary and return again. Each `TOOLS Closed`
+checksum should match that page. Check that the count stays unchanged
+until another successful turn. Time in tools, Aa and the library is
+excluded from reading time.
 
 ### Panel and firmware
 
