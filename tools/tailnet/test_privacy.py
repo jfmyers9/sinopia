@@ -31,7 +31,7 @@ class PublicationPrivacy(unittest.TestCase):
     def setUp(self):
         area = tempfile.TemporaryDirectory()
         self.addCleanup(area.cleanup)
-        root = Path(area.name)
+        root = Path(area.name).resolve()
         # Observe even partially built snapshots that never yield a file map.
         self.exports = root / "exports"
         self.exports.mkdir()
@@ -124,7 +124,7 @@ class PublicationPrivacy(unittest.TestCase):
 
         log = StringIO()
         with share.snapshot(self.web, [self.book]) as files, redirect_stderr(log), redirect_stdout(log):
-            with closing(server.make_server(files, HOST, 0)) as httpd:
+            with server.make_server(files, HOST, 0) as httpd:
                 address = httpd.server_address
                 self.assertEqual(address[0], "127.0.0.1")
                 worker = Thread(target=httpd.serve_forever, args=(0.01,))
