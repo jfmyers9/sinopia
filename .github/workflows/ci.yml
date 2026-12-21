@@ -19,7 +19,7 @@ jobs:
       - run: cargo test --locked --workspace
       - run: cargo test --locked --workspace --no-default-features
       - run: cargo test --locked -p sinopia-reader --all-features
-      - run: cargo test --locked -p sinopia --all-features --test networking
+      - run: cargo test --locked -p sinopia --all-features --lib --test networking
       - run: cargo test --locked -p sinopia --no-default-features --features networking --example sync
       - run: cargo build --locked -p sinopia --no-default-features --features networking --example sync
       - run: python3 platforms/desktop/tests/sync_review.py -v
@@ -52,12 +52,19 @@ jobs:
       - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked --root target/web-tools
       - run: ./platforms/web/build.sh
       - run: node --test platforms/web/*.test.mjs
+      - run: python3 -B -m unittest discover -s tools/tailnet -v
       - name: Run the browser end-to-end tests
         working-directory: platforms/web/e2e
         run: |
           npm ci
           npx playwright install --with-deps --only-shell chromium
           npm test
+      - name: Verify private shelf downloads and offline device restarts
+        run: |
+          cargo build --locked -p sinopia --no-default-features --features networking
+          cargo build --locked -p sinopia-esp32 --features sdcard --test waveshare
+          cargo build --locked -p sinopia-kindle --features filesystem --example kindle_library
+          python3 -B tools/tailnet/verify.py --browser --devices
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

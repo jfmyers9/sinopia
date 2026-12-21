@@ -1409,6 +1409,18 @@ fn tailscale_catalog_commands_reject_non_serve_origins_before_authentication() {
             assert!(error.contains("Tailscale HTTPS"), "{error}");
             assert!(!error.contains(endpoint) && !error.contains("private-user"));
         }
+        // A valid origin reaches credential validation without doing I/O.
+        let accepted = Command::new(env!("CARGO_BIN_EXE_sinopia"))
+            .args([mode, "https://books.example.ts.net/opds.xml"])
+            .arg(directory.path())
+            .env("SINOPIA_OPDS_USER", "private-user")
+            .env_remove("SINOPIA_OPDS_PASSWORD")
+            .output()
+            .unwrap();
+        assert!(!accepted.status.success());
+        let error = String::from_utf8(accepted.stderr).unwrap();
+        assert!(error.contains("set both SINOPIA_OPDS_USER"), "{error}");
+        assert!(!error.contains("private-user"));
     }
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
 }
