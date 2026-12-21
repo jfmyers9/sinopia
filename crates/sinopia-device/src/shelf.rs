@@ -46,16 +46,26 @@ enum Panel {
 #[derive(Default)]
 pub struct Actions {
     root: PathBuf,
+    fat_progress: bool,
     panel: Panel,
     flags: Flags,
     selected: usize,
 }
 
 impl Actions {
+    /// Read Sync info from the primary position file, as on Kindle.
     pub fn new(root: &Path) -> Self {
         Self {
             root: root.to_owned(),
             ..Self::default()
+        }
+    }
+
+    /// Match a reader using FileProgressStore::on_fat for its progress.
+    pub fn on_fat(root: &Path) -> Self {
+        Self {
+            fat_progress: true,
+            ..Self::new(root)
         }
     }
 
@@ -198,7 +208,7 @@ impl Actions {
             return Change::Redraw;
         }
         if i == 7 {
-            self.panel = Panel::Info("Sync info", sync::lines(&self.root, id));
+            self.panel = Panel::Info("Sync info", sync::lines(&self.root, id, self.fat_progress));
             return Change::Redraw;
         }
         let Ok(mut flags) = marks::load(&self.root, id) else {
