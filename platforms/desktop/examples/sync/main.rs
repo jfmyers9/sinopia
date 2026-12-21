@@ -5,7 +5,8 @@ mod session;
 
 use session::{Completion, Failure, Options, local, transport};
 use sinopia::networking::Cancellation;
-use sinopia_kosync::{Decision, Preview, Sender, Service};
+use sinopia_kosync::{Preview, Sender, Service};
+use sinopia_reader::sync::manual::{Choice, Review};
 use std::{
     env,
     ffi::OsString,
@@ -125,15 +126,15 @@ impl session::Prompts for Terminal {
         &mut self,
         snapshot: &local::Snapshot,
         preview: &Preview<'_, impl Sender>,
-        push_ready: bool,
-    ) -> io::Result<Decision> {
+        review: &Review,
+    ) -> io::Result<Choice> {
         let mut out = io::stdout().lock();
         writeln!(out, "Book {}", snapshot.book)
             .map_err(|_| io::Error::other("Cannot display this review."))?;
         review::choose(
             &snapshot.local,
             preview,
-            push_ready,
+            review,
             &mut io::stdin().lock(),
             &mut out,
         )

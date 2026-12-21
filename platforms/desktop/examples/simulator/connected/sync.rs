@@ -9,9 +9,8 @@ mod tests;
 use session::{Completion, Failure, Options, Prompts, local::Snapshot, transport::Network};
 use sinopia::networking::Cancellation;
 use sinopia_core::ReadingPosition;
-use sinopia_kosync::{
-    Decision, Error, Evidence, Preview, Relation, Sender, Service, TransportError,
-};
+use sinopia_kosync::{Error, Preview, Sender, Service, TransportError};
+use sinopia_reader::sync::manual::{Choice, Review, Status};
 use std::{
     env,
     io::{self, ErrorKind},
@@ -196,8 +195,8 @@ impl Prompts for Menu<'_, '_> {
         &mut self,
         snapshot: &Snapshot,
         preview: &Preview<'_, impl Sender>,
-        push_ready: bool,
-    ) -> io::Result<Decision> {
+        review: &Review,
+    ) -> io::Result<Choice> {
         let local = &snapshot.local;
         let mut details = vec![
             position("Local", local.whole_book_fraction, Some(local.position)),
@@ -210,42 +209,19 @@ impl Prompts for Menu<'_, '_> {
                 None => "No remote position.".into(),
             },
         ];
-        let mapped = session::mapped(preview);
-        let approximate = preview
-            .incoming()
-            .is_some_and(|p| p.evidence == Evidence::Approximate);
-        let mut actions = vec![("Keep", Decision::KeepLocal)];
-        if mapped.receive {
-            let label = if approximate {
-                "Jump near this % locally"
-            } else {
-                "Use remote"
-            };
-            actions.push((label, Decision::UseRemote));
-        }
-        if mapped.send && push_ready {
-            let label = if self.set_now {
-                "Set BookOrbit to local now"
-            } else {
-                "Push local"
-            };
-            actions.push((label, Decision::PushLocal));
-        }
-
-        let status = match preview.relation() {
-            _ if approximate => "Approximate. Check the passage below.",
-            Relation::Unmapped => "Review only. Remote is unmapped.",
-            Relation::Same => "Both positions match.",
-            Relation::Empty if !mapped.send => "Review only. Local is unmapped.",
-            Relation::Empty => "Local passage ready.",
-            _ if local.modified == 0
-                || preview.remote().and_then(|r| r.timestamp).unwrap_or(0) == 0 =>
-            {
-                "Conflict. Event order unknown."
+        let actions = review.choices();
+        let status = match review.status() {
+            Status::Approximate => "Approximate. Check the passage below.",
+            Status::Unmapped => "Review only. Remote is unmapped.",
+            Status::Same => "Both positions match.",
+            Status::Empty if actions.len() == 1 && !review.missing_settings() => {
+                "Review only. Local is unmapped."
             }
-            Relation::Conflict => "Conflict. Equal event times.",
-            Relation::RemoteOlder => "The remote position is older.",
-            Relation::RemoteNewer => "The remote position is newer.",
+            Status::Empty => "Local passage ready.",
+            Status::UnknownOrder => "Conflict. Event order unknown.",
+            Status::EqualTimes => "Conflict. Equal event times.",
+            Status::RemoteOlder => "The remote position is older.",
+            Status::RemoteNewer => "The remote position is newer.",
         };
         details.push(status.into());
         if !self.has_map {
@@ -256,20 +232,27 @@ impl Prompts for Menu<'_, '_> {
                 details.push(format!("Remote · {}", incoming.text));
             }
         }
-        if mapped.send && self.set_now {
+        if actions.contains(&Choice::SetNow) {
             details.push("Set now replaces server progress with a new event.".into());
-        } else if approximate {
+        } else if review.status() == Status::Approximate {
             details.push("Estimated from percentage. Upload disabled.".into());
-        } else if mapped.send && !push_ready {
+        } else if review.missing_settings() {
             details.push("Push needs device ID and time.".into());
-        } else if mapped.receive && !mapped.send {
+        } else if actions.contains(&Choice::UseRemote) && !actions.contains(&Choice::PushLocal) {
             details.push("Cannot send this local passage.".into());
         }
-        let labels: Vec<_> = actions.iter().map(|(label, _)| *label).collect();
+        let labels: Vec<_> = actions
+            .iter()
+            .map(|choice| match choice {
+                Choice::KeepLocal => "Keep",
+                Choice::JumpNear => "Jump near this % locally",
+                Choice::UseRemote => "Use remote",
+                Choice::SetNow => "Set BookOrbit to local now",
+                Choice::PushLocal => "Push local",
+            })
+            .collect();
         let selected = (self.ask)(&details, &labels)?;
-        Ok(actions
-            .get(selected)
-            .map_or(Decision::KeepLocal, |&(_, decision)| decision))
+        Ok(actions.get(selected).copied().unwrap_or(Choice::KeepLocal))
     }
 
     fn undo(&mut self) -> io::Result<bool> {
