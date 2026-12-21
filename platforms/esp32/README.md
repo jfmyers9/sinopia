@@ -373,8 +373,7 @@ Hold Up and Down together while reading, then release both. Tap Middle
 for **Statistics**, or press Down once and tap Middle for **Dictionary**.
 Down twice from the first row selects **Back**. Hold Middle anywhere in
 the tools to return to the same passage, including during dictionary
-validation. Use Up and Down to move between words and tap Middle to look
-up a selection when a dictionary is available.
+validation.
 
 In **Statistics**, Down shows the current session's turns and active
 time alongside the average session time for this book. Up returns to
@@ -383,19 +382,53 @@ book totals. Tap Middle or hold Middle on either screen to resume reading.
 The [tools controller](../../crates/sinopia-device/src/lib.rs) uses the
 card's `/Sinopia` directory for a card book. It saves per-book totals in
 `/Sinopia/statistics/`. The bundled sample keeps only session totals.
-Install an uncompressed plain-text StarDict set as `/Sinopia/dictionary.ifo`,
-`/Sinopia/dictionary.idx` and `/Sinopia/dictionary.dict` with the board off.
-See [dictionary limits](../../docs/architecture.md#shared-filesystem-reading-tools).
-A missing dictionary shows guidance. The firmware checks for input
-between batches of 64 index records and waits for a gesture when idle. Loading
-and completion each need a refresh. Intermediate batches leave the panel
-alone.
+
+### Offline dictionaries on microSD
+
+Power off before removing the card. On a computer, copy each matching
+StarDict set to an empty slot in `/Sinopia`. Give all three files the
+same base name. For example, two sets use these files.
+
+```text
+/Sinopia/dictionary.ifo    /Sinopia/dictionary.idx    /Sinopia/dictionary.dict
+/Sinopia/dictionary2.ifo   /Sinopia/dictionary2.idx   /Sinopia/dictionary2.dict
+```
+
+The remaining slots are `dictionary3` and `dictionary4`. Use uncompressed
+StarDict 2.4.2 or 3.0.0 with 32-bit offsets and plain UTF-8 definitions
+(`sametypesequence=m`). Eject the card safely, insert it with power off
+and open a book from the card. The bundled sample has no dictionary
+storage. Lookups stay local.
+
+1. Hold Up and Down together, release both, then press Down once and
+   tap Middle for **Dictionary**. A single installed set opens directly.
+   With both sets above installed, press Down once more and tap Middle
+   to choose the second. Hold Middle to cancel while the index is checked.
+2. Use Up and Down to move between words on the page. Tap Middle to
+   look up the underlined word. Up and Down page through long definitions.
+3. Tap Middle on a definition to return to the same word. Move to the
+   next word and tap Middle for a second lookup. Hold Middle to close
+   from either the selection or the definition and resume reading.
+
+Only the selected index and data files stay open alongside the EPUB.
+The [device limits](../../docs/architecture.md#shared-filesystem-reading-tools)
+are 8 KiB of metadata, 250,000 records in an 8 MiB index, 2 GiB minus
+one byte of data and 8 KiB per definition. The firmware checks input
+between batches of at most 64 records. Intermediate batches cause no
+panel refresh. Closing releases the dictionary and its sparse index.
+The reader reuses the same 48,000-byte frame. Check the `tools` memory
+readings on hardware for actual stack and heap use.
 
 To verify, turn once and note the `TURN` checksum. Open Statistics, return
 to reading, then try Dictionary and return again. Each `TOOLS Closed`
 checksum should match that page. Check that the count stays unchanged
 until another successful turn. Time in tools, Aa and the library is
 excluded from reading time.
+
+Run the [SD button tests](tests/waveshare/dictionary.rs) offline with
+`cargo test --locked --offline -p sinopia-esp32 --features sdcard --test waveshare dictionary::`.
+The host uses temporary sets and a separate reference frame to check the
+definitions, including `ÉCOLE` → `école` and `Reader’s` → `reader's`.
 
 ### Panel and firmware
 
