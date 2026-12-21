@@ -471,19 +471,24 @@ test('browser cancels stale restore and chapter work, paints before saving and t
   const storage = {
     getItem: key => key.startsWith('sinopia:progress:') ? '2:1:' + anchor : null,
     setItem(key, value) {
-      trace.push(value);
+      if (key.startsWith('sinopia:progress:')) trace.push(value);
       throw Error('denied');
     },
   };
   const elements = new Map();
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
+      ownerDocument: globalThis.document,
+      classList: { add() {} },
+      closest: () => element('tools'),
+      append() {},
       style: { setProperty() {} },
       setAttribute(name, value) { this[name] = value; },
     });
     return elements.get(id);
   }
   const viewport = element('viewport');
+  element('settings').hidden = true;
   Object.assign(viewport, { clientWidth: 240, clientHeight: 400 });
   element('spacing').value = '0.39';
   element('frontispiece').offsetHeight = 0;
@@ -495,8 +500,13 @@ test('browser cancels stale restore and chapter work, paints before saving and t
   });
   let resize;
   const globals = {
-    document: { getElementById: element, querySelector: element, addEventListener() {} },
-    window: { localStorage: storage },
+    document: {
+      getElementById: element, querySelector: element, addEventListener() {},
+      createElement: () => element(Symbol()), documentElement: { dataset: {} },
+    },
+    window: { localStorage: storage, addEventListener() {} },
+    localStorage: storage,
+    indexedDB: undefined,
     location: { search: '?sample=epub' },
     Option: class {},
     ResizeObserver: class { constructor(fn) { resize = fn; } observe() {} },

@@ -65,13 +65,109 @@ test('resumes a renamed EPUB after reflow and reload', async ({ page }) => {
   await expect(chapters).toBeHidden();
   await upload(page, 'renamed.epub');
   await expectPosition(page, 2, 2);
-  await expect(content).toHaveText(originalText);
-  await expect.poll(() => frame(canvas)).toBe(originalFrame);
-
-  // Text size is a page setting. Reapplying it should show the same reflowed page.
-  await enlarge(page);
   await expect(content).toHaveText(enlargedText);
   await expect.poll(() => frame(canvas)).toBe(enlargedFrame);
+});
+
+test('reopens a saved book with its own settings and one turn after visiting both tools', async ({ page }) => {
+  const button = name => page.getByRole('button', { name, exact: true });
+  const content = page.locator('#content');
+  await page.goto('/');
+  await expect(content).not.toBeEmpty();
+  const initialSize = await page.locator('#size').textContent();
+  await upload(page, 'shelf.epub');
+  await expectPosition(page, 1, 1);
+  await page.getByRole('combobox', { name: 'Go to chapter' }).selectOption({ label: 'The Green Buoy' });
+  await expectPosition(page, 2, 1);
+  await button('Next page').click();
+  await expectPosition(page, 2, 2);
+  await button('Reading settings').click();
+  await page.getByLabel('Use separate settings for this book').check();
+  await button('Larger text').click();
+  await page.keyboard.press('Escape');
+  await expect(content).not.toBeEmpty();
+  const passage = await content.textContent();
+  const enlarged = await frame(page.locator('canvas'));
+  await page.keyboard.press('d');
+  const dialog = page.getByRole('dialog');
+  const word = dialog.getByRole('combobox');
+  const term = await word.inputValue();
+  expect(term).toBeTruthy();
+  const data = Buffer.from('A local definition.');
+  const index = Buffer.concat([Buffer.from(term), Buffer.alloc(9)]);
+  index.writeUInt32BE(data.length, index.length - 4);
+  const info = Buffer.from("StarDict's dict ifo file\nversion=2.4.2\nwordcount=1\nidxfilesize=" +
+    index.length + "\nbookname=Small\nsametypesequence=m\n");
+  await dialog.locator('input[type=file]').setInputFiles(
+    [['ifo', info], ['idx', index], ['dict', data]].map(([ext, buffer]) =>
+      ({ name: 'small.' + ext, mimeType: 'application/octet-stream', buffer })));
+  await button('Look up').click();
+  await expect(dialog).toContainText(data.toString());
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await button('Library').click();
+  await button('Add current book').click();
+  await expect(button('In library')).toBeVisible();
+  await page.reload();
+  await expect(content).not.toBeEmpty();
+  await expect(page.locator('#size')).toHaveText(initialSize);
+  await button('Library').click();
+  await dialog.getByRole('button', { name: /^Open .*shelf\.epub/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(content).toHaveText(passage);
+  await expect.poll(() => frame(page.locator('canvas'))).toBe(enlarged);
+  await page.keyboard.press('s');
+  await expect(dialog.locator('div:has(> dt:text-is("Page turns")) > dd')).toHaveText('1');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await button('Library').click();
+  await dialog.getByRole('button', { name: /^Remove / }).click();
+  await expect(dialog).toContainText('No saved books yet');
+  await page.keyboard.press('Escape');
+  await expect(content).toHaveText(passage);
+});
+
+test('startup preview and modal navigation never register a turn', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#content')).not.toBeEmpty();
+  await page.keyboard.press('s');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('div:has(> dt:text-is("Sessions")) > dd')).toHaveText('0');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#number')).toHaveText(/^Page 1\b/);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#number')).toHaveText(/^Page 2\b/);
+  await page.keyboard.press('s');
+  await expect(dialog.locator('div:has(> dt:text-is("Page turns")) > dd')).toHaveText('1');
+});
+
+test('unavailable browser storage leaves reading and in-memory settings usable', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    for (const name of ['localStorage', 'indexedDB']) {
+      Object.defineProperty(window, name, {
+        get() { throw new DOMException('Storage denied', 'SecurityError'); },
+      });
+    }
+  });
+  await page.goto('/');
+  await expect(page.locator('#content')).not.toBeEmpty();
+  await page.keyboard.press('l');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Retry loading library' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  const initial = Number(await page.locator('#size').textContent());
+  await enlarge(page);
+  await expect(page.locator('#size')).toHaveText(String(initial + 1));
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#number')).toHaveText(/^Page 2\b/);
+  await page.keyboard.press('s');
+  await expect(dialog).toContainText('only in memory');
+  expect(errors).toEqual([]);
 });
 
 test('keeps the current page usable after opening a damaged EPUB', async ({ page }) => {

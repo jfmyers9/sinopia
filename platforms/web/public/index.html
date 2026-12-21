@@ -6,6 +6,9 @@
   <title>Sinopia</title>
   <link rel="icon" href="mark.svg">
   <link rel="stylesheet" href="reader.css">
+  <link rel="stylesheet" href="library.css">
+  <link rel="stylesheet" href="dictionary.css">
+  <link rel="stylesheet" href="statistics.css">
   <script type="module" src="reader.js"></script>
 </head>
 <body>
@@ -16,6 +19,16 @@
       <span id="filename">the-tide-clock.txt</span>
     </div>
     <nav aria-label="Reader controls">
+      <button id="library" aria-label="Library" aria-haspopup="dialog" title="Library (L)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h4v16H3zM10 4h3v16h-3zM15 5l3-1 4 15-3 1zM3 8h4"/></svg>
+        <span>Library</span>
+      </button>
+      <button id="statistics" aria-label="Reading statistics" aria-haspopup="dialog" title="Reading statistics (S)" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10h3v10zm6 0V4h3v16zm6 0v-7h3v7z"/></svg>
+      </button>
+      <button id="dictionary" aria-label="Dictionary" aria-haspopup="dialog" title="Dictionary (D)" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M5 14l2-5 2 5m-3-2h2m7-3h4m-4 4h4"/></svg>
+      </button>
       <label id="contents" title="Go to chapter" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/></svg>
         <span id="chapter-title"></span>
@@ -48,6 +61,11 @@
           <label><input type="radio" name="theme" value="night">Dark</label>
         </fieldset>
         <label class="cache-setting">
+          <input id="per-book" type="checkbox">
+          Use separate settings for this book
+        </label>
+        <button id="reset-book" hidden>Use my defaults</button>
+        <label class="cache-setting">
           <input id="keep-text" type="checkbox">
           Cache EPUB text on this device
         </label>
@@ -55,9 +73,9 @@
       <button id="expand" aria-label="Enter full screen" title="Enter full screen">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg>
       </button>
-      <button id="open" title="Open an EPUB or UTF-8 text file">
+      <button id="open" aria-label="Open file" title="Open an EPUB or UTF-8 text file">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h6a2 2 0 0 1 2 2v1M3 18l2.6-7A1.6 1.6 0 0 1 7 10h14a1 1 0 0 1 1 1.4l-2.6 7.3A2 2 0 0 1 17.5 20H5a2 2 0 0 1-2-2Z"/></svg>
-        Open file
+        <span>Open file</span>
       </button>
       <input type="file" accept=".txt,.epub,text/plain,application/epub+zip" id="file" hidden>
     </nav>
@@ -86,6 +104,16 @@
       <span id="percent"></span>
     </footer>
   </main>
+  <dialog id="tools" aria-labelledby="tool-title">
+    <div class="tool-heading">
+      <h2 id="tool-title"></h2>
+      <form method="dialog"><button aria-label="Close" autofocus>×</button></form>
+    </div>
+    <div id="library-panel" hidden></div>
+    <div id="statistics-panel" hidden></div>
+    <div id="dictionary-panel" hidden></div>
+    <p id="tool-error" role="alert" hidden></p>
+  </dialog>
   <div id="drop" hidden>Drop an EPUB or text file to read</div>
   <div id="error" role="alert" hidden></div>
 </body>

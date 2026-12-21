@@ -1,4 +1,9 @@
 import { EpubCache } from './cache.mjs';
+import { BookStore } from './books.mjs';
+import { createLibrary } from './library.mjs';
+import { createStatistics } from './statistics.mjs';
+import { createDictionary } from './dictionary.mjs';
+import { Preferences } from './preferences.mjs';
 import init, { EpubBook, Reader } from './sinopia_web.js';
 
 const $ = id => document.getElementById(id);
@@ -11,6 +16,64 @@ let chapter, anchor, restoring, storageWarned;
 let size = matchMedia('(max-width: 600px)').matches ? 19 : 22;
 let layoutTimer, indexJob, errorTimer;
 let loadId = 0;
+const tools = $('tools');
+const preferences = new Preferences({ size, spacing: '0.39', theme: 'paper' });
+let activeTool, pendingOpen = false, away = false, preview = true;
+const notify = message => {
+  if (!tools.open) return showError(message);
+  $('tool-error').hidden = false;
+  $('tool-error').textContent = message;
+};
+const library = createLibrary({
+  root: $('library-panel'), store: new BookStore(), notify,
+  openFile: file => openFile(file, { fromLibrary: true }),
+});
+const statistics = createStatistics({ root: $('statistics-panel'), notify });
+const dictionary = createDictionary({ root: $('dictionary-panel'), notify });
+
+function visibility() {
+  const visible = !away && !document.hidden && !tools.open && $('settings').hidden && !restoring;
+  if (pendingOpen && visible) {
+    pendingOpen = false;
+    statistics.open(reader, preview);
+  }
+  statistics.visible(visible);
+}
+
+const panels = { library, statistics, dictionary };
+for (const [key, panel] of Object.entries(panels)) {
+  $(key).onclick = () => {
+    finishDialog();
+    if (tools.open || $(key).disabled) return;
+    activeTool = key;
+    $('tool-error').hidden = false;
+    $(key + '-panel').hidden = false;
+    $('tool-title').textContent = $(key).getAttribute('aria-label');
+    tools.showModal();
+    settings(false);
+    panel.show(key === 'dictionary' ? reader.content : undefined);
+  };
+}
+// Escape clears dialog.open before the browser delivers the close event.
+// Settle that transition before processing another command or opening a tool.
+function finishDialog() {
+  if (tools.open || !activeTool) return;
+  if (activeTool === 'dictionary') dictionary.close();
+  $(activeTool + '-panel').hidden = true;
+  activeTool = undefined;
+  visibility();
+}
+tools.onclose = finishDialog;
+document.addEventListener('visibilitychange', visibility);
+window.addEventListener('pagehide', () => {
+  away = true;
+  statistics.close();
+  pendingOpen = !!reader;
+});
+window.addEventListener('pageshow', () => {
+  away = false;
+  visibility();
+});
 
 function showError(message) {
   $('error').textContent = message;
@@ -148,16 +211,34 @@ function layout(opening = false) {
   const width = viewport.clientWidth * scale;
   const height = viewport.clientHeight * scale;
   if (!width || !height) return;
-  const gap = Math.round(size * scale * Number($('spacing').value));
-  let next;
+  let next, prefs;
   try {
     const inset = $('frontispiece').offsetHeight * scale;
-    next = source instanceof EpubBook
-      ? source.layout(width, height, scale * size, 2, gap, chapter)
-      : new Reader(source, width, height, scale * size, 2, gap, inset);
+    const make = (px, spacing) => {
+      const gap = Math.round(px * scale * Number(spacing));
+      return source instanceof EpubBook
+        ? source.layout(width, height, scale * px, 2, gap, chapter)
+        : new Reader(source, width, height, scale * px, 2, gap, inset);
+    };
+    if (opening && source instanceof EpubBook) prefs = preferences.get(source.book_id);
+    const initial = prefs ?? { size, spacing: $('spacing').value };
+    next = make(initial.size, initial.spacing);
+    if (opening && !prefs) {
+      // A plain-text identity is available once the reader has decoded it.
+      prefs = preferences.get(next.book_id);
+      if (prefs.size !== size || prefs.spacing !== initial.spacing) {
+        next.free();
+        next = make(prefs.size, prefs.spacing);
+      }
+    }
   } catch (error) {
     showError(error.message);
-    return;
+    return false;
+  }
+  if (prefs) applyPreferences(prefs);
+  if (opening) {
+    statistics.close();
+    pendingOpen = true;
   }
   cancelIndex();
   reader?.free();
@@ -170,6 +251,7 @@ function layout(opening = false) {
   chapter = reader.chapter;
   anchor ??= withProgress(store => reader.saved_start(store)) ?? 0;
   if (!opening) updatePages(true);
+  return true;
 }
 
 // The first page or a cached index may already cover the anchor. Otherwise
@@ -189,8 +271,13 @@ function present(reflow) {
     }
   }
   restoring = false;
-  if (reflow) reader.reflowed();
+  if (reflow) {
+    reader.reflowed();
+    if (!pendingOpen) statistics.event(reader, reader.event);
+  }
   if (!reflow || reader.needs_refresh) draw();
+  $('dictionary').disabled = $('statistics').disabled = false;
+  visibility();
 }
 
 function updatePages(reflow = false) {
@@ -198,6 +285,8 @@ function updatePages(reflow = false) {
   total = reader.index_more(0);
   present(reflow);
   if (restoring) {
+    $('dictionary').disabled = $('statistics').disabled = true;
+    visibility();
     pixels = undefined;
     $('frontispiece').style.visibility = 'hidden';
     $('content').textContent = '';
@@ -209,7 +298,7 @@ function updatePages(reflow = false) {
   if (!total) startIndex(reflow);
 }
 
-function openBook(book, filename, title = '') {
+function openBook(book, filename, { title = '', file = null, sample = false } = {}) {
   const previous = source;
   const previousAnchor = anchor;
   const previousChapter = chapter;
@@ -226,16 +315,14 @@ function openBook(book, filename, title = '') {
   const oldTitle = document.querySelector('h1').textContent;
   document.querySelector('h1').textContent = title;
   // Load the initial chapter before replacing the current book's controls.
-  const oldReader = reader;
-  layout(true);
-  if (reader === oldReader) {
+  if (!layout(true)) {
     source = previous;
     chapter = previousChapter;
     anchor = previousAnchor;
     front.hidden = oldHidden;
     document.querySelector('h1').textContent = oldTitle;
     if (epub) book.free();
-    return;
+    return false;
   }
   if (previous instanceof EpubBook) previous.free();
   $('contents').hidden = !epub;
@@ -250,11 +337,15 @@ function openBook(book, filename, title = '') {
 
   $('filename').textContent = label;
   document.title = ((epub ? book.title : title) || filename) + ' — Sinopia';
+  preview = sample;
   updatePages();
+  library.current({ id: reader.book_id, name: filename, title: label, file });
+  return true;
 }
 
 function navigate(action) {
-  if (!reader || restoring) return;
+  finishDialog();
+  if (!reader || restoring || tools.open || !$('settings').hidden) return;
   try {
     action(reader);
   } catch (error) {
@@ -272,6 +363,10 @@ function navigate(action) {
     }
   } else {
     controls();
+  }
+  if (reader.event) {
+    preview = false;
+    statistics.event(reader, reader.event);
   }
   if (reader.should_save_position) withProgress(store => reader.save_progress(store));
 }
@@ -303,33 +398,74 @@ viewport.onpointerup = event => {
 function settings(open) {
   $('settings').hidden = !open;
   $('type').setAttribute('aria-expanded', open);
+  visibility();
 }
 $('type').onclick = () => settings($('settings').hidden);
 document.addEventListener('click', event => {
   if (!event.target.closest('#type, #settings')) settings(false);
 });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape') settings(false);
+  if (tools.open) return;
+  if (event.key === 'Escape' && !$('settings').hidden) {
+    settings(false);
+    $('type').focus();
+    return;
+  }
   if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input, select, #settings')) return;
+  const shortcut = { l: 'library', s: 'statistics', d: 'dictionary' }[event.key.toLowerCase()];
+  if (shortcut && !event.repeat) $(shortcut).click();
   if (['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(event.key)) {
     event.preventDefault();
     turn(event.key === 'ArrowRight' || event.key === 'PageDown');
   }
 });
+function applyPreferences(prefs) {
+  size = prefs.size;
+  changeSize(0);
+  $('spacing').value = prefs.spacing;
+  document.documentElement.dataset.theme = prefs.theme;
+  document.querySelector('input[name=theme][value="' + prefs.theme + '"]').checked = true;
+  $('per-book').checked = prefs.perBook;
+  $('reset-book').hidden = !prefs.perBook;
+}
+
+function savePreferences(reflow) {
+  if (!reader) return;
+  const id = reader.book_id;
+  if (reflow && !layout()) {
+    applyPreferences(preferences.get(id));
+    return;
+  }
+  const perBook = $('per-book').checked;
+  $('reset-book').hidden = !perBook;
+  if (!preferences.save(id, {
+    size, spacing: $('spacing').value, theme: document.documentElement.dataset.theme, perBook,
+  })) showError('Settings are available for this visit only.');
+}
+
+function resetPreferences() {
+  if (!reader) return;
+  if (!preferences.reset(reader.book_id)) showError('Could not clear stored settings.');
+  applyPreferences(preferences.get(reader.book_id));
+  layout();
+}
+$('per-book').onchange = () => $('per-book').checked ? savePreferences(false) : resetPreferences();
+$('reset-book').onclick = resetPreferences;
 function changeSize(delta) {
   size = Math.min(34, Math.max(14, size + delta));
   $('size').value = size;
   $('smaller').disabled = size <= 14;
   $('larger').disabled = size >= 34;
-  if (delta) layout();
+  if (delta) savePreferences(true);
 }
 changeSize(0);
 $('smaller').onclick = () => changeSize(-1);
 $('larger').onclick = () => changeSize(1);
-$('spacing').onchange = () => layout();
+$('spacing').onchange = () => savePreferences(true);
 document.querySelector('fieldset').onchange = event => {
   document.documentElement.dataset.theme = event.target.value;
   paint();
+  savePreferences(false);
 };
 
 $('expand').hidden = !document.fullscreenEnabled;
@@ -351,26 +487,27 @@ document.onfullscreenchange = () => {
     : 'M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5');
 };
 
-async function openFile(file) {
-  if (!file) return;
+async function openFile(file, { fromLibrary = false, sample = false } = {}) {
+  if (!file) return false;
   const id = ++loadId;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     await ready;
-    if (id !== loadId) return;
+    if (id !== loadId || (fromLibrary && !tools.open)) return false;
     const zip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4;
     if (/\.epub$/i.test(file.name) || zip || file.type === 'application/epub+zip') {
-      openBook(new EpubBook(bytes, undefined, cache), file.name);
+      return openBook(new EpubBook(bytes, undefined, cache), file.name, { file, sample });
     } else {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       if (text.includes('\0')) throw new TypeError();
-      if (!text.trim()) return showError('This file has no readable text.');
-      openBook(text, file.name);
+      if (!text.trim()) throw new Error('This file has no readable text.');
+      return openBook(text, file.name, { file, sample });
     }
   } catch (error) {
-    if (id === loadId) showError(error instanceof TypeError
+    if (id === loadId) notify(error instanceof TypeError
       ? 'Choose a UTF-8 text file or reflowable EPUB.'
       : error.message);
+    return false;
   }
 }
 $('open').onclick = () => $('file').click();
@@ -388,6 +525,7 @@ document.ondragleave = event => {
 document.ondrop = event => {
   event.preventDefault();
   $('drop').hidden = true;
+  if (tools.open) return;
   openFile(event.dataTransfer.files[0]);
 };
 
@@ -407,11 +545,13 @@ try {
   if (!response.ok) throw new Error();
   if (epub) {
     const sample = await response.blob();
-    if (!loadId) await openFile(new File([sample], filename));
+    if (!loadId) await openFile(new File([sample], filename), { sample: true });
   } else {
     const sample = await response.text();
     const [title, ...body] = sample.split(/\r?\n/);
-    if (source === undefined) openBook(body.join('\n').trimStart(), filename, title);
+    if (!loadId && source === undefined) {
+      openBook(body.join('\n').trimStart(), filename, { title, sample: true });
+    }
   }
 } catch {
   $('status').textContent = 'Could not load the reader. Check the web build and reload.';

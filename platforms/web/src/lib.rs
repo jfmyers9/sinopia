@@ -214,6 +214,11 @@ pub struct EpubBook(Rc<Publication<'static>>);
 
 #[wasm_bindgen]
 impl EpubBook {
+    #[wasm_bindgen(getter)]
+    pub fn book_id(&self) -> String {
+        self.0.book_id().to_string()
+    }
+
     #[wasm_bindgen(constructor)]
     pub fn new(
         bytes: Vec<u8>,
