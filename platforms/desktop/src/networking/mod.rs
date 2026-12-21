@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use terminal::{run_opds, run_opds_with_cancel};
+pub use terminal::{run_device_opds_with_cancel, run_opds, run_opds_with_cancel};
 pub use ureq::http;
 pub use url::Url;
 
@@ -79,6 +79,7 @@ pub enum Error {
     UnsupportedSearch,
     InvalidSearchQuery,
     InvalidEpub,
+    DeviceIncompatible,
     UnsafeName,
     Io(io::Error),
 }
@@ -103,6 +104,7 @@ impl fmt::Display for Error {
             Self::UnsupportedSearch => "this catalog page has no supported search endpoint",
             Self::InvalidSearchQuery => "enter a nonblank search query without control characters",
             Self::InvalidEpub => "invalid or unsupported EPUB",
+            Self::DeviceIncompatible => "EPUB failed embedded package or reading checks",
             Self::UnsafeName => "expected a safe local EPUB basename",
             Self::Io(error) => return write!(f, "local file error ({})", error.kind()),
         };

@@ -3,12 +3,14 @@ use std::{
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
-use sinopia_core::{Publication, ReadAt};
+use sinopia_core::{Input, Publication, ReadAt, TextReader, TextStyle, View};
+use sinopia_reader::Limits;
 use sinopia_storage::FileReader;
 
-use super::{Error, Operation, copy_body};
+use super::{Error, Operation, copy_body, opds::ImportTarget};
 
 pub(super) fn destination(directory: &Path, basename: &str) -> Result<PathBuf, Error> {
     let (stem, extension) = basename.rsplit_once('.').ok_or(Error::UnsafeName)?;
@@ -44,6 +46,7 @@ pub(super) fn save(
     body: &mut ureq::Body,
     destination: &Path,
     limit: usize,
+    target: ImportTarget,
     operation: &Operation<'_>,
 ) -> Result<PathBuf, Error> {
     let directory = destination.parent().ok_or(Error::UnsafeName)?;
@@ -59,7 +62,10 @@ pub(super) fn save(
         read_budget: Cell::new(256 << 20),
         limit_hit: Cell::new(false),
     };
-    let valid = validate(&source);
+    let valid = match target {
+        ImportTarget::Desktop => validate(&source),
+        ImportTarget::Device => validate_device(&source),
+    };
     operation.remaining()?;
     if source.limit_hit.get() {
         return Err(Error::TooLarge);
@@ -87,6 +93,38 @@ fn validate(source: &ValidationReader<'_, '_>) -> Result<(), Error> {
         return Err(Error::InvalidEpub);
     }
     Ok(())
+}
+
+fn validate_device(source: &ValidationReader<'_, '_>) -> Result<(), Error> {
+    const FONT: &[u8] = include_bytes!("../../assets/fonts/LiberationSerif-Regular.ttf");
+    let limits = Limits::embedded();
+    let book =
+        Publication::with_limits(source, limits.epub).map_err(|_| Error::DeviceIncompatible)?;
+    source.operation.remaining()?;
+    let mut frame = limits
+        .frame(480, 800)
+        .map_err(|_| Error::DeviceIncompatible)?;
+    let mut reader =
+        TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(24))
+            .map_err(|_| Error::DeviceIncompatible)?;
+    source.operation.remaining()?;
+    reader.render(&mut frame);
+    if reader.page_text().trim().is_empty() || frame.pixels().iter().all(|&byte| byte == 255) {
+        return Err(Error::DeviceIncompatible);
+    }
+    drop(frame);
+
+    // Finish decoding every linear item, including CRC checks. Collecting
+    // whole chapters here would reject streamable items larger than 64 KiB.
+    loop {
+        source.operation.remaining()?;
+        if !reader
+            .try_turn(Input::Next)
+            .map_err(|_| Error::DeviceIncompatible)?
+        {
+            return Ok(());
+        }
+    }
 }
 
 struct ValidationReader<'a, 'op> {

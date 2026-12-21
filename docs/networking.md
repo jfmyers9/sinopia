@@ -116,6 +116,40 @@ The filesystem must support the no-clobber operation used by
 microSD card. A validated file can also be imported into a desktop
 directory and copied to the card through the existing offline workflow.
 
+### Stage an EPUB for Kindle or Waveshare
+
+Use `--opds-device` with an existing local staging directory. It offers
+the same catalog menu, credentials and download safeguards as `--opds`.
+Ordinary imports keep the desktop limits and chapter checks.
+
+```sh
+cargo run --locked -p sinopia --no-default-features --features networking \
+  -- --opds-device https://books.example.invalid/api/v1/opds /path/to/staging
+```
+
+The terminal entry point is `run_device_opds_with_cancel(endpoint, library, &cancel)`.
+For a single download use
+`Catalog::import_for(ImportTarget::Device, &link.url, library, basename, &cancel)`.
+Before publishing, the importer reads the open temporary file under
+[`Limits::embedded()` package limits](architecture.md#memory-limits).
+It skips empty spine items, lays out the first readable page with the
+bundled Liberation Serif at 24 pixels and requires text and visible ink
+on a 480 × 800 Mono1 frame. It releases that 48,000-byte frame and advances
+through the remaining pages to check layout, decoding and chapter CRCs.
+Only the first page is rendered. The reader streams chapters up to 8 MiB
+each, including chapters over the 64 KiB whole-chapter collection limit.
+
+Validation checks the shared deadline and cancellation between pages
+and on archive reads. The 256 MiB archive-read budget counts bytes read
+from the file. Large books may exhaust the import deadline during layout.
+On failure, the menu reports the error and the temporary file is removed.
+An existing destination, including a symlink, is never replaced.
+
+This checks one reference layout. Other screen sizes, fonts, glyph coverage,
+optional navigation, non-spine assets, hardware memory and card filesystems
+remain unverified. Staging uses no saved paths, progress, settings or caches.
+It leaves copying the file to the device as a separate step.
+
 ### Handoff to KOSync (C)
 
 The [networking integration suite](../platforms/desktop/tests/networking.rs)
@@ -180,6 +214,14 @@ cancellation in flight, stalled reads, invalid paths and failed
 acquisitions. A separate local HTTPS smoke test used a generated test CA
 to verify successful trust, rejection of an unknown CA and a wrong
 hostname, and downgrade rejection.
+
+Device tests use Python 3's standard `zipfile` module to repack the fixture.
+They cover excessive package metadata, an oversized grapheme, a malformed
+later chapter, an empty leading item and a destination created during
+download. The long-chapter test allows 384 KiB of peak live Rust heap on
+the importing thread for 540,000 bytes of expanded text. This fixture
+measurement includes the frame and excludes fixture generation, client
+construction, the server thread, TLS, static font bytes and stack space.
 
 ## Tailscale over the desktop host
 
