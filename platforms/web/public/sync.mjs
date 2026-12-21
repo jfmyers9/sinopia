@@ -39,14 +39,19 @@ async function readRecord(response, signal) {
     const wire = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset));
     const record = JSON.parse(wire);
     valid(record && typeof record === 'object' && !Array.isArray(record));
-    // Duplicate fields are ambiguous, including differently escaped keys.
+    // The protocol uses flat objects. Keep unknown scalar revision fields,
+    // reject ambiguous duplicate keys and compare independently of key order.
+    valid(Object.values(record).every(value => value === null ||
+      ['string', 'boolean'].includes(typeof value) || Number.isFinite(value)));
     const keys = new Set();
-    for (const [, key] of wire.matchAll(/("(?:[^"\\]|\\.)*")\s*:/gu)) {
+    for (const [, key, colon] of wire.matchAll(/("(?:[^"\\]|\\.)*")\s*(:?)/gu)) {
+      if (!colon) continue;
       const name = JSON.parse(key);
       valid(!keys.has(name));
       keys.add(name);
     }
-    return { record, wire };
+    valid(keys.size === Object.keys(record).length);
+    return { record, wire: JSON.stringify(record, [...keys].sort()) };
   } finally {
     body?.releaseLock();
   }
@@ -113,6 +118,17 @@ export function createSync({ get, current, layout, apply }) {
   const finish = field('finish');
   let account, request, review, baseline, undo, pending;
   let modified = 0, onOpen = false, uncertain = false, estimated = false;
+  // Scoped to this login and both identities. Keep just the last agreed
+  // anchor per book, never a full catalog of remote records.
+  const agreed = new Map();
+
+  function agree(now, wire) {
+    const id = now.document + ':' + now.key;
+    agreed.delete(id);
+    if (agreed.size >= 64) agreed.delete(agreed.keys().next().value);
+    agreed.set(id, now.local);
+    baseline = { wire, local: now.local };
+  }
 
   function clearReview() {
     review?.mapping.free();
@@ -148,6 +164,7 @@ export function createSync({ get, current, layout, apply }) {
   function signOut() {
     dismiss();
     account = baseline = undefined;
+    agreed.clear();
     auto.checked = onOpen = false;
     buttons();
   }
@@ -166,9 +183,9 @@ export function createSync({ get, current, layout, apply }) {
     modified = Math.floor(Date.now() / 1000);
   }
 
-  function snapshot() {
+  function snapshot(expected) {
     const now = current();
-    if (!now) throw stale;
+    if (!now || (expected && now.source !== expected.source)) throw stale;
     const bytes = now.reader.export_position(now.anchor);
     if (!bytes) throw stale;
     const local = new TextDecoder().decode(bytes);
@@ -176,27 +193,30 @@ export function createSync({ get, current, layout, apply }) {
     let saved;
     try { saved = localStorage.getItem(key); } catch { throw storage; }
     if (saved !== null && saved !== local) throw stale;
-    return { ...now, key, saved, local, chapter: now.reader.chapter, document: now.source.sync_document };
+    if (expected && (local !== expected.local || saved !== expected.saved)) throw stale;
+    return { ...now, key, saved, local, chapter: now.reader.chapter,
+      document: expected?.document ?? now.source.sync_document };
   }
 
   function check(original, signal) {
     signal.throwIfAborted();
     if (!dialog.open) throw stale;
-    const now = snapshot();
-    if (now.source !== original.source || now.reader !== original.reader ||
-        now.local !== original.local || now.saved !== original.saved) throw stale;
+    const now = snapshot(original);
+    if (now.reader !== original.reader) throw stale;
     return now.local;
   }
 
-  function localPreview() {
+  function localPreview(fraction) {
     const now = current();
-    field('local').textContent = now ? now.source.title + ' · ' + describe(now.reader.chapter, now.anchor) : '';
+    field('local').textContent = now ? [now.source.title, describe(now.reader.chapter, now.anchor),
+      Number.isFinite(fraction) && percent(fraction)].filter(Boolean).join(' · ') : '';
     field('local-passage').textContent = now?.reader.position_excerpt(now.anchor) || '';
   }
 
   function render({ mapping, remote }) {
     const { target, approximate, same } = mapping;
     const record = remote.record;
+    localPreview(mapping.fraction);
     field('review').hidden = false;
     field('remote').textContent = !record ? 'No saved progress on BookOrbit.' :
       [percent(record.percentage), target ? describe(...target) : 'Unmapped passage',
@@ -261,13 +281,26 @@ export function createSync({ get, current, layout, apply }) {
         pointer: mapping.outgoing, fraction: mapping.fraction, timestamp,
       });
       check(original, signal);
+      // A receipt alone can acknowledge a stale event without replacing the
+      // server's position. Read it back through the same exact EPUB mapping.
+      const after = await exchange(account, original.document, signal);
+      check(original, signal);
+      valid(after.record?.progress);
+      const verified = original.source.sync_review(original.local, after.record.progress, after.record.percentage);
+      try {
+        valid(verified?.same && !verified.approximate);
+      } finally {
+        verified?.free();
+      }
+      agree(original, after.wire);
       uncertain = false;
-      status.textContent = 'BookOrbit acknowledged the push. Compare again to check the server position.';
+      status.textContent = 'Push verified. BookOrbit returned the same passage.';
     } else {
       await restore(original, mapping.target, signal, verify);
       undo = { target: [original.chapter, original.anchor], estimated, after: snapshot() };
       estimated = mapping.approximate;
-      baseline = estimated ? undefined : { wire: remote.wire, local: undo.after.local };
+      if (estimated) baseline = undefined;
+      else agree(undo.after, remote.wire);
       status.textContent = 'Position saved locally. You can undo it until you navigate or open another book.';
     }
     clearReview();
@@ -297,11 +330,18 @@ export function createSync({ get, current, layout, apply }) {
         return commit(true, signal, true);
       }
     }
+    const last = agreed.get(original.document + ':' + original.key);
+    const unchanged = last === undefined ? original.saved === null : original.local === last;
+    if (mode === 'open' && last !== undefined && !record) {
+      status.textContent = 'The previous BookOrbit save is missing. Review before sending a replacement.';
+      return;
+    }
     if (!record || (mapping.same && !mapping.approximate)) {
-      baseline = { wire: remote.wire, local: original.local };
+      if (record) agree(original, remote.wire);
+      else baseline = { wire: remote.wire, local: original.local };
       if (mode === 'open') dialog.close();
       else if (mode === 'finish') status.textContent = 'No new position to send.';
-    } else if (mode === 'open' && original.saved === null && !modified &&
+    } else if (mode === 'open' && unchanged && !modified &&
                mapping.target && !mapping.approximate) {
       status.textContent = 'Rechecking BookOrbit before resuming…';
       await commit(false, signal, true);
@@ -319,7 +359,8 @@ export function createSync({ get, current, layout, apply }) {
     try {
       if (mode === 'undo') {
         const prior = undo;
-        await restore(prior.after, prior.target, signal);
+        // A reflow may replace the layout without changing the saved byte.
+        await restore(snapshot(prior.after), prior.target, signal);
         estimated = prior.estimated;
         baseline = undo = undefined;
         clearReview();
@@ -361,7 +402,7 @@ export function createSync({ get, current, layout, apply }) {
     status.textContent = uncertain ? 'A previous push may have reached BookOrbit. Compare again.'
       : current() ? '' : 'Open an EPUB to compare progress.';
     buttons();
-    if (mode === 'open' || mode === 'finish') run(mode);
+    if (!uncertain && (mode === 'open' || mode === 'finish')) run(mode);
     else if (!field('login').hidden) user.focus();
     else if (!compare.hidden) compare.focus();
   }

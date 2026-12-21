@@ -1,0 +1,280 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from '@playwright/test';
+import { serveReader } from './reader-fixture.mjs';
+
+const origin = 'https://books.invalid';
+const documentID = 'cb7cb42d05988b4a87504f2163a6af36';
+const push = '/api/v1/koreader/syncs/progress';
+const pull = push + '/' + documentID;
+const key = 'sinopia:progress:9ad7e5a436520384';
+const epub = readFileSync(new URL('../../../examples/the-tide-clock.epub', import.meta.url));
+const start = '/body[1]/DocFragment[2]/body[1]/h1[1]/text()[1].0';
+const exact = { document: documentID, progress: '/body/DocFragment[2]/body/p[1]/em/text().0',
+  percentage: 0.01, timestamp: 14 };
+
+async function fixture(page, record) {
+  const peer = { record, calls: [], puts: [] };
+  await serveReader(page, origin, async (route, url, req) => {
+    const headers = await req.allHeaders();
+    peer.calls.push(req.method() + ' ' + url.pathname);
+    expect(url.origin).toBe(origin);
+    expect(url.search).toBe('');
+    expect(headers.cookie).toBeUndefined();
+    expect(headers.referer).toBeUndefined();
+    expect(headers.authorization).toBeUndefined();
+    expect(headers['x-auth-user']).toBe('progress-only');
+    expect(headers['x-auth-key']).toBe('d513c70327c5e88a445a05cae1aed964');
+    if (peer.intercept) return peer.intercept(route);
+    if (req.method() === 'GET') {
+      expect(url.pathname).toBe(pull);
+      const entries = Object.entries(peer.record);
+      if (peer.calls.length % 2 === 0) entries.reverse();
+      return route.fulfill({ json: Object.fromEntries(entries) });
+    }
+    expect(req.method()).toBe('PUT');
+    expect(url.pathname).toBe(push);
+    const body = req.postDataJSON();
+    peer.puts.push(body);
+    if (!peer.ignorePush) peer.record = body;
+    return route.fulfill({ json: { document: documentID, timestamp: 42 } });
+  });
+  const dialog = page.getByRole('dialog', { name: 'BookOrbit progress' });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const status = dialog.locator('#sync-status');
+  const saved = () => page.evaluate(key => localStorage.getItem(key), key);
+  async function open() {
+    await page.locator('#file').setInputFiles({ name: 'fixture.epub', mimeType: 'application/epub+zip', buffer: epub });
+    await expect(page.locator('#number')).toHaveText(/^Ch\. /);
+  }
+  async function settings(action = 'BookOrbit progress') {
+    await button('Reading settings').click();
+    await button(action).click();
+    await expect(dialog).toBeVisible();
+  }
+  async function signIn() {
+    await settings();
+    await dialog.getByLabel('Sync username').fill('progress-only');
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByLabel('Sync password')).toBeFocused();
+    await dialog.getByLabel('Sync password').fill('sync-password');
+    await page.keyboard.press('Enter');
+  }
+  await page.goto(origin + '/?fixture=private');
+  await expect(page.locator('#content')).not.toBeEmpty();
+  await page.evaluate(() => { document.cookie = 'fixture=private'; });
+  await open();
+  expect(peer.calls).toEqual([]);
+  return { peer, dialog, status, button, saved, open, settings, signIn };
+}
+
+test('review, exact restore, local undo and explicit publish use a separate tab-only account', async ({ page }) => {
+  const { peer, dialog, status, button, saved, signIn, open, settings } = await fixture(page, exact);
+  await signIn();
+  await expect(status).toContainText('positions differ');
+  await expect(dialog).toContainText('Chapter 1 · Byte 54');
+  await expect(dialog).toContainText('sea went missing');
+  await expect(dialog.getByLabel('Automatic sync')).not.toBeChecked();
+  await expect(dialog.getByLabel('Sync password')).toHaveValue('');
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await button('Use remote').click();
+  expect(await saved()).toBeNull();
+  expect(peer.calls).toEqual(['GET ' + pull]);
+  await button('Confirm local restore').click();
+  await expect(status).toContainText('saved locally');
+  expect(await saved()).toBe('2:0:54');
+  await button('Undo local restore').click();
+  await expect(status).toContainText('Restored');
+  expect(await saved()).toBe('2:0:0');
+  await button('Compare again').click();
+  await button('Push local').click();
+  await expect(status).toContainText('no remote undo');
+  expect(peer.puts).toEqual([]);
+  await button('Confirm push').click();
+  await expect(status).toContainText('Push verified');
+  expect(peer.calls).toEqual([...Array(4).fill('GET ' + pull), 'PUT ' + push, 'GET ' + pull]);
+  expect(peer.puts).toEqual([{ document: documentID, percentage: 0, progress: start,
+    timestamp: expect.any(Number), device: 'Sinopia Web', device_id: expect.any(String) }]);
+  await button('Back to reading').click();
+  await page.keyboard.press('s');
+  await expect(page.locator('div:has(> dt:text-is("Page turns")) > dd')).toHaveText('0');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(page.locator('#content')).not.toBeEmpty();
+  await open();
+  await settings();
+  await expect(dialog.getByLabel('Sync username')).toHaveValue('');
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])))
+    .not.toMatch(/progress-only|sync-password|d513c70|books\.invalid/);
+  expect(peer.calls).toHaveLength(6);
+});
+
+test('automated open and Finish reading require an unchanged exact baseline and real movement', async ({ page }) => {
+  const { peer, dialog, status, button, saved, signIn, open, settings } = await fixture(page, exact);
+  await signIn();
+  await expect(status).toContainText('positions differ');
+  await dialog.getByLabel('Automatic sync').check();
+  await button('Back to reading').click();
+  await open();
+  await expect.poll(saved).toBe('2:0:54');
+  await expect(dialog).toBeHidden();
+  await settings('Finish reading and sync');
+  await expect(status).toContainText('No new position');
+  expect(peer.puts).toEqual([]);
+  await button('Back to reading').click();
+  await button('Next page').click();
+  const local = await saved();
+  expect(local).not.toBe('2:0:54');
+  await settings('Finish reading and sync');
+  await expect(status).toContainText('Push verified');
+  expect(peer.puts).toHaveLength(1);
+  expect(peer.puts[0].progress).toContain('/DocFragment[');
+  expect(peer.puts[0].percentage).toBeGreaterThan(0.01);
+  expect(await saved()).toBe(local);
+  await button('Back to reading').click();
+  await open();
+  await expect.poll(() => peer.calls.length).toBe(9);
+  await expect(dialog).toBeHidden();
+  // Same login, same saved passage, a turn from another device.
+  peer.record = { ...exact, progress: '/body[1]/DocFragment[3]/body[1]/p[5]/text()[1].25', timestamp: 88 };
+  await open();
+  await expect.poll(saved).toBe('2:1:439');
+  await expect(dialog).toBeHidden();
+  await button('Previous page').click();
+  peer.record = { ...peer.record, timestamp: peer.record.timestamp + 1 };
+  await settings('Finish reading and sync');
+  await expect(status).toContainText('Review the current positions');
+  expect(peer.puts).toHaveLength(1);
+  await button('Sign out').click();
+  await expect(dialog.getByLabel('Sync username')).toBeVisible();
+  await button('Back to reading').click();
+  await open();
+  await expect(dialog).toBeHidden();
+  expect(peer.calls).toHaveLength(12);
+});
+
+test('stale records, estimates, cancellation and cross-tab changes never authorize a silent write', async ({ page }) => {
+  const { peer, dialog, status, button, saved, signIn, open, settings } = await fixture(page, exact);
+  await signIn();
+  await button('Push local').click();
+  peer.record = { ...exact, timestamp: 99 };
+  await button('Confirm push').click();
+  await expect(status).toContainText('changed');
+  expect(peer.puts).toEqual([]);
+  peer.record = { document: documentID, percentage: 0.6 };
+  await button('Compare again').click();
+  await expect(status).toContainText('estimate');
+  await dialog.getByLabel('Automatic sync').check();
+  await button('Back to reading').click();
+  await open();
+  await expect(status).toContainText('estimate');
+  await expect(button('Push local')).toHaveCount(0);
+  await expect(dialog.locator('#sync-passage')).not.toBeEmpty();
+  expect(await saved()).toBeNull();
+  await button('Use approximate position').click();
+  await expect(status).toContainText('approximate passage');
+  expect(await saved()).toBeNull();
+  await button('Confirm local restore').click();
+  await expect(status).toContainText('saved locally');
+  expect(await saved()).toBe('2:1:514');
+  await button('Undo local restore').click();
+  await expect(status).toContainText('Restored');
+  peer.record = exact;
+  await button('Compare again').click();
+  await button('Use remote').click();
+  await page.evaluate(key => localStorage.setItem(key, '2:1:19'), key);
+  await button('Confirm local restore').click();
+  await expect(status).toContainText('changed');
+  expect(await saved()).toBe('2:1:19');
+  await page.evaluate(key => localStorage.setItem(key, '2:0:0'), key);
+  let release;
+  const paused = new Promise(resolve => { release = resolve; });
+  peer.intercept = async route => { await paused; await route.fulfill({ json: exact }); };
+  const before = peer.calls.length;
+  await button('Compare again').click();
+  await expect.poll(() => peer.calls.length).toBe(before + 1);
+  await page.keyboard.press('Escape');
+  release();
+  await settings();
+  await expect(button('Use remote')).toHaveCount(0);
+  expect(await saved()).toBe('2:0:0');
+  expect(peer.puts).toEqual([]);
+});
+
+test('a receipt without a matching read-back never counts as a successful finish', async ({ page }) => {
+  const { peer, dialog, status, button, saved, signIn, settings, open } = await fixture(page, {});
+  peer.ignorePush = true;
+  await signIn();
+  await expect(status).toContainText('send the current position');
+  await dialog.getByLabel('Automatic sync').check();
+  await button('Back to reading').click();
+  await button('Next page').click();
+  const local = await saved();
+  await settings('Finish reading and sync');
+  await expect(status).toContainText('Push outcome unknown');
+  expect(peer.calls).toEqual(['GET ' + pull, 'GET ' + pull, 'GET ' + pull, 'PUT ' + push, 'GET ' + pull]);
+  await button('Compare again').click();
+  await expect(status).toContainText('send the current position');
+  expect(await saved()).toBe(local);
+  await button('Back to reading').click();
+  peer.record = exact;
+  await open();
+  await expect(status).toContainText('positions differ');
+  expect(await saved()).toBe(local);
+  expect(peer.puts).toHaveLength(1);
+});
+
+test('no sync credentials on HTTP and rejected sync login never redirects or reveals the response', async ({ page }) => {
+  const { peer, dialog, status, button, signIn, saved } = await fixture(page, exact);
+  peer.intercept = route => route.fulfill({ status: 401, body: 'private error detail' });
+  await signIn();
+  await expect(status).toContainText('sign-in rejected');
+  await expect(dialog.getByLabel('Sync username')).toHaveValue('');
+  await expect(dialog.getByLabel('Sync password')).toHaveValue('');
+  await expect(dialog).not.toContainText('private error detail');
+  peer.intercept = route => route.fulfill({ status: 302, headers: { Location: '/forbidden/test' } });
+  await dialog.getByLabel('Sync username').fill('progress-only');
+  await dialog.getByLabel('Sync password').fill('sync-password');
+  await button('Sign in and compare').click();
+  await expect(status).toContainText('Could not verify');
+  expect(peer.calls).toEqual(['GET ' + pull, 'GET ' + pull]);
+  expect(await saved()).toBeNull();
+  await page.unrouteAll({ behavior: 'wait' });
+  await page.goto('/?sample=epub');
+  await expect(page.locator('#content')).toContainText('The Harbour Bell');
+  await button('Reading settings').click();
+  await button('BookOrbit progress').click();
+  await expect(dialog).toContainText('trusted BookOrbit HTTPS site');
+  await expect(dialog.getByLabel('Sync username')).toBeHidden();
+  await expect(button('Sign in and compare')).toHaveCount(0);
+});
+
+test.describe('touch review', () => {
+  test.use({ isMobile: true, hasTouch: true });
+  test('all decisions remain reachable by touch and storage failure leaves the passage intact', async ({ page }) => {
+    const { dialog, status, button, peer, saved } = await fixture(page, exact);
+    const content = page.locator('#content');
+    const before = await content.textContent();
+    await button('Reading settings').tap();
+    await button('BookOrbit progress').tap();
+    await dialog.getByLabel('Sync username').fill('progress-only');
+    await dialog.getByLabel('Sync password').fill('sync-password');
+    await button('Sign in and compare').tap();
+    await expect(status).toContainText('positions differ');
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await button('Use remote').tap();
+    await expect(button('Confirm local restore')).toBeInViewport();
+    await page.evaluate(() => {
+      const save = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith('sinopia:progress:')) throw new DOMException('denied', 'SecurityError');
+        return save.call(this, key, value);
+      };
+    });
+    await button('Confirm local restore').tap();
+    await expect(status).toContainText('storage unavailable');
+    await button('Back to reading').tap();
+    await expect(content).toHaveText(before);
+    expect(await saved()).toBeNull();
+    expect(peer.puts).toEqual([]);
+  });
+});
