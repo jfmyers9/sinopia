@@ -138,7 +138,16 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
 @media (max-width: 370px) { header:has(#contents:not([hidden])) .brand { font-size: 0; gap: 0 } }
 
 #reset-book { color: var(--accent); padding: 0 0 0 18px }
-#export-position, #import-position { margin-top: 8px; width: 100%; border: 1px solid var(--line) }
+#export-position, #import-position, #sync, #sync-finish { margin-top: 8px; width: 100%; border: 1px solid var(--line) }
+#sync-panel p, #sync-panel h3 { margin: 8px 0 }
+#sync-panel h3 { font-size: 1rem }
+#sync-panel label { display: block; margin-bottom: 8px }
+#sync-panel blockquote { margin: 6px 0; font: 1.07rem/1.45 Georgia, serif }
+#sync-session { margin-block: 10px }
+#sync-session label { display: flex; gap: 8px; align-items: center; min-height: 44px }
+#sync-logout { border: 1px solid var(--line) }
+#sync-confirm { background: var(--ink); color: var(--paper) }
+#sync-status { font-weight: 600 }
 #import-position-panel h3 { margin: 14px 0 4px; font-size: 1rem }
 .reading-tools { display: flex; gap: 8px; margin-top: 12px }
 .reading-tools button { flex: auto; border: 1px solid var(--line) }

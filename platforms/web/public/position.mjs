@@ -1,3 +1,15 @@
+// Share the same bounded, silent restore with BookOrbit review. Return
+// undefined while the caller can still cancel between index batches.
+export function seekPassage(reader, byte) {
+  const deadline = performance.now() + 6;
+  for (let count = 0; count < 8; count++) {
+    const found = reader.restore_anchor(byte);
+    if (found !== undefined) return found;
+    reader.index_more(1);
+    if (performance.now() >= deadline) break;
+  }
+}
+
 // The active reader stays untouched until the candidate's exact anchor has
 // been saved. A review owns at most one additional layout of the shared EPUB.
 export function createPositionReview({ get, current, layout, apply }) {
@@ -79,25 +91,20 @@ export function createPositionReview({ get, current, layout, apply }) {
     if (!active(task)) return;
     const { reader, byte } = task;
     try {
-      const deadline = performance.now() + 6;
-      for (let count = 0; count < 8; count++) {
-        const found = reader.restore_anchor(byte);
-        if (found === false) return fail(invalid);
-        if (found) {
-          const passage = reader.position_excerpt(byte);
-          if (passage === undefined) return fail(invalid);
-          get('position-heading').textContent = task.undo ? 'Previous position' : 'Imported position';
-          get('position-target').textContent = describe(reader, byte);
-          get('position-excerpt').textContent = passage.trim() || 'End of page';
-          preview.hidden = false;
-          status.textContent = '';
-          confirm.disabled = false;
-          return;
-        }
-        reader.index_more(1);
-        if (performance.now() >= deadline) break;
+      const found = seekPassage(reader, byte);
+      if (found === undefined) {
+        task.timer = setTimeout(() => step(task), 0);
+        return;
       }
-      task.timer = setTimeout(() => step(task), 0);
+      if (!found) return fail(invalid);
+      const passage = reader.position_excerpt(byte);
+      if (passage === undefined) return fail(invalid);
+      get('position-heading').textContent = task.undo ? 'Previous position' : 'Imported position';
+      get('position-target').textContent = describe(reader, byte);
+      get('position-excerpt').textContent = passage.trim() || 'End of page';
+      preview.hidden = false;
+      status.textContent = '';
+      confirm.disabled = false;
     } catch {
       fail('Could not read this passage in the open EPUB.');
     }

@@ -6,6 +6,7 @@ import { createStatistics } from './statistics.mjs';
 import { createDictionary } from './dictionary.mjs';
 import { Preferences } from './preferences.mjs';
 import { createPositionReview } from './position.mjs';
+import { createSync } from './sync.mjs';
 import init, { EpubBook, Reader, library_matches } from './sinopia_web.js';
 
 const $ = id => document.getElementById(id);
@@ -54,7 +55,7 @@ const shelf = createShelf({
 const statistics = createStatistics({ root: $('statistics-panel'), notify });
 // Lookup errors live with the definition and clear on a new selection.
 const dictionary = createDictionary({ root: $('dictionary-panel') });
-const positions = createPositionReview({
+const passage = {
   get: $,
   current: () => !restoring && source instanceof EpubBook ? { source, reader, anchor } : undefined,
   layout: target => makeLayout(canvas.width, canvas.height, typeSettings(), target),
@@ -67,26 +68,36 @@ const positions = createPositionReview({
     anchor = byte;
     updatePages();
   },
-});
+};
+const positions = createPositionReview({ ...passage, apply(next, byte) {
+  sync.opened(false);
+  passage.apply(next, byte);
+} });
+const sync = createSync({ ...passage, apply(next, byte) {
+  positions.forget();
+  passage.apply(next, byte);
+} });
 
 function visibility() {
   const visible = !away && !document.hidden && !tools.open && $('settings').hidden && !restoring;
   if (pendingOpen && visible) {
+    if (sync.shouldOpen()) return openTool('sync', 'open');
     pendingOpen = false;
     statistics.open(reader, preview);
   }
   statistics.visible(visible);
 }
 
-const panels = { library, statistics, dictionary, 'import-position': positions };
+const panels = { library, statistics, dictionary, 'import-position': positions, sync };
 for (const key of Object.keys(panels)) $(key).onclick = () => openTool(key);
+$('sync-finish').onclick = () => openTool('sync', 'finish');
 function openTool(key, held) {
   finishDialog();
   if (tools.open || $(key).disabled) return;
   cancelContact();
   // A shortcut in Settings disappears as the dialog opens. Give the
   // browser a visible toolbar button to return focus to on dismissal.
-  if (!$('settings').hidden && key !== 'import-position') $(key).focus();
+  if (!$('settings').hidden && key !== 'import-position' && key !== 'sync') $(key).focus();
   activeTool = key;
   $('tool-error').hidden = true;
   $(key + '-panel').hidden = false;
@@ -94,6 +105,7 @@ function openTool(key, held) {
   tools.showModal();
   settings(false);
   if (key === 'dictionary') dictionary.show(reader.content, held);
+  else if (key === 'sync') sync.show(held);
   else panels[key].show();
 }
 // Escape clears dialog.open before the browser delivers the close event.
@@ -103,8 +115,8 @@ function finishDialog() {
   if (activeTool === 'library') shelf?.dismiss();
   if (activeTool === 'dictionary') dictionary.close();
   if (activeTool === 'statistics') statistics.dismiss();
-  if (activeTool === 'import-position') {
-    positions.dismiss();
+  if (activeTool === 'import-position' || activeTool === 'sync') {
+    panels[activeTool].dismiss();
     $('type').focus();
   }
   $(activeTool + '-panel').hidden = true;
@@ -115,6 +127,8 @@ tools.onclose = finishDialog;
 document.addEventListener('visibilitychange', visibility);
 window.addEventListener('pagehide', () => {
   away = true;
+  sync.signOut();
+  if (activeTool === 'sync') tools.close();
   dictionary.dispose();
   if (activeTool === 'dictionary') tools.close();
   if (activeTool === 'library' && !$('shelf-panel').hidden) {
@@ -364,6 +378,7 @@ function present(reflow) {
   }
   if (!reflow || reader.needs_refresh) draw();
   importPosition.disabled = exportPosition.disabled = !(source instanceof EpubBook);
+  sync.buttons();
   $('dictionary').disabled = $('statistics').disabled = false;
   visibility();
 }
@@ -373,6 +388,7 @@ function updatePages(reflow = false) {
   total = reader.index_more(0);
   present(reflow);
   if (restoring) {
+    sync.buttons();
     importPosition.disabled = exportPosition.disabled = true;
     $('dictionary').disabled = $('statistics').disabled = true;
     visibility();
@@ -428,6 +444,7 @@ function openBook(book, filename, { title = '', file = null, sample = false } = 
   $('filename').textContent = [bookTitle, author].filter(Boolean).join(' — ');
   document.title = (title || bookTitle) + ' — Sinopia';
   preview = sample;
+  sync.opened(epub && !sample);
   updatePages();
   library.current({ id: reader.book_id, name: filename, title: bookTitle, author, file });
   return true;
@@ -455,6 +472,7 @@ function navigate(action) {
     controls();
   }
   if (reader.event) {
+    sync.moved();
     positions.forget();
     preview = false;
     statistics.event(reader, reader.event);

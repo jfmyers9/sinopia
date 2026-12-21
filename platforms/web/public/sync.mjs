@@ -1,0 +1,410 @@
+// BookOrbit KOReader progress. No OPDS credentials, cookies, redirects,
+// configurable URLs or background writes during browser shutdown.
+import { sync_key } from './sinopia_web.js';
+import { seekPassage } from './position.mjs';
+
+const limit = 16 * 1024;
+const denied = Symbol('sync credentials rejected');
+const stale = Symbol('review changed');
+const storage = Symbol('save unavailable');
+
+export function syncServer(href) {
+  let site;
+  try { site = new URL(href); } catch { return; }
+  if (site.protocol === 'https:' && !site.username && !site.password) {
+    return site.origin + '/api/v1/koreader';
+  }
+}
+
+function valid(ok) {
+  if (!ok) throw Error('Invalid sync response.');
+}
+
+async function readRecord(response, signal) {
+  const body = response.body?.getReader();
+  try {
+    const length = response.headers.get('Content-Length');
+    valid(body && (length === null || (/^\d+$/.test(length) && Number(length) <= limit)));
+    const bytes = new Uint8Array(limit);
+    let offset = 0;
+    for (;;) {
+      const { value, done } = await body.read();
+      signal.throwIfAborted();
+      if (done) break;
+      valid(value.byteLength <= limit - offset);
+      bytes.set(value, offset);
+      offset += value.byteLength;
+    }
+    if (length !== null && !response.headers.has('Content-Encoding')) valid(offset === Number(length));
+    const wire = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset));
+    const record = JSON.parse(wire);
+    valid(record && typeof record === 'object' && !Array.isArray(record));
+    // Duplicate fields are ambiguous, including differently escaped keys.
+    const keys = new Set();
+    for (const [, key] of wire.matchAll(/("(?:[^"\\]|\\.)*")\s*:/gu)) {
+      const name = JSON.parse(key);
+      valid(!keys.has(name));
+      keys.add(name);
+    }
+    return { record, wire };
+  } finally {
+    body?.releaseLock();
+  }
+}
+
+export async function exchange(account, document, signal, update) {
+  const server = syncServer(location.href);
+  valid(server && server === account.server && /^[a-f0-9]{32}$/.test(document));
+  const url = server + '/syncs/progress' + (update ? '' : '/' + document);
+  const headers = { Accept: 'application/json', 'X-Auth-User': account.user, 'X-Auth-Key': account.key };
+  let body;
+  if (update) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify({ document, device: 'Sinopia Web', device_id: account.device,
+      progress: update.pointer, percentage: update.fraction, timestamp: update.timestamp });
+    valid(new TextEncoder().encode(body).length <= limit);
+  }
+  const request = new AbortController();
+  const abort = () => request.abort();
+  signal.throwIfAborted();
+  signal.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, 15000);
+  try {
+    const response = await fetch(url, {
+      method: update ? 'PUT' : 'GET', headers, body, signal: request.signal,
+      mode: 'same-origin', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
+    });
+    request.signal.throwIfAborted();
+    valid(!response.redirected && response.url === url);
+    if (response.status === 401 || response.status === 403) throw denied;
+    valid(response.status === 200);
+    const { record, wire } = await readRecord(response, request.signal);
+    if (!update && !Object.keys(record).length) return { wire };
+    valid(record.document === document);
+    const timestamp = record.timestamp;
+    if (update || timestamp != null) valid(Number.isSafeInteger(timestamp) && timestamp >= 0);
+    if (!update) {
+      valid(Number.isFinite(record.percentage) && record.percentage >= 0 && record.percentage <= 1);
+      for (const field of ['progress', 'device', 'device_id']) {
+        valid(record[field] == null || typeof record[field] === 'string');
+      }
+    }
+    return { wire, record };
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+    request.abort();
+  }
+}
+
+const percent = n => Number.isFinite(n) ? (100 * n).toFixed(1) + '%' : 'Unknown percentage';
+const describe = (chapter, byte) => 'Chapter ' + (chapter + 1) + ' · Byte ' + byte;
+
+export function createSync({ get, current, layout, apply }) {
+  const dialog = get('tools');
+  const server = syncServer(location.href);
+  const field = id => get('sync-' + id);
+  const user = field('user');
+  const password = field('password');
+  const auto = field('auto');
+  const status = field('status');
+  const compare = field('compare');
+  const confirm = field('confirm');
+  const finish = field('finish');
+  let account, request, review, baseline, undo, pending;
+  let modified = 0, onOpen = false, uncertain = false, estimated = false;
+
+  function clearReview() {
+    review?.mapping.free();
+    review = pending = undefined;
+    field('review').hidden = confirm.hidden = true;
+    field('use').hidden = field('push').hidden = true;
+    field('remote').textContent = field('passage').textContent = '';
+  }
+
+  function dismiss() {
+    request?.abort();
+    request = undefined;
+    user.value = password.value = '';
+    if (!account?.authenticated) account = undefined;
+    clearReview();
+  }
+
+  function buttons() {
+    const ready = !!current();
+    const busy = !!request;
+    get('sync').hidden = !ready && !account;
+    finish.hidden = !ready || !account || !auto.checked;
+    field('login').hidden = !server || !ready || !!account || busy;
+    field('session').hidden = !account;
+    auto.disabled = busy;
+    compare.hidden = !ready || !server || busy;
+    compare.textContent = account ? 'Compare again' : 'Sign in and compare';
+    field('undo').hidden = !undo || busy;
+    field('actions').hidden = busy || !!pending;
+    confirm.hidden = busy || !pending;
+  }
+
+  function signOut() {
+    dismiss();
+    account = baseline = undefined;
+    auto.checked = onOpen = false;
+    buttons();
+  }
+
+  function opened(automatic) {
+    dismiss();
+    baseline = undo = undefined;
+    modified = 0;
+    estimated = false;
+    onOpen = !!(automatic && account && auto.checked);
+  }
+
+  function moved() {
+    undo = undefined;
+    estimated = false;
+    modified = Math.floor(Date.now() / 1000);
+  }
+
+  function snapshot() {
+    const now = current();
+    if (!now) throw stale;
+    const bytes = now.reader.export_position(now.anchor);
+    if (!bytes) throw stale;
+    const local = new TextDecoder().decode(bytes);
+    const key = 'sinopia:progress:' + now.reader.book_id;
+    let saved;
+    try { saved = localStorage.getItem(key); } catch { throw storage; }
+    if (saved !== null && saved !== local) throw stale;
+    return { ...now, key, saved, local, chapter: now.reader.chapter, document: now.source.sync_document };
+  }
+
+  function check(original, signal) {
+    signal.throwIfAborted();
+    if (!dialog.open) throw stale;
+    const now = snapshot();
+    if (now.source !== original.source || now.reader !== original.reader ||
+        now.local !== original.local || now.saved !== original.saved) throw stale;
+    return now.local;
+  }
+
+  function localPreview() {
+    const now = current();
+    field('local').textContent = now ? now.source.title + ' · ' + describe(now.reader.chapter, now.anchor) : '';
+    field('local-passage').textContent = now?.reader.position_excerpt(now.anchor) || '';
+  }
+
+  function render({ mapping, remote }) {
+    const { target, approximate, same } = mapping;
+    const record = remote.record;
+    field('review').hidden = false;
+    field('remote').textContent = !record ? 'No saved progress on BookOrbit.' :
+      [percent(record.percentage), target ? describe(...target) : 'Unmapped passage',
+        approximate ? 'Approximate' : target ? 'Exact' : ''].filter(Boolean).join(' · ');
+    field('passage').textContent = mapping.excerpt || '';
+    field('use').hidden = same || !target;
+    field('use').textContent = approximate ? 'Use approximate position' : 'Use remote';
+    field('push').hidden = estimated || !mapping.outgoing;
+    if (approximate) return 'Only a percentage estimate is available. Check the excerpt. Upload is blocked.';
+    if (same) return 'The positions match.';
+    if (record && !target) return 'Cannot map this passage safely. No changes available.';
+    if (estimated) return 'Read on from the estimate before sending a position.';
+    if (!mapping.outgoing) return 'No exact local pointer is available to send.';
+    return record ? 'The positions differ. Review before choosing.' : 'You can send the current position.';
+  }
+
+  // The active reader and durable anchor stay intact until the exact target
+  // has been located and both the host and server snapshots still agree.
+  async function restore(original, target, signal, verify) {
+    const [chapter, byte] = target;
+    let next;
+    try {
+      check(original, signal);
+      next = layout(chapter);
+      valid(next.chapter === chapter);
+      for (;;) {
+        check(original, signal);
+        const found = seekPassage(next, byte);
+        if (found !== undefined) { valid(found); break; }
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      if (verify) await verify();
+      check(original, signal);
+      try { next.save_anchor(byte, localStorage); } catch { throw storage; }
+      const ready = next;
+      next = undefined;
+      apply(ready, byte);
+      modified = 0;
+      localPreview();
+    } finally {
+      next?.free();
+    }
+  }
+
+  async function commit(push, signal, automatic) {
+    const { original, remote, mapping } = review;
+    const verify = async () => {
+      check(original, signal);
+      const fresh = await exchange(account, original.document, signal);
+      const local = check(original, signal);
+      if (!mapping.confirm(push, local, remote.wire, fresh.wire)) throw stale;
+    };
+    if (push) {
+      valid(!estimated && mapping.outgoing);
+      await verify();
+      check(original, signal);
+      const timestamp = automatic ? modified : Math.floor(Date.now() / 1000);
+      valid(timestamp > 0);
+      baseline = undefined;
+      uncertain = true;
+      await exchange(account, original.document, signal, {
+        pointer: mapping.outgoing, fraction: mapping.fraction, timestamp,
+      });
+      check(original, signal);
+      uncertain = false;
+      status.textContent = 'BookOrbit acknowledged the push. Compare again to check the server position.';
+    } else {
+      await restore(original, mapping.target, signal, verify);
+      undo = { target: [original.chapter, original.anchor], estimated, after: snapshot() };
+      estimated = mapping.approximate;
+      baseline = estimated ? undefined : { wire: remote.wire, local: undo.after.local };
+      status.textContent = 'Position saved locally. You can undo it until you navigate or open another book.';
+    }
+    clearReview();
+  }
+
+  async function pull(mode, signal) {
+    const original = snapshot();
+    const remote = await exchange(account, original.document, signal);
+    check(original, signal);
+    account.authenticated = true;
+    uncertain = false;
+    const record = remote.record;
+    const mapping = original.source.sync_review(original.local, record?.progress, record?.percentage);
+    valid(mapping);
+    review = { original, remote, mapping };
+    const previous = baseline;
+    baseline = undefined;
+    status.textContent = render(review);
+    if (mode === 'finish') {
+      if (!previous || previous.wire !== remote.wire) {
+        status.textContent = 'No matching opening record. Review the current positions before sending.';
+        return;
+      }
+      if (modified && original.saved === original.local && previous.local !== original.local &&
+          !estimated && mapping.outgoing) {
+        status.textContent = 'Rechecking BookOrbit before sending…';
+        return commit(true, signal, true);
+      }
+    }
+    if (!record || (mapping.same && !mapping.approximate)) {
+      baseline = { wire: remote.wire, local: original.local };
+      if (mode === 'open') dialog.close();
+      else if (mode === 'finish') status.textContent = 'No new position to send.';
+    } else if (mode === 'open' && original.saved === null && !modified &&
+               mapping.target && !mapping.approximate) {
+      status.textContent = 'Rechecking BookOrbit before resuming…';
+      await commit(false, signal, true);
+      dialog.close();
+    }
+  }
+
+  async function run(mode) {
+    if (request || !dialog.open) return;
+    const job = request = new AbortController();
+    const { signal } = job;
+    const login = !account;
+    status.textContent = 'Checking BookOrbit…';
+    buttons();
+    try {
+      if (mode === 'undo') {
+        const prior = undo;
+        await restore(prior.after, prior.target, signal);
+        estimated = prior.estimated;
+        baseline = undo = undefined;
+        clearReview();
+        status.textContent = 'Restored the previous position locally.';
+      } else if (mode === 'push' || mode === 'use') {
+        await commit(mode === 'push', signal, false);
+      } else {
+        clearReview();
+        if (login) {
+          valid(server);
+          account = { server, user: user.value, key: sync_key(password.value), device: crypto.randomUUID() };
+          user.value = password.value = '';
+        }
+        await pull(mode, signal);
+      }
+    } catch (error) {
+      if (job !== request) return;
+      if (login || error === denied) signOut();
+      baseline = undefined;
+      clearReview();
+      status.textContent = uncertain ? 'Push outcome unknown. Compare again before deciding whether to retry.'
+        : error === denied ? 'Sync sign-in rejected. Check your KOReader credentials.'
+        : error === stale ? 'The book, save or server record changed. Compare again before choosing.'
+        : error === storage ? 'Browser storage unavailable. Check your local save before syncing.'
+        : 'Could not verify BookOrbit progress. Check the connection and try again.';
+    } finally {
+      if (job === request) {
+        request = undefined;
+        buttons();
+        if (dialog.open) status.focus();
+      }
+    }
+  }
+
+  function show(mode) {
+    dismiss();
+    localPreview();
+    field('server').textContent = server || 'Open the reader on your trusted BookOrbit HTTPS site to sync.';
+    status.textContent = uncertain ? 'A previous push may have reached BookOrbit. Compare again.'
+      : current() ? '' : 'Open an EPUB to compare progress.';
+    buttons();
+    if (mode === 'open' || mode === 'finish') run(mode);
+    else if (!field('login').hidden) user.focus();
+    else if (!compare.hidden) compare.focus();
+  }
+
+  compare.onclick = () => {
+    if (!account && (!/^[\x21-\x7e]{1,128}$/.test(user.value) || !password.value)) {
+      status.textContent = 'Enter a KOReader username without spaces and a password.';
+      return;
+    }
+    run('compare');
+  };
+  field('login').onkeydown = event => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    if (event.target === user) password.focus();
+    else compare.click();
+  };
+  field('logout').onclick = () => {
+    signOut();
+    status.textContent = 'Signed out. Automatic sync is off.';
+    if (current()) user.focus();
+    else dialog.close();
+  };
+  auto.onchange = buttons;
+  for (const action of ['push', 'use']) field(action).onclick = () => {
+    pending = action;
+    status.textContent = action === 'push'
+      ? 'Set the server position to this passage as a new event now? A push has no remote undo.'
+      : review.mapping.approximate ? 'Replace the local position with this approximate passage?'
+        : 'Replace the local position with the reviewed BookOrbit passage?';
+    confirm.textContent = action === 'push' ? 'Confirm push' : 'Confirm local restore';
+    buttons();
+    confirm.focus();
+  };
+  confirm.onclick = () => { if (pending) run(pending); };
+  field('undo').onclick = () => run('undo');
+  field('cancel').onclick = () => dialog.close();
+  return {
+    show, dismiss, signOut, opened, moved, buttons,
+    shouldOpen() {
+      const enabled = onOpen;
+      onOpen = false;
+      return enabled;
+    },
+  };
+}

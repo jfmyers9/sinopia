@@ -85,6 +85,8 @@
           <input id="keep-text" type="checkbox">
           Cache EPUB text on this device
         </label>
+        <button id="sync" type="button" aria-label="BookOrbit progress" aria-haspopup="dialog" hidden>BookOrbit progress</button>
+        <button id="sync-finish" type="button" aria-haspopup="dialog" hidden>Finish reading and sync</button>
         <button id="export-position" type="button" hidden disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
           Download reading position
@@ -162,8 +164,8 @@
         </p>
         <p id="orbit-account" class="library-hint"></p>
         <div id="orbit-setup">
-          <p id="orbit-offline">Import a copy for offline reading. Progress does not sync with BookOrbit.</p>
-          <p class="library-hint">Transfer a position by file in <strong>Reading settings (Aa)</strong> → Download or Import reading position with an EPUB open.</p>
+          <p id="orbit-offline">Import a copy for offline reading. Import does not sync progress.</p>
+          <p class="library-hint">Open the EPUB and choose <strong>Reading settings (Aa)</strong> → BookOrbit progress to sign in separately or transfer a position by file.</p>
           <button class="library-add" type="button" id="orbit-connect" aria-describedby="orbit-endpoint orbit-account orbit-offline">Browse catalog</button>
         </div>
         <div id="orbit-login" hidden>
@@ -176,6 +178,38 @@
     </div>
     <div id="statistics-panel" hidden></div>
     <div id="dictionary-panel" hidden></div>
+    <div id="sync-panel" class="web-library" hidden>
+      <p>Sync only with a trusted server. <strong id="sync-server" dir="ltr"></strong></p>
+      <div id="sync-login" hidden>
+        <p id="sync-help">Use your KOReader sync account, separate from OPDS. Sign-in lasts in this tab until you sign out, reload or leave.</p>
+        <label>Sync username<input id="sync-user" aria-describedby="sync-help sync-server" class="library-search" maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <label>Sync password<input id="sync-password" type="password" class="library-search" maxlength="256" autocomplete="off"></label>
+      </div>
+      <div id="sync-session" hidden>
+        <label><input type="checkbox" id="sync-auto" autocomplete="off" aria-describedby="sync-policy"> Automatic sync in this tab</label>
+        <p class="library-hint" id="sync-policy">Check each EPUB on open. Resume exact progress if there’s no local save. Choose Finish reading and sync to send changes from an agreed position. Conflicts need review. Closing the tab never sends progress.</p>
+        <button id="sync-logout" type="button">Sign out</button>
+      </div>
+      <button class="library-add" id="sync-compare" type="button" aria-describedby="sync-server">Sign in and compare</button>
+      <h3>On this device</h3>
+      <p id="sync-local" dir="auto"></p>
+      <blockquote id="sync-local-passage" dir="auto"></blockquote>
+      <div id="sync-review" hidden>
+        <h3>On BookOrbit</h3>
+        <p id="sync-remote"></p>
+        <blockquote id="sync-passage" dir="auto"></blockquote>
+      </div>
+      <p id="sync-status" tabindex="-1" role="status"></p>
+      <div class="position-actions">
+        <div id="sync-actions" class="position-actions">
+          <button type="button" id="sync-use" hidden>Use remote</button>
+          <button type="button" id="sync-push" hidden>Push local</button>
+        </div>
+        <button type="button" id="sync-confirm" aria-describedby="sync-status" hidden></button>
+        <button type="button" id="sync-undo" hidden>Undo local restore</button>
+        <button type="button" id="sync-cancel">Back to reading</button>
+      </div>
+    </div>
     <div id="import-position-panel" hidden>
       <p>Choose <strong id="position-name"></strong> for this EPUB. Review the passage before replacing your saved position.</p>
       <div class="position-actions">
