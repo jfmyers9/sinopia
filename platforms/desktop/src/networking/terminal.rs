@@ -6,7 +6,7 @@ use std::{
 
 use super::{
     Cancellation, Client, Error, Url,
-    opds::{BasicAuth, Catalog, CatalogLimits, Page},
+    opds::{BasicAuth, Catalog, CatalogLimits, ImportTarget, Page},
 };
 
 /// Browse a catalog on standard input and output. Imports go into the
@@ -21,6 +21,25 @@ pub fn run_opds_with_cancel(
     endpoint: &str,
     library: &Path,
     cancel: &Cancellation,
+) -> Result<(), Box<dyn std::error::Error>> {
+    browse(endpoint, library, cancel, ImportTarget::Desktop)
+}
+
+/// Stage downloads in a local directory using the embedded reader checks.
+/// This does not read device state, copy to hardware or start a session.
+pub fn run_device_opds_with_cancel(
+    endpoint: &str,
+    library: &Path,
+    cancel: &Cancellation,
+) -> Result<(), Box<dyn std::error::Error>> {
+    browse(endpoint, library, cancel, ImportTarget::Device)
+}
+
+fn browse(
+    endpoint: &str,
+    library: &Path,
+    cancel: &Cancellation,
+    target: ImportTarget,
 ) -> Result<(), Box<dyn std::error::Error>> {
     cancel.check()?;
     if endpoint.len() > super::MAX_URL {
@@ -38,6 +57,12 @@ pub fn run_opds_with_cancel(
     let catalog = Catalog::new(Client::default(), endpoint, auth, CatalogLimits::default())?;
     let mut page = catalog.start(cancel)?;
     let mut output = io::stdout();
+    if matches!(target, ImportTarget::Device) {
+        writeln!(
+            output,
+            "Device import checks embedded limits and paginates each book before saving."
+        )?;
+    }
     loop {
         let choices = show(&page, &mut output)?;
         let menu = if page.can_search() {
@@ -75,7 +100,7 @@ pub fn run_opds_with_cancel(
                         break;
                     };
                     if !name.is_empty() {
-                        match catalog.import(url, library, &name, cancel) {
+                        match catalog.import_for(target, url, library, &name, cancel) {
                             Ok(path) => writeln!(output, "Imported {}", path.display())?,
                             Err(error) => report(error)?,
                         }

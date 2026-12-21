@@ -73,6 +73,13 @@ pub struct Catalog {
     limits: CatalogLimits,
 }
 
+/// Reader used to validate a download before publishing its original bytes.
+#[derive(Clone, Copy)]
+pub enum ImportTarget {
+    Desktop,
+    Device,
+}
+
 pub struct Page {
     pub title: String,
     pub entries: Vec<Entry>,
@@ -194,6 +201,25 @@ impl Catalog {
         basename: &str,
         cancel: &Cancellation,
     ) -> Result<PathBuf, Error> {
+        self.import_for(
+            ImportTarget::Desktop,
+            acquisition,
+            directory,
+            basename,
+            cancel,
+        )
+    }
+
+    /// Device staging uses embedded package limits, renders the first
+    /// readable page and walks the spine with the streaming reader.
+    pub fn import_for(
+        &self,
+        target: ImportTarget,
+        acquisition: &Url,
+        directory: &Path,
+        basename: &str,
+        cancel: &Cancellation,
+    ) -> Result<PathBuf, Error> {
         let operation = Operation::new(self.limits.import_timeout, cancel)?;
         let destination = super::import::destination(directory, basename)?;
         let (_, mut response) = self.get(acquisition, EPUB, &operation)?;
@@ -211,6 +237,7 @@ impl Catalog {
             response.body_mut(),
             &destination,
             self.limits.epub_bytes,
+            target,
             &operation,
         )
     }

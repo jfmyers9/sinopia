@@ -15,8 +15,8 @@ use std::{
 use sinopia::networking::{
     Cancellation, Client, Error, Limits, Url,
     http::{Request, StatusCode},
-    opds::{BasicAuth, Catalog, CatalogLimits},
-    run_opds, run_opds_with_cancel,
+    opds::{BasicAuth, Catalog, CatalogLimits, ImportTarget},
+    run_device_opds_with_cancel, run_opds, run_opds_with_cancel,
 };
 use tempfile::tempdir;
 
@@ -180,12 +180,155 @@ fn terminal_rejects_invalid_endpoints_and_honors_pre_cancelled_transfers() {
     let server = Server::fixture(|_, _| panic!("cancelled command contacted the catalog"));
     let cancel = Cancellation::default();
     cancel.cancel();
-    let error =
-        run_opds_with_cancel(server.url(ROOT).as_str(), directory.path(), &cancel).unwrap_err();
+    for run in [run_opds_with_cancel, run_device_opds_with_cancel] {
+        let error = run(server.url(ROOT).as_str(), directory.path(), &cancel).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<Error>(),
+            Some(Error::Cancelled)
+        ));
+    }
+}
+
+// Repack the committed fixture with valid ZIP lengths and CRCs. Isolate
+// package limits from page layout and from corruption late in the spine.
+fn device_fixture(case: &str) -> Vec<u8> {
+    let output = std::process::Command::new("python3")
+        .args([
+            "-I",
+            "-c",
+            r#"
+import io, sys, zipfile
+case = sys.argv[1]
+blob = io.BytesIO()
+with zipfile.ZipFile(sys.argv[2]) as src, zipfile.ZipFile(blob, "w") as dst:
+    for entry in src.infolist():
+        data = src.read(entry)
+        if case == "metadata" and entry.filename.endswith(".opf"):
+            data += b" " * (256 * 1024)
+        if entry.filename.endswith("part 1.xhtml"):
+            if case == "layout":
+                data = ("<html><body>a" + "\u0301" * 17000 + "</body></html>").encode()
+            if case == "stream":
+                data = b"<html><body></body></html>"
+        if case == "stream" and entry.filename.endswith("part 2.xhtml"):
+            data = b"<html><body><p>" + b"The sea. " * 60000 + b"</p></body></html>"
+        if case == "late" and entry.filename.endswith("part 3.xhtml"):
+            data = b"<html><body><p>broken"
+        dst.writestr(entry, data)
+sys.stdout.buffer.write(blob.getvalue())
+"#,
+            case,
+        ])
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/the-tide-clock.epub"
+        ))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
+#[test]
+fn device_import_checks_package_and_page_before_publishing_and_keeps_regular_imports() {
+    let metadata = device_fixture("metadata");
+    let layout = device_fixture("layout");
+    let late = device_fixture("late");
+    let server = Server::fixture(move |request, stream| {
+        let book = match request.path.as_str() {
+            "/metadata" => &metadata,
+            "/layout" => &layout,
+            "/late" => &late,
+            _ => panic!("unexpected request"),
+        };
+        respond(stream, "200 OK", "", book);
+    });
+    let catalog = server.catalog(CatalogLimits::default());
+    let cancel = Cancellation::default();
+    let directory = tempdir().unwrap();
+    for (route, name) in [
+        ("/metadata", "Large.epub"),
+        ("/layout", "Layout.epub"),
+        ("/late", "Late.epub"),
+    ] {
+        let url = server.url(route);
+        let result =
+            catalog.import_for(ImportTarget::Device, &url, directory.path(), name, &cancel);
+        assert!(
+            matches!(result, Err(Error::DeviceIncompatible)),
+            "{route}: {result:?}"
+        );
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+    for (route, name) in [("/metadata", "Large.epub"), ("/layout", "Layout.epub")] {
+        assert!(
+            catalog
+                .import(&server.url(route), directory.path(), name, &cancel)
+                .unwrap()
+                .is_file()
+        );
+    }
+}
+
+#[test]
+fn device_import_streams_past_empty_items_and_never_overwrites() {
+    let bytes = device_fixture("stream");
+    let body = bytes.clone();
+    let directory = tempdir().unwrap();
+    let existing = directory.path().join("Race.epub");
+    let racing_path = existing.clone();
+    let server = Server::fixture(move |request, stream| match request.path.as_str() {
+        "/stream" => respond(stream, "200 OK", "", &body),
+        "/race" => {
+            fs::write(&racing_path, b"keep").unwrap();
+            respond(stream, "200 OK", "", EPUB);
+        }
+        _ => panic!("unexpected request"),
+    });
+    let catalog = server.catalog(CatalogLimits::default());
+    let cancel = Cancellation::default();
+    let import = |route, name| {
+        catalog.import_for(
+            ImportTarget::Device,
+            &server.url(route),
+            directory.path(),
+            name,
+            &cancel,
+        )
+    };
+    // Count only live Rust heap on the importing thread. The fixture, server
+    // and client are already constructed. This uses HTTP over loopback.
+    let peak = allocation_counter::measure(|| {
+        import("/stream", "Long.epub").unwrap();
+    })
+    .bytes_max;
+    println!("Device import peak heap {peak} bytes");
+    assert!(peak <= 384 * 1024, "{peak}");
+    assert_eq!(fs::read(directory.path().join("Long.epub")).unwrap(), bytes);
+    for route in ["/race", "/must-not-connect"] {
+        assert!(
+            matches!(import(route, "Race.epub"), Err(Error::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists)
+        );
+    }
+    assert_eq!(fs::read(existing).unwrap(), b"keep");
     assert!(matches!(
-        error.downcast_ref::<Error>(),
-        Some(Error::Cancelled)
+        import("/must-not-connect", "../escape.epub"),
+        Err(Error::UnsafeName)
     ));
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+    #[cfg(unix)]
+    {
+        let missing = directory.path().join("Missing.epub");
+        std::os::unix::fs::symlink(&missing, directory.path().join("Link.epub")).unwrap();
+        assert!(
+            matches!(import("/must-not-connect", "Link.epub"), Err(Error::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists)
+        );
+        assert!(!missing.exists());
+    }
 }
 
 #[test]
@@ -828,6 +971,12 @@ fn successful_connection_with_stalled_body_times_out_and_cleans_up() {
 
 #[test]
 fn cancellation_during_a_stream_never_exposes_a_partial_book() {
+    for target in [ImportTarget::Desktop, ImportTarget::Device] {
+        interrupt_import(target);
+    }
+}
+
+fn interrupt_import(target: ImportTarget) {
     let (release, continue_transfer) = std::sync::mpsc::channel();
     let server = Server::fixture(move |request, stream| {
         assert_eq!(request.path, "/slow");
@@ -847,7 +996,8 @@ fn cancellation_during_a_stream_never_exposes_a_partial_book() {
     let cancel = Cancellation::default();
     thread::scope(|scope| {
         let publisher = scope.spawn(|| {
-            server.catalog(CatalogLimits::default()).import(
+            server.catalog(CatalogLimits::default()).import_for(
+                target,
                 &server.url("/slow"),
                 directory.path(),
                 "Interrupted.epub",
