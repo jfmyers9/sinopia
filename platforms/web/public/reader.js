@@ -1,6 +1,7 @@
 import { EpubCache } from './cache.mjs';
 import { BookStore } from './books.mjs';
 import { createLibrary } from './library.mjs';
+import { createShelf } from './shelf.mjs';
 import { createStatistics } from './statistics.mjs';
 import { createDictionary } from './dictionary.mjs';
 import { Preferences } from './preferences.mjs';
@@ -27,7 +28,12 @@ const notify = message => {
 };
 const library = createLibrary({
   root: $('library-panel'), store: new BookStore(), notify, matches: library_matches,
+  shared: $('shared-shelf'),
   openFile: file => openFile(file, { fromLibrary: true }),
+});
+const shelf = createShelf({
+  get: $,
+  openFile: (file, bytes, signal) => openFile(file, { fromLibrary: true, bytes, signal }),
 });
 const statistics = createStatistics({ root: $('statistics-panel'), notify });
 const dictionary = createDictionary({ root: $('dictionary-panel'), notify });
@@ -73,6 +79,7 @@ for (const [key, panel] of Object.entries(panels)) {
 // Settle that transition before processing another command or opening a tool.
 function finishDialog() {
   if (tools.open || !activeTool) return;
+  if (activeTool === 'library') shelf?.dismiss();
   if (activeTool === 'dictionary') dictionary.close();
   if (activeTool === 'statistics') statistics.dismiss();
   if (activeTool === 'import-position') {
@@ -87,6 +94,10 @@ tools.onclose = finishDialog;
 document.addEventListener('visibilitychange', visibility);
 window.addEventListener('pagehide', () => {
   away = true;
+  if (activeTool === 'library' && !$('shelf-panel').hidden) {
+    shelf.dismiss();
+    tools.close();
+  }
   if (activeTool === 'import-position') {
     positions.dismiss();
     tools.close();
@@ -545,13 +556,13 @@ document.onfullscreenchange = () => {
     : 'M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5');
 };
 
-async function openFile(file, { fromLibrary = false, sample = false } = {}) {
+async function openFile(file, { fromLibrary = false, sample = false, bytes, signal } = {}) {
   if (!file) return false;
   const id = ++loadId;
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    bytes ??= new Uint8Array(await file.arrayBuffer());
     await ready;
-    if (id !== loadId || (fromLibrary && !tools.open)) return false;
+    if (id !== loadId || signal?.aborted || (fromLibrary && (!tools.open || activeTool !== 'library'))) return false;
     const zip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4;
     if (/\.epub$/i.test(file.name) || zip || file.type === 'application/epub+zip') {
       return openBook(new EpubBook(bytes, undefined, cache), file.name, { file, sample });
@@ -562,7 +573,7 @@ async function openFile(file, { fromLibrary = false, sample = false } = {}) {
       return openBook(text, file.name, { file, sample });
     }
   } catch (error) {
-    if (id === loadId) notify(error instanceof TypeError
+    if (id === loadId && !signal) notify(error instanceof TypeError
       ? 'Choose a UTF-8 text file or reflowable EPUB.'
       : error.message);
     return false;
