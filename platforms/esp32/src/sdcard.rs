@@ -7,13 +7,14 @@ use crate::{
 };
 use alloc::{
     boxed::Box,
+    format,
     rc::Rc,
     string::{String, ToString},
 };
 use library::Browser;
 pub use library::Shelf;
 use sinopia_core::{
-    Display, EpubLimits, Frame, ProgressStore, Publication, TextReader, TextStyle,
+    BookId, Display, EpubLimits, Frame, ProgressStore, Publication, TextReader, TextStyle,
     controls::{Change, ReaderScreen},
 };
 use sinopia_storage::{FileProgressStore, ReadSeekReader, fat, library::EpubFiles};
@@ -26,6 +27,10 @@ use std::{
 
 type Result<T> = core::result::Result<T, Box<dyn core::error::Error>>;
 
+// The FAT adapter replaces extensions for temporary files. Keep a separate
+// directory so a size record cannot share staging or backup with progress.
+const SIZE_DIR: &str = "Sinopia/sizes";
+
 pub struct Session<'a> {
     screen: ReaderScreen<'static>,
     path: Option<PathBuf>,
@@ -36,6 +41,31 @@ pub struct Session<'a> {
 struct Card<'a> {
     root: &'a Path,
     progress: FileProgressStore,
+}
+
+impl Card<'_> {
+    fn size_path(&self, book: BookId) -> PathBuf {
+        self.root.join(SIZE_DIR).join(format!("{book}.txt"))
+    }
+
+    fn load_size(&self, book: BookId) -> u16 {
+        let load = |path: PathBuf| match fat::load(&path, decode_size) {
+            Ok(size) => size,
+            Err(error) => {
+                println!("SD size load failed {} {error}", path.display());
+                None
+            }
+        };
+        load(self.size_path(book))
+            .or_else(|| load(self.root.join("Sinopia/size.txt")))
+            .unwrap_or(DEFAULT_SIZE)
+    }
+
+    fn save_size(&self, book: BookId, size: u16) -> io::Result<()> {
+        let path = self.size_path(book);
+        fs::create_dir_all(self.root.join(SIZE_DIR))?;
+        fat::save(&path, &size.to_string(), decode_size)
+    }
 }
 
 impl<'a> Session<'a> {
@@ -50,15 +80,7 @@ impl<'a> Session<'a> {
             progress: FileProgressStore::on_fat(root.join("Sinopia")),
         });
         if let Some(storage) = &card {
-            let root = storage.root;
-            let size = match fat::load(&root.join(SIZE_PATH), decode_size) {
-                Ok(value) => value.unwrap_or(DEFAULT_SIZE),
-                Err(error) => {
-                    println!("SD size load failed {error}");
-                    DEFAULT_SIZE
-                }
-            };
-            match discover(storage, frame, size) {
+            match discover(storage, frame) {
                 Ok(Some((screen, path))) => {
                     checkpoint("restored");
                     return Ok(Self {
@@ -135,11 +157,10 @@ impl<'a> Session<'a> {
         let (Some(card), Some(_)) = (&mut self.card, &self.path) else {
             return Ok(change);
         };
+        let book = self.screen.reader().book_id();
         let saved = match change {
-            Change::Turned => card
-                .progress
-                .save(self.screen.reader().book_id(), self.screen.anchor()),
-            Change::Reflow => save_size(card.root, self.screen.size()),
+            Change::Turned => card.progress.save(book, self.screen.anchor()),
+            Change::Reflow => card.save_size(book, self.screen.size()),
             _ => return Ok(change),
         };
         if let Err(error) = saved {
@@ -162,10 +183,9 @@ fn book_dir(root: &Path) -> PathBuf {
 fn discover(
     card: &Card<'_>,
     frame: &Frame,
-    size: u16,
 ) -> io::Result<Option<(ReaderScreen<'static>, PathBuf)>> {
     let directory = book_dir(card.root);
-    let candidate = |path: PathBuf| match open_epub(&path, frame, &card.progress, size) {
+    let candidate = |path: PathBuf| match open_epub(&path, frame, card) {
         Ok(screen) => {
             println!("BOOK {} id={}", path.display(), screen.reader().book_id());
             Some((screen, path))
@@ -194,15 +214,8 @@ fn discover(
     Ok(None)
 }
 
-const SIZE_PATH: &str = "Sinopia/size.txt";
-
 fn decode_size(text: &str) -> Option<u16> {
     text.trim().parse().ok().filter(|size| SIZES.contains(size))
-}
-
-fn save_size(root: &Path, size: u16) -> io::Result<()> {
-    fs::create_dir_all(root.join("Sinopia"))?;
-    fat::save(&root.join(SIZE_PATH), &size.to_string(), decode_size)
 }
 
 fn last_name(root: &Path) -> io::Result<String> {
@@ -213,20 +226,17 @@ fn last_name(root: &Path) -> io::Result<String> {
     Ok(name)
 }
 
-fn open_epub(
-    path: &Path,
-    frame: &Frame,
-    progress: &FileProgressStore,
-    size: u16,
-) -> Result<ReaderScreen<'static>> {
+fn open_epub(path: &Path, frame: &Frame, card: &Card<'_>) -> Result<ReaderScreen<'static>> {
     let source = ReadSeekReader::new(File::open(path)?);
     let book = Rc::new(Publication::with_limits(source, EpubLimits::embedded())?);
+    let id = book.book_id();
+    let size = card.load_size(id);
     let open = |chapter| {
         TextReader::from_publication(book.clone(), chapter, FONT, frame, TextStyle::new(size))
             .map(|reader| ReaderScreen::new(reader, FONT, size))
     };
     // Start at the saved spine item without paginating preceding chapters.
-    match progress.load(book.book_id()) {
+    match card.progress.load(id) {
         Ok(Some(pos)) => {
             if let Some(index) = pos.chapter
                 && let Ok(mut screen) = open(index as usize)

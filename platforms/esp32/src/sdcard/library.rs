@@ -168,7 +168,7 @@ impl Session<'_> {
                 };
                 if book.id.is_some() {
                     for path in &book.locations {
-                        match open_epub(path, frame, &card.progress, self.screen.size()) {
+                        match open_epub(path, frame, card) {
                             Ok(screen) if book.id == Some(screen.reader().book_id()) => {
                                 render_screen(&screen, frame)?;
                                 display.present(frame)?;

@@ -38,6 +38,11 @@ impl Card {
     fn open(&self, frame: &Frame) -> Session<'_> {
         Session::open(Some(&self.0), frame, |_| {}).unwrap()
     }
+
+    fn size_path(&self, session: &Session<'_>) -> PathBuf {
+        self.0
+            .join(format!("Sinopia/sizes/{}.txt", session.reader().book_id()))
+    }
 }
 
 impl Drop for Card {
@@ -215,11 +220,22 @@ with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w") as o
     assert_eq!(session.path().unwrap(), dir.join("B.epub"));
     assert_ne!(first_id, session.reader().book_id());
     assert!(session.reader().is_first());
-    assert_eq!(session.screen().size(), 25);
+    assert_eq!(session.screen().size(), 24);
+    assert!(!card.size_path(&session).exists());
+    for key in [Middle, UP, Middle, DOWN] {
+        session.press(&mut frame, &mut display, key).unwrap();
+    }
+    let second_pos = session.screen().anchor();
+    let second_page = checksum(&frame);
+    assert_eq!(session.screen().size(), 23);
     assert_eq!(frame.pixels().as_ptr(), pixels);
     drop(session);
     let mut session = card.open(&frame);
     assert_eq!(session.path().unwrap(), dir.join("B.epub"));
+    assert_eq!(session.screen().size(), 23);
+    assert_eq!(session.screen().anchor(), second_pos);
+    render_screen(session.screen(), &mut frame).unwrap();
+    assert_eq!(checksum(&frame), second_page);
     session.press(&mut frame, &mut display, HoldMiddle).unwrap();
     assert_eq!(
         session.shelf().unwrap().selected().unwrap().id,
@@ -230,10 +246,14 @@ with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w") as o
     assert_eq!(session.screen().size(), 25);
     assert_eq!(session.screen().anchor(), first_pos);
     assert_eq!(session.path().unwrap(), dir.join("A.epub"));
-    for key in [Middle, UP, Middle] {
-        session.press(&mut frame, &mut display, key).unwrap();
-    }
-    assert_eq!(checksum(&frame), 0x4a40_6388);
+    assert_eq!(checksum(&frame), page);
+
+    session.press(&mut frame, &mut display, HoldMiddle).unwrap();
+    focus_file(&mut session, &mut frame, &mut display, "B.epub");
+    session.press(&mut frame, &mut display, Middle).unwrap();
+    assert_eq!(session.screen().size(), 23);
+    assert_eq!(session.screen().anchor(), second_pos);
+    assert_eq!(checksum(&frame), second_page);
 }
 
 #[test]
@@ -313,7 +333,9 @@ fn reflow_and_restart_keep_the_exact_anchor_until_the_next_turn() {
         .0
         .join(format!("Sinopia/{}.position", session.reader().book_id()));
     let saved = fs::read(&path).unwrap();
-    let size = card.0.join("Sinopia/size.txt");
+    let backup = path.with_extension("bak");
+    let saved_backup = fs::read(&backup).unwrap();
+    let size = card.size_path(&session);
 
     for (key, expected) in [
         (Middle, Change::Opened),
@@ -349,6 +371,7 @@ fn reflow_and_restart_keep_the_exact_anchor_until_the_next_turn() {
     assert_eq!(panel.updates, 12);
     assert_eq!(frame.pixels().as_ptr(), pixels);
     assert_eq!(fs::read(&path).unwrap(), saved);
+    assert_eq!(fs::read(&backup).unwrap(), saved_backup);
     assert_eq!(session.screen().size(), 28);
     assert_eq!(session.screen().anchor(), anchor);
     assert_ne!(session.reader().position(), anchor);
@@ -357,7 +380,10 @@ fn reflow_and_restart_keep_the_exact_anchor_until_the_next_turn() {
     assert_eq!(reflowed, 0x3448_703c);
     drop(session);
 
+    let renamed = card.0.join("renamed.epub");
+    fs::rename(card.0.join("book.epub"), &renamed).unwrap();
     let mut resumed = card.open(&frame);
+    assert_eq!(resumed.path(), Some(renamed.as_path()));
     assert_eq!(resumed.screen().size(), 28);
     assert_eq!(resumed.screen().anchor(), anchor);
     assert!(
@@ -384,15 +410,20 @@ fn reflow_and_restart_keep_the_exact_anchor_until_the_next_turn() {
 }
 
 #[test]
-fn size_limits_failed_refresh_and_interrupted_writes_preserve_the_last_good_setting() {
+fn per_book_size_recovers_via_backup_then_legacy_then_default() {
     let card = Card::new();
     fs::write(card.0.join("book.epub"), EPUB).unwrap();
     fs::create_dir(card.0.join("Sinopia")).unwrap();
-    let size = card.0.join("Sinopia/size.txt");
+    let legacy = card.0.join("Sinopia/size.txt");
     let mut frame = framebuffer().unwrap();
     let mut panel = Panel::default();
+    let size = card.size_path(&card.open(&frame));
+    fs::write(&legacy, "32").unwrap();
+    assert_eq!(card.open(&frame).screen().size(), 32);
+    assert!(!size.exists());
+    fs::create_dir_all(size.parent().unwrap()).unwrap();
     fs::write(&size, "65535").unwrap();
-    assert_eq!(card.open(&frame).screen().size(), 24);
+    assert_eq!(card.open(&frame).screen().size(), 32);
     for (bound, key) in [(12, UP), (64, DOWN)] {
         fs::write(&size, bound.to_string()).unwrap();
         let mut session = card.open(&frame);
@@ -416,9 +447,20 @@ fn size_limits_failed_refresh_and_interrupted_writes_preserve_the_last_good_sett
     assert!(session.press(&mut frame, &mut panel, Middle).is_err());
     drop(session);
     assert_eq!(card.open(&frame).screen().size(), 63);
-    fs::remove_file(&size).unwrap();
+    let backup = size.with_extension("bak");
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "64");
+    // Simulate a reset after the FAT rotation and before publishing the new size.
     fs::write(size.with_extension("new"), "62").unwrap();
-    assert_eq!(card.open(&frame).screen().size(), 64);
+    fs::remove_file(&backup).unwrap();
+    fs::rename(&size, &backup).unwrap();
+    assert_eq!(card.open(&frame).screen().size(), 63);
+    fs::write(&size, "truncated").unwrap();
+    assert_eq!(card.open(&frame).screen().size(), 63);
+    fs::write(&backup, [0xff]).unwrap();
+    assert_eq!(card.open(&frame).screen().size(), 32);
+    assert_eq!(fs::read_to_string(&legacy).unwrap(), "32");
+    fs::write(&legacy, "0").unwrap();
+    assert_eq!(card.open(&frame).screen().size(), 24);
 }
 
 #[test]
@@ -437,6 +479,9 @@ fn library_window_boundaries_and_back_never_advance_the_book() {
     let mut frame = framebuffer().unwrap();
     let mut panel = Panel::default();
     let mut session = card.open(&frame);
+    for key in [Middle, DOWN, Middle] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+    }
     session.press(&mut frame, &mut panel, DOWN).unwrap();
     let page = checksum(&frame);
     let saved = session.screen().anchor();
@@ -475,6 +520,7 @@ fn library_window_boundaries_and_back_never_advance_the_book() {
     }
     session.press(&mut frame, &mut panel, Middle).unwrap();
     assert_eq!(session.path().unwrap(), files[11]);
+    assert_eq!(session.screen().size(), 25);
     assert_eq!(session.screen().anchor(), saved);
     assert_eq!(checksum(&frame), page);
     drop(session);
