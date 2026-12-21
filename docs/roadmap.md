@@ -41,7 +41,7 @@ commits focused tests with their implementation.
 | Integration | Shared app router, exports at kickoff, cross-host tests, desktop simulator SD panel adapter, CI and architecture evidence. Check bounded state and rejected presentation. |
 | Reader Experience | ESP32 SD library and touch routing. Use shared open, return and retained-book decisions with buttons and touch. |
 | Library | Desktop library and window. Route local selection and Back through the shared app and preserve shelf focus and filters. |
-| Reading Statistics | Reader session in `sinopia-reader/src/lib.rs` after kickoff, device history, SD tools and desktop progress. Share visibility or suspension decisions and prevent duplicate accounting. |
+| Reading Statistics | Reader session in `sinopia-reader/src/lib.rs` after kickoff, device history, SD tools and desktop progress. Share visibility or suspension decisions and prevent duplicate accounting. After the SD shelf merge, guard the public SD button, touch and poll entry points during suspension. |
 | KOReader | Reader sync policy, desktop sync example and simulator connected sync. Share manual review decisions and protect local progress on cancellation. |
 | Networking | Reader OPDS, desktop networking and simulator connected catalog. Share a bounded catalog operation and its failure policy. |
 | Dictionaries | Core dictionary and device lexicon and dictionary UI. Share selection or management policy and exercise missing and damaged slots. |
