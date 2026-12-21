@@ -34,7 +34,7 @@ blocks storage, changes last for the current visit.
 | Destination | Where to put the position file | Where to put the matching EPUB |
 | --- | --- | --- |
 | [Kindle filesystem simulator](../kindle/README.md#try-the-directory-library) | Directly in the state directory passed to `kindle_library` (`$state`) | The simulator's EPUB directory |
-| [Waveshare](../esp32/README.md) | `/Sinopia/` on the microSD card, with the board powered off | `/Books/` on the same card |
+| [ESP32-S3 reader](../esp32/README.md) | `/Sinopia/` on the microSD card, with the board powered off | `/Books/` on the same card |
 
 Start the reader and select the same EPUB. The file contains only the
 chapter index and UTF-8 byte offset in normalized chapter text. The book ID

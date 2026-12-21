@@ -2,7 +2,7 @@
 
 ## What runs today
 
-Desktop, Waveshare and the [Kindle simulator](../platforms/kindle/README.md)
+Desktop, the ESP32-S3 reader and the [Kindle simulator](../platforms/kindle/README.md)
 translate input into [`Command`](../crates/sinopia-core/src/controls.rs)
 values. The portable [`Session`](../crates/sinopia-reader/src/lib.rs)
 dispatches each command to `ReaderScreen`, which owns the type menu,
@@ -22,7 +22,7 @@ The host owns the event loop, clocks, storage and display. The session
 tracks modal visibility and window occlusion independently. Closing a
 menu while the window is hidden leaves the reading clock paused. A browser
 resize can reflow without opening a menu or changing saved settings.
-Waveshare and Kindle wait for successful presentation before saving.
+The ESP32-S3 reader and Kindle wait for successful presentation before saving.
 Desktop's type catalog handles settings during Apply. The CLI bypasses
 interactive recording when exporting pages.
 
@@ -71,7 +71,7 @@ ramp for inversion and the patterns for stride or packing errors.
 desktop host reads plain text into memory and supplies a bundled face or
 the bytes of a user-selected font. The core needs no filesystem or system
 font service. Web embeds Liberation Serif and Liberation Sans in WASM.
-The same files ship in the Kindle simulator and Waveshare SD reader.
+The same files ship in the Kindle simulator and the ESP32-S3 reader.
 
 Desktop Aa persists a stable face name or an absolute file path. An
 empty legacy name selects Serif. The browser saves face and margin with
@@ -400,8 +400,8 @@ uncompressed StarDict 2.4.2 or 3.0.0 with 32-bit offsets and
 records for the index, 2 GiB minus one byte for data, and 8 KiB per
 definition. The metadata file closes before the index and data files
 open. Validation checks up to 64 records per step and keeps one 32-bit
-offset per 64 entries. Waveshare checks input between steps. The synchronous
-Kindle simulator finishes validation before reading another command.
+offset per 64 entries. The ESP32-S3 reader checks input between steps. The
+synchronous Kindle simulator finishes validation before reading another command.
 Closing releases the files and offsets. Reopening validates again.
 
 The [host parity test](../platforms/desktop/tests/device_parity.rs)
@@ -435,14 +435,15 @@ checks the pixel address and samples the two heaps and main task stack.
 The headless build releases the frame after verification. A separate Cargo
 workspace keeps Xtensa, the SDK and its FFI out of stable host builds.
 
-The optional [Waveshare driver](../platforms/esp32/src/waveshare.rs)
-implements `Display` for the 800 × 480 SSD1677. It checks the PMIC, powers
-the panel, writes both RAM planes, waits for a complete BUSY cycle and
-sleeps the panel before cutting its supply. The [ESP-IDF bus](../platforms/esp32/firmware/src/board.rs)
+The optional [display driver](../platforms/esp32/src/waveshare.rs) implements
+`Display` for the 800 × 480 SSD1677 on the Waveshare ESP32-S3-ePaper-3.97.
+It checks the PMIC, powers the panel, writes both RAM planes, waits for a
+complete BUSY cycle and sleeps the panel before cutting its supply.
+The [ESP-IDF bus](../platforms/esp32/firmware/src/board.rs)
 owns GPIO, SPI and I²C. The same driver runs against a recording bus in
 host tests. Full refresh is synchronous and requires no second framebuffer.
 
-The Waveshare firmware keeps one streaming reader and frame on the main
+The ESP32-S3 reader firmware keeps one streaming reader and frame on the main
 task. A separate task samples all three side keys every 10 ms and sends
 debounced button events through a channel with one pending slot. Only the
 main task accesses the book, framebuffer and display. It maps each gesture
@@ -495,7 +496,7 @@ The drawing adapter is a candidate for a future experiment.
 | Area | Decision and validation |
 | --- | --- |
 | Desktop | [winit](https://docs.rs/winit/0.30.13/winit/) handles events. [softbuffer](https://docs.rs/softbuffer/0.4.6/softbuffer/) presents CPU pixels. This avoids a system SDL2 installation or a bundled SDL build. Keep SDL2 as an alternative if input or window portability becomes a problem. |
-| ESP32-S3 | [esp-idf-sys](https://github.com/esp-rs/esp-idf-sys) binds ESP-IDF 5.5.5 for the standard-library host, memory probes and Waveshare peripheral access. |
+| ESP32-S3 | [esp-idf-sys](https://github.com/esp-rs/esp-idf-sys) binds ESP-IDF 5.5.5 for the standard-library host, memory probes and ESP32-S3 reader peripheral access. |
 | Drawing | Plain scanlines suffice for calibration. Evaluate an [embedded-graphics](https://docs.rs/embedded-graphics/) DrawTarget adapter when UI primitives are needed. Keep glyph coverage blending and physical refresh separate. |
 | Fonts | `ab_glyph` with `libm` supports borrowed outline fonts and grayscale rasterization without `std`. Evaluate [rustybuzz](https://docs.rs/rustybuzz/) for shaping bounded runs. Measure peak allocations, glyph cache costs and cold/warm page times on the S3 before adding caching. |
 | EPUB | `tinyzip` indexes stored and deflated entries. `miniz_oxide` expands DEFLATE data with a size limit and `crc32fast` checks each read. `xmlparser` supplies borrowed tokens and `percent-encoding` decodes local resource paths. |
@@ -515,9 +516,9 @@ implementations.
 
 ## Next hardware tests
 
-1. **Waveshare first.** Verify the [board revision and wiring](https://docs.waveshare.com/ESP32-S3-ePaper-3.97).
+1. **Waveshare ESP32-S3-ePaper-3.97 first.** Verify the [board revision and wiring](https://docs.waveshare.com/ESP32-S3-ePaper-3.97).
    Check flash and PSRAM configuration before running the
-   [full-refresh sequence](../platforms/esp32/README.md#waveshare-full-refresh).
+   [full-refresh sequence](../platforms/esp32/README.md#full-refresh-on-the-waveshare-esp32-s3-epaper-397).
    Compare its UART dump with desktop, inspect orientation and polarity and
    record memory, render time and presentation time on hardware.
 2. **Kindle alongside KOReader.** Identify the exact model, firmware and
@@ -537,8 +538,8 @@ implementations.
    for two adequately sized app slots, OTA metadata and bootloader rollback
    support. [ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)
    describes those prerequisites. Until recovery is verified, keep testing
-   on Waveshare.
+   on the ESP32-S3 reader.
 
-The desktop profiles use the published [Waveshare geometry](https://www.waveshare.com/product/esp32-s3-epaper-3.97.htm)
+The desktop profiles use the published [Waveshare ESP32-S3-ePaper-3.97 dimensions](https://www.waveshare.com/product/esp32-s3-epaper-3.97.htm)
 and reference [Paperwhite dimensions](https://github.com/dmellok/eink-screens).
 Treat these as simulator defaults until each adapter reports its actual panel.
