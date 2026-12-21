@@ -110,6 +110,12 @@ fn keyboard(device: Device, key: &LogicalKey, editing: bool) -> Option<Action> {
         LogicalKey::Named(NamedKey::Backspace | NamedKey::Delete) if editing => Key::Erase,
         // Never fall through to a shortcut when a field has keyboard focus.
         _ if editing => return Some(Action::Text),
+        LogicalKey::Character(c) if device == Device::X4Pro && c.eq_ignore_ascii_case("s") => {
+            Key::Sleep
+        }
+        LogicalKey::Character(c) if device == Device::X4Pro && c.eq_ignore_ascii_case("w") => {
+            Key::Wake
+        }
         #[cfg(feature = "networking")]
         LogicalKey::Character(c) if c.eq_ignore_ascii_case("c") => Key::Connect,
         LogicalKey::Character(c) if c.eq_ignore_ascii_case("m") => Key::Menu,
@@ -149,6 +155,9 @@ fn title(device: Device, editing: bool) -> String {
     } else {
         "Arrows"
     };
+    if device == Device::X4Pro {
+        return format!("Sinopia · x4-pro   {navigation} · S sleep · W wake · M tools · Q quit");
+    }
     format!(
         "Sinopia · {}   {navigation} · Enter select · Esc back · M {menu} · Q quit",
         device.name()

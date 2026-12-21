@@ -199,7 +199,12 @@ impl Pointer {
             Target::Panel { start, dragged } => {
                 let ms = now.saturating_duration_since(contact.since).as_millis() as u64;
                 let (w, h) = view.frame;
-                let gesture = touch::classify(w, h, start, view.pixel(point)?, ms)?;
+                let end = view.pixel(point)?;
+                let gesture = if (w, h) == (480, 800) {
+                    crate::sd::x4::contact(start, end, ms)?
+                } else {
+                    touch::classify(w, h, start, end, ms)?
+                };
                 if dragged && !matches!(gesture, Gesture::Swipe(_)) {
                     return None;
                 }

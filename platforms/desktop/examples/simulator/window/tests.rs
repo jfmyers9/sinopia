@@ -25,6 +25,12 @@ fn shortcuts_match_the_device_buttons() {
         assert_eq!(press(Escape), Some(Action::Press(Key::Back)));
         assert_eq!(press(Tab), None);
         let letter = |c: &str| keyboard(device, &LogicalKey::Character(c.into()), false);
+        for (letter_key, action) in [("S", Key::Sleep), ("w", Key::Wake)] {
+            assert_eq!(
+                letter(letter_key),
+                (device == Device::X4Pro).then_some(Action::Press(action))
+            );
+        }
         for key in ["C", "c"] {
             assert_eq!(
                 letter(key),
@@ -46,7 +52,7 @@ fn fields_use_printable_native_text_instead_of_shortcuts() {
     for device in [Device::X4Pro, Device::Waveshare, Device::Pw5, Device::Pw6] {
         let field_title = title(device, true);
         assert!(!field_title.contains("Q quit") && !field_title.contains("C BookOrbit"));
-        for text in ["q", "Q", "M", "m", "c", "C", " ", "é", "密", "@"] {
+        for text in ["q", "Q", "M", "m", "c", "C", "S", "w", " ", "é", "密", "@"] {
             let key = LogicalKey::Character(text.into());
             assert_eq!(keyboard(device, &key, true), Some(Action::Text));
             assert_eq!(typed(&key, None, plain), text);

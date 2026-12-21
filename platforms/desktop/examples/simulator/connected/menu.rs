@@ -101,7 +101,9 @@ impl<'a, D: Display<Error = io::Error>> Menu<'a, D> {
                 Key::Up | Key::Left | Key::Touch(Gesture::Swipe(Direction::Down)) => {
                     move_focus(selected, items.len(), Command::Up)
                 }
-                Key::Touch(_) | Key::Text(_) | Key::Erase | Key::Menu => continue,
+                Key::Touch(_) | Key::Text(_) | Key::Erase | Key::Menu | Key::Sleep | Key::Wake => {
+                    continue;
+                }
             };
             if focus != selected {
                 selected = focus;

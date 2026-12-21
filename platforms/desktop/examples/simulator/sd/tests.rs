@@ -69,6 +69,36 @@ fn turns(state: &Path) -> u64 {
 }
 
 #[test]
+fn x4_sleep_blocks_turns_and_repaints_the_retained_menu_before_accepting_input() {
+    let root = card();
+    let state = root.path().join("Sinopia");
+    let mut panel = Panel::new(Device::X4Pro);
+    let keys = [
+        Right,
+        Select,
+        Sleep,
+        Sleep,
+        Right,
+        Back,
+        Wake,
+        Wake,
+        Back,
+        Sleep,
+        Touch(sinopia_core::touch::Gesture::Tap(470, 400)),
+        Left,
+        Wake,
+    ];
+    run(Device::X4Pro, root.path(), &mut panel, keys.into_iter()).unwrap();
+    assert_eq!(panel.frames.len(), 6);
+    assert_ne!(panel.frames[1], panel.frames[2]);
+    assert_eq!(panel.frames[2], panel.frames[3]);
+    assert_eq!(panel.frames[1], panel.frames[4]);
+    assert_eq!(panel.frames[1], panel.frames[5]);
+    assert_eq!(fs::read_to_string(state.join(POSITION)).unwrap(), "2:1:0");
+    assert_eq!(turns(&state), 1);
+}
+
+#[test]
 fn turn_reflow_and_restart() {
     // At 24 px the portrait turn opens "The Green Buoy". In landscape
     // the next page starts at "been, a narrow road" in the opening chapter.

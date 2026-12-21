@@ -51,6 +51,8 @@ pub enum Key {
     Select,
     Back,
     Menu,
+    Sleep,
+    Wake,
     Connect,
     Touch(sinopia_core::touch::Gesture),
     Text(char),
@@ -68,6 +70,8 @@ impl std::fmt::Debug for Key {
             Self::Select => "Select",
             Self::Back => "Back",
             Self::Menu => "Menu",
+            Self::Sleep => "Sleep",
+            Self::Wake => "Wake",
             Self::Touch(_) => "Touch",
             Self::Connect => "Connect",
             Self::Text(_) => "Text(redacted)",
@@ -116,6 +120,7 @@ For automation, use the connect script key and optional launch settings.
 
 Use a dedicated local directory. The simulator keeps Books and Sinopia state there.
 Script keys are up, down, left, right, select, back and menu.
+X4 Pro reader: S suspends and W wakes (script: sleep, wake).
 SD uses Up/Down for pages, Enter for Middle, Esc for hold, M for tools.
 Kindle starts on the shelf. Enter opens, Left/Right turn pages, Up opens tools.
 Tap either side or swipe horizontally to turn. Tap the middle for Aa,

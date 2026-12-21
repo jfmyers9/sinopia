@@ -165,6 +165,7 @@ impl<D: Display<Error = io::Error>> Menu<'_, D> {
             }
             let edit = loop {
                 let direction = match self.keys.next() {
+                    Some(Key::Sleep | Key::Wake) => continue,
                     Some(Key::Up | Key::Left) => Command::Up,
                     Some(Key::Down | Key::Right) => Command::Down,
                     Some(Key::Touch(gesture)) => {

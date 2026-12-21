@@ -1,4 +1,5 @@
 //! Both profiles use the production SD reader and its three-button controls.
+pub(super) mod x4;
 use super::{Device, Display, Key};
 use sinopia_core::{Frame, Input};
 use sinopia_esp32::{
@@ -24,7 +25,9 @@ const SHELF: ShelfLabels = ShelfLabels::BUTTONS;
 fn button(key: Key) -> Button {
     match key {
         Key::Touch(_) => unreachable!("route gestures before buttons"),
-        Key::Text(_) | Key::Erase | Key::Connect => unreachable!("handled by the simulator host"),
+        Key::Text(_) | Key::Erase | Key::Connect | Key::Sleep | Key::Wake => {
+            unreachable!("handled by the simulator host")
+        }
         Key::Up | Key::Left => Button::Page(Input::Previous),
         Key::Down | Key::Right => Button::Page(Input::Next),
         Key::Select => Button::Middle,
@@ -98,7 +101,7 @@ pub fn run(
             "No readable EPUB on the virtual SD card",
         ));
     }
-    read(session, frame, display, keys, None)
+    read(device, session, frame, display, keys, None)
 }
 
 /// Connect has closed the previous session. Read the current save from
@@ -130,19 +133,23 @@ pub(super) fn read_book<D: Display<Error = io::Error>>(
             "Cannot open the selected card EPUB",
         )
     })?;
-    read(session, frame, display, keys, on_shelf)
+    read(device, session, frame, display, keys, on_shelf)
 }
 
 type ShelfReturn<'a, D> =
     &'a mut dyn FnMut(&mut D, &mut dyn Iterator<Item = Key>) -> io::Result<bool>;
 
 fn read<D: Display<Error = io::Error>>(
+    device: Device,
     mut session: Session<'_>,
     mut frame: Frame,
     display: &mut D,
     mut keys: impl Iterator<Item = Key>,
     mut on_shelf: Option<ShelfReturn<'_, D>>,
 ) -> io::Result<()> {
+    if device == Device::X4Pro {
+        return x4::read(session, frame, display, keys, on_shelf);
+    }
     render_screen(session.screen(), &mut frame).map_err(io::Error::other)?;
     display.present(&frame)?;
     session.presented();

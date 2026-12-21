@@ -1,0 +1,101 @@
+//! The host supplies the peripherals. Rendering, acknowledged navigation,
+//! sleep, wake and SD persistence use the same App as the S3 diagnostic.
+use super::{
+    Device, Display, Frame, Key, SHELF, Session, ShelfReturn, button, framebuffer, sd_error,
+};
+use sinopia_core::touch::Gesture;
+use sinopia_esp32::x4::{App, Event, input, panel};
+use std::io;
+
+/// Virtual panel RAM belongs to the computer. Reconstruct the image from
+/// the transferred bytes so an orientation or bit-order mistake is visible.
+struct Panel<'a, D> {
+    visible: Frame,
+    display: &'a mut D,
+}
+
+impl<D: Display<Error = io::Error>> Display for Panel<'_, D> {
+    type Error = io::Error;
+
+    fn present(&mut self, frame: &Frame) -> io::Result<()> {
+        self.visible.clear();
+        panel::scan(frame, |x, scanline| {
+            for (y, row) in self.visible.rows_mut().enumerate() {
+                let column = 799 - y;
+                if scanline[column / 8] & (0x80 >> (column % 8)) == 0 {
+                    row[x / 8] &= !(0x80 >> (x % 8));
+                }
+            }
+            Ok::<_, io::Error>(())
+        })?;
+        self.display.present(&self.visible)
+    }
+}
+
+/// Feed the first and last native contact coordinates to the same decoder
+/// as the S3. The window has already excluded cancelled and stale contacts.
+pub(crate) fn contact(start: (u16, u16), end: (u16, u16), ms: u64) -> Option<Gesture> {
+    let mut contact = input::Contact::default();
+    for (x, y) in [start, end] {
+        let [xl, xh] = x.to_le_bytes();
+        let [yl, yh] = y.to_le_bytes();
+        contact.report(&[0x81, 0, xl, xh, yl, yh, 1, 0, 0], 0);
+    }
+    match contact.report(&[0x80], ms) {
+        Some(Event::Touch(gesture)) => Some(gesture),
+        _ => None,
+    }
+}
+
+/// A host page click represents a complete, debounced press and release.
+fn page_key(next: bool) -> Option<Event> {
+    let mut keys = input::PageKeys::default();
+    let idle = [(true, true); 4];
+    idle.into_iter()
+        .chain([(next, !next); 10])
+        .chain(idle)
+        .find_map(|(left, right)| keys.sample(left, right))
+}
+
+pub(super) fn read<D: Display<Error = io::Error>>(
+    session: Session<'_>,
+    frame: Frame,
+    display: &mut D,
+    mut keys: impl Iterator<Item = Key>,
+    mut on_shelf: Option<ShelfReturn<'_, D>>,
+) -> io::Result<()> {
+    let mut panel = Panel {
+        visible: framebuffer(Device::X4Pro)?,
+        display,
+    };
+    let mut app = App::new(session, frame).map_err(sd_error)?;
+    app.start(&mut panel).map_err(sd_error)?;
+    while let Some(key) = keys.next() {
+        let event = match key {
+            Key::Sleep => Some(Event::Sleep),
+            Key::Wake => Some(Event::Wake),
+            Key::Touch(g) => input::gesture(g),
+            Key::Up | Key::Left => page_key(false),
+            Key::Down | Key::Right => page_key(true),
+            _ => Some(input::button(button(key))),
+        };
+        let Some(event) = event else { continue };
+        app.step(&mut panel, event, &SHELF).map_err(sd_error)?;
+        if app.sleeping() {
+            continue;
+        }
+        while app.session().tools().loading() {
+            app.step(&mut panel, Event::Poll, &SHELF)
+                .map_err(sd_error)?;
+        }
+        if app.session().library_open()
+            && let Some(finish) = on_shelf.take()
+        {
+            if !finish(panel.display, &mut keys)? {
+                break;
+            }
+            panel.present(app.frame())?;
+        }
+    }
+    Ok(())
+}

@@ -60,9 +60,21 @@ fn read_until_connect(
     next: Option<Reading>,
 ) -> io::Result<bool> {
     let mut connect = false;
+    // Connect is intercepted before the reader receives a key. Don't let
+    // this host shortcut close a suspended X4 Pro or start any requests.
+    let mut sleeping = false;
     let reading = keys
         .by_ref()
-        .filter(|key| !matches!(key, Key::Text(_) | Key::Erase))
+        .filter(|key| {
+            match key {
+                Key::Sleep => sleeping = true,
+                Key::Wake => sleeping = false,
+                Key::Connect if sleeping => return false,
+                Key::Text(_) | Key::Erase => return false,
+                _ => {}
+            }
+            true
+        })
         .take_while(|key| {
             connect = *key == Key::Connect;
             !connect

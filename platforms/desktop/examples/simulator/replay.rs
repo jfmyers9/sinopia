@@ -44,6 +44,8 @@ pub fn parse(script: &str) -> io::Result<Vec<Key>> {
             "select" => Key::Select,
             "back" => Key::Back,
             "menu" => Key::Menu,
+            "sleep" => Key::Sleep,
+            "wake" => Key::Wake,
             #[cfg(feature = "networking")]
             "connect" => Key::Connect,
             #[cfg(feature = "networking")]
@@ -162,6 +164,9 @@ pub fn drive(
     keys: Vec<Key>,
 ) -> io::Result<()> {
     let (width, height) = device.dimensions();
+    if device != Device::X4Pro && keys.iter().any(|k| matches!(k, Key::Sleep | Key::Wake)) {
+        return Err(invalid("Sleep and wake require the X4 Pro profile"));
+    }
     if keys.iter().any(|key| {
         matches!(key,
         Key::Touch(Gesture::Tap(x,y) | Gesture::Hold(x,y)) if *x>=width || *y>=height)
