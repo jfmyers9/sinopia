@@ -262,6 +262,13 @@ available to test library paging, book switching, progress and size recovery,
 button debounce,
 forward and backward navigation, frame checksums and refresh counts with
 a recording bus. Tests also cover missing BUSY, stuck BUSY and SPI failures.
+
+The same command runs the pick-up-where-you-left-off scenario in CI. It
+drives the real button sampler, shelf, SD-backed session and panel driver
+with a temporary card directory and a recording bus. After a power cycle
+and rename, it selects the EPUB from the shelf and checks the saved size,
+exact passage anchor and pixels sent to both display planes.
+
 [ESP32-S3 QEMU](https://github.com/espressif/esp-toolchain-docs/blob/main/qemu/README.md)
 lacks SDMMC, the PMIC and the panel. The hardware build should fall back
 to the sample and stop at the AXP2101 read there. Check card I/O, glass

@@ -1,5 +1,9 @@
 #![cfg(feature = "sdcard")]
 
+#[path = "support/card.rs"]
+mod card;
+
+use card::{Card, EPUB, another_epub as write_other_book};
 use sinopia_core::{Display, Frame, Input, controls::Change};
 use sinopia_esp32::{
     checksum,
@@ -10,44 +14,15 @@ use sinopia_esp32::{
         Buttons, framebuffer, render_screen,
     },
 };
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
-};
-
-const EPUB: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
+use std::{fs, io, path::PathBuf};
 
 const UP: Button = Button::Page(Input::Previous);
 const DOWN: Button = Button::Page(Input::Next);
 
-struct Card(PathBuf);
-
 impl Card {
-    fn new() -> Self {
-        static ID: AtomicUsize = AtomicUsize::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "sinopia-card-{}-{}",
-            std::process::id(),
-            ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&root).unwrap();
-        Self(root)
-    }
-
-    fn open(&self, frame: &Frame) -> Session<'_> {
-        Session::open(Some(&self.0), frame, |_| {}).unwrap()
-    }
-
     fn size_path(&self, session: &Session<'_>) -> PathBuf {
         self.0
             .join(format!("Sinopia/sizes/{}.txt", session.reader().book_id()))
-    }
-}
-
-impl Drop for Card {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
     }
 }
 
@@ -201,26 +176,6 @@ fn focus_file(session: &mut Session<'_>, frame: &mut Frame, display: &mut Panel,
         assert_eq!(session.press(frame, display, key).unwrap(), Change::Redraw);
     }
     assert_eq!(session.shelf().unwrap().focus(), target);
-}
-
-fn write_other_book(source: &Path, target: &Path) {
-    // Make a second publication with a different content identity.
-    let status = std::process::Command::new("python3")
-        .args([
-            "-c",
-            r#"
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w") as out:
-    for entry in src.infolist():
-        data = src.read(entry)
-        out.writestr(entry, data.replace(b"The Tide Clock", b"Another Tide Clock"))
-"#,
-        ])
-        .arg(source)
-        .arg(target)
-        .status()
-        .unwrap();
-    assert!(status.success());
 }
 
 #[test]
