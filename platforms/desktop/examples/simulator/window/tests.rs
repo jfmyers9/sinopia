@@ -11,7 +11,7 @@ fn shortcuts_match_the_device_buttons() {
             title(device, false).contains("C BookOrbit"),
             cfg!(feature = "networking")
         );
-        let press = |key| keyboard(device, &LogicalKey::Named(key));
+        let press = |key| keyboard(device, &LogicalKey::Named(key), false);
         assert_eq!(press(ArrowUp), Some(Action::Press(Key::Up)));
         assert_eq!(press(ArrowDown), Some(Action::Press(Key::Down)));
         let (left, right) = if device.is_kindle() {
@@ -24,7 +24,7 @@ fn shortcuts_match_the_device_buttons() {
         assert_eq!(press(Enter), Some(Action::Press(Key::Select)));
         assert_eq!(press(Escape), Some(Action::Press(Key::Back)));
         assert_eq!(press(Tab), None);
-        let letter = |c: &str| keyboard(device, &LogicalKey::Character(c.into()));
+        let letter = |c: &str| keyboard(device, &LogicalKey::Character(c.into()), false);
         for key in ["C", "c"] {
             assert_eq!(
                 letter(key),
@@ -36,6 +36,105 @@ fn shortcuts_match_the_device_buttons() {
         assert_eq!(letter("Q"), Some(Action::Quit));
         assert_eq!(letter("q"), Some(Action::Quit));
     }
+}
+
+#[test]
+#[cfg(feature = "networking")]
+fn fields_use_printable_native_text_instead_of_shortcuts() {
+    use NamedKey::*;
+    let plain = ModifiersState::empty();
+    for device in [Device::X4Pro, Device::Waveshare, Device::Pw5, Device::Pw6] {
+        let field_title = title(device, true);
+        assert!(!field_title.contains("Q quit") && !field_title.contains("C BookOrbit"));
+        for text in ["q", "Q", "M", "m", "c", "C", " ", "é", "密", "@"] {
+            let key = LogicalKey::Character(text.into());
+            assert_eq!(keyboard(device, &key, true), Some(Action::Text));
+            assert_eq!(typed(&key, None, plain), text);
+        }
+        let space = LogicalKey::Named(Space);
+        assert_eq!(keyboard(device, &space, true), Some(Action::Text));
+        assert_eq!(typed(&space, None, plain), " ");
+        for (name, action) in [
+            (Backspace, Key::Erase),
+            (Delete, Key::Erase),
+            (Enter, Key::Select),
+            (Escape, Key::Back),
+        ] {
+            assert_eq!(
+                keyboard(device, &LogicalKey::Named(name), true),
+                Some(Action::Press(action))
+            );
+        }
+        for name in [ArrowUp, ArrowDown, ArrowLeft, ArrowRight] {
+            let key = LogicalKey::Named(name);
+            assert_eq!(keyboard(device, &key, true), keyboard(device, &key, false));
+        }
+    }
+    let key = LogicalKey::Character("q".into());
+    assert_eq!(typed(&key, Some("´q"), plain), "´q");
+    assert_eq!(
+        typed(
+            &key,
+            Some("@"),
+            ModifiersState::CONTROL | ModifiersState::ALT
+        ),
+        "@"
+    );
+    for modifier in [ModifiersState::SUPER, ModifiersState::CONTROL] {
+        assert_eq!(typed(&key, Some("q"), modifier), "");
+    }
+}
+
+#[test]
+#[cfg(feature = "networking")]
+fn typing_during_a_slow_refresh_preserves_text_erase_and_submit_in_order() {
+    let (tx, rx) = mpsc::channel();
+    let (controls, thread) = worker::start(
+        move |event| tx.send(event).is_ok(),
+        |display, keys| {
+            display.present(&Frame::new(1, 1, 1).unwrap())?;
+            for ch in "Q M C café 試".repeat(24).chars() {
+                assert_eq!(keys.next(), Some(Key::Text(ch)));
+            }
+            assert_eq!(keys.next(), Some(Key::Erase));
+            assert_eq!(keys.next(), Some(Key::Select));
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(matches!(next(&rx), Event::Refresh(_)));
+    for _ in 0..24 {
+        type_text(&controls, "Q M C café 試\r\n\0\t\u{2028}\u{2029}").unwrap();
+    }
+    controls.press(Key::Erase, true).unwrap();
+    controls.press(Key::Select, true).unwrap();
+    controls.presented().unwrap();
+    assert!(matches!(next(&rx), Event::Finished));
+    thread.join().unwrap().unwrap();
+}
+
+#[test]
+#[cfg(feature = "networking")]
+fn overflow_is_an_explicit_redacted_error_and_shutdown_cancels_pending_text() {
+    let (tx, rx) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let (controls, thread) = worker::start(
+        move |event| tx.send(event).is_ok(),
+        move |_, keys| {
+            wait.recv().unwrap();
+            assert_eq!(keys.next(), None);
+            Ok(())
+        },
+    )
+    .unwrap();
+    let error = type_text(&controls, &"密".repeat(2048)).unwrap_err();
+    assert!(error.to_string().contains("queue full"));
+    assert!(!format!("{error:?}").contains('密'));
+    assert!(controls.press(Key::Select, true).is_err());
+    drop(controls);
+    release.send(()).unwrap();
+    assert!(matches!(next(&rx), Event::Finished));
+    thread.join().unwrap().unwrap();
 }
 
 #[test]
@@ -258,7 +357,7 @@ fn shutdown_discards_buffered_keys_and_wakes_a_waiting_reader() {
         .unwrap();
         if buffered {
             for _ in 0..1000 {
-                controls.press(Key::Select);
+                controls.press(Key::Select, false).unwrap();
             }
             drop(controls);
             release.send(()).unwrap();
@@ -283,8 +382,8 @@ fn adapter_failure_after_key_delivery_wakes_the_event_loop() {
         },
     )
     .unwrap();
-    controls.press(Key::Up);
-    controls.press(Key::Select);
+    controls.press(Key::Up, false).unwrap();
+    controls.press(Key::Select, false).unwrap();
     assert!(matches!(next(&rx), Event::Finished));
     assert_eq!(thread.join().unwrap().unwrap_err().to_string(), "card");
 }
@@ -308,12 +407,12 @@ fn a_full_input_queue_keeps_the_first_eight_presses_and_accepts_more_after_drain
     )
     .unwrap();
     for _ in 0..8 {
-        controls.press(Key::Down);
+        controls.press(Key::Down, false).unwrap();
     }
-    controls.press(Key::Select);
+    controls.press(Key::Select, false).unwrap();
     release.send(()).unwrap();
     ready.recv_timeout(Duration::from_secs(3)).unwrap();
-    controls.press(Key::Menu);
+    controls.press(Key::Menu, false).unwrap();
     assert!(matches!(next(&rx), Event::Finished));
     thread.join().unwrap().unwrap();
     assert!(controls.presented().is_err());
