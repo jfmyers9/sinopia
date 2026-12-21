@@ -29,6 +29,7 @@ const HELP: &str = "\
 Sinopia desktop reader
     FILE                                Open a reflowable EPUB or UTF-8 text file
     DIRECTORY                           Browse EPUB and TXT books in a window
+    --opds URL DIRECTORY                Browse and import EPUBs (networking feature)
     --epub FILE | --text FILE           Specify the format explicitly
     --embedded-limits                   Apply embedded EPUB memory limits
     --chapter-limit BYTES               Expanded XHTML limit per chapter (default 8 MiB)
@@ -150,6 +151,29 @@ fn open_screen<'a>(
 }
 
 fn run() -> Result<()> {
+    let mut args = env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "--opds") {
+        #[cfg(not(feature = "networking"))]
+        return Err("--opds requires a build with --features networking".into());
+        #[cfg(feature = "networking")]
+        {
+            use sinopia::networking::{Cancellation, run_opds_with_cancel};
+            args.next();
+            let (Some(endpoint), Some(directory), None) = (args.next(), args.next(), args.next())
+            else {
+                return Err("usage: sinopia --opds URL DIRECTORY".into());
+            };
+            let directory = PathBuf::from(directory);
+            if !directory.is_dir() {
+                return Err("choose an existing library directory".into());
+            }
+            let endpoint = endpoint.to_str().ok_or("invalid catalog URL")?;
+            let cancel = Cancellation::default();
+            let signal = cancel.clone();
+            ctrlc::set_handler(move || signal.cancel())?;
+            return run_opds_with_cancel(endpoint, &directory, &cancel);
+        }
+    }
     let mut profile = "x4-pro".to_owned();
     let mut card = None;
     let mut book = None;
@@ -162,7 +186,6 @@ fn run() -> Result<()> {
     let mut format = PixelFormat::Gray8;
     let mut budget = None;
     let mut output = None;
-    let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()

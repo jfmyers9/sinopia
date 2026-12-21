@@ -288,6 +288,64 @@ fn browses_bookorbit_sections_and_pages_and_preserves_epub_bytes() {
 }
 
 #[test]
+fn desktop_command_imports_a_book_that_opens_offline() {
+    use std::process::{Command, Stdio};
+
+    let library = tempdir().unwrap();
+    let book = library.path().join("Clock.epub");
+    let server = Server::fixture(|request, stream| match request.path.as_str() {
+        ROOT => feed(
+            stream,
+            r#"<title>Books</title>
+            <entry><title>The Tide Clock</title>
+            <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/book"/>
+            </entry>"#,
+        ),
+        "/book" => respond(
+            stream,
+            "200 OK",
+            "Content-Type: application/epub+zip\r\n",
+            EPUB,
+        ),
+        _ => panic!("unexpected request"),
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sinopia"))
+        .args(["--opds", server.url(ROOT).as_str()])
+        .arg(library.path())
+        .env_remove("SINOPIA_OPDS_USER")
+        .env_remove("SINOPIA_OPDS_PASSWORD")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"1\nClock.epub\nq\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read(&book).unwrap(), EPUB);
+    drop(server);
+    let page = Command::new(env!("CARGO_BIN_EXE_sinopia"))
+        .arg(book)
+        .args([
+            "--output",
+            "-",
+            "--embedded-limits",
+            "--pixel-format",
+            "mono1",
+        ])
+        .env("SINOPIA_CACHE_DIR", "")
+        .output()
+        .unwrap();
+    assert!(page.status.success(), "{:?}", page.stderr);
+    assert!(page.stdout.starts_with(b"P5\n480 800\n255\n"));
+}
+
+#[test]
 fn searches_bookorbit_inline_and_description_links_then_paginates_and_imports() {
     const QUERY: &str = "The Tide & 時計 + #%/=?";
     const ENCODED: &str = "The+Tide+%26+%E6%99%82%E8%A8%88+%2B+%23%25%2F%3D%3F";
