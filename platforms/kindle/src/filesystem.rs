@@ -1,0 +1,200 @@
+//! Optional host filesystem adapter. No device paths or platform services.
+use super::{End, Error, Host, Profile};
+use alloc::{format, string::ToString};
+use sinopia_core::{
+    BookId, Display, EpubError, Frame, Input, ProgressStore, Publication, ReadingPosition,
+    TextError,
+    controls::{Command, LibraryRow, draw_library},
+};
+use sinopia_reader::Limits;
+use sinopia_storage::{FileProgressStore, FileReader, fat, library::EpubShelf};
+use std::{
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+};
+
+/// Single-writer state. Keep size staging and backups separate from positions.
+pub struct FileHost {
+    positions: FileProgressStore,
+    sizes: PathBuf,
+}
+
+impl FileHost {
+    pub fn new(state: &Path) -> Self {
+        Self {
+            positions: FileProgressStore::new(state),
+            sizes: state.join("sizes"),
+        }
+    }
+
+    fn size_path(&self, id: BookId) -> PathBuf {
+        self.sizes.join(format!("{id}.txt"))
+    }
+}
+
+impl ProgressStore for FileHost {
+    type Error = io::Error;
+
+    fn load(&self, book: BookId) -> io::Result<Option<ReadingPosition>> {
+        self.positions.load(book)
+    }
+
+    fn save(&mut self, book: BookId, position: ReadingPosition) -> io::Result<()> {
+        self.positions.save(book, position)
+    }
+}
+
+fn decode_size(value: &str) -> Option<u16> {
+    value.parse().ok().filter(|&size| size != 0)
+}
+
+impl Host for FileHost {
+    fn load_size(&self, book: BookId) -> io::Result<Option<u16>> {
+        fat::load(&self.size_path(book), decode_size)
+    }
+
+    fn save_size(&mut self, book: BookId, size: u16) -> io::Result<()> {
+        fs::create_dir_all(&self.sizes)?;
+        fat::save(&self.size_path(book), &size.to_string(), decode_size)
+    }
+}
+
+pub struct Library {
+    shelf: EpubShelf<5>,
+    host: FileHost,
+}
+
+impl Library {
+    /// Browse regular EPUB files in one directory, in native directory order.
+    pub fn open(books: &Path, state: &Path) -> io::Result<Self> {
+        Ok(Self {
+            shelf: EpubShelf::open(books, None)?,
+            host: FileHost::new(state),
+        })
+    }
+
+    pub fn shelf(&self) -> &EpubShelf<5> {
+        &self.shelf
+    }
+
+    fn draw(&self, frame: &mut Frame, font: &[u8], message: Option<&str>) -> Result<(), TextError> {
+        let books = self.shelf.books();
+        if books.is_empty() {
+            let row = LibraryRow {
+                title: "No EPUBs found",
+                detail: "Add books and reopen the library.",
+                status: "",
+            };
+            return draw_library(frame, font, &[row], None, "", "Back to exit");
+        }
+        let mut rows = [const {
+            LibraryRow {
+                title: "",
+                detail: "",
+                status: "",
+            }
+        }; 5];
+        for (row, book) in rows.iter_mut().zip(books) {
+            row.title = &book.title;
+            row.detail = &book.author;
+            row.status = match book.id {
+                None => "Unavailable",
+                Some(id) if matches!(self.host.load(id), Ok(Some(_))) => "Saved",
+                _ => "",
+            };
+        }
+        let page = format!(
+            "Page {}{}",
+            self.shelf.page_number(),
+            if self.shelf.has_next_page() {
+                " ↓"
+            } else {
+                ""
+            }
+        );
+        draw_library(
+            frame,
+            font,
+            &rows[..books.len()],
+            Some(self.shelf.focus()),
+            &page,
+            message.unwrap_or("↑ ↓ Browse    Select Open    Back Exit"),
+        )
+    }
+
+    // The directory can change after enumeration. Only hand the reader a
+    // checked publication, trying another copy if this one disappeared.
+    fn selected(&self, limits: &Limits) -> Option<Publication<'static>> {
+        let row = self.shelf.selected()?;
+        let id = row.id?;
+        row.locations.iter().find_map(|path| {
+            if !path.symlink_metadata().ok()?.is_file() {
+                return None;
+            }
+            let file = FileReader::from(File::open(path).ok()?);
+            let book = Publication::with_limits(file, limits.epub).ok()?;
+            (book.book_id() == id).then_some(book)
+        })
+    }
+
+    /// Start at the shelf and return the last displayed reading anchor, if any.
+    /// Back from reading returns to the selected row. EOF keeps the last frame.
+    pub fn run<D: Display>(
+        &mut self,
+        profile: Profile,
+        font: &[u8],
+        limits: &Limits,
+        display: &mut D,
+        commands: impl IntoIterator<Item = Command>,
+    ) -> Result<Option<ReadingPosition>, Error<D::Error, io::Error>> {
+        let mut frame = limits
+            .frame(profile.width, profile.height)
+            .map_err(Error::Frame)?;
+        let mut commands = commands.into_iter();
+        let mut last = None;
+        let mut message = None;
+        let mut redraw = true;
+        loop {
+            if redraw {
+                self.draw(&mut frame, font, message.take())
+                    .map_err(|e| Error::Book(EpubError::Layout(e)))?;
+                display.present(&frame).map_err(Error::Display)?;
+            }
+            redraw = match commands.next() {
+                None | Some(Command::Back) => break,
+                Some(Command::Select) => {
+                    if self.shelf.selected().is_none() {
+                        false
+                    } else if let Some(book) = self.selected(limits) {
+                        let (anchor, end) = profile.read(
+                            book,
+                            font,
+                            &mut frame,
+                            display,
+                            &mut self.host,
+                            &mut commands,
+                        )?;
+                        last = Some(anchor);
+                        if matches!(end, End::InputEnded) {
+                            break;
+                        }
+                        true
+                    } else {
+                        message = Some("Cannot open book. Check files and restart.");
+                        true
+                    }
+                }
+                Some(Command::Up | Command::Left) => {
+                    self.shelf.step(Input::Previous).map_err(Error::Store)?
+                }
+                Some(Command::Down | Command::Right) => {
+                    self.shelf.step(Input::Next).map_err(Error::Store)?
+                }
+                Some(Command::Turn(input)) => self.shelf.step(input).map_err(Error::Store)?,
+                Some(Command::Menu) => false,
+            };
+        }
+        Ok(last)
+    }
+}
