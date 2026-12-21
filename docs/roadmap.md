@@ -6,6 +6,40 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round five · close the offline feature gaps
+
+Start from the integration commit following `3540adc`. Use the bundled
+EPUB to open, turn, change size, return to the shelf, restart and reopen
+at the same passage. Compare the source anchor across layouts. A menu
+must never count as a page turn. Keep progress independent of optional
+storage, network access and dictionary loading.
+
+| Owner | Deliverable | Acceptance check |
+| --- | --- | --- |
+| Library | Opt-in IndexedDB book storage and bounded recent ordering for Web. | Reopen bytes offline, deduplicate by book identity, remove, handle failed writes and cap storage. |
+| Web | Accessible browser library for adding, reopening and forgetting books. | Use the Library adapter, keyboard navigation and clear empty, disabled and failure states. |
+| Reader Experience | Remember Web typography and theme, with per-book overrides. | Respect defaults, reset overrides, preserve the anchor and tolerate bad records or denied storage. |
+| Reading Statistics | Bring portable session accounting and a per-book summary to Web. | Count real turns once, exclude hidden and modal time, preserve checkpoints across restart and tolerate storage errors. |
+| Dictionaries | Local StarDict import and lookup on the visible Web page. | Use bounded cancellable validation, keep files local, handle Unicode and missing results and preserve the passage. |
+| Hardware | Resume a renamed SD book by identity and mark resumable books in the Waveshare library. | Avoid path trust, retain old saves and five-file windows, test replacement, failed refresh and both firmware builds. |
+| Kindle | Give the simulator a file-backed library and durable progress and type size. | Drive two books with directional input, restart after a rename and compare the resumed frame. Keep the base adapter portable. |
+| Networking | Bring OPDS browsing, search and import into the feature-enabled desktop command. | Use the existing bounded transport and loopback fixtures. Verify a downloaded book opens offline. |
+| KOReader | Apply and undo a reviewed remote passage through the shared progress store. | Test restart, local changes, invalid anchors, rejected evidence and failed writes using offline fixtures. |
+| Integration | Wire Web features, CLI dispatch and workspace dependencies. | Exercise combined flows, compare host frames and run the workspace, WASM, constrained heap and firmware checks. |
+
+### Ownership for this round
+
+Integration owns Web `src/lib.rs`, `public/reader.js`, `index.html`, shared
+styles, build and integration tests. Under `platforms/web`, Library owns
+`public/books.mjs`, Web owns `public/library.mjs`, Reader Experience owns
+`public/preferences.mjs`, Statistics owns `src/statistics.rs` and
+`public/statistics.mjs`, and Dictionaries owns `src/dictionary.rs` and
+`public/dictionary.mjs`. Each owns the corresponding named test and
+scoped stylesheet. Networking owns the OPDS command implementation and
+integration owns desktop argument dispatch. Otherwise follow
+[AGENTS.md](../AGENTS.md). Use local fixtures and simulators. Device
+deployment, live service writes and automatic sync remain separate.
+
 ## Round four · shared reader and platform parity · integrated
 
 All nine workstreams started at `568db99` and are integrated at `987c96c`.

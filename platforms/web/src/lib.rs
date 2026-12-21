@@ -1,5 +1,8 @@
 //! Browser bridge. The font lives in the module, the text belongs to the
 //! reader, and each returned pixel buffer is a snapshot safe across WASM calls.
+mod dictionary;
+mod statistics;
+
 use sinopia_core::{
     EpubError, EpubLimits, Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader,
     TextStyle, View,
@@ -48,6 +51,11 @@ impl Reader {
 
 #[wasm_bindgen]
 impl Reader {
+    #[wasm_bindgen(getter)]
+    pub fn book_id(&self) -> String {
+        self.book.book_id().to_string()
+    }
+
     #[wasm_bindgen(constructor)]
     pub fn new(
         text: String,

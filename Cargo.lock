@@ -1561,6 +1561,7 @@ version = "0.1.0"
 dependencies = [
  "sinopia-core",
  "sinopia-reader",
+ "sinopia-storage",
 ]
 
 [[package]]
@@ -1608,6 +1609,7 @@ version = "0.1.0"
 dependencies = [
  "sinopia-core",
  "sinopia-reader",
+ "sinopia-statistics",
  "sinopia-storage",
  "wasm-bindgen",
 ]

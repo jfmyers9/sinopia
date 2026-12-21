@@ -15,4 +15,5 @@ workspace = true
 sinopia-storage = { workspace = true, features = ["web"] }
 sinopia-core.workspace = true
 sinopia-reader.workspace = true
+sinopia-statistics = { path = "../../crates/sinopia-statistics" }
 wasm-bindgen = "=0.2.129"

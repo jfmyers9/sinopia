@@ -45,4 +45,4 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked --root target/web-tools
       - run: ./platforms/web/build.sh
-      - run: node --test platforms/web/reader.test.mjs
+      - run: node --test platforms/web/*.test.mjs
