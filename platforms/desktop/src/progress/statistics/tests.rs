@@ -453,3 +453,71 @@ fn dictionary_lookup_hides_reading_and_consumes_page_keys() {
     assert_eq!(f.totals(book).turns, 0);
     assert_eq!(view.store.unwrap().load(book).unwrap(), None);
 }
+
+#[test]
+fn seven_day_summary_survives_restart_and_splits_local_new_year() {
+    let f = Fixture::new();
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    // The calendar starts unset. Local midnight occurs at t=10, well before UTC midnight.
+    let midnight =
+        OffsetDateTime::UNIX_EPOCH.replace_offset(time::UtcOffset::from_hms(5, 30, 0).unwrap());
+    f.date.set(None);
+    let mut view = f.open(TEXT, &frame);
+    f.seconds.set(3);
+    f.date.set(Some(midnight - Duration::from_secs(10)));
+    view.command(Command::Right, &frame);
+    f.seconds.set(15);
+    view.lifecycle(Cause::Suspend);
+    drop(view);
+
+    f.date.set(Some(midnight + Duration::from_secs(3600)));
+    f.seconds.set(0);
+    let mut reopened = f.open(TEXT, &frame);
+    f.seconds.set(4);
+    for _ in 0..2 {
+        assert_eq!(reopened.toggle_statistics(), Change::Opened);
+        let title = reopened.statistics_title().unwrap();
+        for value in [
+            "Sessions   2",
+            "Active time   19s",
+            "Undated   3s",
+            "Last 7 days   16s",
+            "Today   9s",
+            "1970-01-01   9s",
+            "1969-12-31   7s",
+            "1969-12-26   0s",
+        ] {
+            assert!(title.contains(value), "{title}");
+        }
+        assert!(!title.contains("1969-12-25"));
+        f.seconds.set(f.seconds.get() + 60);
+        assert_eq!(reopened.command(Command::Back, &frame), Change::Closed);
+    }
+    f.date.set(None);
+    reopened.toggle_statistics();
+    let title = reopened.statistics_title().unwrap();
+    assert!(title.contains("Today   Unavailable"));
+    assert!(title.contains("Active time   19s"));
+    assert!(!title.contains("Last 7 days"));
+    reopened.lifecycle(Cause::Close);
+}
+
+#[test]
+fn days_left_idle_only_credit_the_first_five_minutes_across_midnight() {
+    let f = Fixture::new();
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    f.date
+        .set(Some(OffsetDateTime::UNIX_EPOCH - Duration::from_secs(60)));
+    let mut view = f.open(TEXT, &frame);
+    f.seconds.set(2 * 86400);
+    view.toggle_statistics();
+    let title = view.statistics_title().unwrap();
+    for value in [
+        "1969-12-31   1m 00s",
+        "1970-01-01   4m 00s",
+        "1970-01-02   0s",
+        "Last 7 days   5m 00s",
+    ] {
+        assert!(title.contains(value), "{title}");
+    }
+}
