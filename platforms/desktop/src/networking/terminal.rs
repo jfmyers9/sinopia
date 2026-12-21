@@ -25,7 +25,7 @@ pub fn run_opds_with_cancel(
     library: &Path,
     cancel: &Cancellation,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    browse(endpoint, library, cancel, ImportTarget::Desktop)
+    run_catalog(endpoint, library, cancel, ImportTarget::Desktop, false)
 }
 
 /// Stage downloads in a local directory using the embedded reader checks.
@@ -35,20 +35,32 @@ pub fn run_device_opds_with_cancel(
     library: &Path,
     cancel: &Cancellation,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    browse(endpoint, library, cancel, ImportTarget::Device)
+    run_catalog(endpoint, library, cancel, ImportTarget::Device, false)
 }
 
-fn browse(
+/// Select the origin policy before reading credentials or requesting any feed.
+pub fn run_catalog(
     endpoint: &str,
     library: &Path,
     cancel: &Cancellation,
     target: ImportTarget,
+    tailscale: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     cancel.check()?;
     if endpoint.len() > super::MAX_URL {
         return Err(Error::InvalidUrl.into());
     }
-    let endpoint = Url::parse(endpoint).map_err(|_| Error::InvalidUrl)?;
+    let (endpoint, client) = if tailscale {
+        let hint = "expected a Tailscale HTTPS catalog URL on machine.tailnet.ts.net";
+        let url = tailnet_url(endpoint).ok_or(hint)?;
+        let client = Client::tailscale(&url).map_err(|_| hint)?;
+        (url, client)
+    } else {
+        (
+            Url::parse(endpoint).map_err(|_| Error::InvalidUrl)?,
+            Client::default(),
+        )
+    };
     let auth = match (
         environment("SINOPIA_OPDS_USER")?,
         environment("SINOPIA_OPDS_PASSWORD")?,
@@ -57,7 +69,7 @@ fn browse(
         (Some(user), Some(password)) => Some(BasicAuth::new(&user, &password)?),
         _ => return Err("set both SINOPIA_OPDS_USER and SINOPIA_OPDS_PASSWORD".into()),
     };
-    let catalog = Catalog::new(Client::default(), endpoint, auth, CatalogLimits::default())?;
+    let catalog = Catalog::new(client, endpoint, auth, CatalogLimits::default())?;
     let mut page = catalog.start(cancel)?;
     let mut filter = String::new();
     let mut output = io::stdout();
@@ -143,6 +155,25 @@ fn browse(
         }
     }
     Ok(())
+}
+
+// Check the original authority before URL normalization can erase empty
+// credentials, backslashes, percent escapes or extra leading slashes.
+// Client::tailscale checks the normalized hostname and every subsequent URL.
+fn tailnet_url(raw: &str) -> Option<Url> {
+    let (scheme, rest) = raw.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if !scheme.eq_ignore_ascii_case("https")
+        || authority.is_empty()
+        || !authority.is_ascii()
+        || authority.contains(['@', '%'])
+        || authority.ends_with(':')
+        || raw.contains(['\\', '#'])
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    Url::parse(raw).ok()
 }
 
 fn environment(name: &str) -> Result<Option<String>, Error> {

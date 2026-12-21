@@ -1378,3 +1378,37 @@ fn bookorbit_review_rechecks_before_pushing_over_desktop_http() {
     );
     assert_eq!(requests.load(Ordering::SeqCst), 3);
 }
+
+#[test]
+fn tailscale_catalog_commands_reject_non_serve_origins_before_authentication() {
+    let directory = tempdir().unwrap();
+    for mode in ["--tailscale-opds", "--tailscale-device"] {
+        for endpoint in [
+            "http://127.0.0.1:8080/opds.xml",
+            "https://100.64.0.1/opds.xml",
+            "https://catalog.example.invalid/opds.xml",
+            "https://books.tail.ts.net.invalid/opds.xml",
+            "https://@books.tail.ts.net/opds.xml",
+            "https://user:secret@books.tail.ts.net/opds.xml",
+            "https://%62ooks.tail.ts.net/opds.xml",
+            "https://books.tail.ts.net/opds.xml#secret",
+            "https:///books.tail.ts.net/opds.xml",
+            "https://books.tail.ts.net\\@other.invalid/opds.xml",
+        ] {
+            // A deliberately incomplete credential pair would fail if we got
+            // as far as loading the OPDS credentials. No DNS lookup is needed.
+            let result = Command::new(env!("CARGO_BIN_EXE_sinopia"))
+                .args([mode, endpoint])
+                .arg(directory.path())
+                .env("SINOPIA_OPDS_USER", "private-user")
+                .env_remove("SINOPIA_OPDS_PASSWORD")
+                .output()
+                .unwrap();
+            assert!(!result.status.success());
+            let error = String::from_utf8(result.stderr).unwrap();
+            assert!(error.contains("Tailscale HTTPS"), "{error}");
+            assert!(!error.contains(endpoint) && !error.contains("private-user"));
+        }
+    }
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+}

@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use terminal::{run_device_opds_with_cancel, run_opds, run_opds_with_cancel};
+pub use terminal::{run_catalog, run_device_opds_with_cancel, run_opds, run_opds_with_cancel};
 pub use ureq::http;
 pub use url::Url;
 
