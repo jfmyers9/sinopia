@@ -111,3 +111,8 @@
 .web-library .library-remove:enabled:hover { color: var(--ink) }
 .web-library .library-row button:disabled { opacity: .65 }
 .web-library :focus-visible { outline-offset: -2px }
+#shared-shelf, .shelf-actions button { border: 1px solid var(--line) }
+#shared-shelf { margin: 4px 0 8px; width: 100% }
+.shelf-actions { display: flex; gap: 8px; justify-content: space-between }
+#shelf-list li { border-top: 1px solid var(--line); padding-block: 4px }
+#shelf-list .library-open { width: 100% }

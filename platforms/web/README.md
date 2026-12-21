@@ -25,6 +25,33 @@ until both marks are cleared, including after removal. Search checks up to
 five entries per task and stops between batches if you change the search
 or close the library. These operations read only metadata.
 
+## Open a shared book over Tailscale
+
+Open the reader at the publisher's HTTPS Serve address on a device already
+connected to the tailnet. The address takes the form
+`https://machine.tailnet.ts.net`. The **Shared shelf** action is also
+available on the publisher's IPv4 loopback test server, `127.0.0.1`.
+Enrollment and access rules belong to the host.
+
+1. Choose **Library** (L), then **Shared shelf**. This requests the
+   publisher's catalog. The local library works independently.
+2. Tab to a title or use Up, Down, Home and End in **Shared books**.
+   Press Enter or Space to download and open just that EPUB. **Cancel**
+   stops a pending request. **Retry** repeats it. **Back to library** or
+   Escape leaves the shelf.
+3. To keep a copy, choose **Library** and **Add current book**. Once the
+   reader is loaded, that copy opens even if the shelf is unavailable.
+   Open the reader at the same origin to find its local library and
+   reading history. A local file with the same book ID shares your place.
+
+Shelf requests use only `/shelf.json` and the selected numbered
+`/books/NNNN.epub` on this origin. The reader omits credentials and
+referrers, refuses redirects, and sends no reading state. The catalog
+limit is 64 KiB with up to 64 books, 200 UTF-8 bytes per title and
+512 MiB of books in total. Each EPUB download must match its listed
+size and fit in 64 MiB. Requests time out after two minutes. A failed
+download leaves the open book available.
+
 ## Check reading statistics
 
 Press **S** or choose **Reading statistics**. Tab between views, press

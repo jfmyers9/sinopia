@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <title>Sinopia</title>
   <link rel="icon" href="mark.svg">
   <link rel="stylesheet" href="reader.css">
@@ -132,7 +133,19 @@
       <h2 id="tool-title"></h2>
       <form method="dialog"><button aria-label="Close" autofocus>×</button></form>
     </div>
-    <div id="library-panel" hidden></div>
+    <div id="library-panel" hidden>
+      <button type="button" id="shared-shelf" hidden>Shared shelf</button>
+    </div>
+    <div id="shelf-panel" class="web-library" hidden>
+      <div class="shelf-actions">
+        <button type="button" id="shelf-back">Back to library</button>
+        <button type="button" id="shelf-cancel" hidden>Cancel</button>
+        <button type="button" id="shelf-retry" hidden>Retry</button>
+      </div>
+      <p class="library-status" id="shelf-status" role="status"></p>
+      <p class="library-hint">Open a book, then choose Add current book in Library to save a copy in this browser.</p>
+      <ol class="library-list" id="shelf-list" role="list" aria-label="Shared books"></ol>
+    </div>
     <div id="statistics-panel" hidden></div>
     <div id="dictionary-panel" hidden></div>
     <div id="import-position-panel" hidden>
