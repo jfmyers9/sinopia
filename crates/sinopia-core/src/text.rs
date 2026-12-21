@@ -359,6 +359,34 @@ impl<'a> TextReader<'a> {
         &self.source.text()[self.page_range()]
     }
 
+    /// Draw the existing page with a page-relative UTF-8 range underlined.
+    pub(crate) fn render_selection(&self, frame: &mut Frame, selection: Option<Range<usize>>) {
+        frame.clear();
+        let (mut start, lines) = match &self.source {
+            Source::Stream(_, pages) => (0, &pages.visible.lines),
+            _ => (self.start_of(self.page), &self.visible),
+        };
+        let page_start = start;
+        for line in lines {
+            let end = line.end;
+            let font = self.metrics.typeface(line.heading);
+            let left = self.metrics.margin;
+            let top = self.metrics.margin + line.top;
+            let baseline = top as f32 + font.ascent();
+            let text = self.source.text()[start..end].trim_end();
+            draw_line(frame, font, left, baseline, text, None);
+            if let Some(word) = &selection {
+                let relative = start - page_start;
+                let from = word.start.saturating_sub(relative);
+                let to = word.end.saturating_sub(relative).min(text.len());
+                if from < to {
+                    underline(frame, font, left, top, text, from..to);
+                }
+            }
+            start = end;
+        }
+    }
+
     /// Page numbers, byte ranges and indexing refer to the active chapter.
     pub fn is_chapter_layout(&self) -> bool {
         matches!(self.source, Source::Stream(..))
@@ -664,25 +692,32 @@ impl View for TextReader<'_> {
     }
 
     fn render(&self, frame: &mut Frame) {
-        frame.clear();
-        let (mut start, lines) = match &self.source {
-            Source::Stream(_, pages) => (0, &pages.visible.lines),
-            _ => (self.start_of(self.page), &self.visible),
-        };
-        for line in lines {
-            let end = line.end;
-            let font = self.metrics.typeface(line.heading);
-            let baseline = (self.metrics.margin + line.top) as f32 + font.ascent();
-            draw_line(
-                frame,
-                font,
-                self.metrics.margin,
-                baseline,
-                self.source.text()[start..end].trim_end(),
-                None,
-            );
-            start = end;
+        self.render_selection(frame, None);
+    }
+}
+
+fn underline(
+    frame: &mut Frame,
+    font: &Typeface<'_>,
+    left: usize,
+    top: usize,
+    text: &str,
+    word: Range<usize>,
+) {
+    let mut pen = Pen::default();
+    let mut start = None;
+    for (at, ch) in text[..word.end].char_indices() {
+        let glyph = pen.advance(font, ch);
+        if at == word.start {
+            start = Some(glyph.map_or(pen.x, |(_, x)| x));
         }
+    }
+    let Some(start) = start else { return };
+    let end = (left + (pen.x + 0.5) as usize).min(frame.width());
+    let start = (left as f32 + start) as usize;
+    let y = (top + font.height() as usize).min(frame.height() - 1);
+    for x in start..end {
+        frame.set_gray(x, y, 0);
     }
 }
 
@@ -752,7 +787,7 @@ impl Pen {
 
 // Greedy wrap at whitespace or hyphens. Consume trailing spaces even when
 // they overflow, so they never create a spurious line before a hard break.
-fn line_len(font: &Typeface<'_>, text: &str, width: f32) -> usize {
+pub(crate) fn line_len(font: &Typeface<'_>, text: &str, width: f32) -> usize {
     let mut pen = Pen::default();
     let mut wrap = None;
     let mut has_word = false;
