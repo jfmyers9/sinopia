@@ -1,0 +1,70 @@
+.dictionary {
+  display: grid;
+  gap: 14px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.dictionary-source, .dictionary-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.dictionary-source span {
+  flex: 1 1 12ch;
+  font-weight: 600;
+}
+
+.dictionary-source button {
+  border: 1px solid var(--line);
+  padding-inline: 14px;
+}
+
+.dictionary p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.dictionary-controls {
+  align-items: end;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.dictionary-controls label {
+  display: grid;
+  flex: 1 1 16ch;
+  min-width: 0;
+  gap: 6px;
+}
+
+.dictionary-controls select {
+  width: 100%;
+  min-width: 0;
+  height: 42px;
+  padding-inline: 10px;
+  font-size: 16px;
+}
+
+.dictionary-controls button {
+  min-height: 42px;
+  padding-inline: 18px;
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.dictionary-controls button:enabled:hover { background: var(--accent); color: var(--bar) }
+.dictionary-controls button:disabled { background: var(--desk); color: var(--muted) }
+
+.dictionary-result {
+  white-space: pre-wrap;
+  font: 18px/1.55 Georgia, serif;
+  max-height: 35vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dictionary-result:empty { display: none }
