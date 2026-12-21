@@ -99,3 +99,48 @@ size or screen width can move the passage partway down the page.
 
 Downloads are manual and local. Export leaves the browser's saved position
 unchanged. Plain text files do not offer this action.
+
+## Review a KOReader or BookOrbit position
+
+The Web reader exchanges local files. Only the desktop host contacts a
+service or handles credentials. The browser has no background sync.
+
+1. Open the exact EPUB you will use on the host. In **Reading settings**,
+   choose **Download reading position**. Back up the download, then put a
+   copy named `<16 lowercase hex digits>.position` in a private `STATE_DIR`.
+   Close the reader and any other tabs reading this book before host review.
+2. From the repository root on the desktop host, run the following command
+   with your own paths. Use `kosync` or `bookorbit` for `SERVICE` and your
+   trusted service origin for `ORIGIN`. Supply the optional client-verified
+   passage map as the final argument when available. Omit the brackets.
+
+   ```sh
+   cargo run -p sinopia --no-default-features --features networking --example sync -- SERVICE ORIGIN EPUB STATE_DIR [MAP]
+   ```
+
+3. Review the host's local and remote passages before choosing a direction.
+   Keep your local position when a passage is ambiguous or unverified.
+   A percentage alone cannot identify a passage. Wait for the host to exit.
+4. If you chose a remote position, reopen the same EPUB in the browser.
+   In **Reading settings**, choose **Import reading position**, then
+   **Choose position file**. Select the reviewed file from `STATE_DIR`.
+   Compare the current and proposed chapters and byte offsets, then check
+   the passage. **Cancel** or Escape keeps your place. **Use position**
+   saves the exact byte in this browser and shows its page.
+
+For one-step undo, reopen **Import reading position**, select **Undo last
+import**, review the previous passage and choose **Use position**. Undo is
+available until you navigate, switch books or reload. Import and undo
+leave reading history intact and count no page turns.
+
+The reader checks the exact filename and canonical EPUB record (up to
+33 bytes), then verifies the spine item and UTF-8 boundary in the open
+book. The filename carries the identity, so keep the original name and
+check the passage even when it matches. A preview uses one extra layout
+of the shared EPUB and indexes up to eight pages per task. Selecting a
+different file or closing the dialog cancels pending work.
+
+The browser rechecks the active layout and local save before applying.
+If another tab changed the save, reopen the book and review again.
+Storage errors leave the current passage in place. Keep a single writer
+because browser storage cannot make a cross-tab check and write atomic.
