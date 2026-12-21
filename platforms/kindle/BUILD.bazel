@@ -1,0 +1,35 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# Portable simulator only. Filesystem tools stay on Cargo.
+rust_library(
+    name = "sinopia_kindle",
+    srcs = ["src/lib.rs"],
+    rustc_flags = ["-Funsafe-code"],
+    deps = [
+        "//crates/sinopia-core:sinopia_core",
+        "//crates/sinopia-reader:sinopia_reader",
+    ],
+)
+
+rust_test(
+    name = "reader",
+    size = "small",
+    srcs = ["tests/reader.rs"],
+    compile_data = [
+        "//:sample_book",
+        "//crates/sinopia-core:test_font",
+    ],
+    rustc_flags = ["-Funsafe-code"],
+    deps = [
+        ":sinopia_kindle",
+        "//crates/sinopia-core:sinopia_core",
+        "//crates/sinopia-reader:sinopia_reader",
+    ],
+)
+
+# Intentionally invalid dependency. Only build explicitly to test visibility.
+filegroup(
+    name = "forbidden_tinyzip",
+    srcs = ["//vendor/tinyzip"],
+    tags = ["manual"],
+)

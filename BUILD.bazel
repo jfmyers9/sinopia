@@ -1,0 +1,22 @@
+platform(
+    name = "thumbv7em-none-eabi",
+    constraint_values = [
+        "@platforms//cpu:armv7e-m",
+        "@platforms//os:none",
+    ],
+)
+
+platform(
+    name = "wasm32-unknown-unknown",
+    constraint_values = [
+        "@platforms//cpu:wasm32",
+        "@platforms//os:none",
+    ],
+)
+
+filegroup(
+    name = "sample_book",
+    testonly = True,
+    srcs = ["examples/the-tide-clock.epub"],
+    visibility = ["//platforms/kindle:__pkg__"],
+)

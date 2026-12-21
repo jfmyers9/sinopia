@@ -1,0 +1,40 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "sinopia_core",
+    srcs = glob(["src/**/*.rs"]),
+    rustc_flags = ["-Funsafe-code"],
+    visibility = [
+        "//crates/sinopia-reader:__pkg__",
+        "//platforms/kindle:__pkg__",
+    ],
+    deps = [
+        "//vendor/tinyzip",
+        "@crates//:ab_glyph",
+        "@crates//:crc32fast",
+        "@crates//:miniz_oxide",
+        "@crates//:percent-encoding",
+        "@crates//:unicode-segmentation",
+        "@crates//:xmlparser",
+    ],
+)
+
+filegroup(
+    name = "test_font",
+    testonly = True,
+    srcs = ["tests/fixtures/LiberationSerif-Regular.ttf"],
+    visibility = [
+        "//crates/sinopia-reader:__pkg__",
+        "//platforms/kindle:__pkg__",
+    ],
+)
+
+rust_test(
+    name = "core_tests",
+    size = "small",
+    crate = ":sinopia_core",
+    compile_data = [
+        ":test_font",
+        "tests/fixtures/the-tide-clock.epub",
+    ],
+)

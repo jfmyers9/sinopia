@@ -1,2 +1,5 @@
 /target/
 .DS_Store
+
+# Bazel output symlinks
+/bazel-*

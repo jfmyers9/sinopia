@@ -1,0 +1,31 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "sinopia_reader",
+    srcs = glob(["src/**/*.rs"]),
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//platforms/kindle:__pkg__"],
+    deps = ["//crates/sinopia-core:sinopia_core"],
+)
+
+rust_test(
+    name = "reader_tests",
+    size = "small",
+    crate = ":sinopia_reader",
+    crate_features = [
+        "opds",
+        "sync",
+    ],
+)
+
+rust_test(
+    name = "session",
+    size = "small",
+    srcs = ["tests/session.rs"],
+    compile_data = ["//crates/sinopia-core:test_font"],
+    rustc_flags = ["-Funsafe-code"],
+    deps = [
+        ":sinopia_reader",
+        "//crates/sinopia-core:sinopia_core",
+    ],
+)

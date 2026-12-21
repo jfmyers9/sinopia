@@ -1,0 +1,29 @@
+module(name = "sinopia")
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_rust", version = "0.76.1")
+
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2024",
+    extra_target_triples = ["thumbv7em-none-eabi", "wasm32-unknown-unknown"],
+    file = "//:rust-toolchain.toml",
+)
+use_repo(rust, "rust_toolchains")
+register_toolchains("@rust_toolchains//:all")
+
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+
+# Isolate the engine's feature set from desktop and the standalone KOSync
+# workspace. Pin the pilot independently of the main Cargo workspace.
+crate.spec(package = "ab_glyph", version = "0.2.33", default_features = False, features = ["libm"])
+crate.spec(package = "unicode-segmentation", version = "1.12")
+crate.spec(package = "crc32fast", version = "1.5", default_features = False)
+crate.spec(package = "miniz_oxide", version = "0.9", default_features = False, features = ["with-alloc"])
+crate.spec(package = "percent-encoding", version = "2.3", default_features = False, features = ["alloc"])
+crate.spec(package = "xmlparser", version = "0.13.6", default_features = False)
+crate.from_specs(
+    name = "crates",
+    cargo_lockfile = "//:Cargo.Bazel.lock",
+)
+use_repo(crate, "crates")
