@@ -34,9 +34,18 @@ pub struct Browser<'a, F> {
 
 impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> Browser<'a, F> {
     pub fn new(root: PathBuf, open: F) -> Self {
+        Self::with_state(root, state::directory(), Statistics::local(), open)
+    }
+
+    pub(crate) fn with_state(
+        root: PathBuf,
+        state: Option<PathBuf>,
+        statistics: Statistics,
+        open: F,
+    ) -> Self {
         Self {
-            catalog: Catalog::new(root, state::directory()),
-            statistics: Statistics::local(),
+            catalog: Catalog::new(root, state),
+            statistics,
             overview: None,
             reader: None,
             open,
@@ -133,10 +142,8 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
         self.reader.as_ref()?.statistics_title()
     }
 
-    fn dictionary_open(&self) -> bool {
-        self.reader
-            .as_ref()
-            .is_some_and(|view| view.dictionary_open())
+    fn dictionary_title(&self) -> Option<String> {
+        self.reader.as_ref()?.dictionary_title()
     }
 
     fn menu_open(&self) -> bool {

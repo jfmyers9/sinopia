@@ -85,8 +85,8 @@ pub trait WindowView {
     fn statistics_title(&self) -> Option<String> {
         None
     }
-    fn dictionary_open(&self) -> bool {
-        false
+    fn dictionary_title(&self) -> Option<String> {
+        None
     }
     fn shortcut(&mut self, _key: Shortcut, _frame: &Frame) -> Change {
         Change::None
@@ -209,12 +209,12 @@ struct App<'a> {
     error: Option<Box<dyn std::error::Error>>,
 }
 
-fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
+pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
     if let Some(summary) = view.statistics_title() {
         return summary;
     }
-    if view.dictionary_open() {
-        return "Dictionary  •  Arrows move  •  Enter select  •  Esc close".into();
+    if let Some(title) = view.dictionary_title() {
+        return title;
     }
     if let Some(title) = view.library_title() {
         return title;
