@@ -1,12 +1,37 @@
 //! Scripted input uses the same blocking Display boundary as the window.
 //! Each successful presentation can be inspected without a window server.
 use super::{Device, Key, invalid, run};
-use sinopia_core::{Display, Frame, PixelFormat};
+use sinopia_core::{
+    Display, Frame, PixelFormat,
+    touch::{Direction, Gesture},
+};
 use std::{
     fs::{self, File},
     io::{self, BufWriter, Write},
     path::Path,
 };
+
+// Gestures use panel pixels independent of native window size. As with a
+// native release, suppress out-of-panel points before the adapter sees them.
+fn gesture(token: &str) -> Option<Gesture> {
+    let (kind, arg) = token.split_once(':')?;
+    if kind == "swipe" {
+        return Some(Gesture::Swipe(match arg {
+            "left" => Direction::Left,
+            "right" => Direction::Right,
+            "up" => Direction::Up,
+            "down" => Direction::Down,
+            _ => return None,
+        }));
+    }
+    let (x, y) = arg.split_once(',')?;
+    let (x, y) = (x.parse().ok()?, y.parse().ok()?);
+    match kind {
+        "tap" => Some(Gesture::Tap(x, y)),
+        "hold" => Some(Gesture::Hold(x, y)),
+        _ => None,
+    }
+}
 
 pub fn parse(script: &str) -> io::Result<Vec<Key>> {
     let mut keys = Vec::new();
@@ -33,7 +58,9 @@ pub fn parse(script: &str) -> io::Result<Vec<Key>> {
                 keys.extend(input_line(stdin.lock().take(2049))?.chars().map(Key::Text));
                 continue;
             }
-            _ => return Err(invalid("Unknown simulator key")),
+            _ => {
+                Key::Touch(gesture(key).ok_or_else(|| invalid("Unknown simulator gesture or key"))?)
+            }
         });
     }
     Ok(keys)
@@ -134,6 +161,13 @@ pub fn drive(
     panel: &mut impl Display<Error = io::Error>,
     keys: Vec<Key>,
 ) -> io::Result<()> {
+    let (width, height) = device.dimensions();
+    if keys.iter().any(|key| {
+        matches!(key,
+        Key::Touch(Gesture::Tap(x,y) | Gesture::Hold(x,y)) if *x>=width || *y>=height)
+    }) {
+        return Err(invalid("Touch is outside the simulated panel"));
+    }
     let mut keys = keys.into_iter();
     run(device, root, panel, &mut keys)?;
     if keys.len() != 0 {
@@ -170,6 +204,37 @@ mod tests {
         assert!(input_line(&b"line\tbreak\n"[..]).is_err());
         assert_eq!(input_line(&b"with spaces\n"[..]).unwrap(), "with spaces");
         assert_eq!(format!("{:?}", Key::Text('q')), "Text(redacted)");
+    }
+
+    #[test]
+    fn gesture_coordinates_are_panel_pixels() {
+        assert_eq!(
+            parse("tap:35,47 hold:120,210 swipe:left").unwrap(),
+            [
+                Key::Touch(Gesture::Tap(35, 47)),
+                Key::Touch(Gesture::Hold(120, 210)),
+                Key::Touch(Gesture::Swipe(Direction::Left))
+            ]
+        );
+        for bad in [
+            "hold:1",
+            "tap:-1,0",
+            "tap:65536,4",
+            "swipe:near",
+            "hold:1,2,3",
+        ] {
+            assert!(parse(bad).is_err());
+        }
+        let card = tempfile::tempdir().unwrap();
+        crate::card::prepare(card.path(), None).unwrap();
+        for device in [Device::X4Pro, Device::Waveshare, Device::Pw5, Device::Pw6] {
+            let (w, h) = device.dimensions();
+            for point in [Gesture::Tap(w, 0), Gesture::Hold(0, h)] {
+                let error =
+                    play(device, card.path(), vec![Key::Touch(point)], None, None).unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            }
+        }
     }
 
     #[test]

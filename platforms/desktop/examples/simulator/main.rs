@@ -28,6 +28,15 @@ impl Device {
         }
     }
 
+    pub fn dimensions(self) -> (u16, u16) {
+        match self {
+            Self::X4Pro => (480, 800),
+            Self::Waveshare => (800, 480),
+            Self::Pw5 => (1236, 1648),
+            Self::Pw6 => (1264, 1680),
+        }
+    }
+
     pub fn is_kindle(self) -> bool {
         matches!(self, Self::Pw5 | Self::Pw6)
     }
@@ -109,6 +118,9 @@ Use a dedicated local directory. The simulator keeps Books and Sinopia state the
 Script keys are up, down, left, right, select, back and menu.
 SD uses Up/Down for pages, Enter for Middle, Esc for hold, M for tools.
 Kindle starts on the shelf. Enter opens, Left/Right turn pages, Up opens tools.
+Tap either side or swipe horizontally to turn. Tap the middle for Aa,
+upper middle for tools or lower middle for the shelf. Hold a word for lookup.
+Replay panel pixels with tap:240,400 hold:60,44 swipe:left (or right/up/down).
 Press Q to quit.";
 
 fn invalid(message: impl Into<String>) -> io::Error {
