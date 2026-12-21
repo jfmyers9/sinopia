@@ -33,6 +33,11 @@ pub(super) struct Flow {
 }
 
 impl Flow {
+    #[cfg(feature = "sync")]
+    pub(super) fn visible(&self) -> bool {
+        self.body && self.hidden == 0
+    }
+
     fn block(&mut self, lines: usize) {
         self.gap = self.gap.max(lines);
         self.space = false;

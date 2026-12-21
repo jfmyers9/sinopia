@@ -119,7 +119,13 @@ pub fn choose<S: Sender>(
     }
 
     let relation = preview.relation();
+    let estimate = preview
+        .incoming()
+        .is_some_and(|p| p.evidence == Evidence::Approximate);
     let summary = match relation {
+        _ if estimate => {
+            "Estimated from percentage. Check the excerpt before jumping. Upload disabled."
+        }
         Relation::Empty => "No remote record.",
         Relation::Same => "Both positions match.",
         Relation::Unmapped => {
@@ -153,7 +159,9 @@ pub fn choose<S: Sender>(
         return Ok(Decision::KeepLocal);
     }
     writeln!(output, "  keep  Leave both positions unchanged (default)")?;
-    if can_use {
+    if can_use && estimate {
+        writeln!(output, "  near  Jump to the approximate passage locally")?;
+    } else if can_use {
         writeln!(
             output,
             "  use   Replace the local save with the remote position"
@@ -163,7 +171,8 @@ pub fn choose<S: Sender>(
         writeln!(output, "  push  Send the local position to the server")?;
     }
     Ok(match command(input, output)?.as_slice() {
-        b"use" if can_use => Decision::UseRemote,
+        b"near" if can_use && estimate => Decision::UseRemote,
+        b"use" if can_use && !estimate => Decision::UseRemote,
         b"push" if can_push => Decision::PushLocal,
         _ => Decision::KeepLocal,
     })
