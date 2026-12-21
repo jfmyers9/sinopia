@@ -373,7 +373,8 @@ fn library_opens_the_selected_book_and_restores_the_other_after_restart() {
     assert_eq!(session.path().unwrap(), dir.join("B.epub"));
     assert_ne!(first_id, session.reader().book_id());
     assert_eq!(session.tools().totals().turns, 0);
-    assert_eq!(session.tools().totals().sessions, 1);
+    // A fresh book needs reading time or a turn to earn a session.
+    assert_eq!(session.tools().totals().sessions, 0);
     assert_eq!(
         fs::read_to_string(&record).unwrap(),
         session.reader().book_id().to_string()
@@ -385,6 +386,8 @@ fn library_opens_the_selected_book_and_restores_the_other_after_restart() {
         session.press(&mut frame, &mut display, key).unwrap();
     }
     let second_pos = session.screen().anchor();
+    assert_eq!(session.tools().totals().sessions, 1);
+    assert_eq!(session.tools().totals().turns, 1);
     let second_page = checksum(&frame);
     assert_eq!(session.screen().size(), 23);
     assert_eq!(frame.pixels().as_ptr(), pixels);

@@ -139,8 +139,9 @@ fn tools_preserve_the_displayed_passage_and_exclude_modal_time() {
     let mut sim = Simulator::boot(&card);
     let pixels = sim.frame.pixels().as_ptr();
     let id = sim.session.reader().book_id();
-    assert_eq!(sim.session.tools().totals().sessions, 1);
+    assert_eq!(sim.session.tools().totals().sessions, 0);
     assert_eq!(sim.press(DOWN), Change::Turned);
+    assert_eq!(sim.session.tools().totals().sessions, 1);
     let anchor = sim.session.screen().anchor();
     let page = checksum(&sim.frame);
     let record = card.0.join(format!("Sinopia/{id}.position"));

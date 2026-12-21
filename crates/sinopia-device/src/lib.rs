@@ -38,6 +38,9 @@ impl Tools {
     /// Forward already acknowledged events including Open, Hidden, Shown,
     /// Turn, Reflow and Close. Never forward failed presentation attempts.
     pub fn event(&mut self, book: BookId, position: ReadingPosition, cause: Cause) {
+        if matches!(cause, Cause::Open | Cause::Close) && self.active() {
+            self.dismiss();
+        }
         if cause == Cause::Open {
             self.started = Instant::now();
         }

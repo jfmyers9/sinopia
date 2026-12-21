@@ -166,7 +166,9 @@ def verify_library(executable, profile, width, height, size):
         renamed = books / "renamed.EPUB"
         original.rename(renamed)
         other.rename(original)
-        reopened = subprocess.run(command, input=select_book(renamed), text=True,
+        # A fresh shelf must focus the recently displayed book by identity,
+        # even though a replacement now occupies its original path.
+        reopened = subprocess.run(command, input="select\n", text=True,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
         if (reopened.returncode != 0 or last_passage(reopened.stdout) != anchor
                 or screen.read_bytes() != enlarged or position.read_bytes() != saved):
