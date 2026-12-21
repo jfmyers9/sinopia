@@ -370,11 +370,12 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
-        if self.summary.is_some() {
-            return match command {
-                Command::Select | Command::Back => self.toggle_statistics(),
-                _ => Change::None,
-            };
+        if let Some(summary) = &mut self.summary {
+            if matches!(command, Command::Select | Command::Back) {
+                return self.toggle_statistics();
+            }
+            let change = summary.navigate(command);
+            return self.overlay_changed(change);
         }
         if let Some(change) =
             self.overlay
@@ -794,6 +795,17 @@ mod tests {
         // An available summary with zero totals still opens and consumes input.
         view.events.summary_available = true;
         assert_eq!(view.toggle_statistics(), Change::Opened);
+        // Page changes redraw inside a single Hidden/Shown interval. The
+        // final log and progress spy below must be unaffected by this loop.
+        let usage = allocation_counter::measure(|| {
+            for _ in 0..256 {
+                assert_eq!(view.command(Command::Down, &frame), Change::Redraw);
+                assert_eq!(view.command(Command::Down, &frame), Change::None);
+                assert_eq!(view.command(Command::Up, &frame), Change::Redraw);
+                assert_eq!(view.command(Command::Up, &frame), Change::None);
+            }
+        });
+        assert_eq!(usage.count_total, 0);
         assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::None);
         view.lifecycle(Cause::Hidden);
         assert_eq!(view.command(Command::Back, &frame), Change::Closed);

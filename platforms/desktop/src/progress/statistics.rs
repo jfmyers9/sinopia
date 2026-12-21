@@ -170,7 +170,11 @@ impl EventSink for Statistics {
             aggregate.totals(),
             opened.writer.is_some() && !opened.failed,
         );
-        Some(summary.with_week(aggregate.last_seven_days()))
+        Some(
+            summary
+                .with_week(aggregate.last_seven_days())
+                .with_session(opened.session.record()),
+        )
     }
 
     fn receive(&mut self, reading: ReadingEvent) {
