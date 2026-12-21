@@ -24,6 +24,35 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round nineteen · Shared application architecture and X4 Pro foundations · in progress
+
+Baseline `0f0d53c`. Start from the integration commit publishing
+[`app::navigate`](../crates/sinopia-reader/src/app.rs). Open a local
+book, turn, return to its shelf and reopen at the same passage on Desktop,
+Web, Kindle and the simulated X4 Pro. Test failed opens and unavailable
+actions. Leave input, accessibility, I/O and display acknowledgement
+with each adapter. Keep shelf opens offline.
+
+The following assignments take precedence for this round. Each owner
+commits focused tests with their implementation.
+
+| Owner | Scope and acceptance |
+| --- | --- |
+| Integration | Shared app router, exports at kickoff, cross-host tests, desktop simulator SD panel adapter, CI and architecture evidence. Check bounded state and rejected presentation. |
+| Reader Experience | ESP32 SD library and touch routing. Use shared open, return and retained-book decisions with buttons and touch. |
+| Library | Desktop library and window. Route local selection and Back through the shared app and preserve shelf focus and filters. |
+| Reading Statistics | Reader session in `sinopia-reader/src/lib.rs` after kickoff, device history, SD tools and desktop progress. Share visibility or suspension decisions and prevent duplicate accounting. |
+| KOReader | Reader sync policy, desktop sync example and simulator connected sync. Share manual review decisions and protect local progress on cancellation. |
+| Networking | Reader OPDS, desktop networking and simulator connected catalog. Share a bounded catalog operation and its failure policy. |
+| Dictionaries | Core dictionary and device lexicon and dictionary UI. Share selection or management policy and exercise missing and damaged slots. |
+| Hardware | ESP32 X4 modules, firmware and ESP32 notes. Implement a bounded virtual panel driver with failure injection and validate in the pin-free diagnostic. |
+| Web | WASM and browser. Use shared navigation on the accessible shelf and test a return and reopen. |
+| Kindle | Filesystem adapter. Use shared navigation for physical-style inputs and test return, reopen and rejected presentation on host. |
+
+Hardware publishes the panel interface before simulator integration.
+Use local fixtures, native replay, browser tests and virtual Xtensa boot.
+Physical panel commands, wiring, power and live connectivity remain unverified.
+
 ## Round eighteen · X4 Pro firmware and simulator convergence · integrated
 
 Baseline `d006bd6`. Integrated implementation `51a1d50`.

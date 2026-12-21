@@ -1,6 +1,11 @@
 # Feature parity by platform
 
-Round eighteen · implementation `51a1d50` · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round nineteen in progress · baseline `0f0d53c` · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+
+**Pending verification** — shared shelf → reader → shelf decisions on
+Desktop, Web, Kindle and the simulated X4 Pro, plus bounded virtual panel
+transactions on the host and in the X4 Pro diagnostic. The coverage below
+records the round eighteen baseline until integrated checks pass.
 
 **All four simulated profiles can reopen a book at a checked passage
 after a turn, a type change and a rejected refresh.** Web and Desktop

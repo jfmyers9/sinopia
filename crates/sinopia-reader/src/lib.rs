@@ -3,6 +3,8 @@
 //! allocation-free. Document, frame and optional service buffers are separate.
 #![no_std]
 
+pub mod app;
+
 #[cfg(feature = "opds")]
 pub mod opds;
 #[cfg(feature = "sync")]
