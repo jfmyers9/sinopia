@@ -142,7 +142,9 @@ The filesystem must support the no-clobber operation used by
 microSD card. A validated file can also be imported into a desktop
 directory and copied to the card through the existing offline workflow.
 
-### Stage an EPUB for Kindle or Waveshare
+<a name="stage-an-epub-for-kindle-or-waveshare"></a>
+
+### Stage an EPUB for Kindle or the ESP32-S3 reader
 
 Use `--opds-device` with an existing local staging directory. It offers
 the same catalog menu, credentials and download safeguards as `--opds`.

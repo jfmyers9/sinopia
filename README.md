@@ -10,7 +10,7 @@ export pages from the desktop CLI without opening a window. A
 [headless Kindle adapter](platforms/kindle/README.md) simulates the PW5
 and PW6. Physical Kindle and X4 Pro support still need device bring-up.
 
-On the Waveshare ESP32-S3 3.97-inch board, put EPUBs in `/Books` on a
+The ESP32-S3 reader runs on the Waveshare ESP32-S3-ePaper-3.97. Put EPUBs in `/Books` on a
 [FAT32 microSD card](platforms/esp32/README.md#read-from-microsd). Use
 **Down** to advance and **Up** to go back. Tap **Middle** for Aa.
 While reading a card book, hold **Up + Down** together inside Aa to
@@ -43,7 +43,7 @@ supports local filtering with **f**.
 ### Reading tools
 
 To see per-book statistics or look up a word, hold **Up + Down** together
-for about 0.8 seconds on [Waveshare](platforms/esp32/README.md#reading-tools)
+for about 0.8 seconds on the [ESP32-S3 reader](platforms/esp32/README.md#reading-tools)
 or press **Up** while reading in the [Kindle simulator](platforms/kindle/README.md#try-the-directory-library).
 Choose **Statistics** or **Dictionary**. For lookup, put an uncompressed
 plain-text StarDict set named `dictionary.ifo`, `dictionary.idx` and
@@ -91,7 +91,7 @@ slider becomes available after indexing.
 | --- | --- |
 | **Library** or **L** | Choose **Add current book** to keep a local copy. Select a saved book to reopen it. Search, filter and sort saved books or toggle Favourite and Finished. Removing a copy keeps its progress and marks. |
 | **Aa** | Choose Serif or Sans, text size, margins, line spacing and page color. Enable separate settings for a book to override your defaults. Turn it off to return to the defaults. |
-| **Aa → Download reading position** | [Transfer the current EPUB passage](platforms/web/README.md) to the Kindle simulator or a Waveshare card. |
+| **Aa → Download reading position** | [Transfer the current EPUB passage](platforms/web/README.md) to the Kindle simulator or the ESP32-S3 reader's microSD card. |
 | **Statistics** or **S** | See active time, turns and a seven-day summary for this book. Hidden tabs and open menus pause the timer. |
 | **Dictionary** or **D** | Choose matching uncompressed StarDict `.ifo`, `.idx` and `.dict` files together, pick a visible word and select **Look up**. The dictionary stays in this tab. |
 
@@ -146,7 +146,7 @@ chapter indexes and paginates the remaining text as needed. Both start at 1. Pag
 The bundled fonts are Liberation Serif (default) and Liberation Sans.
 Use `--typeface serif` or `--typeface sans` to choose one. For a custom
 outline font use `--font path/to/font.ttf`. The default em
-size is 24 panel pixels on X4 Pro and Waveshare, 42 on PW5 and 44 on PW6.
+size is 24 panel pixels on X4 Pro and the ESP32-S3 reader, 42 on PW5 and 44 on PW6.
 
 ### Desktop controls
 
@@ -209,7 +209,7 @@ exercise the [KOSync prototype](tools/koreader/kosync/HANDOFF.md) with
 synthetic positions, including a reviewed restore and undo. In desktop builds
 with the `networking` feature, use [`sinopia --opds URL DIRECTORY`](docs/networking.md)
 to browse, search supported catalogs and import EPUBs into an existing folder.
-Use [`--opds-device URL DIRECTORY`](docs/networking.md#stage-an-epub-for-kindle-or-waveshare)
+Use [`--opds-device URL DIRECTORY`](docs/networking.md#stage-an-epub-for-kindle-or-the-esp32-s3-reader)
 to check the book with the embedded reader before saving it for transfer.
 If storage is unavailable, you can continue reading. When older EPUB saves
 exist, opening a book without a new save can require a one-time scan of its
@@ -317,7 +317,7 @@ buffers and the rest of the program.
 
 Run `python3 platforms/esp32/verify.py` with stable Rust to compare the
 host build of the adapter with the desktop simulator. The [firmware guide](platforms/esp32/README.md)
-covers the headless QEMU build, [Waveshare buttons and calibration](platforms/esp32/README.md#waveshare-full-refresh)
+covers the headless QEMU build, [ESP32-S3 reader buttons and calibration](platforms/esp32/README.md#full-refresh-on-the-waveshare-esp32-s3-epaper-397)
 and checking each 48,000-byte frame from UART against desktop.
 
 ## Develop

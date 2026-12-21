@@ -146,7 +146,9 @@ uses one 48,000-byte frame and one reusable pixel copy, excluding fonts,
 layout, EPUB data and runtime allocations. Device settings persistence
 and physical rendering are outside this check.
 
-## Kindle and Waveshare filesystem parity
+<a name="kindle-and-waveshare-filesystem-parity"></a>
+
+## Kindle and ESP32-S3 reader filesystem parity
 
 From `tools/koreader/kosync`, run the two [host regressions](tests/protocol/hosts.rs)
 with the standalone lockfile.
@@ -158,13 +160,13 @@ cargo test --locked --offline --test protocol restore::hosts
 Each test runs both stock KOSync and BookOrbit against a fake sender.
 Only the test double marks the synthetic “sea went missing” pair as verified.
 The tests create a temporary root with `Books/clock.epub` and open the
-filesystem adapters directly. The Waveshare test checks the selected path
+filesystem adapters directly. The ESP32-S3 reader test checks the selected path
 to catch fallback to the identical sample bundled in flash.
 
 | Host | Progress file under the temporary root | Size change and turn |
 | --- | --- | --- |
 | Kindle `Library` with `FileHost` | `state/<BookId>.position` | Select the book, then Menu → Right → Select. Right in reading turns the page. |
-| Waveshare SD `Session` with `FileProgressStore::on_fat` | `Sinopia/<BookId>.position` with the previous record in `.bak` | Middle → Next → Middle. Next in reading turns the page. |
+| ESP32-S3 reader SD `Session` with `FileProgressStore::on_fat` | `Sinopia/<BookId>.position` with the previous record in `.bak` | Middle → Next → Middle. Next in reading turns the page. |
 
 1. Seed chapter 1, byte 439 (“need the other key”). Open it, review the
    remote passage, confirm with a second GET and apply chapter 0, byte 54.
@@ -178,7 +180,7 @@ to catch fallback to the identical sample bundled in flash.
    Both must return `Changed` and reopen at the turned position. The old
    record remains visible during display acknowledgement.
 
-Both hosts use the Waveshare geometry (800 × 480 Mono1) for this test,
+Both hosts use the ESP32-S3 reader's geometry (800 × 480 Mono1) for this test,
 including a custom Kindle profile. Only the final reading page is compared
 with a fresh core render from the pre-action save and expected type size.
 The simulated panel retains one 48,000-byte pixel copy. The reference frame

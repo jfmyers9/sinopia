@@ -61,7 +61,7 @@ between devices. Collections remain future work.
 
 All nine sessions started at `12b340f` from local `main` at `0d208bd`.
 The integrated implementation and regression tests are at `e3eadfc`.
-Desktop, Web, the Kindle filesystem simulator and Waveshare SD offer
+Desktop, Web, the Kindle filesystem simulator and the ESP32-S3 reader offer
 Liberation Serif (default), Liberation Sans, size, margins and line
 spacing. Desktop also accepts local font files. Existing size records
 and older desktop and Web preferences remain readable.
@@ -83,10 +83,10 @@ and older desktop and Web preferences remain readable.
 
 | Surface | Verified behavior |
 | --- | --- |
-| [Desktop](../README.md#desktop-controls) and [Web](../platforms/web/README.md#customize-the-page) | Both fonts matched byte for byte on two EPUB pages at X4 Pro, Waveshare, PW5 and PW6 geometry. Chromium exercised keyboard controls, reload and per-book overrides. |
-| [Kindle](../platforms/kindle/README.md#try-the-directory-library) and [Waveshare](../platforms/esp32/README.md) | On both hosts we changed all four fields, cancelled a later draft and reopened the same Sans page with one saved turn. PW5 and PW6 also matched desktop after a fresh process launch. |
+| [Desktop](../README.md#desktop-controls) and [Web](../platforms/web/README.md#customize-the-page) | Both fonts matched byte for byte on two EPUB pages using the X4 Pro, ESP32-S3 reader, PW5 and PW6 display profiles. Chromium exercised keyboard controls, reload and per-book overrides. |
+| [Kindle](../platforms/kindle/README.md#try-the-directory-library) and [ESP32-S3 reader](../platforms/esp32/README.md) | On both hosts we changed all four fields, cancelled a later draft and reopened the same Sans page with one saved turn. PW5 and PW6 also matched desktop after a fresh process launch. |
 | [Shared typography](architecture.md#shared-filesystem-reading-tools) | Per-book records supplement the legacy size. A failed display update does not publish a draft. Unusable layouts fall back to the primary face. Both short and long chapter benchmarks peaked at 173.8 KiB of host heap against a 224 KiB limit, excluding static fonts and stack. |
-| [Device import](networking.md#stage-an-epub-for-kindle-or-waveshare) and [reviewed sync](../tools/koreader/kosync/HANDOFF.md) | Device staging checked first-page ink in both faces. Synthetic KOSync and BookOrbit reviews kept the exact source passage across reflow and rejected stale undo. |
+| [Device import](networking.md#stage-an-epub-for-kindle-or-the-esp32-s3-reader) and [reviewed sync](../tools/koreader/kosync/HANDOFF.md) | Device staging checked first-page ink in both faces. Synthetic KOSync and BookOrbit reviews kept the exact source passage across reflow and rejected stale undo. |
 
 Run `cargo test --locked -p sinopia --test device_parity` for the
 [shared trace](../platforms/desktop/tests/device_parity.rs). Local checks
@@ -95,8 +95,8 @@ passed for 236 default and 182 headless workspace tests, 54 Web tests,
 each of two builds and 28 standalone KOSync tests. Formatting, Clippy,
 portable builds, memory budgets and host reference comparisons passed.
 
-**Waveshare packaging changed.** The SDK's default app partition is too
-small. Use the [offline packaging check](../platforms/esp32/firmware/package_waveshare.py)
+**Packaging changed for the Waveshare ESP32-S3-ePaper-3.97.** The SDK's
+default app partition is too small. Use the [offline packaging check](../platforms/esp32/firmware/package_waveshare.py)
 and the [3 MiB development partition](../platforms/esp32/firmware/waveshare.csv).
 The integrated normal and calibration images were 2,204,304 and 2,125,152
 bytes. Both fit. No board was flashed.
@@ -107,10 +107,12 @@ font files remain desktop-only. The flash diagnostic and portable Kindle
 adapter retain size-only controls. The Linux desktop window restart check
 was outside this macOS run. Use [AGENTS.md](../AGENTS.md) for future assignments.
 
-## Round six · Kindle and Waveshare · integrated
+<a name="round-six--kindle-and-waveshare--integrated"></a>
+
+## Round six · Kindle and ESP32-S3 reader · integrated
 
 All nine sessions started at `a3e6cf2` and are integrated at `6f2a69d`.
-The shared baseline included the Waveshare restart trace. Integration also
+The shared baseline included the ESP32-S3 reader restart trace. Integration also
 included the new Kindle process restart check and browser test server.
 
 To replay the [shared scenario](../platforms/desktop/tests/device_parity.rs)
@@ -127,10 +129,10 @@ readable when statistics or dictionary files are missing or damaged.
 | Dictionaries | Bounded file-backed StarDict service in `sinopia-device/src/lexicon.rs`. | Validate in cancellable batches, retry safely and read only the selected definition. |
 | Library | Recent-first browsing in the storage shelf for Kindle. | Preserve five-file windows and all books across renames, duplicate files, stale records and rescans. |
 | Kindle | Connect the shelf, reader and shared tools in the filesystem simulator. | Check frame acknowledgement, summary, lookup, return, restart and the portable build. |
-| Hardware | Give the existing Waveshare button loop access to the same tools. | Preserve Aa and shelf shortcuts. Check input, cancellation, SD recovery, one framebuffer and both firmware builds. |
+| Hardware | Give the existing ESP32-S3 reader button loop access to the same tools. | Preserve Aa and shelf shortcuts. Check input, cancellation, SD recovery, one framebuffer and both firmware builds. |
 | Web | Export the current EPUB passage as a device-compatible progress file. | Check exact anchor after reflow, filename, explicit download and no automatic writes. |
 | Networking | Optional desktop OPDS import checks for device-bound EPUBs. | Use local fixtures. Reject incompatible books before publication while preserving regular imports. |
-| KOReader | Test reviewed restore and undo against Kindle and Waveshare filesystem hosts. | Reopen the actual saved passage on each host and reject intervening turns. Use synthetic evidence only. |
+| KOReader | Test reviewed restore and undo against the Kindle and ESP32-S3 reader filesystem hosts. | Reopen the actual saved passage on each host and reject intervening turns. Use synthetic evidence only. |
 | Integration | Shared tools controller, manifests, CLI, recent shelf adoption and cross-host verification. | Repeat the same trace on both adapters, enforce resource limits, run CI equivalents and merge reviewed commits locally. |
 
 ### Parity after round six
@@ -139,9 +141,9 @@ readable when statistics or dictionary files are missing or damaged.
 | --- | --- | --- |
 | [Shared tools](architecture.md#shared-filesystem-reading-tools) | Both hosts displayed the expected StarDict definition, returned to the same page, recorded one session and one turn, and reopened the enlarged page at the saved anchor. | Measure dictionary validation latency and memory on hardware. Both hosts used undated totals and size-only Aa in round six. |
 | [Kindle simulator](../platforms/kindle/README.md#try-the-directory-library) | Up opens tools. The shelf promotes up to four recent books by identity. PW5 and PW6 reopened the renamed book in a fresh process with the same anchor and pixels. | Verify physical input, display and suspend. Allow cancellation while the simulator validates a large dictionary. |
-| [Waveshare](../platforms/esp32/README.md#reading-tools) | Hold Up and Down together for 0.8 s. Button traces cover staggered releases, cancellation, display failure and SD restart. Both firmware configurations compiled. | Measure button response, SD latency, power loss recovery and panel refresh on the board. |
-| [Web](../platforms/web/README.md) and [Desktop](networking.md#stage-an-epub-for-kindle-or-waveshare) | Download the exact EPUB position from Aa. Stage a device-bound book with `--opds-device` and open it offline. | Transfer is manual. Check larger catalogs and the full range of device layouts. |
-| [KOReader and BookOrbit](../tools/koreader/kosync/HANDOFF.md#kindle-and-waveshare-filesystem-parity) | Both adapters reopened a reviewed passage after reflow, accepted valid undo and rejected stale undo after a turn. | Verify passage mapping with real clients before enabling live writes. |
+| [ESP32-S3 reader](../platforms/esp32/README.md#reading-tools) | Hold Up and Down together for 0.8 s. Button traces cover staggered releases, cancellation, display failure and SD restart. Both firmware configurations compiled. | Measure button response, SD latency, power loss recovery and panel refresh on the board. |
+| [Web](../platforms/web/README.md) and [Desktop](networking.md#stage-an-epub-for-kindle-or-the-esp32-s3-reader) | Download the exact EPUB position from Aa. Stage a device-bound book with `--opds-device` and open it offline. | Transfer is manual. Check larger catalogs and the full range of device layouts. |
+| [KOReader and BookOrbit](../tools/koreader/kosync/HANDOFF.md#kindle-and-esp32-s3-reader-filesystem-parity) | Both adapters reopened a reviewed passage after reflow, accepted valid undo and rejected stale undo after a turn. | Verify passage mapping with real clients before enabling live writes. |
 
 Local checks passed for 212 default and 164 headless workspace tests,
 51 Web tests, 12 Chromium cases repeated three times, 17 loopback
@@ -173,7 +175,7 @@ storage, network access and dictionary loading.
 | Reader Experience | Remember Web typography and theme, with per-book overrides. | Respect defaults, reset overrides, preserve the anchor and tolerate bad records or denied storage. |
 | Reading Statistics | Bring portable session accounting and a per-book summary to Web. | Count real turns once, exclude hidden and modal time, preserve checkpoints across restart and tolerate storage errors. |
 | Dictionaries | Local StarDict import and lookup on the visible Web page. | Use bounded cancellable validation, keep files local, handle Unicode and missing results and preserve the passage. |
-| Hardware | Resume a renamed SD book by identity and mark resumable books in the Waveshare library. | Avoid path trust, retain old saves and five-file windows, test replacement, failed refresh and both firmware builds. |
+| Hardware | Resume a renamed SD book by identity and mark resumable books in the ESP32-S3 reader library. | Avoid path trust, retain old saves and five-file windows, test replacement, failed refresh and both firmware builds. |
 | Kindle | Give the simulator a file-backed library and durable progress and type size. | Drive two books with directional input, restart after a rename and compare the resumed frame. Keep the base adapter portable. |
 | Networking | Bring OPDS browsing, search and import into the feature-enabled desktop command. | Use the existing bounded transport and loopback fixtures. Verify a downloaded book opens offline. |
 | KOReader | Apply and undo a reviewed remote passage through the shared progress store. | Test restart, local changes, invalid anchors, rejected evidence and failed writes using offline fixtures. |
@@ -186,12 +188,12 @@ storage, network access and dictionary loading.
 | [Desktop](../README.md#read-on-desktop) | Local reading, history, lookup and optional terminal OPDS import followed by offline rendering. | Catalog browsing inside the reader window and live sync. |
 | [Web](../README.md#read-in-the-browser) | Opt-in recent shelf, per-book settings, local dictionary and seven-day statistics. Chromium reopened the same passage and frame after reload. | Reopening the site still requires its assets. Dictionary files must be selected again in a new tab. |
 | [Kindle simulator](../platforms/kindle/README.md) | Five-file shelf, two-book restart and rename with durable size and position. | Recent ordering, statistics, lookup and physical display and input. |
-| [Waveshare](../platforms/esp32/README.md) | Button-driven shelf, resume indicators, saved size and rename recovery even when another book occupies the old name. | Measure actual SD scan latency, memory, buttons and panel behavior. Add statistics and lookup within those budgets. |
+| [ESP32-S3 reader](../platforms/esp32/README.md) | Button-driven shelf, resume indicators, saved size and rename recovery even when another book occupies the old name. | Measure actual SD scan latency, memory, buttons and panel behavior. Add statistics and lookup within those budgets. |
 | X4 Pro | Desktop and ESP32 host frame comparison at 480 × 800 in Mono1. | Confirm the board and panel, then run the offline flow on the device. |
 
 The integrated suite passed 164 default and 116 headless workspace tests,
 50 Web tests, and ten Chromium cases across two viewport sizes, repeated
-three times. Both Waveshare firmware configurations compiled. The Linux
+three times. Both ESP32-S3 reader firmware configurations compiled. The Linux
 native desktop restart job remains a separate CI check.
 
 The [KOReader prototype](../tools/koreader/kosync/HANDOFF.md) exercised
@@ -218,14 +220,14 @@ Work quotas count units and do not guarantee wall-clock latency.
 | Dictionaries | Support resumable StarDict index validation with bounded batches. | Check cancellation, malformed entries at a boundary, identical lookup results and memory bounds. |
 | KOReader Compatibility | Extract portable sync review decisions behind the optional sync feature. | Reuse in the host prototype. Preserve stale, ambiguous and unverified review gates and explicit push. |
 | Networking | Extract portable OPDS query and search policy behind the optional OPDS feature. | Exercise bounds and encoding without HTTP. Reuse in desktop and preserve origin and credential rules. |
-| Hardware | Use shared limits, refresh and persistence decisions on Waveshare. | Preserve physical button mappings, skip no-op refreshes and save after successful display. Test SD recovery and both firmware builds. |
+| Hardware | Use shared limits, refresh and persistence decisions on the ESP32-S3 reader. | Preserve physical button mappings, skip no-op refreshes and save after successful display. Test SD recovery and both firmware builds. |
 | Web | Adopt shared navigation and bounded indexing in WASM. | Keep chapter jumps, restoration, responsive reflow, text accessibility and browser tests. Distinguish jumps from turns and cancel stale indexing. |
 | Kindle | Build a host-testable adapter for Paperwhite profiles with replaceable display and input. | Render a fixture, turn, adjust size, resume and exit. Compare with desktop. Document real-device prerequisites separately. |
 | Integration | Own reader contracts, budgets, CLI and cross-adapter regression tests. | Check two Mono1 orientations, shared action traces, constrained heap, bare metal, WASM, desktop and firmware builds. |
 
 ### What passed and what remains
 
-Desktop, Web, Waveshare and the [Kindle simulator](../platforms/kindle/README.md)
+Desktop, Web, the ESP32-S3 reader and the [Kindle simulator](../platforms/kindle/README.md)
 share the [reading decisions](architecture.md#what-runs-today). Desktop has
 the most complete interface. Shared policy alone does not put the library,
 statistics, dictionary or sync screens on every platform.
@@ -238,7 +240,7 @@ statistics, dictionary or sync screens on every platform.
   browser before release.
 - Both Paperwhite profiles matched desktop exports on open, turn, size
   change and resume in Gray8 and Mono1. All four ESP32 host reference
-  frames matched. Both Waveshare firmware configurations compiled.
+  frames matched. Both ESP32-S3 reader firmware configurations compiled.
 - The [memory benchmark](architecture.md#memory-regression-checks) measured
   174 KiB peak live Rust heap for turn, menu and reflow with both 64 KiB
   and 4 MiB chapters. Verify stack, heap fragmentation, display latency
@@ -270,7 +272,7 @@ up a word. See [desktop controls](../README.md#desktop-controls) for setup.
 | Reading Statistics | Show a dated seven-day reading summary for the current book alongside all-time totals. | Verify day boundaries, missing dates, no double counting after restart and legibility in both Mono1 orientations. |
 | Dictionaries | Search several local StarDict dictionaries in configured order with a bounded fallback chain. | Keep the single-file setting working. Test priority, a miss, a damaged first dictionary, a hit in the second and dismissal without a turn or time charge. |
 | Networking | Add OPDS catalog search to the desktop example using advertised search links. | Exercise encoded queries, paginated results, import, unsupported feeds and origin restrictions on a local server. |
-| Hardware | Remember type size separately per book on Waveshare microSD, using the old global size as a fallback. | Switch books, reboot, rename a file and recover from missing or damaged settings. Preserve progress and the bounded directory window. Build both Waveshare configurations. |
+| Hardware | Remember type size separately per book on the ESP32-S3 reader's microSD card, using the old global size as a fallback. | Switch books, reboot, rename a file and recover from missing or damaged settings. Preserve progress and the bounded directory window. Build both ESP32-S3 reader configurations. |
 
 ### Integration results
 
@@ -280,7 +282,7 @@ up a word. See [desktop controls](../README.md#desktop-controls) for setup.
 - [OPDS search](networking.md) and [KOSync progress](../tools/koreader/kosync/HANDOFF.md)
   passed local fixture tests. The whole-book calculation counts normalized
   Unicode scalar values. Live service and real-client passage checks remain open.
-- Both [Waveshare firmware builds](../platforms/esp32/README.md) passed.
+- Both [ESP32-S3 reader firmware builds](../platforms/esp32/README.md) passed.
   The host benchmark used 50.3 KiB for a five-file window over 1,000 EPUBs.
   Check per-book size and resume on a physical card and panel before rollout.
 - The temporary dictionary assignment for `progress.rs` ended with this
@@ -290,7 +292,7 @@ up a word. See [desktop controls](../README.md#desktop-controls) for setup.
 
 The desktop library now opens books with shared typography, per-book
 statistics and offline dictionary lookup. See the [desktop controls](../README.md#desktop-controls).
-Waveshare uses the same list renderer and a five-file directory window.
+The ESP32-S3 reader uses the same list renderer and a five-file directory window.
 Both firmware builds passed. Verification on a physical board remains open.
 
 The [OPDS importer](networking.md) runs as an opt-in desktop example.
@@ -302,7 +304,7 @@ validation, live interoperability and the tailnet trial remain open.
 Round two started at `fe3f502`. Round one delivered the desktop Aa
 menu and reflow, a [paged catalog](../crates/sinopia-storage/src/library/mod.rs),
 [session accounting](../crates/sinopia-statistics/HANDOFF.md) and an
-[offline KOReader probe](../tools/koreader/VALIDATION.md). Waveshare now
+[offline KOReader probe](../tools/koreader/VALIDATION.md). The ESP32-S3 reader now
 has button navigation, microSD EPUB streaming, per-book resume and saved
 type size in the [adapter](../platforms/esp32/README.md). Hardware
 validation is tracked separately from simulator and host tests.
@@ -311,13 +313,13 @@ validation is tracked separately from simulator and host tests.
 
 | Owner | Round two deliverable | Demonstration before merge |
 | --- | --- | --- |
-| **A · Reader Experience** | Persist desktop typeface, size, margins and line spacing. Extend Aa and the reusable controls in `sinopia-core`. Preserve the current Waveshare control API and labels. | Apply and cancel changes, restart, and remove the selected font. The same passage stays visible, with the bundled font as fallback. CLI overrides and headless exports remain predictable. |
+| **A · Reader Experience** | Persist desktop typeface, size, margins and line spacing. Extend Aa and the reusable controls in `sinopia-core`. Preserve the current control API and labels on the ESP32-S3 reader. | Apply and cancel changes, restart, and remove the selected font. The same passage stays visible, with the bundled font as fallback. CLI overrides and headless exports remain predictable. |
 | **B · Library** | Open a directory in an interactive desktop library. Use incremental scans, paged navigation, title/author ordering and Continue Reading. Open a book and return to the focused row in the same window. | Open two books, rename one, restart, then reopen the most recent book at its passage. A missing directory or broken book leaves the list usable. |
 | **C · KOReader Compatibility** | Validate a real client if available. Implement KOSync request and response handling, file matching, pull-before-push and explicit conflict decisions with a local test server or fake transport. | Exercise both directions, stale and ambiguous positions, offline retry and rejected credentials. Distinguish captured client evidence from synthetic fixtures. Keep writes to real servers disabled. |
 | **D · Reading Statistics** | Connect desktop reading events to the statistics store and a per-book summary showing sessions, turns, active time, today and undated time. | Time one reading session across menus, reflow, suspend and close. Restart and verify no double count. A storage error must leave page turns usable. |
 | **E · Dictionaries** | Add button-driven word selection, bounded offline lookup in an uncompressed StarDict subset and a dismissible definition view. Use a tiny generated dictionary in tests. | Select a word with punctuation or combining marks. Test missing and damaged entries. Closing the definition restores the passage without a turn or progress write. |
 | **F · Networking** | Provide a desktop HTTP(S) adapter, BookOrbit OPDS navigation and validated EPUB downloads. Document host Tailscale access and the feasibility of native ESP32 support. | Use local fixtures to browse two catalog pages, import one book byte-for-byte and interrupt another download. No partial book should appear. Test timeout, access denial and unavailable routes. |
-| **Hardware · X4 Pro support** | Continue the active Waveshare microSD library and physical button work. Keep scanning and page memory bounded on large cards. | Browse, open, turn, return and resume with buttons. Measure memory, handle missing media and distinguish simulated results from physical checks. |
+| **Hardware · X4 Pro support** | Continue work on the ESP32-S3 reader's microSD library and physical buttons. Keep scanning and page memory bounded on large cards. | Browse, open, turn, return and resume with buttons. Measure memory, handle missing media and distinguish simulated results from physical checks. |
 
 ### Parallel development and handoffs
 
@@ -328,7 +330,7 @@ and tests completed branches as they arrive. Independent changes can land
 while work on other features continues.
 
 For the offline milestone, test directory and single-file startup,
-browser and headless output, and Waveshare behavior together. For sync,
+browser and headless output, and ESP32-S3 reader behavior together. For sync,
 exchange method, URL, headers, bounded request body and response status,
 headers and bytes at the transport boundary. Use a fake sender until the
 local service is ready.
@@ -403,7 +405,7 @@ The 48,000-byte limit covers the frame alone. Track additional heap and
 storage separately. Run the [existing CI checks](../.github/workflows/ci.yml)
 and include new portable code in the bare-metal check.
 
-| Once hardware provides | Replay on Waveshare |
+| Once hardware provides | Replay on the ESP32-S3 reader |
 | --- | --- |
 | Display and buttons | Navigate Aa, a sample list and a definition without touch. Check clipping, refresh count and button latency. |
 | SD and sleep/wake | Repeat the offline milestone across sleep and reboot, then try missing media, a missing font and interrupted writes. |
