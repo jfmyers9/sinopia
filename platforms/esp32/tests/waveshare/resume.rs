@@ -16,6 +16,8 @@ use std::{fs, iter::repeat_n, path::Path};
 
 #[path = "overview.rs"]
 mod overview;
+#[path = "sync.rs"]
+mod sync;
 
 const UP: Button = Button::Page(Input::Previous);
 const DOWN: Button = Button::Page(Input::Next);

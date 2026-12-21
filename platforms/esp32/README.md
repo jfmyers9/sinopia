@@ -190,6 +190,44 @@ with long UTF-8 names. The [reading session](src/sdcard.rs) streams from
 a seekable file. The [library browser](src/sdcard/library.rs) releases its
 rows and directory cursor when you return to reading.
 
+### Review KOSync or BookOrbit progress on a computer
+
+The computer handles the service connection, credentials and review.
+The Waveshare reader stays offline and reads its usual position file
+when it next opens the book. This workflow requires the desktop
+[sync example](../desktop/examples/sync/main.rs) with host review support.
+
+1. Open the EPUB on the board, turn a page and wait for the refresh and
+   successful save. The review needs an existing `<BookId>.position`.
+   Power off before removing the card.
+2. Mount the card on the computer. Close any other reader using this save
+   and keep the board off until the review is complete. Use the exact EPUB
+   from the card and the card's `Sinopia` directory as `STATE_DIR`.
+   Leave the position, backup and staging files together.
+3. From the repository root, use the following command format. Replace
+   `SERVICE` with `kosync` or `bookorbit` and `ORIGIN` with the service's
+   HTTPS origin. Supply credentials only on the computer. Keep `--fat`
+   for the SD card. The optional `MAP` is a client-verified passage map
+   for this EPUB. Omit the brackets when supplying it.
+
+   ```sh
+   cargo run -p sinopia --no-default-features --features networking --example sync -- \
+     SERVICE ORIGIN EPUB STATE_DIR [MAP] --fat
+   ```
+
+4. Compare the passages before accepting a change. Keep local progress
+   if the pointer is unknown, the match is ambiguous or only a percentage
+   is available. A verified mapping is required to transfer a passage.
+5. Finish the review, safely eject the card and reinsert it with the
+   board off. Restart and open the same EPUB. Check the passage before
+   turning a page. A transferred byte can fall inside the displayed page.
+   The next successful turn replaces it with the new page's anchor.
+
+The [offline restart test](tests/waveshare/sync.rs) exercises the FAT
+write and device reopen with a temporary card directory and a simulated
+display. It checks the exact passage, backup, font settings and turn count
+without contacting either service.
+
 ### Read with the side buttons
 
 | Gesture | Reading | Aa on microSD | Library |
