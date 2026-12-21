@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Run against the built desktop example, with simulated captures on loopback."""
 
 import hashlib
@@ -18,7 +19,9 @@ REMOTE = "/body/DocFragment[2]/body/p[1]/em/text().0"
 PASSWORD = "disposable password"
 KEY = hashlib.md5(PASSWORD.encode()).hexdigest()
 ROOT = Path(__file__).resolve().parents[3]
-BINARY = Path(os.getenv("CARGO_TARGET_DIR", ROOT / "target")) / "debug/examples/sync"
+EPUB = Path(os.getenv("SINOPIA_TEST_EPUB", ROOT / "examples/the-tide-clock.epub"))
+CARGO_BINARY = Path(os.getenv("CARGO_TARGET_DIR", ROOT / "target")) / "debug/examples/sync"
+BINARY = Path(os.getenv("SINOPIA_TEST_SYNC_BINARY", CARGO_BINARY))
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -55,7 +58,7 @@ class SyncReview(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.epub = self.root / "book.epub"
-        self.epub.write_bytes((ROOT / "examples/the-tide-clock.epub").read_bytes())
+        self.epub.write_bytes(EPUB.read_bytes())
         self.save = self.root / f"{BOOK}.position"
         self.save.write_bytes(b"2:1:439")
         self.mapping = self.root / "test.tsv"

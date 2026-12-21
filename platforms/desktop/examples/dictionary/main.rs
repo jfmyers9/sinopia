@@ -151,6 +151,9 @@ fn run(args: &[OsString]) -> Result<Option<String>> {
 }
 
 fn execute() -> Result<ExitCode> {
+    if let Some(dir) = env::var_os("BUILD_WORKING_DIRECTORY") {
+        env::set_current_dir(dir)?;
+    }
     let args: Vec<_> = env::args_os().skip(1).take(5).collect();
     let Some(text) = run(&args)? else {
         eprintln!("No definition found.");

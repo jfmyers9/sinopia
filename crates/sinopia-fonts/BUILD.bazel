@@ -1,0 +1,45 @@
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library")
+load("//:rust_deps.bzl", "rust_deps")
+
+filegroup(
+    name = "faces",
+    srcs = glob(["fonts/*.ttf"]),
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//platforms/kindle:__pkg__",
+        "//platforms/web:__pkg__",
+    ],
+)
+
+filegroup(
+    name = "license",
+    srcs = ["fonts/LICENSE"],
+    visibility = ["//platforms/web:__pkg__"],
+)
+
+rust_library(
+    name = "sinopia_fonts",
+    srcs = ["src/lib.rs"],
+    compile_data = [":faces"],
+    rustc_flags = ["-Funsafe-code"],
+    visibility = [
+        "//crates/sinopia-device:__pkg__",
+        "//platforms/desktop:__pkg__",
+        "//platforms/esp32:__pkg__",
+        "//platforms/kindle:__pkg__",
+        "//platforms/web:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
+    ],
+    deps = rust_deps(),
+)
+
+filegroup(
+    name = "firmware_sources",
+    srcs = ["Cargo.toml", ":faces"] + glob(["src/**/*.rs"]),
+    visibility = ["//platforms/esp32/firmware:__pkg__"],
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_fonts",
+)

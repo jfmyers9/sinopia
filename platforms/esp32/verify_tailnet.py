@@ -19,11 +19,15 @@ def main():
     for key in ("SINOPIA_OPDS_PASSWORD", "SINOPIA_SYNC_PASSWORD", "TS_AUTHKEY"):
         env[key] = "sinopia-host-only-fixture"
     env["SINOPIA_STAGED_EPUB"] = str(path)
-    result = subprocess.run([
+    harness = os.environ.get("SINOPIA_TEST_WAVESHARE")
+    command = [harness] if harness else [
         "cargo", "test", "--locked", "--offline", "-p", "sinopia-esp32",
-        "--features", "sdcard", "--test", "waveshare", "--", "--exact",
-        "resume::tailnet::staged_tide_clock", "--nocapture",
-    ], cwd=ROOT, env=env, stdout=subprocess.PIPE)
+        "--features", "sdcard", "--test", "waveshare", "--",
+    ]
+    result = subprocess.run(
+        [*command, "--exact", "resume::tailnet::staged_tide_clock", "--nocapture"],
+        cwd=ROOT, env=env, stdout=subprocess.PIPE,
+    )
     # Cargo also succeeds when a renamed test no longer matches the filter.
     if result.returncode or b"Verified external Waveshare EPUB" not in result.stdout:
         raise SystemExit("Waveshare staged EPUB verification failed")

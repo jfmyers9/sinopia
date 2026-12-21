@@ -1,0 +1,30 @@
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library")
+load("//:rust_deps.bzl", "rust_deps")
+
+rust_library(
+    name = "tinyzip",
+    srcs = glob(["src/**/*.rs"]),
+    compile_data = ["README.md"],
+    rustc_flags = ["-Funsafe-code"],
+    # FileReader must implement the very same Reader trait as core uses.
+    crate_features = select({
+        "@platforms//os:none": [],
+        "//conditions:default": ["std"],
+    }),
+    visibility = [
+        "//crates/sinopia-core:__pkg__",
+        "//crates/sinopia-storage:__pkg__",
+    ],
+    deps = rust_deps(),
+)
+
+filegroup(
+    name = "firmware_sources",
+    srcs = ["Cargo.toml", "README.md"] + glob(["src/**/*.rs"]),
+    visibility = ["//crates/sinopia-core:__pkg__"],
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":tinyzip",
+)

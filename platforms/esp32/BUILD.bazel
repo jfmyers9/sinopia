@@ -1,0 +1,118 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//:rust_deps.bzl", "rust_deps")
+
+rust_library(
+    name = "sinopia_esp32",
+    srcs = glob(["src/**/*.rs"]),
+    compile_data = ["//:sample_book"],
+    rustc_flags = ["-Funsafe-code"],
+    deps = rust_deps(),
+)
+
+rust_library(
+    name = "sdcard",
+    testonly = True,
+    srcs = glob(["src/**/*.rs"]),
+    compile_data = ["//:sample_book"],
+    crate_features = ["sdcard"],
+    crate_name = "sinopia_esp32",
+    rustc_flags = ["-Funsafe-code"],
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
+    ],
+    deps = rust_deps(["sdcard"]),
+)
+
+rust_binary(
+    name = "packed",
+    srcs = ["examples/packed.rs"],
+    rustc_flags = ["-Funsafe-code"],
+    deps = [":sinopia_esp32"],
+)
+
+rust_test(
+    name = "sample",
+    size = "small",
+    crate = ":sinopia_esp32",
+)
+
+rust_test(
+    name = "sdcard_unit",
+    size = "small",
+    crate = ":sdcard",
+    crate_features = ["sdcard"],
+)
+
+rust_test(
+    name = "buttons",
+    size = "small",
+    srcs = ["tests/waveshare.rs"],
+    rustc_flags = ["-Funsafe-code"],
+    deps = [":sinopia_esp32"] + rust_deps(only = ["sinopia-core"]),
+)
+
+_SD_TEST_DEPS = [":sdcard"] + rust_deps(["sdcard"], only = ["sinopia-core", "sinopia-storage"])
+
+rust_test(
+    name = "sdcard_tests",
+    srcs = ["tests/sdcard.rs", "tests/support/card.rs"],
+    compile_data = ["//:sample_book"],
+    crate_features = ["sdcard"],
+    crate_root = "tests/sdcard.rs",
+    rustc_flags = ["-Funsafe-code"],
+    deps = _SD_TEST_DEPS,
+)
+
+# The shelf verifier also runs one exact case with its own staged download.
+rust_test(
+    name = "waveshare",
+    srcs = glob(["tests/waveshare/*.rs"]) + ["tests/support/card.rs", "tests/waveshare.rs"],
+    compile_data = ["//:sample_book"],
+    crate_features = ["sdcard"],
+    crate_root = "tests/waveshare.rs",
+    data = ["verify_tailnet.py", "//:sample_book", "//:sample_dictionary"],
+    rustc_env = {"CARGO_MANIFEST_DIR": "platforms/esp32"},
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//tools/tailnet:__pkg__"],
+    deps = _SD_TEST_DEPS + rust_deps(["sdcard"], only = ["sinopia-device", "sinopia-fonts"]),
+)
+
+_VERIFY_DATA = [
+    ":packed",
+    "//:sample_book",
+    "//platforms/desktop:reference_renderer",
+]
+
+_VERIFY_ENV = {
+    "SINOPIA_TEST_DESKTOP": "$(rootpath //platforms/desktop:reference_renderer)",
+    "SINOPIA_TEST_PACKED": "$(rootpath :packed)",
+}
+
+sh_test(
+    name = "verify",
+    size = "small",
+    srcs = ["verify.py"],
+    data = _VERIFY_DATA,
+    env = _VERIFY_ENV,
+)
+
+sh_test(
+    name = "qemu",
+    srcs = ["qemu_test.sh"],
+    data = _VERIFY_DATA + ["verify.py", "//platforms/esp32/firmware:boot_files"],
+    env = _VERIFY_ENV,
+    tags = ["local", "manual", "no-cache"],
+)
+
+filegroup(
+    name = "firmware_sources",
+    srcs = ["Cargo.toml"] + glob(["src/**/*.rs"]),
+    visibility = ["//platforms/esp32/firmware:__pkg__"],
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_esp32",
+)

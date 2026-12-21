@@ -1,5 +1,7 @@
 # Headless Paperwhite adapter
 
+See the [Bazel host builds and tests](../../docs/bazel.md#esp32-and-kindle-host-builds).
+
 Run from the repository root with the locked dependencies available locally.
 
 ```sh

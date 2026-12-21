@@ -6,6 +6,14 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { crc32, deflateRawSync } from 'node:zlib';
 
+function desktop(args, options) {
+  const binary = process.env.SINOPIA_TEST_DESKTOP;
+  if (binary) return execFileSync(binary, args, options);
+  return execFileSync('cargo', [
+    'run', '--quiet', '--locked', '-p', 'sinopia', '--no-default-features', '--', ...args,
+  ], options);
+}
+
 const out = resolve(process.env.CARGO_TARGET_DIR || 'target', 'web');
 const { EpubCache } = await import(pathToFileURL(resolve(out, 'cache.mjs')));
 const { initSync, Reader, EpubBook } = await import(pathToFileURL(resolve(out, 'sinopia_web.js')));
@@ -19,9 +27,8 @@ test('WASM matches every desktop X4 Pro page byte for byte', () => {
   assert.equal(reader.turn(false), false);
   let source = '';
   for (let page = 1; page <= 3; page++) {
-    const pgm = execFileSync('cargo', [
-      'run', '--quiet', '--locked', '-p', 'sinopia', '--no-default-features',
-      '--', path, '--profile', 'x4-pro', '--page', String(page), '--output', '-',
+    const pgm = desktop([
+      path, '--profile', 'x4-pro', '--page', String(page), '--output', '-',
     ]);
     const pixels = Buffer.from(reader.render());
     assert.equal(reader.page, page);
@@ -57,9 +64,8 @@ test('both formats match desktop Sans at X4 Pro geometry and fall back to the or
     assert.ok(!sans.equals(original));
     const wide = pixels('sans', 48);
     assert.ok(!wide.equals(sans));
-    const pgm = execFileSync('cargo', [
-      'run', '--quiet', '--locked', '-p', 'sinopia', '--no-default-features',
-      '--', path, '--profile', 'x4-pro', '--font', 'crates/sinopia-fonts/fonts/LiberationSans-Regular.ttf',
+    const pgm = desktop([
+      path, '--profile', 'x4-pro', '--font', 'crates/sinopia-fonts/fonts/LiberationSans-Regular.ttf',
       '--font-size', '24', '--margin', '48', '--line-gap', '9', '--page', '1', '--output', '-',
     ]);
     assert.ok(pgm.equals(Buffer.concat([Buffer.from('P5\n480 800\n255\n'), wide])), ext);
@@ -80,9 +86,8 @@ test('both bundled faces match desktop EPUB pages on all four panel profiles', (
       const reader = book.layout(width, height, size, 28, 9, 0, face);
       for (const page of [1, 2]) {
         if (page === 2) assert.ok(reader.turn(true));
-        const expected = execFileSync('cargo', [
-          'run', '--quiet', '--locked', '-p', 'sinopia', '--no-default-features',
-          '--', path, '--profile', name, '--typeface', face, '--margin', '28',
+        const expected = desktop([
+          path, '--profile', name, '--typeface', face, '--margin', '28',
           '--line-gap', '9', '--page', String(page), '--output', '-',
         ], { maxBuffer: width * height + 1024 });
         const actual = Buffer.concat([header, Buffer.from(reader.render())]);
@@ -137,9 +142,8 @@ test('on-demand EPUB chapters match global desktop exports in both directions', 
     const count = reader.index_more(100);
     let chapter = '';
     for (let page = 1; page <= count; page++) {
-      const pgm = execFileSync('cargo', [
-        'run', '--quiet', '--locked', '-p', 'sinopia', '--no-default-features',
-        '--', path, '--page', String(pages.length + 1), '--output', '-',
+      const pgm = desktop([
+        path, '--page', String(pages.length + 1), '--output', '-',
       ]);
       assert.equal(reader.page, page);
       assert.equal(reader.start, Buffer.byteLength(chapter));

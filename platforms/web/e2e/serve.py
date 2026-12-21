@@ -1,4 +1,6 @@
-"""Serve the built reader to the local Playwright browsers."""
+#!/usr/bin/env python3
+"""Serve the built reader over loopback."""
+import argparse
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -9,6 +11,11 @@ class TestServer(ThreadingHTTPServer):
 
 
 if __name__ == "__main__":
-    handler = partial(SimpleHTTPRequestHandler, directory="target/web")
-    with TestServer(("127.0.0.1", 8045), handler) as server:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", default="target/web")
+    parser.add_argument("--port", type=int, default=8045)
+    args = parser.parse_args()
+    handler = partial(SimpleHTTPRequestHandler, directory=args.directory)
+    with TestServer(("127.0.0.1", args.port), handler) as server:
+        print(f"Serving Sinopia at http://127.0.0.1:{server.server_port}/", flush=True)
         server.serve_forever()

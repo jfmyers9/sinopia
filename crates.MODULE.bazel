@@ -1,0 +1,43 @@
+# Generated from packages.bzl by bazel run //:sync. Do not edit.
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+
+crate.spec(repositories = ["crates"], package = "ab_glyph", version = "0.2.33", default_features = False, features = ["libm"])
+crate.spec(repositories = ["crates"], package = "unicode-segmentation", version = "1.12")
+crate.spec(repositories = ["crates"], package = "crc32fast", version = "1.5", default_features = False)
+crate.spec(repositories = ["crates"], package = "miniz_oxide", version = "0.9", default_features = False, features = ["with-alloc"])
+crate.spec(repositories = ["crates"], package = "percent-encoding", version = "2.3", default_features = False, features = ["alloc"])
+crate.spec(repositories = ["crates"], package = "xmlparser", version = "0.13.6", default_features = False)
+crate.from_specs(
+    name = "crates",
+    cargo_lockfile = "//:Cargo.Bazel.lock",
+)
+use_repo(crate, "crates")
+
+crate.spec(repositories = ["desktop"], package = "time", version = "0.3.55", features = ["local-offset"])
+crate.spec(repositories = ["desktop"], package = "base64", version = "0.23")
+crate.spec(repositories = ["desktop"], package = "ctrlc", version = "3.5")
+crate.spec(repositories = ["desktop"], package = "roxmltree", version = "0.21")
+crate.spec(repositories = ["desktop"], package = "tempfile", version = "3")
+crate.spec(repositories = ["desktop"], package = "ureq", version = "3.4", default_features = False, features = ["rustls"])
+crate.spec(repositories = ["desktop"], package = "url", version = "2.5")
+crate.spec(repositories = ["desktop"], package = "softbuffer", version = "0.4.6", default_features = False, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"])
+crate.spec(repositories = ["desktop"], package = "winit", version = "0.30.12")
+crate.spec(repositories = ["desktop"], package = "allocation-counter", version = "0.8")
+crate.spec(repositories = ["desktop"], package = "md5", version = "0.8")
+crate.spec(repositories = ["desktop"], package = "serde", version = "1", features = ["derive"])
+crate.spec(repositories = ["desktop"], package = "serde_json", version = "1")
+crate.from_specs(
+    name = "desktop",
+    cargo_lockfile = "//:Cargo.desktop.lock",
+)
+use_repo(crate, "desktop")
+
+crate.spec(repositories = ["web"], package = "wasm-bindgen", version = "=0.2.129")
+crate.from_specs(
+    name = "web",
+    cargo_lockfile = "//:Cargo.web.lock",
+)
+use_repo(crate, "web")
+
+bindgen_cli = use_repo_rule("//platforms/web:repositories.bzl", "bindgen_cli")
+bindgen_cli(name = "bindgen_cli", version = "0.2.129")

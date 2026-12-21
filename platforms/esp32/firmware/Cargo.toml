@@ -1,4 +1,4 @@
-# Keep Xtensa's build-std and ESP-IDF dependencies out of host builds.
+# Generated from packages.bzl by bazel run //:sync. Do not edit.
 [workspace]
 
 [package]
@@ -7,6 +7,10 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 license = "MIT"
+
+[features]
+dump-frame = []
+waveshare = ["sinopia-esp32/sdcard"]
 
 [dependencies]
 sinopia-core = { path = "../../../crates/sinopia-core" }
@@ -23,9 +27,3 @@ esp_idf_install_clang = false
 [profile.release]
 opt-level = "s"
 debug = 1
-
-[features]
-# Print a complete, lossless frame for the desktop comparison script.
-dump-frame = []
-# Drive the onboard SSD1677 and ALDO3 rail on ESP32-S3-ePaper-3.97 only.
-waveshare = ["sinopia-esp32/sdcard"]

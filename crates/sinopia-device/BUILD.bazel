@@ -1,0 +1,38 @@
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
+load("//:rust_deps.bzl", "rust_deps")
+
+rust_library(
+    name = "sinopia_device",
+    testonly = True,
+    srcs = glob(["src/**/*.rs"]),
+    rustc_flags = ["-Funsafe-code"],
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//platforms/esp32:__pkg__",
+        "//platforms/kindle:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
+    ],
+    deps = rust_deps(),
+)
+
+filegroup(
+    name = "firmware_sources",
+    srcs = ["Cargo.toml"] + glob(["src/**/*.rs"]),
+    visibility = ["//platforms/esp32/firmware:__pkg__"],
+)
+
+rust_test(
+    name = "device_tests",
+    crate = ":sinopia_device",
+    compile_data = [
+        "//:sample_book",
+        "//:sample_text",
+        "//crates/sinopia-core:test_epub",
+        "//crates/sinopia-core:test_font",
+    ],
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_device",
+)

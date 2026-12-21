@@ -29,6 +29,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     const FONT: &[u8] = sinopia_fonts::SERIF;
     const USAGE: &str = "expected pw5|pw6 BOOKS_DIRECTORY STATE_DIRECTORY";
+    // Keep the books and writable state relative to the bazel run caller.
+    if let Some(directory) = env::var_os("BUILD_WORKING_DIRECTORY") {
+        env::set_current_dir(directory)?;
+    }
     let mut args = env::args_os().skip(1);
     let profile = match args.next().as_deref().and_then(|s| s.to_str()) {
         Some("pw5") => PW5,

@@ -1,3 +1,4 @@
+# Generated from packages.bzl by bazel run //:sync. Do not edit.
 [package]
 name = "sinopia"
 description = "A desktop EPUB and plain-text reader with headless page export"
@@ -26,9 +27,9 @@ base64 = { version = "0.23", optional = true }
 ctrlc = { version = "3.5", optional = true }
 roxmltree = { version = "0.21", optional = true }
 tempfile = { version = "3", optional = true }
-ureq = { version = "3.4", optional = true, default-features = false, features = ["rustls"] }
+ureq = { version = "3.4", default-features = false, features = ["rustls"], optional = true }
 url = { version = "2.5", optional = true }
-softbuffer = { version = "0.4.6", optional = true, default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+softbuffer = { version = "0.4.6", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"], optional = true }
 winit = { version = "0.30.12", optional = true }
 
 [dev-dependencies]

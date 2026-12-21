@@ -1,0 +1,13 @@
+# Apple's C++ helpers otherwise select 10.11, below Rust's macOS minimum.
+build --macos_minimum_os=11.0
+
+# Optional local Xtensa builds use espup, rustup, ldproxy and Espressif QEMU.
+build:esp --action_env=HOME --action_env=PATH --action_env=LIBCLANG_PATH
+build:esp --action_env=SINOPIA_ESP_TOOLS
+test:esp --test_env=PATH
+
+build:clippy --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+build:clippy --output_groups=+clippy_checks
+build:clippy --@rules_rust//rust/settings:clippy_flag=-Dwarnings
+build:fmt --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
+build:fmt --output_groups=+rustfmt_checks

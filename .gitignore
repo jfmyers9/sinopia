@@ -1,2 +1,8 @@
 /target/
 .DS_Store
+
+# Bazel output symlinks
+/bazel-*
+
+# Local rust-analyzer paths
+/rust-project.json

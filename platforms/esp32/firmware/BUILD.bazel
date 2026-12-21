@@ -1,0 +1,43 @@
+# ESP-IDF's build scripts and Xtensa build-std require the esp Rust toolchain.
+# Keep these actions out of host-only wildcard builds.
+_VARIANTS = ["headless", "dump-frame", "waveshare", "waveshare-dump"]
+
+genrule(
+    name = "firmware",
+    srcs = glob(["src/**/*.rs"]) + [
+        ".cargo/config.toml",
+        "Cargo.lock",
+        "Cargo.toml",
+        "build.rs",
+        "package_waveshare.py",
+        "qemu.py",
+        "sdkconfig.defaults",
+        "waveshare.csv",
+        "//:Cargo.toml",
+        "//:sample_book",
+        "//crates/sinopia-core:firmware_sources",
+        "//crates/sinopia-device:firmware_sources",
+        "//crates/sinopia-fonts:firmware_sources",
+        "//crates/sinopia-reader:firmware_sources",
+        "//crates/sinopia-statistics:firmware_sources",
+        "//crates/sinopia-storage:firmware_sources",
+        "//platforms/esp32:firmware_sources",
+    ],
+    outs = [
+        variant + "/" + artifact
+        for variant in _VARIANTS
+        for artifact in ["sinopia-s3", "bootloader.bin", "partition-table.bin", "app.bin"]
+    ] + ["dump-frame/qemu.bin"],
+    cmd = "python3 $(location build_images.py) $(@D) $(SRCS)",
+    local = True,
+    tags = ["manual", "no-cache"],
+    tools = ["build_images.py"],
+)
+
+filegroup(
+    name = "boot_files",
+    testonly = True,
+    srcs = ["dump-frame/qemu.bin", "qemu.py"],
+    tags = ["manual"],
+    visibility = ["//platforms/esp32:__pkg__"],
+)

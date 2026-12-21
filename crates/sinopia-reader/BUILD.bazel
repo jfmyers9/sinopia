@@ -1,0 +1,77 @@
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
+load("//:rust_deps.bzl", "rust_deps")
+
+rust_library(
+    name = "sinopia_reader",
+    srcs = glob(["src/**/*.rs"]),
+    rustc_flags = ["-Funsafe-code"],
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//platforms/esp32:__pkg__",
+        "//platforms/kindle:__pkg__",
+        "//platforms/web:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
+    ],
+    deps = rust_deps(),
+)
+
+rust_test(
+    name = "reader_tests",
+    size = "small",
+    crate = ":sinopia_reader",
+    crate_features = [
+        "opds",
+        "sync",
+    ],
+)
+
+rust_test(
+    name = "session",
+    size = "small",
+    srcs = ["tests/session.rs"],
+    compile_data = ["//crates/sinopia-core:test_font"],
+    rustc_flags = ["-Funsafe-code"],
+    deps = [":sinopia_reader"] + rust_deps(),
+)
+
+# Match the feature set of each service consumer without enabling either
+# service for the default reader or the device adapters.
+rust_library(
+    name = "opds",
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = ["opds"],
+    crate_name = "sinopia_reader",
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//platforms/desktop:__pkg__"],
+    deps = rust_deps(["opds"]),
+)
+
+rust_library(
+    name = "sync",
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = ["sync"],
+    crate_name = "sinopia_reader",
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//tools/koreader/kosync:__pkg__"],
+    deps = rust_deps(["sync"]),
+)
+
+filegroup(
+    name = "firmware_sources",
+    srcs = ["Cargo.toml"] + glob(["src/**/*.rs"]),
+    visibility = ["//platforms/esp32/firmware:__pkg__"],
+)
+
+rust_library(
+    name = "all_features",
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = ["opds", "sync"],
+    crate_name = "sinopia_reader",
+    rustc_flags = ["-Funsafe-code"],
+    deps = rust_deps(["opds", "sync"]),
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_reader",
+)

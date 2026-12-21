@@ -1,3 +1,4 @@
+# Generated from packages.bzl by bazel run //:sync. Do not edit.
 [package]
 name = "sinopia-statistics"
 description = "Portable local reading session accounting for Sinopia"

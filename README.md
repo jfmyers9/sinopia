@@ -101,7 +101,11 @@ See the [v0.1.0 GitHub release](https://github.com/jfmyers9/sinopia/releases/tag
 
 ## Read in the browser
 
-Run these setup commands once from the repository root using the pinned Rust toolchain.
+With Bazelisk installed as `bazel`, run `bazel run //platforms/web:serve`
+and open the [EPUB sample](http://127.0.0.1:8044/?sample=epub).
+See [Web builds and browser tests](docs/bazel.md#web-reader).
+
+For Cargo, run these setup commands once from the repository root using the pinned Rust toolchain.
 The CLI version must match the binding crate in `platforms/web/Cargo.toml`.
 
 ```sh
@@ -363,6 +367,14 @@ covers the headless QEMU build, [ESP32-S3 reader buttons and calibration](platfo
 and checking each 48,000-byte frame from UART against desktop.
 
 ## Develop
+
+To try the [Bazel desktop build](docs/bazel.md), install Bazelisk as
+`bazel` and run `bazel run //platforms/desktop:sinopia -- examples`.
+The [desktop tests](platforms/desktop/BUILD.bazel) run with
+`bazel test //platforms/desktop:all --test_output=errors`.
+See [ESP32 and Kindle host tests](docs/bazel.md#esp32-and-kindle-host-builds)
+and [ESP32-S3 firmware and QEMU](docs/bazel.md#esp32-s3-firmware-and-qemu)
+for device targets.
 
 Rustup selects the same [pinned toolchain](rust-toolchain.toml) for local
 development and CI. Run the CI checks from the repository root before

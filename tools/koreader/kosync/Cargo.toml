@@ -1,11 +1,11 @@
+# Generated from packages.bzl by bazel run //:sync. Do not edit.
+[workspace]
+
 [package]
 name = "sinopia-kosync"
 version = "0.1.0"
 edition = "2024"
 publish = false
-
-# Host-only experiment, independent of the offline reader and position probe.
-[workspace]
 
 [dependencies]
 md5 = "0.8"

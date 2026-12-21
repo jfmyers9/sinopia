@@ -1,0 +1,53 @@
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
+load("//:rust_deps.bzl", "rust_deps")
+
+rust_library(
+    name = "sinopia_statistics",
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = ["filesystem"],
+    rustc_flags = ["-Funsafe-code"],
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//crates/sinopia-device:__pkg__",
+    ],
+    deps = rust_deps(["filesystem"]),
+)
+
+rust_library(
+    name = "portable",
+    crate_name = "sinopia_statistics",
+    srcs = glob(["src/**/*.rs"]),
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//platforms/web:__pkg__"],
+    deps = rust_deps(),
+)
+
+filegroup(
+    name = "firmware_sources",
+    srcs = ["Cargo.toml"] + glob(["src/**/*.rs"]),
+    visibility = ["//platforms/esp32/firmware:__pkg__"],
+)
+
+rust_test(
+    name = "statistics_tests",
+    crate = ":sinopia_statistics",
+    crate_features = ["filesystem"],
+    compile_data = ["//crates/sinopia-core:test_epub"],
+)
+
+[
+    rust_test(
+        name = case,
+        srcs = ["tests/" + case + ".rs", "tests/common/mod.rs"],
+        compile_data = ["//crates/sinopia-core:test_font", "//crates/sinopia-core:test_epub"],
+        crate_root = "tests/" + case + ".rs",
+        rustc_flags = ["-Funsafe-code"],
+        deps = [":portable"] + rust_deps(only = ["sinopia-core"]),
+    )
+    for case in ["sessions", "accumulator"]
+]
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_statistics",
+)

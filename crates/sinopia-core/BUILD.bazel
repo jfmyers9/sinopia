@@ -1,0 +1,65 @@
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
+load("//:rust_deps.bzl", "rust_deps")
+
+rust_library(
+    name = "sinopia_core",
+    srcs = glob(["src/**/*.rs"]),
+    rustc_flags = ["-Funsafe-code"],
+    visibility = [
+        "//crates/sinopia-device:__pkg__",
+        "//crates/sinopia-reader:__pkg__",
+        "//crates/sinopia-statistics:__pkg__",
+        "//crates/sinopia-storage:__pkg__",
+        "//platforms/desktop:__pkg__",
+        "//platforms/esp32:__pkg__",
+        "//platforms/kindle:__pkg__",
+        "//platforms/web:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
+        "//tools/koreader:__pkg__",
+    ],
+    deps = rust_deps(),
+)
+
+filegroup(
+    name = "test_font",
+    testonly = True,
+    srcs = ["tests/fixtures/LiberationSerif-Regular.ttf"],
+    visibility = [
+        "//crates/sinopia-device:__pkg__",
+        "//crates/sinopia-reader:__pkg__",
+        "//crates/sinopia-statistics:__pkg__",
+        "//platforms/kindle:__pkg__",
+        "//tools/koreader:__pkg__",
+    ],
+)
+
+rust_test(
+    name = "core_tests",
+    size = "small",
+    crate = ":sinopia_core",
+    compile_data = [
+        ":test_font",
+        "tests/fixtures/the-tide-clock.epub",
+    ],
+)
+
+filegroup(
+    name = "firmware_sources",
+    srcs = ["Cargo.toml", "//vendor/tinyzip:firmware_sources"] + glob(["src/**/*.rs"]),
+    visibility = ["//platforms/esp32/firmware:__pkg__"],
+)
+
+filegroup(
+    name = "test_epub",
+    testonly = True,
+    srcs = ["tests/fixtures/the-tide-clock.epub"],
+    visibility = [
+        "//crates/sinopia-device:__pkg__",
+        "//crates/sinopia-statistics:__pkg__",
+    ],
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_core",
+)

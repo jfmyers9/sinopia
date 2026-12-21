@@ -1,0 +1,94 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//:rust_deps.bzl", "rust_deps")
+
+rust_library(
+    name = "sinopia_kindle",
+    srcs = ["src/lib.rs"],
+    rustc_flags = ["-Funsafe-code"],
+    deps = rust_deps(),
+)
+
+rust_test(
+    name = "reader",
+    size = "small",
+    srcs = ["tests/reader.rs"],
+    compile_data = [
+        "//:sample_book",
+        "//crates/sinopia-core:test_font",
+    ],
+    rustc_flags = ["-Funsafe-code"],
+    deps = [":sinopia_kindle"] + rust_deps(),
+)
+
+# Intentionally invalid dependency. Only build explicitly to test visibility.
+filegroup(
+    name = "forbidden_tinyzip",
+    srcs = ["//vendor/tinyzip"],
+    tags = ["manual"],
+)
+
+rust_library(
+    name = "filesystem",
+    testonly = True,
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = ["filesystem"],
+    crate_name = "sinopia_kindle",
+    rustc_flags = ["-Funsafe-code"],
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
+    ],
+    deps = rust_deps(["filesystem"]),
+)
+
+rust_binary(
+    name = "kindle_library",
+    testonly = True,
+    srcs = ["examples/kindle_library.rs"],
+    crate_features = ["filesystem"],
+    data = ["verify.py", "verify_tailnet.py"],
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//tools/tailnet:__pkg__"],
+    deps = [":filesystem"] + rust_deps(dev = True),
+)
+
+rust_binary(
+    name = "paperwhite",
+    srcs = ["examples/paperwhite.rs"],
+    compile_data = ["//:sample_book"],
+    rustc_flags = ["-Funsafe-code"],
+    deps = [":sinopia_kindle"] + rust_deps(dev = True),
+)
+
+rust_test(
+    name = "filesystem_tests",
+    srcs = ["tests/filesystem.rs"] + glob(["tests/filesystem/*.rs"]),
+    compile_data = ["//:sample_book"],
+    crate_features = ["filesystem"],
+    crate_root = "tests/filesystem.rs",
+    rustc_flags = ["-Funsafe-code"],
+    deps = [":filesystem"] + rust_deps(["filesystem"], dev = True),
+)
+
+sh_test(
+    name = "verify",
+    srcs = ["verify.py"],
+    data = [
+        ":kindle_library",
+        ":paperwhite",
+        "//:sample_book",
+        "//crates/sinopia-fonts:faces",
+        "//platforms/desktop:reference_renderer",
+    ],
+    env = {
+        "SINOPIA_TEST_DESKTOP": "$(rootpath //platforms/desktop:reference_renderer)",
+        "SINOPIA_TEST_KINDLE": "$(rootpath :kindle_library)",
+        "SINOPIA_TEST_PAPERWHITE": "$(rootpath :paperwhite)",
+    },
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_kindle",
+)

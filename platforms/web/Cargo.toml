@@ -1,3 +1,4 @@
+# Generated from packages.bzl by bazel run //:sync. Do not edit.
 [package]
 name = "sinopia-web"
 version.workspace = true

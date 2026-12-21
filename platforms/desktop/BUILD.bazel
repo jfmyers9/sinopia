@@ -1,0 +1,301 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load(":tests.bzl", "cli_test")
+load("//:rust_deps.bzl", "default_features", "rust_deps")
+
+_APP = glob(["src/**/*.rs"], exclude = ["src/lib.rs", "src/networking/**"])
+
+_COMMON = rust_deps(exclude = ["sinopia-reader"])
+_READER = rust_deps()
+_DEFAULT = default_features()
+_NETWORK = ["networking"]
+
+_FLAGS = ["-Funsafe-code"]
+
+rust_binary(
+    name = "sinopia",
+    srcs = _APP,
+    crate_features = _DEFAULT,
+    rustc_flags = _FLAGS,
+    deps = rust_deps(_DEFAULT),
+)
+
+rust_binary(
+    name = "sinopia_headless",
+    srcs = _APP,
+    rustc_flags = _FLAGS,
+    deps = _READER,
+)
+
+rust_library(
+    name = "catalog",
+    srcs = ["src/lib.rs"] + glob(["src/networking/**/*.rs"]),
+    crate_features = _NETWORK,
+    crate_name = "sinopia",
+    rustc_flags = _FLAGS,
+    deps = rust_deps(_NETWORK, exclude = ["ctrlc"]),
+)
+
+rust_binary(
+    name = "sinopia_networking",
+    srcs = _APP,
+    crate_features = _NETWORK + _DEFAULT,
+    rustc_flags = _FLAGS,
+    deps = [":catalog"] + rust_deps(_NETWORK + _DEFAULT),
+)
+
+rust_binary(
+    name = "sinopia_headless_networking",
+    srcs = _APP,
+    crate_features = _NETWORK,
+    rustc_flags = _FLAGS,
+    deps = [":catalog"] + rust_deps(_NETWORK),
+)
+
+rust_binary(
+    name = "opds",
+    srcs = ["examples/opds.rs"],
+    rustc_flags = _FLAGS,
+    deps = [":catalog"] + rust_deps(_NETWORK, only = ["ctrlc"]),
+)
+
+_FIXTURES = glob(["tests/fixtures/*"])
+
+_TEST_FILES = _FIXTURES + ["//crates/sinopia-fonts:faces"]
+
+_TEST_DEPS = rust_deps(dev = True, only = ["sinopia-device", "allocation-counter", "tempfile"])
+
+rust_test(
+    name = "window_tests",
+    size = "small",
+    crate = ":sinopia",
+    crate_features = _DEFAULT,
+    compile_data = _FIXTURES + ["//:reading_trace"],
+    data = _TEST_FILES,
+    rustc_env = {"CARGO_MANIFEST_DIR": "platforms/desktop"},
+    deps = _TEST_DEPS + rust_deps(dev = True, only = ["sinopia-kosync"]),
+)
+
+rust_test(
+    name = "headless_tests",
+    size = "small",
+    crate = ":sinopia_headless",
+    compile_data = _FIXTURES + ["//:reading_trace"],
+    data = _TEST_FILES,
+    rustc_env = {"CARGO_MANIFEST_DIR": "platforms/desktop"},
+    deps = _TEST_DEPS + rust_deps(dev = True, only = ["sinopia-kosync"]),
+)
+
+rust_test(
+    name = "device_parity",
+    size = "small",
+    srcs = ["tests/device_parity.rs"],
+    compile_data = ["//:sample_book"],
+    rustc_flags = _FLAGS,
+    deps = rust_deps(dev = True, exclude = ["sinopia-kosync"]),
+)
+
+rust_test(
+    name = "dictionary",
+    size = "small",
+    srcs = ["tests/dictionary.rs"],
+    data = _FIXTURES,
+    rustc_env = {"CARGO_MANIFEST_DIR": "platforms/desktop"},
+    rustc_flags = _FLAGS,
+    deps = _COMMON + _TEST_DEPS,
+)
+
+cli_test(
+    name = "headless",
+    app = ":sinopia_headless",
+    src = "tests/headless.rs",
+    fixtures = _TEST_FILES,
+    deps = _COMMON,
+)
+
+cli_test(
+    name = "window_exports",
+    app = ":sinopia",
+    src = "tests/headless.rs",
+    fixtures = _TEST_FILES,
+    deps = _COMMON,
+)
+
+cli_test(
+    name = "statistics",
+    app = ":sinopia",
+    src = "tests/statistics.rs",
+    features = ["window"],
+    fixtures = _FIXTURES,
+    deps = _TEST_DEPS + rust_deps(_DEFAULT, only = ["sinopia-core", "sinopia-statistics"]),
+)
+
+# Use the adapters' base reader for the public Limits type. OPDS is
+# internal to :catalog, just as sync is internal to the KOSync client.
+_NETWORK_TEST_DEPS = [":catalog"] + rust_deps(dev = True) + rust_deps(_NETWORK, only = ["ctrlc"])
+
+cli_test(
+    name = "networking",
+    app = ":sinopia_networking",
+    src = "tests/networking.rs",
+    features = ["networking", "window"],
+    fixtures = _FIXTURES,
+    tags = ["requires-network"],
+    deps = _NETWORK_TEST_DEPS,
+)
+
+cli_test(
+    name = "headless_networking",
+    app = ":sinopia_headless_networking",
+    src = "tests/networking.rs",
+    features = ["networking"],
+    fixtures = _FIXTURES,
+    tags = ["requires-network"],
+    deps = _NETWORK_TEST_DEPS,
+)
+
+rust_binary(
+    name = "memory",
+    testonly = True,
+    srcs = ["benches/memory.rs"],
+    compile_data = _FIXTURES + ["benches/fixtures.py"],
+    rustc_flags = _FLAGS,
+    deps = _READER + _TEST_DEPS,
+)
+
+# Cargo examples can use dev dependencies. Keep the standalone sync tool
+# out of the reader's production dependency graph.
+rust_binary(
+    name = "sync",
+    testonly = True,
+    srcs = glob(["examples/sync/*.rs"]),
+    crate_features = _NETWORK,
+    rustc_flags = _FLAGS,
+    deps = [":catalog"] + rust_deps(dev = True, only = ["sinopia-core", "sinopia-storage", "sinopia-kosync"]),
+)
+
+rust_test(
+    name = "sync_tests",
+    size = "small",
+    crate = ":sync",
+    compile_data = _FIXTURES,
+    crate_features = _NETWORK,
+    deps = rust_deps(dev = True, only = ["allocation-counter", "tempfile"]),
+)
+
+sh_test(
+    name = "sync_review",
+    size = "small",
+    srcs = ["tests/sync_review.py"],
+    data = [":sync", "//:sample_book"],
+    env = {
+        "SINOPIA_TEST_EPUB": "$(rootpath //:sample_book)",
+        "SINOPIA_TEST_SYNC_BINARY": "$(rootpath :sync)",
+    },
+    tags = ["requires-network"],
+)
+
+sh_test(
+    name = "native_resume",
+    srcs = ["tests/native_resume.sh"],
+    args = [
+        "$(rootpath tests/native_resume.py)",
+        "$(rootpath :sinopia)",
+    ],
+    data = [
+        ":sinopia",
+        "tests/native_resume.py",
+        "tests/fixtures/the-tide-clock.epub",
+    ],
+    tags = ["local", "manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+filegroup(
+    name = "reference_renderer",
+    testonly = True,
+    srcs = [":sinopia_headless"],
+    visibility = [
+        "//platforms/esp32:__pkg__",
+        "//platforms/kindle:__pkg__",
+        "//platforms/web:__pkg__",
+    ],
+)
+
+filegroup(
+    name = "shelf_client",
+    testonly = True,
+    srcs = [":sinopia_headless_networking"],
+    visibility = ["//tools/tailnet:__pkg__"],
+)
+
+rust_test(
+    name = "catalog_tests",
+    size = "small",
+    crate = ":catalog",
+    crate_features = _NETWORK,
+)
+
+rust_binary(
+    name = "dictionary_tool",
+    srcs = glob(["examples/dictionary/**/*.rs"]),
+    crate_name = "dictionary",
+    rustc_flags = _FLAGS,
+    visibility = ["//platforms/web:__pkg__"],
+    deps = _COMMON,
+)
+
+rust_test(
+    name = "dictionary_tool_tests",
+    crate = ":dictionary_tool",
+    deps = rust_deps(dev = True, only = ["allocation-counter", "tempfile"]),
+)
+
+rust_binary(
+    name = "simulator",
+    testonly = True,
+    srcs = glob(["examples/simulator/**/*.rs"]),
+    compile_data = _FIXTURES,
+    crate_features = _DEFAULT,
+    rustc_flags = _FLAGS,
+    deps = rust_deps(_DEFAULT, dev = True, exclude = ["sinopia-device", "sinopia-kosync", "allocation-counter"]),
+)
+
+rust_test(
+    name = "simulator_tests",
+    crate = ":simulator",
+    compile_data = _FIXTURES + ["//:sample_book"],
+    crate_features = _DEFAULT,
+    deps = rust_deps(dev = True, only = ["sinopia-device", "allocation-counter"]),
+)
+
+_SIM_DATA = [
+    ":simulator",
+    "//:sample_book",
+    "//:sample_dictionary",
+    "//:tests/conformance/simulator.py",
+]
+
+sh_test(
+    name = "simulator_replay",
+    srcs = ["tests/simulator.sh"],
+    data = _SIM_DATA,
+    env = {"SINOPIA_TEST_SIMULATOR": "$(rootpath :simulator)"},
+)
+
+sh_test(
+    name = "native_simulator",
+    srcs = ["tests/simulator.sh"],
+    data = _SIM_DATA + ["tests/native_resume.py", "tests/native_simulator.py"],
+    env = {
+        "SINOPIA_TEST_SIMULATOR": "$(rootpath :simulator)",
+        "SINOPIA_TEST_WINDOW": "1",
+    },
+    tags = ["local", "manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":catalog",
+)

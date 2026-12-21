@@ -1,0 +1,43 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+_COMMON = glob(["*.py"]) + [
+    "//:sample_book",
+    "//:sample_text",
+    "//platforms/web",
+]
+
+sh_test(
+    name = "shelf_tests",
+    srcs = ["test.sh"],
+    args = ["$(rootpath //platforms/web)"],
+    data = _COMMON,
+    tags = ["requires-network"],
+    visibility = ["//platforms/web:__pkg__"],
+)
+
+sh_test(
+    name = "offline_resume",
+    srcs = ["test.sh"],
+    args = [
+        "$(rootpath //platforms/web)",
+        "$(rootpath @nodejs//:node_bin)",
+        "$(rootpath @playwright//:node_modules/playwright/cli.js)",
+    ],
+    data = _COMMON + [
+        "verify_web.mjs",
+        "//platforms/desktop:shelf_client",
+        "//platforms/esp32:waveshare",
+        "//platforms/kindle:kindle_library",
+        "@nodejs//:node_bin",
+        "@playwright//:modules",
+        "@playwright//:node_modules/playwright/cli.js",
+    ],
+    env = {
+        "SINOPIA_TEST_DESKTOP": "$(rootpath //platforms/desktop:shelf_client)",
+        "SINOPIA_TEST_KINDLE": "$(rootpath //platforms/kindle:kindle_library)",
+        "SINOPIA_TEST_WAVESHARE": "$(rootpath //platforms/esp32:waveshare)",
+    },
+    env_inherit = ["HOME", "PLAYWRIGHT_BROWSERS_PATH"],
+    tags = ["local", "manual", "no-cache"],
+    visibility = ["//platforms/web:__pkg__"],
+)

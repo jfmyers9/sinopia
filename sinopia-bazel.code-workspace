@@ -1,0 +1,29 @@
+{
+    "folders": [{ "path": "." }],
+    "settings": {
+        "rust-analyzer.linkedProjects": ["rust-project.json"],
+        "rust-analyzer.checkOnSave": false
+    },
+    "tasks": {
+        "version": "2.0.0",
+        "tasks": [
+            { "label": "Build desktop", "type": "process", "command": "bazel", "args": ["build", "-c", "dbg", "//platforms/desktop:sinopia"], "group": "build" },
+            { "label": "Test", "type": "process", "command": "bazel", "args": ["test", "//...", "--test_output=errors"], "group": "test" },
+            { "label": "Clippy", "type": "process", "command": "bazel", "args": ["build", "--config=clippy", "//..."] },
+            { "label": "Format Rust", "type": "process", "command": "bazel", "args": ["run", "//:fmt"] },
+            { "label": "Refresh rust-analyzer", "type": "process", "command": "bazel", "args": ["run", "//:ide"] }
+        ]
+    },
+    "launch": {
+        "version": "0.2.0",
+        "configurations": [{
+            "name": "Debug desktop",
+            "type": "lldb",
+            "request": "launch",
+            "preLaunchTask": "Build desktop",
+            "program": "${workspaceFolder}/bazel-bin/platforms/desktop/sinopia",
+            "cwd": "${workspaceFolder}",
+            "args": ["examples/the-tide-clock.epub"]
+        }]
+    }
+}
