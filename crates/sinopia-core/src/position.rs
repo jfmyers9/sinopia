@@ -17,6 +17,18 @@ pub struct ReadingPosition {
 pub struct BookId(pub(crate) u64);
 
 impl BookId {
+    /// Parse the canonical lowercase local key used by saved records.
+    pub fn from_key(key: &str) -> Option<Self> {
+        if key.len() != 16
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return None;
+        }
+        u64::from_str_radix(key, 16).ok().map(Self)
+    }
+
     pub(crate) fn feed(&mut self, bytes: &[u8]) {
         for &byte in bytes {
             self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x100000001b3);
@@ -80,6 +92,23 @@ mod tests {
 
     const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
     const SAMPLE: &[u8] = include_bytes!("../tests/fixtures/the-tide-clock.epub");
+
+    #[test]
+    fn saved_keys_are_canonical() {
+        for id in [BookId(0), BookId(0x123abc), BookId(u64::MAX)] {
+            assert_eq!(BookId::from_key(&alloc::format!("{id}")), Some(id));
+        }
+        for key in [
+            "",
+            "123abc",
+            "+000000000123abc",
+            "0000000000123ABC",
+            "00000000000123abc",
+            "0000000000123ab/",
+        ] {
+            assert_eq!(BookId::from_key(key), None);
+        }
+    }
 
     #[test]
     fn text_resumes_in_a_new_layout_and_validates_saved_bytes() {

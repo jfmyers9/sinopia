@@ -4,6 +4,13 @@
 
 extern crate alloc;
 
+mod overview;
+pub use overview::Overview;
+#[cfg(feature = "filesystem")]
+mod overview_scan;
+#[cfg(feature = "filesystem")]
+pub use overview_scan::OverviewScan;
+
 mod accumulator;
 mod record;
 pub use accumulator::Accumulator;

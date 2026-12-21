@@ -1,5 +1,6 @@
 //! Shared actions over a five-file shelf. Read storage on input, never on paint.
 mod details;
+use crate::overview::OverviewScan;
 use sinopia_core::{
     Frame, TextError,
     controls::{Change, Command, draw_list},
@@ -35,8 +36,9 @@ enum Panel {
     #[default]
     Closed,
     Menu(usize),
-    Info(Vec<String>),
+    Info(&'static str, Vec<String>),
     Search(Find, Box<Shelf>),
+    Overview(Box<OverviewScan>),
 }
 
 /// Empty hosts can use Default to disable actions until storage is mounted.
@@ -95,7 +97,7 @@ impl Actions {
     }
 
     fn message(&mut self, text: &str) -> Change {
-        self.panel = Panel::Info(vec![text.into()]);
+        self.panel = Panel::Info("Book actions", vec![text.into()]);
         Change::Redraw
     }
 
@@ -156,19 +158,42 @@ impl Actions {
         self.message("No other match")
     }
 
+    fn advance_overview(&mut self) -> Change {
+        let Panel::Overview(scan) = &mut self.panel else {
+            return Change::None;
+        };
+        match scan.advance(16) {
+            Ok(false) => return Change::Redraw,
+            Err(_) => return self.message("Scan failed"),
+            Ok(true) => {}
+        }
+        self.panel = Panel::Info(
+            "All books",
+            details::overview(scan.overview(), scan.skipped()),
+        );
+        Change::Redraw
+    }
+
     fn select(&mut self, i: usize, shelf: &mut Shelf) -> Change {
         match i {
             3 => return self.find(Find::Favourite, shelf),
             4 => return self.find(Find::Finished, shelf),
             5 => return self.find(Find::Unfinished, shelf),
-            6 => return self.close(),
+            6 => {
+                let Ok(scan) = OverviewScan::open(&self.root) else {
+                    return self.message("Scan failed");
+                };
+                self.panel = Panel::Overview(Box::new(scan));
+                return self.advance_overview();
+            }
+            7 => return self.close(),
             _ => {}
         }
         let Some(id) = shelf.selected().and_then(|b| b.id) else {
             return self.message("No book ID");
         };
         if i == 2 {
-            self.panel = Panel::Info(details::lines(&self.root, id));
+            self.panel = Panel::Info("Book details", details::lines(&self.root, id));
             return Change::Redraw;
         }
         let Ok(mut flags) = marks::load(&self.root, id) else {
@@ -189,12 +214,13 @@ impl Actions {
     pub fn command(&mut self, key: Command, shelf: &mut Shelf) -> Change {
         match (&self.panel, key) {
             (Panel::Closed, _) => return Change::None,
-            (_, Command::Back | Command::Menu) | (Panel::Info(_), Command::Select) => {
+            (_, Command::Back | Command::Menu) | (Panel::Info(..), Command::Select) => {
                 return self.close();
             }
+            (Panel::Overview(_), Command::Select) => return self.advance_overview(),
             (Panel::Search(kind, _), Command::Select) => return self.find(*kind, shelf),
             (Panel::Menu(i), Command::Up) if *i > 0 => self.panel = Panel::Menu(i - 1),
-            (Panel::Menu(i), Command::Down) if *i < 6 => self.panel = Panel::Menu(i + 1),
+            (Panel::Menu(i), Command::Down) if *i < 7 => self.panel = Panel::Menu(i + 1),
             (Panel::Menu(i), Command::Select) => return self.select(*i, shelf),
             _ => return Change::None,
         }
@@ -204,11 +230,22 @@ impl Actions {
     pub fn draw(&self, frame: &mut Frame, font: &[u8]) -> Result<(), TextError> {
         match &self.panel {
             Panel::Closed => Ok(()),
-            Panel::Info(info) => {
+            Panel::Info(title, info) => {
                 let mut rows: Vec<_> = info.iter().map(String::as_str).collect();
                 rows.push("Back");
-                draw_list(frame, font, "Book details", &rows, rows.len() - 1)
+                draw_list(frame, font, title, &rows, rows.len() - 1)
             }
+            Panel::Overview(scan) => draw_list(
+                frame,
+                font,
+                "All books",
+                &[
+                    &format!("{} books so far", scan.overview().books),
+                    "Continue",
+                    "Back to cancel",
+                ],
+                1,
+            ),
             Panel::Search(_, page) => draw_list(
                 frame,
                 font,
@@ -241,6 +278,7 @@ impl Actions {
                         "Next favourite",
                         "Next finished",
                         "Next unfinished",
+                        "All books",
                         "Back",
                     ],
                     *i,

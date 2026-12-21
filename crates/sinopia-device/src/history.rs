@@ -125,6 +125,14 @@ pub(super) struct Tracker {
     stored: Option<Counts>,
 }
 
+/// Contribution of this opening, before adding the saved baseline or
+/// saturating the smaller on-disk turn counter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Activity {
+    pub turns: u64,
+    pub active_ms: u64,
+}
+
 impl Tracker {
     pub(super) fn new(root: Option<&Path>) -> Self {
         Self {
@@ -175,13 +183,18 @@ impl Tracker {
         }
     }
 
+    pub(super) fn activity(&self) -> Activity {
+        self.session.as_ref().map_or_else(Activity::default, |s| {
+            let record = s.record();
+            Activity {
+                turns: record.turns(),
+                active_ms: record.active_ms(),
+            }
+        })
+    }
+
     fn counts(&self) -> Counts {
-        let Some(session) = &self.session else {
-            return self.before;
-        };
-        let record = session.record();
-        let active_ms = record.active_ms();
-        let turns = record.turns();
+        let Activity { turns, active_ms } = self.activity();
         self.before.plus(Counts {
             sessions: u32::from(active_ms > 0 || turns > 0),
             turns: u32::try_from(turns).unwrap_or(u32::MAX),
@@ -334,6 +347,103 @@ mod tests {
         send(&mut restart, a, Turn, 0, 180);
         drop(restart); // Power loss without Close.
         check(&card.open(a, 180), 2, 3, 9000);
+    }
+
+    #[test]
+    fn statistics_and_dictionary_share_only_the_visible_reading_intervals() {
+        use crate::{Tools, menu::Panel};
+        use sinopia_core::{
+            Input, PixelFormat,
+            controls::{Change, Command},
+        };
+        const FONT: &[u8] =
+            include_bytes!("../../sinopia-core/tests/fixtures/LiberationSerif-Regular.ttf");
+        let card = Card::new();
+        let metadata = "StarDict's dict ifo file\nversion=3.0.0\nbookname=Sea\n\
+                        wordcount=1\nidxfilesize=12\nsametypesequence=m\n";
+        fs::write(card.0.join("dictionary.ifo"), metadata).unwrap();
+        fs::write(card.0.join("dictionary.idx"), b"sea\0\0\0\0\0\0\0\0\x05").unwrap();
+        fs::write(card.0.join("dictionary.dict"), b"Ocean").unwrap();
+        let mut frame = Frame::with_format(800, 480, PixelFormat::Mono1, 48_000).unwrap();
+        let mut reader =
+            TextReader::new("Sea\n".repeat(100), FONT, &frame, TextStyle::new(24)).unwrap();
+        let id = reader.book_id();
+        let path = card.path(id);
+        let backup = path.with_extension("bak");
+        let mut previous = card.open(id, 0);
+        send(&mut previous, id, Cause::Turn, 8000, 10);
+        send(&mut previous, id, Cause::Close, 10_000, 10);
+
+        // Replay host acknowledgements with deterministic elapsed times.
+        let acknowledge = |tools: &mut Tools, position, cause, ms| {
+            tools.tracker.event(ReadingEvent {
+                book: id,
+                position,
+                cause,
+                elapsed: Duration::from_millis(ms),
+            });
+        };
+        let mut tools = Tools::new(Some(&card.0));
+        acknowledge(&mut tools, reader.position(), Cause::Open, 0);
+        assert_eq!(tools.tracker.activity(), Activity::default());
+        assert!(reader.try_turn(Input::Next).unwrap());
+        let anchor = reader.position();
+        acknowledge(&mut tools, anchor, Cause::Turn, 2000);
+        let press =
+            |tools: &mut Tools, frame: &Frame, key| tools.command(key, &reader, frame, FONT);
+        for (destination, hidden, active_ms, exit) in [
+            (Panel::Session, 5000, 5000, Command::Select),
+            (Panel::Dictionary, 608_000, 8000, Command::Select),
+            (Panel::Session, 1_212_000, 12_000, Command::Back),
+        ] {
+            assert_eq!(tools.open(), Change::Opened);
+            assert!(tools.draw(&reader, &mut frame, FONT).unwrap());
+            acknowledge(&mut tools, anchor, Cause::Hidden, hidden);
+            let record = tools.tracker.session.as_ref().unwrap().record().clone();
+            let bytes = fs::read(&path).unwrap();
+            let old = fs::read(&backup).unwrap();
+            let activity = Activity {
+                turns: 1,
+                active_ms,
+            };
+            assert_eq!(tools.tracker.activity(), activity);
+            check(&tools.tracker, 2, 2, 10_000 + active_ms);
+
+            if destination == Panel::Dictionary {
+                assert_eq!(press(&mut tools, &frame, Command::Down), Change::Redraw);
+                assert_eq!(press(&mut tools, &frame, Command::Select), Change::Redraw);
+                assert!(tools.loading());
+                assert_eq!(tools.advance(&reader), Change::Redraw);
+                assert_eq!(tools.overlay.selected_word(&reader), Some("Sea"));
+                assert_eq!(press(&mut tools, &frame, Command::Select), Change::Redraw);
+            } else {
+                for key in [Command::Select, Command::Down, Command::Up, Command::Down] {
+                    assert_eq!(press(&mut tools, &frame, key), Change::Redraw);
+                    assert!(tools.draw(&reader, &mut frame, FONT).unwrap());
+                }
+                assert_eq!(press(&mut tools, &frame, Command::Down), Change::None);
+            }
+            assert_eq!(tools.panel, destination);
+            assert!(tools.draw(&reader, &mut frame, FONT).unwrap());
+            assert_eq!(
+                press(&mut tools, &frame, Command::Turn(Input::Next)),
+                Change::None
+            );
+            assert_eq!(press(&mut tools, &frame, exit), Change::Closed);
+            assert_eq!(tools.tracker.session.as_ref().unwrap().record(), &record);
+            assert_eq!(reader.position(), anchor);
+            acknowledge(&mut tools, anchor, Cause::Shown, hidden + 600_000);
+            assert_eq!(tools.tracker.activity(), activity);
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert_eq!(fs::read(&backup).unwrap(), old);
+            assert!(!path.with_extension("new").exists());
+        }
+        // The final ten visible minutes receive only five minutes of credit.
+        acknowledge(&mut tools, anchor, Cause::Close, 2_412_000);
+        let reopened = card.open(id, anchor.byte_offset);
+        check(&reopened, 2, 2, 22_000 + IDLE_MS);
+        assert_eq!(reopened.activity(), Activity::default());
+        assert_eq!(reopened.totals().average_session_ms(), Some(161_000));
     }
 
     #[test]
@@ -514,6 +624,16 @@ mod tests {
         fs::create_dir(path.parent().unwrap()).unwrap();
         fs::write(card.path(a), &record).unwrap();
         assert_eq!(saved_totals(&card.0, a).unwrap(), Some(max.totals()));
+        let mut saturated = card.open(a, 0);
+        send(&mut saturated, a, Cause::Turn, 1234, 10);
+        assert_eq!(saturated.totals(), max.totals());
+        assert_eq!(
+            saturated.activity(),
+            Activity {
+                turns: 1,
+                active_ms: 1234
+            }
+        );
         fs::write(&path, &record).unwrap();
         assert!(saved_totals(&card.0, b).is_err());
         let mut t = card.open(b, 0);

@@ -77,6 +77,14 @@ impl Statistics {
         }
     }
 
+    /// Read saved history without acquiring a session writer.
+    pub(crate) fn overview(&self) -> io::Result<Option<sinopia_statistics::OverviewScan>> {
+        self.directory
+            .as_deref()
+            .map(|root| sinopia_statistics::OverviewScan::open(root, (self.calendar)().map(day)))
+            .transpose()
+    }
+
     fn start(&self, open: Event, now: Option<OffsetDateTime>) -> Opened {
         let loaded = self.directory.as_ref().and_then(|path| {
             Writer::load(path, open.book)
@@ -161,7 +169,11 @@ impl EventSink for Statistics {
             aggregate.totals(),
             opened.writer.is_some() && !opened.failed,
         );
-        Some(summary.with_week(aggregate.last_seven_days()))
+        Some(
+            summary
+                .with_week(aggregate.last_seven_days())
+                .with_session(opened.session.record()),
+        )
     }
 
     fn receive(&mut self, reading: ReadingEvent) {

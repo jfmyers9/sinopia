@@ -283,6 +283,76 @@ test('startup preview and modal navigation never register a turn', async ({ page
   await expect(dialog.locator('div:has(> dt:text-is("Page turns")) > dd')).toHaveText('1');
 });
 
+test('statistics save on opening and show the current session and removed books across reload', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.tick = 0;
+    performance.now = () => window.tick;
+    const noon = new Date(2026, 4, 15, 12).getTime();
+    Date.now = () => noon + window.tick;
+    window.writes = [];
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      window.writes.push(key);
+      return write.call(this, key, value);
+    };
+  });
+  const dialog = page.getByRole('dialog');
+  const button = name => dialog.getByRole('button', { name, exact: true });
+  const metric = label => dialog.locator(`div:has(> dt:text-is("${label}")) > dd`);
+  const content = page.locator('#content');
+  await page.goto('/');
+  await expect(content).not.toBeEmpty();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#number')).toHaveText(/^Page 2\b/);
+  await page.evaluate(() => window.tick += 2000);
+  await upload(page, 'removed.epub');
+  await expectPosition(page, 1, 1);
+  await page.getByRole('combobox', { name: 'Go to chapter' }).selectOption({ label: 'The Green Buoy' });
+  await expectPosition(page, 2, 1);
+  await page.keyboard.press('l');
+  await button('Add current book').click();
+  await dialog.getByRole('button', { name: /^Remove / }).click();
+  await expect(dialog).toContainText('No saved books yet');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expectPosition(page, 2, 2);
+  const passage = await content.textContent();
+  const pixels = await frame(page.locator('canvas'));
+  await page.evaluate(() => { window.tick += 6000; window.writes = []; });
+  await page.keyboard.press('s');
+  await expect(button('This book')).toHaveAttribute('aria-pressed', 'true');
+  await expect(metric('Average session')).toHaveText('6s');
+  await button('Session').press('Space');
+  await expect(metric('Page turns')).toHaveText('1');
+  await expect(metric('Active time')).toHaveText('6s');
+  await page.evaluate(() => window.tick += 60000);
+  await button('All books').press('Enter');
+  await expect(button('All books')).toHaveAttribute('aria-pressed', 'true');
+  await expect(metric('Books')).toHaveText('2');
+  await expect(metric('Sessions')).toHaveText('2');
+  await expect(metric('Page turns')).toHaveText('2');
+  await expect(metric('Average session')).toHaveText('4s');
+  await expect(metric('Today')).toHaveText('8s');
+  await expect(dialog.getByRole('listitem')).toHaveCount(7);
+  await expect(dialog).toContainText('64 sessions per book');
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => window.writes)).toEqual([expect.stringMatching(/^sinopia:statistics:v1:/)]);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(content).toHaveText(passage);
+  expect(await frame(page.locator('canvas'))).toBe(pixels);
+  await page.reload();
+  await expect(content).not.toBeEmpty();
+  await page.keyboard.press('s');
+  await button('Session').click();
+  await expect(metric('Page turns')).toHaveText('0');
+  await button('All books').click();
+  await expect(metric('Books')).toHaveText('2');
+  await expect(metric('Page turns')).toHaveText('2');
+  await expect(metric('Active time')).toHaveText('8s');
+});
+
 test('unavailable browser storage leaves reading and in-memory settings usable', async ({ page }) => {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -307,6 +377,10 @@ test('unavailable browser storage leaves reading and in-memory settings usable',
   await expect(page.locator('#number')).toHaveText(/^Page 2\b/);
   await page.keyboard.press('s');
   await expect(dialog).toContainText('only in memory');
+  await dialog.getByRole('button', { name: 'All books' }).click();
+  await expect(dialog).toContainText('Saved history is unavailable');
+  await expect(dialog).toContainText('only in memory');
+  await expect(dialog.getByRole('button', { name: 'Retry' })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Reading settings' }).click();
   await page.getByLabel('Font', { exact: true }).selectOption('sans');

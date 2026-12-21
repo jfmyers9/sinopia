@@ -42,12 +42,51 @@ cargo test --locked -p sinopia-statistics --test accumulator
 cargo test --locked -p sinopia --bin sinopia history_fold -- --nocapture
 ```
 
+## Saved activity across books
+
+[Overview](src/overview.rs) takes one summary per distinct book ID.
+Feed the totals and optional seven-day array for the same reference day.
+The aggregate stores counts and seven day buckets in constant space.
+Addition saturates. `Totals::average_session_ms()` returns whole
+milliseconds per session, rounded down, or `None` if there are no
+sessions. Each session has equal weight. A session earns its first
+checkpoint after a turn or a millisecond of active reading.
+
+A scan reads only committed local history. It can include books removed
+from the library and excludes unsaved activity. Replacing a checkpoint
+keeps one contribution for that session. Scans read files as they go,
+so start a fresh scan to pick up concurrent changes.
+
+- [Desktop](src/overview_scan.rs) walks canonical book directories and
+  session files in batches. Use `OverviewScan::open(root, today)` and
+  repeat `advance(16)` until it returns `Ok(true)`. Only complete
+  books appear in the interim totals. Each entry spends one unit of
+  budget, even a lock or temporary file. A checkpoint read stops after
+  4,097 bytes, including the extra byte to detect oversize files.
+- [Filesystem devices](../sinopia-device/src/overview.rs) read a single
+  undated record per book with a backup fallback. Each Select on the
+  shelf checks at most 16 entries. A backup alone can recover a book.
+  Staging files never contribute. Drop either scanner to cancel.
+- [Web](../../platforms/web/src/statistics.rs) uses the same aggregate
+  over local browser history. Each book retains up to 64 sessions.
+
+Run the [cross-format test](../../platforms/desktop/tests/statistics.rs)
+to check book and session counts, turns, time and heap use.
+
+```sh
+cargo test --locked -p sinopia --test statistics saved_activity -- --nocapture
+cargo test --locked -p sinopia --test device_parity
+```
+
 ## Desktop
 
 Run the interactive reader with a private test directory. Press **S** to
 see this book’s sessions, page turns, all-time active and undated time,
 and the last seven days of reading.
-Press **S**, **Enter** or **Escape** to return to the same passage.
+Press **Down** to compare this opening with the average session for
+the book. Press **Up** for book totals. **S**, **Enter** or **Escape**
+returns to the same passage. From the folder, press **S** outside search
+to scan saved history across all folders.
 
 `History::last_seven_days(today)` reads the existing session checkpoints.
 The first row is today, followed by six earlier local dates. Missing days

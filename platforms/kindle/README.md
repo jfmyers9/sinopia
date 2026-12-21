@@ -23,10 +23,12 @@ book at the old name, and launches a fresh process with the same state.
 Reopening the renamed EPUB must preserve the exact passage anchor and match
 the reflowed desktop reference pixel for pixel. The verifier marks the
 second book in separate processes and checks all four combinations of
-Favourite and Finished while preserving recents and progress. A second trace applies
-Liberation Sans with custom margins and line gap, cancels a switch back to
-Serif and compares the result with desktop. Desktop CI runs the verifier
-on Linux and macOS.
+Favourite and Finished while preserving recents and progress. It then
+turns a page in the second book and checks that fresh processes reproduce
+the All books summary and restore the focused shelf row without changing
+any saved records. A second trace applies Liberation Sans with custom
+margins and line gap, cancels a switch back to Serif and compares the
+result with desktop. Desktop CI runs the verifier on Linux and macOS.
 
 | Desktop preset | Pixels | Initial size | Gray8 bytes | Mono1 bytes |
 | --- | --- | --- | --- | --- |
@@ -63,6 +65,15 @@ Enter each command on its own line.
 | `menu select` | Toggle Favourite and return to the same row. |
 | `menu down select` | Toggle Finished and return to the same row. |
 | `menu down down select` | Show Statistics without starting a reading session. |
+| `menu down down down down down down select` | Show All books for this state directory. |
+
+**All books** combines saved sessions, turns and active reading time
+across book histories in `$state/statistics/`. A rename or a second copy
+of the same book shares its history. Each `select` scans up to 16 directory
+entries, including unrelated files. Press `select` again if prompted.
+Each batch runs synchronously. Between batches or after a result or
+error, `back` or `menu` returns to the same shelf row. The reader stays
+hidden throughout, so browsing the summary records no turns or reading time.
 
 Choose **Next favourite**, **Next finished** or **Next unfinished** to
 move to another book with that status. The search wraps once. Select
@@ -80,6 +91,9 @@ A storage failure displays a message that you can dismiss with `back`.
 On a reading page, `left` and `right` turn pages. Use `menu` for Aa and
 `up` for reading tools. Inside tools, use `up` and `down` to move and
 `select` to choose. Statistics is first, Dictionary second and Back last.
+In Statistics, press `down` to see turns and active time for this
+session and average session time for the book. Press `up` for book totals.
+Use `select` or `back` on either screen to resume the same passage.
 Page gestures are ignored while tools are open. Use `back` to dismiss a
 tool or Aa, then `back` again to return to the shelf. EOF keeps the last
 frame. Restart to rescan after renames.

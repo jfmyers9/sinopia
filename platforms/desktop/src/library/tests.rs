@@ -8,6 +8,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+mod all_books;
+
 struct LibraryDir(PathBuf, Typography);
 
 impl LibraryDir {
@@ -38,6 +40,8 @@ impl LibraryDir {
         let progress = self.0.join("progress");
         Browser {
             catalog: Catalog::new(self.books(), Some(self.0.join("state"))),
+            statistics: Statistics::new(Some(self.0.join("statistics"))),
+            overview: None,
             reader: None,
             open: move |path: &Path, frame: &Frame| {
                 reader::Options {
@@ -865,6 +869,18 @@ fn finished_filter_and_search_do_not_change_a_saved_passage_or_count_turns() {
         (fs::read(recent).unwrap(), fs::read(settings).unwrap()),
         before
     );
+    let filtered = draw(&app, &mut frame);
+    assert_eq!(press(&mut app, "s", &frame), Change::Opened);
+    while app.advance() {}
+    let saved = app.statistics_title().unwrap();
+    assert!(
+        saved.contains("All books")
+            && saved.contains("Sessions   1")
+            && saved.contains("Page turns   1"),
+        "{saved}"
+    );
+    assert_eq!(press(&mut app, "S", &frame), Change::Closed);
+    assert_eq!(draw(&app, &mut frame), filtered);
     app.command(Select, &frame);
     assert!(draw(&app, &mut frame) == passage);
     assert_eq!(press(&mut app, "s", &frame), Change::Opened);

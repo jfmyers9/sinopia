@@ -64,7 +64,8 @@ you apply in Aa, which saves all four settings.
 Set SINOPIA_STATISTICS_DIR for reading history, or leave it empty for memory only.
 D selects words. Set SINOPIA_DICTIONARY to an uncompressed StarDict .ifo file
 or SINOPIA_DICTIONARIES to an ordered path list of up to eight .ifo files.
-S shows weekly and all-time statistics for this book. S, Enter or Escape returns to reading.";
+S in a folder shows saved statistics across all books. S while reading shows this book.
+Down shows this session and Up returns to book totals. S, Enter or Escape dismisses statistics.";
 
 fn local_cache(export: bool) -> Option<FileCache> {
     let override_dir = env::var_os("SINOPIA_CACHE_DIR").or_else(|| env::var_os("RUSTLE_CACHE_DIR"));

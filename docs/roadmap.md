@@ -6,6 +6,62 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round nine · reading statistics · integrated
+
+All nine sessions started at `99efdc1` from local `main` at `41f4fa4`.
+The integrated implementation and tests are at `1c5e229`. Readers can
+compare the current session with the book's average and review saved
+activity across books on the same host. A rename or duplicate copy
+shares the existing book ID. Each session counts once, even after
+multiple saves.
+
+| Owner | Scope for this round | Acceptance check |
+| --- | --- | --- |
+| Reading Statistics | `sinopia-statistics/src/overview_scan.rs` and tests. Stream desktop checkpoints across books. | Bound each advance by directory entries, skip damaged records, never write and avoid loading complete histories. |
+| Reader Experience | Desktop `progress.rs` and `progress/`. Show the current session and average session time alongside existing book and week details. | Preserve S and Escape, handle large numbers and verify idle, visibility and reflow accounting. |
+| Library | Desktop `library/` and `window.rs`. Open saved reading totals from the folder with S. | Show totals and the last week, poll in batches, cancel and preserve selection, filters and search. |
+| Web | `platforms/web/`. Offer book, session and saved cross-book statistics through WASM and accessible controls. | Keep the 64-session history limit per book. Check local dates, multiple books, storage errors, reload and both screen widths. |
+| Dictionaries | Device `lib.rs`, `menu.rs` and `history.rs`. Add a session view to the reading tools statistics screen. | Test with real dictionary and statistics transitions. Exclude covered time and retain existing controls and saves. |
+| Networking | Device `overview.rs` and its submodules. Implement a bounded offline scan of local FAT statistics. | Count each saved book once with backup recovery, skip corrupt records, support cancellation and never write. |
+| Hardware | `platforms/esp32/`. Exercise the All books shelf action on the SD host. | Check simulated button input, cancellation, restart, two books, saved positions and firmware budgets. |
+| Kindle | `platforms/kindle/`. Exercise All books on the filesystem simulator. | Verify PW5 and PW6, distinct books, persistence, hidden time and no reader events from the shelf. |
+| KOReader | Standalone KOSync tests and guide. Verify statistics isolation during reviewed restores and undo. | Test both services offline, including stale actions, changed anchors and a real turn. |
+| Integration | Shared identity and statistics exports, portable overview, device shelf actions, cross-host tests, guides and merges. | Compare totals across hosts and test bounded memory, cancellation and combined builds. |
+
+### Parity after round nine
+
+| Host | Reading statistics and limits |
+| --- | --- |
+| [Desktop](../README.md#reading-statistics) | **S** while reading opens book totals and the last week. Down shows the session. In a folder, **S** scans saved history across all folders in batches of 16 entries. Escape cancels and restores the filtered shelf. |
+| [Web](../platforms/web/README.md) | **This book**, **Session** and **All books** share one panel. The browser retains up to 64 sessions per book, including history for removed shelf copies. Each task examines up to 16 keys and decodes at most one history. |
+| [Kindle](../platforms/kindle/README.md#shelf-actions) and [ESP32-S3 reader](../platforms/esp32/README.md#reading-tools) | Down in Statistics opens the session. Up restores book totals. Choose **All books** from shelf actions. Select continues the scan by up to 16 directory entries. Device totals are undated. |
+
+The [shared overview](../crates/sinopia-statistics/HANDOFF.md#saved-activity-across-books)
+counts saved books, sessions, turns, active time and average session
+duration. Desktop and Web show local dates when available. Unsaved
+activity is excluded from All books. Each scan observes records as it
+visits them. History stays local to its host.
+
+The [cross-format test](../platforms/desktop/tests/statistics.rs) matched
+32 books and 64 sessions across desktop and device storage. The two
+scanners together peaked at 4,902 bytes of Rust heap for this fixture,
+excluding writes, stack, OS buffers and rendering. The [device trace](../platforms/desktop/tests/device_parity.rs)
+checked that navigating between statistics screens hides the reading
+page once and returns to the same passage with exactly one turn.
+Reviewed KOSync and BookOrbit restores and undo left statistics unchanged.
+
+Local checks passed for 296 default workspace tests,
+220 headless tests, 63 Web tests and 60
+Chromium runs across two widths and three repetitions. Formatting,
+Clippy, memory benchmarks, portable builds, both host frame verifiers,
+40 networking cases and 33 standalone
+KOSync tests passed. Both ESP32-S3 release images fit the 3 MiB partition
+with 29% free in the standard build and 32% in the frame-dump build.
+
+Kindle verification used PW5 and PW6 simulation. X4 Pro coverage remains
+host rendering. Physical devices, live services and the Linux native
+window check were outside this macOS run.
+
 ## Round eight · library exploration and management · integrated
 
 All nine sessions started at `dc6d956` from local `main` at `f3e0e1f`.
@@ -371,8 +427,7 @@ local service is ready.
    Compare identity and passage on the same file before enabling any
    remote write. Use separate timeouts, cancellation and size limits for
    catalog requests, downloads and sync. Keep credentials out of logs.
-3. Follow up with collections, an in-reader typography scope selector
-   and cross-book statistics.
+3. Follow up with collections and an in-reader typography scope selector.
    Reserve automatic sync and native networking for the checks below.
 
 ## Checks before device rollout

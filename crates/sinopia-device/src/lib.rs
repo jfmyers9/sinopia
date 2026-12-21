@@ -3,6 +3,7 @@
 mod history;
 mod lexicon;
 mod menu;
+pub mod overview;
 pub mod shelf;
 pub mod typography;
 
@@ -146,6 +147,7 @@ impl Tools {
                     frame,
                     font,
                     &self.tracker.totals(),
+                    self.tracker.activity(),
                     self.tracker.saved(),
                 )?;
                 Ok(true)

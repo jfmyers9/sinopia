@@ -1,4 +1,4 @@
-import { ReadingStatistics } from './sinopia_web.js';
+import { ReadingStatistics, SavedStatistics } from './sinopia_web.js';
 
 const dayMs = 86_400_000;
 const keyPrefix = 'sinopia:statistics:v1:';
@@ -23,7 +23,66 @@ function duration(ms) {
   return Math.floor(minutes / 60) + 'h ' + minutes % 60 + 'm';
 }
 
-function render(root, values, today, unsaved) {
+function totals([sessions, turns, active, undated, ...week], average) {
+  return { sessions, turns, active, undated, week, average };
+}
+
+// Only saved snapshots contribute. Never add the live reader a second time.
+// A task checks at most 16 keys and decodes at most one bounded history.
+function scanSaved(today, done) {
+  const seen = new Set();
+  let aggregate = new SavedStatistics(today);
+  let timer, length, index = 0, damaged = 0;
+
+  function cancel() {
+    clearTimeout(timer);
+    aggregate?.free();
+    aggregate = undefined;
+  }
+
+  function step() {
+    if (!aggregate) return;
+    let result;
+    try {
+      const store = localStorage;
+      length ??= store.length;
+      if (store.length !== length) {
+        result = { error: 'Browser storage changed during the scan. Try again.' };
+      } else {
+        const end = Math.min(length, index + 16);
+        while (index < end) {
+          const key = store.key(index++);
+          if (!key?.startsWith(keyPrefix)) continue;
+          if (key.length !== keyPrefix.length + 16) {
+            damaged++;
+            continue;
+          }
+          const id = key.slice(keyPrefix.length);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const data = store.getItem(key);
+          if (!data || data.length > ReadingStatistics.max_length() || !aggregate.push(id, data)) damaged++;
+          break;
+        }
+        if (index < length) {
+          timer = setTimeout(step, 0);
+          return;
+        }
+        result = { books: aggregate.books, damaged,
+          ...totals(aggregate.summary(), aggregate.average_session_ms()) };
+      }
+    } catch {
+      result = { error: 'Saved history is unavailable. Check browser storage access and try again.' };
+    }
+    cancel();
+    done(result);
+  }
+
+  timer = setTimeout(step, 0);
+  return cancel;
+}
+
+function render(root, today, { book, session, hasUnsaved }) {
   const element = (tag, label) => {
     const node = root.ownerDocument.createElement(tag);
     if (label !== undefined) node.textContent = label;
@@ -32,24 +91,88 @@ function render(root, values, today, unsaved) {
   const panel = element('div');
   panel.className = 'reading-stats';
   root.replaceChildren(panel);
-  if (!values) {
-    panel.append(element('p', 'Open a book to see reading statistics.'));
-    return;
+  const controls = element('div');
+  controls.className = 'stats-views';
+  controls.setAttribute('role', 'group');
+  controls.setAttribute('aria-label', 'Statistics view');
+  const body = element('div');
+  body.setAttribute('aria-live', 'polite');
+  panel.append(controls, body);
+  let cancel;
+  function stop() {
+    cancel?.();
+    cancel = undefined;
   }
 
-  const [sessions, turns, active, undated, ...week] = values;
+  function select(index) {
+    stop();
+    buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(index === i)));
+    body.replaceChildren();
+    if (index === 2) {
+      body.append(element('p', 'Reading saved history…'));
+      cancel = scanSaved(today, result => {
+        cancel = undefined;
+        body.replaceChildren();
+        if (hasUnsaved) body.append(element('p', 'Some activity is only in memory and is excluded from saved totals.'));
+        if (result.error) {
+          body.append(element('p', result.error));
+          const retry = element('button', 'Retry');
+          retry.type = 'button';
+          retry.onclick = () => {
+            buttons[index].focus();
+            select(index);
+          };
+          body.append(retry);
+          return;
+        }
+        if (result.damaged) body.append(element('p', 'Damaged or oversized history was skipped in '
+          + result.damaged + (result.damaged === 1 ? ' entry.' : ' entries.')));
+        renderTotals(body, element, today, result);
+        body.append(element('small', 'Saved history only, including removed books. Up to 64 sessions per book.'));
+      });
+      return;
+    }
+    if (!book) {
+      body.append(element('p', 'Open a book to see reading statistics.'));
+      return;
+    }
+    if (book.unsaved) body.append(element('p', 'Reading statistics are only in memory.'));
+    if (index === 0 && book.damaged) body.append(element('p', 'Damaged reading records were skipped.'));
+    renderTotals(body, element, today, index === 0 ? book : session);
+    const scope = index === 0 ? 'Latest 64 sessions for this book.' : 'Since opening this book.';
+    body.append(element('small', scope + ' Hidden time is excluded. Idle time is capped at five minutes.'));
+  }
+
+  const buttons = ['This book', 'Session', 'All books'].map((label, i) => {
+    const button = element('button', label);
+    button.type = 'button';
+    button.onclick = () => select(i);
+    controls.append(button);
+    return button;
+  });
+  select(0);
+  return stop;
+}
+
+function renderTotals(panel, element, today, { sessions, turns, active, undated, week, average, books }) {
   const totals = element('dl');
-  for (const [label, value] of [
-    ['Active time', duration(active)], ['Page turns', turns], ['Sessions', sessions],
-    ['Today', week.length ? duration(week[0]) : 'Unavailable'], ['Undated', duration(undated)],
-  ]) {
-    const pair = element('div');
-    pair.append(element('dt', label), element('dd', value));
-    totals.append(pair);
+  function pair(label, value) {
+    const row = element('div');
+    row.append(element('dt', label), element('dd', value));
+    totals.append(row);
+  }
+  if (books !== undefined) pair('Books', books);
+  pair('Active time', duration(active));
+  pair('Page turns', turns);
+  if (sessions !== undefined) {
+    pair('Sessions', sessions);
+    pair('Average session', average === undefined ? '—' : duration(average));
+    pair('Today', week.length ? duration(week[0]) : 'Unavailable');
+    pair('Undated', duration(undated));
   }
   panel.append(totals);
 
-  if (week.length) {
+  if (week?.length) {
     const heading = element('h3', 'Last 7 days');
     heading.append(element('span', duration(week.reduce((a, b) => a + b, 0))));
     const list = element('ol');
@@ -70,14 +193,12 @@ function render(root, values, today, unsaved) {
     });
     panel.append(heading, list);
   }
-  if (unsaved) panel.append(element('p', 'Reading statistics are only in memory.'));
-  panel.append(element('small', 'Latest 64 sessions for this book. Hidden time is excluded. Idle time is capped at five minutes.'));
 }
 
 // The owner supplies effective visibility (all dialogs and the document)
 // and calls close before a switch or pagehide. No Reader survives a call.
 export function createStatistics({ root, notify }) {
-  let current;
+  let current, stopView;
   let visible = !globalThis.document?.hidden;
   let warned = false;
   // Keep recent unsaved snapshots across switches even when storage is denied.
@@ -125,7 +246,13 @@ export function createStatistics({ root, notify }) {
     return [now.tick - start, now.day];
   }
 
+  function dismiss() {
+    stopView?.();
+    stopView = undefined;
+  }
+
   function close() {
+    dismiss();
     if (!current) return;
     current.stats.lifecycle('Close', ...clock());
     save();
@@ -171,7 +298,7 @@ export function createStatistics({ root, notify }) {
   }
 
   return {
-    open, event, close,
+    open, event, close, dismiss,
     visible(shown) {
       if (visible === shown) return;
       visible = shown;
@@ -180,10 +307,17 @@ export function createStatistics({ root, notify }) {
       if (!shown) save();
     },
     show() {
-      if (!current) return render(root);
+      dismiss();
+      if (!current) {
+        stopView = render(root, sample().day, { hasUnsaved: fallback.size > 0 });
+        return;
+      }
       const [ms, day] = clock();
       current.stats.lifecycle('Clock', ms, day);
-      render(root, current.stats.summary(day), day, current.unsaved);
+      const { stats, unsaved } = current;
+      const [turns, active] = stats.session_summary();
+      const book = { ...totals(stats.summary(day), stats.average_session_ms()), damaged: stats.damaged, unsaved };
+      stopView = render(root, day, { book, session: { turns, active }, hasUnsaved: unsaved || fallback.size > 0 });
     },
   };
 }
