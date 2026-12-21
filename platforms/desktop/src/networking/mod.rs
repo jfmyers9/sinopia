@@ -40,7 +40,8 @@ impl Cancellation {
         self.0.store(true, Ordering::Relaxed);
     }
 
-    fn check(&self) -> Result<(), Error> {
+    /// Check before starting local work on behalf of a cancellable transfer.
+    pub fn check(&self) -> Result<(), Error> {
         if self.0.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
         }
@@ -136,6 +137,16 @@ impl Default for Client {
 }
 
 impl Client {
+    /// Keep every request, including OPDS acquisition redirects, on the
+    /// endpoint's scheme, host and effective port.
+    pub fn same_origin(endpoint: &Url) -> Result<Self, Error> {
+        check_url(endpoint)?;
+        Ok(Self {
+            pinned_origin: Some(endpoint.origin()),
+            ..Self::default()
+        })
+    }
+
     /// Use an explicit CA for a private endpoint. This replaces the default
     /// public roots while retaining certificate and hostname verification.
     pub fn with_ca_pem(pem: &[u8]) -> Result<Self, Error> {
