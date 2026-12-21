@@ -6,6 +6,8 @@ mod wire;
 pub use wire::*;
 
 use sinopia_core::ReadingPosition;
+use sinopia_reader::sync::{self, Action, Blocked, Review};
+pub use sinopia_reader::sync::{Decision, Evidence, Relation};
 use std::io::{self, Read, Seek, SeekFrom};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -57,12 +59,6 @@ pub struct Local {
     pub modified: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Evidence {
-    Synthetic,
-    ClientVerified,
-}
-
 /// Supply only paired anchors for the exact file. A synthetic pair can be
 /// previewed and sent to the loopback fixture, never accepted into the reader.
 pub struct Passage {
@@ -98,29 +94,12 @@ impl Passages {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Relation {
-    Empty,
-    Same,
-    RemoteOlder,
-    RemoteNewer,
-    Conflict,
-    Unmapped,
-}
-
 pub struct Preview<'a, S> {
     client: &'a mut Client<S>,
     local: Local,
     remote: Option<Remote>,
     outgoing: Option<&'a Passage>,
     incoming: Option<&'a Passage>,
-}
-
-#[derive(Clone, Copy)]
-pub enum Decision {
-    KeepLocal,
-    UseRemote,
-    PushLocal,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -163,7 +142,16 @@ impl<S: Sender> Client<S> {
     }
 }
 
-impl<S: Sender> Preview<'_, S> {
+impl From<Blocked> for Error {
+    fn from(reason: Blocked) -> Self {
+        match reason {
+            Blocked::Changed => Self::Changed,
+            Blocked::ReviewOnly => Self::ReviewOnly,
+        }
+    }
+}
+
+impl<'a, S: Sender> Preview<'a, S> {
     pub fn remote(&self) -> Option<&Remote> {
         self.remote.as_ref()
     }
@@ -174,58 +162,41 @@ impl<S: Sender> Preview<'_, S> {
         self.outgoing
     }
 
+    fn review(&self) -> Review<'a> {
+        let remote = match (&self.remote, self.incoming) {
+            (None, _) => sync::Remote::Empty,
+            (Some(_), None) => sync::Remote::Unmapped,
+            (Some(record), Some(pair)) => sync::Remote::Mapped {
+                position: pair.position,
+                modified: record.timestamp,
+                evidence: pair.evidence,
+            },
+        };
+        Review {
+            position: self.local.position,
+            modified: self.local.modified,
+            remote,
+            outgoing: self.outgoing.map(|pair| pair.pointer.as_str()),
+        }
+    }
+
     pub fn relation(&self) -> Relation {
-        let Some(remote) = self.remote() else {
-            return Relation::Empty;
-        };
-        let Some(pair) = self.incoming else {
-            return Relation::Unmapped;
-        };
-        if pair.position == self.local.position {
-            return Relation::Same;
-        }
-        match remote.timestamp {
-            Some(t) if t < self.local.modified => Relation::RemoteOlder,
-            Some(t) if t > self.local.modified => Relation::RemoteNewer,
-            _ => Relation::Conflict,
-        }
+        self.review().relation()
     }
 
     /// Consume the review, even on a failed request. Retrying requires another
     /// pull and explicit decision, including when a PUT acknowledgement was lost.
     pub fn decide(self, current: &Local, decision: Decision) -> Result<Outcome, Error> {
-        if matches!(decision, Decision::KeepLocal) {
+        let Some(pending) = self.review().decide(decision, &self.local, current)? else {
             return Ok(Outcome::Unchanged);
-        }
-        if *current != self.local {
-            return Err(Error::Changed);
-        }
-        match self.relation() {
-            Relation::Same => return Ok(Outcome::Unchanged),
-            Relation::Unmapped => return Err(Error::ReviewOnly),
-            _ => (),
-        }
-        let target = if matches!(decision, Decision::UseRemote) {
-            self.incoming
-                .filter(|p| p.evidence == Evidence::ClientVerified)
-        } else {
-            self.outgoing
-        }
-        .ok_or(Error::ReviewOnly)?;
-        // Neither protocol promises compare-and-swap. Narrow the race and
-        // refuse to act on a stale preview, including a formerly empty record.
-        if self.client.get(&current.document)? != self.remote {
-            return Err(Error::Changed);
-        }
-        match decision {
-            Decision::UseRemote => Ok(Outcome::Restore {
-                target: target.position,
-                undo: current.position,
+        };
+        // Re-read before either effect. Neither service guarantees compare-and-swap.
+        let action = pending.confirm(&self.remote, &self.client.get(&current.document)?)?;
+        match action {
+            Action::Restore { target, undo } => Ok(Outcome::Restore { target, undo }),
+            Action::Push(pointer) => Ok(Outcome::Acknowledged {
+                timestamp: self.client.put(current, pointer)?,
             }),
-            Decision::PushLocal => Ok(Outcome::Acknowledged {
-                timestamp: self.client.put(current, &target.pointer)?,
-            }),
-            Decision::KeepLocal => unreachable!(),
         }
     }
 }
