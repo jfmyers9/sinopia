@@ -79,8 +79,36 @@ pub trait WindowView {
         self.content().render(frame);
     }
     fn lifecycle(&mut self, _cause: Cause) {}
+    fn shortcut(&mut self, _key: Shortcut, _frame: &Frame) -> Change {
+        Change::None
+    }
+    /// Process one pending batch between input events. Stop polling when idle.
+    fn advance(&mut self) -> bool {
+        false
+    }
+    fn library_title(&self) -> Option<String> {
+        None
+    }
     fn menu_open(&self) -> bool {
         false
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Order,
+    Rescan,
+    Statistics,
+    Dictionary,
+}
+
+fn shortcut(key: &Key) -> Option<Shortcut> {
+    match key {
+        Key::Named(NamedKey::Tab) => Some(Shortcut::Order),
+        Key::Character(k) if k.eq_ignore_ascii_case("r") => Some(Shortcut::Rescan),
+        Key::Character(k) if k.eq_ignore_ascii_case("s") => Some(Shortcut::Statistics),
+        Key::Character(k) if k.eq_ignore_ascii_case("d") => Some(Shortcut::Dictionary),
+        _ => None,
     }
 }
 
@@ -128,6 +156,9 @@ struct App<'a> {
 }
 
 fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
+    if let Some(title) = view.library_title() {
+        return title;
+    }
     if view.menu_open() {
         return "Aa  •  ← / → size  •  ↑ / ↓ focus  •  Enter select  •  Esc cancel".into();
     }
@@ -146,6 +177,21 @@ fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
 }
 
 impl ApplicationHandler for App<'_> {
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if let Some(screen) = &self.screen
+            && self.view.advance()
+        {
+            self.view.draw(&mut self.frame);
+            screen
+                .window
+                .set_title(&title(&self.profile, &self.frame, self.view));
+            screen.window.request_redraw();
+            events.set_control_flow(ControlFlow::Poll);
+        } else {
+            events.set_control_flow(ControlFlow::Wait);
+        }
+    }
+
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.view.lifecycle(Cause::Suspend);
     }
@@ -175,7 +221,7 @@ impl ApplicationHandler for App<'_> {
         let Some(screen) = &mut self.screen else {
             return;
         };
-        let command = match event {
+        let change = match event {
             WindowEvent::Occluded(hidden) => {
                 self.view
                     .lifecycle(if hidden { Cause::Hidden } else { Cause::Shown });
@@ -193,10 +239,13 @@ impl ApplicationHandler for App<'_> {
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && !event.repeat =>
             {
-                let Some(command) = key_command(&event.logical_key) else {
+                if let Some(command) = key_command(&event.logical_key) {
+                    self.view.command(command, &self.frame)
+                } else if let Some(key) = shortcut(&event.logical_key) {
+                    self.view.shortcut(key, &self.frame)
+                } else {
                     return;
-                };
-                command
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_x = Some(position.x);
@@ -212,15 +261,16 @@ impl ApplicationHandler for App<'_> {
                 ..
             } => {
                 let Some(x) = self.cursor_x else { return };
-                if x < f64::from(screen.window.inner_size().width) / 2.0 {
-                    Command::Turn(Input::Previous)
+                let input = if x < f64::from(screen.window.inner_size().width) / 2.0 {
+                    Input::Previous
                 } else {
-                    Command::Turn(Input::Next)
-                }
+                    Input::Next
+                };
+                self.view.command(Command::Turn(input), &self.frame)
             }
             _ => return,
         };
-        match self.view.command(command, &self.frame) {
+        match change {
             Change::None => return,
             Change::Exit => return events.exit(),
             _ => {}
@@ -274,6 +324,16 @@ mod tests {
             Some(Command::Menu)
         );
         assert_eq!(key_command(&Key::Character("x".into())), None);
+        assert_eq!(shortcut(&Key::Named(NamedKey::Tab)), Some(Shortcut::Order));
+        for (key, expected) in [
+            ("R", Shortcut::Rescan),
+            ("s", Shortcut::Statistics),
+            ("D", Shortcut::Dictionary),
+        ] {
+            let key = Key::Character(key.into());
+            assert_eq!(key_command(&key), None);
+            assert_eq!(shortcut(&key), Some(expected));
+        }
     }
 
     #[test]
