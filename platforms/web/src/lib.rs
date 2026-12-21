@@ -2,6 +2,7 @@
 //! reader, and each returned pixel buffer is a snapshot safe across WASM calls.
 mod dictionary;
 mod statistics;
+mod sync;
 
 use sinopia_core::{
     EpubError, EpubLimits, Frame, Input, ProgressStore, Publication, ReadingPosition, TextReader,
@@ -308,13 +309,16 @@ impl Reader {
 
 /// Keep the compressed archive once in WASM. Reflows share the active section.
 #[wasm_bindgen]
-pub struct EpubBook(Rc<Publication<'static>>);
+pub struct EpubBook {
+    book: Rc<Publication<'static>>,
+    archive: Rc<MemoryReader>,
+}
 
 #[wasm_bindgen]
 impl EpubBook {
     #[wasm_bindgen(getter)]
     pub fn book_id(&self) -> String {
-        self.0.book_id().to_string()
+        self.book.book_id().to_string()
     }
 
     #[wasm_bindgen(constructor)]
@@ -327,38 +331,40 @@ impl EpubBook {
         if let Some(limit) = chapter_limit {
             limits.chapter_bytes = limit;
         }
-        let publication = Publication::with_limits(MemoryReader(bytes), limits)?;
-        Ok(Self(Rc::new(match cache {
+        let archive = Rc::new(MemoryReader(bytes));
+        let publication = Publication::with_limits(sync::Archive(archive.clone()), limits)?;
+        let book = Rc::new(match cache {
             Some(cache) => publication.with_cache(cache),
             None => publication,
-        })))
+        });
+        Ok(Self { book, archive })
     }
 
     #[wasm_bindgen(getter)]
     pub fn title(&self) -> String {
-        self.0.title().into()
+        self.book.title().into()
     }
 
     #[wasm_bindgen(getter)]
     pub fn author(&self) -> String {
-        self.0.author().into()
+        self.book.author().into()
     }
 
     #[wasm_bindgen(getter)]
     pub fn chapters(&self) -> Vec<String> {
-        self.0.spine().iter().map(|c| c.title.clone()).collect()
+        self.book.spine().iter().map(|c| c.title.clone()).collect()
     }
 
     /// Parse only canonical device saves for this EPUB. The preview layout
     /// must still match this exact spine item and restore its UTF-8 byte.
     pub fn position_file(&self, name: &str, bytes: &[u8]) -> Option<Vec<u32>> {
-        if name != format!("{}.position", self.0.book_id()) {
+        if name != format!("{}.position", self.book.book_id()) {
             return None;
         }
         let data = std::str::from_utf8(bytes).ok()?;
         let position = record::decode(data)?;
         let chapter = position.chapter?;
-        if chapter as usize >= self.0.spine().len() || record::encode(position) != data {
+        if chapter as usize >= self.book.spine().len() || record::encode(position) != data {
             return None;
         }
         Some(vec![chapter, u32::try_from(position.byte_offset).ok()?])
@@ -366,9 +372,9 @@ impl EpubBook {
 
     /// Resolve the starting spine item before decoding any chapter.
     pub fn saved_position(&self, mut storage: WebStorage) -> Result<Option<Vec<u32>>, JsValue> {
-        Ok(self.0.saved_position(&mut storage)?.and_then(|p| {
+        Ok(self.book.saved_position(&mut storage)?.and_then(|p| {
             let index = p.chapter?;
-            if index as usize >= self.0.spine().len() {
+            if index as usize >= self.book.spine().len() {
                 return None;
             }
             Some(vec![index, u32::try_from(p.byte_offset).ok()?])
@@ -396,7 +402,7 @@ impl EpubBook {
             line_gap: gap,
         };
         let book = TextReader::from_publication(
-            self.0.clone(),
+            self.book.clone(),
             chapter.unwrap_or(0),
             font(face.as_deref()),
             &frame,
