@@ -1,6 +1,6 @@
 //! One dictionary per open tools panel. Dismissal releases the index and
 //! both file handles, so a retry also sees repaired or replaced files.
-use sinopia_core::dictionary::{LookupError, StarDict, StarDictOpen};
+use sinopia_core::dictionary::{LookupError, SlotSelection, StarDict, StarDictOpen};
 use sinopia_storage::ReadSeekReader;
 use std::{
     fs::{self, File},
@@ -11,20 +11,12 @@ use std::{
 type Source = ReadSeekReader<File>;
 type Validation = StarDictOpen<Source, Source>;
 
-const INFO_FILES: [&str; 4] = [
+const INFO_FILES: [&str; SlotSelection::CAPACITY] = [
     "dictionary.ifo",
     "dictionary2.ifo",
     "dictionary3.ifo",
     "dictionary4.ifo",
 ];
-
-/// A snapshot in slot order. No paths, names or index records
-/// supplied by dictionary files are retained during selection.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Slots {
-    pub indices: [u8; INFO_FILES.len()],
-    pub count: u8,
-}
 
 const RECORDS_PER_STEP: usize = 64;
 // Core caps metadata and sparse checkpoints separately. At 250,000
@@ -85,7 +77,7 @@ fn file_size(path: &Path, limit: u64) -> Result<u64, &'static str> {
 fn begin(root: &Path, slot: u8) -> Result<Box<Validation>, &'static str> {
     // Close the small .ifo before opening either long-lived file. Even
     // during setup the SD mount only needs two free descriptors.
-    let path = root.join(INFO_FILES[usize::from(slot)]);
+    let path = root.join(INFO_FILES.get(usize::from(slot)).ok_or(INSTALL)?);
     let len = file_size(&path, MAX_METADATA)? as usize;
     let mut metadata = Vec::new();
     metadata.try_reserve_exact(len).map_err(|_| TOO_LARGE)?;
@@ -109,6 +101,14 @@ fn begin(root: &Path, slot: u8) -> Result<Box<Validation>, &'static str> {
     Ok(Box::new(job))
 }
 
+/// Retain only the chosen index or a probe failure until the next poll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Load {
+    Slot(u8),
+    Missing,
+    Unreadable,
+}
+
 pub(super) struct Lexicon {
     root: Option<PathBuf>,
     // Keep the 2 KiB cursor buffer out of the resident tools object.
@@ -127,32 +127,48 @@ impl Lexicon {
 
     /// Only probe the four metadata paths. A damaged set stays selectable
     /// so its error is confined to that choice. Re-probe on every visit.
-    pub(super) fn slots(&self) -> Slots {
-        let mut slots = Slots::default();
-        if let Some(root) = &self.root {
-            for (index, file) in INFO_FILES.iter().enumerate() {
-                if metadata(&root.join(file)).is_ok() {
-                    slots.indices[usize::from(slots.count)] = index as u8;
-                    slots.count += 1;
+    pub(super) fn slots(&self) -> io::Result<SlotSelection> {
+        let Some(root) = &self.root else {
+            return Ok(SlotSelection::Missing);
+        };
+        let mut failure = None;
+        let selection =
+            SlotSelection::probe(|index| match metadata(&root.join(INFO_FILES[index])) {
+                Ok(_) => true,
+                Err(error) => {
+                    if error.kind() != io::ErrorKind::NotFound {
+                        failure = Some(error);
+                    }
+                    false
                 }
-            }
+            });
+        // A probe error must not hide usable sets or suggest installing files
+        // over a directory we couldn't read.
+        if selection == SlotSelection::Missing
+            && let Some(error) = failure
+        {
+            return Err(error);
         }
-        slots
+        Ok(selection)
     }
 
-    pub(super) fn step(&mut self, slot: u8) -> Result<bool, &'static str> {
+    pub(super) fn step(&mut self, load: Load) -> Result<bool, &'static str> {
+        let root = self
+            .root
+            .as_deref()
+            .ok_or("Dictionary storage is unavailable.")?;
+        let slot = match load {
+            Load::Slot(slot) => slot,
+            Load::Missing => return Err(INSTALL),
+            Load::Unreadable => return Err(UNREADABLE),
+        };
         if self.ready.is_some() {
             return Ok(true);
         }
         // A failed batch drops the job here. The next attempt starts fresh.
         let mut job = match self.pending.take() {
             Some(job) => job,
-            None => begin(
-                self.root
-                    .as_deref()
-                    .ok_or("Dictionary storage is unavailable.")?,
-                slot,
-            )?,
+            None => begin(root, slot)?,
         };
         if !job.step(RECORDS_PER_STEP).map_err(guidance)? {
             self.pending = Some(job);
@@ -245,17 +261,17 @@ mod tests {
 
     #[test]
     fn missing_invalid_and_oversized_files_allow_retry() {
-        assert!(Lexicon::new(None).step(0).is_err());
+        assert!(Lexicon::new(None).step(Load::Slot(0)).is_err());
         let files = Fixture::new();
         let mut lexicon = Lexicon::new(Some(&files.0));
-        assert_eq!(lexicon.step(0), Err(INSTALL));
+        assert_eq!(lexicon.step(Load::Slot(0)), Err(INSTALL));
         let install = || files.install(&[("sea", b"Ocean")]);
         for ext in ["ifo", "idx", "dict"] {
             install();
             fs::remove_file(files.path(ext)).unwrap();
-            assert_eq!(lexicon.step(0), Err(INSTALL));
+            assert_eq!(lexicon.step(Load::Slot(0)), Err(INSTALL));
             File::create(files.path(ext)).unwrap();
-            assert_eq!(lexicon.step(0), Err(DAMAGED));
+            assert_eq!(lexicon.step(Load::Slot(0)), Err(DAMAGED));
         }
         for (ext, limit) in [("ifo", MAX_METADATA), ("idx", MAX_INDEX)] {
             install();
@@ -263,15 +279,15 @@ mod tests {
                 .unwrap()
                 .set_len(limit + 1)
                 .unwrap();
-            assert_eq!(lexicon.step(0), Err(TOO_LARGE));
+            assert_eq!(lexicon.step(Load::Slot(0)), Err(TOO_LARGE));
         }
         install();
         fs::write(files.path("ifo"), b"invalid").unwrap();
-        assert_eq!(lexicon.step(0), Err(DAMAGED));
+        assert_eq!(lexicon.step(Load::Slot(0)), Err(DAMAGED));
         files.metadata(250_001, 12);
-        assert_eq!(lexicon.step(0), Err(TOO_LARGE));
+        assert_eq!(lexicon.step(Load::Slot(0)), Err(TOO_LARGE));
         install();
-        assert_eq!(lexicon.step(0), Ok(true));
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(true));
         assert_eq!(lexicon.lookup("Sea").unwrap().as_deref(), Some("Ocean"));
     }
 
@@ -282,24 +298,24 @@ mod tests {
         let mut entries = vec![("sea", b"Ocean".as_slice()); RECORDS_PER_STEP];
         entries.push(("apple", b"Out of order"));
         files.install(&entries);
-        assert_eq!(lexicon.step(0), Ok(false));
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(false));
         assert_eq!(lexicon.pending.as_ref().unwrap().remaining(), 1);
         assert_eq!(lexicon.lookup("sea"), Ok(None));
         lexicon.cancel();
         assert!(lexicon.pending.is_none());
-        assert_eq!(lexicon.step(0), Ok(false));
-        assert_eq!(lexicon.step(0), Err(DAMAGED));
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(false));
+        assert_eq!(lexicon.step(Load::Slot(0)), Err(DAMAGED));
         assert!(lexicon.pending.is_none());
         assert_eq!(lexicon.lookup("sea"), Ok(None));
 
         files.install(&entries[..RECORDS_PER_STEP]);
-        assert_eq!(lexicon.step(0), Ok(true));
-        assert_eq!(lexicon.step(0), Ok(true));
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(true));
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(true));
         assert_eq!(lexicon.lookup("sea").unwrap().as_deref(), Some("Ocean"));
         lexicon.cancel();
         assert_eq!(lexicon.lookup("sea"), Ok(None));
         files.install(&[("sky", b"Blue")]);
-        assert_eq!(lexicon.step(0), Ok(true));
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(true));
         assert_eq!(lexicon.lookup("sky").unwrap().as_deref(), Some("Blue"));
         assert_eq!(lexicon.lookup("sea"), Ok(None));
     }
@@ -309,18 +325,18 @@ mod tests {
         let files = Fixture::new();
         files.install(&[("sea", b"Ocean".as_slice()); 256]);
         let mut lexicon = Lexicon::new(Some(&files.0));
-        assert_eq!(lexicon.step(0), Ok(false));
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(false));
         // Truncate after the first 2 KiB read. Validation must read again.
         File::create(files.path("idx")).unwrap();
-        assert_eq!(lexicon.step(0), Ok(false));
-        assert_eq!(lexicon.step(0), Err(UNREADABLE));
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(false));
+        assert_eq!(lexicon.step(Load::Slot(0)), Err(UNREADABLE));
 
         files.install(&[
             ("bad", &[0xff]),
             ("large", &[b'x'; 8193]),
             ("sea", b"Ocean"),
         ]);
-        assert_eq!(lexicon.step(0), Ok(true));
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(true));
         assert_eq!(lexicon.lookup("bad"), Err(LookupError::Definition));
         assert_eq!(lexicon.lookup("large"), Err(LookupError::Limit));
         assert_eq!(lexicon.lookup("sea").unwrap().as_deref(), Some("Ocean"));
@@ -337,6 +353,67 @@ mod tests {
         }
         assert!(tools.lexicon.pending.is_none());
         assert!(tools.lexicon.ready.is_none());
+    }
+
+    #[test]
+    fn unreadable_directory_is_not_an_empty_installation() {
+        let files = Fixture::new();
+        let root = files.0.join("state");
+        fs::write(&root, b"not a directory").unwrap();
+        let mut lexicon = Lexicon::new(Some(&root));
+        let Panel::Loading(load) = Panel::dictionary(&lexicon) else {
+            panic!("unexpected chooser");
+        };
+        assert_eq!(lexicon.step(load), Err(UNREADABLE));
+        fs::remove_file(&root).unwrap();
+        fs::create_dir(&root).unwrap();
+        assert_eq!(lexicon.slots().unwrap(), SlotSelection::Missing);
+        assert_eq!(lexicon.step(Load::Missing), Err(INSTALL));
+    }
+
+    #[test]
+    fn empty_snapshot_never_opens_a_late_install_and_retries_on_next_visit() {
+        use sinopia_core::{dictionary::DictionaryOverlay, touch::Gesture::Hold};
+        let files = Fixture::new();
+        let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let reader = TextReader::new("First Reader’s", FONT, &frame, TextStyle::new(24)).unwrap();
+        let mut tools = Tools::new(Some(&files.0));
+        let anchor = reader.position();
+        let hold = Hold(115, 45);
+        // An interrupted copy has no publication marker yet.
+        fs::write(files.path("idx"), b"incomplete").unwrap();
+        assert_eq!(tools.touch(hold, &reader, &frame, FONT), Change::Opened);
+        assert_eq!(tools.panel, Panel::Loading(Load::Missing));
+        files.install(&[("reader's", b"Possessive")]);
+        assert_eq!(tools.advance(&reader), Change::Redraw);
+        assert!(tools.lexicon.pending.is_none() && tools.lexicon.ready.is_none());
+        assert!(tools.overlay.selected_word(&reader).is_none());
+        let mut expected = DictionaryOverlay::default();
+        expected.message(INSTALL);
+        let mut reference = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        assert!(expected.draw(&reader, &mut reference, FONT).unwrap());
+        assert!(tools.draw(&reader, &mut frame, FONT).unwrap());
+        assert!(frame.pixels() == reference.pixels());
+        assert_eq!(
+            tools.command(Command::Select, &reader, &frame, FONT),
+            Change::Closed
+        );
+
+        assert_eq!(tools.touch(hold, &reader, &frame, FONT), Change::Opened);
+        assert_eq!(tools.panel, Panel::Loading(Load::Slot(0)));
+        assert_eq!(tools.advance(&reader), Change::Redraw);
+        assert_eq!(tools.overlay.selected_word(&reader), Some("Reader’s"));
+        assert_eq!(
+            tools.lexicon.lookup("Reader’s").unwrap().as_deref(),
+            Some("Possessive")
+        );
+        assert_eq!(
+            tools.command(Command::Back, &reader, &frame, FONT),
+            Change::Closed
+        );
+        assert!(!tools.active());
+        assert_eq!(reader.position(), anchor);
+        assert_eq!(tools.totals().turns, 0);
     }
 
     #[test]
@@ -374,7 +451,7 @@ mod tests {
             tools.touch(Tap(240, 448), &reader, &frame, FONT),
             Change::Redraw
         );
-        assert_eq!(tools.panel, Panel::Loading(2));
+        assert_eq!(tools.panel, Panel::Loading(Load::Slot(2)));
         assert_eq!(tools.advance(&reader), Change::None);
         assert_eq!(tools.overlay.selected_range(&reader), Some(4..11));
         assert_eq!(tools.advance(&reader), Change::Redraw);
@@ -514,7 +591,7 @@ mod tests {
             (&[Down, Up], "Second"),
         ] {
             open_dictionary(&mut tools, &reader, &frame);
-            assert!(matches!(tools.panel, Panel::Choose(_, 0)));
+            assert!(matches!(tools.panel, Panel::Choose(picker) if picker.focus() == 0));
             assert_eq!(tools.advance(&reader), Change::None);
             for &key in moves {
                 press(&mut tools, key);
@@ -545,7 +622,10 @@ mod tests {
         let mut tools = Tools::new(Some(&files.0));
         let press = |tools: &mut Tools, key| tools.command(key, &reader, &frame, FONT);
         open_dictionary(&mut tools, &reader, &frame);
-        assert_eq!(tools.lexicon.slots().count, 4);
+        let SlotSelection::Choose(picker) = tools.lexicon.slots().unwrap() else {
+            panic!("expected four sets")
+        };
+        assert_eq!(picker.slots(), &[0, 1, 2, 3]);
         assert_eq!(press(&mut tools, Down), Change::Redraw);
         fs::remove_file(files.0.join("dictionary2.ifo")).unwrap();
         assert_eq!(press(&mut tools, Select), Change::Redraw);
@@ -632,10 +712,10 @@ mod tests {
             fs::remove_file(&path).unwrap();
             std::os::unix::fs::symlink(files.0.join("dictionary4").with_extension(ext), &path)
                 .unwrap();
-            assert_eq!(lexicon.step(0), Err(DAMAGED));
+            assert_eq!(lexicon.step(Load::Slot(0)), Err(DAMAGED));
             fs::remove_file(path).unwrap();
         }
-        assert_eq!(lexicon.step(3), Ok(true));
+        assert_eq!(lexicon.step(Load::Slot(3)), Ok(true));
         assert_eq!(lexicon.lookup("sea").unwrap().as_deref(), Some("Ocean"));
     }
 
@@ -740,9 +820,9 @@ mod tests {
             .spawn(move || {
                 let mut lexicon = Lexicon::new(Some(&files.0));
                 for _ in 1..WORDS.div_ceil(RECORDS_PER_STEP) {
-                    assert_eq!(lexicon.step(0), Ok(false));
+                    assert_eq!(lexicon.step(Load::Slot(0)), Ok(false));
                 }
-                assert_eq!(lexicon.step(0), Ok(true));
+                assert_eq!(lexicon.step(Load::Slot(0)), Ok(true));
                 let definition = lexicon.lookup("Sea").unwrap().unwrap();
                 assert_eq!(definition.len(), SIZE);
                 assert!(definition.bytes().all(|b| b == b'x'));
