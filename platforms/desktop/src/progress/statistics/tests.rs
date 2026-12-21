@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod aa;
+
 const TEXT: &str = include_str!("../../../tests/fixtures/the-tide-clock.txt");
 
 struct Fixture {
@@ -43,26 +45,33 @@ impl Fixture {
         }
     }
 
-    fn open(&self, text: &'static str, frame: &Frame) -> Reader {
+    fn sink(&self) -> Statistics {
         let date = self.date.clone();
         let seconds = self.seconds.clone();
-        let sink = Statistics {
+        Statistics {
             directory: Some(self.root.clone()),
             calendar: Box::new(move || date.get().map(|d| d + Duration::from_secs(seconds.get()))),
             opened: None,
-        };
+        }
+    }
+
+    fn clock(&self) -> Box<dyn Fn() -> Instant> {
+        let start = Instant::now();
+        let seconds = self.seconds.clone();
+        Box::new(move || start + Duration::from_secs(seconds.get()))
+    }
+
+    fn open(&self, text: &'static str, frame: &Frame) -> Reader {
         let reader = TextReader::new(text, DEFAULT_FONT, frame, TextStyle::new(24)).unwrap();
         let mut view = ReadingView::new(
             ReaderScreen::new(reader, DEFAULT_FONT, 24),
             Some(MemoryProgressStore::default()),
             false,
             None,
-            sink,
+            self.sink(),
         )
         .unwrap();
-        let start = Instant::now();
-        let seconds = self.seconds.clone();
-        view.now = Box::new(move || start + Duration::from_secs(seconds.get()));
+        view.now = self.clock();
         view.lifecycle(Cause::Open);
         view
     }
@@ -78,6 +87,42 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
+}
+
+#[test]
+fn menu_only_opening_leaves_no_session_and_releases_the_writer() {
+    let f = Fixture::new();
+    let frame = sinopia_reader::Limits::embedded().frame(480, 800).unwrap();
+    let mut view = f.open(TEXT, &frame);
+    let book = view.screen.reader().book_id();
+    assert_eq!(view.command(Command::Menu, &frame), Change::Opened);
+    f.seconds.set(600);
+    view.lifecycle(Cause::Hidden);
+    assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+    f.seconds.set(900);
+    view.lifecycle(Cause::Close);
+    assert_eq!(f.totals(book).sessions, 0);
+    assert_eq!(
+        view.events
+            .opened
+            .as_ref()
+            .unwrap()
+            .history
+            .records()
+            .count(),
+        0
+    );
+
+    // Close must release the lock even while the old view still exists.
+    // A real turn within the first clock tick does count.
+    let mut next = f.open(TEXT, &frame);
+    assert_eq!(next.command(Command::Right, &frame), Change::Turned);
+    next.lifecycle(Cause::Close);
+    let (history, skipped) = FileStore::new(&f.root).load(book).unwrap();
+    assert_eq!(skipped, 0);
+    let record = history.records().next().unwrap();
+    assert_eq!((record.id(), record.turns(), record.active_ms()), (1, 1, 0));
+    assert!(record.closed());
 }
 
 #[test]
