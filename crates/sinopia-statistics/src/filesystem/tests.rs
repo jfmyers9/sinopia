@@ -188,6 +188,64 @@ fn interrupted_and_damaged_writes_do_not_hide_other_sessions_or_reuse_ids() {
 }
 
 #[test]
+fn failed_frame_keeps_the_displayed_anchor_and_a_retry_counts_once() {
+    let dir = TempDir::new();
+    let store = FileStore::new(&dir.0);
+    let open = open();
+    let mut session = Session::start(1, open, 30_000).unwrap();
+    // Layout advanced to the next chapter, but the panel rejected its frame.
+    let attempt = Event {
+        cause: FailedTurn,
+        position: ReadingPosition {
+            chapter: Some(1),
+            byte_offset: 0,
+        },
+        elapsed_ms: 27_000,
+        ..open
+    };
+    session.apply(attempt);
+    assert!(store.save(session.record()).unwrap());
+    let (history, skipped) = store.load(open.book).unwrap();
+    assert_eq!(skipped, 0);
+    let failed = history.records().next().unwrap();
+    assert_eq!(failed.position(), open.position);
+    assert_eq!(failed.turns(), 0);
+    assert_eq!(failed.active_ms(), 27_000);
+
+    let retry = Event {
+        cause: Turn,
+        elapsed_ms: 45_000,
+        ..attempt
+    };
+    session.apply(retry);
+    session.apply(retry);
+    session.apply(Event {
+        cause: Close,
+        elapsed_ms: 54_000,
+        ..retry
+    });
+    assert!(store.save(session.record()).unwrap());
+    assert!(!store.save(failed).unwrap());
+    let (recovered, skipped) = FileStore::new(&dir.0).load(open.book).unwrap();
+    assert_eq!(skipped, 0);
+    assert_eq!(
+        recovered.records().next().unwrap().position(),
+        retry.position
+    );
+    // The failure did not renew the original 30s budget. The retry earned 9s.
+    assert_eq!(
+        recovered.totals(None),
+        Totals {
+            sessions: 1,
+            turns: 1,
+            active_ms: 39_000,
+            undated_ms: 39_000,
+            today_ms: None,
+        }
+    );
+}
+
+#[test]
 fn failed_save_does_not_consume_the_checkpoint() {
     let dir = TempDir::new();
     let blocked = dir.0.join("unavailable");
