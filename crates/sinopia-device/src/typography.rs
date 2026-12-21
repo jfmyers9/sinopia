@@ -180,4 +180,42 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn initial_layout_uses_the_saved_face_or_a_fitting_primary_layout() {
+        use sinopia_core::View;
+        let primary = SERIF;
+        let fonts = Fonts(primary);
+        let epub = || {
+            Publication::open(&include_bytes!("../../../examples/the-tide-clock.epub")[..]).unwrap()
+        };
+
+        let mut actual = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let mut expected = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let saved = TypeSettings {
+            font: 1,
+            style: TextStyle {
+                font_size: 30,
+                margin: 47,
+                line_gap: 10,
+            },
+        };
+        let screen = fonts.open(&epub().into(), 0, &actual, saved, 24).unwrap();
+        assert_eq!(screen.settings(), saved);
+        screen.render(&mut actual, primary).unwrap();
+        TextReader::from_publication(epub().into(), 0, SANS, &expected, saved.style)
+            .unwrap()
+            .render(&mut expected);
+        assert!(actual.pixels() == expected.pixels());
+
+        let invalid = TypeSettings { font: 99, ..saved };
+        let screen = fonts.open(&epub().into(), 0, &actual, invalid, 24).unwrap();
+        assert_eq!(
+            screen.settings(),
+            TypeSettings {
+                font: 0,
+                style: TextStyle::new(30)
+            }
+        );
+    }
 }

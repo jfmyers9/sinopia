@@ -199,7 +199,12 @@ def verify_typography(executable, profile, width, height, size):
         ))
         if (state / "screen.pgm").read_bytes() != expected:
             raise AssertionError(f"{profile}: customized Sans page differs from desktop")
-    print(f"{profile} filesystem: Sans, margins and line gap match desktop after cancel")
+        # A new process must use the saved face, spacing and anchor together.
+        subprocess.run([executable, profile, books, state], input="select\n",
+                       text=True, stdout=subprocess.PIPE, timeout=10, check=True)
+        if (state / "screen.pgm").read_bytes() != expected:
+            raise AssertionError(f"{profile}: custom layout lost after restart")
+    print(f"{profile} filesystem: Sans, margins and line gap match desktop after cancel and restart")
 
 
 if __name__ == "__main__":
