@@ -160,26 +160,6 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
         Ok(view)
     }
 
-    pub fn toggle_statistics(&mut self) -> Change {
-        if self.summary.take().is_some() {
-            if !self.occluded {
-                self.emit(Cause::Shown);
-            }
-            return Change::Closed;
-        }
-        if self.screen.menu_open() || self.occluded || self.started.is_none() {
-            return Change::None;
-        }
-        // Settle the visible interval before taking the snapshot.
-        self.emit(Cause::Hidden);
-        self.summary = self.events.summary();
-        if self.summary.is_none() {
-            self.emit(Cause::Shown);
-            return Change::None;
-        }
-        Change::Opened
-    }
-
     fn save(&mut self) {
         if let Some(store) = &mut self.store
             && let Err(e) = store.save(self.screen.reader().book_id(), self.screen.anchor())
@@ -206,6 +186,30 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
 impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<'_, S, F> {
     fn content(&self) -> &dyn View {
         self.screen.reader()
+    }
+
+    fn toggle_statistics(&mut self) -> Change {
+        if self.summary.take().is_some() {
+            if !self.occluded {
+                self.emit(Cause::Shown);
+            }
+            return Change::Closed;
+        }
+        if self.screen.menu_open() || self.occluded || self.started.is_none() {
+            return Change::None;
+        }
+        // Settle the visible interval before taking the snapshot.
+        self.emit(Cause::Hidden);
+        self.summary = self.events.summary();
+        if self.summary.is_none() {
+            self.emit(Cause::Shown);
+            return Change::None;
+        }
+        Change::Opened
+    }
+
+    fn statistics_title(&self) -> Option<String> {
+        self.summary.as_ref().map(Summary::title)
     }
 
     fn menu_open(&self) -> bool {

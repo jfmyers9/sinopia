@@ -306,3 +306,34 @@ fn summary_is_modal_pauses_reading_and_restores_both_mono1_orientations() {
         assert_eq!(f.totals(book).turns, 0);
     }
 }
+
+#[test]
+fn desktop_statistics_key_opens_and_dismisses_only_the_active_book_summary() {
+    use crate::window::handle_key;
+    use winit::keyboard::{Key, NamedKey};
+    let f = Fixture::new();
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    let mut view = f.open(TEXT, &frame);
+    let key = Key::Character("s".into());
+    assert_eq!(handle_key(&mut view, &key, &frame), Change::Opened);
+    assert!(
+        view.statistics_title()
+            .unwrap()
+            .contains("Reading statistics")
+    );
+    assert_eq!(
+        handle_key(&mut view, &Key::Character("S".into()), &frame),
+        Change::Closed
+    );
+    assert!(view.statistics_title().is_none());
+    handle_key(&mut view, &key, &frame);
+    assert_eq!(
+        handle_key(&mut view, &Key::Named(NamedKey::Escape), &frame),
+        Change::Closed
+    );
+    assert_eq!(
+        handle_key(&mut sinopia_core::Card::default(), &key, &frame),
+        Change::None
+    );
+    view.lifecycle(Cause::Close);
+}

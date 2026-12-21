@@ -38,8 +38,10 @@ Sinopia desktop reader
 
 Windowed reading resumes locally unless --chapter or --page is supplied.
 Exports ignore saved progress. Set SINOPIA_PROGRESS_DIR to choose the local directory.
+Set SINOPIA_STATISTICS_DIR for reading history, or leave it empty for memory only.
 Set SINOPIA_CACHE_DIR for the EPUB cache, or set it to an empty string to disable caching.
 Left/right arrows or click either half to turn pages or switch cards.
+S shows reading statistics for this book. S, Enter or Escape returns to reading.
 A or Enter opens Aa. Left/right changes type size, up/down moves focus.
 Enter applies the size or selects the focused action. Escape cancels Aa or quits reading.";
 
