@@ -16,6 +16,27 @@ use std::{path::Path, println};
 const WINDOW: usize = 5;
 pub type Shelf = EpubShelf<WINDOW>;
 
+/// The host supplies the shortcuts it actually handles. The board defaults
+/// use the same three physical buttons throughout the shelf.
+pub struct ShelfLabels {
+    pub browse: &'static str,
+    pub actions: &'static str,
+    pub empty: &'static str,
+    pub scan_error: &'static str,
+    pub open_error: &'static str,
+}
+
+impl ShelfLabels {
+    const HINT: &str = "Tap Mid to open     Hold Mid to return     Hold Up+Down for actions";
+    pub const BUTTONS: Self = Self {
+        browse: Self::HINT,
+        actions: Self::HINT,
+        empty: "Hold Middle to return",
+        scan_error: "Cannot read this page. Hold Middle to return.",
+        open_error: "Cannot open this book. Choose another or hold Middle to return.",
+    };
+}
+
 #[derive(Default)]
 pub(super) struct Browser {
     pub shelf: Option<Shelf>,
@@ -94,14 +115,18 @@ impl Browser {
         }
     }
 
-    pub fn render(&self, frame: &mut Frame) -> core::result::Result<(), TextError> {
+    fn render(
+        &self,
+        frame: &mut Frame,
+        labels: &ShelfLabels,
+    ) -> core::result::Result<(), TextError> {
         let Some(shelf) = self.shelf.as_ref().filter(|s| !s.books().is_empty()) else {
             let row = LibraryRow {
                 title: self.message.unwrap_or("No EPUBs found"),
                 detail: "Add EPUB files to /Books on a FAT32 card.",
                 status: "",
             };
-            return draw_library(frame, FONT, &[row], None, "", "Hold Middle to return");
+            return draw_library(frame, FONT, &[row], None, "", labels.empty);
         };
         let rows: Vec<_> = shelf
             .books()
@@ -118,9 +143,11 @@ impl Browser {
             shelf.page_number(),
             if shelf.has_next_page() { "    ↓" } else { "" }
         );
-        let footer = self
-            .message
-            .unwrap_or("Tap Mid to open     Hold Mid to return     Hold Up+Down for actions");
+        let footer = self.message.unwrap_or(if self.actions.active() {
+            labels.actions
+        } else {
+            labels.browse
+        });
         draw_library(frame, FONT, &rows, Some(shelf.focus()), &page, footer)?;
         if self.actions.active() {
             self.actions.draw(frame, FONT)?;
@@ -133,6 +160,7 @@ impl Browser {
         button: Button,
         card: Option<&Card<'_>>,
         current: Option<&Path>,
+        labels: &ShelfLabels,
     ) -> bool {
         let (Some(shelf), Some(card)) = (&mut self.shelf, card) else {
             return false;
@@ -147,7 +175,7 @@ impl Browser {
                 Ok(moved) => moved,
                 Err(error) => {
                     println!("SD library scan failed {error}");
-                    self.message = Some("Cannot read this page. Hold Middle to return.");
+                    self.message = Some(labels.scan_error);
                     return true;
                 }
             }
@@ -179,13 +207,14 @@ impl Session<'_> {
         frame: &mut Frame,
         display: &mut D,
         button: Button,
+        labels: &ShelfLabels,
     ) -> Result<Change>
     where
         D::Error: core::error::Error + 'static,
     {
         let Some(browser) = &mut self.browser else {
             let browser = Browser::open(self.card.as_ref(), self.path());
-            browser.render(frame)?;
+            browser.render(frame, labels)?;
             display.present(frame)?;
             self.browser = Some(browser);
             let effects = self.policy.changed(Change::Opened);
@@ -224,7 +253,7 @@ impl Session<'_> {
                         }
                     }
                 }
-                let message = "Cannot open this book. Choose another or hold Middle to return.";
+                let message = labels.open_error;
                 if browser.message == Some(message) {
                     return Ok(Change::None);
                 }
@@ -241,12 +270,12 @@ impl Session<'_> {
             _ => {
                 // The reader remains hidden for the entire shelf visit,
                 // including opening, closing and navigating book actions.
-                if !browser.navigate(button, self.card.as_ref(), self.path.as_deref()) {
+                if !browser.navigate(button, self.card.as_ref(), self.path.as_deref(), labels) {
                     return Ok(Change::None);
                 }
             }
         }
-        browser.render(frame)?;
+        browser.render(frame, labels)?;
         display.present(frame)?;
         Ok(Change::Redraw)
     }

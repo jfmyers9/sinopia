@@ -2,11 +2,24 @@
 use super::{Device, Display, Key};
 use sinopia_core::{Frame, Input};
 use sinopia_esp32::{
-    sdcard::Session,
+    sdcard::{Session, ShelfLabels},
     waveshare::{Button, render_screen},
 };
 use sinopia_reader::Limits;
 use std::{io, path::Path};
+
+#[cfg(feature = "networking")]
+const SHELF: ShelfLabels = ShelfLabels {
+    browse: "C BookOrbit · Enter open · M actions · Esc back",
+    // In landscape the actions panel overlaps the middle of the footer.
+    actions: "Esc back",
+    empty: "C BookOrbit · Esc back",
+    scan_error: "Cannot read page · C BookOrbit · Esc back",
+    open_error: "Cannot open book · C BookOrbit · Esc back",
+};
+
+#[cfg(not(feature = "networking"))]
+const SHELF: ShelfLabels = ShelfLabels::BUTTONS;
 
 fn button(key: Key) -> Button {
     match key {
@@ -46,6 +59,36 @@ pub fn run(
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
     let frame = framebuffer(device)?;
+    // An initialized card may have had its last book removed. Check for a
+    // published EPUB before firmware discovery can load the flash sample.
+    #[cfg(feature = "networking")]
+    if sinopia_storage::library::EpubFiles::open(&root.join("Books"))?
+        .next()
+        .transpose()?
+        .is_none()
+    {
+        use sinopia_core::controls::{LibraryRow, draw_library};
+
+        let mut frame = frame;
+        let row = LibraryRow {
+            title: "Your library is empty",
+            detail: "Press C or add an EPUB to the Books folder.",
+            status: "",
+        };
+        draw_library(
+            &mut frame,
+            sinopia_fonts::SERIF,
+            &[row],
+            None,
+            "",
+            "C BookOrbit    ·    Q quit",
+        )
+        .map_err(io::Error::other)?;
+        display.present(&frame)?;
+        // No reader to return to. Connect and quit both end this iterator.
+        keys.for_each(drop);
+        return Ok(());
+    }
     let session = Session::open(Some(root), &frame, |_| {}).map_err(sd_error)?;
     // A firmware fallback to the flash sample would hide a failed card import.
     if session.path().is_none() {
@@ -89,7 +132,7 @@ fn read(
 
     for key in keys {
         session
-            .press(&mut frame, display, button(key))
+            .press_with_shelf_labels(&mut frame, display, button(key), &SHELF)
             .map_err(sd_error)?;
         // next() can block waiting for a window gesture. Finish bounded
         // dictionary batches first. Session presents only the final result.

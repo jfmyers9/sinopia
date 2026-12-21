@@ -9,6 +9,9 @@ use sinopia_esp32::checksum;
 use std::{fs, io, path::Path};
 use tempfile::TempDir;
 
+#[cfg(feature = "networking")]
+mod shelf;
+
 const EPUB: &[u8] = include_bytes!("../../../../../examples/the-tide-clock.epub");
 const POSITION: &str = "9ad7e5a436520384.position";
 
@@ -187,6 +190,27 @@ fn failed_import_does_not_masquerade_as_a_successful_sample_boot() {
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     assert!(panel.frames.is_empty());
     assert!(!root.path().join("Sinopia").exists());
+}
+
+#[cfg(not(feature = "networking"))]
+#[test]
+fn offline_shelf_matches_board_controls() {
+    for device in [Device::X4Pro, Device::Waveshare] {
+        let root = card();
+        let mut simulator = Panel::new(device);
+        let keys = [Back, Menu, Back, Select];
+        run(device, root.path(), &mut simulator, keys.into_iter()).unwrap();
+
+        let mut frame = super::framebuffer(device).unwrap();
+        let mut board = Panel::new(device);
+        let mut session = super::Session::open(Some(root.path()), &frame, |_| {}).unwrap();
+        for key in keys {
+            session
+                .press(&mut frame, &mut board, super::button(key))
+                .unwrap();
+        }
+        assert_eq!(simulator.frames[1..], board.frames);
+    }
 }
 
 #[cfg(feature = "networking")]
