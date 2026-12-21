@@ -4,6 +4,7 @@ Run from the repository root with the locked dependencies available locally.
 
 ```sh
 cargo test --locked -p sinopia-kindle
+cargo test --locked -p sinopia-kindle --features filesystem
 python3 platforms/kindle/verify.py
 ```
 
@@ -19,6 +20,41 @@ caching is disabled. The example writes six raw frames to stdout.
 | --- | --- | --- | --- | --- |
 | pw5 | 1236 × 1648 | 42 px | 2,036,928 | 255,440 |
 | pw6 | 1264 × 1680 | 44 px | 2,123,520 | 265,440 |
+
+## Try the directory library
+
+Use a dedicated, writable state directory. The example overwrites
+`screen.pgm` there on every refresh. From the repository root, open the
+bundled book, turn, increase size, apply and return to the shelf.
+
+```sh
+state=$(mktemp -d)
+printf '%s\n' select right menu right select back back |
+  cargo run --locked -p sinopia-kindle --features filesystem --example kindle_library -- pw5 examples "$state"
+printf '%s\n' select |
+  cargo run --locked -p sinopia-kindle --features filesystem --example kindle_library -- pw5 examples "$state"
+```
+
+The second run leaves the resumed page in `$state/screen.pgm`. Replace
+`pw5` with `pw6` or `examples` with a local EPUB directory. For interactive
+use, omit the pipe and enter one lowercase command per line. On the shelf,
+`up`/`down` or `left`/`right` move focus, `select` opens and `back` exits.
+In a book, `back` dismisses Aa first, then returns to the shelf. EOF stops
+on the current frame. Restart to rescan after renames.
+
+The optional `filesystem` feature uses the shared five-file EPUB shelf in
+native directory order. It skips hidden files and subdirectories, groups
+copies within a window and checks identity again on open. A window change
+reads metadata for up to five EPUBs under embedded limits. A backward step
+can revisit names from the start, and filtering can walk the whole directory.
+Opening tries up to five copies under the caller's EPUB limits. Cancellation
+is between commands. The reader and shelf share one frame.
+
+`FileHost` keys both records by publication ID. The shelf marks existing
+positions as Saved. Positions use `FileProgressStore`, and size records in
+`sizes/` use the shared single-writer backup scheme. Use one process per
+state directory. A display or save error ends the run. The filesystem tests
+use Python 3's standard library to repack a second local fixture.
 
 ## Host contract
 
