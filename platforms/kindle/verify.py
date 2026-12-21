@@ -181,23 +181,22 @@ def records(state):
             if p.is_file() and p.name != "screen.pgm"}
 
 
+def read_only_shelf(command, state, keys):
+    saved = records(state)
+    output = subprocess.check_output(command, input="\n".join(keys.split()), text=True, timeout=10)
+    if "ReadingPosition" in output or records(state) != saved:
+        raise AssertionError(f"{keys}: shelf emitted a reader event or changed saved state")
+    return (state / "screen.pgm").read_bytes()
+
+
 def verify_overview(command, state):
     # Give the other book a real turn. The first book already survived a rename.
-    def run(keys):
-        return subprocess.check_output(
-            command, input="\n".join(keys.split()), text=True, timeout=10,
-        )
-
-    run("down select right back back")
+    subprocess.check_output(command, input="down\nselect\nright\nback\nback\n", text=True, timeout=10)
     if len(list(state.glob("*.position"))) != 2:
         raise AssertionError("Expected progress for two distinct books")
 
-    saved = records(state)
-
     def shelf(keys):
-        if "ReadingPosition" in run(keys) or records(state) != saved:
-            raise AssertionError("All books emitted a reader event or changed saved state")
-        return (state / "screen.pgm").read_bytes()
+        return read_only_shelf(command, state, keys)
 
     # Use the same non-default focus on each fresh launch.
     plain = shelf("down")
@@ -224,18 +223,28 @@ def verify_transfer(command, book, position, old_anchor, old_page):
     if anchor <= old_anchor or page == old_page or incoming.read_bytes() == position.read_bytes():
         raise AssertionError("Expected a different saved passage in the same chapter")
 
-    # Both processes have exited. Replace only the matching publication's record.
+    # The other book is most recent. Inspect the renamed one on the second row.
+    info = "down menu " + "down " * 7 + "select"
+    before = read_only_shelf(command, state, info)
+    shelf = read_only_shelf(command, state, "down")
+
+    # All processes have exited. Replace only the matching publication's record.
     expected = records(state)
     expected[Path(position.name)] = incoming.read_bytes()
     incoming.replace(position)
     if records(state) != expected:
         raise AssertionError("Transfer affected history or unrelated records")
 
-    # The other book is most recent. Return to the renamed one on the second row.
+    after = read_only_shelf(command, state, info)
+    if before == after or read_only_shelf(command, state, info + " back") != shelf:
+        raise AssertionError("Sync info did not reflect the new byte or preserve shelf focus")
+
+    # Dismiss Sync info and open the same row without restarting or moving focus.
     screen = state / "screen.pgm"
     history = records(state / "statistics")
     with reader_process(command) as reader:
-        show_page(reader, screen, "down\nselect\n", page, "the transferred passage")
+        show_page(reader, screen, "\n".join(info.split()) + "\n", after, "Sync info")
+        show_page(reader, screen, "back\nselect\n", page, "the transferred passage")
         # After Back, ordinary visible time may legitimately be credited.
         if not history or records(state / "statistics") != history:
             raise AssertionError("History changed on resume")
@@ -245,7 +254,7 @@ def verify_transfer(command, book, position, old_anchor, old_page):
     wanted = [f"{position.stem} {cause} {passage}" for cause in ("Open", "Hidden", "Close")]
     if events != wanted + [f"Last passage {passage}"]:
         raise AssertionError(f"Unexpected events after transfer:\n{output}")
-    if screen.read_bytes() == page or position.read_bytes() != expected[Path(position.name)]:
+    if screen.read_bytes() != shelf or position.read_bytes() != expected[Path(position.name)]:
         raise AssertionError("Back did not preserve the transferred position and restore the shelf")
 
 
@@ -291,7 +300,7 @@ def verify_library(executable, profile, width, height, size):
         verify_actions(command, state)
         verify_overview(command, state)
         verify_transfer(command, renamed, position, anchor, enlarged)
-    print(f"{profile} filesystem: resume, marks, All books and offline position transfer passed")
+    print(f"{profile} filesystem: resume, marks, All books, Sync info and offline transfer passed")
 
 
 def verify_typography(executable, profile, width, height, size):

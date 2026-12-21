@@ -2,6 +2,73 @@ use super::*;
 use sinopia_storage::library::marks::{self, Marks};
 
 #[test]
+fn sync_info_on_the_second_row_distinguishes_missing_and_damaged_saves_without_repairs() {
+    use sinopia_kindle::{PW5, PW6};
+
+    for profile in [PW5, PW6] {
+        let dir = Directory::new();
+        dir.books();
+        let state = dir.state();
+        let mut library = dir.open();
+        let first = library.shelf().books()[0].id.unwrap();
+        let second = library.shelf().books()[1].id.unwrap();
+        let path = state.join(format!("{second}.position"));
+        let limits = Limits {
+            frame_bytes: usize::from(profile.width).div_ceil(8) * usize::from(profile.height),
+            ..Limits::embedded()
+        };
+
+        let info = [Down, Menu, Down, Down, Down, Down, Down, Down, Down, Select];
+        let trace = observe(&mut library);
+        let mut panel = Panel::default();
+        // Leave a real reading session hidden while inspecting the other book.
+        let keys = [Select, Right, Back]
+            .into_iter()
+            .chain(info)
+            .chain([Left, Right, Up, Down, Menu, Back, Select]);
+        let anchor = library
+            .run(profile, FONT, &limits, &mut panel, keys)
+            .unwrap()
+            .unwrap();
+        let events = trace.borrow();
+        assert_eq!(
+            events.iter().map(|e| e.2).collect::<Vec<_>>(),
+            [Cause::Open, Cause::Turn, Cause::Hidden, Cause::Close]
+        );
+        assert!(events.iter().all(|e| e.0 == first));
+        assert!(events[1..].iter().all(|e| e.1 == anchor));
+        assert_eq!(library.shelf().selected().unwrap().id, Some(second));
+        assert!(!path.exists());
+        let shelf = panel.frames.pop().unwrap();
+        let missing = panel.frames.pop().unwrap();
+        assert!(shelf == panel.frames[4] && missing != shelf);
+
+        // Restart with an unreadable record. Select dismisses the panel, Back
+        // exits the shelf, and the trailing Select must never open the book.
+        let recent = fs::read(state.join("recent.ids")).unwrap();
+        fs::write(&path, b"damaged").unwrap();
+        let mut restarted = dir.open();
+        let trace = observe(&mut restarted);
+        let mut panel = Panel::default();
+        let keys = info.into_iter().chain([Select, Back, Select]);
+        assert_eq!(
+            restarted
+                .run(profile, FONT, &limits, &mut panel, keys)
+                .unwrap(),
+            None
+        );
+        assert!(trace.borrow().is_empty());
+        assert_eq!(restarted.shelf().selected().unwrap().id, Some(second));
+        assert!(panel.frames.pop().unwrap() == shelf);
+        let damaged = panel.frames.pop().unwrap();
+        assert!(damaged != missing && damaged != shelf);
+        assert_eq!(fs::read(&path).unwrap(), b"damaged");
+        assert_eq!(fs::read(state.join("recent.ids")).unwrap(), recent);
+        assert_eq!(FileHost::new(&state).load(first).unwrap(), Some(anchor));
+    }
+}
+
+#[test]
 fn actions_on_another_book_leave_the_reader_hidden_and_recents_unchanged() {
     let dir = Directory::new();
     dir.books();
