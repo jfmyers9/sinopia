@@ -1,13 +1,14 @@
 //! Directory mode keeps the catalog alive while the existing desktop reader
 //! owns input. Both views share the window, frame and event loop.
 mod catalog;
-mod favourites;
+mod marks;
 pub mod reader;
 mod recent;
 mod render;
+mod search;
 mod state;
 
-use self::catalog::Catalog;
+use self::{catalog::Catalog, marks::Mark};
 use crate::{
     Result,
     window::{Shortcut, WindowView},
@@ -17,6 +18,7 @@ use sinopia_core::{
     controls::{Cause, Change, Command},
 };
 use std::path::{Path, PathBuf};
+use winit::keyboard::{Key, NamedKey};
 
 pub type Opened<'a> = (BookId, Box<dyn WindowView + 'a>);
 
@@ -37,7 +39,12 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> Browser<'a, F> {
 
     fn select(&mut self, frame: &Frame) {
         let Some(book) = self.catalog.selected() else {
-            self.catalog.rescan();
+            if !self.catalog.favourites_only
+                && !self.catalog.finished_only
+                && self.catalog.search.query().is_empty()
+            {
+                self.catalog.rescan();
+            }
             return;
         };
         // A stale path or damaged chapter in one copy needn't prevent
@@ -77,8 +84,15 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
 
     fn library_title(&self) -> Option<String> {
         self.reader.is_none().then(|| {
+            let search = &self.catalog.search;
+            if search.focused() {
+                return format!(
+                    "Search “{}”  •  Enter results  •  Ctrl+U clear  •  Esc cancel",
+                    search.query()
+                );
+            }
             let name = self.catalog.selected().map_or("Library", |b| &b.title);
-            format!("↑ ↓ select  •  ← → page  •  Enter open  •  {name}")
+            format!("↑ ↓ select  •  ← → page  •  Enter open  •  Tab sort  •  R rescan  •  {name}")
         })
     }
 
@@ -106,16 +120,38 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
         }
     }
 
+    fn search_focused(&self) -> bool {
+        self.reader.is_none() && self.catalog.search.focused()
+    }
+
+    fn search_key(&mut self, key: &Key, frame: &Frame) -> Change {
+        match key {
+            Key::Named(NamedKey::Escape) => return self.command(Command::Back, frame),
+            Key::Named(NamedKey::Enter | NamedKey::Tab) => {
+                return self.command(Command::Select, frame);
+            }
+            _ => {
+                if self.catalog.search.edit(key) {
+                    self.catalog.refilter();
+                }
+            }
+        }
+        Change::Redraw
+    }
+
     fn shortcut(&mut self, key: Shortcut, frame: &Frame) -> Change {
         if let Some(view) = &mut self.reader {
-            if matches!(key, Shortcut::Favourite | Shortcut::Filter) {
-                return Change::None;
-            }
-            return view.shortcut(key, frame);
+            return match key {
+                Shortcut::Statistics | Shortcut::Dictionary => view.shortcut(key, frame),
+                _ => Change::None,
+            };
         }
         match key {
-            Shortcut::Favourite => self.catalog.toggle_favourite(frame),
-            Shortcut::Filter => self.catalog.toggle_filter(),
+            Shortcut::Search => self.catalog.search.focus(),
+            Shortcut::Favourite => self.catalog.toggle_mark(Mark::Favourite, frame),
+            Shortcut::Finished => self.catalog.toggle_mark(Mark::Finished, frame),
+            Shortcut::Filter => self.catalog.toggle_filter(Mark::Favourite),
+            Shortcut::FinishedFilter => self.catalog.toggle_filter(Mark::Finished),
             Shortcut::Order => self.catalog.cycle(),
             Shortcut::Rescan => self.catalog.rescan(),
             Shortcut::Statistics | Shortcut::Dictionary => return Change::None,
@@ -132,6 +168,20 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
             view.lifecycle(Cause::Close);
             self.reader = None;
             return Change::Redraw;
+        }
+        if command == Command::Back
+            && (self.search_focused() || !self.catalog.search.query().is_empty())
+        {
+            self.catalog.search = Default::default();
+            self.catalog.refilter();
+            return Change::Redraw;
+        }
+        if self.search_focused() {
+            if command == Command::Select {
+                self.catalog.search.finish();
+                return Change::Redraw;
+            }
+            return Change::None;
         }
         match command {
             Command::Back => return Change::Exit,

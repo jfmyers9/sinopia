@@ -1,9 +1,10 @@
 use super::{
-    favourites::{self, Favourites},
+    marks::{self, Mark, Marks},
     recent::Recent,
+    search::Search,
 };
 use sinopia_core::{BookId, Frame, Input};
-use sinopia_storage::library::{Availability, Book, Folder, PagedSelection};
+use sinopia_storage::library::{Availability, Book, Folder, PagedSelection, search};
 use std::{
     collections::HashSet,
     num::NonZeroUsize,
@@ -34,10 +35,15 @@ pub struct Catalog {
     folder: Folder,
     recent: Recent,
     state: Option<PathBuf>,
-    favourites: Favourites,
-    pub filtered: bool,
+    favourites: Marks,
+    finished: Marks,
+    pub favourites_only: bool,
+    pub finished_only: bool,
+    pub search: Search,
     return_focus: Option<Selection>,
     // The desktop owns the sort/filter index. Navigation only needs its length.
+    // Search edits filter this order without sorting or accessing the disk.
+    ordered: Vec<usize>,
     rows: Vec<usize>,
     navigation: PagedSelection,
     pub order: Order,
@@ -56,22 +62,28 @@ struct Selection {
 impl Catalog {
     pub fn new(root: PathBuf, state: Option<PathBuf>) -> Self {
         let mut message = None;
-        let favourites = state
-            .as_deref()
-            .map(Favourites::load)
-            .transpose()
-            .unwrap_or_else(|error| {
-                eprintln!("sinopia: cannot load favourites: {error}");
-                message = Some("Cannot load favourites".into());
-                None
+        let mut load = |mark, label| {
+            let Some(dir) = state.as_deref() else {
+                return Marks::default();
+            };
+            Marks::load(dir, mark).unwrap_or_else(|error| {
+                eprintln!("sinopia: cannot load {label}: {error}");
+                message = Some(format!("Cannot load {label}"));
+                Marks::default()
             })
-            .unwrap_or_default();
+        };
+        let favourites = load(Mark::Favourite, "favourites");
+        let finished = load(Mark::Finished, "finished books");
         Self {
             folder: Folder::new(root),
             recent: Recent::load(state.clone()),
             state,
             favourites,
-            filtered: false,
+            finished,
+            favourites_only: false,
+            finished_only: false,
+            search: Search::default(),
+            ordered: Vec::new(),
             return_focus: None,
             rows: Vec::new(),
             order: Order::Continue,
@@ -102,7 +114,7 @@ impl Catalog {
             key: b
                 .id
                 .map(|id| id.to_string())
-                .or_else(|| self.favourite_key(b).map(str::to_owned)),
+                .or_else(|| self.mark_key(b).map(str::to_owned)),
             path: b.locations[0].clone(),
         })
     }
@@ -123,35 +135,56 @@ impl Catalog {
 
     // A stamp is a display hint only. Opening and toggling always use
     // the reader's actual BookId, including on a renamed text file.
-    fn favourite_key(&self, book: &Book<PathBuf>) -> Option<&str> {
-        let hint = self
-            .recent
-            .text_hint(&book.locations[0], self.folder.library().is_empty());
-        self.favourites.key(book.id, hint)
+    fn hint(&self, book: &Book<PathBuf>) -> Option<&str> {
+        self.recent
+            .text_hint(&book.locations[0], self.folder.library().is_empty())
+    }
+
+    fn mark_key(&self, book: &Book<PathBuf>) -> Option<&str> {
+        let hint = self.hint(book);
+        self.favourites
+            .key(book.id, hint)
+            .or_else(|| self.finished.key(book.id, hint))
     }
 
     pub fn is_favourite(&self, book: &Book<PathBuf>) -> bool {
-        self.favourite_key(book).is_some()
+        self.favourites.key(book.id, self.hint(book)).is_some()
     }
 
-    pub fn toggle_filter(&mut self) {
+    pub fn is_finished(&self, book: &Book<PathBuf>) -> bool {
+        self.finished.key(book.id, self.hint(book)).is_some()
+    }
+
+    fn matches(&self, book: &Book<PathBuf>) -> bool {
+        (!self.favourites_only || self.is_favourite(book))
+            && (!self.finished_only || self.is_finished(book))
+            && (self.search.query().is_empty()
+                || book.locations.iter().any(|path| {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    search::matches(self.search.query(), &book.title, &book.author, &name)
+                }))
+    }
+
+    pub fn toggle_filter(&mut self, mark: Mark) {
+        match mark {
+            Mark::Favourite => self.favourites_only = !self.favourites_only,
+            Mark::Finished => self.finished_only = !self.finished_only,
+        }
+        self.refilter();
+    }
+
+    pub fn refilter(&mut self) {
         self.message = None;
         self.moved = true;
-        self.filtered = !self.filtered;
-        let mut selected = self.selection();
-        if self.filtered {
-            if self.selected().is_some_and(|b| !self.is_favourite(b)) {
-                self.return_focus = selected.take();
-            }
-        } else if let Some(original) = self.return_focus.take() {
-            selected = Some(original);
+        let wanted = self.return_focus.take().or_else(|| self.selection());
+        if !self.filter_rows(wanted.as_ref(), 0) {
+            self.return_focus = wanted;
         }
-        self.reorder(selected, 0);
     }
 
-    pub fn toggle_favourite(&mut self, frame: &Frame) {
+    pub fn toggle_mark(&mut self, mark: Mark, frame: &Frame) {
         let Some(book) = self.selected() else { return };
-        let (id, hint) = match favourites::identity(book, frame) {
+        let (id, hint) = match marks::identity(book, frame) {
             Ok(value) => value,
             Err(error) => {
                 eprintln!("sinopia: cannot identify book: {error}");
@@ -161,12 +194,24 @@ impl Catalog {
         };
         let path = book.locations[0].clone();
         let Some(dir) = &self.state else {
-            self.message = Some("No directory for favourites".into());
+            self.message = Some("No library state directory".into());
             return;
         };
-        if let Err(error) = self.favourites.toggle(dir, id, hint.as_deref()) {
-            eprintln!("sinopia: could not save favourites: {error}");
-            self.message = Some("Favourite not saved. F to retry".into());
+        let (set, filtered, retry) = match mark {
+            Mark::Favourite => (
+                &mut self.favourites,
+                self.favourites_only,
+                "Favourite not saved. F to retry",
+            ),
+            Mark::Finished => (
+                &mut self.finished,
+                self.finished_only,
+                "Finished not saved. X to retry",
+            ),
+        };
+        if let Err(error) = set.toggle(dir, mark, id, hint.as_deref()) {
+            eprintln!("sinopia: {retry}: {error}");
+            self.message = Some(retry.into());
             return;
         }
         if let Some(hint) = hint {
@@ -175,9 +220,9 @@ impl Catalog {
         }
         self.message = None;
         self.moved = true;
-        if self.filtered {
+        if filtered {
             // Removal selects the successor, or the preceding book at EOF.
-            self.reorder(None, self.navigation.selected().unwrap_or(0));
+            self.filter_rows(None, self.navigation.selected().unwrap_or(0));
             self.return_focus = self.rows.is_empty().then_some(Selection {
                 key: Some(id.to_string()),
                 path,
@@ -185,23 +230,22 @@ impl Catalog {
         }
     }
 
-    fn reorder(&mut self, selection: Option<Selection>, fallback: usize) {
+    fn reorder(&mut self, selection: Option<Selection>) {
         let books = self.books();
         // A rescan can retain the old, identified text row as missing
         // until its newly named copy is opened and resolved by the reader.
         let live_text: HashSet<_> = books
             .iter()
             .filter(|b| b.availability == Availability::Unchecked)
-            .filter_map(|b| self.favourite_key(b))
+            .filter_map(|b| self.mark_key(b))
             .collect();
         let mut rows: Vec<_> = (0..books.len())
             .filter(|&i| {
                 books[i].availability != Availability::Missing
                     || !self
-                        .favourite_key(&books[i])
+                        .mark_key(&books[i])
                         .is_some_and(|key| live_text.contains(key))
             })
-            .filter(|&i| !self.filtered || self.is_favourite(&books[i]))
             .collect();
         match self.order {
             Order::Continue => rows.sort_by_cached_key(|&i| {
@@ -226,13 +270,28 @@ impl Catalog {
                 )
             }),
         }
+        self.ordered = rows;
+        self.filter_rows(selection.as_ref(), 0);
+    }
+
+    fn filter_rows(&mut self, selection: Option<&Selection>, fallback: usize) -> bool {
+        let mut rows = std::mem::take(&mut self.rows);
+        let books = self.books();
+        rows.clear();
+        rows.extend(
+            self.ordered
+                .iter()
+                .copied()
+                .filter(|&i| self.matches(&books[i])),
+        );
         let focus = selection.and_then(|selected| {
             selected
                 .key
+                .as_deref()
                 .and_then(|key| {
                     rows.iter().position(|&i| {
                         books[i].id.map_or_else(
-                            || self.favourite_key(&books[i]) == Some(&key),
+                            || self.mark_key(&books[i]) == Some(key),
                             |id| id.to_string() == key,
                         )
                     })
@@ -245,6 +304,7 @@ impl Catalog {
         self.navigation
             .restore(rows.len(), focus.unwrap_or(fallback));
         self.rows = rows;
+        focus.is_some()
     }
 
     pub fn advance(&mut self) -> bool {
@@ -258,14 +318,15 @@ impl Catalog {
                 if let Some(preview) = self.folder.preview() {
                     self.recent.observe(
                         &preview.page(0, preview.len())[seen..],
-                        self.favourites.has_text(),
+                        self.favourites.has_text() || self.finished.has_text(),
                     );
                 }
                 // Previews append in discovery order. A rescan leaves the
                 // complete, navigable list in place until it commits.
                 if self.folder.library().is_empty() {
                     for i in seen..self.books().len() {
-                        if !self.filtered || self.is_favourite(&self.books()[i]) {
+                        self.ordered.push(i);
+                        if self.matches(&self.books()[i]) {
                             self.rows.push(i);
                         }
                     }
@@ -277,8 +338,10 @@ impl Catalog {
                 // The last batch is already sorted into the committed index.
                 // Only its previously unseen text paths still need a stamp.
                 let library = self.folder.library();
-                self.recent
-                    .observe(library.page(0, library.len()), self.favourites.has_text());
+                self.recent.observe(
+                    library.page(0, library.len()),
+                    self.favourites.has_text() || self.finished.has_text(),
+                );
                 self.recent.commit_scan();
             }
             Err(error) => {
@@ -288,13 +351,14 @@ impl Catalog {
             }
         }
         self.scanning = false;
-        self.reorder(selected, 0);
+        self.reorder(selected);
         true
     }
 
     pub fn rescan(&mut self) {
         self.folder.cancel();
         self.recent.cancel_scan();
+        self.ordered.truncate(self.folder.library().len());
         self.rows.truncate(self.folder.library().len());
         self.navigation.resize(self.rows.len());
         self.moved = self.selected().is_some();
@@ -309,7 +373,7 @@ impl Catalog {
             Order::Author => Order::Continue,
         };
         self.moved = true;
-        self.reorder(self.selection(), 0);
+        self.reorder(self.selection());
     }
 
     pub fn step(&mut self, input: Input) -> bool {
@@ -350,12 +414,9 @@ impl Catalog {
                 "Recent order unsaved".into()
             });
         self.moved = true;
-        self.reorder(
-            Some(Selection {
-                key: Some(id.to_string()),
-                path: path.to_owned(),
-            }),
-            0,
-        );
+        self.reorder(Some(Selection {
+            key: Some(id.to_string()),
+            path: path.to_owned(),
+        }));
     }
 }
