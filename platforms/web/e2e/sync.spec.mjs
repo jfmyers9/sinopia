@@ -108,6 +108,46 @@ test('review, exact restore, local undo and explicit publish use a separate tab-
   expect(peer.calls).toHaveLength(6);
 });
 
+test('library opens stay offline and returning to the current book keeps its live session', async ({ page }) => {
+  const { peer, status, button, saved, signIn } = await fixture(page, exact);
+  await signIn();
+  await expect(status).toContainText('positions differ');
+  await page.getByLabel('Automatic sync').check();
+  await button('Back to reading').click();
+  const library = button('Library');
+  const shelf = page.getByRole('dialog', { name: 'Library' });
+  const row = shelf.getByRole('button', { name: /^Open .*fixture\.epub/ });
+  const content = page.locator('#content');
+  await library.click();
+  await button('Add current book').click();
+  await expect(row).toBeVisible();
+  await button('Close').click();
+  await expect(library).toBeFocused();
+  await page.locator('#file').setInputFiles({
+    name: 'other.txt', mimeType: 'text/plain', buffer: Buffer.from('Another book.'),
+  });
+  await expect(content).toHaveText('Another book.');
+  await library.click();
+  await row.press('Enter');
+  await expect(library).toBeFocused();
+  await expect(content).toContainText('The Harbour Bell');
+  await page.keyboard.press('PageDown');
+  await expect(content).not.toContainText('The Harbour Bell');
+  const passage = await content.textContent();
+  const position = await saved();
+  expect(position).toMatch(/^2:/);
+  await page.keyboard.press('l');
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  await row.press('Space');
+  await expect(library).toBeFocused();
+  expect(await content.textContent()).toBe(passage);
+  expect(await saved()).toBe(position);
+  await page.keyboard.press('s');
+  await button('Session').click();
+  await expect(page.locator('div:has(> dt:text-is("Page turns")) > dd')).toHaveText('1');
+  expect(peer.calls).toEqual(['GET ' + pull]);
+});
+
 test('automated open and Finish reading require an unchanged exact baseline and real movement', async ({ page }) => {
   const { peer, dialog, status, button, saved, signIn, open, settings } = await fixture(page, exact);
   await signIn();

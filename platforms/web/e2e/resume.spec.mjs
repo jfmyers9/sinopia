@@ -445,6 +445,50 @@ test('keeps the current page usable after opening a damaged EPUB', async ({ page
   await expect.poll(() => frame(canvas)).not.toBe(originalFrame);
 });
 
+test('late and mismatched saved files cannot replace the book behind the library', async ({ page }) => {
+  const content = page.locator('#content');
+  const library = page.getByRole('button', { name: 'Library', exact: true });
+  const dialog = page.getByRole('dialog');
+  const row = dialog.getByRole('button', { name: 'Open delayed.txt' });
+  await page.goto('/');
+  await page.locator('#file').setInputFiles({
+    name: 'delayed.txt', mimeType: 'text/plain', buffer: Buffer.from('Saved book.'),
+  });
+  await expect(content).toHaveText('Saved book.');
+  await library.click();
+  await dialog.getByRole('button', { name: 'Add current book' }).click();
+  await expect(row).toBeVisible();
+  await page.reload();
+  await expect(content).not.toBeEmpty();
+  const original = await content.textContent();
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    let attempts = 0;
+    File.prototype.arrayBuffer = async function () {
+      const bytes = await read.call(this);
+      if (this.name !== 'delayed.txt') return bytes;
+      if (++attempts === 1) await new Promise(resolve => { window.releaseFile = resolve; });
+      if (attempts === 2) return new TextEncoder().encode('Wrong book.').buffer;
+      return bytes;
+    };
+  });
+  await library.click();
+  await row.click();
+  await page.waitForFunction(() => !!window.releaseFile);
+  await page.keyboard.press('Escape');
+  await expect(library).toBeFocused();
+  await library.click();
+  await expect(row).toBeEnabled();
+  await page.evaluate(() => window.releaseFile());
+  await row.press('Enter');
+  await expect(dialog).toContainText('Could not open this saved book');
+  await expect(row).toBeFocused();
+  expect(await content.textContent()).toBe(original);
+  await row.press('Enter');
+  await expect(library).toBeFocused();
+  await expect(content).toHaveText('Saved book.');
+});
+
 test('library search and reversible marks survive restart and renamed re-add without reader writes', async ({ page }) => {
   const dialog = page.getByRole('dialog');
   const library = page.getByRole('button', { name: 'Library', exact: true });
