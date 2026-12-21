@@ -6,6 +6,36 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round six · Kindle and Waveshare
+
+Start from the integration commit following `30f372c`. On each filesystem
+host, open the same EPUB, turn once, inspect statistics, look up a visible
+word, return to that passage, adjust size and restart. Only the turn
+advances progress. Keep modal time out of reading time, and keep books
+readable when statistics or dictionary files are missing or damaged.
+
+| Owner | Round-six scope | Acceptance check |
+| --- | --- | --- |
+| Reader Experience | Shared reading tools and statistics panel in `sinopia-device/src/menu.rs`. | Navigate and dismiss with three buttons. Check both Mono1 orientations and Paperwhite profiles. |
+| Reading Statistics | Per-book accounting and durable checkpoints in `sinopia-device/src/history.rs`. | Replay turns, idle and hidden intervals and restart without double counting. Handle missing clocks and write failures. |
+| Dictionaries | Bounded file-backed StarDict service in `sinopia-device/src/lexicon.rs`. | Validate in cancellable batches, retry safely and avoid loading entire indexes or definitions into RAM. |
+| Library | Recent-first browsing in the storage shelf for Kindle. | Preserve five-file windows and all books across renames, duplicate files, stale records and rescans. |
+| Kindle | Connect the shelf, reader and shared tools in the filesystem simulator. | Check frame acknowledgement, summary, lookup, return, restart and the portable build. |
+| Hardware | Give the existing Waveshare button loop access to the same tools. | Preserve Aa and shelf shortcuts. Check input, cancellation, SD recovery, one framebuffer and both firmware builds. |
+| Web | Export the current EPUB passage as a device-compatible progress file. | Check exact anchor after reflow, filename, explicit download and no automatic writes. |
+| Networking | Optional desktop OPDS import checks for device-bound EPUBs. | Use local fixtures. Reject incompatible books before publication while preserving regular imports. |
+| KOReader | Test reviewed restore and undo against Kindle and Waveshare filesystem hosts. | Reopen the actual saved passage on each host and reject intervening turns. Use synthetic evidence only. |
+| Integration | Shared tools controller, manifests, CLI, recent shelf adoption and cross-host verification. | Repeat the same trace on both adapters, enforce resource limits, run CI equivalents and merge reviewed commits locally. |
+
+The first three modules live under `crates/sinopia-device/`. Integration
+owns its `lib.rs`, the workspace and the cross-host tests. Hardware and
+Kindle own their adapter code. Library owns the shared storage shelf.
+Use the state directory on Kindle and `Sinopia` on the mounted card as
+roots. Dictionary files share the stem `dictionary` under the state root.
+Use only fixtures, simulated displays and offline firmware builds. Keep
+device deployment and live synchronization separate. Other assignments
+follow [AGENTS.md](../AGENTS.md).
+
 ## Round five · close the offline feature gaps · integrated
 
 All nine sessions started at `82dc0b7` and are integrated at `6061dd2`.

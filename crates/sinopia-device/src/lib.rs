@@ -1,0 +1,150 @@
+//! Shared tools for a single displayed book. The host routes commands,
+//! acknowledges a successful frame, and supplies a writable state root.
+mod history;
+mod lexicon;
+mod menu;
+
+use history::Tracker;
+use lexicon::Lexicon;
+use menu::Panel;
+use sinopia_core::{
+    BookId, Frame, ReadingPosition, TextError, TextReader,
+    controls::{Cause, Change, Command, ReadingEvent},
+    dictionary::DictionaryOverlay,
+};
+use sinopia_statistics::Totals;
+use std::{path::Path, time::Instant};
+
+pub struct Tools {
+    panel: Panel,
+    tracker: Tracker,
+    lexicon: Lexicon,
+    overlay: DictionaryOverlay,
+    started: Instant,
+}
+
+impl Tools {
+    /// Supply the state directory itself (e.g. /sdcard/Sinopia).
+    pub fn new(root: Option<&Path>) -> Self {
+        Self {
+            panel: Panel::default(),
+            tracker: Tracker::new(root),
+            lexicon: Lexicon::new(root),
+            overlay: DictionaryOverlay::default(),
+            started: Instant::now(),
+        }
+    }
+
+    /// Forward already acknowledged events including Open, Hidden, Shown,
+    /// Turn, Reflow and Close. Never forward failed presentation attempts.
+    pub fn event(&mut self, book: BookId, position: ReadingPosition, cause: Cause) {
+        if cause == Cause::Open {
+            self.started = Instant::now();
+        }
+        self.tracker.event(ReadingEvent {
+            book,
+            position,
+            cause,
+            elapsed: self.started.elapsed(),
+        });
+    }
+
+    pub fn totals(&self) -> Totals {
+        self.tracker.totals()
+    }
+
+    pub fn active(&self) -> bool {
+        self.panel != Panel::Closed
+    }
+
+    pub fn loading(&self) -> bool {
+        self.panel == Panel::Loading
+    }
+
+    pub fn open(&mut self) -> Change {
+        if self.active() {
+            return Change::None;
+        }
+        self.panel = Panel::Menu(0);
+        Change::Opened
+    }
+
+    fn dismiss(&mut self) -> Change {
+        self.lexicon.cancel();
+        self.overlay = DictionaryOverlay::default();
+        self.panel = Panel::Closed;
+        Change::Closed
+    }
+
+    /// Poll one bounded validation batch. Redraw only on completion.
+    pub fn advance(&mut self, reader: &TextReader<'_>) -> Change {
+        if !self.loading() {
+            return Change::None;
+        }
+        match self.lexicon.step() {
+            Ok(false) => return Change::None,
+            Ok(true) => self.overlay.open(reader),
+            Err(message) => self.overlay.message(message),
+        };
+        self.panel = Panel::Dictionary;
+        Change::Redraw
+    }
+
+    /// Feed the returned transition into Session::changed. No command here
+    /// can modify the underlying reader, progress or typography.
+    pub fn command(
+        &mut self,
+        key: Command,
+        reader: &TextReader<'_>,
+        frame: &Frame,
+        font: &[u8],
+    ) -> Change {
+        if !self.active() {
+            return Change::None;
+        }
+        if key == Command::Back {
+            return self.dismiss();
+        }
+        if self.panel == Panel::Dictionary {
+            let change = self
+                .overlay
+                .command(key, reader, frame, font, |word| self.lexicon.lookup(word));
+            return match change {
+                Some(Change::Closed) => self.dismiss(),
+                other => other.unwrap_or(Change::None),
+            };
+        }
+        let next = self.panel.next(key);
+        if next == self.panel {
+            return Change::None;
+        }
+        if next == Panel::Closed {
+            return self.dismiss();
+        }
+        self.panel = next;
+        Change::Redraw
+    }
+
+    /// Return false if the host should draw its regular page or Aa menu.
+    pub fn draw(
+        &self,
+        reader: &TextReader<'_>,
+        frame: &mut Frame,
+        font: &[u8],
+    ) -> Result<bool, TextError> {
+        match self.panel {
+            Panel::Closed => Ok(false),
+            Panel::Dictionary => self.overlay.draw(reader, frame, font),
+            panel => {
+                panel.draw(
+                    reader,
+                    frame,
+                    font,
+                    &self.tracker.totals(),
+                    self.tracker.saved(),
+                )?;
+                Ok(true)
+            }
+        }
+    }
+}

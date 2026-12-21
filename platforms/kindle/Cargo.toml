@@ -8,11 +8,12 @@ license.workspace = true
 
 [dependencies]
 sinopia-core.workspace = true
+sinopia-device = { workspace = true, optional = true }
 sinopia-reader.workspace = true
 sinopia-storage = { workspace = true, features = ["filesystem"], optional = true }
 
 [features]
-filesystem = ["dep:sinopia-storage"]
+filesystem = ["dep:sinopia-storage", "dep:sinopia-device"]
 
 [lints]
 workspace = true

@@ -9,10 +9,11 @@ license.workspace = true
 workspace = true
 
 [features]
-sdcard = ["sinopia-storage/filesystem"]
+sdcard = ["sinopia-storage/filesystem", "dep:sinopia-device"]
 
 [dependencies]
 sinopia-core.workspace = true
+sinopia-device = { workspace = true, optional = true }
 sinopia-reader.workspace = true
 sinopia-storage.workspace = true
 crc32fast = { version = "1.5", default-features = false }

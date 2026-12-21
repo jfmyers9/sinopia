@@ -60,7 +60,9 @@ impl ProgressStore for MemoryProgressStore {
 // A small, versioned ASCII record shared by the persistent adapters.
 // Ignore malformed or future records.
 #[cfg(any(feature = "filesystem", feature = "web", test))]
-mod record {
+/// Device progress file payload. The host supplies the book ID separately
+/// and validates the decoded anchor in the matching publication.
+pub mod record {
     use super::ReadingPosition;
     use alloc::{format, string::String};
 

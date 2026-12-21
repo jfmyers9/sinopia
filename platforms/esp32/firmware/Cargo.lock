@@ -947,11 +947,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "sinopia-device"
+version = "0.1.0"
+dependencies = [
+ "sinopia-core",
+ "sinopia-statistics",
+ "sinopia-storage",
+]
+
+[[package]]
 name = "sinopia-esp32"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
  "sinopia-core",
+ "sinopia-device",
  "sinopia-reader",
  "sinopia-storage",
 ]
@@ -971,6 +981,14 @@ dependencies = [
  "esp-idf-sys",
  "sinopia-core",
  "sinopia-esp32",
+]
+
+[[package]]
+name = "sinopia-statistics"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "sinopia-core",
 ]
 
 [[package]]
