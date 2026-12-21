@@ -3,6 +3,7 @@
 mod history;
 mod lexicon;
 mod menu;
+pub mod typography;
 
 use history::Tracker;
 use lexicon::Lexicon;

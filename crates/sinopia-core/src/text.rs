@@ -75,6 +75,7 @@ struct Line {
 
 struct Metrics<'a> {
     layout_id: u64,
+    font_size: u16,
     font: Typeface<'a>,
     margin: usize,
     width: f32,
@@ -96,6 +97,11 @@ pub struct TextReader<'a> {
 }
 
 impl<'a> TextReader<'a> {
+    /// Applied body size in panel pixels for accessible reading overlays.
+    pub fn font_size(&self) -> u16 {
+        self.metrics.font_size
+    }
+
     /// Use the same panel dimensions for layout and subsequent renders.
     pub fn new(
         text: impl Into<Cow<'a, str>>,
@@ -657,6 +663,7 @@ impl<'a> Metrics<'a> {
             epub.then(|| Box::new(face.clone().into_scaled((scale * 1.35).min(height as f32))));
         Ok(Self {
             layout_id: 0,
+            font_size: style.font_size,
             font: face.into_scaled(scale),
             margin,
             width: width as f32,

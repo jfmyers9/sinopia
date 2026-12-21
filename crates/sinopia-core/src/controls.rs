@@ -71,6 +71,11 @@ pub trait TypeCatalog {
     fn font_bytes(&self, index: usize) -> Option<&[u8]>;
     fn applied(&self, settings: TypeSettings);
 
+    /// Hosts with proportional defaults can keep them when resizing.
+    fn resized(&self, style: TextStyle, font_size: u16) -> TextStyle {
+        TextStyle { font_size, ..style }
+    }
+
     /// Pass the identity from the screen that actually committed the draft.
     /// Global catalogs can keep handling Apply without tracking a current book.
     fn applied_to(&self, _book: crate::BookId, settings: TypeSettings) {
@@ -116,11 +121,10 @@ impl Aa {
         match (mode, self.focus) {
             (_, 0) => {
                 let size = step(style.font_size).max(1);
-                if matches!(mode, Mode::SizeOnly(_)) {
-                    *style = TextStyle::new(size);
-                } else {
-                    style.font_size = size;
-                }
+                *style = match mode {
+                    Mode::SizeOnly(_) => TextStyle::new(size),
+                    Mode::Full(catalog) => catalog.resized(*style, size),
+                };
             }
             (Mode::Full(catalog), 1) => {
                 let count = catalog.font_count();
@@ -210,6 +214,21 @@ impl<'a> ReaderScreen<'a> {
 
     pub fn menu_open(&self) -> bool {
         self.menu.is_some()
+    }
+
+    /// Draft and row index for hosts that map limited physical controls.
+    pub fn menu_draft(&self) -> Option<(TypeSettings, usize)> {
+        self.menu.as_ref().map(|menu| (menu.draft, menu.focus))
+    }
+
+    /// Three-button hosts have separate apply/cancel gestures. Cycle only
+    /// through the editable rows without mutating the draft.
+    pub fn cycle_type_field(&mut self) -> Change {
+        let (Some(menu), Mode::Full(_)) = (&mut self.menu, self.mode) else {
+            return Change::None;
+        };
+        menu.focus = (menu.focus + 1) % 4;
+        Change::Redraw
     }
 
     /// Pending value, separate from the applied size until reflow succeeds.

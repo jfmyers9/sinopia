@@ -6,6 +6,34 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round seven · fonts and customization
+
+Start from local `main` at `0d208bd` plus the round-seven font and API
+commit. Keep Liberation Serif as the default. Offer Liberation Sans, size,
+margins and line spacing on desktop, Web, the Kindle filesystem simulator
+and Waveshare SD. Preserve explicit desktop font files and existing saves.
+Run the same trace at matched geometry where possible, including the
+480 × 800 X4 Pro host profile. Turn once, change face and spacing, cancel
+a draft, reopen and check the exact passage, settings, pixels and turn count.
+
+| Owner | Assigned files and deliverable | Acceptance check |
+| --- | --- | --- |
+| Reader Experience | Desktop `typography.rs` and its tests. Offer both bundled fonts in Aa and retain custom files. | Persist stable face names globally and per book. Honor explicit CLI choices and old preferences. |
+| Library | `sinopia-device/src/typography/records.rs`. Share bounded per-book settings records across filesystem hosts. | Recover from interrupted saves, unknown faces and legacy size records. Protect unrelated state. |
+| Hardware | `platforms/esp32/`. Map full Aa to three buttons and restore SD settings. | Keep the middle tap and hold. Check size limits, repeated gestures, panel failure, reboot and both release builds. |
+| Kindle | `platforms/kindle/`. Use full Aa in filesystem mode and persist after display. | Simulate both profiles, restart and failed refresh. Keep the portable adapter independent. |
+| Web | `platforms/web/`. Add accessible face and margin choices to reading settings and WASM layout. | Check both formats, old settings, storage failures, reflow, restart and narrow and wide Chromium. |
+| Reading Statistics | Desktop `progress/` and `progress.rs`. Exercise actual Aa transitions against session accounting. | Keep the anchor and turn count on apply, cancellation and invalid drafts. Exclude time in menus. |
+| Dictionaries | Core dictionary overlay and tests. Adapt definition text to the applied reading size. | Bound the panel, preserve scrolling and selection and verify both faces on small and large screens. |
+| Networking | Desktop networking module, networking tests and guide. Extend device staging to check both bundled faces. | Check first-page ink for both within bounded resources. Preserve ordinary imports, cancellation and cleanup. |
+| KOReader | Standalone KOSync tests and guide. Exercise reviewed anchors across font, margin and line gap changes. | Check both services offline, including stale undo and valid restore. |
+| Integration | Font assets, core controls and metrics, device catalog, CLI, cross-host tests, docs and merges. | Verify matched pages, constrained memory, portable builds and combined suites. |
+
+Device adapters use `sinopia_device::typography` with the state root,
+preserve legacy size files and save supplementary settings only after a
+successful refresh. Use [AGENTS.md](../AGENTS.md) for other ownership and
+handoff rules. Keep deployment and live service writes outside this round.
+
 ## Round six · Kindle and Waveshare · integrated
 
 All nine sessions started at `a3e6cf2` and are integrated at `6f2a69d`.
