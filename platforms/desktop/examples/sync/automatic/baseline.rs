@@ -12,7 +12,8 @@ use std::{
 };
 
 pub(super) struct Baseline {
-    _lock: File,
+    lock: File,
+    lock_path: PathBuf,
     path: PathBuf,
     scope: String,
     prior: Option<String>,
@@ -81,21 +82,22 @@ impl Baseline {
         if !state.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             return Err(LOCAL.into());
         }
-        let lock = state.join(format!("{book}.bookorbit.lock"));
-        regular(&lock).map_err(|_| LOCAL)?;
-        let file = File::options()
+        let lock_path = state.join(format!("{book}.bookorbit.lock"));
+        regular(&lock_path).map_err(|_| LOCAL)?;
+        let lock = File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(lock)
+            .open(&lock_path)
             .map_err(|_| LOCAL)?;
-        file.try_lock()
+        lock.try_lock()
             .map_err(|_| "Another reading session may be syncing this book.")?;
         let path = state.join(format!("{scope}.bookorbit"));
         let prior = read(&path).map_err(|_| LOCAL)?;
         Ok(Self {
-            _lock: file,
+            lock,
+            lock_path,
             path,
             scope,
             prior,
@@ -103,6 +105,26 @@ impl Baseline {
     }
 
     pub(super) fn unchanged(&self) -> bool {
+        if !self
+            .path
+            .parent()
+            .is_some_and(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()))
+            || !regular(&self.lock_path).unwrap_or(false)
+        {
+            return false;
+        }
+        // Replacing the directory or unlinking the lock invalidates exclusivity.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let (Ok(held), Ok(current)) = (self.lock.metadata(), self.lock_path.symlink_metadata())
+            else {
+                return false;
+            };
+            if (held.dev(), held.ino()) != (current.dev(), current.ino()) {
+                return false;
+            }
+        }
         read(&self.path).is_ok_and(|now| now == self.prior)
     }
 
