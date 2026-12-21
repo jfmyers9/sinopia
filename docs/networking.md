@@ -3,7 +3,7 @@
 Enable the desktop package's `networking` feature to use
 `sinopia::networking` from desktop code.
 
-## BookOrbit catalog and import
+## BookOrbit catalog, search and import
 
 The `opds` example takes a catalog URL and an existing library directory.
 For the synthetic loopback fixture, use its assigned port and test
@@ -20,17 +20,26 @@ cargo run --locked -p sinopia --no-default-features --features networking \
 
 Select a catalog entry, **Next page** or **Previous page**, then a listed
 EPUB. Give the download a local basename such as `The Tide Clock.epub`.
-Enter `r` to return to the catalog root or `q` to quit. Ctrl-C cancels
-an active transfer at the next cancellation check. At an input prompt,
-use `q` or EOF.
+When the current page offers search, enter `s` and type a query. Browse
+and import from the results using the same numbered choices. Enter `r`
+to return to the catalog root or `q` to quit. Ctrl-C cancels an active
+transfer at the next cancellation check. At an input prompt, use `q` or EOF.
 
 The client follows Atom subsection links, along with feed-level next,
 previous and up links when present. It resolves relative links against
 the final response URL and supports `xml:base`. It lists each advertised
-EPUB file separately. OPDS 2, search, covers, DRM and other acquisition
-formats are outside this implementation. Compatibility is based on
-BookOrbit's published service and synthetic local fixtures.
+EPUB file separately. Compatibility is based on BookOrbit's published
+service and synthetic local fixtures.
 [BookOrbit feed generation](https://github.com/bookorbit/bookorbit/blob/main/server/src/modules/opds/opds.service.ts)
+
+Search uses a feed-level Atom `rel="search"` link with an inline template,
+or fetches an advertised OpenSearch 1.1 description when the page offers
+one. It supports GET templates for Atom results with one `{searchTerms}`
+placeholder in a query parameter value. Terms are form-encoded and capped
+at 512 UTF-8 bytes after trimming. A page without a supported advertisement
+remains browsable. Description fetches, results and redirects stay on the
+catalog origin. Descriptions use the same byte and XML node caps as feeds
+and share a deadline with the first result page.
 
 Catalog navigation stays on the origin configured in `Catalog::new`.
 Acquisition may use another origin, and drops Basic credentials on an
@@ -118,10 +127,13 @@ cargo clippy --locked -p sinopia --all-targets --all-features -- -D warnings
 The integration tests bind ephemeral loopback ports and use only
 synthetic credentials and the committed EPUB fixture. They check the
 catalog path from navigation to pagination to byte-for-byte import and
-library rescan, origin changes, bounded response bodies, cancellation in
-flight, stalled reads, invalid paths and failed acquisitions. A separate
-local HTTPS smoke test used a generated test CA to verify successful trust,
-rejection of an unknown CA and a wrong hostname, and downgrade rejection.
+library rescan. Search fixtures cover inline and description links, encoded
+UTF-8 queries, paginated results, import, unsupported advertisements and
+origin restrictions. Other coverage includes bounded response bodies,
+cancellation in flight, stalled reads, invalid paths and failed
+acquisitions. A separate local HTTPS smoke test used a generated test CA
+to verify successful trust, rejection of an unknown CA and a wrong
+hostname, and downgrade rejection.
 
 ## Tailscale over the desktop host
 
