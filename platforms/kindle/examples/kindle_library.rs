@@ -61,6 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     println!("For Sync info, press menu on the shelf, down seven times, then select.");
     println!("On a page, up opens reading tools and menu opens Aa. Back dismisses either.");
+    println!("In Dictionary, up/down move, select looks up a word or returns to it, back closes.");
     println!("In Aa, up/down choose a row, left/right adjust, select applies, back cancels.");
     let mut input_error = None;
     let commands = io::stdin().lock().lines().map_while(|line| {
