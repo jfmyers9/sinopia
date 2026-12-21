@@ -8,6 +8,7 @@ use crate::{
     Frame, TextError, TextReader,
     controls::{Change, Command},
     text::{draw_line, line_len},
+    touch::{Direction, Gesture},
 };
 use ab_glyph::{Font, FontRef, PxScaleFont, ScaleFont};
 use alloc::{borrow::Cow, string::String};
@@ -32,8 +33,27 @@ pub struct DictionaryOverlay {
 
 impl DictionaryOverlay {
     /// Open the word under a held contact. A miss leaves the page alone.
-    pub fn open_at(&mut self, _reader: &TextReader<'_>, _x: u16, _y: u16) -> Change {
-        Change::None
+    pub fn open_at(&mut self, reader: &TextReader<'_>, x: u16, y: u16) -> Change {
+        if self.is_open() {
+            return Change::None;
+        }
+        let Some(word) = Self::word_at(reader, x, y) else {
+            return Change::None;
+        };
+        self.state = Some(State::Select(word));
+        Change::Opened
+    }
+
+    fn word_at(reader: &TextReader<'_>, x: u16, y: u16) -> Option<Range<usize>> {
+        let byte = reader.page_byte_at(x, y)?;
+        // Segment the page, not the visual line. A wrapped word remains
+        // one selection just as it does for directional navigation.
+        reader
+            .page_text()
+            .unicode_word_indices()
+            .take_while(|(at, _)| *at <= byte)
+            .find(|(at, word)| byte < at + word.len())
+            .map(|(at, word)| at..at + word.len())
     }
 
     pub fn is_open(&self) -> bool {
@@ -90,6 +110,84 @@ impl DictionaryOverlay {
         }
     }
 
+    /// Resolve a selection after validation, without retaining the host's
+    /// framebuffer or font during the intervening batches.
+    pub fn lookup_selected(
+        &mut self,
+        reader: &TextReader<'_>,
+        lookup: impl FnOnce(&str) -> Result<Option<String>, LookupError>,
+    ) -> Change {
+        let Some(State::Select(word)) = &self.state else {
+            return Change::None;
+        };
+        let Some(text) = reader.page_text().get(word.clone()) else {
+            return Change::None;
+        };
+        let body = match lookup(text) {
+            Ok(Some(definition)) => definition.into(),
+            Ok(None) => "No definition found.".into(),
+            Err(error) => alloc::format!("{error}").into(),
+        };
+        self.state = Some(State::Definition {
+            word: Some(word.clone()),
+            body,
+            first_line: 0,
+        });
+        Change::Redraw
+    }
+
+    /// Route the result through `command`. Consume misses while open.
+    /// Tap a word to look it up. In a definition, swipe or tap the sides
+    /// to page, tap the center or margin to close, or use the footer.
+    pub fn touch_command(
+        &mut self,
+        reader: &TextReader<'_>,
+        frame: &Frame,
+        gesture: Gesture,
+    ) -> Option<Command> {
+        let state = self.state.as_mut()?;
+        let (x, y) = match gesture {
+            Gesture::Swipe(Direction::Left | Direction::Up) => return Some(Command::Down),
+            Gesture::Swipe(Direction::Right | Direction::Down) => return Some(Command::Up),
+            Gesture::Tap(x, y) | Gesture::Hold(x, y) => (x, y),
+        };
+        let (w, h) = (frame.width(), frame.height());
+        if usize::from(x) >= w || usize::from(y) >= h {
+            return None;
+        }
+        let inset = panel_inset(frame);
+        if let State::Select(word) = state {
+            if let Some(hit) = Self::word_at(reader, x, y) {
+                *word = hit;
+                return Some(Command::Select);
+            }
+            return (matches!(gesture, Gesture::Tap(..))
+                && (usize::from(y) < inset || usize::from(y) >= h - inset))
+                .then_some(Command::Back);
+        }
+        if matches!(gesture, Gesture::Hold(..)) {
+            return None;
+        }
+        let (x, y) = (usize::from(x), usize::from(y));
+        Some(
+            if x < inset || x >= w - inset || y < 3 * inset || y >= h - inset {
+                Command::Back
+            } else if y >= h - 2 * inset {
+                if x < w / 2 {
+                    Command::Select
+                } else {
+                    Command::Back
+                }
+            } else if x < w / 3 {
+                Command::Up
+            } else if x >= w - w / 3 {
+                Command::Down
+            } else {
+                Command::Back
+            },
+        )
+    }
+
     /// `None` lets the host forward the command to the reader. Every
     /// `Some` result consumes it, including `Some(Change::None)`. Only
     /// activation and dismissal change reading visibility. Select returns
@@ -135,22 +233,7 @@ impl DictionaryOverlay {
                         Change::None
                     }
                 }
-                Command::Select => {
-                    let Some(text) = page.get(word.clone()) else {
-                        return Some(Change::None);
-                    };
-                    let body = match lookup(text) {
-                        Ok(Some(definition)) => definition.into(),
-                        Ok(None) => "No definition found.".into(),
-                        Err(error) => alloc::format!("{error}").into(),
-                    };
-                    *state = State::Definition {
-                        word: Some(word.clone()),
-                        body,
-                        first_line: 0,
-                    };
-                    Change::Redraw
-                }
+                Command::Select => self.lookup_selected(reader, lookup),
                 _ => Change::None,
             },
             State::Definition {
@@ -211,6 +294,10 @@ impl DictionaryOverlay {
     }
 }
 
+fn panel_inset(frame: &Frame) -> usize {
+    2 * (frame.width().min(frame.height()) / 24)
+}
+
 struct Panel<'a> {
     font: PxScaleFont<FontRef<'a>>,
     inset: usize,
@@ -222,7 +309,7 @@ struct Panel<'a> {
 impl<'a> Panel<'a> {
     fn new(frame: &Frame, font: &'a [u8], size: u16) -> Result<Self, TextError> {
         let side = frame.width().min(frame.height());
-        let inset = 2 * (side / 24);
+        let inset = panel_inset(frame);
         if inset < 12 {
             return Err(TextError::PageTooSmall);
         }
@@ -347,8 +434,94 @@ fn footer(has_word: bool, above: bool, below: bool) -> [&'static str; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Input, PixelFormat, Publication, TextStyle, View};
 
     const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
+
+    #[test]
+    fn held_word_uses_visible_heading_geometry_and_chapter_bytes() {
+        let source = include_bytes!("../tests/fixtures/the-tide-clock.epub");
+        for (w, h, format, size, x, y) in [
+            (480, 800, PixelFormat::Mono1, 24, 135, 50),
+            (800, 480, PixelFormat::Mono1, 24, 135, 50),
+            (1236, 1648, PixelFormat::Gray8, 42, 235, 86),
+            (1264, 1680, PixelFormat::Gray8, 44, 245, 90),
+        ] {
+            let mut frame = Frame::with_format(w, h, format, usize::MAX).unwrap();
+            let book = Publication::open(&source[..]).unwrap();
+            let mut reader =
+                TextReader::from_publication(book.into(), 0, FONT, &frame, TextStyle::new(size))
+                    .unwrap();
+            for (chapter, word) in [(0, "Harbour"), (1, "Green")] {
+                reader.go_to_chapter(chapter).unwrap();
+                assert_eq!(reader.chapter_index(), Some(chapter));
+                let anchor = reader.position();
+                reader.render(&mut frame);
+                assert!((x - 8..=x + 8).any(|px| {
+                    (y - 8..=y + 8).any(|py| frame.gray_at(usize::from(px), usize::from(py)) < 255)
+                }));
+                let mut overlay = DictionaryOverlay::default();
+                assert_eq!(overlay.open_at(&reader, x, y), Change::Opened);
+                assert_eq!(overlay.selected_word(&reader), Some(word));
+                assert_eq!(overlay.selected_range(&reader), Some(4..4 + word.len()));
+                assert_eq!(overlay.open_at(&reader, 0, 0), Change::None);
+                assert_eq!(overlay.selected_word(&reader), Some(word));
+                assert_eq!(reader.position(), anchor);
+            }
+        }
+    }
+
+    #[test]
+    fn inset_tabs_punctuation_and_blank_lines_do_not_select_a_neighbor() {
+        let frame = Frame::new(480, 800, 480 * 800).unwrap();
+        let source = "Wi\t“Cafe\u{301},” Reader’s!\n\nWide";
+        let reader =
+            TextReader::with_first_page_inset(source, FONT, &frame, TextStyle::new(24), 40)
+                .unwrap();
+        let mut overlay = DictionaryOverlay::default();
+        for (x, y) in [
+            (0, 80),
+            (32, 32),
+            (35, 68),
+            (70, 80),
+            (87, 80),
+            (300, 80),
+            (34, 100),
+            (34, 112),
+            (34, 600),
+            (u16::MAX, u16::MAX),
+        ] {
+            assert_eq!(overlay.open_at(&reader, x, y), Change::None, "{x}, {y}");
+            assert!(!overlay.is_open());
+        }
+        for (x, y, word) in [
+            (105, 80, "Cafe\u{301}"),
+            (178, 80, "Reader’s"),
+            (40, 147, "Wide"),
+        ] {
+            let mut overlay = DictionaryOverlay::default();
+            assert_eq!(overlay.open_at(&reader, x, y), Change::Opened);
+            assert_eq!(overlay.selected_word(&reader), Some(word));
+            let start = source.find(word).unwrap();
+            assert_eq!(
+                overlay.selected_range(&reader),
+                Some(start..start + word.len())
+            );
+        }
+    }
+
+    #[test]
+    fn wrapped_words_use_page_relative_hits_and_absolute_ranges_after_a_turn() {
+        let frame = Frame::new(144, 146, 144 * 146).unwrap();
+        let source = "One\nTwo\nThree\nExtraordinary";
+        let mut reader = TextReader::new(source, FONT, &frame, TextStyle::new(20)).unwrap();
+        assert!(reader.try_turn(Input::Next).unwrap());
+        assert_eq!(reader.page_text(), "Extraordinary");
+        let mut overlay = DictionaryOverlay::default();
+        assert_eq!(overlay.open_at(&reader, 33, 62), Change::Opened);
+        assert_eq!(overlay.selected_word(&reader), Some("Extraordinary"));
+        assert_eq!(overlay.selected_range(&reader), Some(14..source.len()));
+    }
 
     #[test]
     fn both_actions_and_available_scroll_directions_fit_the_smallest_panel() {
