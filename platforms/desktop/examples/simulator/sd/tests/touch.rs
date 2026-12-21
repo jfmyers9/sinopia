@@ -1,4 +1,4 @@
-use super::{Device, Key::*, POSITION, Panel, card, fs, io, run, turns};
+use super::{Device, Key, Key::*, POSITION, Panel, card, fs, install_dictionary, io, run, turns};
 use sinopia_core::touch::{
     Direction::{Left, Right, Up},
     Gesture::{Hold, Swipe, Tap},
@@ -9,6 +9,80 @@ const PROFILES: [(Device, u16, u16, &str); 2] = [
     (Device::X4Pro, 240, 400, "2:1:0"),
     (Device::Waveshare, 400, 240, "2:0:519"),
 ];
+
+#[test]
+fn held_word_lookup_and_dismissal_preserve_progress_and_turns() {
+    for (device, x, y, _) in PROFILES {
+        let root = card();
+        let state = root.path().join("Sinopia");
+        let position = state.join(POSITION);
+        let replay = |keys: &[Key]| {
+            let mut panel = Panel::new(device);
+            run(device, root.path(), &mut panel, keys.iter().copied()).unwrap();
+            panel.frames
+        };
+
+        // Reach "The Green Buoy" through real turns, including a FAT
+        // backup of the previous page on the shorter landscape display.
+        let count = if device == Device::X4Pro { 1 } else { 2 };
+        let pages = replay(&vec![Touch(Swipe(Left)); count]);
+        let page = *pages.last().unwrap();
+        assert_eq!(fs::read_to_string(&position).unwrap(), "2:1:0");
+        assert_eq!(turns(&state), count as u64);
+        let records = || {
+            [position.clone(), position.with_extension("bak")].map(|path| {
+                path.try_exists().unwrap().then(|| {
+                    let modified = path.metadata().unwrap().modified().unwrap();
+                    (fs::read(path).unwrap(), modified)
+                })
+            })
+        };
+        let saved = records();
+        let visit = |keys: &[Key]| {
+            let frames = replay(keys);
+            assert_eq!(frames[0], page, "{device:?} resumed a different page");
+            assert_eq!(records(), saved, "{device:?} rewrote progress");
+            assert_eq!(turns(&state), count as u64, "{device:?} recorded a turn");
+            frames
+        };
+
+        // Only the third word has an entry. Different definitions catch a
+        // fallback to the first word, the wrong slot or a shared error page.
+        for (stem, body) in [
+            ("dictionary", "Floating marker"),
+            ("dictionary2", "Green beacon"),
+        ] {
+            install_dictionary(
+                &state,
+                stem,
+                [("buoy", 0, body.len() as u32)],
+                body.as_bytes(),
+            );
+        }
+        let definitions = [0, 1].map(|slot| {
+            let mut buttons = vec![Menu, Down, Select];
+            if slot == 1 {
+                buttons.push(Down);
+            }
+            buttons.extend([Select, Down, Down, Select]);
+            let expected = *visit(&buttons).last().unwrap();
+            assert_ne!(expected, page);
+
+            let gestures = [
+                Touch(Hold(190, 50)),
+                Touch(Tap(x, y + 48 * slot)),
+                Touch(Tap(x, y)),
+            ];
+            let lookup = visit(&gestures[..2]);
+            assert_eq!(lookup.last(), Some(&expected), "{device:?} slot {slot}");
+            let dismissed = visit(&gestures);
+            assert_eq!(dismissed.split_last(), Some((&page, lookup.as_slice())));
+            expected
+        });
+        assert_ne!(definitions[0], definitions[1], "{device:?}");
+        assert_eq!(visit(&[]), [page]);
+    }
+}
 
 #[test]
 fn turn_cancel_apply_and_restore_the_same_passage() {

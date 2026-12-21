@@ -143,6 +143,31 @@ fn failed_present_never_commits_an_unseen_book_turn_or_reflow() {
     assert_eq!(turns(&state), 5);
 }
 
+fn install_dictionary(
+    state: &Path,
+    stem: &str,
+    entries: impl IntoIterator<Item = (&'static str, u32, u32)>,
+    data: &[u8],
+) {
+    let mut index = Vec::new();
+    let mut count = 0;
+    for (word, offset, size) in entries {
+        count += 1;
+        index.extend_from_slice(word.as_bytes());
+        index.push(0);
+        index.extend(offset.to_be_bytes());
+        index.extend(size.to_be_bytes());
+    }
+    let metadata = format!(
+        "StarDict's dict ifo file\nversion=3.0.0\nbookname=Test\nwordcount={count}\nidxfilesize={}\nsametypesequence=m\n",
+        index.len()
+    );
+    let base = state.join(stem);
+    fs::write(base.with_extension("ifo"), metadata).unwrap();
+    fs::write(base.with_extension("idx"), index).unwrap();
+    fs::write(base.with_extension("dict"), data).unwrap();
+}
+
 #[test]
 fn dictionary_finishes_before_next_key_and_stops_on_display_failure() {
     let root = card();
@@ -150,22 +175,8 @@ fn dictionary_finishes_before_next_key_and_stops_on_display_failure() {
     fs::create_dir(&state).unwrap();
     // Three validation batches, one completion frame. Repeated headwords
     // share their definitions and put "the" in the final batch.
-    let mut index = Vec::new();
-    for (word, offset, size) in
-        std::iter::repeat_n(("harbour", 0u32, 4u32), 129).chain([("the", 4, 7)])
-    {
-        index.extend_from_slice(word.as_bytes());
-        index.push(0);
-        index.extend(offset.to_be_bytes());
-        index.extend(size.to_be_bytes());
-    }
-    let metadata = format!(
-        "StarDict's dict ifo file\nversion=3.0.0\nbookname=Test\nwordcount=130\nidxfilesize={}\nsametypesequence=m\n",
-        index.len()
-    );
-    fs::write(state.join("dictionary.ifo"), metadata).unwrap();
-    fs::write(state.join("dictionary.idx"), index).unwrap();
-    fs::write(state.join("dictionary.dict"), b"PortArticle").unwrap();
+    let entries = std::iter::repeat_n(("harbour", 0, 4), 129).chain([("the", 4, 7)]);
+    install_dictionary(&state, "dictionary", entries, b"PortArticle");
     let loading = interrupt(root.path(), &[Menu, Down, Select], 4);
     let mut panel = Panel::new(Device::X4Pro);
     let keys = [Menu, Down, Select, Select, Select, Down, Select, Back];
