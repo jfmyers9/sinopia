@@ -39,12 +39,27 @@
       </button>
       <section id="settings" aria-label="Reading settings" hidden>
         <div class="setting">
+          <label for="face">Font</label>
+          <select id="face">
+            <option value="serif">Liberation Serif</option>
+            <option value="sans">Liberation Sans</option>
+          </select>
+        </div>
+        <div class="setting">
           Text size
           <div class="stepper">
             <button id="smaller" aria-label="Smaller text">−</button>
             <output id="size">22</output>
             <button id="larger" aria-label="Larger text">+</button>
           </div>
+        </div>
+        <div class="setting">
+          <label for="margin">Margins</label>
+          <select id="margin">
+            <option value="2">Narrow</option>
+            <option value="24">Medium</option>
+            <option value="48">Wide</option>
+          </select>
         </div>
         <div class="setting">
           <label for="spacing">Line spacing</label>

@@ -1,4 +1,25 @@
-# Move an EPUB reading position to another reader
+# Reading in the browser
+
+## Customize the page
+
+Open **Reading settings** (Aa) to adjust EPUB or plain text. **Font**
+offers Liberation Serif and Liberation Sans. Both ship with the reader
+and work offline. **Margins** adds space inside all four edges of the
+reading area. Narrow keeps the original layout, while Medium and Wide
+add more space. The three insets are 1, 12 and 24 CSS pixels respectively.
+You can also change text size, line spacing and page color.
+
+Use Tab to move between controls and Escape to close settings. Each
+choice applies immediately and keeps your place, even when the passage
+moves partway down a page. Changing settings never counts as a page turn.
+
+Changes normally apply to all books in this browser. Check **Use separate
+settings for this book** before changing a single title. Choose **Use my
+defaults** to remove that override. Older settings retain their previous
+size, spacing and color with Serif and Narrow margins. If the browser
+blocks storage, changes last for the current visit.
+
+## Move an EPUB reading position to another reader
 
 1. [Open the web reader](../../README.md#read-in-the-browser) and choose
    the EPUB. Wait for your passage to appear.

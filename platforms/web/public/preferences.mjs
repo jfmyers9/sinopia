@@ -3,12 +3,17 @@ const bookKey = id => 'sinopia:preferences:v1:book:' + id;
 const storage = () => (globalThis.window ?? globalThis).localStorage;
 
 // Only persist presentation settings. The key identifies the scope.
-function settings(value) {
-  const { size, spacing, theme } = value ?? {};
+function settings(value, reading = false) {
+  // Older v1 records used the original Serif face and two-pixel inset.
+  // Recover unknown choices independently without discarding size or theme.
+  const { size, spacing, theme, face = 'serif', margin = 2 } = value ?? {};
+  const knownFace = ['serif', 'sans'].includes(face);
+  const knownMargin = [2, 24, 48].includes(margin);
+  if (!reading && (!knownFace || !knownMargin)) return;
   if (Number.isFinite(size) && size >= 14 && size <= 34 &&
       ['0.18', '0.39', '0.64'].includes(spacing) &&
       ['paper', 'night', 'light'].includes(theme)) {
-    return { size, spacing, theme };
+    return { size, spacing, theme, face: knownFace ? face : 'serif', margin: knownMargin ? margin : 2 };
   }
 }
 
@@ -17,7 +22,7 @@ export class Preferences {
   #memory = new Map();
 
   constructor(defaults) {
-    this.#defaults = settings(defaults) ?? { size: 22, spacing: '0.39', theme: 'paper' };
+    this.#defaults = settings(defaults) ?? settings({ size: 22, spacing: '0.39', theme: 'paper' });
   }
 
   get(id) {
@@ -54,10 +59,10 @@ export class Preferences {
       return cached?.value;
     }
     this.#memory.delete(key);
-    // Even the longest settings record is under 64 characters.
+    // Bound parsing even if another tab or an older build wrote the record.
     if (!raw || raw.length > 128) return;
     try {
-      const value = settings(JSON.parse(raw));
+      const value = settings(JSON.parse(raw), true);
       if (value) this.#memory.set(key, { value });
       return value;
     } catch {
