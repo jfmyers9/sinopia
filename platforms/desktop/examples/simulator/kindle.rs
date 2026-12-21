@@ -78,14 +78,15 @@ fn open(
         Some(path) => Library::open_book(&books, &state, path)?,
         None => Library::open(&books, &state)?,
     };
-    #[cfg(feature = "networking")]
-    library.set_shelf_hints(&sinopia_kindle::filesystem::ShelfHints {
-        shortcut: "C BookOrbit",
-        navigation: "Tap to open  ·  Hold for actions  ·  Swipe to move",
-        actions: "↑↓ Move   Enter Select   Esc Back to shelf",
-        empty_detail: "Use BookOrbit to browse and download books.",
-        empty_footer: "Esc Exit",
-    });
+    if cfg!(feature = "networking") {
+        library.set_shelf_hints(&sinopia_kindle::filesystem::ShelfHints {
+            shortcut: "C BookOrbit",
+            navigation: "Tap to open  ·  Hold for actions  ·  Swipe to move",
+            actions: "↑↓ Move   Enter Select   Esc Back to shelf",
+            empty_detail: "Use BookOrbit to browse and download books.",
+            empty_footer: "Esc Exit",
+        });
+    }
     Ok((library, profile, limits))
 }
 
