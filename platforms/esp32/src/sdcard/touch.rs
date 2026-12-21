@@ -1,4 +1,4 @@
-//! The virtual card receives already classified framebuffer gestures.
+//! Both firmware and the simulator receive classified framebuffer gestures.
 use super::{Result, Session, ShelfLabels};
 use crate::{
     FONT,

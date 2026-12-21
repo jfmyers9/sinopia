@@ -2,7 +2,6 @@
 //! Keep the active book while browsing a bounded window of EPUB metadata.
 mod library;
 mod tools;
-#[cfg(not(target_os = "espidf"))]
 mod touch;
 use crate::{
     DEFAULT_SIZE, FONT, sample_screen,
@@ -179,6 +178,11 @@ impl<'a> Session<'a> {
 
     pub fn screen(&self) -> &ReaderScreen<'static> {
         &self.screen
+    }
+
+    /// The last acknowledged anchor, even if the pending frame was rejected.
+    pub fn displayed(&self) -> Option<ReadingPosition> {
+        self.displayed
     }
 
     pub fn path(&self) -> Option<&Path> {
