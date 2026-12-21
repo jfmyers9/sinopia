@@ -8,30 +8,23 @@ use sinopia_storage::FileReader;
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 const FONT: &[u8] = sinopia_fonts::SERIF;
 const SANS: &[u8] = sinopia_fonts::SANS;
 const WORD: &str = "Cafe\u{301}";
 
-struct Fixture(PathBuf);
+struct Fixture(tempfile::TempDir);
 
 impl Fixture {
     fn write(definition: &str) -> Self {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("sinopia-dictionary-{}-{stamp}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
-        let fixture = Self(dir);
+        Self::entries(&[("broken", &[0xff]), ("cafe\u{301}", definition.as_bytes())])
+    }
+
+    fn entries(entries: &[(&str, &[u8])]) -> Self {
+        let fixture = Self(tempfile::tempdir().unwrap());
         let (mut idx, mut dict) = (Vec::new(), Vec::new());
-        for (word, body) in [
-            ("broken", &[0xff][..]),
-            ("cafe\u{301}", definition.as_bytes()),
-        ] {
+        for &(word, body) in entries {
             idx.extend_from_slice(word.as_bytes());
             idx.push(0);
             idx.extend_from_slice(&(dict.len() as u32).to_be_bytes());
@@ -39,7 +32,8 @@ impl Fixture {
             dict.extend_from_slice(body);
         }
         let ifo = format!(
-            "StarDict's dict ifo file\nversion=3.0.0\nbookname=Test\nwordcount=2\nidxfilesize={}\nsametypesequence=m\n",
+            "StarDict's dict ifo file\nversion=3.0.0\nbookname=Test\nwordcount={}\nidxfilesize={}\nsametypesequence=m\n",
+            entries.len(),
             idx.len()
         );
         for (ext, bytes) in [("ifo", ifo.as_bytes()), ("idx", &idx), ("dict", &dict)] {
@@ -49,13 +43,7 @@ impl Fixture {
     }
 
     fn path(&self, ext: &str) -> PathBuf {
-        self.0.join("dictionary").with_extension(ext)
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        self.0.path().join("dictionary").with_extension(ext)
     }
 }
 
@@ -69,7 +57,7 @@ fn open_local(ifo: &Path) -> StarDict<FileReader, FileReader> {
     )
     .unwrap();
     assert!(!job.step(1).unwrap());
-    assert!(job.step(1).unwrap());
+    assert!(job.step(64).unwrap());
     job.finish().unwrap()
 }
 
@@ -285,25 +273,86 @@ fn button_lookup_restores_the_same_pixels_and_interior_anchor_in_both_orientatio
     }
 }
 
+// Replay the same keys through a file-backed overlay and the device menu.
+// Both paths share the renderer, so matching frames alone cannot establish
+// that a selected word or definition is correct.
+struct LookupPair {
+    overlay: DictionaryOverlay,
+    tools: sinopia_device::Tools,
+    desktop: Frame,
+    device: Frame,
+}
+
+impl LookupPair {
+    fn open(reader: &TextReader<'_>, fixture: &Fixture, desktop: Frame, device: Frame) -> Self {
+        let mut overlay = DictionaryOverlay::default();
+        let mut tools = sinopia_device::Tools::new(Some(fixture.0.path()));
+        assert_eq!(overlay.open(reader), Change::Opened);
+        assert_eq!(tools.open(), Change::Opened);
+        for key in [Command::Down, Command::Select] {
+            assert_eq!(tools.command(key, reader, &device, FONT), Change::Redraw);
+        }
+        // All fixtures here fit in a single device validation batch.
+        assert!(tools.loading());
+        assert_eq!(tools.advance(reader), Change::Redraw);
+        assert!(!tools.loading());
+        Self {
+            overlay,
+            tools,
+            desktop,
+            device,
+        }
+    }
+
+    fn press(
+        &mut self,
+        reader: &TextReader<'_>,
+        key: Command,
+        lookup: impl FnOnce(&str) -> Result<Option<String>, LookupError>,
+    ) {
+        let expected = if key == Command::Back {
+            Change::Closed
+        } else {
+            Change::Redraw
+        };
+        assert_eq!(
+            self.overlay
+                .command(key, reader, &self.desktop, FONT, lookup),
+            Some(expected)
+        );
+        assert_eq!(
+            self.tools.command(key, reader, &self.device, FONT),
+            expected
+        );
+    }
+
+    fn compare_frames(&mut self, reader: &TextReader<'_>, visible: bool) {
+        assert_eq!(
+            self.overlay.draw(reader, &mut self.desktop, FONT).unwrap(),
+            visible
+        );
+        assert_eq!(
+            self.tools.draw(reader, &mut self.device, FONT).unwrap(),
+            visible
+        );
+        assert!(
+            self.desktop.pixels() == self.device.pixels(),
+            "device frame differs for {:?}",
+            self.overlay.selected_word(reader)
+        );
+    }
+}
+
 #[test]
 fn desktop_and_device_tools_show_the_same_second_lookup_and_close_only_on_back() {
     let fixture = Fixture::write("Coffee house.");
     let dictionary = open_local(&fixture.path("ifo"));
-    let mut tools = sinopia_device::Tools::new(Some(&fixture.0));
-    let mut overlay = DictionaryOverlay::default();
     let frame = || Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
-    let (mut desktop, mut device) = (frame(), frame());
+    let desktop = frame();
     let text = format!("{WORD} absent");
     let reader = TextReader::new(text.as_str(), FONT, &desktop, TextStyle::new(24)).unwrap();
     let anchor = reader.position();
-    assert_eq!(overlay.open(&reader), Change::Opened);
-    assert_eq!(tools.open(), Change::Opened);
-    for key in [Command::Down, Command::Select] {
-        assert_eq!(tools.command(key, &reader, &device, FONT), Change::Redraw);
-    }
-    while tools.loading() {
-        tools.advance(&reader);
-    }
+    let mut pair = LookupPair::open(&reader, &fixture, desktop, frame());
     for key in [
         Command::Select,
         Command::Select,
@@ -311,29 +360,135 @@ fn desktop_and_device_tools_show_the_same_second_lookup_and_close_only_on_back()
         Command::Select,
         Command::Back,
     ] {
-        let expected = if key == Command::Back {
-            Change::Closed
-        } else {
-            Change::Redraw
-        };
-        assert_eq!(
-            overlay.command(key, &reader, &desktop, FONT, |word| dictionary.lookup(word)),
-            Some(expected)
-        );
-        assert_eq!(tools.command(key, &reader, &device, FONT), expected);
-        assert_eq!(
-            overlay.draw(&reader, &mut desktop, FONT).unwrap(),
-            key != Command::Back
-        );
-        assert_eq!(
-            tools.draw(&reader, &mut device, FONT).unwrap(),
-            key != Command::Back
-        );
-        assert!(desktop.pixels() == device.pixels());
+        pair.press(&reader, key, |word| dictionary.lookup(word));
+        pair.compare_frames(&reader, key != Command::Back);
         assert_eq!(reader.position(), anchor);
     }
-    assert!(!tools.active());
-    assert_eq!(tools.totals().turns, 0);
+    assert!(!pair.tools.active());
+    assert_eq!(pair.tools.totals().turns, 0);
+}
+
+fn checked_lookup(
+    dictionary: &StarDict<FileReader, FileReader>,
+    query: &str,
+    expected: Result<Option<&str>, LookupError>,
+) -> Result<Option<String>, LookupError> {
+    let result = dictionary.lookup(query);
+    assert_eq!(
+        result.as_ref().map(Option::as_deref).map_err(|&e| e),
+        expected,
+        "unexpected StarDict result for {query}"
+    );
+    result
+}
+
+#[test]
+#[should_panic(expected = "unexpected StarDict result for ÉCOLE")]
+fn independent_expectation_rejects_a_definition_for_the_wrong_word() {
+    let fixture = Fixture::entries(&[("reader's", b"Possessive"), ("école", b"School")]);
+    let dictionary = open_local(&fixture.path("ifo"));
+    assert_eq!(
+        dictionary.lookup("ÉCOLE").unwrap().as_deref(),
+        Some("School")
+    );
+    let _ = checked_lookup(&dictionary, "ÉCOLE", Ok(Some("Possessive")));
+}
+
+#[test]
+fn repeated_file_lookups_recover_in_place_under_a_heap_budget() {
+    const PASSES: usize = 32;
+    const TEXT: &str = "“ÉCOLE,” broken Reader’s absent Cafe\u{301} — İ.";
+    let large = "Heading\n".repeat(1024);
+    let fixture = Fixture::entries(&[
+        ("broken", &[0xff]),
+        ("cafe\u{301}", b"Coffee\nHouse\nHot drinks"),
+        ("i\u{307}", large.as_bytes()),
+        ("reader's", b"Possessive\nOne reader"),
+        ("école", b"School"),
+    ]);
+    // Hand-counted UTF-8 offsets and meanings in reading order. Neither
+    // the tokenizer nor the dictionary supplies the expected answers.
+    let cases = [
+        (3..9, "ÉCOLE", Ok(Some("School"))),
+        (14..20, "broken", Err(LookupError::Definition)),
+        (21..31, "Reader’s", Ok(Some("Possessive\nOne reader"))),
+        (32..38, "absent", Ok(None)),
+        (39..45, "Cafe\u{301}", Ok(Some("Coffee\nHouse\nHot drinks"))),
+        (50..52, "İ", Ok(Some(large.as_str()))),
+    ];
+    let dictionary = open_local(&fixture.path("ifo"));
+    let files = || ["ifo", "idx", "dict"].map(|ext| fs::read(fixture.path(ext)).unwrap());
+    let originals = files();
+    for (width, height, format, size) in [
+        (480, 800, PixelFormat::Mono1, 24),
+        (1236, 1648, PixelFormat::Gray8, 42),
+        (1264, 1680, PixelFormat::Mono1, 44),
+    ] {
+        let frame = || Frame::with_format(width, height, format, usize::MAX).unwrap();
+        let desktop = frame();
+        let reader = TextReader::new(TEXT, FONT, &desktop, TextStyle::new(size)).unwrap();
+        let anchor = reader.position();
+        let mut pair = LookupPair::open(&reader, &fixture, desktop, frame());
+        let mut order = cases.clone();
+
+        // Exclude the open readers, indexes, fixture, fonts, frames, stack
+        // and OS buffers. Keep both overlays live across measurements so
+        // retained definitions cannot be hidden by closing the dictionary.
+        let mut peak = 0;
+        for pass in 0..PASSES {
+            let key = if pass % 2 == 0 {
+                Command::Down
+            } else {
+                Command::Up
+            };
+            let measured = allocation_counter::measure(|| {
+                for (step, (range, word, expected)) in order.iter().cloned().enumerate() {
+                    if step != 0 {
+                        pair.press(&reader, key, |_| unreachable!());
+                    }
+                    assert_eq!(pair.overlay.selected_range(&reader), Some(range.clone()));
+                    assert_eq!(pair.overlay.selected_word(&reader), Some(word));
+                    let mut queried = false;
+                    pair.press(&reader, Command::Select, |query| {
+                        queried = true;
+                        assert_eq!(query, word);
+                        checked_lookup(&dictionary, query, expected)
+                    });
+                    assert!(queried);
+
+                    // Sample one full pass and the final recovery from
+                    // "broken" on the way back to ÉCOLE to bound CI cost.
+                    if pass == 0 || (pass == PASSES - 1 && step == order.len() - 1) {
+                        pair.compare_frames(&reader, true);
+                        // Distinct line counts catch a stale or blank body
+                        // even if both paths share the same rendering bug.
+                        if let Ok(Some(body)) = expected
+                            && body.len() < large.len()
+                        {
+                            assert_eq!(body_ink(&pair.device).0, body.lines().count(), "{word}");
+                        }
+                    }
+                    pair.press(&reader, Command::Select, |_| unreachable!());
+                    assert_eq!(pair.overlay.selected_range(&reader), Some(range));
+                    assert_eq!(reader.position(), anchor);
+                }
+            });
+            assert_eq!(measured.bytes_current, 0, "pass {pass}");
+            assert!(measured.bytes_max <= 48 * 1024, "pass {pass}: {measured:?}");
+            peak = peak.max(measured.bytes_max);
+            order.reverse();
+        }
+        pair.press(&reader, Command::Back, |_| unreachable!());
+        assert!(!pair.tools.active());
+        assert_eq!(pair.tools.totals().turns, 0);
+        assert_eq!(reader.position(), anchor);
+        assert_eq!(fs::read_dir(fixture.0.path()).unwrap().count(), 3);
+        assert!(files() == originals, "lookup changed dictionary files");
+        println!(
+            "{width} × {height}: {} lookups per path, {peak} peak bytes",
+            PASSES * cases.len()
+        );
+    }
 }
 
 #[test]
