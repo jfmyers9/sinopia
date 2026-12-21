@@ -1,5 +1,6 @@
 //! Shared actions over a five-file shelf. Read storage on input, never on paint.
 mod details;
+mod sync;
 use crate::overview::OverviewScan;
 use sinopia_core::{
     Frame, TextError,
@@ -186,7 +187,7 @@ impl Actions {
                 self.panel = Panel::Overview(Box::new(scan));
                 return self.advance_overview();
             }
-            7 => return self.close(),
+            8 => return self.close(),
             _ => {}
         }
         let Some(id) = shelf.selected().and_then(|b| b.id) else {
@@ -194,6 +195,10 @@ impl Actions {
         };
         if i == 2 {
             self.panel = Panel::Info("Book details", details::lines(&self.root, id));
+            return Change::Redraw;
+        }
+        if i == 7 {
+            self.panel = Panel::Info("Sync info", sync::lines(&self.root, id));
             return Change::Redraw;
         }
         let Ok(mut flags) = marks::load(&self.root, id) else {
@@ -220,7 +225,7 @@ impl Actions {
             (Panel::Overview(_), Command::Select) => return self.advance_overview(),
             (Panel::Search(kind, _), Command::Select) => return self.find(*kind, shelf),
             (Panel::Menu(i), Command::Up) if *i > 0 => self.panel = Panel::Menu(i - 1),
-            (Panel::Menu(i), Command::Down) if *i < 7 => self.panel = Panel::Menu(i + 1),
+            (Panel::Menu(i), Command::Down) if *i < 8 => self.panel = Panel::Menu(i + 1),
             (Panel::Menu(i), Command::Select) => return self.select(*i, shelf),
             _ => return Change::None,
         }
@@ -279,6 +284,7 @@ impl Actions {
                         "Next finished",
                         "Next unfinished",
                         "All books",
+                        "Sync info",
                         "Back",
                     ],
                     *i,
