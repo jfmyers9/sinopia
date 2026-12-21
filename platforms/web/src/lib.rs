@@ -11,7 +11,10 @@ use sinopia_core::{
     dictionary::DictionaryOverlay,
     touch::{self, Gesture, PageAction},
 };
-use sinopia_reader::{Effects, Refresh, Session, WorkBudget};
+use sinopia_reader::{
+    Effects, Refresh, Session, WorkBudget,
+    app::{self, Intent, Return, Route, Selection, Surface},
+};
 use sinopia_storage::{MemoryReader, WebCache, WebStorage, record};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -19,6 +22,36 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 pub fn library_matches(query: &str, title: &str, author: &str, filename: &str) -> bool {
     sinopia_storage::library::search::matches(query, title, author, filename)
+}
+
+/// The native dialog covers the reading window. Before the first successful
+/// open, exiting the dialog returns to the file picker controls.
+#[wasm_bindgen]
+pub fn library_route(on_shelf: bool, has_reader: bool, action: &str) -> String {
+    let surface = if on_shelf {
+        Surface::Library(if has_reader {
+            Return::Resume
+        } else {
+            Return::Exit
+        })
+    } else {
+        Surface::Reading { library: true }
+    };
+    let intent = match action {
+        "library" => Intent::Library,
+        "back" => Intent::Back,
+        "book" => Intent::Open(Selection::Book),
+        "retained" => Intent::Open(Selection::Retained),
+        _ => Intent::Open(Selection::Unavailable),
+    };
+    match app::navigate(surface, intent) {
+        Route::Library => "library",
+        Route::Open => "open",
+        Route::Resume => "resume",
+        Route::Exit => "exit",
+        Route::Stay => "stay",
+    }
+    .into()
 }
 
 fn font(face: Option<&str>) -> &'static [u8] {

@@ -1,6 +1,6 @@
 // The host owns the dialog and all reader transitions. Only explicit Add
 // and Import actions hand file contents to storage.
-export function createLibrary({ root, store, openFile, notify, matches, shared = [] }) {
+export function createLibrary({ root, store, openFile, notify, matches, navigate, shared = [] }) {
   const doc = root.ownerDocument;
   const dialog = root.closest('dialog');
   let book, books, opening, searchTimer;
@@ -85,6 +85,10 @@ export function createLibrary({ root, store, openFile, notify, matches, shared =
 
   function active(token) {
     return token === generation && dialog.open;
+  }
+
+  function route(action) {
+    return navigate(dialog.open && !root.hidden, Boolean(book), action);
   }
 
   function current(next) {
@@ -252,6 +256,12 @@ export function createLibrary({ root, store, openFile, notify, matches, shared =
     return load(++generation, imported ? 'Book imported.' : 'Already in library.', imported ? 0 : undefined);
   }
 
+  function dismiss() {
+    // The same dialog can immediately be reused for a different tool.
+    ++generation;
+    clearTimeout(searchTimer);
+  }
+
   async function change(item, index = 0) {
     const target = item || book;
     const token = ++generation;
@@ -270,6 +280,13 @@ export function createLibrary({ root, store, openFile, notify, matches, shared =
   }
 
   async function reopen(item, trigger) {
+    // A stale search row is not a selection. A startup preview is not the
+    // saved book's reading session, even if the EPUB has the same identity.
+    const selection = !list.contains(trigger) || trigger.disabled ? 'unavailable'
+      : book?.id === item.id && !book.sample ? 'retained' : 'book';
+    const next = route(selection);
+    if (next === 'resume') return dialog.close();
+    if (next !== 'open') return;
     const token = ++generation;
     busy('Opening book…');
     try {
@@ -281,7 +298,9 @@ export function createLibrary({ root, store, openFile, notify, matches, shared =
         return load(token, message, 0);
       }
       opening = { id: item.id, token };
-      const opened = await openFile(file);
+      // Also guard the host's asynchronous File.arrayBuffer() read. The same
+      // native dialog may have already been closed and opened again.
+      const opened = await openFile(file, { id: item.id, active: () => active(token) });
       if (!active(token)) return;
       if (opened) {
         dialog.close();
@@ -326,5 +345,5 @@ export function createLibrary({ root, store, openFile, notify, matches, shared =
     return write(() => store.save(entry, { ifAbsent: true, signal }));
   }
 
-  return { current, show, importBook };
+  return { current, show, dismiss, importBook, route };
 }

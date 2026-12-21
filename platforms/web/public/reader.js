@@ -7,7 +7,7 @@ import { createDictionary } from './dictionary.mjs';
 import { Preferences } from './preferences.mjs';
 import { createPositionReview } from './position.mjs';
 import { createSync } from './sync.mjs';
-import init, { EpubBook, Reader, library_matches } from './sinopia_web.js';
+import init, { EpubBook, Reader, library_matches, library_route } from './sinopia_web.js';
 
 const $ = id => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -30,12 +30,13 @@ const notify = message => {
 };
 const library = createLibrary({
   root: $('library-panel'), store: new BookStore(), notify, matches: library_matches,
+  navigate: library_route,
   shared: [$('shared-shelf'), $('bookorbit')],
-  openFile: file => openFile(file, { fromLibrary: true }),
+  openFile: (file, selection) => openFile(file, { selection }),
 });
 const shelf = createShelf({
   get: $,
-  openFile: (file, bytes, signal) => openFile(file, { fromLibrary: true, bytes, signal }),
+  openFile: (file, bytes, signal) => openFile(file, { bytes, signal }),
   importBook(bytes, signal) {
     // Validate the EPUB and first chapter without disturbing the live reader,
     // caches, position or statistics. Use only the publication's own identity.
@@ -94,6 +95,7 @@ $('sync-finish').onclick = () => openTool('sync', 'finish');
 function openTool(key, held) {
   finishDialog();
   if (tools.open || $(key).disabled) return;
+  if (key === 'library' && library.route('library') !== 'library') return;
   cancelContact();
   // A shortcut in Settings disappears as the dialog opens. Give the
   // browser a visible toolbar button to return focus to on dismissal.
@@ -108,11 +110,22 @@ function openTool(key, held) {
   else if (key === 'sync') sync.show(held);
   else panels[key].show();
 }
+// Let the native dialog handle focus restoration for both Escape and the
+// Close form. Other tools and the nested catalog handle their own dismissal.
+function leaveLibrary(event) {
+  if (activeTool !== 'library' || $('library-panel').hidden) return;
+  const next = library.route('back');
+  if (next !== 'resume' && next !== 'exit') event.preventDefault();
+}
+tools.oncancel = tools.onsubmit = leaveLibrary;
 // Escape clears dialog.open before the browser delivers the close event.
 // Settle that transition before processing another command or opening a tool.
 function finishDialog() {
   if (tools.open || !activeTool) return;
-  if (activeTool === 'library') shelf?.dismiss();
+  if (activeTool === 'library') {
+    library.dismiss();
+    shelf.dismiss();
+  }
   if (activeTool === 'dictionary') dictionary.close();
   if (activeTool === 'statistics') statistics.dismiss();
   if (activeTool === 'import-position' || activeTool === 'sync') {
@@ -310,7 +323,7 @@ function makeLayout(width, height, { size, spacing, face, margin }, target) {
     : new Reader(source, width, height, scale * size, margin, gap, $('frontispiece').offsetHeight * scale, face);
 }
 
-function layout(opening = false) {
+function layout(opening = false, expectedId) {
   if (source === undefined) return;
   const width = viewport.clientWidth * scale;
   const height = viewport.clientHeight * scale;
@@ -320,6 +333,10 @@ function layout(opening = false) {
     if (opening && source instanceof EpubBook) prefs = preferences.get(source.book_id);
     const initial = prefs ?? typeSettings();
     next = makeLayout(width, height, initial, chapter);
+    if (expectedId && next.book_id !== expectedId) {
+      next.free();
+      return false;
+    }
     if (opening && !prefs) {
       // A plain-text identity is available once the reader has decoded it.
       prefs = preferences.get(next.book_id);
@@ -403,7 +420,7 @@ function updatePages(reflow = false) {
   if (!total) startIndex(reflow);
 }
 
-function openBook(book, filename, { title = '', file = null, sample = false } = {}) {
+function openBook(book, filename, { title = '', file = null, sample = false, selection } = {}) {
   const previous = source;
   const previousAnchor = anchor;
   const previousChapter = chapter;
@@ -420,7 +437,7 @@ function openBook(book, filename, { title = '', file = null, sample = false } = 
   const oldTitle = document.querySelector('h1').textContent;
   document.querySelector('h1').textContent = title;
   // Load the initial chapter before replacing the current book's controls.
-  if (!layout(true)) {
+  if (!layout(true, selection?.id)) {
     source = previous;
     chapter = previousChapter;
     anchor = previousAnchor;
@@ -444,9 +461,9 @@ function openBook(book, filename, { title = '', file = null, sample = false } = 
   $('filename').textContent = [bookTitle, author].filter(Boolean).join(' — ');
   document.title = (title || bookTitle) + ' — Sinopia';
   preview = sample;
-  sync.opened(epub && !sample);
+  sync.opened(epub && !sample && !selection);
   updatePages();
-  library.current({ id: reader.book_id, name: filename, title: bookTitle, author, file });
+  library.current({ id: reader.book_id, name: filename, title: bookTitle, author, file, sample });
   return true;
 }
 
@@ -661,24 +678,26 @@ document.onfullscreenchange = () => {
     : 'M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5');
 };
 
-async function openFile(file, { fromLibrary = false, sample = false, bytes, signal } = {}) {
+async function openFile(file, { selection, sample = false, bytes, signal } = {}) {
   if (!file) return false;
   const id = ++loadId;
+  const current = () => id === loadId && !signal?.aborted && (!selection || selection.active())
+    && (!signal || (tools.open && activeTool === 'library'));
   try {
     bytes ??= new Uint8Array(await file.arrayBuffer());
     await ready;
-    if (id !== loadId || signal?.aborted || (fromLibrary && (!tools.open || activeTool !== 'library'))) return false;
+    if (!current()) return false;
     const zip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4;
     if (/\.epub$/i.test(file.name) || zip || file.type === 'application/epub+zip') {
-      return openBook(new EpubBook(bytes, undefined, cache), file.name, { file, sample });
+      return openBook(new EpubBook(bytes, undefined, cache), file.name, { file, sample, selection });
     } else {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       if (text.includes('\0')) throw new TypeError();
       if (!text.trim()) throw new Error('This file has no readable text.');
-      return openBook(text, file.name, { file, sample });
+      return openBook(text, file.name, { file, sample, selection });
     }
   } catch (error) {
-    if (id === loadId && !signal) notify(error instanceof TypeError
+    if (current() && !signal && !selection) notify(error instanceof TypeError
       ? 'Choose a UTF-8 text file or reflowable EPUB.'
       : error.message);
     return false;

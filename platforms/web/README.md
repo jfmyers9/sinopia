@@ -32,6 +32,12 @@ intact. Clear the search and choose **All books** to see every saved copy.
 Tab moves through the controls. In the list, use Left and Right to choose
 an action, Up and Down to move between books, and Enter or Space to act.
 
+Opening a saved book stays offline. Select the current book again to
+resume the live session, even if the browser couldn't save your latest
+turn. **Close** or Escape also returns to the reader and cancels a pending
+open. If a saved copy fails to load, you can retry or choose another book
+without losing your place in the current one.
+
 **Favourite** and **Finished** are independent. Press either again to undo
 it. Neither changes your passage, settings or reading statistics. **Remove**
 deletes the saved copy from this browser. Your original file stays in place.
@@ -261,8 +267,10 @@ are blocked for progress, even where anonymous catalog browsing works.
 
 ### Optional automatic sync
 
-After signing in, select **Automatic sync in this tab**. On opening a local
-or library EPUB, the reader checks BookOrbit. An exact passage can resume
+After signing in, select **Automatic sync in this tab**. Opening an EPUB
+with **Open file** or drag and drop checks BookOrbit. Saved books opened
+from **Library** stay offline until you request sync through **Reading
+settings (Aa)** → **BookOrbit progress**. An exact passage can resume
 automatically with no local save, or if the local anchor still matches
 the last agreed passage for that book and login. A changed local passage
 and a different remote passage require review. The reader remembers up

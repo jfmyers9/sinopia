@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { createLibrary } from './public/library.mjs';
 
 const out = resolve(process.env.CARGO_TARGET_DIR || 'target', 'web');
-const { initSync, library_matches } = await import(pathToFileURL(resolve(out, 'sinopia_web.js')));
+const { initSync, library_matches, library_route } = await import(pathToFileURL(resolve(out, 'sinopia_web.js')));
 initSync({ module: readFileSync(resolve(out, 'sinopia_web_bg.wasm')) });
 
 // Exercise the injected view without loading the reader, IndexedDB or a DOM package.
@@ -89,14 +89,39 @@ function setup(...initial) {
     },
   };
   const library = createLibrary({
-    root, store, openFile: file => host.openFile(file), notify: message => errors.push(message),
-    matches: library_matches,
+    root, store, openFile: (...args) => host.openFile(...args), notify: message => errors.push(message),
+    matches: library_matches, navigate: library_route,
   });
   const all = name => root.querySelectorAll('.library-' + name);
   const get = (name, index = 0) => all(name)[index];
   const show = () => { dialog.open = true; return library.show(); };
   return { ...library, show, doc, dialog, root, calls, rows, errors, store, host, all, get };
 }
+
+test('WASM routes native library actions only on the presented surface', () => {
+  const actions = ['library', 'back', 'book', 'retained', 'unavailable'];
+  const routes = (shelf, book) => actions.map(action => library_route(shelf, book, action));
+  assert.deepEqual(routes(false, true), ['library', 'library', 'stay', 'stay', 'stay']);
+  assert.deepEqual(routes(true, true), ['stay', 'resume', 'open', 'resume', 'stay']);
+  assert.deepEqual(routes(true, false), ['stay', 'exit', 'open', 'stay', 'stay']);
+});
+
+test('stale rows are inert and selecting the live book resumes without file I/O', async () => {
+  const ui = setup(a, b);
+  await ui.current(a);
+  await ui.show();
+  const stale = ui.get('open', 1);
+  choose(ui, 'search', 'first');
+  await stale.click();
+  assert.ok(ui.dialog.open);
+  await ui.get('open').click();
+  assert.equal(ui.dialog.open, false);
+  assert.deepEqual(ui.calls, [['touch', a.id]]);
+  await ui.current({ ...a, sample: true });
+  await ui.show();
+  await ui.get('open').click();
+  assert.deepEqual(ui.calls.slice(-3), [['file', a.id], ['open', a.file], ['touch', a.id]]);
+});
 
 test('saving is explicit, disabled without a file and deduplicated by identity', async () => {
   const ui = setup();
@@ -238,11 +263,15 @@ test('old list and file reads cannot replace a newer view or open a stale file',
   assert.equal(ui.get('title').textContent, c.title);
 
   const host = Promise.withResolvers();
-  ui.host.openFile = () => host.promise;
+  let selection;
+  ui.host.openFile = (_, request) => { selection = request; return host.promise; };
   const late = ui.get('open').click();
   await Promise.resolve();
+  assert.equal(selection.active(), true);
   ui.dialog.close();
+  ui.dismiss();
   await ui.show();
+  assert.equal(selection.active(), false);
   host.resolve(true);
   await late;
   assert.ok(ui.dialog.open);
