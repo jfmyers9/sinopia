@@ -87,7 +87,9 @@ impl DictionaryOverlay {
 
     /// `None` lets the host forward the command to the reader. Every
     /// `Some` result consumes it, including `Some(Change::None)`. Only
-    /// activation and dismissal change reading visibility.
+    /// activation and dismissal change reading visibility. Select returns
+    /// from a lookup to the same word, or dismisses a standalone message.
+    /// Back closes the overlay from any state.
     pub fn command(
         &mut self,
         command: Command,
@@ -97,11 +99,19 @@ impl DictionaryOverlay {
         lookup: impl FnOnce(&str) -> Result<Option<String>, LookupError>,
     ) -> Option<Change> {
         let state = self.state.as_mut()?;
-        if command == Command::Back
-            || (command == Command::Select && matches!(state, State::Definition { .. }))
-        {
+        if command == Command::Back {
             self.state = None;
             return Some(Change::Closed);
+        }
+        if command == Command::Select
+            && let State::Definition { word, .. } = state
+        {
+            self.state = word.take().map(State::Select);
+            return Some(if self.is_open() {
+                Change::Redraw
+            } else {
+                Change::Closed
+            });
         }
         let page = reader.page_text();
         let change = match state {
@@ -187,7 +197,7 @@ impl DictionaryOverlay {
         {
             Panel::new(frame, ui_font, reader.font_size())?.draw(
                 frame,
-                self.selected_word(reader).unwrap_or("Dictionary"),
+                self.selected_word(reader),
                 body,
                 *first_line,
             );
@@ -243,7 +253,7 @@ impl<'a> Panel<'a> {
         })
     }
 
-    fn draw(self, frame: &mut Frame, word: &str, body: &str, first_line: usize) {
+    fn draw(self, frame: &mut Frame, word: Option<&str>, body: &str, first_line: usize) {
         let inset = self.inset;
         let right = frame.width() - inset;
         let bottom = frame.height() - inset;
@@ -253,33 +263,79 @@ impl<'a> Panel<'a> {
                 frame.set_gray(x, y, if border { 0 } else { 255 });
             }
         }
-        let mut draw = |font: &PxScaleFont<FontRef<'_>>, line: &str, y: usize| {
+        let mut draw = |font: &PxScaleFont<FontRef<'_>>, line: &str, y: usize, margin: usize| {
             draw_line(
                 frame,
                 font,
-                2 * inset,
+                margin,
                 y as f32 + font.ascent(),
                 line,
-                Some(right - inset),
+                Some(frame.width() - margin),
             );
         };
-        let scrollable = {
+        let below = {
             let mut lines = self.lines(body).skip(first_line);
             for (row, line) in lines.by_ref().take(self.rows).enumerate() {
-                draw(&self.font, line, 3 * inset + row * self.step);
+                draw(&self.font, line, 3 * inset + row * self.step, 2 * inset);
             }
-            first_line != 0 || lines.next().is_some()
-        };
-        let footer = if scrollable {
-            "↑ / ↓ Scroll     Back Close"
-        } else {
-            "Back Close"
+            lines.next().is_some()
         };
         let labels = self
             .font
             .with_scale((inset as f32 * 0.625).clamp(10.0, 96.0));
-        draw(&labels, word, inset + inset / 2);
-        draw(&labels, footer, bottom - inset);
+        draw(
+            &labels,
+            word.unwrap_or("Dictionary"),
+            inset + inset / 2,
+            2 * inset,
+        );
+        let hints = labels.with_scale((inset as f32 * 0.5).clamp(10.0, 96.0));
+        let [full, compact] = footer(word.is_some(), first_line > 0, below);
+        // Half an inset on each side of the controls leaves room for both
+        // bundled faces at the minimum panel width.
+        let width = self.text_width + inset;
+        let hint = if line_len(&hints, full, width as f32) == full.len() {
+            full
+        } else {
+            compact
+        };
+        draw(&hints, hint, bottom - inset, inset + inset / 2);
+    }
+}
+
+// Only advertise possible directions. Keep both actions on narrow screens
+// without shrinking the text or taking a row away from the definition.
+fn footer(has_word: bool, above: bool, below: bool) -> [&'static str; 2] {
+    match (has_word, above, below) {
+        (true, false, false) => [
+            "Select to pick a word    Back to close",
+            "Select word   Back exit",
+        ],
+        (true, false, true) => [
+            "↓ Scroll   Select for words   Back to close",
+            "↓ Select word  Back exit",
+        ],
+        (true, true, true) => [
+            "↑↓ Scroll   Select for words   Back to close",
+            "↑↓ Select word  Back exit",
+        ],
+        (true, true, false) => [
+            "↑ Scroll   Select for words   Back to close",
+            "↑ Select word  Back exit",
+        ],
+        (false, false, false) => ["Select or Back to close", "Select or Back exits"],
+        (false, false, true) => [
+            "↓ Scroll   Select or Back to close",
+            "↓ Select or Back exits",
+        ],
+        (false, true, true) => [
+            "↑↓ Scroll   Select or Back to close",
+            "↑↓ Select or Back exits",
+        ],
+        (false, true, false) => [
+            "↑ Scroll   Select or Back to close",
+            "↑ Select or Back exits",
+        ],
     }
 }
 
@@ -288,6 +344,57 @@ mod tests {
     use super::*;
 
     const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
+
+    #[test]
+    fn both_actions_and_available_scroll_directions_fit_the_smallest_panel() {
+        let frame = Frame::new(144, 144, 144 * 144).unwrap();
+        let panel = Panel::new(&frame, FONT, 16).unwrap();
+        let font = panel.font.with_scale(10.0);
+        for has_word in [true, false] {
+            for (above, below) in [(false, false), (false, true), (true, true), (true, false)] {
+                let hints = footer(has_word, above, below);
+                for hint in hints {
+                    assert_eq!(hint.contains('↑'), above);
+                    assert_eq!(hint.contains('↓'), below);
+                    assert!(hint.contains("Select") && hint.contains("Back"));
+                    assert_eq!(hint.contains("word"), has_word);
+                }
+                let compact = hints[1];
+                assert_eq!(
+                    line_len(&font, compact, (frame.width() - 3 * panel.inset) as f32),
+                    compact.len(),
+                    "{compact}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn standalone_messages_and_empty_pages_dismiss_with_select_or_back() {
+        let mut frame = Frame::new(144, 144, 144 * 144).unwrap();
+        let reader = TextReader::new("…", FONT, &frame, crate::TextStyle::new(16)).unwrap();
+        let mut overlay = DictionaryOverlay::default();
+        for close in [Command::Select, Command::Back] {
+            for setup in [true, false] {
+                let change = if setup {
+                    overlay.message("Install a dictionary.")
+                } else {
+                    overlay.open(&reader)
+                };
+                assert_eq!(change, Change::Opened);
+                assert!(overlay.selected_word(&reader).is_none());
+                assert!(overlay.draw(&reader, &mut frame, FONT).unwrap());
+                assert_eq!(
+                    overlay.command(close, &reader, &frame, FONT, |_| panic!(
+                        "unexpected lookup"
+                    )),
+                    Some(Change::Closed)
+                );
+                assert!(!overlay.is_open());
+                assert!(!overlay.draw(&reader, &mut frame, FONT).unwrap());
+            }
+        }
+    }
 
     #[test]
     fn tiny_panel_bounds_body_height_and_keeps_wrapped_text_inside_border() {
@@ -301,7 +408,7 @@ mod tests {
         assert!(large.lines(&body).all(|line| !line.starts_with('\u{301}')));
         assert!(large.lines(&body).count() > large.rows);
         let edge = large.inset;
-        large.draw(&mut frame, "Supercalifragilistic", &body, 0);
+        large.draw(&mut frame, Some("Supercalifragilistic"), &body, 0);
         for y in 0..frame.height() {
             for x in 0..frame.width() {
                 let distance = x
