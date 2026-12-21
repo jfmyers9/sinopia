@@ -1,10 +1,22 @@
 //! Read-only per-book overlay. The only focused action returns to the page.
 use crate::DEFAULT_FONT;
-use sinopia_core::{Frame, TextError, controls::draw_list};
-use sinopia_statistics::{DailyTime, Totals};
+use sinopia_core::{
+    Frame, TextError,
+    controls::{Change, Command, draw_list},
+};
+use sinopia_statistics::{DailyTime, Record, Totals};
 use time::OffsetDateTime;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Book,
+    Session,
+}
+
 pub struct Summary {
+    page: Page,
+    session_ms: u64,
+    session_turns: u64,
     totals: Totals,
     saved: bool,
     week: Option<[DailyTime; 7]>,
@@ -25,9 +37,46 @@ fn duration(ms: u64) -> String {
     }
 }
 
+// The panel has a fixed text width. Keep seconds in the native title,
+// and shorten extreme hour totals so even dated rows retain their units.
+fn compact_duration(ms: u64) -> String {
+    let hours = ms / 3_600_000;
+    match hours {
+        0 => duration(ms),
+        1..=999 => format!("{hours}h {:02}m", ms / 60_000 % 60),
+        1000..=99_999 => format!("{hours}h"),
+        _ => {
+            let mut scaled = hours as f64 / 1000.0;
+            let mut suffix = "k";
+            for next in ["M", "B", "T"] {
+                // Promote before rounding to four integer digits.
+                if scaled < 999.95 {
+                    break;
+                }
+                scaled /= 1000.0;
+                suffix = next;
+            }
+            format!("{scaled:.1}{suffix} h")
+        }
+    }
+}
+
+// The bundled face fits 20 digits on a row, 10 alongside the label.
+fn count(rows: &mut Vec<String>, compact: bool, label: &str, value: u64) {
+    if compact && value >= 10_000_000_000 {
+        rows.push(label.into());
+        rows.push(value.to_string());
+    } else {
+        rows.push(format!("{label}   {value}"));
+    }
+}
+
 impl Summary {
     pub fn new(totals: Totals, saved: bool) -> Self {
         Self {
+            page: Page::Book,
+            session_ms: 0,
+            session_turns: 0,
             totals,
             saved,
             week: None,
@@ -39,26 +88,64 @@ impl Summary {
         self
     }
 
-    fn rows(&self, compact: bool) -> Vec<String> {
-        let totals = &self.totals;
-        // The shared list has a fixed text width. Keep seconds in the window
-        // title, and use at most two units per duration on the panel.
-        let elapsed = |ms| {
-            if compact && ms >= 3_600_000 {
-                format!("{}h {:02}m", ms / 3_600_000, ms / 60_000 % 60)
-            } else {
-                duration(ms)
-            }
+    // Hidden already settled the current interval. Keep only the two
+    // displayed counters, never another timer or a copy of the record.
+    pub fn with_session(mut self, record: &Record) -> Self {
+        self.session_ms = record.active_ms();
+        self.session_turns = record.turns();
+        self
+    }
+
+    pub fn navigate(&mut self, command: Command) -> Change {
+        self.page = match (self.page, command) {
+            (Page::Book, Command::Down) => Page::Session,
+            (Page::Session, Command::Up) => Page::Book,
+            _ => return Change::None,
         };
+        Change::Redraw
+    }
+
+    fn rows(&self, compact: bool) -> Vec<String> {
         let mut rows = Vec::new();
+        match self.page {
+            Page::Book => self.book_rows(&mut rows, compact),
+            Page::Session => {
+                let elapsed = if compact { compact_duration } else { duration };
+                rows.push(format!("Active time   {}", elapsed(self.session_ms)));
+                count(&mut rows, compact, "Page turns", self.session_turns);
+                if compact {
+                    rows.push("Average for this book".into());
+                    rows.push(self.totals.average_session_ms().map_or_else(
+                        || "No sessions yet".into(),
+                        |ms| format!("{} per session", elapsed(ms)),
+                    ));
+                }
+            }
+        }
+        if !compact {
+            let average = self
+                .totals
+                .average_session_ms()
+                .map_or_else(|| "Unavailable".into(), duration);
+            rows.push(format!("Book average per session   {average}"));
+        }
+        if !self.saved {
+            rows.push("Not saved to disk".into());
+        }
+        rows
+    }
+
+    fn book_rows(&self, rows: &mut Vec<String>, compact: bool) {
+        let totals = &self.totals;
+        let elapsed = if compact { compact_duration } else { duration };
         if compact && self.week.is_some() && totals.sessions < 100 && totals.turns < 10_000 {
             rows.push(format!(
                 "Sessions {}   Turns {}",
                 totals.sessions, totals.turns
             ));
         } else {
-            rows.push(format!("Sessions   {}", totals.sessions));
-            rows.push(format!("Page turns   {}", totals.turns));
+            count(rows, compact, "Sessions", totals.sessions);
+            count(rows, compact, "Page turns", totals.turns);
         }
         rows.push(format!("Active time   {}", elapsed(totals.active_ms)));
         if !compact || self.week.is_none() {
@@ -90,19 +177,32 @@ impl Summary {
                         date.month()
                     )
                 };
-                rows.push(format!("{label}   {}", elapsed(entry.active_ms)));
+                let value = elapsed(entry.active_ms);
+                let gap = if compact && value.len() > 7 {
+                    " "
+                } else {
+                    "   "
+                };
+                rows.push(format!("{label}{gap}{value}"));
             }
         }
-        if !self.saved {
-            rows.push("Not saved to disk".into());
-        }
-        rows
     }
 
-    // Also expose the values to desktop tools that read native window titles.
+    fn heading(&self) -> &'static str {
+        match self.page {
+            Page::Book => "Book     ↓ This session",
+            Page::Session => "This session     ↑ Book",
+        }
+    }
+
+    // Keep the book title prefix and full totals for native window tools.
     pub fn title(&self) -> String {
+        let (scope, hint) = match self.page {
+            Page::Book => ("", "↓ This session"),
+            Page::Session => ("This session  •  ", "↑ Book"),
+        };
         format!(
-            "Reading statistics  •  {}  •  Esc to return",
+            "Reading statistics  •  {scope}{}  •  {hint}  •  Esc to return",
             self.rows(false).join("  •  ")
         )
     }
@@ -111,13 +211,7 @@ impl Summary {
         let labels = self.rows(true);
         let mut rows = labels.iter().map(String::as_str).collect::<Vec<_>>();
         rows.push("Back to reading");
-        draw_list(
-            frame,
-            DEFAULT_FONT,
-            "Reading statistics",
-            &rows,
-            rows.len() - 1,
-        )
+        draw_list(frame, DEFAULT_FONT, self.heading(), &rows, rows.len() - 1)
     }
 }
 
@@ -145,11 +239,97 @@ mod tests {
                 "Active time   1h 02m 03s",
                 "Today   Unavailable",
                 "Undated   2m 01s",
+                "Book average per session   20m 41s",
                 "Not saved to disk"
             ]
         );
         assert_eq!(duration(0), "0s");
         assert_eq!(duration(300), "< 1s");
+    }
+
+    #[test]
+    fn session_distinguishes_an_uncounted_opening_from_zero_active_time() {
+        let mut summary = Summary::new(Totals::default(), false);
+        assert_eq!(summary.navigate(Command::Down), Change::Redraw);
+        assert_eq!(
+            summary.rows(true),
+            [
+                "Active time   0s",
+                "Page turns   0",
+                "Average for this book",
+                "No sessions yet",
+                "Not saved to disk",
+            ]
+        );
+        assert!(
+            summary
+                .title()
+                .contains("Book average per session   Unavailable")
+        );
+        summary.totals.sessions = 1;
+        assert!(summary.rows(true).iter().any(|s| s == "0s per session"));
+    }
+
+    #[test]
+    fn large_numbers_fit_both_statistics_pages() {
+        use sinopia_core::PixelFormat;
+        let day = (time::Date::from_calendar_date(2026, time::Month::May, 20).unwrap()
+            - OffsetDateTime::UNIX_EPOCH.date())
+        .whole_days() as i32;
+        for (sessions, turns, ms) in [
+            (1, 9_999_999_999, 999 * 3_600_000),
+            (1, 9_999_999_999, 999_900_000 * 3_600_000),
+            (10_000_000_000, 10_000_000_000, 999_999_999 * 3_600_000),
+            (u64::MAX, u64::MAX, u64::MAX),
+        ] {
+            let mut summary = Summary::new(
+                Totals {
+                    sessions,
+                    turns,
+                    active_ms: ms,
+                    undated_ms: ms,
+                    today_ms: Some(ms),
+                },
+                false,
+            )
+            .with_week(Some(std::array::from_fn(|i| DailyTime {
+                day: day - i as i32,
+                active_ms: ms,
+            })));
+            summary.session_ms = ms;
+            summary.session_turns = turns;
+            for page in [Page::Book, Page::Session] {
+                summary.page = page;
+                let rows = summary.rows(true);
+                assert!(rows.iter().any(|row| row.ends_with(&turns.to_string())));
+                assert!(summary.title().contains(&duration(ms)));
+                assert!(summary.title().contains("Not saved to disk"));
+                assert!(rows.len() <= 15);
+                for (w, h, format, budget) in [
+                    (480, 800, PixelFormat::Mono1, 48_000),
+                    (800, 480, PixelFormat::Mono1, 48_000),
+                    (480, 800, PixelFormat::Gray8, 384_000),
+                ] {
+                    let mut frame = Frame::with_format(w, h, format, budget).unwrap();
+                    summary.draw(&mut frame).unwrap();
+                    // draw_list clips rows at six units right of centre.
+                    let n = rows.len() + 1;
+                    let unit = 24.min(frame.height() / (2 * n + 5));
+                    let top = (frame.height() - (2 * n + 4) * unit) / 2;
+                    let right = frame.width() / 2 + 6 * unit;
+                    for (i, row) in rows.iter().enumerate() {
+                        let start = top + (3 + 2 * i) * unit;
+                        for y in start..start + 2 * unit {
+                            assert_eq!(
+                                frame.gray_at(right - 1, y),
+                                255,
+                                "clipped {row} on {w}x{h}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -192,7 +372,7 @@ mod tests {
                     draw_list(
                         &mut frame,
                         DEFAULT_FONT,
-                        "Reading statistics",
+                        summary.heading(),
                         &rows,
                         rows.len() - 1,
                     )

@@ -706,3 +706,121 @@ fn portable_reader_effects_and_desktop_commands_produce_identical_checkpoints() 
     assert_eq!(counter.record().active_ms(), 15_000);
     assert_eq!(counter.record().turns(), 1);
 }
+
+#[test]
+fn session_page_freezes_this_opening_and_the_book_average_until_dismissal() {
+    use crate::window::{Shortcut, handle_key};
+    use Command::{Down, Menu, Right, Select, Up};
+    use winit::keyboard::{Key, NamedKey};
+
+    for (width, height) in [(480, 800), (800, 480)] {
+        let f = Fixture::new();
+        let mut frame = sinopia_reader::Limits::embedded()
+            .frame(width, height)
+            .unwrap();
+        let mut first = f.open(TEXT, &frame);
+        f.seconds.set(10);
+        assert_eq!(first.command(Right, &frame), Change::Turned);
+        f.seconds.set(30);
+        first.lifecycle(Cause::Close);
+        drop(first);
+
+        let mut view = f.open(TEXT, &frame);
+        let book = view.screen.reader().book_id();
+        f.seconds.set(35);
+        assert_eq!(view.command(Right, &frame), Change::Turned);
+        let anchor = view.screen.anchor();
+        f.seconds.set(40);
+        assert_eq!(view.command(Menu, &frame), Change::Opened);
+        f.seconds.set(90);
+        view.command(Right, &frame);
+        assert_eq!(view.command(Select, &frame), Change::Reflow);
+        view.lifecycle(Cause::Hidden);
+        f.seconds.set(200);
+        view.lifecycle(Cause::Shown);
+        // Ten visible seconds, then only five minutes of the idle hour.
+        f.seconds.set(3800);
+        view.draw(&mut frame);
+        let passage = frame.pixels().to_vec();
+        assert_eq!(view.shortcut(Shortcut::Statistics, &frame), Change::Opened);
+        let title = view.statistics_title().unwrap();
+        assert!(title.starts_with("Reading statistics  •  Sessions   2  •  Page turns   2"));
+        assert!(title.contains("Active time   5m 40s"));
+        assert!(title.contains("Last 7 days   5m 40s"));
+        assert!(title.contains("↓ This session"));
+        view.draw(&mut frame);
+        let book_page = frame.pixels().to_vec();
+        let checkpoint = f.root.join(book.to_string()).join("2.session");
+        let saved = fs::read(&checkpoint).unwrap();
+        let snapshot = view
+            .events
+            .opened
+            .as_ref()
+            .unwrap()
+            .session
+            .record()
+            .clone();
+
+        f.seconds.set(4000);
+        assert_eq!(view.command(Up, &frame), Change::None);
+        assert_eq!(
+            handle_key(&mut view, &Key::Named(NamedKey::ArrowDown), &frame),
+            Change::Redraw
+        );
+        let session = view.statistics_title().unwrap();
+        for label in [
+            "This session",
+            "Active time   5m 10s",
+            "Page turns   1",
+            "Book average per session   2m 50s",
+            "↑ Book",
+        ] {
+            assert!(session.contains(label), "{session}");
+        }
+        view.draw(&mut frame);
+        assert!(frame.pixels() != book_page);
+        assert_eq!(view.command(Down, &frame), Change::None);
+        assert_eq!(view.command(Right, &frame), Change::None);
+        view.lifecycle(Cause::Hidden);
+        f.seconds.set(5000);
+        view.lifecycle(Cause::Shown);
+        assert_eq!(view.command(Up, &frame), Change::Redraw);
+        assert_eq!(view.statistics_title().unwrap(), title);
+        view.draw(&mut frame);
+        assert!(frame.pixels() == book_page);
+        assert_eq!(view.command(Down, &frame), Change::Redraw);
+        assert_eq!(view.statistics_title().unwrap(), session);
+        assert_eq!(
+            view.events.opened.as_ref().unwrap().session.record(),
+            &snapshot
+        );
+        assert_eq!(fs::read(&checkpoint).unwrap(), saved);
+        assert_eq!(view.command(Select, &frame), Change::Closed);
+        assert_eq!(view.screen.anchor(), anchor);
+        assert_eq!(
+            view.store.as_ref().unwrap().load(book).unwrap(),
+            Some(anchor)
+        );
+        view.draw(&mut frame);
+        assert!(frame.pixels() == passage);
+
+        f.seconds.set(5004);
+        for exit in [Key::Named(NamedKey::Escape), Key::Character("s".into())] {
+            assert_eq!(view.toggle_statistics(), Change::Opened);
+            assert!(view.statistics_title().unwrap().contains("Sessions   2"));
+            assert_eq!(view.command(Down, &frame), Change::Redraw);
+            assert!(
+                view.statistics_title()
+                    .unwrap()
+                    .contains("Active time   5m 14s")
+            );
+            assert_eq!(handle_key(&mut view, &exit, &frame), Change::Closed);
+        }
+        view.lifecycle(Cause::Close);
+        let totals = f.totals(book);
+        assert_eq!(
+            (totals.sessions, totals.turns, totals.active_ms),
+            (2, 2, 344_000)
+        );
+    }
+}
