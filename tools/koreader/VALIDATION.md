@@ -1,10 +1,11 @@
 # The Tide Clock · offline KOReader and BookOrbit experiment
 
-**No real KOReader position captures yet.** KOReader and crengine were unavailable
-on the test host. The [passages](synthetic.tsv) use **synthetic** XPointers
-based on upstream source. The [file digests](upstream.tsv) are actual outputs
-of KOReader's Lua function. Sinopia IDs, normalized bytes and containing pages
-come from the production streaming reader. No account, server or sync is used.
+**Real crengine page bookmarks and reverse lookups are available** in the
+[engine capture](interop/crengine.tsv). The [passages](synthetic.tsv) remain
+synthetic test inputs. The [file digests](upstream.tsv) are outputs of
+KOReader's Lua function. Sinopia IDs, normalized bytes and containing pages
+come from the production streaming reader. The full KOReader app, sidecar
+persistence and live sync remain untested. No account or server is used.
 
 ## Run
 
@@ -16,6 +17,7 @@ can populate the cache first. The following commands run offline.
 ```sh
 cd tools/koreader
 python3 -m unittest -v
+python3 -B interop/check.py
 python3 compat.py --prepare
 python3 compat.py --pointer '/body/DocFragment[2]/body/p[1]/em/text().0'
 python3 compat.py --position 1 439
@@ -26,6 +28,89 @@ filename, binary digest and local BookId. Copy the files elsewhere before
 using them in a client. The two conversion commands always use the bundled
 original and show both predicted spellings and the text starting at that byte.
 For example, `--position 0 641` exits with a review error.
+
+## Independent crengine check
+
+The [C++ probe](interop/probe.cpp) loaded a fresh copy of
+[`the-tide-clock.epub`](../../examples/the-tide-clock.epub) with
+[KOReader crengine 3bf141c8](https://github.com/koreader/crengine/commit/3bf141c8f963338121cf5abb3698a3bf6d7181c8).
+It follows [KOReader's Lua bindings](https://github.com/koreader/koreader-base/blob/master/cre.cpp)
+for `getXPointer` and `gotoXPointer`. It first paginates the book and reads
+`getBookmark().toString()` on every page, before consuming any predicted
+paths. Then it calls `createXPointer`, reads the resolved node and suffix,
+calls `goToBookmark` and `SetPos(xp.toPoint().y)`, and reads the bookmark
+again. The [page algorithm](https://github.com/koreader/crengine/blob/3bf141c8f963338121cf5abb3698a3bf6d7181c8/crengine/src/lvdocview.cpp)
+looks for a logical start on the page. The second bookmark can precede the
+input word.
+
+| Requested DOM | Font px | Pages including Contents | Reverse checks |
+| --- | ---: | ---: | ---: |
+| 20260812 | 24 | 7 | 3,702 |
+| 20260812 | 32 | 10 | 3,702 |
+| 20240114 | 24 | 7 | 3,702 |
+| 20240114 | 32 | 10 | 3,702 |
+
+Both DOM settings ran on the same engine. The older setting requests
+compatibility mode. All 1,851 source character starts resolved with both
+explicit and compact indices in every run. Each resolved pointer, text
+suffix, containing page and post-jump bookmark matched. The comparison uses
+`compat.py` for candidate paths and Sinopia's normalized text for bytes.
+It exercises the fixture model independently of the production sync adapter.
+
+- The non-linear Contents page occupied `DocFragment[1]` in every run.
+  The three linear chapters were fragments 2, 3 and 4. The first page
+  has no Sinopia chapter or byte. It should stay unmapped.
+- At 32 px, chapter 0 byte 260 was a page start in the second direct text
+  node after the emphasis. The current engine emitted
+  `/body[1]/DocFragment[2]/body[1]/p[1]/text()[2].203`. Compatibility mode
+  emitted `/body/DocFragment[2]/body/p[1]/text()[2].203`.
+- At 24 px, chapter 1 byte 439 (`p[5]/text()[1].25`) resolved to “need the
+  other key.” The jump landed on page 3 at “The Green Buoy”. Page 4
+  began at byte 448 (`.34`), “other key.” Keep the requested passage
+  distinct from a subsequently observed page bookmark.
+- A separate disposable copy prepended U+1F30A, U+0065 and U+0301 to
+  “sea” inside the emphasis. Offsets 0, 1, 2 and 3 selected UTF-8 bytes
+  54, 58, 59 and 61 respectively. Both spellings passed all four checks
+  in DOM 20260812 at 24 px. Offset 3 reached “sea” after three Unicode
+  scalars, four UTF-16 units and seven bytes. This tests DOM resolution,
+  without making a claim about glyph display.
+
+### Capture format and reproduction
+
+In [crengine.tsv](interop/crengine.tsv), `page` rows record all 34 engine
+bookmarks. The 19 `goto` rows record the resolved pointer and destination
+page for the [synthetic inputs](synthetic.tsv) keyed by chapter and byte
+at 24 px in DOM 20260812. Look up the `page` row for that DOM, size and
+page to see the bookmark after the jump. Pages, chapters, bytes and text
+offsets start at zero. Sibling indices start at one. Excerpts are JSON
+strings of up to 28 scalars, limited to the resolved text node. Chapter
+and byte are Sinopia annotations. Only original-book results are stored.
+
+`python3 -B interop/check.py` replays the saved rows offline and restores
+the mapped page starts with Sinopia at 18 and 32 px. To repeat the engine
+run, supply these two upstream inputs locally. The [builder](interop/build.py)
+checks their SHA-256 digests before unpacking or compiling. The
+[checker](interop/check.py) also pins the book and bundled font digests.
+
+- [crengine source archive at 3bf141c8](https://codeload.github.com/koreader/crengine/tar.gz/3bf141c8f963338121cf5abb3698a3bf6d7181c8)
+- [xxhash.h from xxHash v0.8.3](https://raw.githubusercontent.com/Cyan4973/xxHash/v0.8.3/xxhash.h)
+
+From `tools/koreader`, with the inputs available under the indicated names,
+run the following command. The build and book copies use a temporary
+directory. No engine download or installation occurs.
+
+```sh
+python3 -B interop/check.py --engine /path/to/cre.tar.gz /path/to/xxhash.h
+```
+
+The recorded host was macOS arm64 with Apple Clang 21, C++17, tar,
+pkg-config and zlib. The pkg-config versions were freetype2 26.6.20,
+libpng 1.6.59, libjpeg 3.2.0, harfbuzz 14.5.1, fribidi 1.0.17,
+libutf8proc 2.12.0 and libzstd 1.5.7. The probe uses one 340 × 420 page,
+Liberation Serif Regular, no header or cover, simple block CSS and a page
+break before each fragment. It omits libunibreak. Other libraries, fonts,
+styles or KOReader settings may change page breaks. Investigate differences
+before replacing any capture.
 
 ## What passed
 
@@ -50,7 +135,7 @@ uses binary matching, recomputes on first access and can repair stale metadata.
 A [BookOrbit library match](https://github.com/bookorbit/bookorbit/blob/main/koreader-plugin/README.md)
 is still unverified. A server must already know the relevant digest.
 
-### Passage results
+### Synthetic passage results
 
 All 19 fixed rows passed in both directions. Each target also restored into
 the matching Sinopia chapter and page text at 18 and 32 px on a 340 × 420
@@ -91,9 +176,9 @@ the end pointer. Byte 641 is the generated final newline of chapter 0.
 - The replay reads the container and OPF, resolves percent-encoded paths in
   spine order and parses one chapter. It caps each XML input at 64 KiB and
   stores one range per text node. Only the fixture's simple h1, p and em
-  markup is modeled. It assumes crengine retains the inline spaces and node
-  splits. CSS, alternate DOM repairs, collapsed whitespace, astral characters
-  and combining marks lack client evidence. Normalized bytes must match
+  markup is modeled. The engine run confirms inline spaces and node splits
+  on this sample. General CSS, alternate DOM repairs and whitespace
+  collapsing remain unverified. Normalized bytes must match
   `Publication::open_chapter` exactly. The host probe loads the small archive
   in memory. This is a trusted fixture test, without a device memory claim.
 - [ReaderRolling](https://github.com/koreader/koreader/blob/master/frontend/apps/reader/modules/readerrolling.lua)
