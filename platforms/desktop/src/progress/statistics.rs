@@ -78,7 +78,6 @@ impl Statistics {
     }
 
     /// Read saved history without acquiring a session writer.
-    #[allow(dead_code)] // Removed on integration of the folder consumer.
     pub(crate) fn overview(&self) -> io::Result<Option<sinopia_statistics::OverviewScan>> {
         self.directory
             .as_deref()
