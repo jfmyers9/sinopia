@@ -9,7 +9,7 @@ use sinopia_storage::FileProgressStore;
 use std::{fs, path::Path, rc::Rc};
 
 const FONT: &[u8] =
-    include_bytes!("../../../../../crates/sinopia-core/tests/fixtures/LiberationSerif-Regular.ttf");
+    include_bytes!("../../../../../platforms/desktop/assets/fonts/LiberationSerif-Regular.ttf");
 const TARGET: ReadingPosition = ReadingPosition {
     chapter: Some(0),
     byte_offset: 54,
@@ -47,6 +47,11 @@ fn reopen(
         TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(size)).unwrap();
     let mut screen = ReaderScreen::new(reader, FONT, size);
     assert!(screen.restore(saved).unwrap());
+    check_passage(&screen, expected, passage);
+    screen.anchor()
+}
+
+fn check_passage(screen: &ReaderScreen<'_>, expected: ReadingPosition, passage: &str) {
     assert_eq!(screen.anchor(), expected);
     let reader = screen.reader();
     assert_eq!(reader.chapter_index(), expected.chapter.map(|i| i as usize));
@@ -54,7 +59,6 @@ fn reopen(
     assert!(reader.page_range().contains(&byte));
     let offset = byte - reader.page_range().start;
     assert!(reader.page_text()[offset..].starts_with(passage));
-    screen.anchor()
 }
 
 #[test]
@@ -369,3 +373,6 @@ fn failed_reads_and_writes_never_report_a_restore_or_undo() {
 
 #[path = "hosts.rs"]
 mod hosts;
+
+#[path = "typography.rs"]
+mod typography;
