@@ -6,6 +6,35 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round four · shared reader and platform parity
+
+The round starts at the shared architecture commit following `fe6712c`.
+The [reader layer](../crates/sinopia-reader/src/lib.rs) translates successful
+operations into presentation requests, persistence decisions and ordered
+events. Hosts choose limits, input devices and when to resume pending work.
+Work quotas count units and do not guarantee wall-clock latency.
+
+### Assignments and acceptance
+
+| Owner | Scope | Acceptance check |
+| --- | --- | --- |
+| Reader Experience | Adopt shared session and visibility policy in desktop `progress.rs`. | Opening, overlay, occlusion, reflow and turn emit the right events once. Preserve anchors and headless isolation. |
+| Library | Extract portable paged selection and navigation from desktop into the storage library. | Reuse in the desktop catalog. Handle changing lengths, empty filters and a large virtual library without allocating one row per item for navigation. |
+| Reading Statistics | Bound seven-day aggregation and share the conversion of session events. | Replay many sessions, midnight, undated time and corrections. Compare totals with existing history and preserve old records. |
+| Dictionaries | Support resumable StarDict index validation with bounded batches. | Check cancellation, malformed entries at a boundary, identical lookup results and memory bounds. |
+| KOReader Compatibility | Extract portable sync review decisions behind the optional sync feature. | Reuse in the host prototype. Preserve stale, ambiguous and unverified review gates and explicit push. |
+| Networking | Extract portable OPDS query and search policy behind the optional OPDS feature. | Exercise bounds and encoding without HTTP. Reuse in desktop and preserve origin and credential rules. |
+| Hardware | Use shared limits, refresh and persistence decisions on Waveshare. | Preserve physical button mappings, skip no-op refreshes and save after successful display. Test SD recovery and both firmware builds. |
+| Web | Adopt shared navigation and bounded indexing in WASM. | Keep chapter jumps, restoration, responsive reflow, text accessibility and browser tests. Distinguish jumps from turns and cancel stale indexing. |
+| Kindle | Build a host-testable adapter for Paperwhite profiles with replaceable display and input. | Render a fixture, turn, adjust size, resume and exit. Compare with desktop. Document real-device prerequisites separately. |
+| Integration | Own reader contracts, budgets, CLI and cross-adapter regression tests. | Check two Mono1 orientations, shared action traces, constrained heap, bare metal, WASM, desktop and firmware builds. |
+
+For this round Reader Experience owns desktop `progress.rs`, Statistics
+owns `progress/`, and Kindle owns its initial standalone manifest and lock.
+Integration will register Kindle in the workspace after review. Other
+assignments follow [AGENTS.md](../AGENTS.md). Use fixtures and host tests
+throughout. Physical panel validation and live synchronization remain separate.
+
 ## Round three · integrated
 
 All seven workstreams started at `7f8c1e7` and are integrated at `450edc0`.
@@ -74,7 +103,7 @@ validation is tracked separately from simulator and host tests.
 ### Parallel development and handoffs
 
 Use [AGENTS.md](../AGENTS.md) for branch names, ownership of shared files
-and the handoff checklist. All seven specialists start each round in
+and the handoff checklist. All specialists start each round in
 separate worktrees at the same integrated commit. The orchestrator reviews
 and tests completed branches as they arrive. Independent changes can land
 while work on other features continues.

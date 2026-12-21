@@ -1,0 +1,18 @@
+[package]
+name = "sinopia-reader"
+description = "Portable reading session policy and cooperative work budgets"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+default = []
+opds = []
+sync = []
+
+[dependencies]
+sinopia-core.workspace = true
+
+[lints]
+workspace = true

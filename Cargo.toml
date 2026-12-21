@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/sinopia-core",
+    "crates/sinopia-reader",
     "crates/sinopia-statistics",
     "crates/sinopia-storage",
     "platforms/desktop",
@@ -20,6 +21,7 @@ repository = "https://github.com/jfmyers9/sinopia"
 
 [workspace.dependencies]
 sinopia-core = { version = "0.1.0", path = "crates/sinopia-core" }
+sinopia-reader = { version = "0.1.0", path = "crates/sinopia-reader" }
 sinopia-storage = { version = "0.1.0", path = "crates/sinopia-storage" }
 tinyzip = { package = "sinopia-tinyzip", version = "0.1.0", path = "vendor/tinyzip", default-features = false }
 

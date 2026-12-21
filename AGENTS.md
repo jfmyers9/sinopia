@@ -26,11 +26,13 @@ module directories below are relative to `platforms/desktop/src/`.
 | --- | --- |
 | Reader Experience · `codex/reader-experience` | `typography.rs`, `typography/`, reader layout and `crates/sinopia-core/src/controls.rs` including portable controls and shared list drawing. |
 | Library · `codex/library` | `library/` including the book-opening adapter, `crates/sinopia-storage/src/library/` and `window.rs` including the event loop, `WindowView`, shortcuts and navigation. |
-| KOReader Compatibility · `codex/koreader-compatibility` | `tools/koreader/`, file matching, position mapping, KOSync protocol and conflict decisions. |
+| KOReader Compatibility · `codex/koreader-compatibility` | `tools/koreader/`, `crates/sinopia-reader/src/sync.rs`, file matching, position mapping, KOSync protocol and conflict decisions. |
 | Reading Statistics · `codex/reading-statistics` | `crates/sinopia-statistics/`, `progress/` and `progress.rs` including `ReadingView`, progress saves, overlay routing and visibility events. |
 | Dictionaries · `codex/dictionaries` | `crates/sinopia-core/src/dictionary.rs`, its submodules, lookup, definition rendering and `platforms/desktop/tests/dictionary.rs`. |
-| Networking · `codex/networking` | `networking/`, HTTP transport, OPDS, import, `platforms/desktop/examples/opds.rs` and `platforms/desktop/tests/networking.rs`. |
+| Networking · `codex/networking` | `networking/`, HTTP transport, `crates/sinopia-reader/src/opds.rs`, import, `platforms/desktop/examples/opds.rs` and `platforms/desktop/tests/networking.rs`. |
 | Hardware · `codex/hardware` | `platforms/esp32/` including board input, display, SD, firmware, device builds and verification. |
+| Web · `codex/web` | `platforms/web/`, WASM bridge, accessible browser controls, Canvas, storage integration and browser tests. |
+| Kindle · `codex/kindle` | `platforms/kindle/`, adapter, simulated display, host verification and device bring-up notes. |
 | Orchestrator · integration worktree | `main.rs` (CLI, startup, directory dispatch and exports), desktop `lib.rs`, shared crate exports and identity contracts, workspace manifests and root lockfile, CI, roadmap and cross-feature tests. |
 
 For a change spanning owners, give the orchestrator the proposed API,
@@ -40,6 +42,24 @@ can test against them. The orchestrator owns all Cargo manifests in the
 root workspace, including those inside feature directories. Hardware and
 KOReader own their standalone manifests and locks. Commit dependency
 changes together with the matching lockfile.
+
+## Shared reader and platform parity
+
+- Integration owns the public `sinopia-reader` interface and cross-platform
+  fixtures. Use its session effects to decide when to save or redraw.
+  Keep document layout and anchors in `sinopia-core`. Hosts map input,
+  supply time and I/O, schedule work and acknowledge presentation.
+- Exercise the same user action on at least two hosts when changing shared
+  behavior. Check anchor, event order and writes. Compare pixels only at
+  matching geometry, type settings and pixel format. Keep browser accessibility
+  and button-only paths usable.
+- State the working set, worst work per step and cancellation point for
+  new scans. Use caller limits and fallible allocation for variable input.
+  Keep portable modules free of OS and network runtimes, and optional
+  features out of the base firmware build. Check the portable target in CI.
+- Include a constrained test for memory-sensitive work and report what
+  the measurement excludes. Separate host, simulated and on-device evidence.
+  Keep physical deployment and live sync outside local parity testing.
 
 - For a new overlay, the feature owner supplies the view and focused tests,
   Library maps the shortcut in `window.rs`, and Statistics routes it through

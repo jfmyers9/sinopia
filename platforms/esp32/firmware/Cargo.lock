@@ -952,7 +952,15 @@ version = "0.1.0"
 dependencies = [
  "crc32fast",
  "sinopia-core",
+ "sinopia-reader",
  "sinopia-storage",
+]
+
+[[package]]
+name = "sinopia-reader"
+version = "0.1.0"
+dependencies = [
+ "sinopia-core",
 ]
 
 [[package]]

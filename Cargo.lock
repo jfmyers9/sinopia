@@ -1521,6 +1521,7 @@ dependencies = [
  "roxmltree",
  "sinopia-core",
  "sinopia-kosync",
+ "sinopia-reader",
  "sinopia-statistics",
  "sinopia-storage",
  "softbuffer",
@@ -1550,6 +1551,7 @@ version = "0.1.0"
 dependencies = [
  "crc32fast",
  "sinopia-core",
+ "sinopia-reader",
  "sinopia-storage",
 ]
 
@@ -1560,6 +1562,14 @@ dependencies = [
  "md5",
  "serde",
  "serde_json",
+ "sinopia-core",
+ "sinopia-reader",
+]
+
+[[package]]
+name = "sinopia-reader"
+version = "0.1.0"
+dependencies = [
  "sinopia-core",
 ]
 
@@ -1589,6 +1599,7 @@ name = "sinopia-web"
 version = "0.1.0"
 dependencies = [
  "sinopia-core",
+ "sinopia-reader",
  "sinopia-storage",
  "wasm-bindgen",
 ]

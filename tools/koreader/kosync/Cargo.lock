@@ -182,6 +182,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sinopia-core",
+ "sinopia-reader",
+]
+
+[[package]]
+name = "sinopia-reader"
+version = "0.1.0"
+dependencies = [
+ "sinopia-core",
 ]
 
 [[package]]

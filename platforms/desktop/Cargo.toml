@@ -13,11 +13,12 @@ workspace = true
 [features]
 default = ["window"]
 window = ["dep:softbuffer", "dep:winit", "dep:sinopia-statistics", "dep:time"]
-networking = ["dep:base64", "dep:roxmltree", "dep:tempfile", "dep:ureq", "dep:url"]
+networking = ["sinopia-reader/opds", "dep:base64", "dep:roxmltree", "dep:tempfile", "dep:ureq", "dep:url"]
 
 [dependencies]
 sinopia-storage = { workspace = true, features = ["filesystem"] }
 sinopia-core.workspace = true
+sinopia-reader.workspace = true
 sinopia-statistics = { version = "0.1.0", path = "../../crates/sinopia-statistics", features = ["filesystem"], optional = true }
 time = { version = "0.3.55", features = ["local-offset"], optional = true }
 base64 = { version = "0.23", optional = true }
