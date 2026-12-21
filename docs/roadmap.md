@@ -6,6 +6,32 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round eight · library exploration and management · in progress
+
+Start from local `main` at `f3e0e1f` plus the integration contract commit.
+Find a book, favourite it, mark it finished, restart and find it again.
+Both marks are independent, local and reversible. Neither edits a book,
+moves its anchor, clears its settings or records a turn. No destructive
+file operations or live services are part of this round.
+
+| Owner | Scope for this round | Acceptance check |
+| --- | --- | --- |
+| Reader Experience | Desktop `library/` and `window.rs`. Add search, finished state and filters alongside existing favourites and sorting. | Cover keyboard focus, rescans, old favourites, copies and saved state. |
+| Library | Storage `library/marks.rs`. Harden bounded per-book favourite and finished records for filesystem devices. | Test interrupted writes, invalid state, copies and failure isolation. |
+| Dictionaries | Storage `library/search.rs`. Supply the shared Unicode word matcher for Desktop, Web and OPDS. | Match all query words across fields without allocating in portable builds. |
+| Reading Statistics | Device `history.rs` and `shelf/details.rs`. Read saved totals from the shelf. | No session, timer or write. Handle missing, damaged and large counts. |
+| Networking | Desktop networking, OPDS example, networking tests and guide. Filter the current catalog page locally. | Keep stable acquisition targets, pagination, cancellation and empty results. |
+| KOReader | Standalone KOSync tests and guide. Follow reviewed positions through library changes. | Check rename, duplicate and replacement identity offline for both services. |
+| Hardware | Waveshare SD library, inputs, tests and guide in `platforms/esp32/`. | Open actions with the tools chord, persist both marks and preserve reader gestures. |
+| Kindle | Filesystem adapter, simulator, tests and guide in `platforms/kindle/`. | Open shelf actions with Menu, restore marks after restart and preserve recents on both profiles. |
+| Web | `platforms/web/`. Search, filter, sort and persist marks for saved books. | Accessible controls, old records, restart, storage errors and both browser sizes. |
+| Integration | Shared exports, device `shelf.rs`, storage shelf cursor, cross-host tests, root docs and merges. | Bound exploration to five new file slots per step. Check both devices, portable builds and combined suites. |
+
+The shared contract lands first. The matcher, mark storage and saved
+statistics implementations are independent prerequisites for integration.
+Desktop keeps its existing text identity hints. Web keeps local IndexedDB
+storage. The two filesystem devices share the same actions and record format.
+
 ## Round seven · fonts and customization · integrated
 
 All nine sessions started at `12b340f` from local `main` at `0d208bd`.
