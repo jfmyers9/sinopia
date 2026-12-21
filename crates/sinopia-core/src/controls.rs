@@ -500,13 +500,25 @@ fn draw_rows(
                 Some(right - unit),
             );
         }
+        let inset = 2 * unit + if i < adjustments { unit / 3 } else { 0 };
+        let compact;
+        let row_font = if i < adjustments
+            && crate::text::line_len(&font, label, (width - 2 * inset) as f32) < label.len()
+        {
+            // Preserve the bundled face names between the two stepper hints.
+            compact = font.font.clone().into_scaled(unit as f32 * 1.05);
+            &compact
+        } else {
+            &font
+        };
+        let baseline = y as f32 + (2.0 * unit as f32 - row_font.height()) / 2.0 + row_font.ascent();
         draw_line(
             frame,
-            &font,
-            left + 2 * unit + if i < adjustments { unit / 3 } else { 0 },
+            row_font,
+            left + inset,
             baseline,
             label,
-            Some(right - 2 * unit),
+            Some(right - inset),
         );
         if i == focus {
             invert_row(frame, left + unit, right - unit, y, 2 * unit);
