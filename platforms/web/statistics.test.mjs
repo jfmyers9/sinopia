@@ -6,7 +6,7 @@ import test from 'node:test';
 
 const out = resolve(process.env.CARGO_TARGET_DIR || 'target', 'web');
 const glue = file => import(pathToFileURL(resolve(out, file)));
-const { initSync, Reader, EpubBook, ReadingStatistics } = await glue('sinopia_web.js');
+const { initSync, Reader, EpubBook, ReadingStatistics, SavedStatistics } = await glue('sinopia_web.js');
 initSync({ module: readFileSync(resolve(out, 'sinopia_web_bg.wasm')) });
 const text = readFileSync('examples/the-tide-clock.txt', 'utf8');
 const openText = (source = text) => new Reader(source, 480, 800, 24, 30, 6, 0);
@@ -53,6 +53,13 @@ test('WASM bounds per-book records, rejects oversized input and skips damaged or
   assert.equal(records.length, 64);
   const stats = new ReadingStatistics(reader, stored, 0);
   assert.deepEqual([...stats.summary()], [64, 0, 64000, 0]);
+  const saved = new SavedStatistics(0);
+  assert.equal(saved.push(reader.book_id, stored + 'bad\n'), false);
+  assert.equal(saved.push(reader.book_id, 'x'.repeat(ReadingStatistics.max_length() + 1)), false);
+  assert.ok(saved.push(reader.book_id, stored));
+  assert.equal(saved.books, 1);
+  assert.deepEqual([...saved.summary()], [64, 0, 64000, 0, 64000, 0, 0, 0, 0, 0, 0]);
+  saved.free();
   stats.free();
   const damaged = new ReadingStatistics(reader, 'bad\n' + records.at(-1) + '\n', 0);
   assert.ok(damaged.damaged);
@@ -70,6 +77,38 @@ test('WASM bounds per-book records, rejects oversized input and skips damaged or
   reader.free();
 });
 
+test('WASM saved overview validates identity, merges checkpoints and weights sessions across dates', () => {
+  function checkpoint(reader, day, ms, prior = '') {
+    const stats = new ReadingStatistics(reader, prior, day);
+    stats.lifecycle('Close', ms, day);
+    const data = stats.checkpoint();
+    stats.free();
+    return data;
+  }
+  const one = openText();
+  const two = openText(text + ' Another book');
+  const first = checkpoint(one, 10, 2000);
+  const both = checkpoint(one, undefined, 5000, first);
+  const second = checkpoint(two, 9, 9001);
+  const saved = new SavedStatistics(10);
+  assert.equal(saved.average_session_ms(), undefined);
+  assert.equal(saved.push(one.book_id.toUpperCase(), both), false);
+  assert.equal(saved.push(one.book_id, second), false);
+  assert.equal(saved.books, 0);
+  assert.equal(saved.push(one.book_id, 'bad\n' + first + both), false);
+  assert.ok(saved.push(two.book_id, second));
+  assert.equal(saved.books, 2);
+  assert.equal(saved.average_session_ms(), 5333);
+  assert.deepEqual([...saved.summary()], [3, 0, 16001, 5000, 2000, 9001, 0, 0, 0, 0, 0]);
+  saved.free();
+  const noDate = new SavedStatistics(undefined);
+  assert.ok(noDate.push(one.book_id, both));
+  assert.deepEqual([...noDate.summary()], [2, 0, 7000, 5000]);
+  noDate.free();
+  one.free();
+  two.free();
+});
+
 const { createStatistics } = await glue('statistics.mjs');
 
 // The host's only seams are a synchronous clock, storage and a dialog body.
@@ -84,6 +123,7 @@ class Element {
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
   setAttribute(key, value) { this[key] = value; }
+  focus() { this.focused = true; }
   all(tag) {
     return this.children.flatMap(child => child.tag === tag ? [child] : child.all(tag));
   }
@@ -94,6 +134,8 @@ function browser(t) {
   const warnings = [];
   const root = new Element('div');
   const storage = {
+    get length() { return values.size; },
+    key: index => [...values.keys()][index],
     getItem: key => values.get(key) ?? null,
     setItem: (key, value) => values.set(key, value),
   };
@@ -108,8 +150,9 @@ function browser(t) {
     tick: 0,
     advance(ms) { this.tick += ms; this.wall += ms; },
     start: () => createStatistics({ root, notify: message => warnings.push(message) }),
+    select: name => root.all('button').find(button => button.textContent === name).onclick(),
     totals(stats) {
-      stats.show();
+      stats?.show();
       return Object.fromEntries(root.all('dt').map((label, i) => [label.textContent, String(root.all('dd')[i].textContent)]));
     },
   };
@@ -158,7 +201,7 @@ test('one EPUB session spans a freed reader, reflow, obscured time, turns and re
   b.advance(2000);
   stats.visible(false);
   assert.deepEqual(b.totals(stats), {
-    'Active time': '12s', 'Page turns': '1', Sessions: '1', Today: '12s', Undated: '0s',
+    'Active time': '12s', 'Page turns': '1', Sessions: '1', 'Average session': '12s', Today: '12s', Undated: '0s',
   });
   assert.equal(b.root.all('li').length, 7);
   assert.equal(b.root.all('time')[0].dateTime, '2026-05-15');
@@ -309,5 +352,156 @@ test('a transient write failure retries the cumulative checkpoint and a newer ta
   assert.equal(b.totals(reloaded)['Active time'], '4s');
   assert.equal(b.totals(reloaded)['Page turns'], '1');
   reloaded.close();
+  reader.free();
+});
+
+// Drive each scheduled batch explicitly, including callbacks already queued
+// when the user switches views or closes the dialog.
+function batches(t) {
+  const queue = new Set();
+  t.mock.method(globalThis, 'setTimeout', fn => { queue.add(fn); return fn; });
+  t.mock.method(globalThis, 'clearTimeout', fn => queue.delete(fn));
+  return {
+    queue,
+    step() {
+      assert.equal(queue.size, 1);
+      const [fn] = queue;
+      queue.delete(fn);
+      fn();
+    },
+  };
+}
+
+test('Hidden saves once before the dialog, all views then stay read-only and exclude covered time', t => {
+  const b = browser(t);
+  const tasks = batches(t);
+  const stats = b.start();
+  const one = openText();
+  const two = openText(text + ' Two');
+  stats.open(one);
+  b.advance(3000);
+  stats.open(two);
+  b.advance(2000);
+  stats.open(one);
+  b.advance(4000);
+  assert.ok(one.turn(true));
+  stats.event(one, 'Turn');
+  const writes = t.mock.method(b.storage, 'setItem');
+  b.advance(1000);
+  stats.visible(false);
+  assert.equal(writes.mock.callCount(), 1);
+  assert.deepEqual(b.totals(stats), {
+    'Active time': '8s', 'Page turns': '1', Sessions: '2', 'Average session': '4s', Today: '8s', Undated: '0s',
+  });
+  b.select('Session');
+  assert.deepEqual(b.totals(), { 'Active time': '5s', 'Page turns': '1' });
+  b.select('All books');
+  tasks.step();
+  b.advance(86400000);
+  tasks.step();
+  assert.equal(tasks.queue.size, 0);
+  assert.deepEqual(b.totals(), {
+    Books: '2', 'Active time': '10s', 'Page turns': '1', Sessions: '3', 'Average session': '3s', Today: '10s', Undated: '0s',
+  });
+  assert.equal(b.root.all('time')[0].dateTime, '2026-05-15');
+  assert.equal(b.root.all('strong')[0].textContent, '10s');
+  b.select('This book');
+  assert.equal(b.totals()['Active time'], '8s');
+  stats.dismiss();
+  stats.visible(true);
+  assert.equal(writes.mock.callCount(), 1);
+  b.advance(1000);
+  stats.visible(false);
+  assert.equal(b.totals(stats)['Active time'], '9s');
+  stats.close();
+  one.free();
+  two.free();
+});
+
+test('saved scan bounds enumeration and reads, skips unrelated values and cancels stale batches', t => {
+  const b = browser(t);
+  const tasks = batches(t);
+  const stats = b.start();
+  const reader = openText();
+  const prefix = 'sinopia:statistics:v1:';
+  for (let i = 0; i < 17; i++) b.values.set('progress:' + i, 'ignore');
+  stats.open(reader);
+  b.advance(2000);
+  stats.visible(false);
+  const key = prefix + reader.book_id;
+  b.values.set(prefix + 'bad', 'corrupt');
+  b.values.set(prefix + '1234567890abcdef', 'x'.repeat(ReadingStatistics.max_length() + 1));
+  // Simulate enumeration repeating a slot during a concurrent edit.
+  const keys = [...b.values.keys(), key];
+  Object.defineProperty(b.storage, 'length', { get: () => keys.length });
+  const visits = t.mock.method(b.storage, 'key', i => keys[i]);
+  const reads = t.mock.method(b.storage, 'getItem');
+  const writes = t.mock.method(b.storage, 'setItem');
+  stats.show();
+  b.select('All books');
+  tasks.step();
+  assert.equal(visits.mock.callCount(), 16);
+  assert.equal(reads.mock.callCount(), 0);
+  tasks.step();
+  assert.equal(reads.mock.callCount(), 1);
+  const [stale] = tasks.queue;
+  b.select('Session');
+  stale();
+  assert.equal(tasks.queue.size, 0);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(b.totals()['Active time'], '2s');
+  b.select('All books');
+  tasks.step();
+  stats.dismiss();
+  assert.equal(tasks.queue.size, 0);
+  stats.show();
+  b.select('All books');
+  for (let i = 0; i < 4; i++) tasks.step();
+  assert.equal(tasks.queue.size, 0);
+  assert.deepEqual(reads.mock.calls.map(c => c.arguments[0]), [key, key, prefix + '1234567890abcdef']);
+  assert.equal(b.totals().Books, '1');
+  assert.equal(b.totals()['Active time'], '2s');
+  assert.match(b.root.all('p')[0].textContent, /2 entries/);
+  assert.equal(writes.mock.callCount(), 0);
+  b.select('All books');
+  stats.close();
+  assert.equal(tasks.queue.size, 0);
+  reader.free();
+});
+
+test('saved view reports unsaved time, interrupted and denied scans, and can retry without a write', t => {
+  const b = browser(t);
+  const tasks = batches(t);
+  const stats = b.start();
+  const reader = openText();
+  stats.open(reader);
+  b.advance(1000);
+  assert.ok(reader.turn(true));
+  stats.event(reader, 'Turn');
+  const writes = t.mock.method(b.storage, 'setItem', () => { throw new Error('Quota'); });
+  b.advance(2000);
+  stats.visible(false);
+  assert.equal(b.totals(stats)['Active time'], '3s');
+  b.select('All books');
+  tasks.step();
+  assert.equal(b.totals()['Active time'], '1s');
+  assert.match(b.root.all('p')[0].textContent, /only in memory/);
+  b.values.set('another key', '');
+  b.select('All books');
+  tasks.step();
+  b.values.delete('another key');
+  tasks.step();
+  assert.match(b.root.all('p').at(-1).textContent, /storage changed/);
+  b.denied = true;
+  b.select('Retry');
+  tasks.step();
+  assert.match(b.root.all('p').at(-1).textContent, /unavailable/);
+  assert.deepEqual(b.totals(), {});
+  b.denied = false;
+  b.select('Retry');
+  tasks.step();
+  assert.equal(b.totals().Books, '1');
+  assert.equal(writes.mock.callCount(), 1);
+  stats.close();
   reader.free();
 });

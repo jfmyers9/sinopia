@@ -35,3 +35,22 @@
 .reading-stats li > span > span { background: var(--accent) }
 .reading-stats strong { text-align: right; font-weight: 500 }
 .reading-stats small { display: block; margin-top: 1rem; color: var(--muted) }
+
+.stats-views {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--desk);
+}
+.stats-views button { padding: 4px; font-size: .94rem }
+.stats-views button[aria-pressed=true] { color: var(--paper); background: var(--ink); font-weight: 600 }
+.stats-views button:focus-visible { outline-offset: 1px }
+.reading-stats p { color: var(--muted); margin: 8px 0 }
+@media (max-height: 540px) {
+  #tools:has(#statistics-panel:not([hidden])) { max-height: 94dvh }
+  #tools:has(#statistics-panel:not([hidden])) .tool-heading { padding-block: 6px; margin-bottom: 8px }
+  .reading-stats dl > div { padding-block: .18rem }
+}
