@@ -459,7 +459,15 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
             return Change::None;
         }
         // A modal consumes even a missed row or an unsupported gesture.
-        let command = if self.summary.is_some() || self.overlay.is_open() {
+        let command = if self.overlay.is_open() {
+            let Some(command) = self
+                .overlay
+                .touch_command(self.screen.reader(), frame, gesture)
+            else {
+                return Change::None;
+            };
+            command
+        } else if self.summary.is_some() {
             match gesture {
                 Gesture::Tap(x, y)
                     if usize::from(x) < frame.width() && usize::from(y) < frame.height() =>
@@ -1175,12 +1183,16 @@ mod tests {
     }
 
     #[test]
-    fn touch_lookup_keeps_the_selected_word_until_dismissal_and_then_allows_swipes() {
+    fn touch_lookup_pages_definitions_and_selects_words_without_turning_the_book() {
         use sinopia_core::touch::{Direction::*, Gesture::*};
         use std::{cell::Cell, time::Duration};
         let frame = sinopia_reader::Limits::embedded().frame(800, 480).unwrap();
         let fixture = DictionaryFixture::new();
-        let path = fixture.write("Test", &[("tide", b"Rise and fall of the sea")]);
+        let definition = "Rise and fall of the sea.\n".repeat(20);
+        let path = fixture.write(
+            "Test",
+            &[("clock", b"Timepiece"), ("tide", definition.as_bytes())],
+        );
         let seconds = Cell::new(0);
         let start = Instant::now();
         let mut view = trace_view(&frame, false);
@@ -1192,36 +1204,35 @@ mod tests {
         assert!(view.dictionary.as_ref().unwrap().cached.is_none());
         assert!(!view.menu_open());
 
-        // Supply a selection at the hit-test boundary. Looking up the first
-        // word instead of the selected second word would miss this source.
-        let mut selection = DictionaryOverlay::default();
-        let reader = view.screen.reader();
-        assert_eq!(selection.open(reader), Change::Opened);
-        assert_eq!(
-            selection.command(
-                Command::Right,
-                reader,
-                &frame,
-                DEFAULT_FONT,
-                |_| unreachable!()
-            ),
-            Some(Change::Redraw)
-        );
+        // The first line reads "The Tide Clock" at 24 px with a 30 px margin.
         seconds.set(3);
-        assert_eq!(
-            view.open_dictionary(Some(selection), &frame),
-            Change::Opened
-        );
+        assert_eq!(view.touch(Hold(90, 44), &frame), Change::Opened);
         assert_eq!(
             view.overlay.selected_word(view.screen.reader()),
             Some("Tide")
         );
         assert!(view.dictionary_title().unwrap().contains("1/1 Test"));
-        assert_eq!(view.touch(Swipe(Left), &frame), Change::None);
+        assert_eq!(view.touch(Tap(700, 240), &frame), Change::Redraw);
+        assert_eq!(view.touch(Swipe(Right), &frame), Change::Redraw);
+        assert_eq!(view.touch(Tap(100, 240), &frame), Change::None);
+        assert_eq!(view.touch(Swipe(Left), &frame), Change::Redraw);
+        assert_eq!(view.touch(Tap(100, 240), &frame), Change::Redraw);
         assert_eq!(view.touch(Hold(40, 40), &frame), Change::None);
         assert_eq!(view.touch(Tap(800, 5), &frame), Change::None);
+
+        // Return to word selection via the footer. A miss on the right side
+        // must not turn the book, and tapping Clock looks it up immediately.
+        assert_eq!(view.touch(Tap(200, 420), &frame), Change::Redraw);
+        assert_eq!(view.touch(Tap(720, 44), &frame), Change::None);
+        assert_eq!(view.touch(Tap(137, 44), &frame), Change::Redraw);
+        assert_eq!(
+            view.overlay.selected_word(view.screen.reader()),
+            Some("Clock")
+        );
+        assert!(view.dictionary_title().unwrap().contains("1/1 Test"));
+        assert_eq!(view.touch(Swipe(Left), &frame), Change::None);
         seconds.set(90);
-        assert_eq!(view.touch(Tap(790, 240), &frame), Change::Closed);
+        assert_eq!(view.touch(Tap(400, 240), &frame), Change::Closed);
         assert!(view.dictionary_title().is_none());
         assert_eq!(view.screen.anchor(), anchor);
         assert!(view.store.as_ref().unwrap().0.is_empty());
