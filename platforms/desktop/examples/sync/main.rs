@@ -88,6 +88,11 @@ fn run() -> Result<(), String> {
         ),
         Ok(Completion::Undone) => println!("Restored your previous position."),
         Err(Failure::MissingCredentials) => return Err(HELP.into()),
+        Err(Failure::Load(e)) => {
+            return Err(format!(
+                "Cannot load EPUB or canonical save ({e}). Check STATE_DIR and Sync info."
+            ));
+        }
         Err(Failure::Message(message)) => return Err(message),
         Err(Failure::Display(error)) => return Err(error.to_string()),
     }

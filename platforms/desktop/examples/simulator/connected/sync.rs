@@ -1,1 +1,158 @@
-//! BookOrbit sync adapter.
+//! BookOrbit review for a stopped, single-writer simulator card.
+//! The menu owner confirms each choice. Only display failures escape as I/O errors.
+#[path = "../../sync/session.rs"]
+mod session;
+#[cfg(test)]
+mod tests;
+
+use session::{Completion, Failure, Options, Prompts, local::Snapshot, transport::Network};
+use sinopia::networking::Cancellation;
+use sinopia_core::ReadingPosition;
+use sinopia_kosync::{Decision, Preview, Relation, Sender, Service};
+use std::{env, io, path::Path};
+
+type Ask<'a> = dyn FnMut(&[String], &[&str]) -> io::Result<usize> + 'a;
+
+pub fn review(
+    origin: &str,
+    epub: &Path,
+    state: &Path,
+    fat: bool,
+    map: Option<&Path>,
+    cancel: &Cancellation,
+    ask: &mut Ask<'_>,
+) -> io::Result<String> {
+    let options = bookorbit(origin, epub, state, fat, map);
+    run(options, cancel, ask, |key| env::var(key))
+}
+
+fn bookorbit<'a>(
+    origin: &'a str,
+    epub: &'a Path,
+    state: &'a Path,
+    fat: bool,
+    map: Option<&'a Path>,
+) -> Options<'a> {
+    Options {
+        network: Network::Standard,
+        service: Service::BookOrbit,
+        origin,
+        epub,
+        state,
+        map,
+        fat,
+    }
+}
+
+fn run(
+    options: Options<'_>,
+    cancel: &Cancellation,
+    ask: &mut Ask<'_>,
+    var: impl Fn(&str) -> Result<String, env::VarError>,
+) -> io::Result<String> {
+    let mut menu = Menu {
+        ask,
+        has_map: options.map.is_some(),
+    };
+    let message = match session::run(options, cancel.clone(), var, &mut menu) {
+        Ok(Completion::Kept) => "Kept both positions unchanged.".into(),
+        Ok(Completion::Saved) => "Saved the remote position locally.".into(),
+        Ok(Completion::Undone) => "Restored the previous local position.".into(),
+        Ok(Completion::Pushed(time)) => {
+            format!("BookOrbit acknowledged the push at {time}. Review again to verify.")
+        }
+        Err(Failure::Message(message)) => message,
+        Err(Failure::Load(error)) => match error.kind() {
+            io::ErrorKind::NotFound => "The EPUB or its saved position is missing.".into(),
+            _ => "Cannot read this EPUB or its saved position.".into(),
+        },
+        Err(Failure::MissingCredentials) => {
+            "Set SINOPIA_SYNC_USER and SINOPIA_SYNC_PASSWORD.".into()
+        }
+        Err(Failure::Display(error)) => return Err(error),
+    };
+    Ok(message)
+}
+
+struct Menu<'a, 'b> {
+    ask: &'a mut Ask<'b>,
+    has_map: bool,
+}
+
+// Show numbers from the validated snapshots. Never draw raw server fields,
+// credentials, filenames, or pointers, even when no passage map was supplied.
+fn position(label: &str, fraction: f64, position: Option<ReadingPosition>) -> String {
+    let percent = fraction * 100.0;
+    match position {
+        Some(ReadingPosition {
+            chapter: Some(ch),
+            byte_offset,
+        }) => format!("{label} {percent:.2}%  Ch {ch}, byte {byte_offset}"),
+        _ => format!("{label} {percent:.2}%  Unmapped"),
+    }
+}
+
+impl Prompts for Menu<'_, '_> {
+    fn choose(
+        &mut self,
+        snapshot: &Snapshot,
+        preview: &Preview<'_, impl Sender>,
+        push_ready: bool,
+    ) -> io::Result<Decision> {
+        let local = &snapshot.local;
+        let mut details = vec![
+            position("Local", local.whole_book_fraction, Some(local.position)),
+            match preview.remote() {
+                Some(record) => position(
+                    "Remote",
+                    record.percentage,
+                    preview.incoming().map(|p| p.position),
+                ),
+                None => "No remote position.".into(),
+            },
+        ];
+        let mapped = session::mapped(preview);
+        let mut actions = vec![("Keep", Decision::KeepLocal)];
+        if mapped.receive {
+            actions.push(("Use remote", Decision::UseRemote));
+        }
+        if mapped.send && push_ready {
+            actions.push(("Push local", Decision::PushLocal));
+        }
+
+        let status = match preview.relation() {
+            _ if !self.has_map => "Review only. No verified map.",
+            Relation::Unmapped => "Review only. Remote is unmapped.",
+            Relation::Same => "Both positions match.",
+            Relation::Empty if !mapped.send => "Review only. Local is unmapped.",
+            Relation::Empty => "Local position verified.",
+            _ if local.modified == 0
+                || preview.remote().and_then(|r| r.timestamp).unwrap_or(0) == 0 =>
+            {
+                "Conflict. Event order unknown."
+            }
+            Relation::Conflict => "Conflict. Equal event times.",
+            Relation::RemoteOlder => "The remote position is older.",
+            Relation::RemoteNewer => "The remote position is newer.",
+        };
+        details.push(status.into());
+        if mapped.send && !push_ready {
+            details.push("Push needs device ID and time.".into());
+        } else if mapped.receive && !mapped.send {
+            details.push("No verified local mapping.".into());
+        }
+        let labels: Vec<_> = actions.iter().map(|(label, _)| *label).collect();
+        let selected = (self.ask)(&details, &labels)?;
+        Ok(actions
+            .get(selected)
+            .map_or(Decision::KeepLocal, |&(_, decision)| decision))
+    }
+
+    fn undo(&mut self) -> io::Result<bool> {
+        let details = [
+            "Remote position saved locally.".into(),
+            "Undo restores the previous save.".into(),
+        ];
+        Ok((self.ask)(&details, &["Keep", "Undo"])? == 1)
+    }
+}

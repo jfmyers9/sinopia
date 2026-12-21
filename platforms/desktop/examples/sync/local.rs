@@ -24,8 +24,14 @@ pub struct Snapshot {
     source: Source,
     save: Source,
     save_bytes: Vec<u8>,
-    map: Option<(Source, Vec<u8>)>,
+    map: Option<MapFile>,
     fat: bool,
+}
+
+struct MapFile {
+    selected: PathBuf,
+    source: Source,
+    bytes: Vec<u8>,
 }
 
 // Compare metadata as well as bytes to notice a replacement with identical
@@ -114,14 +120,14 @@ impl Source {
 
 // FAT save truncates .new and rotates .bak. Reject linked sidecars before
 // handing control back to the host, even if the primary is readable.
-fn check_rotation(save: &Path, epub: &Path) -> io::Result<()> {
+fn check_rotation(save: &Path, protected: &Path) -> io::Result<()> {
     for ext in ["new", "bak"] {
         let path = save.with_extension(ext);
         let meta = match path.symlink_metadata() {
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             result => result?,
         };
-        if !meta.is_file() || path.canonicalize()? == epub.canonicalize()? {
+        if !meta.is_file() || path.canonicalize()? == protected.canonicalize()? {
             return Err(invalid("Unsafe FAT progress sidecar"));
         }
         #[cfg(unix)]
@@ -183,20 +189,35 @@ impl Snapshot {
                 entries: Vec::new(),
             });
         };
-        let (source, bytes) = Source::read(path, 64 * 1024)
+        // The CLI permits a link to a map. Pin its target, and never let
+        // rotation truncate a selected map named like a FAT sidecar.
+        let target = path
+            .canonicalize()
+            .map_err(|_| "Cannot open the passage map.")?;
+        if self.fat {
+            check_rotation(&self.save.path, &target).map_err(|_| "Unsafe passage map path.")?;
+        }
+        let (source, bytes) = Source::read(&target, 64 * 1024)
             .map_err(|_| "Expected a readable passage map file up to 64 KiB.")?;
         let result = verified_passages(bytes.as_slice(), &self.epub)
             .map_err(|e| format!("Invalid passage map ({e})."))?;
-        self.map = Some((source, bytes));
+        self.map = Some(MapFile {
+            selected: path.to_owned(),
+            source,
+            bytes,
+        });
         Ok(result)
     }
 
     fn inputs_unchanged(&self) -> bool {
         self.source.matches(&self.epub).unwrap_or(false)
-            && self
-                .map
-                .as_ref()
-                .is_none_or(|(source, bytes)| source.matches(bytes).unwrap_or(false))
+            && self.map.as_ref().is_none_or(|map| {
+                map.selected
+                    .canonicalize()
+                    .is_ok_and(|path| path == map.source.path)
+                    && map.source.matches(&map.bytes).unwrap_or(false)
+                    && (!self.fat || check_rotation(&self.save.path, &map.source.path).is_ok())
+            })
             && (!self.fat || check_rotation(&self.save.path, &self.source.path).is_ok())
     }
 

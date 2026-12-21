@@ -37,6 +37,7 @@ pub enum Completion {
 pub enum Failure {
     Message(String),
     MissingCredentials,
+    Load(io::Error),
     Display(io::Error),
 }
 
@@ -155,9 +156,7 @@ pub fn run(
         }.to_owned())?;
     let modified = event_time(var("SINOPIA_SYNC_MODIFIED"))?;
     let device = var("SINOPIA_SYNC_DEVICE_ID").unwrap_or_default();
-    let mut snapshot = local::load(epub, state, fat, modified).map_err(|e| {
-        format!("Cannot load EPUB or canonical save ({e}). Check STATE_DIR and Sync info.")
-    })?;
+    let mut snapshot = local::load(epub, state, fat, modified).map_err(Failure::Load)?;
     let passages = snapshot.passages(map)?;
     let push_ready = !device.trim().is_empty() && (service != Service::BookOrbit || modified != 0);
 
