@@ -1,5 +1,11 @@
-//! Headless ESP32-S3 bring-up or an interactive Waveshare reader.
+//! Headless ESP32-S3 bring-up, virtual X4 Pro or interactive Waveshare reader.
 #![deny(unsafe_code)]
+
+#[cfg(all(feature = "x4-pro", feature = "waveshare"))]
+compile_error!("Select either x4-pro or waveshare, never both");
+
+#[cfg(all(feature = "x4-pro", not(feature = "waveshare")))]
+mod diagnostic;
 
 #[cfg(feature = "waveshare")]
 #[allow(unsafe_code)]
@@ -38,12 +44,24 @@ fn main() {
     }
 }
 
-#[cfg(not(feature = "waveshare"))]
+#[cfg(not(any(feature = "waveshare", feature = "x4-pro")))]
 fn run() -> Result<u32> {
     use sinopia_esp32::{DESKTOP_CRC32, render_sample};
     let frame = render_sample(memory::checkpoint)?;
     memory::checkpoint("frame_only");
     inspect(&frame, DESKTOP_CRC32)
+}
+
+#[cfg(all(feature = "x4-pro", not(feature = "waveshare")))]
+fn run() -> Result<u32> {
+    let frame = Frame::with_format(480, 800, sinopia_core::PixelFormat::Mono1, 48_000)?;
+    if !memory::in_psram(frame.pixels()) {
+        return Err("framebuffer fell back to internal RAM".into());
+    }
+    memory::checkpoint("frame");
+    diagnostic::replay(frame, memory::checkpoint, |frame| {
+        inspect(frame, sinopia_esp32::DESKTOP_CRC32).map(drop)
+    })
 }
 
 #[cfg(feature = "waveshare")]

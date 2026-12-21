@@ -29,3 +29,5 @@ debug = 1
 dump-frame = []
 # Drive the onboard SSD1677 and ALDO3 rail on ESP32-S3-ePaper-3.97 only.
 waveshare = ["sinopia-esp32/sdcard"]
+# Virtual reports and display only. Does not configure board pins.
+x4-pro = ["sinopia-esp32/sdcard"]
