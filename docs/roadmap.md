@@ -6,37 +6,37 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round three · active development
+## Round three · integrated
 
-Start from the roadmap commit directly after `d3a96d9`. Follow
-[AGENTS.md](../AGENTS.md) for local commits, testing and handoff.
-The goal is to switch between books without losing your place, settings
-or history, and to find new books locally or in a catalog.
+All seven workstreams started at `7f8c1e7` and are integrated at `450edc0`.
+Try `cargo run --locked -- --book-settings examples` for per-book
+typography. In the library, **F** toggles a favourite and **V** filters
+the list. While reading, **S** shows the last seven days and **D** looks
+up a word. See [desktop controls](../README.md#desktop-controls) for setup.
 
 | Session | Deliverable | Acceptance check |
 | --- | --- | --- |
 | Reader Experience | Opt-in desktop per-book typography keyed by BookId, with global defaults. | Apply different settings to two books, restart and rename one. Preserve anchors, CLI precedence, missing-font fallback and headless output. |
-| Library | Persistent favourites and a favourites-only filter in the desktop library. | Toggle with F and filter with a distinct key. Verify focus, ordering, rescan, restart, rename, empty results and recovery after a write failure. |
+| Library | Persistent favourites and a favourites-only filter in the desktop library. | Toggle with F and filter with V. Verify focus, ordering, rescan, restart, rename, empty results and recovery after a write failure. |
 | KOReader Compatibility | Compute whole-book progress from normalized EPUB text for a local position in the offline KOSync tooling. | Check unequal chapters, Unicode, boundaries, empty content and out-of-range positions. Demonstrate it in a review and keep unverified restores disabled. |
 | Reading Statistics | Show a dated seven-day reading summary for the current book alongside all-time totals. | Verify day boundaries, missing dates, no double counting after restart and legibility in both Mono1 orientations. |
 | Dictionaries | Search several local StarDict dictionaries in configured order with a bounded fallback chain. | Keep the single-file setting working. Test priority, a miss, a damaged first dictionary, a hit in the second and dismissal without a turn or time charge. |
 | Networking | Add OPDS catalog search to the desktop example using advertised search links. | Exercise encoded queries, paginated results, import, unsupported feeds and origin restrictions on a local server. |
 | Hardware | Remember type size separately per book on Waveshare microSD, using the old global size as a fallback. | Switch books, reboot, rename a file and recover from missing or damaged settings. Preserve progress and the bounded directory window. Build both Waveshare configurations. |
 
-### Integration for this round
+### Integration results
 
-- Reader Experience keeps the existing desktop call sites working and
-  exposes the opt-in switch to Integration for CLI wiring. Library owns
-  the favourites shortcuts and catalog state. Keep reader keys unchanged.
-- For this round Dictionaries owns desktop `progress.rs` for lookup
-  wiring. Statistics owns `progress/` and the statistics crate. Keep the
-  existing summary interface and single-dictionary test helper compatible.
-- KOReader and Networking work independently on local fixtures. Keep
-  sync and catalog accounts separate. No live writes or device flashing.
-- Integration checks both single-file and directory opens, two books
-  with different settings, restart, favourites, lookup and the statistics
-  overlay. Recheck portable builds, host frames and offline behavior as
-  each dependent branch lands.
+- The [desktop restart test](../platforms/desktop/src/reading_flow.rs)
+  verifies two book layouts, a renamed EPUB, exact resumed pixels, session
+  counts and explicit page selection in both Mono1 orientations.
+- [OPDS search](networking.md) and [KOSync progress](../tools/koreader/kosync/HANDOFF.md)
+  passed local fixture tests. The whole-book calculation counts normalized
+  Unicode scalar values. Live service and real-client passage checks remain open.
+- Both [Waveshare firmware builds](../platforms/esp32/README.md) passed.
+  The host benchmark used 50.3 KiB for a five-file window over 1,000 EPUBs.
+  Check per-book size and resume on a physical card and panel before rollout.
+- The temporary dictionary assignment for `progress.rs` ended with this
+  round. [AGENTS.md](../AGENTS.md) defines ownership for subsequent work.
 
 ## Round two · integrated
 
@@ -121,8 +121,8 @@ local service is ready.
    Compare identity and passage on the same file before enabling any
    remote write. Use separate timeouts, cancellation and size limits for
    catalog requests, downloads and sync. Keep credentials out of logs.
-3. Follow up with library search, favourites, finished status, collections,
-   per-book typography, richer statistics and additional dictionaries.
+3. Follow up with local library search, finished status, collections,
+   an in-reader typography scope selector and cross-book statistics.
    Reserve automatic sync and native networking for the checks below.
 
 ## Checks before device rollout
