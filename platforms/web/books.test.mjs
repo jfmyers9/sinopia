@@ -29,7 +29,7 @@ function useStorage(t, getter) {
 // event so tests can fail a transaction even after all its requests succeed.
 function storage(t) {
   const stores = new Map();
-  const log = { scopes: [], writes: [], opens: 0, closes: 0 };
+  const log = { stores, scopes: [], writes: [], opens: 0, closes: 0 };
   const db = {
     createObjectStore(name) {
       assert.ok(!stores.has(name));
@@ -40,6 +40,7 @@ function storage(t) {
     transaction(scope, mode) {
       log.scopes.push([scope, mode]);
       const writes = [];
+      let pending = 0;
       const tx = {
         abort() { tx.aborted = true; },
         objectStore(name) {
@@ -54,11 +55,13 @@ function storage(t) {
           return {
             get(key) {
               const request = {};
+              pending++;
               queueMicrotask(() => {
                 const value = store.get(key);
                 // Node versions differ in how they clone immutable File objects.
                 request.result = value instanceof File ? value : structuredClone(value);
                 request.onsuccess();
+                if (--pending) return;
                 queueMicrotask(() => {
                   if (tx.aborted || log.commitError) {
                     tx.error = log.commitError;
@@ -122,7 +125,8 @@ test('only explicit saves retain books, and a fresh store can reopen the EPUB of
   await store.save(tide);
   const reopened = new BookStore();
   const books = await reopened.list();
-  assert.deepEqual(books, [{ id: tide.id, name: tide.name, title: tide.title, size: epub.length }]);
+  assert.deepEqual(books, [{ id: tide.id, name: tide.name, title: tide.title, size: epub.length,
+    author: '', favourite: false, finished: false }]);
   assert.deepEqual(log.scopes.at(-1), [['catalog'], 'readonly']);
   books[0].title = 'Changed by caller';
   assert.equal((await reopened.list())[0].title, tide.title);
@@ -132,6 +136,61 @@ test('only explicit saves retain books, and a fresh store can reopen the EPUB of
   assert.equal(file.type, tide.file.type);
   assert.equal(file.lastModified, 1234);
   assert.deepEqual(Buffer.from(await file.arrayBuffer()), epub);
+  assert.equal(log.opens, log.closes);
+});
+
+test('v1 metadata survives independent marks, touch, replacement, removal and renamed re-add', async t => {
+  const log = storage(t);
+  const store = new BookStore();
+  await store.list();
+  const catalog = log.stores.get('catalog');
+  catalog.set('recent', [{ id: tide.id, title: 'The Tide Clock — Sinopia', name: tide.name, size: tide.file.size }]);
+  log.stores.get('files').set(tide.id, tide.file);
+  const other = textBook(2);
+  await store.save(other);
+  const before = catalog.get('recent');
+  await store.setMark(tide.id.toUpperCase(), 'favourite', true);
+  await store.setMark(tide.id, 'finished', true);
+  assert.equal(log.stores.get('files').get(tide.id), tide.file);
+  assert.equal(catalog.get('recent'), before);
+  assert.deepEqual(log.scopes.at(-1), [['catalog'], 'readwrite']);
+  const reopened = new BookStore();
+  const [first, marked] = await reopened.list();
+  assert.equal(first.favourite || first.finished, false);
+  assert.equal(marked.favourite && marked.finished, true);
+  assert.equal(marked.title, 'The Tide Clock — Sinopia');
+  await reopened.touch(tide.id);
+  await reopened.setMark(tide.id, 'favourite', false);
+  await reopened.save({ ...tide, author: 'Sinopia' });
+  assert.equal((await reopened.list())[0].finished, true);
+  await reopened.remove(tide.id);
+  await assert.rejects(reopened.setMark(tide.id, 'finished', false), /no longer saved/);
+  await reopened.save({ ...tide, name: 'renamed.epub', author: 'Sinopia' });
+  const [restored] = await new BookStore().list();
+  assert.equal(restored.favourite, false);
+  assert.equal(restored.finished, true);
+  assert.equal(restored.author, 'Sinopia');
+  await reopened.setMark(tide.id, 'finished', false);
+  assert.equal(catalog.size, 1);
+});
+
+test('invalid marks and failed transactions preserve the committed flags', async t => {
+  const log = storage(t);
+  const store = new BookStore();
+  await store.save(tide);
+  const catalog = log.stores.get('catalog');
+  catalog.set('marks:' + tide.id, { favourite: true, finished: 'yes' });
+  await assert.rejects(store.setMark(tide.id, 'title', true), TypeError);
+  await assert.rejects(store.setMark(tide.id, 'finished', 1), TypeError);
+  log.throwOn = 'catalog';
+  await assert.rejects(store.setMark(tide.id, 'finished', true), { name: 'DataCloneError' });
+  log.throwOn = undefined;
+  log.commitError = new DOMException('Full', 'QuotaExceededError');
+  await assert.rejects(store.setMark(tide.id, 'favourite', false), { name: 'QuotaExceededError' });
+  log.commitError = undefined;
+  const [saved] = await store.list();
+  assert.equal(saved.favourite, true);
+  assert.equal(saved.finished, false);
   assert.equal(log.opens, log.closes);
 });
 
