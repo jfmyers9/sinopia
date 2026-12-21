@@ -1,5 +1,9 @@
 #![cfg(feature = "sdcard")]
 
+#[path = "support/card.rs"]
+mod card;
+
+use card::{Card, EPUB, another_epub};
 use sinopia_core::{Display, Frame, Input, controls::Change};
 use sinopia_esp32::{
     checksum,
@@ -10,44 +14,15 @@ use sinopia_esp32::{
         Buttons, framebuffer, render_screen,
     },
 };
-use std::{
-    fs, io,
-    path::PathBuf,
-    sync::atomic::{AtomicUsize, Ordering},
-};
-
-const EPUB: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
+use std::{fs, io, path::PathBuf};
 
 const UP: Button = Button::Page(Input::Previous);
 const DOWN: Button = Button::Page(Input::Next);
 
-struct Card(PathBuf);
-
 impl Card {
-    fn new() -> Self {
-        static ID: AtomicUsize = AtomicUsize::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "sinopia-card-{}-{}",
-            std::process::id(),
-            ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&root).unwrap();
-        Self(root)
-    }
-
-    fn open(&self, frame: &Frame) -> Session<'_> {
-        Session::open(Some(&self.0), frame, |_| {}).unwrap()
-    }
-
     fn size_path(&self, session: &Session<'_>) -> PathBuf {
         self.0
             .join(format!("Sinopia/sizes/{}.txt", session.reader().book_id()))
-    }
-}
-
-impl Drop for Card {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
     }
 }
 
@@ -213,23 +188,7 @@ fn library_opens_the_selected_book_and_restores_the_other_after_restart() {
     fs::write(dir.join("notes.txt"), "ignore").unwrap();
     fs::create_dir(dir.join("folder.epub")).unwrap();
     fs::write(dir.join("A.epub"), EPUB).unwrap();
-    // Make a second publication with a different content identity.
-    let status = std::process::Command::new("python3")
-        .args([
-            "-c",
-            r#"
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w") as out:
-    for entry in src.infolist():
-        data = src.read(entry)
-        out.writestr(entry, data.replace(b"The Tide Clock", b"Another Tide Clock"))
-"#,
-        ])
-        .arg(dir.join("A.epub"))
-        .arg(dir.join("B.epub"))
-        .status()
-        .unwrap();
-    assert!(status.success());
+    another_epub(&dir.join("A.epub"), &dir.join("B.epub"));
     fs::create_dir(card.0.join("Sinopia")).unwrap();
     let hint = card.0.join("Sinopia/last.txt");
     fs::write(&hint, "A.epub").unwrap();

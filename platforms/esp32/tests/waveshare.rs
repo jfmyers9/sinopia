@@ -4,6 +4,13 @@ use sinopia_esp32::{
     waveshare::{Bus, Button, Error, Scene, Waveshare, framebuffer},
 };
 
+#[cfg(feature = "sdcard")]
+#[path = "support/card.rs"]
+mod card;
+#[cfg(feature = "sdcard")]
+#[path = "waveshare/resume.rs"]
+mod resume;
+
 #[derive(Default)]
 enum Fault {
     #[default]
