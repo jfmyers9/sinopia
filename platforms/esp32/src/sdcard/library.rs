@@ -6,12 +6,16 @@ use crate::{
 };
 use alloc::{format, string::String, vec::Vec};
 use sinopia_core::{
-    Display, Frame, ProgressStore, TextError,
+    BookId, Display, Frame, ProgressStore, TextError,
     controls::{Change, LibraryRow, draw_library},
 };
 use sinopia_device::shelf::Actions;
-use sinopia_storage::library::{Availability, EpubShelf};
-use std::{path::Path, println};
+use sinopia_reader::app::{Intent, Return, Route, Selection, Surface, navigate};
+use sinopia_storage::library::{Availability, Book, EpubShelf};
+use std::{
+    path::{Path, PathBuf},
+    println,
+};
 
 const WINDOW: usize = 5;
 pub type Shelf = EpubShelf<WINDOW>;
@@ -51,15 +55,47 @@ struct Row {
     fallback: &'static str,
 }
 
+// A copy on another page shares progress but is a separate file choice.
+// Conversely, a different publication can occupy the retained file's name.
+#[derive(Clone, Copy)]
+struct Current<'a> {
+    path: Option<&'a Path>,
+    id: BookId,
+}
+
+impl Current<'_> {
+    fn location(self, book: &Book<PathBuf>) -> Option<&PathBuf> {
+        if book.id != Some(self.id) {
+            return None;
+        }
+        book.locations
+            .iter()
+            .find(|path| Some(path.as_path()) == self.path)
+    }
+
+    fn selection(self, selected: Option<&Book<PathBuf>>) -> Selection {
+        match selected {
+            Some(book) if book.availability == Availability::Available && book.id.is_some() => {
+                if self.location(book).is_some() {
+                    Selection::Retained
+                } else {
+                    Selection::Book
+                }
+            }
+            _ => Selection::Unavailable,
+        }
+    }
+}
+
 impl Browser {
-    pub fn open(card: Option<&Card<'_>>, current: Option<&Path>) -> Self {
+    fn open(card: Option<&Card<'_>>, current: Current<'_>) -> Self {
         let Some(card) = card else {
             return Self {
                 message: Some("No SD card mounted"),
                 ..Self::default()
             };
         };
-        match Shelf::open(&book_dir(card.root), current) {
+        match Shelf::open(&book_dir(card.root), current.path) {
             Ok(shelf) => {
                 let mut browser = Self {
                     actions: Actions::on_fat(&card.root.join("Sinopia")),
@@ -81,7 +117,7 @@ impl Browser {
 
     // Read only the visible window. Marks can change in place, so keep the
     // fallback status separately and let Actions resolve it at paint time.
-    fn refresh(&mut self, card: &Card<'_>, current: Option<&Path>) {
+    fn refresh(&mut self, card: &Card<'_>, current: Current<'_>) {
         let Some(shelf) = &self.shelf else { return };
         self.actions.refresh(shelf);
         self.rows = Default::default();
@@ -91,7 +127,7 @@ impl Browser {
                 row.fallback = "Unavailable";
                 continue;
             }
-            let reading = book.locations.iter().find(|p| Some(p.as_path()) == current);
+            let reading = current.location(book);
             let path = reading.unwrap_or(&book.locations[0]);
             let name = path.file_name().unwrap().to_string_lossy();
             row.detail = if book.author.is_empty() {
@@ -119,6 +155,7 @@ impl Browser {
         &self,
         frame: &mut Frame,
         labels: &ShelfLabels,
+        failed_row: Option<usize>,
     ) -> core::result::Result<(), TextError> {
         let Some(shelf) = self.shelf.as_ref().filter(|s| !s.books().is_empty()) else {
             let row = LibraryRow {
@@ -143,23 +180,29 @@ impl Browser {
             shelf.page_number(),
             if shelf.has_next_page() { "    ↓" } else { "" }
         );
-        let footer = self.message.unwrap_or(if self.actions.active() {
-            labels.actions
-        } else {
-            labels.browse
-        });
-        draw_library(frame, FONT, &rows, Some(shelf.focus()), &page, footer)?;
+        let (focus, footer) = match failed_row {
+            Some(row) => (row, labels.open_error),
+            None => {
+                let hint = if self.actions.active() {
+                    labels.actions
+                } else {
+                    labels.browse
+                };
+                (shelf.focus(), self.message.unwrap_or(hint))
+            }
+        };
+        draw_library(frame, FONT, &rows, Some(focus), &page, footer)?;
         if self.actions.active() {
             self.actions.draw(frame, FONT)?;
         }
         Ok(())
     }
 
-    fn navigate(
+    fn controls(
         &mut self,
         button: Button,
         card: Option<&Card<'_>>,
-        current: Option<&Path>,
+        current: Current<'_>,
         labels: &ShelfLabels,
     ) -> bool {
         let (Some(shelf), Some(card)) = (&mut self.shelf, card) else {
@@ -190,7 +233,7 @@ impl Browser {
         page: usize,
         changed: bool,
         card: &Card<'_>,
-        current: Option<&Path>,
+        current: Current<'_>,
     ) -> bool {
         let moved = self.shelf.as_ref().is_some_and(|s| page != s.page_number());
         if moved {
@@ -241,10 +284,14 @@ impl Session<'_> {
             _ if browser.actions.active() => {
                 let page = shelf.page_number();
                 let changed = browser.actions.touch(gesture, frame, shelf) != Change::None;
-                if !browser.after_navigation(page, changed, card, self.path.as_deref()) {
+                let current = Current {
+                    path: self.path.as_deref(),
+                    id: self.screen.reader().book_id(),
+                };
+                if !browser.after_navigation(page, changed, card, current) {
                     return Ok(Change::None);
                 }
-                browser.render(frame, labels)?;
+                browser.render(frame, labels, None)?;
                 display.present(frame)?;
                 return Ok(Change::Redraw);
             }
@@ -252,15 +299,14 @@ impl Session<'_> {
                 let Some(row) = library_row(frame, shelf.books().len(), x, y) else {
                     return Ok(Change::None);
                 };
+                if matches!(gesture, Gesture::Tap(..)) {
+                    return self.leave_library(frame, display, Some(row), labels);
+                }
                 if row != shelf.focus() {
                     shelf.focus_row(row);
                     browser.message = None;
                 }
-                if matches!(gesture, Gesture::Hold(..)) {
-                    Button::Tools
-                } else {
-                    Button::Middle
-                }
+                Button::Tools
             }
         };
         self.browse(frame, display, button, labels)
@@ -277,70 +323,134 @@ impl Session<'_> {
         D::Error: core::error::Error + 'static,
     {
         let Some(browser) = &mut self.browser else {
-            let browser = Browser::open(self.card.as_ref(), self.path());
-            browser.render(frame, labels)?;
-            display.present(frame)?;
-            self.browser = Some(browser);
-            let effects = self.policy.changed(Change::Opened);
-            self.acknowledge(self.screen.anchor(), effects);
-            return Ok(Change::Opened);
+            return self.show_library(frame, display, Intent::Back, labels);
         };
-        let selected = browser.shelf.as_ref().and_then(Shelf::selected);
-        let current = selected.is_some_and(|book| {
-            self.path
-                .as_ref()
-                .is_some_and(|p| book.locations.contains(p))
-        });
-        match button {
-            Button::Middle if !browser.actions.active() && !current => {
-                let (Some(book), Some(card)) = (selected, &self.card) else {
-                    return Ok(Change::None);
+        // Resolve book actions before Back or Select can reach the reader.
+        if !browser.actions.active() {
+            match button {
+                Button::Middle => {
+                    let Some(shelf) = &browser.shelf else {
+                        return Ok(Change::None);
+                    };
+                    let row = shelf.focus();
+                    return self.leave_library(frame, display, Some(row), labels);
+                }
+                Button::HoldMiddle => {
+                    return self.leave_library(frame, display, None, labels);
+                }
+                _ => {}
+            }
+        }
+        let current = Current {
+            path: self.path.as_deref(),
+            id: self.screen.reader().book_id(),
+        };
+        if !browser.controls(button, self.card.as_ref(), current, labels) {
+            return Ok(Change::None);
+        }
+        browser.render(frame, labels, None)?;
+        display.present(frame)?;
+        Ok(Change::Redraw)
+    }
+
+    pub(super) fn show_library<D: Display>(
+        &mut self,
+        frame: &mut Frame,
+        display: &mut D,
+        intent: Intent,
+        labels: &ShelfLabels,
+    ) -> Result<Change>
+    where
+        D::Error: core::error::Error + 'static,
+    {
+        // Even without a card the diagnostic has a dismissible empty shelf.
+        if navigate(Surface::Reading { library: true }, intent) != Route::Library {
+            return Ok(Change::None);
+        }
+        let current = Current {
+            path: self.path(),
+            id: self.reader().book_id(),
+        };
+        let browser = Browser::open(self.card.as_ref(), current);
+        browser.render(frame, labels, None)?;
+        display.present(frame)?;
+        self.browser = Some(browser);
+        let effects = self.policy.changed(Change::Opened);
+        self.acknowledge(self.screen.anchor(), effects);
+        Ok(Change::Opened)
+    }
+
+    // A row is an explicit selection (possibly unavailable). Back always
+    // targets the retained reader, independent of focus and card presence.
+    fn leave_library<D: Display>(
+        &mut self,
+        frame: &mut Frame,
+        display: &mut D,
+        row: Option<usize>,
+        labels: &ShelfLabels,
+    ) -> Result<Change>
+    where
+        D::Error: core::error::Error + 'static,
+    {
+        let Some(browser) = &mut self.browser else {
+            return Ok(Change::None);
+        };
+        let shelf = browser.shelf.as_ref();
+        let selected = row.and_then(|index| shelf?.books().get(index));
+        let intent = match row {
+            None => Intent::Back,
+            Some(_) => {
+                let current = Current {
+                    path: self.path.as_deref(),
+                    id: self.screen.reader().book_id(),
                 };
-                if book.id.is_some() {
-                    for path in &book.locations {
-                        match open_epub(path, frame, card, |id| book.id == Some(id)) {
-                            Ok(Some(screen)) => {
-                                render_screen(&screen, frame)?;
-                                display.present(frame)?;
-                                let root = card.root;
-                                self.path = Some(path.clone());
-                                self.browser = None;
-                                self.close_book();
-                                self.screen = screen;
-                                self.policy = Default::default();
-                                self.tools = card_tools(root);
-                                self.presented();
-                                return Ok(Change::Closed);
-                            }
-                            Ok(None) => println!("SD book changed {}", path.display()),
-                            Err(error) => println!("SD cannot open {} {error}", path.display()),
-                        }
+                Intent::Open(current.selection(selected))
+            }
+        };
+        let route = navigate(Surface::Library(Return::Resume), intent);
+        if route == Route::Resume {
+            render_screen(&self.screen, frame)?;
+            display.present(frame)?;
+            self.browser = None;
+            let effects = self.policy.changed(Change::Closed);
+            self.acknowledge(self.screen.anchor(), effects);
+            return Ok(Change::Closed);
+        }
+        let (Some(book), Some(card), Some(row)) = (selected, &self.card, row) else {
+            return Ok(Change::None);
+        };
+        if route == Route::Open {
+            for path in &book.locations {
+                match open_epub(path, frame, card, |id| book.id == Some(id)) {
+                    Ok(Some(screen)) => {
+                        render_screen(&screen, frame)?;
+                        display.present(frame)?;
+                        let root = card.root;
+                        self.path = Some(path.clone());
+                        self.browser = None;
+                        self.close_book();
+                        self.screen = screen;
+                        self.policy = Default::default();
+                        self.tools = card_tools(root);
+                        self.presented();
+                        return Ok(Change::Closed);
                     }
-                }
-                let message = labels.open_error;
-                if browser.message == Some(message) {
-                    return Ok(Change::None);
-                }
-                browser.message = Some(message);
-            }
-            Button::HoldMiddle | Button::Middle if !browser.actions.active() => {
-                render_screen(&self.screen, frame)?;
-                display.present(frame)?;
-                self.browser = None;
-                let effects = self.policy.changed(Change::Closed);
-                self.acknowledge(self.screen.anchor(), effects);
-                return Ok(Change::Closed);
-            }
-            _ => {
-                // The reader remains hidden for the entire shelf visit,
-                // including opening, closing and navigating book actions.
-                if !browser.navigate(button, self.card.as_ref(), self.path.as_deref(), labels) {
-                    return Ok(Change::None);
+                    Ok(None) => println!("SD book changed {}", path.display()),
+                    Err(error) => println!("SD cannot open {} {error}", path.display()),
                 }
             }
         }
-        browser.render(frame, labels)?;
+        // An unreadable row stays on the shelf with local feedback. A tap
+        // should not change the visible focus if its presentation fails.
+        if shelf.is_some_and(|s| s.focus() == row) && browser.message == Some(labels.open_error) {
+            return Ok(Change::None);
+        }
+        browser.render(frame, labels, Some(row))?;
         display.present(frame)?;
+        if let Some(shelf) = &mut browser.shelf {
+            shelf.focus_row(row);
+        }
+        browser.message = Some(labels.open_error);
         Ok(Change::Redraw)
     }
 }

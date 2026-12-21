@@ -9,6 +9,7 @@ use sinopia_core::{
     controls::{Change, Command, TypeLabels},
     touch::{Gesture, PageAction, page},
 };
+use sinopia_reader::app::Intent;
 
 impl Session<'_> {
     /// Only the frontmost surface handles a contact, including a miss.
@@ -41,7 +42,7 @@ impl Session<'_> {
                 Some(PageAction::Turn(input)) => Command::Turn(input),
                 Some(PageAction::Typography) => Command::Menu,
                 Some(PageAction::Library) => {
-                    return self.browse(frame, display, Button::HoldMiddle, labels);
+                    return self.show_library(frame, display, Intent::Library, labels);
                 }
                 Some(PageAction::Tools) => return self.press_tools(frame, display, Button::Tools),
                 Some(PageAction::Lookup(..)) => return self.touch_tools(frame, display, gesture),

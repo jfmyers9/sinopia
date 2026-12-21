@@ -102,6 +102,7 @@ fn touch_opens_an_unfocused_book_only_after_the_display_accepts_it() {
                 .touch(&mut frame, &mut panel, select, labels)
                 .is_err()
         );
+        assert_eq!(session.shelf().unwrap().focus(), focus);
         assert_eq!(session.path(), Some(original.as_path()));
         assert_eq!(fs::read(&last).unwrap(), previous);
         assert_eq!(session.tools().totals().turns, 0);
@@ -121,6 +122,173 @@ fn touch_opens_an_unfocused_book_only_after_the_display_accepts_it() {
         assert_eq!(retry.tools().totals().turns, 0);
         drop(retry);
         assert_eq!(card.open(&frame).path(), Some(target.as_path()));
+    }
+}
+
+#[test]
+fn same_path_and_title_with_new_content_opens_only_after_presentation() {
+    use sinopia_core::touch::Gesture::Tap;
+    use sinopia_esp32::sdcard::ShelfLabels;
+    use sinopia_reader::Limits;
+
+    for (w, h) in [(480, 800), (800, 480)] {
+        let card = Card::new();
+        let path = card.0.join("clock.epub");
+        let last = card.0.join("Sinopia/last.id");
+        fs::write(&path, EPUB).unwrap();
+        let mut frame = Limits::embedded().frame(w, h).unwrap();
+        let mut panel = Panel::default();
+        let mut session = card.open(&frame);
+        render_screen(session.screen(), &mut frame).unwrap();
+        panel.present(&frame).unwrap();
+        session.presented();
+        session.press(&mut frame, &mut panel, DOWN).unwrap();
+        let old_id = session.reader().book_id();
+        let old_anchor = session.displayed();
+        let old_page = checksum(&frame);
+        let save = card.0.join(format!("Sinopia/{old_id}.position"));
+        let saved = fs::read(&save).unwrap();
+
+        // Leave the reader's file handle intact and reuse its filename.
+        let original = card.0.join("clock.old");
+        fs::rename(&path, &original).unwrap();
+        card::rewrite_epub(&original, &path, "At half past six", "At half past five");
+        let labels = &ShelfLabels::BUTTONS;
+        let shelf = Tap(w / 2, h - 1);
+        panel.fail = true;
+        assert!(
+            session
+                .touch(&mut frame, &mut panel, shelf, labels)
+                .is_err()
+        );
+        assert!(!session.library_open());
+        assert_eq!(session.displayed(), old_anchor);
+        panel.fail = false;
+        session
+            .touch(&mut frame, &mut panel, shelf, labels)
+            .unwrap();
+        let entry = session.shelf().unwrap().selected().unwrap();
+        let next_id = entry.id.unwrap();
+        assert_eq!(entry.title, "The Tide Clock");
+        assert_ne!(next_id, old_id);
+        panel.fail = true;
+        assert!(session.press(&mut frame, &mut panel, Middle).is_err());
+        assert!(session.library_open());
+        assert_eq!(session.reader().book_id(), old_id);
+        assert_eq!(fs::read_to_string(&last).unwrap(), old_id.to_string());
+        assert_eq!(session.displayed(), old_anchor);
+        panel.fail = false;
+        // Back still returns to the live reader, even with a different row selected.
+        assert_eq!(
+            session.press(&mut frame, &mut panel, HoldMiddle).unwrap(),
+            Change::Closed
+        );
+        assert_eq!(checksum(&frame), old_page);
+        session.press(&mut frame, &mut panel, HoldMiddle).unwrap();
+        assert_eq!(
+            session
+                .touch(&mut frame, &mut panel, Tap(w / 2, 90), labels)
+                .unwrap(),
+            Change::Closed
+        );
+        assert_eq!(session.reader().book_id(), next_id);
+        assert!(session.reader().is_first());
+        assert_eq!(session.tools().totals().turns, 0);
+        assert_eq!(fs::read_to_string(&last).unwrap(), next_id.to_string());
+        assert_eq!(fs::read(&save).unwrap(), saved);
+    }
+}
+
+#[test]
+fn missing_row_and_modal_actions_keep_the_acknowledged_reader() {
+    use sinopia_core::touch::Gesture::{Hold, Tap};
+    use sinopia_esp32::sdcard::ShelfLabels;
+    use sinopia_reader::Limits;
+
+    for (w, h) in [(480, 800), (800, 480)] {
+        let card = Card::new();
+        let mut frame = Limits::embedded().frame(w, h).unwrap();
+        let mut panel = Panel::default();
+        let path = card.0.join("first.epub");
+        let other = card.0.join("other.epub");
+        fs::write(&path, EPUB).unwrap();
+        let mut session = card.open(&frame);
+        render_screen(session.screen(), &mut frame).unwrap();
+        panel.present(&frame).unwrap();
+        session.presented();
+        session.press(&mut frame, &mut panel, DOWN).unwrap();
+        let page = checksum(&frame);
+        let id = session.reader().book_id();
+        let anchor = session.displayed();
+        let save = card.0.join(format!("Sinopia/{id}.position"));
+        let saved = fs::read(&save).unwrap();
+        write_other_book(&path, &other);
+        session.press(&mut frame, &mut panel, HoldMiddle).unwrap();
+        let totals = session.tools().totals();
+        let retained = session.shelf().unwrap().focus();
+        let y = |row: usize| 90 + 72 * row as u16;
+        let missing = Tap(w / 2, y(1 - retained));
+        let labels = &ShelfLabels::BUTTONS;
+        fs::remove_file(&other).unwrap();
+        panel.fail = true;
+        assert!(
+            session
+                .touch(&mut frame, &mut panel, missing, labels)
+                .is_err()
+        );
+        assert_eq!(session.shelf().unwrap().focus(), retained);
+        panel.fail = false;
+        assert_eq!(
+            session
+                .touch(&mut frame, &mut panel, missing, labels)
+                .unwrap(),
+            Change::Redraw
+        );
+        assert_eq!(session.shelf().unwrap().focus(), 1 - retained);
+        let updates = panel.updates;
+        // A replacement at the stale location must not silently open either.
+        fs::write(&other, EPUB).unwrap();
+        assert_eq!(
+            session.press(&mut frame, &mut panel, Middle).unwrap(),
+            Change::None
+        );
+        assert_eq!(panel.updates, updates);
+        let actions = Hold(w / 2, y(retained));
+        assert_eq!(
+            session
+                .touch(&mut frame, &mut panel, actions, labels)
+                .unwrap(),
+            Change::Redraw
+        );
+        assert_eq!(
+            session.press(&mut frame, &mut panel, HoldMiddle).unwrap(),
+            Change::Redraw
+        );
+        assert!(session.library_open());
+        panel.fail = true;
+        assert!(session.press(&mut frame, &mut panel, HoldMiddle).is_err());
+        assert!(session.library_open());
+        assert_eq!(session.displayed(), anchor);
+        assert_eq!(session.tools().totals(), totals);
+        panel.fail = false;
+        // Retained selection uses the existing open session without reopening
+        // a now-missing file or reloading progress from disk.
+        fs::remove_file(&path).unwrap();
+        let resume = Tap(w / 2, y(retained));
+        assert_eq!(
+            session
+                .touch(&mut frame, &mut panel, resume, labels)
+                .unwrap(),
+            Change::Closed
+        );
+        assert!(!session.library_open());
+        assert_eq!(session.path(), Some(path.as_path()));
+        assert_eq!(session.reader().book_id(), id);
+        assert_eq!(session.displayed(), anchor);
+        assert_eq!(session.tools().totals().turns, 1);
+        assert_eq!(checksum(&frame), page);
+        assert_eq!(fs::read(&save).unwrap(), saved);
+        assert!(!save.with_extension("bak").exists());
     }
 }
 
