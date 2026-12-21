@@ -1,12 +1,12 @@
 use std::{
     env,
-    io::{self, Write},
+    io::{self, BufRead, Read, Write},
     path::PathBuf,
     process::ExitCode,
 };
 
 use sinopia::networking::{
-    Cancellation, Client, Url,
+    Cancellation, Client, Error, Url,
     opds::{BasicAuth, Catalog, CatalogLimits, Page},
 };
 
@@ -45,7 +45,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut page = catalog.start(&cancel)?;
     loop {
         let choices = show(&page);
-        let Some(input) = prompt("Select an item, r for catalog root, or q to quit: ")? else {
+        let menu = if page.can_search() {
+            "Select an item, s to search, r for catalog root, or q to quit: "
+        } else {
+            "Select an item, r for catalog root, or q to quit: "
+        };
+        let Some(input) = prompt(menu)? else {
             break;
         };
         match input.as_str() {
@@ -54,6 +59,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(new_page) => page = new_page,
                 Err(error) => report(error)?,
             },
+            "s" if page.can_search() => {
+                let Some(query) = prompt("Search catalog (blank to go back): ")? else {
+                    break;
+                };
+                if !query.is_empty() {
+                    match catalog.search(&page, &query, &cancel) {
+                        Ok(new_page) => page = new_page,
+                        Err(error) => report(error)?,
+                    }
+                }
+            }
+            "s" => report(Error::UnsupportedSearch)?,
             _ => match input
                 .parse::<usize>()
                 .ok()
@@ -90,8 +107,8 @@ fn environment(name: &str) -> Result<Option<String>, env::VarError> {
     }
 }
 
-fn report(error: sinopia::networking::Error) -> Result<(), sinopia::networking::Error> {
-    if matches!(error, sinopia::networking::Error::Cancelled) {
+fn report(error: Error) -> Result<(), Error> {
+    if matches!(error, Error::Cancelled) {
         return Err(error);
     }
     eprintln!("{error}");
@@ -99,10 +116,20 @@ fn report(error: sinopia::networking::Error) -> Result<(), sinopia::networking::
 }
 
 fn prompt(label: &str) -> io::Result<Option<String>> {
+    const MAX_INPUT: u64 = 4096;
     print!("{label}");
     io::stdout().flush()?;
     let mut input = String::new();
-    let size = io::stdin().read_line(&mut input)?;
+    let size = io::stdin()
+        .lock()
+        .take(MAX_INPUT + 1)
+        .read_line(&mut input)?;
+    if size as u64 > MAX_INPUT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "input is too long",
+        ));
+    }
     Ok((size != 0).then(|| input.trim().to_owned()))
 }
 
@@ -113,6 +140,9 @@ enum Choice<'a> {
 
 fn show(page: &Page) -> Vec<Choice<'_>> {
     println!("\n{}", page.title);
+    if page.entries.is_empty() {
+        println!("No entries on this page");
+    }
     let mut choices = Vec::new();
     for (name, target) in [
         ("Up", &page.up),

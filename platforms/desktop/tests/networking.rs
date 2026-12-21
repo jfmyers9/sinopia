@@ -246,6 +246,247 @@ fn browses_bookorbit_sections_and_pages_and_preserves_epub_bytes() {
 }
 
 #[test]
+fn searches_bookorbit_inline_and_description_links_then_paginates_and_imports() {
+    const QUERY: &str = "The Tide & 時計 + #%/=?";
+    const ENCODED: &str = "The+Tide+%26+%E6%99%82%E8%A8%88+%2B+%23%25%2F%3D%3F";
+    let server = Server::fixture(move |request, stream| {
+        assert_eq!(request.header("authorization"), Some(BASIC));
+        assert_eq!(request.method, "GET");
+        match request.path.as_str() {
+            ROOT => feed(
+                stream,
+                r#"
+                <link rel="search" type="application/opensearchdescription+xml" href="/unused"/>
+                <link rel="search" type="application/atom+xml" href="/results?scope=all&amp;q={searchTerms}"/>"#,
+            ),
+            "/description-only" => feed(
+                stream,
+                r#"
+                <link rel="search" type="application/opensearchdescription+xml" href="/definition"/>"#,
+            ),
+            "/definition" => respond(stream, "302 Found", "Location: /defs/search.xml\r\n", b""),
+            "/defs/search.xml" => {
+                assert_eq!(
+                    request.header("accept"),
+                    Some("application/opensearchdescription+xml")
+                );
+                respond(stream, "200 OK", "Content-Type: application/opensearchdescription+xml\r\n", br#"
+                    <OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/" xml:base="../">
+                        <Url type="text/html" template="/unused?q={searchTerms}"/>
+                        <Url type="application/atom+xml" rel="suggestions" template="/unused?q={searchTerms}"/>
+                        <Url type="application/atom+xml" method="POST" template="/unused?q={searchTerms}"/>
+                        <Url type="application/atom+xml;profile=opds-catalog;kind=acquisition"
+                            template="results?scope=all&amp;q={searchTerms}"/>
+                    </OpenSearchDescription>"#);
+            }
+            path if path == format!("/results?scope=all&q={ENCODED}") => feed(
+                stream,
+                &format!(
+                    r#"
+                <title>Results one</title><link rel="next" href="?scope=all&amp;q={ENCODED}&amp;page=2"/>"#
+                ),
+            ),
+            path if path == format!("/results?scope=all&q={ENCODED}&page=2") => feed(
+                stream,
+                r#"
+                <title>Results two</title><entry><title>The Tide Clock</title>
+                <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/book"/>
+                </entry>"#,
+            ),
+            "/book" => respond(
+                stream,
+                "200 OK",
+                "Content-Type: application/epub+zip\r\n",
+                EPUB,
+            ),
+            path => panic!("unexpected search request {path}"),
+        }
+    });
+    let catalog = server.catalog(CatalogLimits::default());
+    let cancel = Cancellation::default();
+    let directory = tempdir().unwrap();
+    for (start, basename) in [
+        (ROOT, "Inline.epub"),
+        ("/description-only", "Description.epub"),
+    ] {
+        let start = catalog.page(&server.url(start), &cancel).unwrap();
+        assert!(start.can_search());
+        let first = catalog.search(&start, QUERY, &cancel).unwrap();
+        assert_eq!(first.title, "Results one");
+        let second = catalog.page(first.next.as_ref().unwrap(), &cancel).unwrap();
+        assert_eq!(second.title, "Results two");
+        let file = catalog
+            .import(
+                &second.entries[0].epubs[0].url,
+                directory.path(),
+                basename,
+                &cancel,
+            )
+            .unwrap();
+        assert_eq!(fs::read(file).unwrap(), EPUB);
+    }
+}
+
+#[test]
+fn search_rejects_unsupported_advertisements_and_bounds_input() {
+    let server = Server::fixture(|request, stream| match request.path.as_str() {
+        ROOT => feed(stream, "<title>Browse only</title>"),
+        "/unsupported" => feed(
+            stream,
+            r#"
+            <link rel="search" type="text/html" href="/unused?q={searchTerms}"/>
+            <link rel="search" type="application/atom+xml" href="/{searchTerms}?q=fixed"/>
+            <link rel="search" type="application/atom+xml" href="/unused?{searchTerms}=fixed"/>
+            <link rel="search" type="application/atom+xml" href="/unused?q={searchTerms}&amp;n={count}"/>
+            <link rel="search" type="application/atom+xml" href="/unused?q=%7BsearchTerms%7D"/>"#,
+        ),
+        "/described" => feed(
+            stream,
+            r#"
+            <link rel="search" type="application/opensearchdescription+xml" href="/description"/>"#,
+        ),
+        "/description" => respond(
+            stream,
+            "200 OK",
+            "",
+            b"<!DOCTYPE OpenSearchDescription><OpenSearchDescription/>",
+        ),
+        "/oversize-description" => feed(
+            stream,
+            r#"
+            <link rel="search" type="application/opensearchdescription+xml" href="/too-large"/>"#,
+        ),
+        "/too-large" => respond(stream, "200 OK", "", &[b'x'; 1025]),
+        "/supported" => feed(
+            stream,
+            r#"
+            <link rel="search" type="application/atom+xml" href="/results?q={searchTerms}"/>"#,
+        ),
+        "/results?q=tide" => respond(
+            stream,
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            b"{}",
+        ),
+        path => panic!("unexpected search request {path}"),
+    });
+    let catalog = server.catalog(CatalogLimits {
+        feed_bytes: 1024,
+        ..CatalogLimits::default()
+    });
+    let cancel = Cancellation::default();
+    for path in [ROOT, "/unsupported"] {
+        let page = catalog.page(&server.url(path), &cancel).unwrap();
+        assert!(!page.can_search());
+        assert!(matches!(
+            catalog.search(&page, "tide", &cancel),
+            Err(Error::UnsupportedSearch)
+        ));
+    }
+    let page = catalog.page(&server.url("/described"), &cancel).unwrap();
+    assert!(matches!(
+        catalog.search(&page, "tide", &cancel),
+        Err(Error::UnsupportedSearch)
+    ));
+    let page = catalog
+        .page(&server.url("/oversize-description"), &cancel)
+        .unwrap();
+    assert!(matches!(
+        catalog.search(&page, "tide", &cancel),
+        Err(Error::TooLarge)
+    ));
+    let page = catalog.page(&server.url("/supported"), &cancel).unwrap();
+    assert!(matches!(
+        catalog.search(&page, "tide", &cancel),
+        Err(Error::InvalidFeed)
+    ));
+    for query in [" ", "a\0b"] {
+        assert!(matches!(
+            catalog.search(&page, query, &cancel),
+            Err(Error::InvalidSearchQuery)
+        ));
+    }
+    assert!(matches!(
+        catalog.search(&page, &"é".repeat(257), &cancel),
+        Err(Error::TooLarge)
+    ));
+    cancel.cancel();
+    assert!(matches!(
+        catalog.search(&page, "tide", &cancel),
+        Err(Error::Cancelled)
+    ));
+}
+
+#[test]
+fn search_keeps_descriptions_results_and_redirects_on_the_catalog_origin() {
+    let foreign = Server::fixture(|_, _| panic!("search contacted a different origin"));
+    let address = foreign.addr;
+    let server = Server::fixture(move |request, stream| {
+        assert_eq!(request.header("authorization"), Some(BASIC));
+        let external = format!("http://{address}/foreign");
+        match request.path.as_str() {
+            ROOT => feed(
+                stream,
+                &format!(
+                    r#"
+                <link rel="search" type="application/atom+xml" href="{external}?q={{searchTerms}}"/>"#
+                ),
+            ),
+            "/foreign-description" => feed(
+                stream,
+                &format!(
+                    r#"
+                <link rel="search" type="application/opensearchdescription+xml" href="{external}"/>"#
+                ),
+            ),
+            "/description-page" => feed(
+                stream,
+                r#"
+                <link rel="search" type="application/opensearchdescription+xml" href="/description"/>"#,
+            ),
+            "/description" => respond(
+                stream,
+                "200 OK",
+                "",
+                format!(
+                    r#"
+                <OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
+                    <Url type="application/atom+xml" template="{external}?q={{searchTerms}}"/>
+                </OpenSearchDescription>"#
+                )
+                .as_bytes(),
+            ),
+            "/redirect-page" => feed(
+                stream,
+                r#"
+                <link rel="search" type="application/atom+xml" href="/redirect?q={searchTerms}"/>"#,
+            ),
+            "/redirect?q=tide" => respond(
+                stream,
+                "302 Found",
+                &format!("Location: {external}\r\n"),
+                b"",
+            ),
+            path => panic!("unexpected search request {path}"),
+        }
+    });
+    let catalog = server.catalog(CatalogLimits::default());
+    let cancel = Cancellation::default();
+    for path in [
+        ROOT,
+        "/foreign-description",
+        "/description-page",
+        "/redirect-page",
+    ] {
+        let page = catalog.page(&server.url(path), &cancel).unwrap();
+        assert!(matches!(
+            catalog.search(&page, "tide", &cancel),
+            Err(Error::Origin)
+        ));
+    }
+}
+
+#[test]
 fn catalog_redirects_keep_same_origin_and_resolve_links_against_final_url() {
     let server = Server::fixture(|request, stream| {
         assert_eq!(request.header("authorization"), Some(BASIC));

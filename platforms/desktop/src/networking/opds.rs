@@ -1,4 +1,4 @@
-//! BookOrbit-compatible OPDS 1 Atom browsing and EPUB acquisition.
+//! BookOrbit-compatible OPDS 1 Atom browsing, search and EPUB acquisition.
 
 use std::{
     path::{Path, PathBuf},
@@ -16,6 +16,10 @@ use http::{
 
 const ATOM: &str = "http://www.w3.org/2005/Atom";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
+const OPENSEARCH: &str = "http://a9.com/-/spec/opensearch/1.1/";
+const OPENSEARCH_MEDIA: &str = "application/opensearchdescription+xml";
+const SEARCH_TERMS: &str = "{searchTerms}";
+const MAX_QUERY_BYTES: usize = 512;
 const ACQUISITION: &str = "http://opds-spec.org/acquisition";
 pub(super) const EPUB: &str = "application/epub+zip";
 const REDIRECTS: usize = 5;
@@ -76,6 +80,19 @@ pub struct Page {
     pub next: Option<Url>,
     pub previous: Option<Url>,
     pub up: Option<Url>,
+    search: Option<Search>,
+}
+
+impl Page {
+    /// Whether the page advertises a search format this client recognizes.
+    pub fn can_search(&self) -> bool {
+        self.search.is_some()
+    }
+}
+
+enum Search {
+    Template(Url),
+    Description(Url),
 }
 
 pub struct Entry {
@@ -112,17 +129,56 @@ impl Catalog {
 
     pub fn page(&self, url: &Url, cancel: &Cancellation) -> Result<Page, Error> {
         let operation = Operation::new(self.limits.feed_timeout, cancel)?;
-        let (effective_url, mut response) = self.get(url, ATOM_MEDIA, &operation)?;
+        self.fetch_page(url, &operation)
+    }
+
+    /// Search using the current page's advertisement. A description lookup
+    /// and the first result page share the catalog timeout and origin policy.
+    pub fn search(&self, page: &Page, query: &str, cancel: &Cancellation) -> Result<Page, Error> {
+        let search = page.search.as_ref().ok_or(Error::UnsupportedSearch)?;
+        let query = query.trim();
+        if query.len() > MAX_QUERY_BYTES {
+            return Err(Error::TooLarge);
+        }
+        if query.is_empty() || query.chars().any(char::is_control) {
+            return Err(Error::InvalidSearchQuery);
+        }
+        let operation = Operation::new(self.limits.feed_timeout, cancel)?;
+        let mut url = match search {
+            Search::Template(url) => url.clone(),
+            Search::Description(url) => {
+                let (effective_url, bytes) = self.document(url, OPENSEARCH_MEDIA, &operation)?;
+                description_template(&effective_url, &bytes).ok_or(Error::UnsupportedSearch)?
+            }
+        };
+        let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+        let parameters = url.query().ok_or(Error::UnsupportedSearch)?;
+        url.set_query(Some(&parameters.replace(SEARCH_TERMS, &encoded)));
+        self.fetch_page(&url, &operation)
+    }
+
+    fn fetch_page(&self, url: &Url, operation: &Operation<'_>) -> Result<Page, Error> {
+        let (effective_url, bytes) = self.document(url, ATOM_MEDIA, operation)?;
+        let page = parse_page(&effective_url, &bytes)?;
+        operation.remaining()?;
+        Ok(page)
+    }
+
+    fn document(
+        &self,
+        url: &Url,
+        accept: &'static str,
+        operation: &Operation<'_>,
+    ) -> Result<(Url, Vec<u8>), Error> {
+        let (effective_url, mut response) = self.get(url, accept, operation)?;
         let mut bytes = Vec::new();
         copy_body(
             response.body_mut(),
             &mut bytes,
             self.limits.feed_bytes,
-            &operation,
+            operation,
         )?;
-        let page = parse_page(&effective_url, &bytes)?;
-        operation.remaining()?;
-        Ok(page)
+        Ok((effective_url, bytes))
     }
 
     /// Save to an existing library directory and return the published path.
@@ -226,9 +282,9 @@ impl Catalog {
 
 const ATOM_MEDIA: &str = "application/atom+xml";
 
-fn parse_page(url: &Url, bytes: &[u8]) -> Result<Page, Error> {
-    let xml = std::str::from_utf8(bytes).map_err(|_| Error::InvalidFeed)?;
-    let doc = Document::parse_with_options(
+fn parse_xml(bytes: &[u8]) -> Option<Document<'_>> {
+    let xml = std::str::from_utf8(bytes).ok()?;
+    Document::parse_with_options(
         xml,
         ParsingOptions {
             allow_dtd: false,
@@ -236,7 +292,11 @@ fn parse_page(url: &Url, bytes: &[u8]) -> Result<Page, Error> {
             ..ParsingOptions::default()
         },
     )
-    .map_err(|_| Error::InvalidFeed)?;
+    .ok()
+}
+
+fn parse_page(url: &Url, bytes: &[u8]) -> Result<Page, Error> {
+    let doc = parse_xml(bytes).ok_or(Error::InvalidFeed)?;
     let feed = doc.root_element();
     if !feed.has_tag_name((ATOM, "feed")) {
         return Err(Error::InvalidFeed);
@@ -297,7 +357,73 @@ fn parse_page(url: &Url, bytes: &[u8]) -> Result<Page, Error> {
         next: page_link("next"),
         previous: page_link("previous").or_else(|| page_link("prev")),
         up: page_link("up"),
+        search: advertised_search(&base, feed),
     })
+}
+
+fn advertised_search(base: &Url, feed: Node<'_, '_>) -> Option<Search> {
+    let mut description = None;
+    for node in children(feed, "link").filter(|node| relations(*node).any(|rel| rel == "search")) {
+        let Some(href) = node.attribute("href") else {
+            continue;
+        };
+        let Some(base) = xml_base(base, node) else {
+            continue;
+        };
+        let mime = node.attribute("type").unwrap_or_default();
+        if media_type(mime, ATOM_MEDIA)
+            && let Some(url) = search_template(&base, href)
+        {
+            return Some(Search::Template(url));
+        }
+        if description.is_none() && media_type(mime, OPENSEARCH_MEDIA) && !href.contains(['{', '}'])
+        {
+            description = resolve(&base, href);
+        }
+    }
+    description.map(Search::Description)
+}
+
+fn description_template(url: &Url, bytes: &[u8]) -> Option<Url> {
+    let doc = parse_xml(bytes)?;
+    let root = doc.root_element();
+    if !root.has_tag_name((OPENSEARCH, "OpenSearchDescription")) {
+        return None;
+    }
+    let base = xml_base(url, root)?;
+    root.children().find_map(|node| {
+        if !node.has_tag_name((OPENSEARCH, "Url"))
+            || !media_type(node.attribute("type")?, ATOM_MEDIA)
+            || !node
+                .attribute("rel")
+                .unwrap_or("results")
+                .split_ascii_whitespace()
+                .any(|rel| rel == "results")
+            || !node
+                .attribute("method")
+                .unwrap_or("GET")
+                .eq_ignore_ascii_case("GET")
+        {
+            return None;
+        }
+        search_template(&xml_base(&base, node)?, node.attribute("template")?)
+    })
+}
+
+fn search_template(base: &Url, template: &str) -> Option<Url> {
+    // Restrict substitution to one query value. A term can never change the
+    // authority, path or parameter structure of the advertised destination.
+    let (before, after) = template.split_once(SEARCH_TERMS)?;
+    if before.contains(['{', '}']) || after.contains(['{', '}']) {
+        return None;
+    }
+    let url = resolve(base, template)?;
+    let valid = url.query()?.split('&').any(|parameter| {
+        parameter
+            .split_once('=')
+            .is_some_and(|(_, value)| value.contains(SEARCH_TERMS))
+    });
+    valid.then_some(url)
 }
 
 fn children<'a, 'input>(
