@@ -64,6 +64,11 @@ Enter each command on its own line.
 | `menu down select` | Toggle Finished and return to the same row. |
 | `menu down down select` | Show Statistics without starting a reading session. |
 
+Choose **Next favourite**, **Next finished** or **Next unfinished** to
+move to another book with that status. The search wraps once. Select
+**Continue** to check another window of up to five files, or use `back`
+to cancel and keep the current row.
+
 Marks are independent and follow the publication ID across copies and
 renames. Repeat either toggle to undo it. The shelf shows marks in place
 of Saved until both are cleared. Actions leave progress, typography and

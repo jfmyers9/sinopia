@@ -204,6 +204,11 @@ gesture to dismiss the menu or details. You can manage a book without
 opening it. Hold Middle again from the library to resume reading at the
 same passage with your settings intact.
 
+To find another book, choose **Next favourite**, **Next finished** or
+**Next unfinished**. If no match appears in the next five files, tap
+Middle on **Continue** to check the next window. The search wraps once.
+Hold Middle to cancel without moving the highlight.
+
 For a card book, tap Middle to open **Aa** on **Size** (12–64 px).
 Hold Up and Down together, then release both, to move through **Font**,
 **Margins**, **Line gap** and back to **Size**. Choose Liberation Serif

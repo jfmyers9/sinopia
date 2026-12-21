@@ -53,7 +53,8 @@ Exports ignore saved progress and typography. Set SINOPIA_PROGRESS_DIR to choose
 Set SINOPIA_CACHE_DIR for the EPUB cache, or set it to an empty string to disable caching.
 Left/right arrows or click either half to turn pages or switch cards.
 Library: up/down selects, left/right pages, Enter opens, Tab sorts and R rescans.
-F toggles a favourite. V switches between favourites and all books.
+/ searches title, author and filename. Enter returns to results. Esc clears search.
+F toggles a favourite and X toggles Finished. V and C filter by those marks.
 Escape returns from a book to its library, or exits from the list.
 A or Enter opens Aa. Up/down moves focus, left/right changes the selected value.
 Enter applies the settings or selects Cancel. Escape cancels Aa or quits reading.

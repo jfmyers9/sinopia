@@ -315,6 +315,35 @@ Both hosts fall back to the previous Rustle locations for reads.
 Malformed records are ignored. Reading continues if storage fails.
 Each store is independent and the hosts never transmit positions.
 
+## Library discovery and marks
+
+[Local search](../crates/sinopia-storage/src/library/search.rs) matches
+whitespace-separated terms using Unicode scalar lowercase. Each term
+must occur within one field. The matcher uses constant scratch space
+and does no normalization or accent removal. Desktop supplies the
+in-memory folder rows, Web calls the same Rust through WASM on saved
+metadata, and OPDS matches titles and contributors on the loaded page.
+
+Marks are local to the host and independent of reading progress.
+Desktop keeps separate favourite and finished sets and can recognize
+unopened text files with the existing identity hints. Web stores marks
+by book ID in IndexedDB independently of the saved file. The Kindle
+filesystem host and Waveshare SD share [per-book records](../crates/sinopia-storage/src/library/marks.rs)
+under `library/<BookId>.txt` in the state directory. A single writer
+rotates the 31-byte records using the FAT helper. Clearing both marks
+publishes an explicit empty set. Saved totals are read on request
+without starting a reader session.
+
+The shared [shelf actions](../crates/sinopia-device/src/shelf.rs) cache
+marks for five visible rows. Find checks the remaining rows and up to
+one new five-file window per Select. It skips unavailable identities,
+unreadable marks and copies of the starting book. The original selection
+stays visible until a match. Back drops the candidate without reopening
+the reader. The candidate takes the one directory handle. After cancelling,
+a later page turn may walk earlier filenames again. There is no bound on
+directory entries skipped by the file filter. The five-file limit applies
+to EPUB package reads, independent of directory size.
+
 ## Browser adapter
 
 `sinopia-web` compiles to `wasm32-unknown-unknown`. The build script runs

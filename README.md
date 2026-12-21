@@ -20,6 +20,28 @@ Hold **Middle** while reading to open the library. Browse with Up and
 Down, tap Middle to open a book, or hold Middle to return to the current
 page. The card keeps typography and reading position separately for each book.
 
+## Find and manage books
+
+On the Waveshare shelf, hold **Up + Down** for about 0.8 seconds.
+In the Kindle directory simulator, press **Menu** on the shelf.
+Use Up and Down to move and tap Middle or press Select to choose.
+
+- **Favourite** and **Mark finished** toggle independent marks. Repeat
+  the action to undo it. Finishing a book keeps your saved passage.
+- **Statistics** shows the last saved totals without opening the book.
+- **Next favourite**, **Next finished** and **Next unfinished** find
+  another matching book, wrapping to the start. Choose **Continue**
+  to check another five files. Hold Middle or press Back to cancel
+  and keep the original selection.
+
+On Desktop, press **/** in a folder. On Web, open **Library** and
+use the search field. Enter words from a title, author or filename
+in any order. Every word must match. Marks stay local to each host.
+The [OPDS browser](docs/networking.md#filter-the-current-page) also
+supports local filtering with **f**.
+
+### Reading tools
+
 To see per-book statistics or look up a word, hold **Up + Down** together
 for about 0.8 seconds on [Waveshare](platforms/esp32/README.md#reading-tools)
 or press **Up** while reading in the [Kindle simulator](platforms/kindle/README.md#try-the-directory-library).
@@ -67,7 +89,7 @@ slider becomes available after indexing.
 
 | Control | What it does |
 | --- | --- |
-| **Library** or **L** | Choose **Add current book** to keep a local copy. Select a saved book to reopen it. Removing the copy preserves its progress. |
+| **Library** or **L** | Choose **Add current book** to keep a local copy. Select a saved book to reopen it. Search, filter and sort saved books or toggle Favourite and Finished. Removing a copy keeps its progress and marks. |
 | **Aa** | Choose Serif or Sans, text size, margins, line spacing and page color. Enable separate settings for a book to override your defaults. Turn it off to return to the defaults. |
 | **Aa → Download reading position** | [Transfer the current EPUB passage](platforms/web/README.md) to the Kindle simulator or a Waveshare card. |
 | **Statistics** or **S** | See active time, turns and a seven-day summary for this book. Hidden tabs and open menus pause the timer. |
@@ -131,7 +153,9 @@ size is 24 panel pixels on X4 Pro and Waveshare, 42 on PW5 and 44 on PW6.
 | Key | Action |
 | --- | --- |
 | ↑ / ↓, ← / →, Enter | In a folder, select a book, change pages and open the selection. Tab switches between Continue Reading, title and author. R rescans. |
-| F / V | In a folder, F adds or removes the highlighted book from favourites. V switches between favourites and all books. |
+| / | Search the folder. Enter or Tab returns focus to the results. Ctrl+U or Cmd+U clears the field. Esc clears the search. |
+| F / V | F toggles a favourite. V filters by favourites. |
+| X / C | X toggles Finished. C filters by finished books. Combine with V and search to narrow the list. |
 | A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. |
 | S | Show [reading statistics](crates/sinopia-statistics/HANDOFF.md) for this book, including all-time totals and the last seven local dates when available. Set `SINOPIA_STATISTICS_DIR` to an empty string to keep history in memory only. |
 | D | Select a word with the arrow keys, press Enter to look it up and Esc to return. Set `SINOPIA_DICTIONARY` to a [StarDict .ifo file](docs/dictionaries.md) or use `SINOPIA_DICTIONARIES` for up to eight paths in lookup order. |
