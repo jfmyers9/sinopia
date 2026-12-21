@@ -189,6 +189,8 @@ fn tools_hold_consumes_staggered_presses_and_releases() {
     for first_up in [true, false] {
         assert!(sample(false, false, 4).is_empty());
         assert!(sample(first_up, !first_up, 20).is_empty());
+        assert!(sample(true, true, 2).is_empty());
+        assert!(sample(first_up, !first_up, 1).is_empty()); // Contact bounce
         assert!(sample(true, true, 80).is_empty());
         assert_eq!(sample(true, true, 250), [Button::Tools]);
         assert!(sample(!first_up, first_up, 15).is_empty());

@@ -78,7 +78,12 @@ impl Buttons {
         };
         if key != self.candidate {
             if self.candidate == Some(Button::Tools) {
-                // Even a short chord consumes both keys and staggered releases.
+                // Contact bounce can briefly leave just one key down. Restart
+                // the hold timer without turning that key into a page gesture.
+                if matches!(key, Some(Button::Page(_))) {
+                    self.samples = 0;
+                    return None;
+                }
                 self.armed = false;
             }
             self.candidate = key;
