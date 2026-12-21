@@ -248,12 +248,16 @@ From `platforms/esp32/firmware` with the ESP environment loaded, build the
 board image. Use `--features waveshare,dump-frame` in place of
 `--features waveshare` to run the two calibration cards before reading
 and dump all three startup frames over UART. This build bypasses microSD.
+The [Waveshare partition table](firmware/waveshare.csv) keeps the factory
+app at `0x10000` and gives it 3 MiB for the reader and both fonts. The
+SDK's default 1500 KiB app slot is too small. Run the offline packaging
+check after each build and stop if the image does not fit.
 
 ```sh
 cargo +esp build --release --locked --features waveshare
 D=target/xtensa-esp32s3-espidf/release
 PY=$(echo .embuild/espressif/python_env/idf5.5_*/bin/python)
-"$PY" -m esptool --chip esp32s3 elf2image --flash_size 16MB --flash_mode dio --flash_freq 80m -o "$D/app.bin" "$D/sinopia-s3"
+"$PY" package_waveshare.py
 ```
 
 **The following command overwrites the bootloader, partition table and
@@ -263,7 +267,7 @@ device. Keep the three binaries from the same build together.
 
 ```sh
 "$PY" -m esptool --chip esp32s3 --port "${PORT:?Set PORT to the Waveshare device}" write_flash \
-  0x0 "$D/bootloader.bin" 0x8000 "$D/partition-table.bin" 0x10000 "$D/app.bin"
+  0x0 "$D/bootloader.bin" 0x8000 "$D/waveshare-partitions.bin" 0x10000 "$D/waveshare-app.bin"
 ```
 
 ### Optional calibration capture
