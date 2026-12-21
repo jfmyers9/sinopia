@@ -36,6 +36,13 @@ A second trace applies Liberation Sans with custom
 margins and line gap, cancels a switch back to Serif and compares the
 result with desktop. Desktop CI runs the verifier on Linux and macOS.
 
+The dictionary check puts **ÉCOLE** and **Reader’s** on a saved page of
+a temporary EPUB. It compares both slots' results for `école` and
+`reader's` with frames from single dictionaries containing the exact
+spellings. It also checks the selected word after a lookup, the original
+page after dismissal, saved files while hidden, and recovery from a
+damaged index. All fixtures are generated locally.
+
 | Desktop preset | Pixels | Initial size | Gray8 bytes | Mono1 bytes |
 | --- | --- | --- | --- | --- |
 | pw5 | 1236 × 1648 | 42 px | 2,036,928 | 255,440 |
@@ -125,9 +132,33 @@ another book closes the previous session and opens the new one. Exit or
 failure closes the last displayed book. A failed refresh cannot count a turn
 or commit new typography.
 
-The shared tools save per-book totals in `$state/statistics/`. Place an
-uncompressed plain-text StarDict set named `dictionary.ifo`,
-`dictionary.idx` and `dictionary.dict` directly in `$state`.
+The shared tools save per-book totals in `$state/statistics/`.
+
+### Look up words offline
+
+With the simulator closed, put an uncompressed plain-text StarDict set
+directly in `$state`. The first slot uses `dictionary.ifo`,
+`dictionary.idx` and `dictionary.dict`. For a second set, use
+`dictionary2.ifo`, `dictionary2.idx` and `dictionary2.dict`. Two more
+slots use the stems `dictionary3` and `dictionary4`. Keep each trio
+together. Use 32-bit offsets and `sametypesequence=m`.
+
+From a reading page, enter one command per line.
+
+| Commands | Result |
+| --- | --- |
+| `up down select` | Open Tools → Dictionary. A single installed set opens directly. |
+| `down select` | In the chooser, open the second available set. |
+| `up` or `down` | Move between words, or scroll a long definition. |
+| `select` | Look up the highlighted word. Press again to return to that word. |
+| `back` | Close the tool and return to the same passage. |
+
+For example, after choosing a set, `down select select up select back`
+looks up the second word, then the first, and resumes reading. A lookup
+does not turn the page or save a query. If a set fails to load, use
+`back` and reopen Dictionary to choose another set. Close the reader
+before replacing damaged files.
+
 The simulator draws the loading panel, drains validation
 batches synchronously and redraws on completion. It reads the next command
 after validation finishes, so Back can cancel menu selection or dismiss

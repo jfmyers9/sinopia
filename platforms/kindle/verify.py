@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -333,6 +334,114 @@ def verify_typography(executable, profile, width, height, size):
     print(f"{profile} filesystem: Sans, margins and line gap match desktop after cancel and restart")
 
 
+def install_dictionary(state, slot, definitions, *, exact=False):
+    # StarDict order for this pair puts the ASCII initial before the accented one.
+    words = ("Reader’s", "ÉCOLE") if exact else ("reader's", "école")
+    index, data = bytearray(), bytearray()
+    for word, definition in zip(words, definitions):
+        body = definition.encode()
+        index.extend(word.encode() + b"\0" + struct.pack(">II", len(data), len(body)))
+        data.extend(body)
+    (state / f"{slot}.dict").write_bytes(data)
+    (state / f"{slot}.idx").write_bytes(index)
+    (state / f"{slot}.ifo").write_text(
+        "StarDict's dict ifo file\nversion=3.0.0\n"
+        f"bookname={slot}\nwordcount=2\nidxfilesize={len(index)}\nsametypesequence=m\n",
+        encoding="utf-8",
+    )
+
+
+def verify_dictionary(executable, profile):
+    with tempfile.TemporaryDirectory(prefix="sinopia-kindle-dictionary-") as temp:
+        books, state = Path(temp) / "books", Path(temp) / "state"
+        books.mkdir()
+        # A real turn leaves a saved passage beginning with both query spellings.
+        with zipfile.ZipFile(EPUB) as source, zipfile.ZipFile(books / "school.epub", "w") as book:
+            for entry in source.infolist():
+                data = source.read(entry)
+                if entry.filename == "OPS/text/part 2.xhtml":
+                    data = data.replace(b"The Green Buoy", "ÉCOLE Reader’s".encode())
+                book.writestr(entry, data)
+
+        command = [executable, profile, books, state]
+        screen = state / "screen.pgm"
+
+        def render(keys):
+            subprocess.check_output(command, input="\n".join(keys.split()), text=True, timeout=10)
+            return screen.read_bytes()
+
+        def durable():
+            # Visible time can advance on Open/Close. Compare all files while hidden below.
+            return {p: data for p, data in records(state).items() if p.parts[0] != "statistics"}
+
+        page = render("select right menu right select")
+        position, = state.glob("*.position")
+        if position.read_bytes() != b"2:1:0":
+            raise AssertionError("expected a saved passage at the start of chapter two")
+        first = ("Belonging to a reader.", "A school.")
+        second = ("Of the person reading this story.", "A place to study together.")
+        # Generate independent reference frames with a single exact-match set.
+        # Two distinct results per word rule out a shared missing-word message.
+        lookup = "select up down select"
+        install_dictionary(state, "dictionary", first, exact=True)
+        first_school = render(lookup + " select")
+        first_reader = render(lookup + " down select")
+        install_dictionary(state, "dictionary", second, exact=True)
+        school = render(lookup)
+        reader = render(lookup + " down")
+        second_school = render(lookup + " select")
+        second_reader = render(lookup + " down select")
+        if len({page, school, reader, first_school, first_reader, second_school, second_reader}) != 7:
+            raise AssertionError(f"{profile}: exact dictionary references are indistinguishable")
+
+        install_dictionary(state, "dictionary", first)
+        install_dictionary(state, "dictionary2", second)
+        saved = durable()
+        if (render(lookup + " select select") != first_school
+                or render(lookup + " select down select") != first_reader):
+            raise AssertionError(f"{profile}: first slot did not resolve ÉCOLE and Reader’s")
+
+        def check_exit(process, visits):
+            output = exit_reader(process)
+            anchor = "ReadingPosition { chapter: Some(1), byte_offset: 0 }"
+            causes = ["Open"] + ["Hidden", "Shown"] * visits + ["Hidden", "Close"]
+            expected = [f"{position.stem} {cause} {anchor}" for cause in causes]
+            events = [line for line in output.splitlines() if " ReadingPosition " in line]
+            if events != expected + [f"Last passage {anchor}"] or durable() != saved:
+                raise AssertionError(f"{profile}: dictionary changed the passage or saves\n{output}")
+
+        choose_second = "up\ndown\nselect\ndown\nselect\n"
+        with reader_process(command) as process:
+            show_page(process, screen, "select\n", page, "the saved reading page")
+            show_page(process, screen, choose_second, school, "slot two's first word")
+            hidden = records(state)
+            show_page(process, screen, "down\n", reader, "Reader’s")
+            show_page(process, screen, "select\n", second_reader, "slot two's reader's entry")
+            show_page(process, screen, "select\n", reader, "the same second word")
+            show_page(process, screen, "up\n", school, "ÉCOLE")
+            show_page(process, screen, "select\n", second_school, "slot two's école entry")
+            if records(state) != hidden:
+                raise AssertionError("lookup wrote state while the reader was hidden")
+            show_page(process, screen, "back\n", page, "the original passage")
+            check_exit(process, 1)
+
+        # Keep the first slot discoverable but break UTF-8 in its first index record.
+        index = state / "dictionary.idx"
+        index.write_bytes(b"\xff" + index.read_bytes()[1:])
+        saved = durable()
+        damaged = render(lookup + " select")
+        if damaged in (page, school, first_school, second_school):
+            raise AssertionError("a damaged index did not produce a distinct panel")
+        with reader_process(command) as process:
+            show_page(process, screen, "select\n", page, "the reopened passage")
+            show_page(process, screen, "up\ndown\nselect\nselect\n", damaged, "bad slot guidance")
+            show_page(process, screen, "back\n", page, "dismissal after a bad index")
+            show_page(process, screen, choose_second + "select\n", second_school, "working slot")
+            show_page(process, screen, "back\n", page, "the passage after recovery")
+            check_exit(process, 2)
+    print(f"{profile} filesystem: Unicode, repeated lookups and damaged slot recovery passed")
+
+
 if __name__ == "__main__":
     for panel in PANELS:
         for encoding in ("gray8", "mono1"):
@@ -341,3 +450,4 @@ if __name__ == "__main__":
     for panel in PANELS:
         verify_library(library, *panel)
         verify_typography(library, *panel)
+        verify_dictionary(library, panel[0])
