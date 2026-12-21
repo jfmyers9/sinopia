@@ -340,6 +340,145 @@ mod tests {
     }
 
     #[test]
+    fn held_heading_survives_choice_and_batches_then_opens_the_chosen_definition() {
+        use sinopia_core::{
+            Publication,
+            dictionary::DictionaryOverlay,
+            touch::{Direction, Gesture::*},
+        };
+        let files = Fixture::new();
+        let long = "Sheltered water.\n".repeat(50);
+        files.install(&[("harbour", long.as_bytes()); RECORDS_PER_STEP + 1]);
+        files.move_set("dictionary3");
+        files.install(&[("harbour", b"First source")]);
+        let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let epub = include_bytes!("../../../examples/the-tide-clock.epub");
+        let book = Publication::open(&epub[..]).unwrap();
+        let reader =
+            TextReader::from_publication(book.into(), 0, FONT, &frame, TextStyle::new(24)).unwrap();
+        let anchor = reader.position();
+        let mut tools = Tools::new(Some(&files.0));
+        let hold = Hold(135, 50);
+        assert_eq!(
+            tools.touch(Hold(450, 50), &reader, &frame, FONT),
+            Change::None
+        );
+        assert!(!tools.active());
+        assert_eq!(tools.touch(hold, &reader, &frame, FONT), Change::Opened);
+        assert_eq!(tools.overlay.selected_word(&reader), Some("Harbour"));
+        assert_eq!(
+            tools.touch(Tap(0, 448), &reader, &frame, FONT),
+            Change::None
+        );
+        assert_eq!(
+            tools.touch(Tap(240, 448), &reader, &frame, FONT),
+            Change::Redraw
+        );
+        assert_eq!(tools.panel, Panel::Loading(2));
+        assert_eq!(tools.advance(&reader), Change::None);
+        assert_eq!(tools.overlay.selected_range(&reader), Some(4..11));
+        assert_eq!(tools.advance(&reader), Change::Redraw);
+
+        // A button-driven reference independent of touch and file lookup.
+        let mut reference = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let mut overlay = DictionaryOverlay::default();
+        overlay.open(&reader);
+        overlay.command(Command::Down, &reader, &reference, FONT, |_| unreachable!());
+        let mut check = |tools: &Tools, frame: &mut Frame, body: &str| {
+            overlay.command(Command::Select, &reader, &reference, FONT, |word| {
+                assert_eq!(word, "Harbour");
+                Ok(Some(body.to_owned()))
+            });
+            assert!(overlay.draw(&reader, &mut reference, FONT).unwrap());
+            assert!(tools.draw(&reader, frame, FONT).unwrap());
+            assert!(frame.pixels() == reference.pixels());
+            overlay.command(
+                Command::Select,
+                &reader,
+                &reference,
+                FONT,
+                |_| unreachable!(),
+            );
+        };
+        check(&tools, &mut frame, &long);
+        let first = frame.pixels().to_vec();
+        assert_eq!(
+            tools.touch(Tap(395, 420), &reader, &frame, FONT),
+            Change::Redraw
+        );
+        tools.draw(&reader, &mut frame, FONT).unwrap();
+        assert!(frame.pixels() != first);
+        assert_eq!(
+            tools.touch(Swipe(Direction::Down), &reader, &frame, FONT),
+            Change::Redraw
+        );
+        tools.draw(&reader, &mut frame, FONT).unwrap();
+        assert!(frame.pixels() == first);
+        assert_eq!(
+            tools.touch(Tap(240, 400), &reader, &frame, FONT),
+            Change::Closed
+        );
+        assert!(tools.lexicon.ready.is_none());
+
+        assert_eq!(tools.touch(hold, &reader, &frame, FONT), Change::Opened);
+        assert_eq!(
+            tools.touch(Tap(240, 400), &reader, &frame, FONT),
+            Change::Redraw
+        );
+        assert_eq!(tools.advance(&reader), Change::Redraw);
+        check(&tools, &mut frame, "First source");
+        assert_eq!(
+            tools.touch(Tap(120, 740), &reader, &frame, FONT),
+            Change::Redraw
+        );
+        assert_eq!(
+            tools.touch(Tap(135, 50), &reader, &frame, FONT),
+            Change::Redraw
+        );
+        check(&tools, &mut frame, "First source");
+        assert_eq!(
+            tools.touch(Tap(470, 400), &reader, &frame, FONT),
+            Change::Closed
+        );
+        assert_eq!(reader.position(), anchor);
+        assert_eq!(tools.totals().turns, 0);
+    }
+
+    #[test]
+    fn cancelling_a_hold_releases_the_job_and_the_next_menu_has_no_pending_word() {
+        use sinopia_core::touch::Gesture::*;
+        let files = Fixture::new();
+        files.install(&[("reader's", b"Possessive".as_slice()); RECORDS_PER_STEP + 1]);
+        let frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let reader = TextReader::new("First Reader’s", FONT, &frame, TextStyle::new(24)).unwrap();
+        let mut tools = Tools::new(Some(&files.0));
+        let send = |tools: &mut Tools, gesture| tools.touch(gesture, &reader, &frame, FONT);
+        assert_eq!(send(&mut tools, Hold(115, 45)), Change::Opened);
+        assert_eq!(tools.overlay.selected_word(&reader), Some("Reader’s"));
+        assert_eq!(tools.advance(&reader), Change::None);
+        assert!(tools.lexicon.pending.is_some());
+        assert_eq!(send(&mut tools, Tap(240, 400)), Change::None);
+        assert_eq!(send(&mut tools, Tap(240, 448)), Change::Closed);
+        assert!(tools.lexicon.pending.is_none());
+        assert!(!tools.overlay.is_open());
+        assert_eq!(tools.advance(&reader), Change::None);
+        assert_eq!(tools.open(), Change::Opened);
+        assert_eq!(send(&mut tools, Tap(240, 424)), Change::Redraw);
+        assert_eq!(tools.advance(&reader), Change::None);
+        assert_eq!(tools.advance(&reader), Change::Redraw);
+        assert_eq!(tools.overlay.selected_word(&reader), Some("First"));
+        assert_eq!(send(&mut tools, Tap(115, 45)), Change::Redraw);
+        assert_eq!(tools.overlay.selected_word(&reader), Some("Reader’s"));
+        assert_eq!(send(&mut tools, Tap(240, 400)), Change::Closed);
+        // A failed open replaces the pending selection with setup guidance.
+        fs::remove_file(files.path("dict")).unwrap();
+        assert_eq!(send(&mut tools, Hold(115, 45)), Change::Opened);
+        assert_eq!(tools.advance(&reader), Change::Redraw);
+        assert_eq!(tools.overlay.selected_word(&reader), None);
+        assert_eq!(send(&mut tools, Tap(240, 400)), Change::Closed);
+    }
+
+    #[test]
     fn a_lone_secondary_opens_directly_and_discovery_refreshes_in_slot_order() {
         use Command::{Back, Down, Select, Up};
         let files = Fixture::new();

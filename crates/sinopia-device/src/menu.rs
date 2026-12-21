@@ -1,15 +1,17 @@
 //! Reading tools use the same in-place, high-contrast list as the Aa menu.
 use crate::{
-    history::Activity,
+    history::{Activity, Tracker},
     lexicon::{Lexicon, Slots},
 };
 use sinopia_core::{
     Frame, TextError, TextReader, View,
     controls::{Command, draw_list},
+    touch::{Direction, Gesture, list_row},
 };
 use sinopia_statistics::Totals;
 
 const TOOLS: [&str; 3] = ["Statistics", "Dictionary", "Back"];
+const LOADING: [&str; 2] = ["Checking word index…", "Press Back to cancel"];
 
 #[derive(Default, PartialEq, Eq, Clone, Copy, Debug)]
 pub(super) enum Panel {
@@ -24,21 +26,71 @@ pub(super) enum Panel {
 }
 
 impl Panel {
+    pub(super) fn dictionary(lexicon: &Lexicon) -> Self {
+        let slots = lexicon.slots();
+        if slots.count > 1 {
+            Self::Choose(slots, 0)
+        } else {
+            // With no installation the primary slot shows setup guidance.
+            Self::Loading(slots.indices[0])
+        }
+    }
+
+    pub(super) fn touch_command(
+        &mut self,
+        frame: &Frame,
+        gesture: Gesture,
+        tracker: &Tracker,
+    ) -> Option<Command> {
+        let (x, y) = match gesture {
+            Gesture::Tap(x, y) => (x, y),
+            Gesture::Hold(..) => return None,
+            Gesture::Swipe(Direction::Right) => return Some(Command::Back),
+            Gesture::Swipe(Direction::Up) => return Some(Command::Down),
+            Gesture::Swipe(Direction::Down) => return Some(Command::Up),
+            Gesture::Swipe(Direction::Left) => return None,
+        };
+        match self {
+            Self::Menu(focus) => {
+                *focus = list_row(frame, TOOLS.len(), x, y)?;
+                Some(Command::Select)
+            }
+            Self::Choose(slots, focus) => {
+                *focus = list_row(frame, usize::from(slots.count), x, y)? as u8;
+                Some(Command::Select)
+            }
+            Self::Loading(_) => {
+                (list_row(frame, LOADING.len(), x, y)? == 1).then_some(Command::Back)
+            }
+            Self::Statistics | Self::Session => {
+                // Long counters can take two rows. Hit the same final
+                // actions as the rendered summary, regardless of wrapping.
+                let session = *self == Self::Session;
+                let count = statistics(
+                    &tracker.totals(),
+                    session.then(|| tracker.activity()),
+                    tracker.saved(),
+                )
+                .lines()
+                .count();
+                match count - list_row(frame, count, x, y)? {
+                    1 => Some(Command::Back),
+                    2 if session => Some(Command::Up),
+                    2 => Some(Command::Down),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn next(self, key: Command, lexicon: &Lexicon) -> Self {
         match (self, key) {
             (_, Command::Back) => Self::Closed,
             (Self::Menu(i), Command::Up) => Self::Menu(i.saturating_sub(1)),
             (Self::Menu(i), Command::Down) => Self::Menu((i + 1).min(TOOLS.len() - 1)),
             (Self::Menu(0), Command::Select) => Self::Statistics,
-            (Self::Menu(1), Command::Select) => {
-                let slots = lexicon.slots();
-                if slots.count > 1 {
-                    Self::Choose(slots, 0)
-                } else {
-                    // With no installation the primary slot shows setup guidance.
-                    Self::Loading(slots.indices[0])
-                }
-            }
+            (Self::Menu(1), Command::Select) => Self::dictionary(lexicon),
             (Self::Choose(slots, i), Command::Up) => Self::Choose(slots, i.saturating_sub(1)),
             (Self::Choose(slots, i), Command::Down) => {
                 Self::Choose(slots, (i + 1).min(slots.count - 1))
@@ -95,13 +147,7 @@ impl Panel {
             }
             // Validation is indeterminate. Back is handled by Tools, and
             // another Select must not accidentally cancel the lookup.
-            Self::Loading(_) => draw_list(
-                frame,
-                font,
-                "Dictionary",
-                &["Checking word index…", "Press Back to cancel"],
-                1,
-            ),
+            Self::Loading(_) => draw_list(frame, font, "Dictionary", &LOADING, 1),
             _ => Ok(()),
         }
     }
@@ -181,6 +227,28 @@ mod tests {
         indices: [0, 1, 2, 3],
         count: 4,
     };
+
+    #[test]
+    fn taps_target_visible_statistics_actions_and_ignore_labels_and_gutters() {
+        let frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let reader = TextReader::new("Reading", FONT, &frame, TextStyle::new(24)).unwrap();
+        let mut tools = crate::Tools::new(None);
+        let tap =
+            |tools: &mut crate::Tools, x, y| tools.touch(Gesture::Tap(x, y), &reader, &frame, FONT);
+        assert_eq!(tools.open(), Change::Opened);
+        assert_eq!(tap(&mut tools, 0, 376), Change::None);
+        assert_eq!(tap(&mut tools, 240, 376), Change::Redraw);
+        assert_eq!(tools.panel, Statistics);
+        assert_eq!(tap(&mut tools, 240, 256), Change::None);
+        assert_eq!(tap(&mut tools, 240, 544), Change::Redraw);
+        assert_eq!(tools.panel, Session);
+        assert_eq!(tap(&mut tools, 240, 520), Change::Redraw);
+        assert_eq!(tools.panel, Statistics);
+        assert_eq!(tap(&mut tools, 240, 592), Change::Closed);
+        assert_eq!(tools.open(), Change::Opened);
+        assert_eq!(tap(&mut tools, 240, 472), Change::Closed);
+        assert_eq!(tools.totals().turns, 0);
+    }
 
     #[test]
     fn three_buttons_and_back_stay_in_the_panel() {

@@ -406,13 +406,45 @@ impl<'a> TextReader<'a> {
         &self.source.text()[self.page_range()]
     }
 
+    fn visible_lines(&self) -> (usize, &[Line]) {
+        match &self.source {
+            Source::Stream(_, pages) => (0, &pages.visible.lines),
+            _ => (self.start_of(self.page), &self.visible),
+        }
+    }
+
+    /// Page-relative UTF-8 byte under a pixel. Use the rendered line box
+    /// and glyph advances, so spaces between lines and after text miss.
+    pub(crate) fn page_byte_at(&self, x: u16, y: u16) -> Option<usize> {
+        let x = usize::from(x).checked_sub(self.metrics.margin)? as f32 + 0.5;
+        let y = usize::from(y).checked_sub(self.metrics.margin)?;
+        if x >= self.metrics.width || y >= self.metrics.height {
+            return None;
+        }
+        let (start, lines) = self.visible_lines();
+        let i = lines.partition_point(|line| line.top <= y).checked_sub(1)?;
+        let line = &lines[i];
+        let font = self.metrics.typeface(line.heading);
+        if (y - line.top) as f32 >= font.height() {
+            return None;
+        }
+        let from = if i == 0 { start } else { lines[i - 1].end };
+        let text = self.source.text()[from..line.end].trim_end();
+        let mut pen = Pen::default();
+        for (at, ch) in text.char_indices() {
+            if let Some((_, origin)) = pen.advance(font, ch)
+                && (origin..pen.x).contains(&x)
+            {
+                return Some(from - start + at);
+            }
+        }
+        None
+    }
+
     /// Draw the existing page with a page-relative UTF-8 range underlined.
     pub(crate) fn render_selection(&self, frame: &mut Frame, selection: Option<Range<usize>>) {
         frame.clear();
-        let (mut start, lines) = match &self.source {
-            Source::Stream(_, pages) => (0, &pages.visible.lines),
-            _ => (self.start_of(self.page), &self.visible),
-        };
+        let (mut start, lines) = self.visible_lines();
         let page_start = start;
         for line in lines {
             let end = line.end;
