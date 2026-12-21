@@ -14,6 +14,7 @@ use sinopia_core::{
     BookId, Frame, ReadingPosition, TextError, TextReader,
     controls::{Cause, Change, Command, ReadingEvent},
     dictionary::DictionaryOverlay,
+    touch::Gesture,
 };
 use sinopia_statistics::Totals;
 use std::{path::Path, time::Instant};
@@ -62,12 +63,28 @@ impl Tools {
     /// Route a held word on a page or a gesture on the active tools panel.
     pub fn touch(
         &mut self,
-        _gesture: sinopia_core::touch::Gesture,
-        _reader: &TextReader<'_>,
-        _frame: &Frame,
-        _font: &[u8],
+        gesture: Gesture,
+        reader: &TextReader<'_>,
+        frame: &Frame,
+        font: &[u8],
     ) -> Change {
-        Change::None
+        let key = match self.panel {
+            Panel::Closed => {
+                if let Gesture::Hold(x, y) = gesture
+                    && self.overlay.open_at(reader, x, y) == Change::Opened
+                {
+                    self.panel = Panel::dictionary(&self.lexicon);
+                    return Change::Opened;
+                }
+                return Change::None;
+            }
+            Panel::Dictionary => self.overlay.touch_command(reader, frame, gesture),
+            _ => self.panel.touch_command(frame, gesture, &self.tracker),
+        };
+        match key {
+            Some(key) => self.command(key, reader, frame, font),
+            None => Change::None,
+        }
     }
 
     pub fn active(&self) -> bool {
@@ -100,8 +117,16 @@ impl Tools {
         };
         match self.lexicon.step(slot) {
             Ok(false) => return Change::None,
+            // Only a hold opens the selection before source choice and
+            // validation. Menu entry still begins at the first word.
+            Ok(true) if self.overlay.is_open() => self
+                .overlay
+                .lookup_selected(reader, |word| self.lexicon.lookup(word)),
             Ok(true) => self.overlay.open(reader),
-            Err(message) => self.overlay.message(message),
+            Err(message) => {
+                self.overlay = DictionaryOverlay::default();
+                self.overlay.message(message)
+            }
         };
         self.panel = Panel::Dictionary;
         Change::Redraw
