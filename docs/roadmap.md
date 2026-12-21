@@ -1,5 +1,8 @@
 # Sinopia reader roadmap
 
+See [feature parity by platform](parity.md) for current coverage and
+what still needs device testing. The round summaries below record history.
+
 **First milestone — pick up where you left off.** Start in a library,
 open an EPUB, change its type size, turn a page, return to the library
 and reopen it after restarting. The same passage is visible, the book
