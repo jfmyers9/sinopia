@@ -1,0 +1,80 @@
+const globalKey = 'sinopia:preferences:v1:global';
+const bookKey = id => 'sinopia:preferences:v1:book:' + id;
+const storage = () => (globalThis.window ?? globalThis).localStorage;
+
+// Only persist presentation settings. The key identifies the scope.
+function settings(value) {
+  const { size, spacing, theme } = value ?? {};
+  if (Number.isFinite(size) && size >= 14 && size <= 34 &&
+      ['0.18', '0.39', '0.64'].includes(spacing) &&
+      ['paper', 'night', 'light'].includes(theme)) {
+    return { size, spacing, theme };
+  }
+}
+
+export class Preferences {
+  #defaults;
+  #memory = new Map();
+
+  constructor(defaults) {
+    this.#defaults = settings(defaults) ?? { size: 22, spacing: '0.39', theme: 'paper' };
+  }
+
+  get(id) {
+    const override = id && this.#read(bookKey(id));
+    const value = override || this.#read(globalKey) || this.#defaults;
+    return { ...value, perBook: Boolean(override) };
+  }
+
+  save(id, preferences) {
+    const value = settings(preferences);
+    if (!value || typeof preferences.perBook !== 'boolean') return false;
+    if (preferences.perBook) return Boolean(id) && this.#write(bookKey(id), value);
+
+    if (!this.#write(globalKey, value)) {
+      // Keep the previous durable override if its replacement did not save.
+      if (id) this.#memory.set(bookKey(id), { value: null, pending: true });
+      return false;
+    }
+    return !id || this.reset(id);
+  }
+
+  reset(id) {
+    return Boolean(id) && this.#write(bookKey(id), null);
+  }
+
+  #read(key) {
+    const cached = this.#memory.get(key);
+    // A failed write or removal takes precedence over stale storage.
+    if (cached?.pending) return cached.value;
+    let raw;
+    try {
+      raw = storage().getItem(key);
+    } catch {
+      return cached?.value;
+    }
+    this.#memory.delete(key);
+    // Even the longest settings record is under 64 characters.
+    if (!raw || raw.length > 128) return;
+    try {
+      const value = settings(JSON.parse(raw));
+      if (value) this.#memory.set(key, { value });
+      return value;
+    } catch {
+      // Ignore malformed records without rewriting them during a read.
+    }
+  }
+
+  #write(key, value) {
+    try {
+      if (value) storage().setItem(key, JSON.stringify(value));
+      else storage().removeItem(key);
+    } catch {
+      this.#memory.set(key, { value, pending: true });
+      return false;
+    }
+    if (value) this.#memory.set(key, { value });
+    else this.#memory.delete(key);
+    return true;
+  }
+}
