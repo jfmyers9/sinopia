@@ -9,7 +9,7 @@ use sinopia_core::{
     controls::{Cause, Change},
 };
 use sinopia_reader::{Effects, Refresh, Session, WorkBudget};
-use sinopia_storage::{MemoryReader, WebCache, WebStorage};
+use sinopia_storage::{MemoryReader, WebCache, WebStorage, record};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
@@ -157,6 +157,21 @@ impl Reader {
     /// An explicit save always writes the visible page, including on retry.
     pub fn save_progress(&self, mut storage: WebStorage) -> Result<(), JsValue> {
         storage.save(self.book.book_id(), self.book.position())
+    }
+
+    /// Reflow can put the host's retained anchor in the middle of a page.
+    /// Validate against the visible text only, without replaying the chapter.
+    pub fn export_position(&self, anchor: usize) -> Option<Vec<u8>> {
+        let chapter = self.chapter()?;
+        let page = self.book.page_range();
+        if !page.contains(&anchor) || !self.book.page_text().is_char_boundary(anchor - page.start) {
+            return None;
+        }
+        let position = ReadingPosition {
+            chapter: Some(chapter as u32),
+            byte_offset: anchor as u64,
+        };
+        Some(record::encode(position).into_bytes())
     }
 
     pub fn index_more(&mut self, limit: usize) -> Result<Option<usize>, JsError> {

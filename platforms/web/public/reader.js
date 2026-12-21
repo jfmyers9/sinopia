@@ -101,6 +101,25 @@ function withProgress(action) {
   }
 }
 
+const exportPosition = $('export-position');
+exportPosition.onclick = () => {
+  if (restoring || !(source instanceof EpubBook)) return;
+  let url;
+  try {
+    const bytes = reader.export_position(anchor);
+    if (!bytes) return showError('This position is outside the current page.');
+    const link = document.createElement('a');
+    url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+    link.href = url;
+    link.download = reader.book_id + '.position';
+    link.click();
+  } catch {
+    showError('Could not download your reading position.');
+  } finally {
+    if (url) setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+};
+
 const keepText = $('keep-text');
 let cache;
 try {
@@ -276,6 +295,7 @@ function present(reflow) {
     if (!pendingOpen) statistics.event(reader, reader.event);
   }
   if (!reflow || reader.needs_refresh) draw();
+  exportPosition.disabled = !(source instanceof EpubBook);
   $('dictionary').disabled = $('statistics').disabled = false;
   visibility();
 }
@@ -285,6 +305,7 @@ function updatePages(reflow = false) {
   total = reader.index_more(0);
   present(reflow);
   if (restoring) {
+    exportPosition.disabled = true;
     $('dictionary').disabled = $('statistics').disabled = true;
     visibility();
     pixels = undefined;
@@ -326,6 +347,7 @@ function openBook(book, filename, { title = '', file = null, sample = false } = 
   }
   if (previous instanceof EpubBook) previous.free();
   $('contents').hidden = !epub;
+  exportPosition.hidden = !epub;
   progress.setAttribute('aria-label', epub ? 'Go to page in chapter' : 'Go to page');
   $('chapters').replaceChildren();
   let label = filename;

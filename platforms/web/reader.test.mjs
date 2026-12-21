@@ -191,6 +191,39 @@ test('local Web Storage resumes each format by content and survives reflow', () 
   second.free();
 });
 
+test('WASM exports only visible EPUB anchors as exact device record bytes', () => {
+  const text = new Reader('Plain text', 480, 800, 24, 30, 6, 0);
+  assert.equal(text.export_position(0), undefined);
+  text.free();
+
+  const book = new EpubBook(readFileSync('examples/the-tide-clock.epub'));
+  const reader = book.layout(480, 800, 24, 30, 6, 1);
+  assert.equal(reader.book_id, '9ad7e5a436520384');
+  const before = reader.content;
+  const byte = Buffer.byteLength(before.slice(0, before.indexOf('“')));
+  assert.equal(reader.export_position(byte + 1), undefined); // inside a UTF-8 quotation mark
+  assert.equal(reader.export_position(Buffer.byteLength(before)), undefined);
+  assert.deepEqual(Buffer.from(reader.export_position(0)), Buffer.from('2:1:0'));
+  assert.equal(reader.content, before);
+  assert.deepEqual(effects(reader), [undefined, false, false]);
+  assert.ok(reader.turn(true));
+  const anchor = reader.start;
+  assert.equal(reader.export_position(0), undefined);
+  assert.deepEqual(Buffer.from(reader.export_position(anchor)), Buffer.from('2:1:' + anchor));
+  assert.deepEqual(effects(reader), ['Turn', true, true]);
+  reader.free();
+
+  const narrow = book.layout(320, 410, 22, 5, 7, 1);
+  narrow.index_more(100);
+  assert.ok(narrow.restore_anchor(anchor));
+  assert.ok(narrow.start < anchor);
+  narrow.reflowed();
+  assert.deepEqual(Buffer.from(narrow.export_position(anchor)), Buffer.from('2:1:' + anchor));
+  assert.deepEqual(effects(narrow), ['Reflow', true, false]);
+  narrow.free();
+  book.free();
+});
+
 test('previous EPUB progress migrates to a direct spine position on first reopen', () => {
   const oldKey = 'rustle:progress:8ba99b939a7053a0';
   const values = new Map([[oldKey, '1:1:22']]);
@@ -549,6 +582,10 @@ test('browser cancels stale restore and chapter work, paints before saving and t
 
   await import(pathToFileURL(resolve(out, 'reader.js')));
   assert.equal(element('status').textContent, 'Finding your place…');
+  assert.equal(element('export-position').disabled, true);
+  const exporting = t.mock.method(Reader.prototype, 'export_position');
+  element('export-position').onclick();
+  assert.equal(exporting.mock.callCount(), 0);
   assert.equal(element('progress').disabled, true);
   run();
   assert.deepEqual(index.mock.calls.map(call => call.arguments[0]), [0, ...Array(8).fill(1)]);
@@ -560,6 +597,7 @@ test('browser cancels stale restore and chapter work, paints before saving and t
   assert.deepEqual(trace, []);
   for (let i = 0; i < 50 && !trace.length; i++) run();
   assert.deepEqual(trace, ['paint']);
+  assert.equal(element('export-position').disabled, false);
   const reader = render.mock.calls[0].this;
   assert.equal(reader.event, 'Reflow');
   assert.ok(reader.start <= anchor && reader.start + Buffer.byteLength(reader.content) > anchor);

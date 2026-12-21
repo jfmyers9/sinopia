@@ -136,6 +136,7 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
 
 #settings { max-height: calc(100dvh - 88px); overflow: auto }
 #reset-book { color: var(--accent); padding: 0 0 0 18px }
+#export-position { margin-top: 10px; width: 100%; border: 1px solid var(--line) }
 #tools {
   color: var(--ink); background: var(--bar); border: 1px solid var(--line);
   border-radius: 16px; width: min(540px, 94vw); max-height: 86dvh;
