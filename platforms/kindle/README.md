@@ -16,6 +16,14 @@ with the same in-memory saves reproduces the applied frame exactly. For
 Mono1 it unpacks rows independently and checks white padding. Desktop
 caching is disabled. The example writes six raw frames to stdout.
 
+The same verifier runs the library simulator over stdin on both Paperwhite
+profiles. It opens a book, turns to a passage inside a chapter, enlarges the
+type, returns to the shelf and quits. It renames the EPUB, puts a different
+book at the old name, and launches a fresh process with the same state.
+Reopening the renamed EPUB must preserve the exact passage anchor and match
+the reflowed desktop reference pixel for pixel. Desktop CI runs the verifier
+on Linux and macOS.
+
 | Desktop preset | Pixels | Initial size | Gray8 bytes | Mono1 bytes |
 | --- | --- | --- | --- | --- |
 | pw5 | 1236 × 1648 | 42 px | 2,036,928 | 255,440 |
