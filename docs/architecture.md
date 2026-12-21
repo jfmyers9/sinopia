@@ -68,9 +68,16 @@ ramp for inversion and the patterns for stride or packing errors.
 ## Text layout
 
 `TextReader` implements `View` over owned or borrowed UTF-8 and a borrowed font. The
-desktop host reads plain text into memory and supplies either the bundled font or
+desktop host reads plain text into memory and supplies a bundled face or
 the bytes of a user-selected font. The core needs no filesystem or system
-font service. The web adapter owns the text and borrows the embedded font.
+font service. Web embeds Liberation Serif and Liberation Sans in WASM.
+The same files ship in the Kindle simulator and Waveshare SD reader.
+
+Desktop Aa persists a stable face name or an absolute file path. An
+empty legacy name selects Serif. The browser saves face and margin with
+the existing global or per-book preferences. Older preferences use Serif
+and the original narrow margins. Layout changes keep the normalized
+source byte even when the new page begins before it.
 
 `TextStyle` sets the em size, margin and interline gap in panel pixels.
 The font's ascent and descent determine the line box. Both wrapping and
@@ -217,7 +224,7 @@ the package discovery limits above.
 | Cold pagination and rendering of 64 KiB and 4 MiB chapters | 512 KiB | 184 KiB |
 | Cached resume and previous page after opening | 448 KiB | 120 KiB |
 | Reverse chapter transition in a 128-chapter book | 576 KiB | 248 KiB |
-| Uncached turn, menu and size reflow, including book open | — | 224 KiB |
+| Uncached turn, Aa, switch to Sans, size and spacing reflow, including book open | — | 224 KiB |
 
 Reading workloads include a 480 × 800 frame. Cached runs use separate
 caches for each format. Peak heap can grow by at most 24 KiB between the
@@ -362,6 +369,22 @@ menu and draw into the reader's frame. Each adapter maps gestures and
 forwards reading events after successful presentation. The portable
 reader still builds without filesystem services or a clock.
 
+Both hosts borrow their reading fonts from static storage. Aa uses
+the primary UI face even while Sans is selected. The shared
+[catalog](../crates/sinopia-device/src/typography.rs) scales the margins
+and gap on resize while both match the proportional defaults. Once
+customized, they remain at their chosen pixel values.
+
+After presenting a changed layout the host saves the legacy size, then
+a [supplementary record](../crates/sinopia-device/src/typography/records.rs)
+under `typography/<BookId>.txt`. It holds the book ID, stable face key,
+size, margin, line gap and checksum in at most 52 bytes. Each file has
+its own backup. The two writes are separate. An interruption can leave
+only the new size. If the supplementary record is missing or its size
+disagrees, the legacy size wins with Serif and proportional spacing.
+If a saved layout cannot fit, retry the primary face at the saved size
+and then the profile default, without overwriting the saved preferences.
+
 Each book has one undated cumulative record in `statistics/<BookId>.txt`
 under the state directory. The tracker counts a session after the first
 turn or millisecond of activity. It caps idle time at five minutes, pauses
@@ -396,7 +419,7 @@ uses a five-file EPUB window. It saves the last four displayed book IDs
 in a 64-byte maximum record. On the next launch, resolving recent IDs
 can inspect every package once, retaining up to four promoted paths.
 The remaining files keep their native order. The shelf hands a checked publication and
-its one frame to the reader. The host saves the position and size by
+its one frame to the reader. The host saves the position and typography by
 book ID after successful presentation. The portable adapter still builds
 without filesystem support. See the [simulator guide](../platforms/kindle/README.md)
 for controls and on-device prerequisites.
@@ -431,10 +454,10 @@ The button task keeps sampling during the refresh.
 The [SDMMC mount](../platforms/esp32/firmware/src/sdmmc.rs) outlives the
 [card session](../platforms/esp32/src/sdcard.rs). The session opens the
 EPUB with `ReadSeekReader<File>` and embedded limits. It restores directly
-at the saved spine item using the card's font size. After a displayed
+at the saved spine item using the card's typography. After a displayed
 page turn the session saves `ReaderScreen::anchor()`. Reflow preserves
-that exact byte even when the visible page starts earlier. Only the size
-record changes after a successful reflow. A missing card or failed startup
+that exact byte even when the visible page starts earlier. A successful
+reflow saves typography and leaves progress alone. A missing card or failed startup
 discovery selects the read-only sample.
 
 The card stores the last displayed book ID separately from the filename

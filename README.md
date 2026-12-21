@@ -12,11 +12,13 @@ and PW6. Physical Kindle and X4 Pro support still need device bring-up.
 
 On the Waveshare ESP32-S3 3.97-inch board, put EPUBs in `/Books` on a
 [FAT32 microSD card](platforms/esp32/README.md#read-from-microsd). Use
-**Down** to advance and **Up** to go back. Tap **Middle** for type size,
-adjust with Up and Down, then tap Middle to apply or hold it to cancel.
+**Down** to advance and **Up** to go back. Tap **Middle** for Aa.
+While reading a card book, hold **Up + Down** together inside Aa to
+cycle through size, font, margins and line gap. Tap Up or Down to
+adjust the highlighted value. Tap Middle to apply or hold it to cancel.
 Hold **Middle** while reading to open the library. Browse with Up and
 Down, tap Middle to open a book, or hold Middle to return to the current
-page. The card stores one font size and a separate position for each book.
+page. The card keeps typography and reading position separately for each book.
 
 To see per-book statistics or look up a word, hold **Up + Down** together
 for about 0.8 seconds on [Waveshare](platforms/esp32/README.md#reading-tools)
@@ -66,7 +68,7 @@ slider becomes available after indexing.
 | Control | What it does |
 | --- | --- |
 | **Library** or **L** | Choose **Add current book** to keep a local copy. Select a saved book to reopen it. Removing the copy preserves its progress. |
-| **Aa** | Set text size, spacing and page color. Enable separate settings for a book to override your defaults. Turn it off to return to the defaults. |
+| **Aa** | Choose Serif or Sans, text size, margins, line spacing and page color. Enable separate settings for a book to override your defaults. Turn it off to return to the defaults. |
 | **Aa → Download reading position** | [Transfer the current EPUB passage](platforms/web/README.md) to the Kindle simulator or a Waveshare card. |
 | **Statistics** or **S** | See active time, turns and a seven-day summary for this book. Hidden tabs and open menus pause the timer. |
 | **Dictionary** or **D** | Choose matching uncompressed StarDict `.ifo`, `.idx` and `.dict` files together, pick a visible word and select **Look up**. The dictionary stays in this tab. |
@@ -119,8 +121,9 @@ Use `--chapter N` to jump directly to a linear XHTML spine item. Use
 `--page N` for a page across the whole book. Sinopia reuses available
 chapter indexes and paginates the remaining text as needed. Both start at 1. Pagination depends on the font, size and profile.
 
-The default typeface is [Liberation Serif Regular 2.1.5](platforms/desktop/assets/fonts/LICENSE).
-Pass `--font path/to/font.ttf` to use another outline font. The default em
+The bundled fonts are Liberation Serif (default) and Liberation Sans.
+Use `--typeface serif` or `--typeface sans` to choose one. For a custom
+outline font use `--font path/to/font.ttf`. The default em
 size is 24 panel pixels on X4 Pro and Waveshare, 42 on PW5 and 44 on PW6.
 
 ### Desktop controls
@@ -140,6 +143,7 @@ each time you want per-book settings, including when opening a single file.
 
 ```sh
 cargo run --locked -- --book-settings examples
+cargo run --locked -- --typeface sans --font-size 26 --margin 28 --line-gap 8 examples/the-tide-clock.epub
 ```
 
 Use `SINOPIA_SETTINGS_DIR` to choose a settings directory. Put TTF or OTF
@@ -212,7 +216,7 @@ across books, so older passages can be evicted.
 
 ## Reading support
 
-The reader wraps left-to-right text with one font. Plain text preserves line
+The reader wraps left-to-right text with one selected face at a time. Plain text preserves line
 breaks and blank lines and treats a tab as four spaces. Use one logical line
 per paragraph for reflow.
 
@@ -339,4 +343,5 @@ cargo check --locked -p sinopia-reader --all-features --target thumbv7em-none-ea
 ## License
 
 Sinopia is available under the [MIT License](LICENSE). The bundled Liberation
-Serif font is available under the [SIL Open Font License 1.1](platforms/desktop/assets/fonts/LICENSE).
+Serif and Liberation Sans Regular 2.1.5 fonts are available under the
+[SIL Open Font License 1.1](platforms/desktop/assets/fonts/LICENSE).
