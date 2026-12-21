@@ -14,7 +14,7 @@ use std::{
     rc::Rc,
 };
 
-const FONT: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
+const FONT: &[u8] = sinopia_fonts::SERIF;
 
 fn peak(name: &str, limit_kib: u64, run: impl FnOnce()) -> u64 {
     let bytes = allocation_counter::measure(run).bytes_max;

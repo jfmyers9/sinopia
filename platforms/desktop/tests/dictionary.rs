@@ -11,8 +11,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const FONT: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
-const SANS: &[u8] = include_bytes!("../assets/fonts/LiberationSans-Regular.ttf");
+const FONT: &[u8] = sinopia_fonts::SERIF;
+const SANS: &[u8] = sinopia_fonts::SANS;
 const WORD: &str = "Cafe\u{301}";
 
 struct Fixture(PathBuf);

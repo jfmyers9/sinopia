@@ -15,6 +15,7 @@ sinopia-core = { path = "../../../crates/sinopia-core" }
 sinopia-reader = { path = "../../../crates/sinopia-reader", features = ["sync"] }
 
 [dev-dependencies]
+sinopia-fonts = { path = "../../../crates/sinopia-fonts" }
 sinopia-device = { path = "../../../crates/sinopia-device" }
 sinopia-esp32 = { path = "../../../platforms/esp32", features = ["sdcard"] }
 sinopia-kindle = { path = "../../../platforms/kindle", features = ["filesystem"] }

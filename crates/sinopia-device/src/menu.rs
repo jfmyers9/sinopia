@@ -141,8 +141,7 @@ mod tests {
     use Panel::*;
     use sinopia_core::{Input, PixelFormat, TextStyle, controls::Change};
 
-    const FONT: &[u8] =
-        include_bytes!("../../../platforms/desktop/assets/fonts/LiberationSerif-Regular.ttf");
+    const FONT: &[u8] = sinopia_fonts::SERIF;
 
     #[test]
     fn three_buttons_and_back_stay_in_the_panel() {

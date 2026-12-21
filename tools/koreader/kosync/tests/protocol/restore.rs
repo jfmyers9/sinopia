@@ -8,8 +8,7 @@ use sinopia_kosync::{Error, Evidence, Local, Passage, Passages, RestoreError, Se
 use sinopia_storage::FileProgressStore;
 use std::{fs, path::Path, rc::Rc};
 
-const FONT: &[u8] =
-    include_bytes!("../../../../../platforms/desktop/assets/fonts/LiberationSerif-Regular.ttf");
+const FONT: &[u8] = sinopia_fonts::SERIF;
 const TARGET: ReadingPosition = ReadingPosition {
     chapter: Some(0),
     byte_offset: 54,

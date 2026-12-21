@@ -59,7 +59,7 @@ test('both formats match desktop Sans at X4 Pro geometry and fall back to the or
     assert.ok(!wide.equals(sans));
     const pgm = execFileSync('cargo', [
       'run', '--quiet', '--locked', '-p', 'sinopia', '--no-default-features',
-      '--', path, '--profile', 'x4-pro', '--font', 'platforms/desktop/assets/fonts/LiberationSans-Regular.ttf',
+      '--', path, '--profile', 'x4-pro', '--font', 'crates/sinopia-fonts/fonts/LiberationSans-Regular.ttf',
       '--font-size', '24', '--margin', '48', '--line-gap', '9', '--page', '1', '--output', '-',
     ]);
     assert.ok(pgm.equals(Buffer.concat([Buffer.from('P5\n480 800\n255\n'), wide])), ext);
@@ -493,6 +493,27 @@ test('a blocked or corrupt cache does not break streaming or bypass chapter limi
 function effects(reader) {
   return [reader.event, reader.needs_refresh, reader.should_save_position];
 }
+
+test('shared page turn trace', () => {
+  const text = readFileSync('examples/the-tide-clock.txt', 'utf8');
+  const reader = new Reader(text, 480, 800, 24, 30, 6, 0);
+  const trace = readFileSync('tests/conformance/page-turns.txt', 'utf8');
+  for (const row of trace.trim().split(/\r?\n/)) {
+    const [action, offset, effect] = row.split(/\s+/);
+    assert.ok(['previous', 'next'].includes(action), row);
+    assert.ok(['turn', 'idle'].includes(effect), row);
+    const moved = effect === 'turn';
+    assert.equal(reader.turn(action === 'next'), moved, row);
+    assert.equal(reader.start, Number(offset), row);
+    assert.deepEqual(effects(reader), [moved ? 'Turn' : undefined, moved, moved], row);
+    const writes = [];
+    if (reader.should_save_position) {
+      reader.save_progress({ setItem: (_, value) => writes.push(value) });
+    }
+    assert.deepEqual(writes, moved ? ['1:-:' + offset] : [], row);
+  }
+  reader.free();
+});
 
 test('session distinguishes turns across chapters, explicit jumps and silent restores', () => {
   const book = new EpubBook(readFileSync('examples/the-tide-clock.epub'));

@@ -20,8 +20,8 @@ pub fn library_matches(query: &str, title: &str, author: &str, filename: &str) -
 
 fn font(face: Option<&str>) -> &'static [u8] {
     match face {
-        Some("sans") => include_bytes!("../../desktop/assets/fonts/LiberationSans-Regular.ttf"),
-        _ => include_bytes!("../../desktop/assets/fonts/LiberationSerif-Regular.ttf"),
+        Some("sans") => sinopia_fonts::SANS,
+        _ => sinopia_fonts::SERIF,
     }
 }
 

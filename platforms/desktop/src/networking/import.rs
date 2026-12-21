@@ -96,8 +96,8 @@ fn validate(source: &ValidationReader<'_, '_>) -> Result<(), Error> {
 }
 
 fn validate_device(source: &ValidationReader<'_, '_>) -> Result<(), Error> {
-    const SERIF: &[u8] = include_bytes!("../../assets/fonts/LiberationSerif-Regular.ttf");
-    const SANS: &[u8] = include_bytes!("../../assets/fonts/LiberationSans-Regular.ttf");
+    const SERIF: &[u8] = sinopia_fonts::SERIF;
+    const SANS: &[u8] = sinopia_fonts::SANS;
     let limits = Limits::embedded();
     let book =
         Publication::with_limits(source, limits.epub).map_err(|_| Error::DeviceIncompatible)?;

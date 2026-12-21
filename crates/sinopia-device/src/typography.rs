@@ -9,8 +9,7 @@ use std::rc::Rc;
 mod records;
 pub use records::{load, save};
 
-pub const SANS: &[u8] =
-    include_bytes!("../../../platforms/desktop/assets/fonts/LiberationSans-Regular.ttf");
+pub const SANS: &[u8] = sinopia_fonts::SANS;
 
 pub struct Fonts<'a>(pub &'a [u8]);
 
@@ -90,8 +89,7 @@ mod tests {
         controls::{Change, Command::*},
     };
 
-    const SERIF: &[u8] =
-        include_bytes!("../../../platforms/desktop/assets/fonts/LiberationSerif-Regular.ttf");
+    const SERIF: &[u8] = sinopia_fonts::SERIF;
 
     #[test]
     fn fallback_keeps_the_requested_chapter_and_uses_the_closest_fitting_style() {

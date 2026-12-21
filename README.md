@@ -384,4 +384,4 @@ cargo check --locked -p sinopia-reader --all-features --target thumbv7em-none-ea
 
 Sinopia is available under the [MIT License](LICENSE). The bundled Liberation
 Serif and Liberation Sans Regular 2.1.5 fonts are available under the
-[SIL Open Font License 1.1](platforms/desktop/assets/fonts/LICENSE).
+[SIL Open Font License 1.1](crates/sinopia-fonts/fonts/LICENSE).

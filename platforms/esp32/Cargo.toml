@@ -13,6 +13,7 @@ sdcard = ["sinopia-storage/filesystem", "dep:sinopia-device"]
 
 [dependencies]
 sinopia-core.workspace = true
+sinopia-fonts.workspace = true
 sinopia-device = { workspace = true, optional = true }
 sinopia-reader.workspace = true
 sinopia-storage.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "sinopia-fonts"
+description = "Bundled Liberation fonts for Sinopia hosts"
+version.workspace = true
+edition.workspace = true
+publish = ["crates-io"]
+license = "MIT AND OFL-1.1"
+repository.workspace = true
+
+[lints]
+workspace = true

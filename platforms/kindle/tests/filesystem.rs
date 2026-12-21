@@ -18,7 +18,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-const FONT: &[u8] = include_bytes!("../../desktop/assets/fonts/LiberationSerif-Regular.ttf");
+const FONT: &[u8] = sinopia_fonts::SERIF;
 const EPUB: &[u8] = include_bytes!("../../../examples/the-tide-clock.epub");
 const PROFILE: Profile = Profile {
     width: 480,

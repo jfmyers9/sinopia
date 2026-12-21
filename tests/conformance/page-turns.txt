@@ -1,0 +1,7 @@
+previous 0 idle
+next 687 turn
+next 1377 turn
+next 1377 idle
+previous 687 turn
+previous 0 turn
+previous 0 idle
