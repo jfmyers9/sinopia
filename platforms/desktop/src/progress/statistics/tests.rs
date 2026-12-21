@@ -81,6 +81,42 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn menu_only_opening_leaves_no_session_and_releases_the_writer() {
+    let f = Fixture::new();
+    let frame = sinopia_reader::Limits::embedded().frame(480, 800).unwrap();
+    let mut view = f.open(TEXT, &frame);
+    let book = view.screen.reader().book_id();
+    assert_eq!(view.command(Command::Menu, &frame), Change::Opened);
+    f.seconds.set(600);
+    view.lifecycle(Cause::Hidden);
+    assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+    f.seconds.set(900);
+    view.lifecycle(Cause::Close);
+    assert_eq!(f.totals(book).sessions, 0);
+    assert_eq!(
+        view.events
+            .opened
+            .as_ref()
+            .unwrap()
+            .history
+            .records()
+            .count(),
+        0
+    );
+
+    // Close must release the lock even while the old view still exists.
+    // A real turn within the first clock tick does count.
+    let mut next = f.open(TEXT, &frame);
+    assert_eq!(next.command(Command::Right, &frame), Change::Turned);
+    next.lifecycle(Cause::Close);
+    let (history, skipped) = FileStore::new(&f.root).load(book).unwrap();
+    assert_eq!(skipped, 0);
+    let record = history.records().next().unwrap();
+    assert_eq!((record.id(), record.turns(), record.active_ms()), (1, 1, 0));
+    assert!(record.closed());
+}
+
+#[test]
 fn reader_commands_checkpoint_one_session_across_menu_reflow_occlusion_and_sleep() {
     let f = Fixture::new();
     let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();

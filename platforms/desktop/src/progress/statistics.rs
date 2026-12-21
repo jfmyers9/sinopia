@@ -105,6 +105,11 @@ impl Statistics {
 impl Opened {
     fn checkpoint(&mut self) {
         let record = self.session.record();
+        // Opening a menu before the first clock tick can hide the page for
+        // the entire opening. Wait for a visible millisecond or a real turn.
+        if record.turns() == 0 && record.active_ms() == 0 {
+            return;
+        }
         self.history.insert(record);
         if let Some(writer) = &self.writer {
             match writer.store.save(record) {
@@ -116,9 +121,6 @@ impl Opened {
                     self.failed = true;
                 }
             }
-        }
-        if record.closed() {
-            self.writer = None;
         }
     }
 
@@ -187,6 +189,9 @@ impl EventSink for Statistics {
         opened.previous = now.map(|date| (date, event.elapsed_ms));
         if update == Update::Flush || matches!(reading.cause, Cause::Turn | Cause::Hidden) {
             opened.checkpoint();
+        }
+        if opened.session.record().closed() {
+            opened.writer = None;
         }
     }
 }
