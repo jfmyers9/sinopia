@@ -8,9 +8,9 @@ import unittest
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).absolute().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug"
-SIM = TARGET / "examples/simulator"
+SIM = Path(os.environ.get("SINOPIA_TEST_SIMULATOR", TARGET / "examples/simulator")).absolute()
 BOOK = ROOT / "examples/the-tide-clock.epub"
 ID = "9ad7e5a436520384"
 # Hand-checked positions in the sample's XHTML, independent of the Rust pager.

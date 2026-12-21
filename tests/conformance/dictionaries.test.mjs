@@ -8,7 +8,8 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 const target = resolve(process.env.CARGO_TARGET_DIR || 'target');
-const cli = (...args) => execFileSync(join(target, 'debug/examples/dictionary'), args,
+const cli = (...args) => execFileSync(
+  process.env.SINOPIA_TEST_DICTIONARY || join(target, 'debug/examples/dictionary'), args,
   { encoding: 'utf8' }).trimEnd();
 const { initSync, DictionaryImport } = await import(pathToFileURL(join(target, 'web/sinopia_web.js')));
 initSync({ module: readFileSync(join(target, 'web/sinopia_web_bg.wasm')) });

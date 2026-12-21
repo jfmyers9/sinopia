@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":tests.bzl", "cli_test")
 
@@ -103,6 +103,16 @@ rust_test(
 )
 
 rust_test(
+    name = "headless_tests",
+    size = "small",
+    crate = ":sinopia_headless",
+    compile_data = _FIXTURES + ["//:reading_trace"],
+    data = _TEST_FILES,
+    rustc_env = {"CARGO_MANIFEST_DIR": "platforms/desktop"},
+    deps = _TEST_DEPS + ["//tools/koreader/kosync:sinopia_kosync"],
+)
+
+rust_test(
     name = "device_parity",
     size = "small",
     srcs = ["tests/device_parity.rs"],
@@ -121,7 +131,7 @@ rust_test(
     data = _FIXTURES,
     rustc_env = {"CARGO_MANIFEST_DIR": "platforms/desktop"},
     rustc_flags = _FLAGS,
-    deps = _COMMON + ["//crates/sinopia-device:sinopia_device", "@desktop//allocation-counter"],
+    deps = _COMMON + _TEST_DEPS,
 )
 
 cli_test(
@@ -152,6 +162,16 @@ cli_test(
     ],
 )
 
+# Use the adapters' base reader for the public Limits type. OPDS is
+# internal to :catalog, just as sync is internal to the KOSync client.
+_NETWORK_TEST_DEPS = _READER + _TEST_DEPS + [
+    ":catalog",
+    "//platforms/esp32:sdcard",
+    "//platforms/kindle:filesystem",
+    "//tools/koreader/kosync:sinopia_kosync",
+    "@desktop//ctrlc",
+]
+
 cli_test(
     name = "networking",
     app = ":sinopia_networking",
@@ -159,7 +179,7 @@ cli_test(
     features = ["networking", "window"],
     fixtures = _FIXTURES,
     tags = ["requires-network"],
-    deps = _NETWORK + _TEST_DEPS + ["//tools/koreader/kosync:sinopia_kosync"],
+    deps = _NETWORK_TEST_DEPS,
 )
 
 cli_test(
@@ -169,7 +189,7 @@ cli_test(
     features = ["networking"],
     fixtures = _FIXTURES,
     tags = ["requires-network"],
-    deps = _NETWORK + _TEST_DEPS + ["//tools/koreader/kosync:sinopia_kosync"],
+    deps = _NETWORK_TEST_DEPS,
 )
 
 rust_binary(
@@ -260,4 +280,72 @@ rust_test(
     size = "small",
     crate = ":catalog",
     crate_features = ["networking"],
+)
+
+rust_binary(
+    name = "dictionary_tool",
+    srcs = glob(["examples/dictionary/**/*.rs"]),
+    crate_name = "dictionary",
+    rustc_flags = _FLAGS,
+    visibility = ["//platforms/web:__pkg__"],
+    deps = _COMMON,
+)
+
+rust_test(
+    name = "dictionary_tool_tests",
+    crate = ":dictionary_tool",
+    deps = ["@desktop//tempfile", "@desktop//allocation-counter"],
+)
+
+rust_binary(
+    name = "simulator",
+    testonly = True,
+    srcs = glob(["examples/simulator/**/*.rs"]),
+    compile_data = _FIXTURES,
+    crate_features = ["window"],
+    rustc_flags = _FLAGS,
+    deps = _READER + _WINDOW + [
+        "//platforms/esp32:sdcard",
+        "//platforms/kindle:filesystem",
+        "@desktop//tempfile",
+    ],
+)
+
+rust_test(
+    name = "simulator_tests",
+    crate = ":simulator",
+    compile_data = _FIXTURES + ["//:sample_book"],
+    crate_features = ["window"],
+    deps = ["//crates/sinopia-device:sinopia_device", "@desktop//allocation-counter"],
+)
+
+_SIM_DATA = [
+    ":simulator",
+    "//:sample_book",
+    "//:sample_dictionary",
+    "//:tests/conformance/simulator.py",
+]
+
+sh_test(
+    name = "simulator_replay",
+    srcs = ["tests/simulator.sh"],
+    data = _SIM_DATA,
+    env = {"SINOPIA_TEST_SIMULATOR": "$(rootpath :simulator)"},
+)
+
+sh_test(
+    name = "native_simulator",
+    srcs = ["tests/simulator.sh"],
+    data = _SIM_DATA + ["tests/native_resume.py", "tests/native_simulator.py"],
+    env = {
+        "SINOPIA_TEST_SIMULATOR": "$(rootpath :simulator)",
+        "SINOPIA_TEST_WINDOW": "1",
+    },
+    tags = ["local", "manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":catalog",
 )

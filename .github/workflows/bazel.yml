@@ -17,7 +17,8 @@ jobs:
       - run: tools/bazel/verify.sh
         env:
           BAZEL: bazelisk
-      - run: bazelisk test //platforms/desktop:native_resume --test_output=errors
+      - run: bazelisk run -c opt //platforms/desktop:memory
+      - run: bazelisk test //platforms/desktop:native_resume //platforms/desktop:native_simulator --test_output=errors
       - run: bazelisk run //platforms/desktop:sinopia -- examples/the-tide-clock.epub --output "$RUNNER_TEMP/page.pgm"
       - run: bazelisk run //platforms/web:install_chromium -- --with-deps
       - run: bazelisk test //platforms/web:tests --test_output=errors

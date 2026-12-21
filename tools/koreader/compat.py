@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 from hashlib import md5
+import os
 from pathlib import Path
 import posixpath
 import re
@@ -12,7 +13,7 @@ from xml.dom import Node, minidom
 from xml.etree import ElementTree
 from zipfile import ZipFile, ZipInfo
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).absolute().parent
 SAMPLE = HERE.parents[1] / "examples/the-tide-clock.epub"
 TARGET = HERE / "target"
 
@@ -47,6 +48,8 @@ def prepare(directory):
 
 
 def build():
+    if os.environ.get("SINOPIA_TEST_PROBE"):
+        return
     subprocess.run(
         ["cargo", "build", "--offline", "--locked", "--quiet", "--target-dir", TARGET],
         cwd=HERE, check=True,
@@ -55,7 +58,7 @@ def build():
 
 def sinopia(path, chapter, offsets=()):
     data = subprocess.check_output(
-        [TARGET / "debug/sinopia-probe", path, str(chapter), *map(str, offsets)]
+        [os.environ.get("SINOPIA_TEST_PROBE", TARGET / "debug/sinopia-probe"), path, str(chapter), *map(str, offsets)]
     )
     book_id, text = data.split(b"\n", 1)
     return book_id.decode(), text

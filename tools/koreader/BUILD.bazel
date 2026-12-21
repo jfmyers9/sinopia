@@ -1,0 +1,27 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+rust_binary(
+    name = "probe",
+    testonly = True,
+    srcs = ["src/main.rs"],
+    compile_data = ["//crates/sinopia-core:test_font"],
+    deps = ["//crates/sinopia-core:sinopia_core"],
+)
+
+filegroup(
+    name = "vectors",
+    testonly = True,
+    srcs = ["synthetic.tsv", "upstream.tsv"],
+    visibility = ["//tools/koreader/kosync:__pkg__"],
+)
+
+sh_test(
+    name = "compat",
+    srcs = ["//:unittest_runner"],
+    args = ["tools/koreader", "test_compat.py"],
+    data = ["compat.py", "test_compat.py", ":vectors", ":probe", "//:sample_book"],
+    env = {"SINOPIA_TEST_PROBE": "$(rootpath :probe)"},
+)
+
+exports_files(["compat.py"], visibility = ["//tools/koreader/kosync:__pkg__"])

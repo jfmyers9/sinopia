@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 
 rust_library(
     name = "sinopia_kosync",
@@ -13,4 +13,57 @@ rust_library(
         "@desktop//serde",
         "@desktop//serde_json",
     ],
+)
+
+_FIXTURES = ["//:sample_book", "//tools/koreader:vectors"]
+
+_DEPS = [
+    ":sinopia_kosync",
+    "//crates/sinopia-core:sinopia_core",
+    "//crates/sinopia-reader:sinopia_reader",
+    "@desktop//serde_json",
+]
+
+rust_test(
+    name = "progress",
+    srcs = ["tests/progress.rs"],
+    compile_data = ["//:sample_book"],
+    data = ["//tools/koreader:compat.py", "//:sample_book"],
+    rustc_env = {"SINOPIA_COMPAT_DIR": "tools/koreader"},
+    rustc_flags = ["-Funsafe-code"],
+    deps = _DEPS,
+)
+
+rust_test(
+    name = "protocol",
+    srcs = ["tests/protocol.rs", "fixture.rs"] + glob(["tests/protocol/**/*.rs"]),
+    compile_data = _FIXTURES,
+    crate_root = "tests/protocol.rs",
+    data = ["//tools/koreader:compat.py", "//:sample_book"],
+    rustc_env = {"SINOPIA_COMPAT_DIR": "tools/koreader"},
+    rustc_flags = ["-Funsafe-code"],
+    deps = _DEPS + [
+        "//crates/sinopia-device:sinopia_device",
+        "//crates/sinopia-fonts:sinopia_fonts",
+        "//crates/sinopia-storage:sinopia_storage",
+        "//platforms/esp32:sdcard",
+        "//platforms/kindle:filesystem",
+    ],
+)
+
+rust_binary(
+    name = "review",
+    testonly = True,
+    srcs = ["examples/review.rs", "fixture.rs"],
+    compile_data = _FIXTURES,
+    crate_root = "examples/review.rs",
+    data = ["//tools/koreader:compat.py", "//:sample_book"],
+    rustc_env = {"SINOPIA_COMPAT_DIR": "tools/koreader"},
+    rustc_flags = ["-Funsafe-code"],
+    deps = _DEPS,
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_kosync",
 )

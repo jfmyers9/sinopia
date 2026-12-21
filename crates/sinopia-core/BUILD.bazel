@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
 
 rust_library(
     name = "sinopia_core",
@@ -14,6 +14,7 @@ rust_library(
         "//platforms/kindle:__pkg__",
         "//platforms/web:__pkg__",
         "//tools/koreader/kosync:__pkg__",
+        "//tools/koreader:__pkg__",
     ],
     deps = [
         "//vendor/tinyzip",
@@ -33,7 +34,9 @@ filegroup(
     visibility = [
         "//crates/sinopia-device:__pkg__",
         "//crates/sinopia-reader:__pkg__",
+        "//crates/sinopia-statistics:__pkg__",
         "//platforms/kindle:__pkg__",
+        "//tools/koreader:__pkg__",
     ],
 )
 
@@ -57,5 +60,13 @@ filegroup(
     name = "test_epub",
     testonly = True,
     srcs = ["tests/fixtures/the-tide-clock.epub"],
-    visibility = ["//crates/sinopia-device:__pkg__"],
+    visibility = [
+        "//crates/sinopia-device:__pkg__",
+        "//crates/sinopia-statistics:__pkg__",
+    ],
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_core",
 )

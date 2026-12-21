@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 rust_library(
@@ -41,7 +41,10 @@ rust_library(
     crate_features = ["filesystem"],
     crate_name = "sinopia_kindle",
     rustc_flags = ["-Funsafe-code"],
-    visibility = ["//platforms/desktop:__pkg__"],
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
+    ],
     deps = [
         "//crates/sinopia-core:sinopia_core",
         "//crates/sinopia-device:sinopia_device",
@@ -111,4 +114,9 @@ sh_test(
         "SINOPIA_TEST_KINDLE": "$(rootpath :kindle_library)",
         "SINOPIA_TEST_PAPERWHITE": "$(rootpath :paperwhite)",
     },
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_kindle",
 )

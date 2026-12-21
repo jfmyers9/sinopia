@@ -10,6 +10,8 @@ python3 tools/bazel/check_pins.py
 for platform in thumbv7em-none-eabi wasm32-unknown-unknown; do
     "$bazel" build --platforms="//:$platform" \
         //crates/sinopia-reader:sinopia_reader \
+        //crates/sinopia-reader:all_features \
+        //crates/sinopia-statistics:portable //crates/sinopia-storage:portable \
         //platforms/esp32:sinopia_esp32 //platforms/kindle:sinopia_kindle
 done
 

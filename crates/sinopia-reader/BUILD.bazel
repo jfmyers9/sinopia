@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
 
 rust_library(
     name = "sinopia_reader",
@@ -9,6 +9,7 @@ rust_library(
         "//platforms/esp32:__pkg__",
         "//platforms/kindle:__pkg__",
         "//platforms/web:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
     ],
     deps = ["//crates/sinopia-core:sinopia_core"],
 )
@@ -61,4 +62,18 @@ filegroup(
     name = "firmware_sources",
     srcs = ["Cargo.toml"] + glob(["src/**/*.rs"]),
     visibility = ["//platforms/esp32/firmware:__pkg__"],
+)
+
+rust_library(
+    name = "all_features",
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = ["opds", "sync"],
+    crate_name = "sinopia_reader",
+    rustc_flags = ["-Funsafe-code"],
+    deps = ["//crates/sinopia-core:sinopia_core"],
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_reader",
 )

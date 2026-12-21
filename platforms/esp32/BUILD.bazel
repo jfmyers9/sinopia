@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 _COMMON = [
@@ -24,7 +24,10 @@ rust_library(
     crate_features = ["sdcard"],
     crate_name = "sinopia_esp32",
     rustc_flags = ["-Funsafe-code"],
-    visibility = ["//platforms/desktop:__pkg__"],
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
+    ],
     deps = _COMMON + [
         "//crates/sinopia-device:sinopia_device",
         "//crates/sinopia-storage:sinopia_storage",
@@ -123,4 +126,9 @@ filegroup(
     name = "firmware_sources",
     srcs = ["Cargo.toml"] + glob(["src/**/*.rs"]),
     visibility = ["//platforms/esp32/firmware:__pkg__"],
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_esp32",
 )

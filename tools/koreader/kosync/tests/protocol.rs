@@ -76,7 +76,7 @@ impl Fake {
 fn binary_matching_including_repacked_sample_and_unsampled_gap() {
     // Reuse round one's deterministic ZIP writer, without needing --prepare.
     let output = Command::new("python3")
-        .current_dir("..")
+        .current_dir(option_env!("SINOPIA_COMPAT_DIR").unwrap_or(".."))
         .args([
             "-c",
             r#"

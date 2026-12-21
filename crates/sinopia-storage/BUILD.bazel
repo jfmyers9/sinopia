@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
 
 rust_library(
     name = "sinopia_storage",
@@ -10,6 +10,7 @@ rust_library(
         "//platforms/desktop:__pkg__",
         "//platforms/esp32:__pkg__",
         "//platforms/kindle:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
     ],
     deps = [
         "//crates/sinopia-core:sinopia_core",
@@ -43,4 +44,33 @@ rust_library(
     rustc_flags = ["-Funsafe-code"],
     visibility = ["//platforms/esp32:__pkg__"],
     deps = ["//crates/sinopia-core:sinopia_core"],
+)
+
+_FIXTURES = glob(["tests/fixtures/*"])
+
+rust_test(
+    name = "storage_tests",
+    crate = ":sinopia_storage",
+    compile_data = _FIXTURES,
+    crate_features = ["filesystem"],
+)
+
+rust_test(
+    name = "memory_tests",
+    crate = ":portable",
+    compile_data = _FIXTURES,
+)
+
+rust_test(
+    name = "library_tests",
+    srcs = ["tests/library.rs"],
+    compile_data = _FIXTURES,
+    crate_features = ["filesystem"],
+    rustc_flags = ["-Funsafe-code"],
+    deps = [":sinopia_storage", "//crates/sinopia-core:sinopia_core"],
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_storage",
 )

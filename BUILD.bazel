@@ -1,3 +1,5 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
 platform(
     name = "thumbv7em-none-eabi",
     constraint_values = [
@@ -20,10 +22,12 @@ filegroup(
     visibility = [
         "//crates/sinopia-device:__pkg__",
         "//platforms/desktop:__pkg__",
-        "//platforms/esp32:__pkg__",
         "//platforms/esp32/firmware:__pkg__",
+        "//platforms/esp32:__pkg__",
         "//platforms/kindle:__pkg__",
         "//platforms/web:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
+        "//tools/koreader:__pkg__",
         "//tools/tailnet:__pkg__",
     ],
 )
@@ -57,5 +61,26 @@ filegroup(
     name = "sample_dictionary",
     testonly = True,
     srcs = ["tools/dictionaries/sample.py"],
-    visibility = ["//platforms/esp32:__pkg__"],
+    visibility = [
+        "//platforms/desktop:__pkg__",
+        "//platforms/esp32:__pkg__",
+        "//platforms/web:__pkg__",
+    ],
 )
+
+filegroup(
+    name = "unittest_runner",
+    testonly = True,
+    srcs = ["tools/bazel/unittest.sh"],
+    visibility = ["//tools/koreader:__pkg__"],
+)
+
+sh_test(
+    name = "sample_dictionary_tests",
+    srcs = ["tools/bazel/unittest.sh"],
+    args = ["tools/dictionaries", "test_sample.py"],
+    data = [":sample_dictionary", "tools/dictionaries/test_sample.py"],
+)
+
+exports_files(["tests/conformance/simulator.py"], visibility = ["//platforms/desktop:__pkg__"])
+exports_files(["tests/conformance/dictionaries.test.mjs"], visibility = ["//platforms/web:__pkg__"])

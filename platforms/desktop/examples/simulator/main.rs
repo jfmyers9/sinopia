@@ -79,6 +79,9 @@ fn invalid(message: impl Into<String>) -> io::Error {
 }
 
 fn main() -> io::Result<()> {
+    if let Some(dir) = std::env::var_os("BUILD_WORKING_DIRECTORY") {
+        std::env::set_current_dir(dir)?;
+    }
     use std::{env, path::PathBuf, time::Duration};
     let mut args = env::args_os().skip(1);
     let mut device = Device::X4Pro;

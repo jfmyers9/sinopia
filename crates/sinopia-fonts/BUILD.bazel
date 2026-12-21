@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library")
 
 filegroup(
     name = "faces",
@@ -27,6 +27,7 @@ rust_library(
         "//platforms/esp32:__pkg__",
         "//platforms/kindle:__pkg__",
         "//platforms/web:__pkg__",
+        "//tools/koreader/kosync:__pkg__",
     ],
 )
 
@@ -34,4 +35,9 @@ filegroup(
     name = "firmware_sources",
     srcs = ["Cargo.toml", ":faces"] + glob(["src/**/*.rs"]),
     visibility = ["//platforms/esp32/firmware:__pkg__"],
+)
+
+rust_doc_test(
+    name = "doctests",
+    crate = ":sinopia_fonts",
 )

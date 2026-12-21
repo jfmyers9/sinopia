@@ -16,7 +16,7 @@ fn at(chapter: u32, byte_offset: u64) -> ReadingPosition {
 // binary compatibility fixtures, with the archive kept entirely in memory.
 fn with_bodies(bodies: [&str; 3]) -> Vec<u8> {
     let output = Command::new("python3")
-        .current_dir("..")
+        .current_dir(option_env!("SINOPIA_COMPAT_DIR").unwrap_or(".."))
         .args([
             "-c",
             r#"

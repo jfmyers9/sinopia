@@ -12,7 +12,7 @@ rust_shared_library(
         "//crates/sinopia-core:sinopia_core",
         "//crates/sinopia-fonts:sinopia_fonts",
         "//crates/sinopia-reader:sinopia_reader",
-        "//crates/sinopia-statistics:web",
+        "//crates/sinopia-statistics:portable",
         "//crates/sinopia-storage:web",
         "@web//wasm-bindgen",
     ],
@@ -40,12 +40,18 @@ sh_test(
     data = glob(["*.test.mjs", "public/*"]) + [
         ":web",
         "//:reading_trace",
+        "//:sample_dictionary",
+        "//:tests/conformance/dictionaries.test.mjs",
+        "//platforms/desktop:dictionary_tool",
         "//:sample_book",
         "//crates/sinopia-fonts:faces",
         "//platforms/desktop:reference_renderer",
         "@nodejs//:node_bin",
     ],
-    env = {"SINOPIA_TEST_DESKTOP": "$(rootpath //platforms/desktop:reference_renderer)"},
+    env = {
+        "SINOPIA_TEST_DESKTOP": "$(rootpath //platforms/desktop:reference_renderer)",
+        "SINOPIA_TEST_DICTIONARY": "$(rootpath //platforms/desktop:dictionary_tool)",
+    },
 )
 
 _PLAYWRIGHT = [
