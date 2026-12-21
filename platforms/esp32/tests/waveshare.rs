@@ -176,6 +176,39 @@ fn failed_updates_are_bounded_and_turn_off_the_rail() {
 }
 
 #[test]
+fn tools_hold_consumes_staggered_presses_and_releases() {
+    use sinopia_core::Input;
+    use sinopia_esp32::waveshare::Buttons;
+    let mut keys = Buttons::for_reader();
+    let mut sample = |up, down, count| {
+        (0..count)
+            .filter_map(|_| keys.sample(up, false, down))
+            .collect::<Vec<_>>()
+    };
+    assert!(sample(true, true, 100).is_empty()); // Held at boot
+    for first_up in [true, false] {
+        assert!(sample(false, false, 4).is_empty());
+        assert!(sample(first_up, !first_up, 20).is_empty());
+        assert!(sample(true, true, 2).is_empty());
+        assert!(sample(first_up, !first_up, 1).is_empty()); // Contact bounce
+        assert!(sample(true, true, 80).is_empty());
+        assert_eq!(sample(true, true, 250), [Button::Tools]);
+        assert!(sample(!first_up, first_up, 15).is_empty());
+        assert!(sample(false, false, 4).is_empty());
+        assert!(sample(true, true, 20).is_empty()); // Abandoned chord
+        assert!(sample(first_up, !first_up, 8).is_empty());
+        assert!(sample(false, false, 4).is_empty());
+        assert!(sample(first_up, !first_up, 10).is_empty());
+        let input = if first_up {
+            Input::Previous
+        } else {
+            Input::Next
+        };
+        assert_eq!(sample(false, false, 4), [Button::Page(input)]);
+    }
+}
+
+#[test]
 fn side_buttons_require_a_clean_press_and_release() {
     use sinopia_core::Input;
     use sinopia_esp32::waveshare::Buttons;

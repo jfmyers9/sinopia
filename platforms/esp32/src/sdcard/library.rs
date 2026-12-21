@@ -1,5 +1,5 @@
 //! Five file slots per window, including duplicate copies and damaged EPUBs.
-use super::{Card, Result, Session, book_dir, open_epub};
+use super::{Card, Result, Session, book_dir, card_tools, open_epub};
 use crate::{
     FONT,
     waveshare::{Button, render_screen},
@@ -175,6 +175,8 @@ impl Session<'_> {
             browser.render(frame, self.path())?;
             display.present(frame)?;
             self.browser = Some(browser);
+            let effects = self.policy.changed(Change::Opened);
+            self.acknowledge(self.screen.anchor(), effects);
             return Ok(Change::Opened);
         };
         let selected = browser.shelf.as_ref().and_then(Shelf::selected);
@@ -184,6 +186,7 @@ impl Session<'_> {
                 .is_some_and(|p| book.locations.contains(p))
         });
         match button {
+            Button::Tools => return Ok(Change::None),
             Button::Page(input) => {
                 if !browser.step(input, self.card.as_ref(), self.path.as_deref()) {
                     return Ok(Change::None);
@@ -199,10 +202,14 @@ impl Session<'_> {
                             Ok(Some(screen)) => {
                                 render_screen(&screen, frame)?;
                                 display.present(frame)?;
-                                self.screen = screen;
+                                let root = card.root;
                                 self.path = Some(path.clone());
                                 self.browser = None;
-                                self.remember_book();
+                                self.close_book();
+                                self.screen = screen;
+                                self.policy = Default::default();
+                                self.tools = card_tools(root);
+                                self.presented();
                                 return Ok(Change::Closed);
                             }
                             Ok(None) => println!("SD book changed {}", path.display()),
@@ -220,6 +227,8 @@ impl Session<'_> {
                 render_screen(&self.screen, frame)?;
                 display.present(frame)?;
                 self.browser = None;
+                let effects = self.policy.changed(Change::Closed);
+                self.acknowledge(self.screen.anchor(), effects);
                 return Ok(Change::Closed);
             }
         }

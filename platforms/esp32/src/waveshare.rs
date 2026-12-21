@@ -15,6 +15,7 @@ pub enum Button {
     Page(Input),
     Middle,
     HoldMiddle,
+    Tools,
 }
 
 impl Button {
@@ -28,6 +29,8 @@ impl Button {
             (Self::Middle, true) => Command::Select,
             // Back cancels Aa. In the reader, Exit opens the library.
             (Self::HoldMiddle, _) => Command::Back,
+            // The SD session intercepts this gesture for its tools menu.
+            (Self::Tools, _) => Command::Menu,
         }
     }
 }
@@ -40,11 +43,22 @@ pub struct Buttons {
     samples: u8,
     armed: bool,
     middle_samples: u8,
+    defer_page: bool,
+    pending_page: Option<Input>,
 }
 
 impl Buttons {
     pub const POLL_MS: u64 = 10;
     const HOLD_SAMPLES: u8 = (800 / Self::POLL_MS) as u8 + 1;
+
+    /// On the three-key reader, wait for release before turning. Either
+    /// side of the tools chord can arrive first, even after debounce.
+    pub fn for_reader() -> Self {
+        Self {
+            defer_page: true,
+            ..Self::default()
+        }
+    }
 
     pub fn sample(&mut self, up: bool, middle: bool, down: bool) -> Option<Button> {
         let key = match (up, middle, down) {
@@ -52,17 +66,53 @@ impl Buttons {
             (true, false, false) => Some(Button::Page(Input::Previous)),
             (false, false, true) => Some(Button::Page(Input::Next)),
             (false, true, false) => Some(Button::Middle),
+            (true, false, true) => Some(Button::Tools),
             _ => {
-                // A chord and its staggered release must not turn a page.
-                *self = Self::default();
+                // Ignore any chord involving Middle until a clean release.
+                *self = Self {
+                    defer_page: self.defer_page,
+                    ..Self::default()
+                };
                 return None;
             }
         };
         if key != self.candidate {
+            if self.candidate == Some(Button::Tools) {
+                // Contact bounce can briefly leave just one key down. Restart
+                // the hold timer without turning that key into a page gesture.
+                if matches!(key, Some(Button::Page(_))) {
+                    self.samples = 0;
+                    return None;
+                }
+                self.armed = false;
+            }
             self.candidate = key;
             self.samples = 0;
         }
         self.samples = self.samples.saturating_add(1);
+        if let Some(input) = self.pending_page {
+            match key {
+                Some(Button::Tools) => {
+                    self.pending_page = None;
+                    self.armed = true;
+                }
+                None if self.samples >= 4 => {
+                    self.pending_page = None;
+                    self.armed = true;
+                    return Some(Button::Page(input));
+                }
+                Some(other) if other != Button::Page(input) => self.pending_page = None,
+                _ => return None,
+            }
+        }
+        if key == Some(Button::Tools) {
+            self.middle_samples = 0;
+            if self.armed && self.samples == Self::HOLD_SAMPLES {
+                self.armed = false;
+                return Some(Button::Tools);
+            }
+            return None;
+        }
         // Defer a middle tap until a stable release. Bounce cannot fire a
         // second gesture, and a long hold consumes the tap before release.
         if self.middle_samples != 0 {
@@ -91,6 +141,10 @@ impl Buttons {
                 self.armed = false;
                 if key == Some(Button::Middle) {
                     self.middle_samples = self.samples;
+                } else if self.defer_page
+                    && let Some(Button::Page(input)) = key
+                {
+                    self.pending_page = Some(input);
                 } else {
                     return key;
                 }

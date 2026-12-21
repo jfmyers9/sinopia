@@ -112,12 +112,12 @@ fn run() -> Result<()> {
             std::thread::sleep(std::time::Duration::from_secs(5));
         }
     }
-    session.remember_book();
+    session.presented();
     let keys = board::Keys::open()?;
     #[cfg(feature = "dump-frame")]
     println!("SINOPIA PASS crc32={:08x}", checksum(&frame));
     println!(
-        "READER ready chapter={} page={} size={} up=previous down=next middle=Aa hold=library",
+        "READER ready chapter={} page={} size={} up=previous down=next middle=Aa hold=library up+down=tools",
         session.reader().chapter_index().unwrap_or_default() + 1,
         session.reader().page_number().unwrap_or_default(),
         session.screen().size()
@@ -125,22 +125,31 @@ fn run() -> Result<()> {
     read_buttons(keys, |button| {
         let start = Instant::now();
         let browsing = session.library_open();
-        let change = session.press(&mut frame, &mut display, button)?;
+        let tools = session.tools().active();
+        let change = match button {
+            Some(key) => session.press(&mut frame, &mut display, key)?,
+            None => session.poll_tools(&mut frame, &mut display)?,
+        };
+        let loading = session.tools().loading();
         let action = match change {
             Change::None => {
-                if let Button::Page(input) = button
+                if let Some(Button::Page(input)) = button
                     && !browsing
+                    && !tools
                     && !session.screen().menu_open()
                 {
                     println!("EDGE {input:?}");
                 }
-                return Ok(());
+                return Ok(loading);
             }
+            Change::Opened if session.tools().active() => "TOOLS Opened",
+            Change::Redraw if tools => "TOOLS Redraw",
+            Change::Closed if tools => "TOOLS Closed",
             Change::Opened if session.library_open() => "LIBRARY Opened",
             Change::Redraw if browsing => "LIBRARY Redraw",
             Change::Closed if browsing => "LIBRARY Closed",
-            Change::Exit => return Ok(()),
-            Change::Turned if button == Button::Page(Input::Previous) => "TURN Previous",
+            Change::Exit => return Ok(false),
+            Change::Turned if button == Some(Button::Page(Input::Previous)) => "TURN Previous",
             Change::Turned => "TURN Next",
             Change::Opened => "TYPE Opened",
             Change::Redraw => "TYPE Redraw",
@@ -159,25 +168,26 @@ fn run() -> Result<()> {
             checksum(&frame)
         );
         memory::checkpoint(match change {
+            _ if tools || session.tools().active() => "tools",
             _ if browsing || session.library_open() => "library",
             Change::Turned => "turned",
             Change::Reflow => "reflow",
             _ => "menu",
         });
-        Ok(())
+        Ok(loading)
     })
 }
 
 #[cfg(feature = "waveshare")]
 fn read_buttons(
     keys: board::Keys,
-    on_press: impl FnMut(sinopia_esp32::waveshare::Button) -> Result<()>,
+    mut step: impl FnMut(Option<sinopia_esp32::waveshare::Button>) -> Result<bool>,
 ) -> Result<()> {
     use sinopia_esp32::waveshare::Buttons;
     use std::{
         sync::{
             atomic::{AtomicBool, Ordering},
-            mpsc::sync_channel,
+            mpsc::{RecvTimeoutError, sync_channel},
         },
         thread,
         time::Duration,
@@ -193,7 +203,7 @@ fn read_buttons(
             .name("buttons".into())
             .stack_size(6144)
             .spawn_scoped(scope, move || {
-                let mut buttons = Buttons::default();
+                let mut buttons = Buttons::for_reader();
                 while !stop_requested.load(Ordering::Relaxed) {
                     let (up, middle, down) = keys.pressed();
                     if let Some(input) = buttons.sample(up, middle, down) {
@@ -203,7 +213,25 @@ fn read_buttons(
                 }
             })?;
         memory::checkpoint("buttons");
-        let result = rx.into_iter().try_for_each(on_press);
+        // Sleep until a gesture at rest. During validation, give queued
+        // gestures priority over each new batch, including cancellation.
+        let mut loading = false;
+        let result = loop {
+            let input = if loading {
+                match rx.recv_timeout(Duration::from_millis(1)) {
+                    Ok(key) => Some(key),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => break Ok(()),
+                }
+            } else {
+                let Ok(key) = rx.recv() else { break Ok(()) };
+                Some(key)
+            };
+            match step(input) {
+                Ok(pending) => loading = pending,
+                Err(error) => break Err(error),
+            }
+        };
         stop.store(true, Ordering::Relaxed);
         result
     })

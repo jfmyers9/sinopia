@@ -1,6 +1,7 @@
 //! Reading session on a mounted card. The board owns the mount and the display.
 //! Keep the active book while browsing a bounded window of EPUB metadata.
 mod library;
+mod tools;
 use crate::{
     DEFAULT_SIZE, FONT, sample_screen,
     waveshare::{Button, SIZES, dispatch},
@@ -14,10 +15,11 @@ use alloc::{
 use library::Browser;
 pub use library::Shelf;
 use sinopia_core::{
-    BookId, Display, Frame, ProgressStore, Publication, TextReader, TextStyle,
+    BookId, Display, Frame, ProgressStore, Publication, ReadingPosition, TextReader, TextStyle,
     controls::{Change, ReaderScreen},
 };
-use sinopia_reader::{Limits, Session as ReaderSession};
+use sinopia_device::Tools;
+use sinopia_reader::{Limits, Refresh, Session as ReaderSession};
 use sinopia_storage::{FileProgressStore, ReadSeekReader, fat, library::EpubFiles};
 use std::{
     fs::{self, File},
@@ -35,6 +37,8 @@ const LAST_ID: &str = "Sinopia/last.id";
 
 pub struct Session<'a> {
     policy: ReaderSession,
+    tools: Tools,
+    displayed: Option<ReadingPosition>,
     screen: ReaderScreen<'static>,
     path: Option<PathBuf>,
     card: Option<Card<'a>>,
@@ -44,6 +48,10 @@ pub struct Session<'a> {
 struct Card<'a> {
     root: &'a Path,
     progress: FileProgressStore,
+}
+
+fn card_tools(root: &Path) -> Tools {
+    Tools::new(Some(&root.join("Sinopia")))
 }
 
 impl Card<'_> {
@@ -88,6 +96,8 @@ impl<'a> Session<'a> {
                     checkpoint("restored");
                     return Ok(Self {
                         policy: ReaderSession::default(),
+                        tools: card_tools(storage.root),
+                        displayed: None,
                         screen,
                         path: Some(path),
                         card,
@@ -101,6 +111,8 @@ impl<'a> Session<'a> {
         println!("BOOK bundled sample");
         Ok(Self {
             policy: ReaderSession::default(),
+            tools: Tools::new(None),
+            displayed: None,
             screen: sample_screen(frame, checkpoint)?,
             path: None,
             card,
@@ -161,12 +173,20 @@ impl<'a> Session<'a> {
         if self.library_open() {
             return self.browse(frame, display, button);
         }
+        if self.tools.active() || button == Button::Tools {
+            return self.press_tools(frame, display, button);
+        }
+        let previous = self.screen.anchor();
         let command = button.command(self.screen.menu_open());
         let (change, effects) =
             dispatch(&mut self.policy, &mut self.screen, frame, display, command)?;
         if change == Change::Exit {
             return self.browse(frame, display, button);
         }
+        if effects.refresh == Refresh::None {
+            return Ok(change);
+        }
+        self.acknowledge(previous, effects);
         let (Some(card), Some(_)) = (&mut self.card, &self.path) else {
             return Ok(change);
         };
