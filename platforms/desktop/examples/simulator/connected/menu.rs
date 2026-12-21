@@ -1,8 +1,11 @@
 mod field;
+#[cfg(test)]
+mod review;
 use super::{Device, Key, invalid, panel};
 use sinopia_core::{
     Display, Frame, PixelFormat,
     controls::{Command, move_focus},
+    touch::{Direction, Gesture},
 };
 use std::io;
 
@@ -45,13 +48,14 @@ impl<'a, D: Display<Error = io::Error>> Menu<'a, D> {
         details: &[String],
         items: &[String],
         selected: usize,
-    ) -> io::Result<()> {
-        panel::draw(&mut self.frame, title, details, items, selected)?;
-        self.display.present(&self.frame)
+    ) -> io::Result<panel::Layout> {
+        let layout = panel::draw(&mut self.frame, title, details, items, selected)?;
+        self.display.present(&self.frame)?;
+        Ok(layout)
     }
 
     pub fn status(&mut self, title: &str) -> io::Result<()> {
-        self.show(title, &["Please wait…".into()], &[], 0)
+        self.show(title, &["Please wait…".into()], &[], 0).map(drop)
     }
 
     pub fn note(&mut self, title: &str, message: &str) -> io::Result<()> {
@@ -73,20 +77,35 @@ impl<'a, D: Display<Error = io::Error>> Menu<'a, D> {
             return Err(invalid("Empty menu"));
         }
         let mut selected = 0;
-        self.show(title, details, items, selected)?;
+        let mut layout = self.show(title, details, items, selected)?;
         while let Some(key) = self.keys.next() {
-            let direction = match key {
-                Key::Touch(_) => continue,
+            let focus = match key {
+                Key::Touch(Gesture::Tap(x, y)) => match layout.tap(x, y) {
+                    Some(panel::Hit::Row(index)) => return Ok(Some(index)),
+                    Some(panel::Hit::Back) => return Ok(None),
+                    None => continue,
+                },
+                // Scroll to the nearest hidden row, keeping some context.
+                // With every row visible, move focus one step without activating.
+                Key::Touch(Gesture::Swipe(Direction::Up)) if layout.visible < items.len() => {
+                    (layout.first + layout.visible).min(items.len() - 1)
+                }
+                Key::Touch(Gesture::Swipe(Direction::Down)) if layout.visible < items.len() => {
+                    layout.first.saturating_sub(1)
+                }
                 Key::Back | Key::Connect => return Ok(None),
                 Key::Select => return Ok(Some(selected)),
-                Key::Down | Key::Right => Command::Down,
-                Key::Up | Key::Left => Command::Up,
-                Key::Text(_) | Key::Erase | Key::Menu => continue,
+                Key::Down | Key::Right | Key::Touch(Gesture::Swipe(Direction::Up)) => {
+                    move_focus(selected, items.len(), Command::Down)
+                }
+                Key::Up | Key::Left | Key::Touch(Gesture::Swipe(Direction::Down)) => {
+                    move_focus(selected, items.len(), Command::Up)
+                }
+                Key::Touch(_) | Key::Text(_) | Key::Erase | Key::Menu => continue,
             };
-            let focus = move_focus(selected, items.len(), direction);
             if focus != selected {
                 selected = focus;
-                self.show(title, details, items, selected)?;
+                layout = self.show(title, details, items, selected)?;
             }
         }
         self.ended = true;
@@ -103,7 +122,9 @@ impl<'a, D: Display<Error = io::Error>> Menu<'a, D> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Key::{Back, Connect, Down, Select};
+    use Direction::{Left, Up};
+    use Gesture::{Hold, Swipe, Tap};
+    use Key::{Back, Connect, Down, Select, Touch};
     struct TestPanel(usize);
     impl Display for TestPanel {
         type Error = io::Error;
@@ -140,6 +161,18 @@ mod tests {
             vec![Down],
             vec![Down, Back],
             vec![Down, Connect],
+            vec![Touch(Tap(240, 125))],
+            vec![Touch(Tap(240, 780)), Down, Select],
+            vec![Touch(Swipe(Up))],
+            vec![
+                Touch(Tap(240, 30)),
+                Touch(Tap(240, 85)),
+                Touch(Tap(240, 200)),
+                Touch(Tap(9, 175)),
+                Touch(Hold(240, 175)),
+                Touch(Swipe(Left)),
+                Select,
+            ],
         ] {
             let mut keys = keys.into_iter();
             let mut display = TestPanel(0);
@@ -149,6 +182,32 @@ mod tests {
                     .confirm("Confirm", "The Tide Clock", "Push local")
                     .unwrap()
             );
+        }
+    }
+
+    #[test]
+    fn tap_any_visible_catalog_entry_after_scrolling_either_way() {
+        let items: Vec<_> = (0..35).map(|i| format!("Book {i}")).collect();
+        let next = Touch(Swipe(Up));
+        let prev = Touch(Swipe(Direction::Down));
+        let top = Touch(Tap(240, 85));
+        let bottom = Touch(Tap(240, 735));
+        // Fourteen visible rows in portrait. After the first upward swipe,
+        // entry 14 is focused and entries 7 through 20 are visible.
+        for (keys, expected) in [
+            (vec![bottom], 13),
+            (vec![next, top], 7),
+            (vec![next, bottom], 20),
+            (vec![next, next, next, bottom], 34),
+            (vec![next, prev, top], 0),
+            (vec![next, prev, bottom], 13),
+            (vec![next, Select], 14),
+        ] {
+            let mut keys = keys.into_iter();
+            let mut display = TestPanel(0);
+            let mut menu = Menu::new(Device::X4Pro, &mut display, &mut keys).unwrap();
+            assert_eq!(menu.pick("Catalog", &[], &items).unwrap(), Some(expected));
+            assert_eq!(keys.next(), None);
         }
     }
 }

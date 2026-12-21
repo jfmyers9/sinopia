@@ -96,13 +96,46 @@ fn band(frame: &mut Frame, margin: usize, top: usize, height: usize) {
     }
 }
 
+/// Geometry from this render, after wrapping or clipping the details. All
+/// rows have the same height, including titles that needed a second line.
+pub(super) struct Layout {
+    inset: usize,
+    width: usize,
+    height: usize,
+    footer: usize,
+    top: usize,
+    row: usize,
+    pub first: usize,
+    pub visible: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Hit {
+    Row(usize),
+    Back,
+}
+
+impl Layout {
+    pub fn tap(&self, x: u16, y: u16) -> Option<Hit> {
+        let (x, y) = (usize::from(x), usize::from(y));
+        if self.visible == 0 || !(self.inset..self.width - self.inset).contains(&x) {
+            return None;
+        }
+        if (self.footer..self.height).contains(&y) {
+            return Some(Hit::Back);
+        }
+        let offset = y.checked_sub(self.top)? / self.row;
+        (offset < self.visible).then_some(Hit::Row(self.first + offset))
+    }
+}
+
 pub fn draw(
     frame: &mut Frame,
     title: &str,
     details: &[String],
     items: &[String],
     selected: usize,
-) -> io::Result<()> {
+) -> io::Result<Layout> {
     let unit = frame.width().min(frame.height()) / 24;
     if unit < 20 || (!items.is_empty() && selected >= items.len()) {
         return Err(io::Error::new(
@@ -160,10 +193,21 @@ pub fn draw(
     let first = selected
         .saturating_sub(rows / 2)
         .min(items.len().saturating_sub(rows));
-    for (offset, item) in items[first..].iter().take(rows).enumerate() {
+    let layout = Layout {
+        inset: unit / 2,
+        width: frame.width(),
+        height: frame.height(),
+        footer,
+        top: y,
+        row,
+        first,
+        visible: rows.min(items.len()),
+    };
+    for (offset, item) in items[first..].iter().take(layout.visible).enumerate() {
+        let y = layout.top + offset * layout.row;
         let focused = first + offset == selected;
         if focused {
-            band(frame, unit / 2, y, row);
+            band(frame, layout.inset, y, row);
         }
         let text = clean(item);
         let mut label = Label::new(&text, width, row / 2, 1)?;
@@ -172,16 +216,15 @@ pub fn draw(
             label = Label::new(&text, width, row * 2 / 5, 2)?;
         }
         label.paint(frame, y, row, focused);
-        y += row;
     }
     band(frame, unit, footer, (unit / 14).max(1));
     let hint = match items.len() {
         0 => "Q  Quit".to_owned(),
-        1 => "Select     Back".to_owned(),
-        count => format!("{} / {count}     ↑↓ Move     Select     Back", selected + 1),
+        1 => "Back".to_owned(),
+        count => format!("Back     ·     {} / {count}", selected + 1),
     };
     Label::new(&hint, width, unit * 9 / 10, 1)?.paint(frame, footer, unit * 2, false);
-    Ok(())
+    Ok(layout)
 }
 
 #[cfg(test)]
@@ -239,8 +282,14 @@ mod tests {
             let original = frame.pixels().as_ptr();
             let mut previous = 0;
             for selected in 0..items.len() {
-                draw(&mut frame, "Review progress", &details, &items, selected).unwrap();
+                let layout =
+                    draw(&mut frame, "Review progress", &details, &items, selected).unwrap();
                 let band = focus(&frame);
+                // Use actual ink to probe both edges of the selected row.
+                for y in [band.start, band.end - 1] {
+                    assert_eq!(layout.tap(width / 2, y as u16), Some(Hit::Row(selected)));
+                }
+                assert_eq!(layout.tap(width / 2, height - 1), Some(Hit::Back));
                 assert!(band.start >= previous);
                 previous = band.end;
                 let unit = frame.width().min(frame.height()) / 24;
@@ -313,7 +362,11 @@ mod tests {
         for (width, height, format) in PROFILES {
             let mut frame = Frame::with_format(width, height, format, usize::MAX).unwrap();
             let measured = allocation_counter::measure(|| {
-                draw(&mut frame, &long, &details, &items, 0).unwrap();
+                let layout = draw(&mut frame, &long, &details, &items, 0).unwrap();
+                let band = focus(&frame);
+                assert_eq!(layout.tap(width / 2, (band.start - 1) as u16), None);
+                assert_eq!(layout.tap(width / 2, band.start as u16), Some(Hit::Row(0)));
+                assert_eq!(layout.tap(width / 2, band.end as u16), Some(Hit::Row(1)));
             });
             println!("{width} × {height} peak {} bytes", measured.bytes_max);
             assert_eq!(measured.bytes_current, 0);
@@ -331,7 +384,7 @@ mod tests {
     #[test]
     fn status_only_has_no_selected_row_and_invalid_selections_fail_closed() {
         let mut frame = Frame::with_format(480, 800, Mono1, 48_000).unwrap();
-        draw(
+        let status = draw(
             &mut frame,
             "Connecting",
             &["Checking catalog…".into()],
@@ -339,10 +392,36 @@ mod tests {
             0,
         )
         .unwrap();
-        assert!((0..800).all(|y| frame.gray_at(15, y) == 255));
+        assert!(
+            (0..800).all(|y| frame.gray_at(15, y) == 255 && status.tap(240, y as u16).is_none())
+        );
         assert!(frame.pixels().contains(&0));
         assert!(draw(&mut frame, "Review", &[], &["Keep".into()], usize::MAX).is_err());
         let mut tiny = Frame::new(40, 40, 1600).unwrap();
         assert!(draw(&mut tiny, "Connect", &[], &[], 0).is_err());
+    }
+
+    #[test]
+    fn wrapped_details_move_the_tap_targets_and_clipped_rows_share_the_band_height() {
+        let mut frame = Frame::with_format(480, 800, Mono1, 48_000).unwrap();
+        let items = ["Cancel".into(), "W".repeat(200)];
+        let details = ["Only sign in to a server you trust. Passwords are not saved.".into()];
+        let layout = draw(&mut frame, "Sign-in", &details, &items, 1).unwrap();
+        assert_eq!(focus(&frame), 180..230);
+        for y in 0..800 {
+            let expected = match y {
+                130..180 => Some(Hit::Row(0)),
+                180..230 => Some(Hit::Row(1)),
+                760..800 => Some(Hit::Back),
+                _ => None,
+            };
+            for x in [10, 240, 469] {
+                assert_eq!(layout.tap(x, y), expected, "at {x},{y}");
+            }
+            for x in [0, 9, 470, 480, u16::MAX] {
+                assert_eq!(layout.tap(x, y), None);
+            }
+        }
+        assert_eq!(layout.tap(240, 800), None);
     }
 }
