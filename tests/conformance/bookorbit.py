@@ -50,6 +50,7 @@ class Service(BaseHTTPRequestHandler):
         auth = self.headers.get("Authorization")
         user = self.headers.get("X-Auth-User")
         key = self.headers.get("X-Auth-Key")
+        self.server.credentials.append(any(v is not None for v in (auth, user, key)))
         self.server.calls.append((self.command, self.path))
         if book_service:
             allowed = auth == BASIC and user is None and key is None
@@ -147,6 +148,7 @@ class Trial:
 def trial(device):
     with TemporaryDirectory() as folder, HTTPServer(("127.0.0.1", 0), Service) as server:
         server.calls = []
+        server.credentials = []
         server.bad_auth = server.stale = False
         server.remote = dict(document=DIGEST, progress=REMOTE, percentage=0.01, timestamp=100)
         thread = Thread(target=server.serve_forever, args=(0.02,))
@@ -181,7 +183,7 @@ class BookOrbit(unittest.TestCase):
     def test_search_cancel_and_failed_display(self):
         with trial("x4-pro") as session:
             # First row is the acquisition, second row is advertised search.
-            keys = BROWSE + " down select down down down select select select"
+            keys = BROWSE + " down select menu down down down down down down select select select"
             self.assertEqual(session.run(keys), [("GET", CATALOG), ("GET", "/search?q=a")])
             self.assertEqual(session.run(BROWSE + " select select"), [("GET", CATALOG)])
             self.assertEqual(session.run(DOWNLOAD, extra=["--fail-frame", "5"], fail=True),

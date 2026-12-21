@@ -22,9 +22,10 @@ jobs:
       - run: cargo test --locked -p sinopia --example simulator
       - run: cargo build --locked -p sinopia --example simulator
       - run: python3 -B tests/conformance/simulator.py -v
-      - run: cargo test --locked -p sinopia --features networking --example simulator
-      - run: cargo build --locked -p sinopia --features networking --example simulator
       - run: python3 -B tests/conformance/bookorbit.py -v
+      - run: python3 -B tests/conformance/setup.py -v
+      - name: Check the opt-out window build
+        run: cargo test --locked -p sinopia --no-default-features --features window --example simulator
       - run: cargo test --locked -p sinopia --no-default-features --example dictionary
       - run: python3 -B -m unittest discover -s tools/dictionaries -v
       - run: cargo test --locked -p sinopia --all-features --lib --test networking

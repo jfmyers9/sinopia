@@ -92,49 +92,10 @@ impl<'a, D: Display<Error = io::Error>> Menu<'a, D> {
         Ok(None)
     }
 
-    // Button-only editor. Bounded input and explicit submit, never a request
-    // per keystroke. Back from a letter group retains the previous text.
     pub fn query(&mut self) -> io::Result<Option<String>> {
-        const GROUPS: [&str; 6] = ["abcdef", "ghijkl", "mnopqr", "stuvwx", "yz0123", "456789"];
-        let rows = [
-            "Search",
-            "Space",
-            "Delete",
-            "a b c d e f",
-            "g h i j k l",
-            "m n o p q r",
-            "s t u v w x",
-            "y z 0 1 2 3",
-            "4 5 6 7 8 9",
-        ]
-        .map(String::from);
-        let mut text = String::new();
-        while !self.ended {
-            let prompt = [format!("{}_", text)];
-            match self.pick("Search catalog", &prompt, &rows)? {
-                None => break,
-                Some(0) if !text.trim().is_empty() => return Ok(Some(text)),
-                Some(0) => self.note(
-                    "Search catalog",
-                    "Choose letters to enter a title or author.",
-                )?,
-                Some(2) => {
-                    text.pop();
-                }
-                Some(_) if text.len() == 32 => {
-                    self.note("Search catalog", "Limit of 32 characters.")?
-                }
-                Some(1) => text.push(' '),
-                Some(index) => {
-                    let letters: Vec<_> =
-                        GROUPS[index - 3].chars().map(|c| c.to_string()).collect();
-                    if let Some(i) = self.pick("Add letter", &prompt, &letters)? {
-                        text.push_str(&letters[i]);
-                    }
-                }
-            }
-        }
-        Ok(None)
+        Ok(self
+            .edit("Search catalog", "", false, 32)?
+            .filter(|text| !text.trim().is_empty()))
     }
 }
 
@@ -152,18 +113,22 @@ mod tests {
     }
 
     #[test]
-    fn submit_after_editing_and_backing_out_of_a_letter_group() {
-        let group = [Down, Down, Down, Select];
-        let mut keys = group
-            .into_iter()
-            .chain([Select, Down, Select, Down, Down, Select])
-            .chain(group)
-            .chain([Back])
-            .chain(group)
-            .chain([Down, Select, Select]);
-        let mut display = TestPanel(0);
-        let mut menu = Menu::new(Device::Waveshare, &mut display, &mut keys).unwrap();
-        assert_eq!(menu.query().unwrap().as_deref(), Some("ab"));
+    fn search_accepts_keyboard_input_and_requires_explicit_submit() {
+        use Key::{Erase, Text};
+        for (input, expected) in [
+            (
+                vec![Text('c'), Text('q'), Erase, Text('m'), Select],
+                Some("cm"),
+            ),
+            (vec![Text('a'), Back], None),
+            (vec![Text('a')], None),
+            (vec![Text(' '), Select], None),
+        ] {
+            let mut keys = input.into_iter();
+            let mut display = TestPanel(0);
+            let mut menu = Menu::new(Device::Waveshare, &mut display, &mut keys).unwrap();
+            assert_eq!(menu.query().unwrap().as_deref(), expected);
+        }
     }
 
     #[test]

@@ -98,7 +98,8 @@ cargo run --locked -p sinopia --example simulator -- [OPTIONS]
   --frames DIR                         Write script frames as PGM files in a new directory
   --fail-frame N                       Reject script presentation N (1 = initial frame)
 
-Press C for BookOrbit setup or use the connect script key in a networking build.
+Standard build: click BookOrbit or press C to set up a server and sign in.
+For automation, use the connect script key and optional launch settings.
   --bookorbit ORIGIN                   Trusted BookOrbit HTTPS origin
   --passages FILE.tsv                  Optional client-verified passage map
 

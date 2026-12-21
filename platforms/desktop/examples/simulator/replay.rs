@@ -9,21 +9,44 @@ use std::{
 };
 
 pub fn parse(script: &str) -> io::Result<Vec<Key>> {
-    script
-        .split_whitespace()
-        .map(|key| match key {
-            "up" => Ok(Key::Up),
-            "down" => Ok(Key::Down),
-            "left" => Ok(Key::Left),
-            "right" => Ok(Key::Right),
-            "select" => Ok(Key::Select),
-            "back" => Ok(Key::Back),
+    let mut keys = Vec::new();
+    for key in script.split_whitespace() {
+        keys.push(match key {
+            "up" => Key::Up,
+            "down" => Key::Down,
+            "left" => Key::Left,
+            "right" => Key::Right,
+            "select" => Key::Select,
+            "back" => Key::Back,
+            "menu" => Key::Menu,
             #[cfg(feature = "networking")]
-            "connect" => Ok(Key::Connect),
-            "menu" => Ok(Key::Menu),
-            _ => Err(invalid(format!("Unknown simulator key {key:?}"))),
-        })
-        .collect()
+            "connect" => Key::Connect,
+            #[cfg(feature = "networking")]
+            "input" => {
+                // Never put account values in process arguments or accept
+                // echoed interactive input. Only test fixtures use this path.
+                use std::io::{IsTerminal, Read};
+                let stdin = io::stdin();
+                if stdin.is_terminal() {
+                    return Err(invalid("Replay input requires a pipe"));
+                }
+                keys.extend(input_line(stdin.lock().take(2049))?.chars().map(Key::Text));
+                continue;
+            }
+            _ => return Err(invalid("Unknown simulator key")),
+        });
+    }
+    Ok(keys)
+}
+
+#[cfg(feature = "networking")]
+fn input_line(mut source: impl std::io::BufRead) -> io::Result<String> {
+    let mut line = String::new();
+    source.read_line(&mut line)?;
+    if line.pop() != Some('\n') || line.chars().any(char::is_control) {
+        return Err(invalid("Expected a single line of replay text"));
+    }
+    Ok(line)
 }
 
 fn write_pgm(frame: &Frame, mut out: impl Write) -> io::Result<()> {
@@ -138,6 +161,15 @@ mod tests {
             assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
             assert!(!frames.exists());
         }
+    }
+
+    #[test]
+    #[cfg(feature = "networking")]
+    fn replay_rejects_truncated_input_and_redacts_text() {
+        assert!(input_line(&b"truncated"[..]).is_err());
+        assert!(input_line(&b"line\tbreak\n"[..]).is_err());
+        assert_eq!(input_line(&b"with spaces\n"[..]).unwrap(), "with spaces");
+        assert_eq!(format!("{:?}", Key::Text('q')), "Text(redacted)");
     }
 
     #[test]

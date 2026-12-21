@@ -3,13 +3,16 @@
 mod books;
 mod catalog;
 mod config;
+#[cfg(test)]
+mod lifecycle;
 mod menu;
 mod panel;
 mod preferences;
+mod setup;
 mod sync;
 
 use super::{Device, Key, invalid, kindle, sd};
-use config::{Config, SERVICE};
+use config::{Config, Login};
 pub use config::{cancel, configure};
 use menu::Menu;
 use sinopia_core::Display;
@@ -24,6 +27,9 @@ pub fn run(
     display: &mut impl Display<Error = io::Error>,
     mut keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
+    let loaded = Config::load(root);
+    let mut unreadable = loaded.is_err();
+    let mut service = loaded.unwrap_or_default();
     let mut next: Option<PathBuf> = None;
     loop {
         let mut connect = false;
@@ -45,16 +51,16 @@ pub fn run(
             return Ok(());
         }
         let mut menu = Menu::new(device, display, &mut keys)?;
-        next = match SERVICE.get() {
-            Some(config) => visit(&mut menu, root, device, config)?,
-            None => {
-                menu.note(
-                    "BookOrbit",
-                    "Start with --bookorbit and a trusted HTTPS origin.",
-                )?;
-                None
-            }
-        };
+        if unreadable {
+            menu.note(
+                "Settings unavailable",
+                "Cannot read the saved address. You can still set up a session.",
+            )?;
+            unreadable = false;
+        }
+        if !menu.ended() {
+            next = visit(&mut menu, root, device, &mut service)?;
+        }
         if menu.ended() {
             return Ok(());
         }
@@ -65,11 +71,27 @@ fn visit<D: Display<Error = io::Error>>(
     menu: &mut Menu<D>,
     root: &Path,
     device: Device,
-    config: &Config,
+    service: &mut Option<Config>,
 ) -> io::Result<Option<PathBuf>> {
     while !menu.ended() {
-        let options = ["Browse OPDS", "Review KOReader sync", "Return to reader"].map(String::from);
-        match menu.pick("BookOrbit", std::slice::from_ref(&config.origin), &options)? {
+        let Some(config) = service else {
+            setup::welcome(menu, root, service)?;
+            if service.is_none() {
+                break;
+            }
+            continue;
+        };
+        let options = [
+            "Browse OPDS",
+            "Review KOReader sync",
+            "Account settings",
+            "Return to reader",
+        ]
+        .map(String::from);
+        let mut details = setup::address(&config.origin);
+        details.push(format!("OPDS · {}", config.opds.status()));
+        details.push(format!("KOReader · {}", config.sync.status()));
+        match menu.pick("BookOrbit", &details, &options)? {
             Some(0) => {
                 if let Some(path) = browse(menu, root, config)? {
                     return Ok(Some(path));
@@ -80,6 +102,7 @@ fn visit<D: Display<Error = io::Error>>(
                     return Ok(Some(path));
                 }
             }
+            Some(2) => setup::settings(menu, root, service)?,
             _ => break,
         }
     }
@@ -89,11 +112,31 @@ fn visit<D: Display<Error = io::Error>>(
 fn browse<D: Display<Error = io::Error>>(
     menu: &mut Menu<D>,
     root: &Path,
-    config: &Config,
+    config: &mut Config,
 ) -> io::Result<Option<PathBuf>> {
     menu.status("Opening catalog")?;
-    let mut browser = match catalog::Browser::open(&config.origin, &config.cancel) {
+    let mut browser = match config.catalog() {
         Ok(browser) => browser,
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            let options = ["Sign in to OPDS", "Back"].map(String::from);
+            if menu.pick(
+                "Sign-in required",
+                &["Use your BookOrbit OPDS credentials.".into()],
+                &options,
+            )? != Some(0)
+                || !setup::sign_in(menu, config, setup::Service::Catalog)?
+            {
+                return Ok(None);
+            }
+            menu.status("Opening catalog")?;
+            match config.catalog() {
+                Ok(browser) => browser,
+                Err(error) => {
+                    menu.note("Catalog unavailable", &error.to_string())?;
+                    return Ok(None);
+                }
+            }
+        }
         Err(error) => {
             menu.note("Catalog unavailable", &error.to_string())?;
             return Ok(None);
@@ -142,7 +185,7 @@ fn review<D: Display<Error = io::Error>>(
     menu: &mut Menu<D>,
     root: &Path,
     device: Device,
-    config: &Config,
+    config: &mut Config,
 ) -> io::Result<Option<PathBuf>> {
     menu.status("Checking saved books")?;
     let books = match books::saved(root) {
@@ -161,6 +204,18 @@ fn review<D: Display<Error = io::Error>>(
         return Ok(None);
     };
     let (name, path) = &books[i];
+    if matches!(config.sync, Login::SignedOut) {
+        let choices = ["Sign in to KOReader", "Back"].map(String::from);
+        if menu.pick(
+            "Sign-in required",
+            &["Use your progress account, separate from OPDS.".into()],
+            &choices,
+        )? != Some(0)
+            || !setup::sign_in(menu, config, setup::Service::Progress)?
+        {
+            return Ok(None);
+        }
+    }
     menu.status("Comparing progress")?;
     let mut ask = |details: &[String], options: &[&str]| {
         let labels: Vec<_> = options.iter().copied().map(String::from).collect();
@@ -171,15 +226,30 @@ fn review<D: Display<Error = io::Error>>(
         }
         Ok(0)
     };
-    let message = sync::review(
-        &config.origin,
-        path,
-        &root.join("Sinopia"),
-        !device.is_kindle(),
-        config.map.as_deref(),
-        &config.cancel,
-        &mut ask,
-    )?;
+    let message = if let Some(credentials) = config.sync.pair() {
+        sync::review_account(
+            &config.origin,
+            path,
+            &root.join("Sinopia"),
+            !device.is_kindle(),
+            config.map.as_deref(),
+            &config.cancel,
+            credentials,
+            &mut ask,
+        )?
+    } else if matches!(config.sync, Login::FromLaunch) {
+        sync::review(
+            &config.origin,
+            path,
+            &root.join("Sinopia"),
+            !device.is_kindle(),
+            config.map.as_deref(),
+            &config.cancel,
+            &mut ask,
+        )?
+    } else {
+        return Ok(None);
+    };
     if !menu.ended() {
         menu.note("KOReader sync", &message)?;
     }

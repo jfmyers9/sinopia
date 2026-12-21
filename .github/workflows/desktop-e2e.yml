@@ -32,9 +32,12 @@ jobs:
             "$RUNNER_TEMP/sinopia-desktop-e2e/simulator"
       - name: Present a BookOrbit download and progress review on the virtual display
         run: |
-          cargo build --locked -p sinopia --features networking --example simulator
           SINOPIA_TEST_WINDOW=1 xvfb-run -a -s '-screen 0 1024x1000x24' \
             python3 -B tests/conformance/bookorbit.py -v BookOrbit.test_native
+      - name: Enter BookOrbit settings with real window input
+        run: |
+          xvfb-run -a -s '-screen 0 1024x1000x24' \
+            python3 -B tests/conformance/setup.py -v Setup.test_keyboard
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
