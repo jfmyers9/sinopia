@@ -73,6 +73,7 @@ pub struct Library {
     shelf: EpubShelf<5>,
     host: FileHost,
     tools: ReadingTools,
+    initial: Option<PathBuf>,
 }
 
 impl Library {
@@ -82,7 +83,50 @@ impl Library {
             shelf: EpubShelf::open_recent(books, state)?,
             host: FileHost::new(state),
             tools: ReadingTools::new(state),
+            initial: None,
         })
+    }
+
+    /// Start the next run directly in one visible EPUB under `books`. The
+    /// importer may return an absolute path even for a relative library.
+    /// Keep the recent-aware shelf cursor so Back returns to this exact row.
+    /// After resolving recents, finding the path can scan the directory once
+    /// more, one five-file window at a time. Input resumes after presentation.
+    pub fn open_book(books: &Path, state: &Path, book: &Path) -> io::Result<Self> {
+        let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "Expected a local EPUB");
+        let name = book.file_name().ok_or_else(invalid)?;
+        let parent = book.parent().ok_or_else(invalid)?;
+        if !books.symlink_metadata()?.is_dir()
+            || (parent != books && parent != books.canonicalize()?)
+            || name.as_encoded_bytes().starts_with(b".")
+            || !book
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
+        {
+            return Err(invalid());
+        }
+        let metadata = book.symlink_metadata()?;
+        if !metadata.is_file() {
+            return Err(invalid());
+        }
+        #[cfg(unix)]
+        if std::os::unix::fs::MetadataExt::nlink(&metadata) != 1 {
+            return Err(invalid());
+        }
+
+        let path = books.join(name);
+        let mut library = Self::open(books, state)?;
+        // A row can group multiple copies. Match the path, never just the ID.
+        while let Some(row) = library.shelf.selected() {
+            if row.locations.contains(&path) {
+                library.initial = Some(path);
+                return Ok(library);
+            }
+            if !library.shelf.step(Input::Next)? {
+                break;
+            }
+        }
+        Err(io::ErrorKind::NotFound.into())
     }
 
     /// Observe acknowledged reading events in the order delivered to the tools.
@@ -157,13 +201,15 @@ impl Library {
         Ok(())
     }
 
-    // The directory can change after enumeration. Only hand the reader a
-    // checked publication, trying another copy if this one disappeared.
-    fn selected(&self, limits: &Limits) -> Option<Publication<'static>> {
+    // Recheck identity after discovery. Ordinary shelf selections can try
+    // another copy, but a direct open must use the supplied file.
+    fn selected(&self, limits: &Limits, exact: Option<&Path>) -> Option<Publication<'static>> {
         let row = self.shelf.selected()?;
         let id = row.id?;
         row.locations.iter().find_map(|path| {
-            if !path.symlink_metadata().ok()?.is_file() {
+            if exact.is_some_and(|target| path != target)
+                || !path.symlink_metadata().ok()?.is_file()
+            {
                 return None;
             }
             let file = FileReader::from(File::open(path).ok()?);
@@ -172,7 +218,8 @@ impl Library {
         })
     }
 
-    /// Start at the shelf and return the last displayed reading anchor, if any.
+    /// Start at the shelf or the book requested by `open_book`.
+    /// Return the last displayed reading anchor, if any.
     /// Back from reading returns to the selected row. EOF keeps the last frame.
     pub fn run<D: Display>(
         &mut self,
@@ -199,7 +246,15 @@ impl Library {
         let mut frame = limits
             .frame(profile.width, profile.height)
             .map_err(Error::Frame)?;
-        // A new run starts at the shelf even after EOF or a failed modal refresh.
+        let mut pending = match self.initial.take() {
+            Some(path) => Some(self.selected(limits, Some(&path)).ok_or_else(|| {
+                Error::Store(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Cannot open the selected EPUB",
+                ))
+            })?),
+            None => None,
+        };
         let mut actions = Actions::new(self.tools.root());
         actions.refresh(&self.shelf);
         let mut statuses = self.statuses();
@@ -207,6 +262,28 @@ impl Library {
         let mut message = None;
         let mut redraw = true;
         loop {
+            if let Some(book) = pending.take() {
+                let (anchor, end) = profile.read(
+                    book,
+                    font,
+                    &mut frame,
+                    display,
+                    Context {
+                        host: &mut self.host,
+                        library: Some(LibraryContext {
+                            tools: &mut self.tools,
+                            shelf: &self.shelf,
+                            save_typography: typography::save,
+                        }),
+                    },
+                    &mut commands,
+                )?;
+                last = Some(anchor);
+                if matches!(end, End::InputEnded) {
+                    break;
+                }
+                statuses = self.statuses();
+            }
             if redraw {
                 self.draw(&mut frame, font, message.take(), &actions, &statuses)
                     .map_err(|e| Error::Book(EpubError::Layout(e)))?;
@@ -226,30 +303,11 @@ impl Library {
                 Command::Select => {
                     if self.shelf.selected().is_none() {
                         false
-                    } else if let Some(book) = self.selected(limits) {
-                        let (anchor, end) = profile.read(
-                            book,
-                            font,
-                            &mut frame,
-                            display,
-                            Context {
-                                host: &mut self.host,
-                                library: Some(LibraryContext {
-                                    tools: &mut self.tools,
-                                    shelf: &self.shelf,
-                                    save_typography: typography::save,
-                                }),
-                            },
-                            &mut commands,
-                        )?;
-                        last = Some(anchor);
-                        if matches!(end, End::InputEnded) {
-                            break;
-                        }
-                        statuses = self.statuses();
-                        true
                     } else {
-                        message = Some("Cannot open book. Check files and restart.");
+                        pending = self.selected(limits, None);
+                        if pending.is_none() {
+                            message = Some("Cannot open book. Check files and restart.");
+                        }
                         true
                     }
                 }
