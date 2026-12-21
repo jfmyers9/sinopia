@@ -1,2 +1,7 @@
 # Apple's C++ helpers otherwise select 10.11, below Rust's macOS minimum.
 build --macos_minimum_os=11.0
+
+# Optional local Xtensa builds use espup, rustup, ldproxy and Espressif QEMU.
+build:esp --action_env=HOME --action_env=PATH --action_env=LIBCLANG_PATH
+build:esp --action_env=SINOPIA_ESP_TOOLS
+test:esp --test_env=PATH

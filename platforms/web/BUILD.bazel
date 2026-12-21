@@ -42,10 +42,10 @@ sh_test(
         "//:reading_trace",
         "//:sample_book",
         "//crates/sinopia-fonts:faces",
-        "//platforms/desktop:web_reference",
+        "//platforms/desktop:reference_renderer",
         "@nodejs//:node_bin",
     ],
-    env = {"SINOPIA_TEST_DESKTOP": "$(rootpath //platforms/desktop:web_reference)"},
+    env = {"SINOPIA_TEST_DESKTOP": "$(rootpath //platforms/desktop:reference_renderer)"},
 )
 
 _PLAYWRIGHT = [

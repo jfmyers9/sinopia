@@ -26,3 +26,9 @@ rust_library(
         "@crates//crc32fast",
     ],
 )
+
+filegroup(
+    name = "firmware_sources",
+    srcs = ["Cargo.toml"] + glob(["src/**/*.rs"]),
+    visibility = ["//platforms/esp32/firmware:__pkg__"],
+)

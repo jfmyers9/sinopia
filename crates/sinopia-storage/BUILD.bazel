@@ -29,3 +29,18 @@ rust_library(
         "@web//wasm-bindgen",
     ],
 )
+
+filegroup(
+    name = "firmware_sources",
+    srcs = ["Cargo.toml"] + glob(["src/**/*.rs"]),
+    visibility = ["//platforms/esp32/firmware:__pkg__"],
+)
+
+rust_library(
+    name = "portable",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "sinopia_storage",
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//platforms/esp32:__pkg__"],
+    deps = ["//crates/sinopia-core:sinopia_core"],
+)

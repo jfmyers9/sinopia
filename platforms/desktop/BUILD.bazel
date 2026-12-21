@@ -109,7 +109,7 @@ rust_test(
     compile_data = ["//:sample_book"],
     rustc_flags = _FLAGS,
     deps = _READER + _TEST_DEPS + [
-        "//platforms/esp32:sinopia_esp32",
+        "//platforms/esp32:sdcard",
         "//platforms/kindle:filesystem",
     ],
 )
@@ -121,7 +121,7 @@ rust_test(
     data = _FIXTURES,
     rustc_env = {"CARGO_MANIFEST_DIR": "platforms/desktop"},
     rustc_flags = _FLAGS,
-    deps = _COMMON + ["@desktop//allocation-counter"],
+    deps = _COMMON + ["//crates/sinopia-device:sinopia_device", "@desktop//allocation-counter"],
 )
 
 cli_test(
@@ -238,10 +238,14 @@ sh_test(
 )
 
 filegroup(
-    name = "web_reference",
+    name = "reference_renderer",
     testonly = True,
     srcs = [":sinopia_headless"],
-    visibility = ["//platforms/web:__pkg__"],
+    visibility = [
+        "//platforms/esp32:__pkg__",
+        "//platforms/kindle:__pkg__",
+        "//platforms/web:__pkg__",
+    ],
 )
 
 filegroup(

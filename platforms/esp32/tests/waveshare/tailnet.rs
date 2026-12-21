@@ -45,7 +45,11 @@ fn staged_tide_clock() {
         // Ordinary cargo tests use a file on disk too. The verifier requires
         // an external input and never retries a failed copy with the sample.
         let source = external.as_ref().map(PathBuf::from).unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/the-tide-clock.epub")
+            // Only the built-in fixture may be a Bazel runfiles link.
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../examples/the-tide-clock.epub")
+                .canonicalize()
+                .unwrap()
         });
         assert!(source.symlink_metadata().unwrap().is_file());
         copy_to_card(&source, &partial, EPUB.len() / 2);

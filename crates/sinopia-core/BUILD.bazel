@@ -31,6 +31,7 @@ filegroup(
     testonly = True,
     srcs = ["tests/fixtures/LiberationSerif-Regular.ttf"],
     visibility = [
+        "//crates/sinopia-device:__pkg__",
         "//crates/sinopia-reader:__pkg__",
         "//platforms/kindle:__pkg__",
     ],
@@ -44,4 +45,17 @@ rust_test(
         ":test_font",
         "tests/fixtures/the-tide-clock.epub",
     ],
+)
+
+filegroup(
+    name = "firmware_sources",
+    srcs = ["Cargo.toml", "//vendor/tinyzip:firmware_sources"] + glob(["src/**/*.rs"]),
+    visibility = ["//platforms/esp32/firmware:__pkg__"],
+)
+
+filegroup(
+    name = "test_epub",
+    testonly = True,
+    srcs = ["tests/fixtures/the-tide-clock.epub"],
+    visibility = ["//crates/sinopia-device:__pkg__"],
 )

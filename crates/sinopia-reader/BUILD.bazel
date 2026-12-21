@@ -56,3 +56,9 @@ rust_library(
     visibility = ["//tools/koreader/kosync:__pkg__"],
     deps = ["//crates/sinopia-core:sinopia_core"],
 )
+
+filegroup(
+    name = "firmware_sources",
+    srcs = ["Cargo.toml"] + glob(["src/**/*.rs"]),
+    visibility = ["//platforms/esp32/firmware:__pkg__"],
+)

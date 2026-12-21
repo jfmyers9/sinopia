@@ -1,4 +1,5 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 rust_library(
     name = "sinopia_kindle",
@@ -63,4 +64,51 @@ rust_binary(
         "//crates/sinopia-fonts:sinopia_fonts",
         "//crates/sinopia-reader:sinopia_reader",
     ],
+)
+
+rust_binary(
+    name = "paperwhite",
+    srcs = ["examples/paperwhite.rs"],
+    compile_data = ["//:sample_book"],
+    rustc_flags = ["-Funsafe-code"],
+    deps = [
+        ":sinopia_kindle",
+        "//crates/sinopia-core:sinopia_core",
+        "//crates/sinopia-fonts:sinopia_fonts",
+        "//crates/sinopia-reader:sinopia_reader",
+    ],
+)
+
+rust_test(
+    name = "filesystem_tests",
+    srcs = ["tests/filesystem.rs"] + glob(["tests/filesystem/*.rs"]),
+    compile_data = ["//:sample_book"],
+    crate_features = ["filesystem"],
+    crate_root = "tests/filesystem.rs",
+    rustc_flags = ["-Funsafe-code"],
+    deps = [
+        ":filesystem",
+        "//crates/sinopia-core:sinopia_core",
+        "//crates/sinopia-device:sinopia_device",
+        "//crates/sinopia-fonts:sinopia_fonts",
+        "//crates/sinopia-reader:sinopia_reader",
+        "//crates/sinopia-storage:sinopia_storage",
+    ],
+)
+
+sh_test(
+    name = "verify",
+    srcs = ["verify.py"],
+    data = [
+        ":kindle_library",
+        ":paperwhite",
+        "//:sample_book",
+        "//crates/sinopia-fonts:faces",
+        "//platforms/desktop:reference_renderer",
+    ],
+    env = {
+        "SINOPIA_TEST_DESKTOP": "$(rootpath //platforms/desktop:reference_renderer)",
+        "SINOPIA_TEST_KINDLE": "$(rootpath :kindle_library)",
+        "SINOPIA_TEST_PAPERWHITE": "$(rootpath :paperwhite)",
+    },
 )

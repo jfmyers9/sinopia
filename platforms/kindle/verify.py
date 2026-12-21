@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Compare Paperwhite frames with desktop and verify offline filesystem restarts."""
 from contextlib import contextmanager
 import json
@@ -11,7 +12,7 @@ import tempfile
 import time
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).absolute().parents[2]
 EPUB = ROOT / "examples/the-tide-clock.epub"
 PANELS = [("pw5", 1236, 1648, 42), ("pw6", 1264, 1680, 44)]
 UNPACK = [bytes(255 if byte & (128 >> bit) else 0 for bit in range(8))
@@ -51,8 +52,11 @@ def desktop_page(profile, fmt, payload, size, page, book=EPUB, *, options=()):
 def verify(profile, width, height, size, fmt):
     stride = width if fmt == "gray8" else (width + 7) // 8
     payload = stride * height
-    trace = cargo("--manifest-path", "platforms/kindle/Cargo.toml",
-                  "--example", "paperwhite", "--", profile, fmt)
+    if binary := os.environ.get("SINOPIA_TEST_PAPERWHITE"):
+        trace = subprocess.check_output([binary, profile, fmt], cwd=ROOT)
+    else:
+        trace = cargo("--manifest-path", "platforms/kindle/Cargo.toml",
+                      "--example", "paperwhite", "--", profile, fmt)
     if len(trace) != 6 * payload:
         raise SystemExit(f"{profile} {fmt} expected six {payload}-byte frames")
     frames = [memoryview(trace)[i:i + payload] for i in range(0, len(trace), payload)]

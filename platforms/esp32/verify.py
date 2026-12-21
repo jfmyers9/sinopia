@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Compare headless and Waveshare samples against desktop Mono1 and optional UART dumps."""
 import argparse
 import os
@@ -6,7 +7,7 @@ import re
 import subprocess
 import zlib
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).absolute().parents[2]
 SCENES = ("Resolution", "Cover", "Page")
 
 
@@ -14,9 +15,12 @@ def desktop(profile, scene):
     size = "800 480" if profile == "waveshare" else "480 800"
     source = (["--font-size", "24", "--page", "1", "examples/the-tide-clock.epub"]
               if scene == "Page" else ["--card", scene.lower()])
+    binary = os.environ.get("SINOPIA_TEST_DESKTOP")
+    command = [binary] if binary else [
+        "cargo", "run", "--locked", "--quiet", "-p", "sinopia", "--no-default-features", "--",
+    ]
     pgm = subprocess.check_output([
-        "cargo", "run", "--locked", "--quiet", "-p", "sinopia",
-        "--no-default-features", "--", "--profile", profile, "--embedded-limits",
+        *command, "--profile", profile, "--embedded-limits",
         "--pixel-format", "mono1", "--frame-budget", "48000", "--output", "-", *source,
     ], cwd=ROOT, env={**os.environ, "SINOPIA_CACHE_DIR": ""})
     header = f"P5\n{size}\n255\n".encode()
@@ -83,10 +87,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     references = {}
     for profile, scenes in [("x4-pro", ("Page",)), ("waveshare", SCENES)]:
-        packed = subprocess.check_output([
-            "cargo", "run", "--locked", "--quiet", "-p", "sinopia-esp32", "--example", "packed",
-            "--", profile,
-        ], cwd=ROOT)
+        binary = os.environ.get("SINOPIA_TEST_PACKED")
+        command = [binary] if binary else [
+            "cargo", "run", "--locked", "--quiet", "-p", "sinopia-esp32", "--example", "packed", "--",
+        ]
+        packed = subprocess.check_output([*command, profile], cwd=ROOT)
         if len(packed) != 48000 * len(scenes):
             raise SystemExit(f"Wrong packed byte count for {profile}")
         references[profile] = []

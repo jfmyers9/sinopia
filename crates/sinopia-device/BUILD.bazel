@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 rust_library(
     name = "sinopia_device",
@@ -15,5 +15,22 @@ rust_library(
         "//crates/sinopia-fonts:sinopia_fonts",
         "//crates/sinopia-statistics:sinopia_statistics",
         "//crates/sinopia-storage:sinopia_storage",
+    ],
+)
+
+filegroup(
+    name = "firmware_sources",
+    srcs = ["Cargo.toml"] + glob(["src/**/*.rs"]),
+    visibility = ["//platforms/esp32/firmware:__pkg__"],
+)
+
+rust_test(
+    name = "device_tests",
+    crate = ":sinopia_device",
+    compile_data = [
+        "//:sample_book",
+        "//:sample_text",
+        "//crates/sinopia-core:test_epub",
+        "//crates/sinopia-core:test_font",
     ],
 )

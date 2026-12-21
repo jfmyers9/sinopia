@@ -26,7 +26,7 @@ sh_test(
     data = _COMMON + [
         "verify_web.mjs",
         "//platforms/desktop:shelf_client",
-        "//platforms/esp32:waveshare_harness",
+        "//platforms/esp32:waveshare",
         "//platforms/kindle:kindle_library",
         "@nodejs//:node_bin",
         "@playwright//:modules",
@@ -35,7 +35,7 @@ sh_test(
     env = {
         "SINOPIA_TEST_DESKTOP": "$(rootpath //platforms/desktop:shelf_client)",
         "SINOPIA_TEST_KINDLE": "$(rootpath //platforms/kindle:kindle_library)",
-        "SINOPIA_TEST_WAVESHARE": "$(rootpath //platforms/esp32:waveshare_harness)",
+        "SINOPIA_TEST_WAVESHARE": "$(rootpath //platforms/esp32:waveshare)",
     },
     env_inherit = ["HOME", "PLAYWRIGHT_BROWSERS_PATH"],
     tags = ["local", "manual", "no-cache"],

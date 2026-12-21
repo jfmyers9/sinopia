@@ -18,8 +18,10 @@ filegroup(
     name = "sample_book",
     srcs = ["examples/the-tide-clock.epub"],
     visibility = [
+        "//crates/sinopia-device:__pkg__",
         "//platforms/desktop:__pkg__",
         "//platforms/esp32:__pkg__",
+        "//platforms/esp32/firmware:__pkg__",
         "//platforms/kindle:__pkg__",
         "//platforms/web:__pkg__",
         "//tools/tailnet:__pkg__",
@@ -43,7 +45,17 @@ filegroup(
     name = "sample_text",
     srcs = ["examples/the-tide-clock.txt"],
     visibility = [
+        "//crates/sinopia-device:__pkg__",
         "//platforms/web:__pkg__",
         "//tools/tailnet:__pkg__",
     ],
+)
+
+exports_files(["Cargo.toml"], visibility = ["//platforms/esp32/firmware:__pkg__"])
+
+filegroup(
+    name = "sample_dictionary",
+    testonly = True,
+    srcs = ["tools/dictionaries/sample.py"],
+    visibility = ["//platforms/esp32:__pkg__"],
 )
