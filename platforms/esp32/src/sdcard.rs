@@ -31,6 +31,7 @@ type Result<T> = core::result::Result<T, Box<dyn core::error::Error>>;
 // The FAT adapter replaces extensions for temporary files. Keep a separate
 // directory so a size record cannot share staging or backup with progress.
 const SIZE_DIR: &str = "Sinopia/sizes";
+const LAST_ID: &str = "Sinopia/last.id";
 
 pub struct Session<'a> {
     policy: ReaderSession,
@@ -126,11 +127,18 @@ impl<'a> Session<'a> {
             return;
         };
         let name = path.file_name().unwrap().to_string_lossy();
-        if last_name(card.root).is_ok_and(|last| last == name) {
-            return;
-        }
         let write = || -> io::Result<()> {
-            fs::create_dir_all(card.root.join("Sinopia"))?;
+            let id = self.reader().book_id().to_string();
+            let path = card.root.join(LAST_ID);
+            // Publish identity first. A reset before the filename update
+            // leaves a stale hint, which discovery verifies against the ID.
+            if fat::load(&path, decode_id)?.as_ref() != Some(&id) {
+                fs::create_dir_all(card.root.join("Sinopia"))?;
+                fat::save(&path, &id, decode_id)?;
+            }
+            if last_name(card.root).is_ok_and(|last| last == name) {
+                return Ok(());
+            }
             let mut file = File::create(card.root.join("Sinopia/last.txt"))?;
             file.write_all(name.as_bytes())?;
             file.sync_all()
@@ -192,29 +200,54 @@ fn discover(
     frame: &Frame,
 ) -> io::Result<Option<(ReaderScreen<'static>, PathBuf)>> {
     let directory = book_dir(card.root);
-    let candidate = |path: PathBuf| match open_epub(&path, frame, card) {
-        Ok(screen) => {
-            println!("BOOK {} id={}", path.display(), screen.reader().book_id());
-            Some((screen, path))
-        }
-        Err(error) => {
-            println!("SD skipping {} {error}", path.display());
-            None
-        }
+    let candidate =
+        |path: PathBuf, expected: Option<&str>| match open_epub(&path, frame, card, |id| {
+            expected.is_none_or(|saved| id.to_string() == saved)
+        }) {
+            Ok(Some(screen)) => {
+                println!("BOOK {} id={}", path.display(), screen.reader().book_id());
+                Some((screen, path))
+            }
+            Ok(None) => None,
+            Err(error) => {
+                println!("SD skipping {} {error}", path.display());
+                None
+            }
+        };
+    let id = fat::load(&card.root.join(LAST_ID), decode_id).unwrap_or_else(|error| {
+        println!("SD selection load failed {error}");
+        None
+    });
+    let hint = last_name(card.root).ok();
+    let hinted = |path: &Path| {
+        hint.as_deref()
+            .is_some_and(|name| path.file_name().is_some_and(|file| file == name))
     };
-    if let Ok(last) = last_name(card.root) {
+    if hint.is_some() {
         for entry in EpubFiles::open(&directory)? {
             let path = entry?;
-            if path.file_name().is_some_and(|name| name == last.as_str()) {
-                if let Some(book) = candidate(path) {
+            if hinted(&path) {
+                if let Some(book) = candidate(path, id.as_deref()) {
                     return Ok(Some(book));
                 }
                 break;
             }
         }
     }
+    // A different publication may now occupy the old name. Check other
+    // packages one at a time before falling back to directory order.
+    if let Some(id) = id {
+        for entry in EpubFiles::open(&directory)? {
+            let path = entry?;
+            if !hinted(&path)
+                && let Some(book) = candidate(path, Some(&id))
+            {
+                return Ok(Some(book));
+            }
+        }
+    }
     for entry in EpubFiles::open(&directory)? {
-        if let Some(book) = candidate(entry?) {
+        if let Some(book) = candidate(entry?, None) {
             return Ok(Some(book));
         }
     }
@@ -225,6 +258,11 @@ fn decode_size(text: &str) -> Option<u16> {
     text.trim().parse().ok().filter(|size| SIZES.contains(size))
 }
 
+fn decode_id(text: &str) -> Option<String> {
+    (text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| text.to_ascii_lowercase())
+}
+
 fn last_name(root: &Path) -> io::Result<String> {
     let mut name = String::new();
     File::open(root.join("Sinopia/last.txt"))?
@@ -233,10 +271,20 @@ fn last_name(root: &Path) -> io::Result<String> {
     Ok(name)
 }
 
-fn open_epub(path: &Path, frame: &Frame, card: &Card<'_>) -> Result<ReaderScreen<'static>> {
+fn open_epub(
+    path: &Path,
+    frame: &Frame,
+    card: &Card<'_>,
+    matches: impl FnOnce(BookId) -> bool,
+) -> Result<Option<ReaderScreen<'static>>> {
     let source = ReadSeekReader::new(File::open(path)?);
-    let book = Rc::new(Publication::with_limits(source, Limits::embedded().epub)?);
+    let book = Publication::with_limits(source, Limits::embedded().epub)?;
     let id = book.book_id();
+    // Mismatches need no progress lookup, chapter decompression or layout.
+    if !matches(id) {
+        return Ok(None);
+    }
+    let book = Rc::new(book);
     let size = card.load_size(id);
     let open = |chapter| {
         TextReader::from_publication(book.clone(), chapter, FONT, frame, TextStyle::new(size))
@@ -250,12 +298,12 @@ fn open_epub(path: &Path, frame: &Frame, card: &Card<'_>) -> Result<ReaderScreen
                 && screen.reader().chapter_index() == Some(index as usize)
                 && screen.restore(pos).unwrap_or(false)
             {
-                return Ok(screen);
+                return Ok(Some(screen));
             }
             println!("SD stale position, opening first page");
         }
         Err(error) => println!("SD progress load failed {error}"),
         Ok(None) => {}
     }
-    Ok(open(0)?)
+    Ok(Some(open(0)?))
 }
