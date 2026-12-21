@@ -11,7 +11,7 @@ use core::{cell::OnceCell, fmt, ops::Range};
 use pages::Pages;
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextStyle {
     /// Em size in physical pixels.
     pub font_size: u16,

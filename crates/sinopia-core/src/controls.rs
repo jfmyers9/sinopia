@@ -5,7 +5,7 @@ use crate::{
     text::draw_line,
 };
 use ab_glyph::{Font, FontRef, ScaleFont};
-use alloc::format;
+use alloc::{format, string::String};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -56,9 +56,87 @@ pub enum Cause {
     Close,
 }
 
+/// A font index is local to one host catalog, never a persistent identifier.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TypeSettings {
+    pub font: usize,
+    pub style: TextStyle,
+}
+
+/// A stable list for the lifetime of a reader. Hosts may load bytes lazily.
+/// Only a deliberate Apply calls `applied`, even when no reflow was needed.
+pub trait TypeCatalog {
+    fn font_count(&self) -> usize;
+    fn font_name(&self, index: usize) -> &str;
+    fn font_bytes(&self, index: usize) -> Option<&[u8]>;
+    fn applied(&self, settings: TypeSettings);
+}
+
+/// Move within a visible list without wrapping or turning a page.
+pub fn move_focus(focus: usize, count: usize, command: Command) -> usize {
+    let last = count.saturating_sub(1);
+    match command {
+        Command::Up => focus.saturating_sub(1),
+        Command::Down => focus.saturating_add(1),
+        _ => focus,
+    }
+    .min(last)
+}
+
+#[derive(Clone, Copy)]
+enum Mode<'a> {
+    SizeOnly(&'a [u8]),
+    Full(&'a dyn TypeCatalog),
+}
+
 struct Aa {
-    size: u16,
+    draft: TypeSettings,
     focus: usize,
+    error: Option<TextError>,
+}
+
+impl Aa {
+    fn adjust(&mut self, mode: Mode<'_>, command: Command) -> bool {
+        let right = command == Command::Right;
+        let style = &mut self.draft.style;
+        let before = *style;
+        let step = |value: u16| {
+            if right {
+                value.saturating_add(1)
+            } else {
+                value.saturating_sub(1)
+            }
+        };
+        match (mode, self.focus) {
+            (_, 0) => {
+                let size = step(style.font_size).max(1);
+                if matches!(mode, Mode::SizeOnly(_)) {
+                    *style = TextStyle::new(size);
+                } else {
+                    style.font_size = size;
+                }
+            }
+            (Mode::Full(catalog), 1) => {
+                let count = catalog.font_count();
+                if count <= 1 {
+                    return false;
+                }
+                let font = self.draft.font;
+                self.draft.font = if right {
+                    (font + 1) % count
+                } else if font == 0 {
+                    count - 1
+                } else {
+                    font - 1
+                };
+                return true;
+            }
+            (Mode::Full(_), 2) => style.margin = step(style.margin),
+            (Mode::Full(_), 3) => style.line_gap = step(style.line_gap),
+            _ => return false,
+        }
+        before != *style
+    }
 }
 
 /// Hosts can label the same controls with the gestures available on the device.
@@ -71,8 +149,8 @@ pub struct TypeLabels<'a> {
 
 pub struct ReaderScreen<'a> {
     reader: TextReader<'a>,
-    font: &'a [u8],
-    size: u16,
+    mode: Mode<'a>,
+    settings: TypeSettings,
     // The visible page may begin before this byte after resume or reflow.
     anchor: ReadingPosition,
     menu: Option<Aa>,
@@ -84,10 +162,32 @@ impl<'a> ReaderScreen<'a> {
         Self {
             anchor: reader.position(),
             reader,
-            font,
-            size,
+            mode: Mode::SizeOnly(font),
+            settings: TypeSettings {
+                font: 0,
+                style: TextStyle::new(size),
+            },
             menu: None,
         }
+    }
+
+    /// Opt in to the full Aa menu using the settings used to lay out the book.
+    pub fn with_typography(
+        reader: TextReader<'a>,
+        catalog: &'a dyn TypeCatalog,
+        settings: TypeSettings,
+    ) -> Self {
+        Self {
+            anchor: reader.position(),
+            reader,
+            mode: Mode::Full(catalog),
+            settings,
+            menu: None,
+        }
+    }
+
+    pub fn settings(&self) -> TypeSettings {
+        self.settings
     }
 
     pub fn reader(&self) -> &TextReader<'a> {
@@ -99,7 +199,7 @@ impl<'a> ReaderScreen<'a> {
     }
 
     pub fn size(&self) -> u16 {
-        self.size
+        self.settings.style.font_size
     }
 
     pub fn menu_open(&self) -> bool {
@@ -108,7 +208,7 @@ impl<'a> ReaderScreen<'a> {
 
     /// Pending value, separate from the applied size until reflow succeeds.
     pub fn menu_size(&self) -> Option<u16> {
-        self.menu.as_ref().map(|menu| menu.size)
+        self.menu.as_ref().map(|menu| menu.draft.style.font_size)
     }
 
     pub fn restore(&mut self, position: ReadingPosition) -> Result<bool, EpubError> {
@@ -124,8 +224,9 @@ impl<'a> ReaderScreen<'a> {
             let input = match command {
                 Command::Menu | Command::Select => {
                     self.menu = Some(Aa {
-                        size: self.size,
+                        draft: self.settings,
                         focus: 0,
+                        error: None,
                     });
                     return Ok(Change::Opened);
                 }
@@ -143,29 +244,63 @@ impl<'a> ReaderScreen<'a> {
             };
         };
 
+        let cancel = match self.mode {
+            Mode::SizeOnly(_) => 2,
+            Mode::Full(_) => 5,
+        };
         match command {
-            Command::Up if menu.focus > 0 => menu.focus -= 1,
-            Command::Down if menu.focus < 2 => menu.focus += 1,
-            Command::Left if menu.focus == 0 && menu.size > 1 => menu.size -= 1,
-            Command::Right if menu.focus == 0 && menu.size < u16::MAX => menu.size += 1,
-            Command::Select if menu.focus != 2 && menu.size != self.size => {
-                if !self.reader.try_reflow(
-                    self.font,
-                    frame,
-                    TextStyle::new(menu.size),
-                    self.anchor,
-                )? {
+            Command::Up | Command::Down => {
+                let next = move_focus(menu.focus, cancel + 1, command);
+                if next == menu.focus {
                     return Ok(Change::None);
                 }
-                self.size = menu.size;
+                menu.focus = next;
+            }
+            Command::Left | Command::Right => {
+                if !menu.adjust(self.mode, command) {
+                    return Ok(Change::None);
+                }
+                menu.error = None;
+            }
+            Command::Select if menu.focus != cancel => {
+                let draft = menu.draft;
+                let changed = draft != self.settings;
+                if changed {
+                    let font = match self.mode {
+                        Mode::SizeOnly(font) => Some(font),
+                        Mode::Full(catalog) => catalog.font_bytes(draft.font),
+                    };
+                    let result = font
+                        .ok_or(EpubError::Layout(TextError::InvalidFont))
+                        .and_then(|bytes| {
+                            self.reader
+                                .try_reflow(bytes, frame, draft.style, self.anchor)
+                        });
+                    match result {
+                        Ok(true) => self.settings = draft,
+                        Ok(false) => return Ok(Change::None),
+                        Err(EpubError::Layout(error)) if matches!(self.mode, Mode::Full(_)) => {
+                            menu.error = Some(error);
+                            return Ok(Change::Redraw);
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                if let Mode::Full(catalog) = self.mode {
+                    catalog.applied(draft);
+                }
                 self.menu = None;
-                return Ok(Change::Reflow);
+                return Ok(if changed {
+                    Change::Reflow
+                } else {
+                    Change::Closed
+                });
             }
             Command::Select | Command::Back | Command::Menu => {
                 self.menu = None;
                 return Ok(Change::Closed);
             }
-            _ => return Ok(Change::None),
+            Command::Turn(_) => return Ok(Change::None),
         }
         Ok(Change::Redraw)
     }
@@ -191,7 +326,35 @@ impl<'a> ReaderScreen<'a> {
     ) -> Result<(), TextError> {
         self.reader.render(frame);
         if let Some(menu) = &self.menu {
-            let size = format!("{}   {} px   {}", labels.smaller, menu.size, labels.larger);
+            let style = menu.draft.style;
+            if let Mode::Full(catalog) = self.mode {
+                let title = match menu.error {
+                    Some(TextError::InvalidFont) => String::from("Font unavailable"),
+                    Some(_) => String::from("Text does not fit"),
+                    None => format!("Aa    Typography     {}  {}", labels.smaller, labels.larger),
+                };
+                let index = menu.draft.font;
+                let name = catalog.font_name(index);
+                let mut short: String = name.chars().take(16).collect();
+                if short.len() < name.len() {
+                    short.push('…');
+                }
+                let font = format!("Font  {}/{}  {}", index + 1, catalog.font_count(), short);
+                let size = format!("Size   {} px", style.font_size);
+                let margin = format!("Margins   {} px", style.margin);
+                let gap = format!("Line gap   {} px", style.line_gap);
+                return draw_list(
+                    frame,
+                    ui_font,
+                    &title,
+                    &[&size, &font, &margin, &gap, labels.apply, labels.cancel],
+                    menu.focus,
+                );
+            }
+            let size = format!(
+                "{}   {} px   {}",
+                labels.smaller, style.font_size, labels.larger
+            );
             draw_list(
                 frame,
                 ui_font,
@@ -382,6 +545,52 @@ mod tests {
                 assert_eq!(screen.handle(Back, &frame), Ok(Change::Exit));
             }
         }
+    }
+
+    #[test]
+    fn focus_stays_in_the_visible_list() {
+        assert_eq!(move_focus(0, 0, Down), 0);
+        assert_eq!(move_focus(0, 4, Up), 0);
+        assert_eq!(move_focus(2, 4, Down), 3);
+        assert_eq!(move_focus(3, 4, Down), 3);
+        assert_eq!(move_focus(3, 2, Right), 1);
+    }
+
+    #[test]
+    fn full_menu_keeps_failed_changes_pending_and_cancel_discards_them() {
+        struct Catalog;
+        impl TypeCatalog for Catalog {
+            fn font_count(&self) -> usize {
+                2
+            }
+            fn font_name(&self, _: usize) -> &str {
+                "Book"
+            }
+            fn font_bytes(&self, index: usize) -> Option<&[u8]> {
+                (index == 0).then_some(FONT)
+            }
+            fn applied(&self, _: TypeSettings) {
+                panic!("cancelled or invalid changes must not be saved");
+            }
+        }
+        let frame = Frame::new(480, 800, 384000).unwrap();
+        let initial = open(&frame);
+        let settings = initial.settings();
+        let mut screen = ReaderScreen::with_typography(initial.reader, &Catalog, settings);
+        screen.handle(Right, &frame).unwrap();
+        let anchor = screen.anchor();
+        let original = screen.reader().page_range();
+        for command in [Menu, Right, Down, Left, Down, Left, Down, Right, Down] {
+            screen.handle(command, &frame).unwrap();
+        }
+        assert_eq!(screen.handle(Select, &frame), Ok(Change::Redraw));
+        assert_eq!(screen.menu_size(), Some(25));
+        assert_eq!(screen.settings(), settings);
+        screen.handle(Down, &frame).unwrap();
+        assert_eq!(screen.handle(Select, &frame), Ok(Change::Closed));
+        assert_eq!(screen.reader().page_range(), original);
+        assert_eq!(screen.anchor(), anchor);
+        assert_eq!(screen.settings(), settings);
     }
 
     #[test]
