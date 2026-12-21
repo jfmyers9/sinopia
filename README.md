@@ -18,11 +18,14 @@ Use **Down** to advance, **Enter** for typography, **M** for tools,
 Waveshare controls. Other profiles are `waveshare`, `pw5` and `pw6`.
 Physical Kindle and X4 Pro support still need device bring-up.
 
-For [connected reading](docs/bookorbit.md), try a disposable BookOrbit
-catalog and KOReader progress review. Press **C** to connect.
+Click **BookOrbit** or press **C** → **Set up BookOrbit**. Enter the
+server address, then sign in to OPDS for books or KOReader for progress.
+[Connected reading](docs/bookorbit.md) is included in the standard build.
+Reading offline needs no account. To explore with a disposable catalog
+instead of your own server, run
 
 ```sh
-cargo build --locked -p sinopia --features networking --example simulator
+cargo build --locked -p sinopia --example simulator
 python3 -B tests/conformance/bookorbit.py --play x4-pro
 ```
 
@@ -63,7 +66,7 @@ supports local filtering with **f**.
 
 The [private shelf guide](docs/tailscale.md) shows how to publish selected
 EPUBs and the Web reader through Tailscale Serve. Open **Library → Shared
-shelf** on the hosted site, or use the desktop networking build with
+shelf** on the hosted site, or use the desktop command with
 `--tailscale-opds` or `--tailscale-device`. Kindle and ESP32 can read a
 checked copy offline. Use a separate sync service for reading positions.
 
@@ -259,8 +262,7 @@ mounted ESP32 cards. Restoring or sending progress requires a manually
 verified passage map for that EPUB. There are no bundled real-client
 captures. The command never syncs statistics.
 
-In desktop builds
-with the `networking` feature, use [`sinopia --opds URL DIRECTORY`](docs/networking.md)
+On Desktop, use [`sinopia --opds URL DIRECTORY`](docs/networking.md)
 to browse, search supported catalogs and import EPUBs into an existing folder.
 Use [`--opds-device URL DIRECTORY`](docs/networking.md#stage-an-epub-for-kindle-or-the-esp32-s3-reader)
 to check the book with the embedded reader before saving it for transfer.

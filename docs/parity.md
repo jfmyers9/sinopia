@@ -1,6 +1,6 @@
 # Feature parity by platform
 
-Round fourteen · implementation `7d91d7d` · [Try BookOrbit](bookorbit.md) · [Roadmap](roadmap.md)
+Round fifteen · implementation `73cc11c` · [Try BookOrbit](bookorbit.md) · [Roadmap](roadmap.md)
 
 **All four simulated profiles can reopen a book at a checked passage
 after a turn, a type change and a rejected refresh.** Web and Desktop
@@ -8,17 +8,11 @@ have their own host tests. Kindle and Waveshare use their filesystem
 adapters on the host. The X4 Pro column covers **480 × 800 portrait SD
 simulation with Waveshare controls**. No column certifies a physical device.
 
-The [Connect menu](bookorbit.md) runs in the networking-enabled simulator.
-The computer supplies its connection. The physical readers gained no
-network access. BookOrbit review works without a map. Applying or sending
-positions requires a verified map and explicit confirmation.
-
-## Round fifteen · in progress
-
-Verify launch with default features, in-app setup, separate sign-in checks,
-remember and forget, restart, credential isolation and offline access.
-Keep the previous baseline until integrated checks pass. The simulator
-uses the host network. Physical networking remains separate.
+**[BookOrbit](bookorbit.md) is in the standard simulator.** Click the
+toolbar button or press **C**. Set up a server, browse OPDS and compare
+KOReader progress without launch flags or environment variables. The
+simulator uses the computer’s connection. Only an explicitly remembered
+address persists. Verified writes still need a passage map and confirmation.
 
 ## What you can do
 
@@ -33,10 +27,11 @@ for the subset exercised specifically at portrait size.
 | Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | SD |
 | [Statistics](roadmap.md#parity-after-round-nine) · book, session and all books | Yes | Yes | Yes | Yes | SD |
 | Seven-day history | Yes | Yes | No | No | No |
-| [BookOrbit OPDS](bookorbit.md) · browse and import | Same-origin Web library | CLI | Connect | Connect | Connect |
-| Search advertised OPDS feeds | No | CLI | Connect | Connect | Connect |
-| [BookOrbit KOReader progress](sync.md) · compare | File exchange | CLI | Connect | Connect | Connect |
-| Verified restore, undo and push | File exchange via CLI | CLI | Connect | Connect | Connect |
+| [BookOrbit setup](bookorbit.md) | Same-origin OPDS | CLI | In app | In app | In app |
+| [BookOrbit OPDS](bookorbit.md) · browse and import | Same-origin Web library | CLI | BookOrbit | BookOrbit | BookOrbit |
+| Search advertised OPDS feeds | No | CLI | BookOrbit | BookOrbit | BookOrbit |
+| [BookOrbit KOReader progress](sync.md) · compare | File exchange | CLI | BookOrbit | BookOrbit | BookOrbit |
+| Verified restore, undo and push | File exchange via CLI | CLI | Launch settings + review | Launch settings + review | Launch settings + review |
 | Standalone KOSync | File exchange | CLI | Host CLI | Host CLI | Host CLI |
 | Automatic progress sync | No | No | No | No | No |
 | [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import path only |
@@ -48,9 +43,10 @@ for the subset exercised specifically at portrait size.
 
 | Check | Evidence | Limit |
 | --- | --- | --- |
+| [In-app setup](../tests/conformance/setup.py) | X4 Pro first launch, sign-in to separate services, download, compare, restart, forget and temporary server override. Waveshare changes servers, PW5 cancels and signs out, PW6 signs in after a challenge and searches. | Disposable loopback accounts. macOS replay supplies input internally. The X11 typing test is configured for Linux CI. |
 | [BookOrbit simulation](../tests/conformance/bookorbit.py) | All four profiles imported a distinct book, opened it, turned a page, compared progress and restarted offline. The X4 Pro profile also ran a native Mac replay and button search. | Disposable loopback server. Search depends on a supported OPDS advertisement. No live service or hardware claim. |
 | [Verified review](../platforms/desktop/examples/simulator/connected/sync/tests.rs) | SD and Kindle restore and undo, explicit push, changed files, stale remote review, missing mappings and failed confirmation display. [History](../platforms/desktop/tests/connected_statistics.rs) and [dictionary](../platforms/desktop/tests/connected_dictionary.rs) tests check offline recovery. | Tests simulate verified client captures. No maps ship for real books. No automatic synchronization. |
-| [Web OPDS](../platforms/web/e2e/bookorbit.spec.mjs) | Chromium checks sign-in, navigation, local import, restart, duplicates, failure and cancellation with a simulated HTTPS origin. | Requires a trusted same-origin deployment. Web supports a [subset of BookOrbit routes](../platforms/web/README.md#import-from-bookorbit) and file-based progress exchange. |
+| [Web OPDS](../platforms/web/e2e/bookorbit.spec.mjs) | Chromium checks setup, sign-in, clearing credentials, navigation, local import, restart, duplicates, failure, retry and cancellation with a simulated HTTPS origin. | Requires a trusted same-origin deployment. Web supports a [subset of BookOrbit routes](../platforms/web/README.md#import-from-bookorbit) and file-based progress exchange. |
 | Correct passage | [Fresh-process replay](../tests/conformance/simulator.py) reads the sample XHTML independently. After one turn the portrait and both Kindle profiles reach *The Green Buoy*. Landscape reaches *been, a narrow road* at byte 519. A changed save four bytes into the right heading fails the passage check. | Fixed book and settings. Other EPUBs can paginate differently. |
 | State after restart | The same replay checks size, both shelf marks, one turn, rejected presentation and exact reopened pixels on all four profiles. Portrait and both Kindles also switch between two dictionaries for two words. | Uses disposable host files. A rejected frame is one failure mode, distinct from physical power loss. |
 | Native presentation | All four profiles passed a native window turn and restart on macOS. [Window tests](../platforms/desktop/examples/simulator/window/tests.rs) cover controls, resize, delayed frames, failed presentation and shutdown. | Native replay supplies keys internally. The [X11 keyboard, click and pixel check](../platforms/desktop/tests/native_simulator.py) runs separately in Linux CI. |

@@ -2,7 +2,7 @@
 
 Sinopia can compare one saved EPUB position with a KOSync server or
 BookOrbit. Use the desktop command below for either service. The
-[simulator Connect menu](bookorbit.md) also supports BookOrbit and uses
+[simulator BookOrbit menu](bookorbit.md) also supports BookOrbit and uses
 the same guarded review. The terminal displays the raw pointer, while
 the simulator shows percentages and available mapped coordinates.
 Without a passage map you can compare progress without changing either
@@ -40,7 +40,7 @@ The desktop command verifies that they point into the actual book.
 Build from the repository root before supplying credentials.
 
 ```sh
-cargo build --locked -p sinopia --no-default-features --features networking --example sync
+cargo build --locked -p sinopia --example sync
 target/debug/examples/sync --help
 ```
 

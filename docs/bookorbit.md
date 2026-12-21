@@ -1,16 +1,56 @@
 # Connected reading with BookOrbit
 
+## Connect a simulator to your own server
+
+From the repository root, start any simulator profile. The standard build
+includes networking and makes no request at launch.
+
+```sh
+cargo run --locked -p sinopia --example simulator -- --device x4-pro
+```
+
+1. Click **BookOrbit** or press **C** and select **Set up BookOrbit**.
+   Type the trusted HTTPS server address, such as `https://books.example.org`,
+   and press **Enter**. Leave out paths and credentials. Sinopia adds
+   `/api/v1/opds` for books and `/api/v1/koreader` for progress.
+2. Check the address. **Use for this session** keeps it in memory.
+   **Remember server** saves just the address on this virtual card in
+   `Sinopia/bookorbit.origin`. Neither choice contacts the server.
+3. Choose **OPDS · Sign in** for the catalog or **KOReader · Sign in** for
+   progress. Enter the username and password for that service, then move
+   down from **Cancel** to **Test and sign in**. Each check is read-only.
+   Use BookOrbit’s dedicated OPDS credentials for books. You can skip
+   sign-in for a public catalog or wait until prompted.
+4. Select **Done · Browse or review** or press **Esc**. Choose **Browse
+   OPDS** to download an EPUB or **Review KOReader sync** to compare a
+   saved book. Use the same EPUB bytes as KOReader.
+
+Use the arrows and **Enter** to select, **Esc** to go back and **Backspace**
+to correct text. For button-only entry, click **Tools** on SD or **Menu**
+on Kindle to pick characters. C, M and Q are ordinary letters in a field.
+The server field accepts up to 160 ASCII bytes so the trust screen can
+display the whole address. HTTP is limited to a loopback IP with a port
+for tests.
+
+**Account settings** lets you test the catalog, change servers, sign out
+or forget a saved address. Trying a different server for this session
+keeps the old address for next launch. Choose **Remember server** to
+replace it. Logins are separate, stay in memory and clear
+when you quit, sign out or change servers. Forgetting the server keeps
+books and progress. A remembered address never loads shell credentials.
+You can always read offline.
+
 ## Try it without an account
 
-From the repository root, build the simulator with networking and launch
+From the repository root, build the simulator and launch
 a disposable catalog on this computer. Python 3.10 or newer is required.
 
 ```sh
-cargo build --locked -p sinopia --features networking --example simulator
+cargo build --locked -p sinopia --example simulator
 python3 -B tests/conformance/bookorbit.py --play x4-pro
 ```
 
-1. Press **C** or click **Connect**. Choose **Browse OPDS**.
+1. Press **C** or click **BookOrbit**. Choose **Browse OPDS**.
 2. Select *The Tide Clock*. Move down from **Cancel** to **Download and
    open** and press **Enter**. The new book opens immediately.
 3. Turn a page with **Right**. Press **C**, choose **Review KOReader sync**
@@ -25,14 +65,33 @@ profile. To verify writes on disposable data, run
 `python3 -B tests/conformance/bookorbit.py -v`. Only the automated tests
 simulate verified client captures.
 
-## Connect a simulator to your own server
+## Browse and review
 
-Use a trusted BookOrbit HTTPS origin with no path, query or credentials.
-The simulator appends `/api/v1/opds` and `/api/v1/koreader` itself.
-To use both services, BookOrbit must serve both routes on that origin.
-Use the same EPUB bytes as KOReader. Start with a test account and a
-private virtual card.
-The [simulator guide](simulator.md) explains how to keep cards separate.
+Opening **BookOrbit** closes the current reading session before the menu
+accesses the card. Reopening a book begins a new session. Use a private
+[virtual card](simulator.md) with one writer at a time. Closing the window
+requests cancellation. An in-flight request may take time to finish.
+
+**Catalog.** Select sections and paging links with the arrows. On feeds
+that advertise search, choose **Search catalog** and type up to 32 bytes
+or use the on-screen keys. Press **Enter** to submit. **Esc** goes back.
+The simulator pins requests to the configured
+origin, including downloads. It uses the [device import checks](networking.md#stage-an-epub-for-kindle-or-the-esp32-s3-reader)
+and gives each EPUB a new filename under `Books/`. The book stays on the
+card for offline reading. Avoid downloading duplicate editions that share
+a saved position.
+
+**Review.** Turn a page to create a primary save. The chooser reads up to
+256 directory entries and 64 EPUBs of up to 64 MiB each. It stops on
+ambiguous saves. It never guesses a KOReader pointer from a percentage.
+With no verified map, compare positions and choose **Keep**. No background
+sync runs. The reader transfers progress only.
+
+## Optional launch settings and verified writes
+
+For scripted use, `--bookorbit` takes precedence over the saved address
+for this launch and enables the shell credentials below. Build the
+simulator as shown in the demo first. Replace the example origin.
 
 The example below uses macOS zsh prompts in a subshell. The two passwords
 are hidden during entry. Use **dedicated OPDS credentials** for the catalog
@@ -53,27 +112,6 @@ catalog-only use. The simulator reads them only when you choose a service.
     --root "$HOME/Sinopia-BookOrbit" --bookorbit https://books.example.org
 )
 ```
-
-Replace the example origin before running. The simulator always starts
-offline. **Connect** ends the current reading session before the menu
-can access the card. A new reading session starts when a book reopens.
-Only one process should use the card. Closing the window requests
-cancellation. An in-flight request may take time to finish.
-
-**Catalog.** Select sections and paging links with the arrows. On feeds
-that advertise search, choose **Search catalog** and use the letter groups
-to enter up to 32 lowercase letters, digits and spaces. Choose **Search**
-to submit. **Esc** goes back. The simulator pins requests to the configured
-origin, including downloads. It uses the [device import checks](networking.md#stage-an-epub-for-kindle-or-the-esp32-s3-reader)
-and gives each EPUB a new filename under `Books/`. The book stays on the
-card for offline reading. Avoid downloading duplicate editions that share
-a saved position.
-
-**Review.** Turn a page to create a primary save. The chooser reads up to
-256 directory entries and 64 EPUBs of up to 64 MiB each. It stops on
-ambiguous saves. It never guesses a KOReader pointer from a percentage.
-With no verified map, compare positions and choose **Keep**. No background
-sync runs. The reader transfers progress only.
 
 **Optional writes.** Back up the card first. Follow the [passage verification
 and review guide](sync.md#apply-a-verified-passage) for an independently

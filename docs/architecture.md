@@ -552,8 +552,10 @@ No production host dependency changes. A script can refuse a presentation
 before it writes a frame. The window acknowledges only after softbuffer
 accepts the frame. A failure stops the adapter before it reads another key.
 
-The native worker can hold eight queued inputs and wait on one frame.
-Additional presses are dropped when full. The host can retain the visible
+The native worker waits on one frame at a time. Outside an editor it
+drops extra button presses once eight inputs are queued. While editing,
+it accepts up to 512 pending inputs. An overflow stops the simulator
+with an error to avoid submitting a partial field. The host can retain the visible
 and pending images in addition to the adapter frame and window surface.
 Resizing scales the image without repagination. The SD loop completes
 dictionary validation in batches before it consumes another key, so a
@@ -562,7 +564,15 @@ firmware heap, button latency or panel refresh.
 
 ### Connect on a virtual card
 
-When compiled with desktop networking, the [coordinator](../platforms/desktop/examples/simulator/connected.rs)
+The desktop package enables `window` and `networking` by default so the
+simulator can offer BookOrbit at first launch. The host owns HTTP,
+credentials and the per-card address. Launching the app never initiates
+a connection. Explicit `--bookorbit` automation may read shell accounts.
+An in-app origin or remembered address cannot. The window-only build
+remains available with `--no-default-features --features window`.
+Portable and firmware package defaults are unchanged.
+
+The [coordinator](../platforms/desktop/examples/simulator/connected.rs)
 intercepts Connect at the input iterator. The adapter sees end of input,
 closes its history and drops all open reader state. Only then may the
 host list saves, import an EPUB or replace a position. After a successful
@@ -574,7 +584,9 @@ worker, with one extra device-sized frame while the reader is closed.
 The catalog retains one bounded page. Device validation uses the
 [desktop importer](networking.md#stage-an-epub-for-kindle-or-the-esp32-s3-reader).
 The saved book chooser scans at most 256 entries and 64 EPUBs, reading
-one package at a time. The button editor accepts 32 ASCII characters.
+one package at a time. The field editor limits search to 32 bytes,
+server addresses to 160, usernames to 256 and passwords to 512. The host
+forwards text only while editing and masks password fields.
 The [review session](../platforms/desktop/examples/sync/session.rs)
 is shared by the CLI and simulator. It can retain the entire EPUB
 (up to 64 MiB) and map on the computer. The host rechecks the input

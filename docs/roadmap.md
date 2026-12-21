@@ -9,13 +9,15 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round fifteen · Discoverability and in-app BookOrbit setup · in progress
+## Round fifteen · Discoverability and in-app BookOrbit setup · integrated
 
-Baseline `71f00a4`. A normal simulator launch must lead from a visible
-BookOrbit action to setup, optional checks, catalog import and manual sync
-review. No terminal configuration or account required to start reading.
-The desktop package enables networking by default. Keep the window-only
-build and all portable and firmware defaults independent of host transport.
+Baseline `71f00a4`. Integrated implementation `73cc11c`.
+The [default simulator](simulator.md) opens offline and puts **BookOrbit**
+on the toolbar and shelves. [In-app setup](bookorbit.md) accepts a server
+and separate OPDS and KOReader sign-ins. You can download an EPUB and
+compare progress without a feature flag, launch address or shell account.
+On Web, **Library → BookOrbit** explains the same-origin requirement
+and offers retry and sign-out. See the [parity tracker](parity.md).
 
 | Owner | Scope | Acceptance check |
 | --- | --- | --- |
@@ -30,10 +32,27 @@ build and all portable and firmware defaults independent of host transport.
 | Web | platforms/web | Discoverable browser setup and clear connection, privacy and retry states |
 | Integration | Defaults, launcher, setup flow, replay, CI, cross-feature fixtures and docs | Fresh setup through import and progress review in a default build |
 
-Only the host may initiate HTTP. Use explicit actions, separate OPDS and
-KOReader credentials and the existing trust rules. A remembered server
-cannot opt into shell credentials. Clear session accounts on an origin
-change. Keep explicit confirmation and verified mapping for writes.
+The desktop package includes networking by default. A window-only
+build remains available. A saved address grants no access to shell
+credentials. Changing servers signs out both services. A temporary
+override leaves the previous address intact. The shared reader and
+firmware keep their existing defaults.
+
+**Integration checks passed.** The default and no-default-features
+workspaces passed 369 and 256 tests respectively. The simulator passed
+104 default and 31 window-only tests. Native macOS replays exercised
+setup with two disposable accounts, download, review and offline restart.
+The adapter checks included both frame verifiers and seven parity tests.
+Web passed 76 Node tests, dictionary conformance and 126 Chromium runs
+across two widths. Formatting, Clippy, architecture policy, portable
+compilation, memory checks and the local transport suites passed.
+
+**Limits.** Native replays inject keys. The X11 keyboard test is in
+Linux CI and was not run on macOS. The standalone desktop reader uses
+terminal commands for BookOrbit. Web exchanges progress through files.
+Applying or pushing a position still requires a verified map, launch
+settings and an explicit choice. Physical devices, live accounts and
+automatic synchronization were outside this round.
 
 ## Round fourteen · Connected reading through BookOrbit · integrated
 

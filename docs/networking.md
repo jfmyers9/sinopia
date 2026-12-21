@@ -1,7 +1,8 @@
 # Desktop OPDS and HTTP
 
-Enable the desktop package's `networking` feature to use
-`sinopia::networking` from desktop code. For an interactive catalog, see
+The desktop package includes `networking` by default. To compile without
+window libraries, add `--no-default-features --features networking`
+before the argument separator. For an interactive catalog, see
 [BookOrbit in the simulator](bookorbit.md) or [Web library import](../platforms/web/README.md#import-from-bookorbit).
 Both of those surfaces limit downloads to their catalog origin.
 
@@ -17,7 +18,7 @@ environment if authentication is required. BookOrbit issues separate OPDS
 credentials. [BookOrbit OPDS settings and accounts](https://github.com/bookorbit/bookorbit-site/blob/main/src/content/docs/opds.md)
 
 ```sh
-cargo run --locked -p sinopia --no-default-features --features networking \
+cargo run --locked -p sinopia \
   -- --opds https://books.example.invalid/api/v1/opds /path/to/library
 ```
 
@@ -47,7 +48,7 @@ leaves signal handling to the caller. Cancellation takes effect at the next
 transfer check. A pending terminal read still needs input or EOF.
 
 ```sh
-cargo run --locked -p sinopia --no-default-features --features networking \
+cargo run --locked -p sinopia \
   --example opds -- https://books.example.invalid/api/v1/opds /path/to/library
 ```
 
@@ -153,7 +154,7 @@ the same catalog menu, credentials and download safeguards as `--opds`.
 Ordinary imports keep the desktop limits and chapter checks.
 
 ```sh
-cargo run --locked -p sinopia --no-default-features --features networking \
+cargo run --locked -p sinopia \
   -- --opds-device https://books.example.invalid/api/v1/opds /path/to/staging
 ```
 

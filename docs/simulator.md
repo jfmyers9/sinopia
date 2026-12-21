@@ -11,10 +11,16 @@ Press **Down** to reach *The Green Buoy*. Press **Enter**, **Down**,
 again. The passage and size should be unchanged. For a slower display,
 add `--delay-ms 350` (0–5000 ms). Resizing the window scales the panel.
 
-To browse, download and compare progress, try the
-[BookOrbit demo](bookorbit.md#try-it-without-an-account). A networking
-build adds the **Connect** button, **C** shortcut and `connect` script key.
-The default build stays offline.
+**BookOrbit** on the toolbar (or **C**) opens [in-app setup](bookorbit.md).
+Type a server address or use **Tools** (**Menu** on Kindle) for on-screen
+keys. **Enter** accepts a field and **Esc** cancels. While typing, C, M
+and Q enter letters. Choose **Done** to browse OPDS or review KOReader
+progress. Try the [disposable catalog](bookorbit.md#try-it-without-an-account)
+if you have no server.
+
+The standard build includes networking and starts offline. The script key
+is `connect`. For a build without the host HTTP client, run
+`cargo run --locked -p sinopia --no-default-features --features window --example simulator`.
 
 ## Choose a profile
 
