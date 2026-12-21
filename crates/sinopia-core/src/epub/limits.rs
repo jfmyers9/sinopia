@@ -163,7 +163,7 @@ mod tests {
             metadata_string_bytes: limit,
             ..EpubLimits::embedded()
         };
-        Epub::empty().parse_package("deep/book.opf", limits, |visit| {
+        Epub::empty().parse_package::<false>("deep/book.opf", limits, |visit| {
             let mut fragments = Fragments::default();
             for byte in xml.as_bytes() {
                 fragments.feed(core::slice::from_ref(byte), false, &mut *visit)?;

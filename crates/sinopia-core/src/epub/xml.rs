@@ -27,7 +27,7 @@ pub(super) enum Event<'a, 'b> {
 
 pub(super) fn walk(xml: &str, mut visit: impl FnMut(Event<'_, '_>) -> Result<()>) -> Result<()> {
     let mut walker = Walker::default();
-    walker.tokens(
+    walker.tokens::<false>(
         Tokenizer::from(xml.trim_start_matches('\u{feff}')),
         &mut visit,
     )?;
@@ -46,7 +46,7 @@ impl Walker {
         !self.stack.is_empty()
     }
 
-    pub fn tokens(
+    pub fn tokens<const MAPPING: bool>(
         &mut self,
         tokens: Tokenizer<'_>,
         mut visit: impl FnMut(Event<'_, '_>) -> Result<()>,
@@ -68,7 +68,7 @@ impl Walker {
                     if attrs.len() >= 128 {
                         return Err(EpubError::Limit);
                     }
-                    attrs.push((local.as_str(), decode(value.as_str())?));
+                    attrs.push((local.as_str(), decode(value.as_str(), MAPPING)?));
                 }
                 Token::ElementEnd {
                     end: ElementEnd::Close(prefix, local),
@@ -107,8 +107,14 @@ impl Walker {
                         self.stack.push((element.0.into(), element.1.into()));
                     }
                 }
-                Token::Text { text } => visit(Event::Text(&decode(text.as_str())?))?,
+                Token::Text { text } => visit(Event::Text(&decode(text.as_str(), MAPPING)?))?,
                 Token::Cdata { text, .. } => visit(Event::Text(text.as_str()))?,
+                Token::Comment { .. } | Token::ProcessingInstruction { .. }
+                    if MAPPING && self.inside() =>
+                {
+                    // Signal a possible DOM split without adding visible text.
+                    visit(Event::Text(""))?;
+                }
                 Token::EntityDeclaration { .. } => return Err(EpubError::Xml),
                 _ => {}
             }
@@ -124,7 +130,7 @@ impl Walker {
     }
 }
 
-fn decode(mut input: &str) -> Result<Cow<'_, str>> {
+fn decode(mut input: &str, mapping: bool) -> Result<Cow<'_, str>> {
     if !input.contains('&') {
         return Ok(Cow::Borrowed(input));
     }
@@ -143,6 +149,7 @@ fn decode(mut input: &str) -> Result<Cow<'_, str>> {
                 "mdash" => "—",
                 "ndash" => "–",
                 "hellip" => "…",
+                "shy" if mapping => "\u{ad}",
                 "shy" => "",
                 "lsquo" => "‘",
                 "rsquo" => "’",
@@ -153,6 +160,7 @@ fn decode(mut input: &str) -> Result<Cow<'_, str>> {
                 "bull" => "•",
                 "copy" => "©",
                 "reg" => "®",
+                _ if mapping => return Err(EpubError::Xml),
                 _ => &input[..stream.pos()],
             }),
         }
@@ -174,6 +182,17 @@ pub(super) struct Fragments {
 
 impl Fragments {
     pub fn feed(
+        &mut self,
+        input: &[u8],
+        done: bool,
+        visit: impl FnMut(Event<'_, '_>) -> Result<()>,
+    ) -> Result<()> {
+        self.feed_with::<false>(input, done, visit)
+    }
+
+    // Normal reading can render unknown entities literally and concatenate
+    // CDATA and interrupted text. Those offsets are unsafe for DOM lookup.
+    pub(super) fn feed_with<const MAPPING: bool>(
         &mut self,
         input: &[u8],
         done: bool,
@@ -206,7 +225,7 @@ impl Fragments {
                 continue;
             }
             if let Some(tail) = rest.strip_prefix("<![CDATA[") {
-                if !self.walker.inside() {
+                if MAPPING || !self.walker.inside() {
                     return Err(EpubError::Xml);
                 }
                 self.cdata = true;
@@ -247,7 +266,7 @@ impl Fragments {
             } else {
                 Tokenizer::from(part)
             };
-            self.walker.tokens(tokens, &mut visit)?;
+            self.walker.tokens::<MAPPING>(tokens, &mut visit)?;
             rest = &rest[n..];
         }
         self.pending.drain(..valid.len() - rest.len());

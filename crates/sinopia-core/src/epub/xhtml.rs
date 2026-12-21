@@ -38,6 +38,16 @@ impl Flow {
         self.body && self.hidden == 0
     }
 
+    // A single, deferred ASCII space with a visible left neighbour.
+    // Mapping must also check that the next emission keeps this space.
+    #[cfg(feature = "sync")]
+    pub(super) fn source_space(&self) -> bool {
+        self.pre == 0
+            && !self.space
+            && self.gap == 0
+            && self.last.is_some_and(|c| !matches!(c, ' ' | '\n'))
+    }
+
     fn block(&mut self, lines: usize) {
         self.gap = self.gap.max(lines);
         self.space = false;
