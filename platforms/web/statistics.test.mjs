@@ -69,3 +69,245 @@ test('WASM bounds per-book records, rejects oversized input and skips damaged or
   other.free();
   reader.free();
 });
+
+const { createStatistics } = await glue('statistics.mjs');
+
+// The host's only seams are a synchronous clock, storage and a dialog body.
+// All navigation, clocks inside the session and codecs use the built WASM.
+class Element {
+  constructor(tag) {
+    this.tag = tag;
+    this.children = [];
+    this.style = {};
+    this.ownerDocument = { createElement: tag => new Element(tag) };
+  }
+  append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = children; }
+  setAttribute(key, value) { this[key] = value; }
+  all(tag) {
+    return this.children.flatMap(child => child.tag === tag ? [child] : child.all(tag));
+  }
+}
+
+function browser(t) {
+  const values = new Map();
+  const warnings = [];
+  const root = new Element('div');
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  function mock(name, descriptor) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, ...descriptor });
+    t.after(() => original ? Object.defineProperty(globalThis, name, original) : delete globalThis[name]);
+  }
+  const env = {
+    root, storage, values, warnings,
+    wall: new Date(2026, 4, 15, 12).getTime(),
+    tick: 0,
+    advance(ms) { this.tick += ms; this.wall += ms; },
+    start: () => createStatistics({ root, notify: message => warnings.push(message) }),
+    totals(stats) {
+      stats.show();
+      return Object.fromEntries(root.all('dt').map((label, i) => [label.textContent, String(root.all('dd')[i].textContent)]));
+    },
+  };
+  mock('localStorage', { get: () => {
+    if (env.denied) throw new Error('Denied');
+    return storage;
+  } });
+  t.mock.method(performance, 'now', () => env.tick);
+  t.mock.method(Date, 'now', () => env.wall);
+  return env;
+}
+
+test('one EPUB session spans a freed reader, reflow, obscured time, turns and reload', t => {
+  const b = browser(t);
+  const stats = b.start();
+  stats.show();
+  assert.match(b.root.all('p')[0].textContent, /Open a book/);
+  const epub = new EpubBook(readFileSync('examples/the-tide-clock.epub'));
+  const first = epub.layout(480, 800, 24, 30, 6);
+  stats.open(first);
+  b.advance(5000);
+  assert.ok(first.turn(true));
+  stats.event(first, first.event);
+  stats.event(first, first.event);
+  assert.equal(b.values.size, 1);
+  const chapter = first.chapter;
+  const anchor = first.start;
+  b.advance(2000);
+  stats.visible(false);
+  const paused = [...b.values.values()][0];
+  first.free();
+  b.advance(40000);
+  stats.visible(false);
+  const replacement = epub.layout(320, 400, 29, 10, 6, chapter);
+  replacement.index_more(100);
+  assert.equal(replacement.restore_anchor(anchor), true);
+  replacement.reflowed();
+  stats.event(replacement, 'Reflow');
+  assert.equal([...b.values.values()][0], paused);
+  assert.equal(b.totals(stats)['Active time'], '7s');
+  stats.visible(true);
+  b.advance(3000);
+  stats.visible(true);
+  assert.ok(replacement.go_to_chapter(0));
+  stats.event(replacement, replacement.event);
+  b.advance(2000);
+  stats.visible(false);
+  assert.deepEqual(b.totals(stats), {
+    'Active time': '12s', 'Page turns': '1', Sessions: '1', Today: '12s', Undated: '0s',
+  });
+  assert.equal(b.root.all('li').length, 7);
+  assert.equal(b.root.all('time')[0].dateTime, '2026-05-15');
+  assert.equal(b.root.all('time')[6].dateTime, '2026-05-09');
+  b.advance(500000);
+  stats.close();
+  stats.close();
+  const next = b.start();
+  next.open(replacement);
+  assert.equal(b.totals(next).Sessions, '1');
+  b.advance(4000);
+  replacement.free();
+  epub.free();
+  next.close();
+  const restored = epubStats(b);
+  assert.deepEqual(restored, [2, 1, 16000, 0]);
+  assert.deepEqual(b.warnings, []);
+});
+
+function epubStats(b) {
+  const epub = new EpubBook(readFileSync('examples/the-tide-clock.epub'));
+  const reader = epub.layout(480, 800, 24, 30, 6);
+  const stats = new ReadingStatistics(reader, [...b.values.values()][0], 0);
+  const result = [...stats.summary()];
+  stats.free();
+  reader.free();
+  epub.free();
+  return result;
+}
+
+test('startup preview earns nothing until deliberate navigation, even after visibility changes', t => {
+  const b = browser(t);
+  const stats = b.start();
+  const reader = openText();
+  stats.open(reader, true);
+  b.advance(120000);
+  reader.reflowed();
+  stats.event(reader, reader.event);
+  stats.visible(false);
+  stats.visible(true);
+  b.advance(120000);
+  assert.equal(reader.turn(false), false);
+  stats.event(reader, 'Turn');
+  assert.equal(b.totals(stats).Sessions, '0');
+  assert.equal(b.values.size, 0);
+  assert.ok(reader.turn(true));
+  stats.event(reader, reader.event);
+  b.advance(4000);
+  stats.visible(false);
+  assert.equal(b.totals(stats)['Page turns'], '1');
+  assert.equal(b.totals(stats)['Active time'], '4s');
+  stats.close();
+  stats.visible(true);
+  stats.open(reader, false);
+  b.advance(3000);
+  assert.equal(b.totals(stats)['Active time'], '7s');
+  assert.equal(b.totals(stats).Sessions, '2');
+  stats.close();
+  reader.free();
+});
+
+test('opening the previewed book explicitly discards the dormant interval', t => {
+  const b = browser(t);
+  const stats = b.start();
+  const reader = openText();
+  stats.open(reader, true);
+  b.advance(600000);
+  stats.open(reader, false);
+  assert.equal(b.values.size, 0);
+  b.advance(3000);
+  stats.open(reader);
+  assert.equal(b.totals(stats)['Active time'], '3s');
+  assert.equal(b.totals(stats).Sessions, '1');
+  stats.close();
+  reader.free();
+});
+
+test('the idle cap crosses local midnight once, and an unavailable clock stays undated', t => {
+  const b = browser(t);
+  b.wall = new Date(2026, 0, 1).getTime() - 60000;
+  const stats = b.start();
+  const reader = openText();
+  stats.open(reader);
+  b.advance(2 * 86400000);
+  stats.visible(false);
+  assert.equal(b.totals(stats)['Active time'], '5m 0s');
+  assert.deepEqual(b.root.all('strong').map(row => row.textContent), ['0s', '4m 0s', '1m 0s', '0s', '0s', '0s', '0s']);
+  b.wall = NaN;
+  stats.visible(true);
+  b.advance(2000);
+  stats.visible(false);
+  const totals = b.totals(stats);
+  assert.equal(totals.Undated, '2s');
+  assert.equal(totals.Today, 'Unavailable');
+  assert.equal(b.root.all('li').length, 0);
+  stats.close();
+  reader.free();
+});
+
+test('denied storage preserves per-book summaries in memory and never blocks turns', t => {
+  const b = browser(t);
+  b.denied = true;
+  const stats = b.start();
+  const one = openText();
+  const two = openText(text + ' Different');
+  stats.open(one);
+  b.advance(2000);
+  assert.ok(one.turn(true));
+  stats.event(one, one.event);
+  stats.open(two);
+  b.advance(5000);
+  assert.equal(b.totals(stats)['Page turns'], '0');
+  stats.close();
+  stats.open(one);
+  assert.equal(b.totals(stats)['Active time'], '2s');
+  assert.match(b.root.all('p')[0].textContent, /memory/);
+  stats.close();
+  assert.equal(b.warnings.length, 1);
+  assert.equal(b.values.size, 0);
+  one.free();
+  two.free();
+});
+
+test('a transient write failure retries the cumulative checkpoint and a newer tab wins', t => {
+  const b = browser(t);
+  const stats = b.start();
+  const reader = openText();
+  stats.open(reader);
+  const write = b.storage.setItem;
+  b.storage.setItem = () => { throw new Error('Full'); };
+  b.advance(1000);
+  assert.ok(reader.turn(true));
+  stats.event(reader, 'Turn');
+  assert.equal(b.warnings.length, 1);
+  b.storage.setItem = write;
+  b.advance(2000);
+  stats.visible(false);
+  const next = b.start();
+  next.open(reader);
+  assert.equal(b.totals(next)['Active time'], '3s');
+  b.advance(1000);
+  next.close();
+  const saved = [...b.values.values()][0];
+  stats.close();
+  assert.equal([...b.values.values()][0], saved);
+  const reloaded = b.start();
+  reloaded.open(reader);
+  assert.equal(b.totals(reloaded)['Active time'], '4s');
+  assert.equal(b.totals(reloaded)['Page turns'], '1');
+  reloaded.close();
+  reader.free();
+});
