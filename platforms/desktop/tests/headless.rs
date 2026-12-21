@@ -233,3 +233,58 @@ fn chapter_limit_is_enforced_only_for_requested_chapters() {
     assert!(third.status.success());
     assert!(third.stdout == export(&[path, "--page", "4"]).stdout);
 }
+
+#[test]
+fn typography_exports_ignore_saved_settings_and_only_use_explicit_options() {
+    use std::{env, fs, time::SystemTime};
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = env::temp_dir().join(format!(
+        "sinopia-type-export-{}-{stamp}",
+        std::process::id()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let record = format!("37 4 22\n{FONT}");
+    fs::write(dir.join("typography-v1"), &record).unwrap();
+    let run = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_sinopia"))
+            .env("SINOPIA_SETTINGS_DIR", &dir)
+            .arg(SAMPLE)
+            .args(args)
+            .args(["--output", "-"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        result.stdout
+    };
+    let original = run(&[]);
+    assert!(
+        original
+            == run(&[
+                "--font",
+                FONT,
+                "--font-size",
+                "24",
+                "--margin",
+                "30",
+                "--line-gap",
+                "6"
+            ])
+    );
+    assert!(original != run(&["--margin", "0"]));
+    assert!(original != run(&["--line-gap", "0"]));
+    assert!(original != run(&["--font-size", "32"]));
+    assert!(!export(&[SAMPLE, "--margin", "9999"]).status.success());
+    assert!(!export(&["--line-gap", "8"]).status.success());
+    assert_eq!(
+        fs::read_to_string(dir.join("typography-v1")).unwrap(),
+        record
+    );
+    fs::remove_dir_all(dir).unwrap();
+}

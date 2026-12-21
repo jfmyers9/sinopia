@@ -1,16 +1,17 @@
 #[cfg(feature = "window")]
 mod progress;
+mod typography;
 #[cfg(feature = "window")]
 mod window;
 
 use sinopia_core::{
-    Card, Display, EpubLimits, Frame, Input, PixelFormat, Publication, TextReader, TextStyle, View,
+    Card, Display, EpubLimits, Frame, Input, PixelFormat, Publication, TextReader, View,
 };
 use sinopia_storage::{FileCache, FileReader};
 use std::{
     env,
     error::Error,
-    fs::{self, File},
+    fs::File,
     io::{self, BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::ExitCode,
@@ -29,6 +30,8 @@ Sinopia desktop reader
     --chapter N                         Start at linear XHTML spine item N (from 1)
     --font PATH                         Use a custom font (default Liberation Serif)
     --font-size PX                      Em size in panel pixels (default by profile)
+    --margin PX                         Set all four page margins
+    --line-gap PX                       Extra pixels between lines
     --page N                            Open or export whole-book page N (from 1)
     --profile x4-pro|waveshare|pw5|pw6   Panel geometry (default x4-pro)
     --card cover|resolution             Initial image (default cover)
@@ -37,11 +40,14 @@ Sinopia desktop reader
     --output PATH                       Export binary PGM (use - for stdout)
 
 Windowed reading resumes locally unless --chapter or --page is supplied.
-Exports ignore saved progress. Set SINOPIA_PROGRESS_DIR to choose the local directory.
+Exports ignore saved progress and typography. Set SINOPIA_PROGRESS_DIR to choose the local directory.
 Set SINOPIA_CACHE_DIR for the EPUB cache, or set it to an empty string to disable caching.
 Left/right arrows or click either half to turn pages or switch cards.
-A or Enter opens Aa. Left/right changes type size, up/down moves focus.
-Enter applies the size or selects the focused action. Escape cancels Aa or quits reading.";
+A or Enter opens Aa. Up/down moves focus, left/right changes the selected value.
+Enter applies the settings or selects Cancel. Escape cancels Aa or quits reading.
+Set SINOPIA_SETTINGS_DIR to choose the settings directory. Put .ttf or .otf files
+in its fonts subdirectory for Aa. Explicit type options override saved values until
+you apply in Aa, which saves all four settings.";
 
 fn local_cache(export: bool) -> Option<FileCache> {
     let override_dir = env::var_os("SINOPIA_CACHE_DIR").or_else(|| env::var_os("RUSTLE_CACHE_DIR"));
@@ -98,8 +104,7 @@ fn run() -> Result<()> {
     let mut chapter = None;
     let mut limits = EpubLimits::default();
     let mut chapter_limit = None;
-    let mut font_path = None;
-    let mut font_size = None;
+    let mut types = typography::Overrides::default();
     let mut page = None;
     let mut format = PixelFormat::Gray8;
     let mut budget = None;
@@ -126,8 +131,10 @@ fn run() -> Result<()> {
             Some("--embedded-limits") => limits = EpubLimits::embedded(),
             Some("--chapter-limit") => chapter_limit = Some(value()?.to_string_lossy().parse()?),
             Some("--chapter") => chapter = Some(value()?.to_string_lossy().parse::<usize>()?),
-            Some("--font") => font_path = Some(PathBuf::from(value()?)),
-            Some("--font-size") => font_size = Some(value()?.to_string_lossy().parse::<u16>()?),
+            Some("--font") => types.font = Some(PathBuf::from(value()?)),
+            Some("--font-size") => types.size = Some(value()?.to_string_lossy().parse::<u16>()?),
+            Some("--margin") => types.margin = Some(value()?.to_string_lossy().parse()?),
+            Some("--line-gap") => types.line_gap = Some(value()?.to_string_lossy().parse()?),
             Some("--page") => page = Some(value()?.to_string_lossy().parse::<usize>()?),
             Some("--card") => {
                 card = Some(match value()?.to_str() {
@@ -161,9 +168,7 @@ fn run() -> Result<()> {
     if chapter.is_some() && page.is_some() {
         return Err("choose either --chapter or --page".into());
     }
-    if book.is_none()
-        && (chapter.is_some() || font_size.is_some() || font_path.is_some() || page.is_some())
-    {
+    if book.is_none() && (chapter.is_some() || types.any() || page.is_some()) {
         return Err("reading options require a book".into());
     }
 
@@ -208,11 +213,9 @@ fn run() -> Result<()> {
                 || file.fill_buf()?.starts_with(b"PK\x03\x04")
         }
     };
-    let font = font_path
-        .map(|path| fs::read(&path).map_err(|e| format!("{}: {e}", path.display())))
-        .transpose()?;
-    let bytes = font.as_deref().unwrap_or(DEFAULT_FONT);
-    let style = TextStyle::new(font_size.unwrap_or(default_size));
+    let settings = output.is_none().then(typography::settings_dir).flatten();
+    let typography = typography::Typography::load(&frame, default_size, types, settings)?;
+    let (bytes, style) = typography.layout();
     #[cfg(feature = "window")]
     let mut resume = None;
     let mut reader = if epub {
@@ -272,7 +275,7 @@ fn run() -> Result<()> {
     }
     #[cfg(feature = "window")]
     if output.is_none() {
-        let screen = sinopia_core::controls::ReaderScreen::new(reader, bytes, style.font_size);
+        let screen = typography.screen(reader);
         let mut view = progress::ReadingView::new(screen, store, explicit_start, resume, |_| {})?;
         return window::run(profile, &mut view, frame);
     }
