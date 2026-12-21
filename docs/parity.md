@@ -1,6 +1,6 @@
 # Feature parity by platform
 
-Round sixteen · implementation `8003ae8` · [Try touch](simulator.md#try-the-touch-walkthrough) · [Try BookOrbit](bookorbit.md) · [Roadmap](roadmap.md)
+Round seventeen · implementation `0f793f9` · [Try sync](sync.md) · [Try touch](simulator.md#try-the-touch-walkthrough) · [Try BookOrbit](bookorbit.md) · [Roadmap](roadmap.md)
 
 **All four simulated profiles can reopen a book at a checked passage
 after a turn, a type change and a rejected refresh.** Web and Desktop
@@ -9,23 +9,22 @@ adapters on the host. The X4 Pro column covers **480 × 800 portrait SD
 simulation with touch, mouse and Waveshare-style buttons**. No column
 certifies a physical device.
 
-**[BookOrbit](bookorbit.md) is in the standard simulator.** Click the
-toolbar button or press **C**. Set up a server, browse OPDS and compare
-KOReader progress without launch flags or environment variables. The
-simulator uses the computer’s connection. Only an explicitly remembered
-address persists. Verified writes still need a passage map and confirmation.
+**[BookOrbit → Read with sync](bookorbit.md#read-with-sync)** opens one
+book with sync enabled on the simulator. Click BookOrbit or press **C**.
+Use **Review KOReader sync** if the two saves already disagree. Supported
+passages work directly from the same EPUB bytes. A repack can change the
+book fingerprint. Unsupported locations may offer a local estimate.
+Estimates never trigger automatic restores or authorize uploads.
+
+**Keep one reader active per book.** Automatic sync checks the remote
+record before a write and reads it back afterwards. Another client can
+still write between requests. If interrupted, compare again. Simulator
+networking uses the computer’s connection. Device firmware is unchanged.
 
 **Touch navigation** works on the page. Tap a side or swipe horizontally
 to turn. Tap the center for typography. Hold a word for half a second
 and release to look it up with an installed dictionary. The simulator
 also has an on-screen keyboard for BookOrbit setup and search.
-
-## Round seventeen · in progress
-
-Test map-free restore and outbound KOReader pointers separately from
-approximate jumps, opt-in automation and stale-record protection. Check
-the same EPUB on two hosts through a disposable BookOrbit service. The
-matrix below retains the last integrated evidence during development.
 
 ## What you can do
 
@@ -43,14 +42,15 @@ for the subset exercised specifically at portrait size.
 | Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | SD |
 | [Statistics](roadmap.md#parity-after-round-nine) · book, session and all books | Yes | Yes | Yes | Yes | SD |
 | Seven-day history | Yes | Yes | No | No | No |
-| [BookOrbit setup](bookorbit.md) | Same-origin OPDS | CLI | In app | In app | In app |
+| [BookOrbit setup](bookorbit.md) | Same-origin HTTPS for sync | CLI | In app | In app | In app |
 | BookOrbit text entry | Browser fields | CLI | On-screen keyboard | On-screen keyboard | On-screen keyboard |
 | [BookOrbit OPDS](bookorbit.md) · browse and import | Same-origin Web library | CLI | BookOrbit | BookOrbit | BookOrbit |
 | Search advertised OPDS feeds | No | CLI | BookOrbit | BookOrbit | BookOrbit |
-| [BookOrbit KOReader progress](sync.md) · compare | File exchange | CLI | BookOrbit | BookOrbit | BookOrbit |
-| Verified restore, undo and push | File exchange via CLI | CLI | Launch settings + review | Launch settings + review | Launch settings + review |
+| [BookOrbit KOReader progress](sync.md) · compare | Reading settings | CLI | BookOrbit | BookOrbit | BookOrbit |
+| Exact restore, local undo and push | In app | CLI | In app | In app | In app |
+| Approximate local jump after confirmation | Yes | CLI | Yes | Yes | Yes |
+| Automatic sync on open and finish | [Opt in per tab, explicit Finish](../platforms/web/README.md#optional-automatic-sync) | [`sync --read`](sync.md#read-on-desktop) | Read with sync | Read with sync | Read with sync |
 | Standalone KOSync | File exchange | CLI | Host CLI | Host CLI | Host CLI |
-| Automatic progress sync | No | No | No | No | No |
 | [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import path only |
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | Size verified, rest via SD |
 | User-installed fonts | No | Yes | No | No | No |
@@ -60,13 +60,18 @@ for the subset exercised specifically at portrait size.
 
 | Check | Evidence | Limit |
 | --- | --- | --- |
+| [Automatic sync](../tests/conformance/autosync.py) | All four profiles restored a passage, uploaded one turn, reopened silently and withheld a write after a concurrent change. Signing in alone left the book alone. | Loopback server and synthetic KOReader pointers. |
+| [Cross-profile review](../tests/conformance/bookorbit.py) | X4 Pro sent a passage to PW6 and received a later turn back on independent cards. The first exact restore ignored a deliberately incorrect percentage. | Both clients were Sinopia simulators using the same sample EPUB. |
+| [Engine captures](../tools/koreader/VALIDATION.md#independent-crengine-check) | Two crengine DOM settings and two type sizes. [Web replay](../tests/conformance/crengine.test.mjs) matched 49 reading locations and treated four Contents records as estimates. | One EPUB tested offline. The engine probe exercised candidate paths independently of Sinopia’s sync adapter. Full KOReader and live BookOrbit remain untested. |
+| [Web sync](../platforms/web/e2e/sync.spec.mjs) | Chromium checked exact restore, undo, push, automatic opening, explicit finish, changed saves, estimates and mismatched read-back. | Simulated HTTPS origin. Closing the tab does not send progress. |
+| [Desktop sync](../platforms/desktop/tests/sync_desktop.py) | The built sync command restored before launch, sent one turn, skipped an unchanged reopen and handled offline, failed exit and conflict cases. | Loopback service and a substitute reader process. |
 | [Pointer replay](../tests/conformance/touch.py) | All four profiles checked a rejected turn, type change, shelf return, restart, swipe and exact held-word definition. X4 Pro also went from on-screen sign-in to a downloaded book and lookup after reflow. | Local sample accounts. The native macOS window replay used internal events through download and a swipe. [Linux CI](../.github/workflows/desktop-e2e.yml) covers X11 clicks separately. |
 | [Desktop gestures](../platforms/desktop/src/library/tests/gestures.rs) | Tap a visible row, manage a book, return to the shelf and reopen a real EPUB at the same passage. [Window tests](../platforms/desktop/src/window.rs) reject drags returning to the press point. | Host tests. Folder search still uses typing. |
 | [Web touch](../platforms/web/e2e/touch.spec.mjs) | Browser touch events checked taps, swipes, cancellation, held words, saved progress, statistics and scrolling a catalog without downloading. | Chromium at two widths. Other browsers and physical touch panels remain unverified. |
-| [In-app setup](../tests/conformance/setup.py) | X4 Pro first launch, sign-in to separate services, download, compare, restart, forget and temporary server override. Waveshare changes servers, PW5 cancels and signs out, PW6 signs in after a challenge and searches. | Disposable loopback accounts. macOS replay supplies input internally. The X11 typing test is configured for Linux CI. |
+| [In-app setup](../tests/conformance/setup.py) | X4 Pro used separate logins, downloaded the book, restored “other key.” at chapter index 1, byte 448 despite a wrong percentage, then sent one turn after restart. Waveshare changes servers, PW5 cancels and signs out, PW6 signs in after a challenge and searches. | Disposable loopback accounts. macOS replay supplies input internally. The X11 typing test is configured for Linux CI. |
 | [BookOrbit simulation](../tests/conformance/bookorbit.py) | All four profiles imported a distinct book, opened it, turned a page, compared progress and restarted offline. The X4 Pro profile also ran a native Mac replay and button search. | Disposable loopback server. Search depends on a supported OPDS advertisement. No live service or hardware claim. |
-| [Verified review](../platforms/desktop/examples/simulator/connected/sync/tests.rs) | SD and Kindle restore and undo, explicit push, changed files, stale remote review, missing mappings and failed confirmation display. [History](../platforms/desktop/tests/connected_statistics.rs) and [dictionary](../platforms/desktop/tests/connected_dictionary.rs) tests check offline recovery. | Tests simulate verified client captures. No maps ship for real books. No automatic synchronization. |
-| [Web OPDS](../platforms/web/e2e/bookorbit.spec.mjs) | Chromium checks setup, sign-in, clearing credentials, navigation, local import, restart, duplicates, failure, retry and cancellation with a simulated HTTPS origin. | Requires a trusted same-origin deployment. Web supports a [subset of BookOrbit routes](../platforms/web/README.md#import-from-bookorbit) and file-based progress exchange. |
+| [Verified review](../platforms/desktop/examples/simulator/connected/sync/tests.rs) | SD and Kindle restore and undo, explicit push, changed files, stale remote review, missing mappings and failed confirmation display. [History](../platforms/desktop/tests/connected_statistics.rs) and [dictionary](../platforms/desktop/tests/connected_dictionary.rs) tests check offline recovery. | Explicit TSV overrides use test fixtures. Ordinary reviews derive passages from the EPUB. |
+| [Web OPDS](../platforms/web/e2e/bookorbit.spec.mjs) | Chromium checks setup, sign-in, clearing credentials, navigation, local import, restart, duplicates, failure, retry and cancellation with a simulated HTTPS origin. | Requires a trusted same-origin deployment. Web supports a [subset of BookOrbit routes](../platforms/web/README.md#import-from-bookorbit) and direct progress sync on the same HTTPS origin. |
 | Correct passage | [Fresh-process replay](../tests/conformance/simulator.py) reads the sample XHTML independently. After one turn the portrait and both Kindle profiles reach *The Green Buoy*. Landscape reaches *been, a narrow road* at byte 519. A changed save four bytes into the right heading fails the passage check. | Fixed book and settings. Other EPUBs can paginate differently. |
 | State after restart | The same replay checks size, both shelf marks, one turn, rejected presentation and exact reopened pixels on all four profiles. Portrait and both Kindles also switch between two dictionaries for two words. | Uses disposable host files. A rejected frame is one failure mode, distinct from physical power loss. |
 | Native presentation | All four profiles passed a native window turn and restart on macOS. [Window tests](../platforms/desktop/examples/simulator/window/tests.rs) cover controls, resize, delayed frames, failed presentation and shutdown. | Native replay supplies keys internally. The [X11 keyboard, click and pixel check](../platforms/desktop/tests/native_simulator.py) runs separately in Linux CI. |

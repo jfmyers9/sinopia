@@ -9,14 +9,15 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round seventeen · Bidirectional BookOrbit progress · in progress
+## Round seventeen · Bidirectional BookOrbit progress · integrated
 
-Baseline `ef1d2dc`. Open the same EPUB at its KOReader passage, read on,
-close and resume elsewhere without a per-book TSV. Make automatic sync an
-explicit choice. Preview approximate jumps and require confirmation.
-Keep offline reading, undo, separate accounts and conflict review.
-Verify both directions on disposable services. Track real-client evidence
-separately from round trips within Sinopia in the [parity tracker](parity.md).
+Baseline `ef1d2dc`. Integrated implementation `0f793f9`.
+Use [Read with sync](bookorbit.md#read-with-sync) on any simulator,
+[`sync --read` on Desktop](sync.md#read-on-desktop) or
+[BookOrbit progress on Web](../platforms/web/README.md#sync-epub-progress-with-bookorbit).
+Sinopia reads and writes supported KOReader passages directly from the same
+EPUB. Automatic sync is opt-in. Conflicting saves go to review. A percentage
+estimate can move the local reader only after confirmation.
 
 | Owner | Scope and acceptance |
 | --- | --- |
@@ -31,9 +32,12 @@ separately from round trips within Sinopia in the [parity tracker](parity.md).
 | Dictionaries | Independent KOReader or crengine validation and reproducible evidence |
 | Integration | Core exports and manifests, sync decisions, manual review and simulator sync panel, CI, tests and documentation |
 
-Land the shared interfaces first. Use the core location and XPointer
-helpers in Web and the protocol adapter. The desktop and simulator hosts
-share the automatic session. Keep service work outside device firmware.
+Disposable services exercised receive, turn, send, silent reopen and
+conflict handling. The X4 Pro and PW6 simulators exchanged progress in both
+directions. Web matched 49 reading locations captured from KOReader’s
+crengine on one EPUB. See the [parity tracker](parity.md) for limits.
+Broader EPUB coverage, the full KOReader client, live BookOrbit and physical
+networking remain unverified. Device firmware is unchanged.
 
 ## Round sixteen · Touch-first interaction and navigation · integrated
 

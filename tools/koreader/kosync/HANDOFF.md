@@ -6,6 +6,11 @@ Python probe. Hosts supply the transport and the optional progress store.
 `Client::loopback` constructs only literal IPv4 loopback URLs. All examples
 and tests use synthetic credentials and in-memory senders.
 
+For normal [BookOrbit reading](../../../docs/sync.md), use
+`Client::pull_epub` with the current EPUB. Supported text positions work
+in both directions without a TSV. The demo below uses synthetic mappings
+to exercise the separate manual review path.
+
 ## Reproduce
 
 Use the repository toolchain and Python 3.10+ for the ZIP fixture test.
