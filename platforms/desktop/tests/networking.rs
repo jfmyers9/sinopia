@@ -4,6 +4,8 @@ use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
+    path::Path,
+    process::{Command, Output, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -488,9 +490,29 @@ fn desktop_command_imports_a_book_that_opens_offline() {
     }
 }
 
-fn check_offline_import(mode: &str) {
-    use std::process::{Command, Stdio};
+fn terminal(mode: &str, server: &Server, library: &Path, input: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sinopia"))
+        .args([mode, server.url(ROOT).as_str()])
+        .arg(library)
+        .env_remove("SINOPIA_OPDS_USER")
+        .env_remove("SINOPIA_OPDS_PASSWORD")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    result
+}
 
+fn check_offline_import(mode: &str) {
     let library = tempdir().unwrap();
     let book = library.path().join("Clock.epub");
     let server = Server::fixture(|request, stream| match request.path.as_str() {
@@ -509,24 +531,7 @@ fn check_offline_import(mode: &str) {
         ),
         _ => panic!("unexpected request"),
     });
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sinopia"))
-        .args([mode, server.url(ROOT).as_str()])
-        .arg(library.path())
-        .env_remove("SINOPIA_OPDS_USER")
-        .env_remove("SINOPIA_OPDS_PASSWORD")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"1\nClock.epub\nq\n")
-        .unwrap();
-    let result = child.wait_with_output().unwrap();
-    assert!(result.status.success(), "{result:?}");
+    let result = terminal(mode, &server, library.path(), "1\nClock.epub\nq\n");
     assert_eq!(
         String::from_utf8_lossy(&result.stdout).contains("Device import"),
         mode == "--opds-device"
@@ -547,6 +552,100 @@ fn check_offline_import(mode: &str) {
         .unwrap();
     assert!(page.status.success(), "{:?}", page.stderr);
     assert!(page.stdout.starts_with(b"P5\n480 800\n255\n"));
+}
+
+#[test]
+fn local_filter_keeps_original_numbers_and_never_requests_hidden_links() {
+    for mode in ["--opds", "--opds-device"] {
+        let (sent, requests) = std::sync::mpsc::channel();
+        let server = Server::fixture(move |request, stream| {
+            sent.send(request.path.clone()).unwrap();
+            match request.path.as_str() {
+                ROOT => feed(
+                    stream,
+                    r#"<title>Browse</title>
+                    <link rel="next" href="/more"/>
+                    <link rel="search" href="/search?q={searchTerms}" type="application/atom+xml"/>
+                    <entry><title>Series</title>
+                        <link rel="subsection" type="application/atom+xml" href="/series"/></entry>
+                    <entry><title>Another book</title>
+                        <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/other"/></entry>
+                    <entry><title>Été</title>
+                        <author><name>Åsa</name></author><author><name>時計</name></author>
+                        <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/one" title="First"/>
+                        <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/two" title="Second"/></entry>"#,
+                ),
+                "/two" => respond(stream, "200 OK", "", EPUB),
+                "/more" => feed(
+                    stream,
+                    r#"<title>More</title><link rel="previous" href="/"/>
+                    <entry><title>Winter</title>
+                        <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/winter"/></entry>"#,
+                ),
+                _ => panic!("unexpected request"),
+            }
+        });
+        let library = tempdir().unwrap();
+        let input = concat!(
+            "f\nété\u{3000}時計 åsa\n", // title and both authors
+            "s\n\n2\n3\n",              // cancel remote search, try hidden choices
+            "5\n\n5\nSummer.epub\n",    // cancel a save, then acquire the second edition
+            "f\nabsent\n5\nf\n\n",      // reject the now-hidden number and clear
+            "f\nabsent\n1\nq\n",        // navigate with no matching entries
+        );
+        let result = terminal(mode, &server, library.path(), input);
+        drop(server);
+        assert_eq!(requests.iter().collect::<Vec<_>>(), [ROOT, "/two", "/more"]);
+        assert_eq!(fs::read(library.path().join("Summer.epub")).unwrap(), EPUB);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(stderr.matches("Unknown selection").count(), 3);
+        let filtered = stdout
+            .split_once("Page filter: été\u{3000}時計 åsa")
+            .unwrap()
+            .1;
+        let (shown, rest) = filtered.split_once("Page filter: absent").unwrap();
+        assert!(!shown.contains("Series") && !shown.contains("Another book"));
+        assert!(shown.contains("4. Été — Åsa, 時計 [First]"));
+        assert!(shown.contains("5. Été — Åsa, 時計 [Second]"));
+        assert!(rest.contains("No matching entries on this page"));
+        assert!(rest.contains("2. Series\n3. Another book"));
+        assert!(rest.contains("More\n1. Previous page\n2. Winter"));
+    }
+}
+
+#[test]
+fn local_filter_works_without_advertised_search_and_stops_at_eof() {
+    let server = Server::fixture(|request, stream| {
+        assert_eq!(request.path, ROOT);
+        feed(
+            stream,
+            r#"<title>Catalog</title><entry><title>海</title>
+            <link rel="subsection" type="application/atom+xml" href="/private-token"/>
+            </entry>"#,
+        );
+    });
+    let library = tempdir().unwrap();
+    let input = format!(
+        "f\nprivate-token\nf\n{}\nf\nbad\u{1b}term\nf\n海\nf\n",
+        "海".repeat(171)
+    );
+    let result = terminal("--opds", &server, library.path(), &input);
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(!stdout.contains("s to search"));
+    assert_eq!(
+        stdout.matches("No matching entries on this page").count(),
+        3
+    );
+    assert_eq!(stdout.matches("1. 海").count(), 2);
+    assert!(!stdout.contains('\u{1b}'));
+    assert_eq!(
+        String::from_utf8_lossy(&result.stderr)
+            .matches("512 UTF-8 bytes")
+            .count(),
+        2
+    );
+    assert_eq!(fs::read_dir(library.path()).unwrap().count(), 0);
 }
 
 #[test]
