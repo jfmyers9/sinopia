@@ -35,6 +35,8 @@ jobs:
       - run: cargo test --locked -p sinopia --no-default-features --features networking --example sync
       - run: cargo build --locked -p sinopia --no-default-features --features networking --example sync
       - run: python3 platforms/desktop/tests/sync_review.py -v
+      - run: python3 -B platforms/desktop/tests/sync_desktop.py -v
+      - run: python3 -B tools/koreader/interop/check.py
       - run: cargo test --locked --manifest-path tools/koreader/kosync/Cargo.toml
       - run: cargo test --locked -p sinopia-esp32 --features sdcard
       - run: cargo test --locked -p sinopia-kindle --features filesystem
@@ -63,7 +65,7 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked --root target/web-tools
       - run: ./platforms/web/build.sh
-      - run: node --test platforms/web/*.test.mjs
+      - run: node --test platforms/web/*.test.mjs tests/conformance/crengine.test.mjs
       - name: Check the same installed dictionaries on desktop and Web
         run: |
           cargo build --locked -p sinopia --no-default-features --example dictionary
