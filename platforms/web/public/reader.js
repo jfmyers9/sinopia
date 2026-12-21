@@ -36,7 +36,8 @@ const shelf = createShelf({
   openFile: (file, bytes, signal) => openFile(file, { fromLibrary: true, bytes, signal }),
 });
 const statistics = createStatistics({ root: $('statistics-panel'), notify });
-const dictionary = createDictionary({ root: $('dictionary-panel'), notify });
+// Lookup errors live with the definition and clear on a new selection.
+const dictionary = createDictionary({ root: $('dictionary-panel') });
 const positions = createPositionReview({
   get: $,
   current: () => !restoring && source instanceof EpubBook ? { source, reader, anchor } : undefined,
@@ -67,7 +68,7 @@ for (const [key, panel] of Object.entries(panels)) {
     finishDialog();
     if (tools.open || $(key).disabled) return;
     activeTool = key;
-    $('tool-error').hidden = false;
+    $('tool-error').hidden = true;
     $(key + '-panel').hidden = false;
     $('tool-title').textContent = $(key).getAttribute('aria-label');
     tools.showModal();
@@ -94,6 +95,8 @@ tools.onclose = finishDialog;
 document.addEventListener('visibilitychange', visibility);
 window.addEventListener('pagehide', () => {
   away = true;
+  dictionary.dispose();
+  if (activeTool === 'dictionary') tools.close();
   if (activeTool === 'library' && !$('shelf-panel').hidden) {
     shelf.dismiss();
     tools.close();

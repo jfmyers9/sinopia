@@ -1,25 +1,21 @@
 .dictionary {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 
-.dictionary-source, .dictionary-controls {
+.dictionary-actions, .dictionary-controls {
   display: flex;
-  align-items: center;
+  align-items: end;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 }
 
-.dictionary-source span {
-  flex: 1 1 12ch;
-  font-weight: 600;
-}
-
-.dictionary-source button {
+.dictionary-actions button {
   border: 1px solid var(--line);
-  padding-inline: 14px;
+  padding-inline: 10px;
+  font-size: .94rem;
 }
 
 .dictionary p {
@@ -28,20 +24,22 @@
   font-size: 14px;
 }
 
+.dictionary > span:empty { display: none }
+.dictionary > span { font-weight: 600 }
 .dictionary-controls {
-  align-items: end;
-  padding-top: 16px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
 }
 
-.dictionary-controls label {
+.dictionary label {
   display: grid;
-  flex: 1 1 16ch;
   min-width: 0;
-  gap: 6px;
+  gap: 5px;
 }
 
-.dictionary-controls select {
+.dictionary-controls label { flex: 1 1 12ch }
+
+.dictionary select {
   width: 100%;
   min-width: 0;
   height: 42px;
@@ -57,7 +55,7 @@
 }
 
 .dictionary-controls button:enabled:hover { background: var(--accent); color: var(--bar) }
-.dictionary-controls button:disabled { background: var(--desk); color: var(--muted) }
+.dictionary button:disabled { background: var(--desk); color: var(--muted) }
 
 .dictionary-result {
   white-space: pre-wrap;
@@ -68,3 +66,10 @@
 }
 
 .dictionary-result:empty { display: none }
+@media (max-height: 540px) {
+  #tools:has(.dictionary:not([hidden])) { max-height: 94dvh; padding-bottom: 12px }
+  #tools:has(.dictionary:not([hidden])) .tool-heading { padding-block: 6px; margin-bottom: 8px }
+  .dictionary { gap: 7px }
+  .dictionary-controls { padding-top: 7px }
+  .dictionary-actions button { min-height: 36px }
+}
