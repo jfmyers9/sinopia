@@ -107,6 +107,8 @@ pub trait WindowView {
 pub enum Shortcut {
     Order,
     Rescan,
+    Favourite,
+    Filter,
     Statistics,
     Dictionary,
 }
@@ -115,6 +117,8 @@ fn shortcut(key: &Key) -> Option<Shortcut> {
     match key {
         Key::Named(NamedKey::Tab) => Some(Shortcut::Order),
         Key::Character(k) if k.eq_ignore_ascii_case("r") => Some(Shortcut::Rescan),
+        Key::Character(k) if k.eq_ignore_ascii_case("f") => Some(Shortcut::Favourite),
+        Key::Character(k) if k.eq_ignore_ascii_case("v") => Some(Shortcut::Filter),
         Key::Character(k) if k.eq_ignore_ascii_case("s") => Some(Shortcut::Statistics),
         Key::Character(k) if k.eq_ignore_ascii_case("d") => Some(Shortcut::Dictionary),
         _ => None,
@@ -346,6 +350,8 @@ mod tests {
         assert_eq!(shortcut(&Key::Named(NamedKey::Tab)), Some(Shortcut::Order));
         for (key, expected) in [
             ("R", Shortcut::Rescan),
+            ("f", Shortcut::Favourite),
+            ("V", Shortcut::Filter),
             ("s", Shortcut::Statistics),
             ("D", Shortcut::Dictionary),
         ] {

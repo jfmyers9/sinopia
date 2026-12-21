@@ -1,14 +1,13 @@
 //! Directory mode keeps the catalog alive while the existing desktop reader
 //! owns input. Both views share the window, frame and event loop.
 mod catalog;
+mod favourites;
 pub mod reader;
 mod recent;
 mod render;
+mod state;
 
-use self::{
-    catalog::{Catalog, PAGE},
-    recent::Recent,
-};
+use self::catalog::{Catalog, PAGE};
 use crate::{
     Result,
     window::{Shortcut, WindowView},
@@ -30,7 +29,7 @@ pub struct Browser<'a, F> {
 impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> Browser<'a, F> {
     pub fn new(root: PathBuf, open: F) -> Self {
         Self {
-            catalog: Catalog::new(root, Recent::load(recent::directory())),
+            catalog: Catalog::new(root, state::directory()),
             reader: None,
             open,
         }
@@ -109,9 +108,14 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'
 
     fn shortcut(&mut self, key: Shortcut, frame: &Frame) -> Change {
         if let Some(view) = &mut self.reader {
+            if matches!(key, Shortcut::Favourite | Shortcut::Filter) {
+                return Change::None;
+            }
             return view.shortcut(key, frame);
         }
         match key {
+            Shortcut::Favourite => self.catalog.toggle_favourite(frame),
+            Shortcut::Filter => self.catalog.toggle_filter(),
             Shortcut::Order => self.catalog.cycle(),
             Shortcut::Rescan => self.catalog.rescan(),
             Shortcut::Statistics | Shortcut::Dictionary => return Change::None,
