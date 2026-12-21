@@ -442,3 +442,71 @@ fn depth_distinct_children_and_generated_path_are_bounded() {
     }
     assert!(encode(&fixture(&doc, ""), at(0, 0)).is_none());
 }
+
+#[test]
+fn seekable_limits_separate_the_chapter_from_metadata_and_check_even_after_a_hit() {
+    use core::cell::Cell;
+    let limits = EpubLimits {
+        collected_chapter_bytes: 0,
+        ..EpubLimits::embedded()
+    };
+    let bytes = fixture(
+        &format!("<p>begin</p><p>{}</p>", "a".repeat(600 * 1024)),
+        "",
+    );
+    let sd = bytes.as_slice();
+    let pointer = "/body[1]/DocFragment[1]/body[1]/p[1]/text()[1].0";
+    assert_eq!(
+        encode_at(&sd, at(0, 0), limits, || false)
+            .unwrap()
+            .as_deref(),
+        Some(pointer)
+    );
+    assert_eq!(
+        resolve_at(&sd, pointer, limits, || false),
+        Ok(Some(at(0, 0)))
+    );
+    for too_small in [
+        EpubLimits {
+            chapter_bytes: 512 * 1024,
+            ..limits
+        },
+        EpubLimits {
+            total_metadata_bytes: 64,
+            ..limits
+        },
+        EpubLimits {
+            archive_entries: 2,
+            ..limits
+        },
+        EpubLimits {
+            spine_items: 0,
+            ..limits
+        },
+    ] {
+        assert_eq!(
+            resolve_at(&sd, pointer, too_small, || false),
+            Err(EpubError::Limit)
+        );
+        assert_eq!(
+            encode_at(&sd, at(0, 0), too_small, || false),
+            Err(EpubError::Limit)
+        );
+    }
+    let polls = Cell::new(0);
+    let cancel = || {
+        polls.set(polls.get() + 1);
+        polls.get() >= 200
+    };
+    assert!(matches!(
+        resolve_at(&sd, pointer, limits, cancel),
+        Err(EpubError::Storage(_))
+    ));
+    assert_eq!(polls.get(), 200);
+    polls.set(0);
+    assert!(matches!(
+        encode_at(&sd, at(0, 0), limits, cancel),
+        Err(EpubError::Storage(_))
+    ));
+    assert_eq!(polls.get(), 200);
+}
