@@ -56,6 +56,57 @@ const FONT: &str = concat!(
 );
 
 #[test]
+fn named_faces_match_explicit_font_files_in_both_orientations() {
+    let sans = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/assets/fonts/LiberationSans-Regular.ttf"
+    );
+    let epub = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/the-tide-clock.epub"
+    );
+    for (profile, source) in [("x4-pro", SAMPLE), ("waveshare", epub)] {
+        let render = |options: &[&str]| {
+            let args = [
+                source,
+                "--profile",
+                profile,
+                "--margin",
+                "22",
+                "--line-gap",
+                "9",
+                "--pixel-format",
+                "mono1",
+                "--frame-budget",
+                "48000",
+            ];
+            let result = export(&[&args[..], options].concat());
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            result.stdout
+        };
+        let original = render(&[]);
+        let alternate = render(&["--typeface", "sans"]);
+        assert!(original == render(&["--typeface", "serif"]));
+        assert!(alternate == render(&["--font", sans]));
+        assert!(original != alternate);
+    }
+    for args in [
+        &[SAMPLE, "--typeface", "unknown"][..],
+        &[SAMPLE, "--font", FONT, "--typeface", "sans"],
+        &[SAMPLE, "--typeface", "serif", "--font", FONT],
+        &["--typeface", "sans"],
+    ] {
+        let result = export(args);
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+    }
+}
+
+#[test]
 fn packed_frames_export_binary_pixels_with_a_48k_budget() {
     let failed = export(&["--frame-budget", "47999", "--pixel-format", "mono1"]);
     assert!(!failed.status.success());

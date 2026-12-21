@@ -67,6 +67,12 @@ fn switching_books_restores_layout_passage_and_history_after_restart() {
                 if !restart {
                     assert_eq!(view.command(Menu, &frame), Change::Opened);
                     view.command(if i == 0 { Right } else { Left }, &frame);
+                    if i == 0 {
+                        // Only this book switches to Sans with custom spacing.
+                        for key in [Down, Right, Down, Left, Down, Right] {
+                            assert_eq!(view.command(key, &frame), Change::Redraw);
+                        }
+                    }
                     assert_eq!(view.command(Select, &frame), Change::Reflow);
                     assert_eq!(view.command(Right, &frame), Change::Turned);
                 }
@@ -86,6 +92,9 @@ fn switching_books_restores_layout_passage_and_history_after_restart() {
                         .unwrap();
                         let screen = crate::open_screen(reader, &types, Some(2)).unwrap();
                         assert_eq!(screen.size(), 25);
+                        assert_eq!(screen.settings().font, 1);
+                        assert_eq!(screen.settings().style.margin, 29);
+                        assert_eq!(screen.settings().style.line_gap, 7);
                         assert_eq!(screen.anchor(), position);
                     }
                     let (book, anchor, pixels) = &saved[i];

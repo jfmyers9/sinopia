@@ -35,7 +35,8 @@ Sinopia desktop reader
     --embedded-limits                   Apply embedded EPUB memory limits
     --chapter-limit BYTES               Expanded XHTML limit per chapter (default 8 MiB)
     --chapter N                         Start at linear XHTML spine item N (from 1)
-    --font PATH                         Use a custom font (default Liberation Serif)
+    --typeface serif|sans               Choose a bundled face (default Liberation Serif)
+    --font PATH                         Use a custom font file instead of a bundled face
     --font-size PX                      Em size in panel pixels (default by profile)
     --book-settings                     Save and load typography separately per book
     --margin PX                         Set all four page margins
@@ -216,6 +217,13 @@ fn run() -> Result<()> {
             Some("--chapter-limit") => chapter_limit = Some(value()?.to_string_lossy().parse()?),
             Some("--chapter") => chapter = Some(value()?.to_string_lossy().parse::<usize>()?),
             Some("--font") => types.font = Some(PathBuf::from(value()?)),
+            Some("--typeface") => {
+                types.builtin = Some(match value()?.to_str() {
+                    Some("serif") => 0,
+                    Some("sans") => 1,
+                    _ => return Err("expected --typeface serif or sans".into()),
+                });
+            }
             Some("--book-settings") => types.per_book = true,
             Some("--font-size") => types.size = Some(value()?.to_string_lossy().parse::<u16>()?),
             Some("--margin") => types.margin = Some(value()?.to_string_lossy().parse()?),
@@ -244,6 +252,9 @@ fn run() -> Result<()> {
         }
     }
 
+    if types.font.is_some() && types.builtin.is_some() {
+        return Err("choose either --font or --typeface".into());
+    }
     if let Some(bytes) = chapter_limit {
         limits.chapter_bytes = bytes;
     }
