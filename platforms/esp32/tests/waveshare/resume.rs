@@ -114,7 +114,7 @@ impl<'a> Simulator<'a> {
         change
     }
 
-    fn select_book(&mut self, path: &Path) {
+    fn focus_book(&mut self, path: &Path) {
         // The five-slot shelf follows filesystem order on the simulated card.
         let shelf = self.session.shelf().unwrap();
         let target = shelf
@@ -127,9 +127,123 @@ impl<'a> Simulator<'a> {
         for _ in 0..target.abs_diff(focus) {
             assert_eq!(self.press(direction), Change::Redraw);
         }
+        assert_eq!(self.session.shelf().unwrap().focus(), target);
+    }
+
+    fn select_book(&mut self, path: &Path) {
+        self.focus_book(path);
         assert_eq!(self.press(Middle), Change::Closed);
         assert_eq!(self.session.path(), Some(path));
     }
+}
+
+#[test]
+fn shelf_actions_survive_restart_without_opening_the_highlighted_book() {
+    use Button::Tools;
+    use sinopia_storage::library::marks::{self, Marks};
+
+    let card = Card::new();
+    let state = card.0.join("Sinopia");
+    let current = card.0.join("current.epub");
+    let other = card.0.join("other.epub");
+    fs::write(&current, EPUB).unwrap();
+    let mut sim = Simulator::boot(&card);
+    another_epub(&current, &other);
+    let pixels = sim.frame.pixels().as_ptr();
+    let book = sim.session.reader().book_id();
+    for key in [DOWN, Middle, DOWN, Middle] {
+        sim.press(key);
+    }
+    let page = checksum(&sim.frame);
+    let anchor = sim.session.screen().anchor();
+    let settings = sim.session.screen().settings();
+    let record = state.join(format!("{book}.position"));
+    let saved = fs::read(&record).unwrap();
+    assert_eq!(sim.press(HoldMiddle), Change::Opened);
+    sim.focus_book(&other);
+    let selected = sim.session.shelf().unwrap().selected().unwrap().id.unwrap();
+    assert_ne!(selected, book);
+    let hidden = sim.session.tools().totals();
+    let plain = checksum(&sim.frame);
+    assert_eq!(sim.press(Tools), Change::Redraw);
+    assert_ne!(checksum(&sim.frame), plain);
+    assert_eq!(sim.press(UP), Change::None);
+    for key in [DOWN, UP, Middle] {
+        assert_eq!(sim.press(key), Change::Redraw);
+    }
+    let favourite = checksum(&sim.frame);
+    assert_ne!(favourite, plain);
+    assert_eq!(
+        marks::load(&state, selected).unwrap(),
+        Marks {
+            favourite: true,
+            finished: false
+        }
+    );
+    for key in [Tools, DOWN, Middle] {
+        assert_eq!(sim.press(key), Change::Redraw);
+    }
+    let both = checksum(&sim.frame);
+    assert_ne!(both, favourite);
+    assert_eq!(
+        marks::load(&state, selected).unwrap(),
+        Marks {
+            favourite: true,
+            finished: true
+        }
+    );
+
+    // Statistics and both dismissal gestures are local to the shelf.
+    for key in [Tools, DOWN, DOWN, Middle, HoldMiddle, Tools, Tools] {
+        assert_eq!(sim.press(key), Change::Redraw);
+        assert!(sim.session.library_open());
+        assert!(!sim.session.tools().active());
+        assert_eq!(
+            sim.session.shelf().unwrap().selected().unwrap().id,
+            Some(selected)
+        );
+        assert_eq!(sim.session.tools().totals(), hidden);
+    }
+    assert_eq!(checksum(&sim.frame), both);
+    assert_eq!(sim.press(HoldMiddle), Change::Closed);
+    assert_eq!(checksum(&sim.frame), page);
+    assert_eq!(sim.frame.pixels().as_ptr(), pixels);
+    assert_eq!(sim.session.screen().anchor(), anchor);
+    assert_eq!(sim.session.tools().totals().turns, 1);
+    assert_eq!(fs::read(&record).unwrap(), saved);
+    assert!(!record.with_extension("bak").exists());
+    assert!(!state.join(format!("{selected}.position")).exists());
+    assert_eq!(marks::load(&state, book).unwrap(), Marks::default());
+    assert_eq!(
+        fs::read_to_string(state.join("last.txt")).unwrap(),
+        "current.epub"
+    );
+    drop(sim);
+
+    let mut sim = Simulator::boot(&card);
+    assert_eq!(sim.session.path(), Some(current.as_path()));
+    assert_eq!(sim.session.screen().anchor(), anchor);
+    assert_eq!(sim.session.screen().settings(), settings);
+    assert_eq!(sim.press(HoldMiddle), Change::Opened);
+    sim.focus_book(&other);
+    assert_eq!(checksum(&sim.frame), both);
+    for key in [Tools, Middle] {
+        assert_eq!(sim.press(key), Change::Redraw);
+    }
+    assert_eq!(
+        marks::load(&state, selected).unwrap(),
+        Marks {
+            favourite: false,
+            finished: true
+        }
+    );
+    for key in [Tools, DOWN, Middle] {
+        assert_eq!(sim.press(key), Change::Redraw);
+    }
+    assert_eq!(marks::load(&state, selected).unwrap(), Marks::default());
+    assert_eq!(checksum(&sim.frame), plain);
+    assert_eq!(sim.press(HoldMiddle), Change::Closed);
+    assert_eq!(checksum(&sim.frame), page);
 }
 
 #[test]
@@ -260,10 +374,14 @@ fn tools_preserve_the_displayed_passage_and_exclude_modal_time() {
         assert_eq!(sim.poll(), Change::None);
         assert_eq!(checksum(&sim.frame), page);
     }
-    for (open, chord) in [(Middle, Change::Redraw), (HoldMiddle, Change::None)] {
+    for open in [Middle, HoldMiddle] {
         assert_eq!(sim.press(open), Change::Opened);
         let hidden = sim.session.tools().totals();
-        assert_eq!(sim.press(Button::Tools), chord);
+        assert_eq!(sim.press(Button::Tools), Change::Redraw);
+        if open == HoldMiddle {
+            assert_eq!(sim.press(HoldMiddle), Change::Redraw);
+            assert!(sim.session.library_open());
+        }
         assert_eq!(sim.press(HoldMiddle), Change::Closed);
         assert_eq!(sim.session.tools().totals(), hidden);
         assert_eq!(checksum(&sim.frame), page);

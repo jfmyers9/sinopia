@@ -342,6 +342,16 @@ fn library_opens_the_selected_book_and_restores_the_other_after_restart() {
     assert_eq!(shelf.selected().unwrap().author, "Sinopia");
     focus_file(&mut session, &mut frame, &mut display, "invalid.epub");
     assert!(session.shelf().unwrap().selected().unwrap().id.is_none());
+    let hidden = session.tools().totals();
+    for key in [Button::Tools, Middle, HoldMiddle] {
+        assert_eq!(
+            session.press(&mut frame, &mut display, key).unwrap(),
+            Change::Redraw
+        );
+        assert!(session.library_open());
+        assert_eq!(session.tools().totals(), hidden);
+        assert_eq!(session.screen().anchor(), first_pos);
+    }
     assert_eq!(
         session.press(&mut frame, &mut display, Middle).unwrap(),
         Change::Redraw
@@ -649,7 +659,9 @@ fn per_book_size_recovers_via_backup_then_legacy_then_default() {
 }
 
 #[test]
-fn resume_markers_follow_the_visible_window_and_stay_cached_during_redraws() {
+fn resume_and_marks_follow_the_visible_window_and_stay_cached_during_redraws() {
+    use sinopia_storage::library::marks::{self, Marks};
+
     let card = Card::new();
     for i in 0..7 {
         fs::write(card.0.join(format!("{i}.epub")), b"invalid").unwrap();
@@ -693,6 +705,24 @@ fn resume_markers_follow_the_visible_window_and_stay_cached_during_redraws() {
         session.press(&mut frame, &mut panel, key).unwrap();
     }
     assert_eq!(checksum(&frame), unmarked);
+    marks::save(
+        &card.0.join("Sinopia"),
+        id,
+        Marks {
+            favourite: true,
+            finished: false,
+        },
+    )
+    .unwrap();
+    for key in [DOWN, UP] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+    }
+    assert_eq!(checksum(&frame), unmarked);
+    for key in [UP, DOWN] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+    }
+    assert_ne!(checksum(&frame), unmarked);
+    assert_ne!(checksum(&frame), marked);
     assert_eq!(frame.pixels().as_ptr(), pixels);
     assert_eq!(fs::read_to_string(&position).unwrap(), "broken");
     assert!(!card.0.join("Sinopia/last.id").exists());
@@ -777,7 +807,7 @@ fn empty_library_and_no_card_return_to_the_sample() {
         session.press(&mut frame, &mut display, HoldMiddle).unwrap();
         assert!(session.library_open());
         assert_ne!(checksum(&frame), page);
-        for key in [UP, DOWN, Middle] {
+        for key in [UP, DOWN, Middle, Button::Tools] {
             assert_eq!(
                 session.press(&mut frame, &mut display, key).unwrap(),
                 Change::None

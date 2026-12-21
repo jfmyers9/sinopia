@@ -134,12 +134,20 @@ adapter. Do not use this image on it.
 6. With the board off, rename the first EPUB on the card and put a
    different EPUB at its old name. Restart and check that the renamed
    book opens with its original passage and size.
+7. Highlight the second book in the library. Hold Up and Down together
+   for about 0.8 s, release both and tap Middle to choose **Favourite**.
+   Repeat the hold, press Down once and tap Middle for **Mark finished**.
+   Check for **Fav · Done** on the second book. Restart and verify that
+   the first book still opens at the same passage. In the library, check
+   both marks on the second book, then undo each separately.
 
-The library reads up to five files at a time in directory order. **Reading**
-marks the current book. **Resume** marks another book with a saved EPUB
-position. The browser checks progress once per row when loading a page
-and reuses the results while the highlight moves. Opening the book checks
-the saved passage against its text. A stale position opens the first page.
+The library reads up to five files at a time in directory order. Marks
+are stored on the card by book ID and follow copies and renames. They
+take priority over **Reading** for the current book and **Resume** for
+another book with a saved position. The browser loads marks and resume
+indicators for the visible page and reuses them while the highlight moves.
+Opening the book checks the saved passage against its text. A stale
+position opens the first page.
 
 The library groups copies on the same page. Copies on different pages can
 appear separately and share progress by book ID. Files with unreadable
@@ -187,7 +195,14 @@ rows and directory cursor when you return to reading.
 | Down | Next page | Increase or next font | Next row |
 | Tap Middle | Open Aa | Apply | Open selection |
 | Hold Middle for about 0.8 s | Open library | Cancel | Return to reading |
-| Hold Up and Down together for about 0.8 s | Open reading tools | Next field | Ignored |
+| Hold Up and Down together for about 0.8 s | Open reading tools | Next field | Book actions |
+
+In **Book actions**, use Up and Down to move and tap Middle to select.
+Changing either mark returns to the library. Choose **Statistics** to
+inspect the highlighted book. Hold Middle or repeat the Up and Down
+gesture to dismiss the menu or details. You can manage a book without
+opening it. Hold Middle again from the library to resume reading at the
+same passage with your settings intact.
 
 For a card book, tap Middle to open **Aa** on **Size** (12–64 px).
 Hold Up and Down together, then release both, to move through **Font**,
@@ -308,8 +323,8 @@ single-boot dump from the repository root with
 `python3 platforms/esp32/verify.py --log waveshare-uart.log`.
 
 Run `cargo test --locked -p sinopia-esp32 --features sdcard` with Python 3
-available to test library paging, book switching, progress and size recovery,
-button debounce,
+available to test library paging, book actions and marks after restart,
+book switching, progress and size recovery, button debounce,
 forward and backward navigation, frame checksums and refresh counts with
 a recording bus. Tests also cover missing BUSY, stuck BUSY and SPI failures.
 
