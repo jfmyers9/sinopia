@@ -120,10 +120,15 @@ adapter. Do not use this image on it.
    Use Up and Down to move the highlight across rows and pages. Tap
    Middle to open the selection, or hold Middle to return to your page.
    An arrow beside the page number means there are more files below.
-4. To check resume, turn several pages and change the type size. Wait for
-   `TYPE Reflow` on UART, then open a second book. After `LIBRARY Closed`,
-   reset the board. Check that the second book reopens and that selecting
-   the first book restores the same passage and size.
+4. To check resume, use two different EPUBs from the card. In the first
+   book, turn several pages, apply a new type size and wait for
+   `TYPE Reflow` on UART. Open the second book from the library, turn
+   several pages and apply a different size. Note each passage and the
+   `size` value reported by `TYPE Reflow`.
+5. Reset the board. Verify that it reopens the second book at its saved
+   passage and that `READER ready` reports its size. Select the first
+   book in the library and verify that it restores its own passage and
+   size. The `LIBRARY Closed` line reports the size of the selected book.
 
 The library reads up to five files at a time in directory order. It groups
 copies on the same page. Copies on different pages can appear separately
@@ -132,13 +137,18 @@ and share progress by book ID. Files with unreadable metadata show
 book still available. Close and reopen the library to rescan.
 
 The firmware reserves `/Sinopia` on the card. `last.txt` holds the selected
-filename. `size.txt` holds the applied font size for all books on the card.
-Each `<book-id>.position` stores the chapter and normalized byte offset,
-so renaming a book preserves its position. The FAT adapter syncs
-a `.new` record before rotating the previous record to `.bak`. Leave these
-files together. A write failure is logged and reading can continue, but
-the new position or size may be lost. The bundled fallback supports the
-same menu and starts each boot at 24 px without writing to the card.
+filename. For each book, `<book-id>.position` stores the chapter and
+normalized byte offset, and `sizes/<book-id>.txt` stores the applied font
+size. Both records follow the book ID when you rename the EPUB.
+
+The firmware tries the book's size record first, then its `.bak` if the
+record is missing or malformed. If neither yields a valid size, it tries
+the legacy card-wide `/Sinopia/size.txt` and its backup, then uses 24 px.
+Applying a new size saves it for the open book after the display refresh
+succeeds. The FAT adapter syncs a `.new` record before rotating the
+previous record to `.bak`. Leave these files together. If a write fails,
+the firmware logs the error and you can keep reading. The bundled sample
+starts each boot at 24 px and keeps any size changes for that session only.
 
 The [slot driver](firmware/src/sdmmc.rs) follows the
 [Waveshare SDMMC example](https://github.com/waveshareteam/ESP32-S3-ePaper-3.97/blob/main/examples/esp-idf/08_ESP32-S3_e-Paper-3.97/components/sdcard_bsp/sdcard_bsp.c)
