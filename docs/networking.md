@@ -1,0 +1,205 @@
+# Desktop OPDS and HTTP
+
+Enable the desktop package's `networking` feature to use
+`sinopia::networking` from desktop code.
+
+## BookOrbit catalog and import
+
+The `opds` example takes a catalog URL and an existing library directory.
+For the synthetic loopback fixture, use its assigned port and test
+credentials. For an authorized BookOrbit instance, use the HTTPS URL shown
+under Settings → OPDS, typically `/api/v1/opds`. Set
+`SINOPIA_OPDS_USER` and `SINOPIA_OPDS_PASSWORD` in the example's
+environment if authentication is required. BookOrbit issues separate OPDS
+credentials. [BookOrbit OPDS settings and accounts](https://github.com/bookorbit/bookorbit-site/blob/main/src/content/docs/opds.md)
+
+```sh
+cargo run --locked -p sinopia --no-default-features --features networking \
+  --example opds -- https://books.example.invalid/api/v1/opds /path/to/library
+```
+
+Select a catalog entry, **Next page** or **Previous page**, then a listed
+EPUB. Give the download a local basename such as `The Tide Clock.epub`.
+Enter `r` to return to the catalog root or `q` to quit. Ctrl-C cancels
+an active transfer at the next cancellation check. At an input prompt,
+use `q` or EOF.
+
+The client follows Atom subsection links, along with feed-level next,
+previous and up links when present. It resolves relative links against
+the final response URL and supports `xml:base`. It lists each advertised
+EPUB file separately. OPDS 2, search, covers, DRM and other acquisition
+formats are outside this implementation. Compatibility is based on
+BookOrbit's published service and synthetic local fixtures.
+[BookOrbit feed generation](https://github.com/bookorbit/bookorbit/blob/main/server/src/modules/opds/opds.service.ts)
+
+Catalog navigation stays on the origin configured in `Catalog::new`.
+Acquisition may use another origin, and drops Basic credentials on an
+origin change, including a port change. Credentials stay absent if the
+redirect chain returns to the catalog origin. Each GET follows at most
+five redirects and HTTPS cannot downgrade. The connector accepts plain
+HTTP on literal loopback IPs for local fixtures. HTTPS checks the
+certificate chain and hostname against public roots by default.
+`Client::with_ca_pem` can explicitly trust a private CA instead. The
+connector uses host routing and DNS with environment proxies disabled.
+
+### Handoff to the library (B)
+
+Call `Catalog::import(&link.url, library_dir, basename, &cancel)` on a
+worker and pass the returned `PathBuf` to the local reader or rescan the
+existing `Folder`. The caller supplies a basename made from ASCII
+letters, digits, spaces, hyphens and underscores plus `.epub`. The code
+ignores filenames supplied by the server. Point it at a directory the
+user controls. The existing `Publication` loader validates package
+metadata and reads each spine item to check that the reader can decode the
+book, using bounded per-item memory and a total archive-read budget.
+Validation covers package data and the reading spine.
+
+The transfer writes to a unique same-directory `.part` file that the
+library scanner skips. After successful validation and file sync, it
+publishes the original bytes without replacing an existing destination.
+Transfer errors, cancellation and validation errors remove the temporary
+file. A process killed abruptly can leave an ignored `.part` file.
+The filesystem must support the no-clobber operation used by
+`tempfile`. Test the actual mount before promising direct import to a FAT
+microSD card. A validated file can also be imported into a desktop
+directory and copied to the card through the existing offline workflow.
+
+### Handoff to KOSync (C)
+
+Use a separate `Client` for the sync account and pass the method,
+absolute URI, caller-owned headers and bytes as an
+`http::Request<Vec<u8>>`. `Client::send(request, Limits::SYNC, &cancel)`
+returns `http::Response<Vec<u8>>`, including status, headers and body
+for 3xx and error statuses. `networking::http` re-exports the HTTP types.
+A fake sender can use the same request and response types. Example shape
+for an already constructed request:
+
+```rust
+use sinopia::networking::{Cancellation, Client, Error, Limits, http};
+
+fn exchange(
+    client: &Client,
+    request: http::Request<Vec<u8>>,
+    cancellation: &Cancellation,
+) -> Result<http::Response<Vec<u8>>, Error> {
+    client.send(request, Limits::SYNC, cancellation)
+}
+```
+
+The transport does one exchange without following redirects. Build
+requests from the configured sync endpoint and use `Limits::SYNC` or
+a stricter limit. The parser, sync credentials, document matching,
+retry/conflict behavior, and any authorization to write progress belong
+to the sync caller. Treat URLs containing opaque tokens, headers and
+bodies as private. Keep dependency wire logging disabled in the consuming
+application.
+
+### Bounds and verification
+
+Sync defaults to 64 KiB in either direction and 10 seconds. Catalog pages
+default to 1 MiB and 15 seconds with independent XML node and record caps.
+EPUB transfers default to 64 MiB and 120 seconds, with one deadline across
+redirects, streaming and validation. The client caps HTTP headers and URL
+length and has separate DNS, connect and response header timeouts.
+Cancellation is cooperative between synchronous calls, body reads and
+validation reads. If a peer stalls mid-body, cancellation may wait for the
+current read to return or the deadline to expire.
+
+```sh
+cargo test --locked -p sinopia --no-default-features --features networking --test networking
+cargo clippy --locked -p sinopia --all-targets --all-features -- -D warnings
+```
+
+The integration tests bind ephemeral loopback ports and use only
+synthetic credentials and the committed EPUB fixture. They check the
+catalog path from navigation to pagination to byte-for-byte import and
+library rescan, origin changes, bounded response bodies, cancellation in
+flight, stalled reads, invalid paths and failed acquisitions. A separate
+local HTTPS smoke test used a generated test CA to verify successful trust,
+rejection of an unknown CA and a wrong hostname, and downgrade rejection.
+
+## Tailscale over the desktop host
+
+A host joined to the tailnet can use the same HTTPS client with an
+authorized BookOrbit or sync endpoint. With MagicDNS and Tailscale Serve,
+use the full HTTPS hostname covered by the certificate, such as
+`https://books.example-tailnet.ts.net/api/v1/opds`. Host access rules and
+BookOrbit application permissions apply independently. The reader has the
+host's tailnet reachability. [MagicDNS](https://tailscale.com/docs/features/magicdns)
+[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+
+For a future authorized trial, use a disposable host and a synthetic
+BookOrbit-shaped service in an isolated tailnet.
+
+1. First replay navigation, import and mock sync on loopback. Serve the
+   same routes through an existing private HTTPS endpoint on the trial
+   host, with access granted to the trial desktop.
+2. Verify the full name with the system resolver. On macOS use
+   `dscacheutil -q host -a name <hostname>`. Check reachability with
+   `tailscale ping <hostname>` and record direct or relayed status.
+   Ping diagnoses the path. The example's HTTPS request checks the port,
+   certificate, HTTP service and OPDS credentials.
+   [Tailscale DNS checks](https://tailscale.com/docs/reference/dns-in-tailscale)
+   [Tailscale ping types](https://tailscale.com/docs/reference/ping-types)
+3. Run the same two-page and byte-for-byte import trace through HTTPS.
+   Test an authorized route with a wrong application password, a route
+   denied by the trial tailnet policy, and a valid route using a wrong TLS
+   hostname. Record their distinct outcomes. Test mock sync with its own
+   account and synthetic progress. Repeat after reconnecting the host.
+4. Record IP reachability, first-request latency and read and import
+   results for direct and relayed paths. Record status and error
+   categories with credentials, request bodies and link tokens omitted.
+
+Validation in this round used loopback fixtures. Host Tailscale reachability
+and native board behavior remain to be measured in the trial.
+
+## Native ESP32-S3 feasibility
+
+Test ordinary Wi-Fi and HTTPS first. ESP-IDF's HTTP client supports
+streaming and certificate verification with a supplied root or the
+ESP x509 bundle. The existing board workspace uses ESP-IDF 5.5.5 and
+assumes 16 MiB flash and 8 MiB PSRAM. Measure internal heap and contiguous
+allocations as well as PSRAM. Wi-Fi, TLS, and the existing 48,000-byte
+Mono1 frame compete for different memory pools.
+[ESP HTTP Client](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/protocols/esp_http_client.html)
+[Board configuration](../platforms/esp32/README.md)
+
+MicroLink is an unofficial beta ESP-IDF component. Its maintainer reports
+ESP32-S3 testing with 8 MiB PSRAM and ESP-IDF 5.3, including direct
+connections. It has outbound tunnel TCP and DERP relay support. Its peer
+table is bounded, resolver performs local peer-name lookup, and it lacks
+MagicDNS service, HTTPS certificate provisioning, and acceptance of
+other nodes' subnet routes. The reader must still verify the application
+server's HTTPS hostname and certificate over the tunnel. An HTTPS client
+therefore needs a way to select the tunnel socket while retaining the
+certificate hostname and SNI. Confirm that integration before budgeting
+a native OPDS or sync feature. [MicroLink status and supported APIs](https://github.com/CamM2325/microlink)
+
+1. Record the board revision, flash/PSRAM/partition layout, baseline
+   binary size, minimum internal free heap, largest internal free block,
+   PSRAM use, button-to-frame latency and sleep current. Repeat during
+   book open, page turn and SD I/O with the offline firmware.
+2. In a separate authorized board trial, use local Wi-Fi and verified
+   HTTPS with the same fixtures. Run the two-page browse, successful and
+   interrupted SD imports, rejected credentials and reconnection.
+   Measure cold connection latency, transfer time, energy per import or
+   sync, and minimum heap and largest block during these operations.
+3. Pin a MicroLink revision and repeat over an isolated trial tailnet
+   with one service peer. Test direct then relay paths with controlled
+   transport conditions and exercise a peer list at the configured
+   capacity. Record flash deltas, both heap pools, stack high-water
+   marks and latency. Use a synthetic sync route and a verified TLS
+   hostname in both cases.
+4. Open a book, suspend mid-request, wake and verify the same passage
+   and responsive buttons. Repeat across a board reboot, Wi-Fi loss,
+   network changes, credential expiry and revocation. Verify that
+   enrollment and credential storage can be recovered or cleared
+   without exposing the test keys or interfering with offline reading.
+
+Compare results with the offline baseline and board memory and power
+budgets before considering rollout. Host access remains available if
+the native trial is unsuitable. An authenticated LAN gateway could
+serve the same HTTPS interface to the reader while holding the tailnet
+identity at the gateway. That model needs a reachable trusted gateway
+and testing of its own certificate, access policy and offline failure
+behavior.
