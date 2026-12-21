@@ -12,6 +12,7 @@ use std::{
 };
 
 const FONT: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
+const SANS: &[u8] = include_bytes!("../assets/fonts/LiberationSans-Regular.ttf");
 const WORD: &str = "Cafe\u{301}";
 
 struct Fixture(PathBuf);
@@ -294,4 +295,127 @@ fn selection_uses_chapter_local_offsets_on_a_later_streamed_epub_page() {
             .get(range.start - page.start..range.end - page.start),
     );
     assert_eq!(reader.position(), position);
+}
+
+// Each short numbered line includes an H, giving one continuous band of
+// ink. Count what was actually drawn, independently of the paging code.
+fn body_ink(frame: &Frame) -> (usize, usize) {
+    let inset = 2 * (frame.width().min(frame.height()) / 24);
+    let mut bands = 0;
+    let mut height = 0;
+    let mut previous = false;
+    for y in 3 * inset..frame.height() - 2 * inset {
+        let ink = (2 * inset..frame.width() - 2 * inset).any(|x| frame.gray_at(x, y) < 255);
+        bands += usize::from(ink && !previous);
+        if ink && bands == 1 {
+            height += 1;
+        }
+        previous = ink;
+    }
+    (bands, height)
+}
+
+fn page_definition(reader: &TextReader<'_>, frame: &mut Frame, ui: &[u8]) -> (usize, usize) {
+    const LINES: usize = 29;
+    let mut overlay = DictionaryOverlay::default();
+    let page = reader.page_range();
+    assert_eq!(overlay.open(reader), Change::Opened);
+    let send = |overlay: &mut DictionaryOverlay, frame: &Frame, key| {
+        overlay
+            .command(key, reader, frame, ui, |word| {
+                assert_eq!(word, WORD);
+                Ok(Some((1..=LINES).map(|n| format!("H{n:02}\n")).collect()))
+            })
+            .unwrap()
+    };
+    assert_eq!(send(&mut overlay, frame, Command::Right), Change::Redraw);
+    let selected = overlay.selected_range(reader);
+    assert_eq!(overlay.selected_word(reader), Some(WORD));
+    assert_eq!(send(&mut overlay, frame, Command::Select), Change::Redraw);
+    assert_eq!(send(&mut overlay, frame, Command::Up), Change::None);
+    assert!(overlay.draw(reader, frame, ui).unwrap());
+    let (rows, height) = body_ink(frame);
+    assert!((3..LINES).contains(&rows));
+    let mut seen = rows;
+    while seen < LINES {
+        assert_eq!(send(&mut overlay, frame, Command::Down), Change::Redraw);
+        assert!(overlay.draw(reader, frame, ui).unwrap());
+        let (count, _) = body_ink(frame);
+        assert_eq!(count, rows.min(LINES - seen));
+        seen += count;
+    }
+    assert_eq!(send(&mut overlay, frame, Command::Down), Change::None);
+    assert_eq!(
+        send(&mut overlay, frame, Command::Turn(Input::Next)),
+        Change::None
+    );
+    assert_eq!(overlay.selected_range(reader), selected);
+    assert_eq!(send(&mut overlay, frame, Command::Back), Change::Closed);
+    assert_eq!(reader.page_range(), page);
+    (rows, height)
+}
+
+#[test]
+fn applied_size_changes_definition_ink_and_paging_with_stable_ui_faces() {
+    for (width, height, format, face, ui, size, larger) in [
+        (480, 800, PixelFormat::Mono1, FONT, FONT, 24, 48),
+        (800, 480, PixelFormat::Mono1, SANS, FONT, 24, 48),
+        (1236, 1648, PixelFormat::Gray8, SANS, FONT, 42, 72),
+        (1236, 1648, PixelFormat::Mono1, FONT, FONT, 42, 72),
+        (1264, 1680, PixelFormat::Gray8, SANS, FONT, 44, 74),
+        (1264, 1680, PixelFormat::Mono1, FONT, SANS, 44, 74),
+    ] {
+        let mut frame = Frame::with_format(width, height, format, usize::MAX).unwrap();
+        let buffer = frame.pixels().as_ptr();
+        let text = format!("À — “{WORD},” anyone?");
+        let reader = TextReader::new(text.as_str(), face, &frame, TextStyle::new(size)).unwrap();
+        let mut screen = ReaderScreen::new(reader, face, size);
+        let anchor = ReadingPosition {
+            chapter: None,
+            byte_offset: (text.find(WORD).unwrap() + 2) as u64,
+        };
+        assert_eq!(screen.restore(anchor), Ok(true));
+        let (rows, ink) = page_definition(screen.reader(), &mut frame, ui);
+        assert_eq!(screen.anchor(), anchor);
+        assert_eq!(screen.handle(Command::Menu, &frame), Ok(Change::Opened));
+        for _ in size..larger {
+            assert_eq!(screen.handle(Command::Right, &frame), Ok(Change::Redraw));
+        }
+        assert_eq!(screen.handle(Command::Select, &frame), Ok(Change::Reflow));
+        assert_eq!(screen.reader().font_size(), larger);
+        let (large_rows, large_ink) = page_definition(screen.reader(), &mut frame, ui);
+        assert!(large_rows < rows && large_ink > ink);
+        assert_eq!(screen.anchor(), anchor);
+        assert_eq!(frame.pixels().as_ptr(), buffer);
+    }
+}
+
+#[test]
+fn large_type_and_maximum_definition_use_bounded_additional_heap() {
+    for (width, height, format, ui) in [
+        (800, 480, PixelFormat::Mono1, FONT),
+        (1236, 1648, PixelFormat::Gray8, SANS),
+    ] {
+        let mut frame = Frame::with_format(width, height, format, usize::MAX).unwrap();
+        let reader = TextReader::new(WORD, SANS, &frame, TextStyle::new(96)).unwrap();
+        // Exclude the existing reader, frame and static fonts. Include the
+        // owned 8 KiB result and glyph rasterization on both pages.
+        let measured = allocation_counter::measure(|| {
+            let mut overlay = DictionaryOverlay::default();
+            overlay.open(&reader);
+            for command in [Command::Select, Command::Down] {
+                assert_eq!(
+                    overlay.command(command, &reader, &frame, ui, |_| Ok(Some("W".repeat(8192)))),
+                    Some(Change::Redraw)
+                );
+                assert!(overlay.draw(&reader, &mut frame, ui).unwrap());
+            }
+        });
+        println!(
+            "{width} × {height} definition peak {} bytes",
+            measured.bytes_max
+        );
+        assert_eq!(measured.bytes_current, 0);
+        assert!(measured.bytes_max <= 48 * 1024);
+    }
 }
