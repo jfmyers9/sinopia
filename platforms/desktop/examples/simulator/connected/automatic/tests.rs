@@ -61,9 +61,9 @@ fn tap_read_with_sync_then_a_fresh_book_without_ambient_sign_in() {
     config.opds = Login::Session("only".into(), "catalog".into());
     let mut service = Some(config);
     let mut display = Panel::default();
-    // Fifth BookOrbit action, first EPUB, cancel the KOReader username,
+    // Fourth BookOrbit action, first EPUB, cancel the KOReader username,
     // then leave BookOrbit. No credential or server access.
-    let mut keys = [Touch(Tap(240, 385)), Touch(Tap(240, 155)), Back, Back].into_iter();
+    let mut keys = [Touch(Tap(240, 335)), Touch(Tap(240, 155)), Back, Back].into_iter();
     let mut menu = Menu::new(Device::X4Pro, &mut display, &mut keys).unwrap();
     assert!(
         visit(&mut menu, root.path(), Device::X4Pro, &mut service)

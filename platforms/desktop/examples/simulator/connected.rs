@@ -99,8 +99,8 @@ fn visit<D: Display<Error = io::Error>>(
             "Browse OPDS",
             "Review KOReader sync",
             "Account settings",
-            "Return to reader",
             "Read with sync",
+            "Return to reader",
         ]
         .map(String::from);
         let mut details = setup::address(&config.origin);
@@ -118,7 +118,7 @@ fn visit<D: Display<Error = io::Error>>(
                 }
             }
             Some(2) => setup::settings(menu, root, service)?,
-            Some(4) => {
+            Some(3) => {
                 if let Some(book) = automatic::choose(menu, root, device, config)? {
                     return Ok(Some(book));
                 }

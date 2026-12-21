@@ -32,7 +32,7 @@ TURN = {
                   "/body/DocFragment[3]/body/p[5]/text().0"),
 }
 SIGN_IN = "down " + setup.LOGIN + "back "
-READ = "down " * 4 + "select select select "
+READ = "down " * 3 + "select select select "
 
 
 class Peer(Service):
