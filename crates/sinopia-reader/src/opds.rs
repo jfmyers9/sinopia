@@ -1,7 +1,9 @@
 //! Portable catalog policy. Hosts supply HTTP, storage and URL resolution.
 //!
-//! Hosts bound the raw input and URL before calling these routines. The
-//! policy borrows both and writes only into the caller's query buffer.
+//! Hosts bound the raw input and URL before calling these routines. Query
+//! expansion uses a caller buffer. Transfers retain no URLs or credentials.
+
+pub mod transfer;
 
 const PLACEHOLDER: &str = "{searchTerms}";
 pub const MAX_QUERY_BYTES: usize = 512;
