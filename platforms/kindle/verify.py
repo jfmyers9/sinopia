@@ -36,10 +36,15 @@ def expand(frame, width, stride):
 
 
 def desktop_page(profile, fmt, payload, size, page, book=EPUB, *, options=()):
-    return cargo("-p", "sinopia", "--no-default-features", "--",
-                 "--profile", profile, "--embedded-limits", "--pixel-format", fmt,
-                 "--frame-budget", str(payload), "--font-size", str(size),
-                 "--page", str(page), "--output", "-", *options, str(book))
+    args = [
+        "--profile", profile, "--embedded-limits", "--pixel-format", fmt,
+        "--frame-budget", str(payload), "--font-size", str(size),
+        "--page", str(page), "--output", "-", *options, str(book),
+    ]
+    if binary := os.environ.get("SINOPIA_TEST_DESKTOP"):
+        return subprocess.check_output([binary, *args], cwd=ROOT,
+                                       env={**os.environ, "SINOPIA_CACHE_DIR": ""})
+    return cargo("-p", "sinopia", "--no-default-features", "--", *args)
 
 
 def verify(profile, width, height, size, fmt):
@@ -70,6 +75,8 @@ def verify(profile, width, height, size, fmt):
 
 
 def build_library():
+    if binary := os.environ.get("SINOPIA_TEST_KINDLE"):
+        return binary
     messages = subprocess.check_output([
         "cargo", "build", "--locked", "--offline", "--quiet", "-p", "sinopia-kindle",
         "--features", "filesystem", "--example", "kindle_library", "--message-format=json",

@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 rust_library(
     name = "sinopia_kindle",
@@ -46,5 +46,21 @@ rust_library(
         "//crates/sinopia-device:sinopia_device",
         "//crates/sinopia-reader:sinopia_reader",
         "//crates/sinopia-storage:sinopia_storage",
+    ],
+)
+
+rust_binary(
+    name = "kindle_library",
+    testonly = True,
+    srcs = ["examples/kindle_library.rs"],
+    crate_features = ["filesystem"],
+    data = ["verify.py", "verify_tailnet.py"],
+    rustc_flags = ["-Funsafe-code"],
+    visibility = ["//tools/tailnet:__pkg__"],
+    deps = [
+        ":filesystem",
+        "//crates/sinopia-core:sinopia_core",
+        "//crates/sinopia-fonts:sinopia_fonts",
+        "//crates/sinopia-reader:sinopia_reader",
     ],
 )

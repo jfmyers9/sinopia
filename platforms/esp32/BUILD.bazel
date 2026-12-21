@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
 
 # Filesystem adapter for host parity tests. No ESP-IDF or board toolchain.
 rust_library(
@@ -16,5 +16,24 @@ rust_library(
         "//crates/sinopia-reader:sinopia_reader",
         "//crates/sinopia-storage:sinopia_storage",
         "@crates//crc32fast",
+    ],
+)
+
+# The shelf verifier supplies a staged download to one exact libtest case.
+rust_binary(
+    name = "waveshare_harness",
+    testonly = True,
+    srcs = glob(["tests/waveshare/*.rs"]) + ["tests/support/card.rs", "tests/waveshare.rs"],
+    compile_data = ["//:sample_book"],
+    crate_features = ["sdcard"],
+    crate_root = "tests/waveshare.rs",
+    data = ["verify_tailnet.py"],
+    rustc_flags = ["-Funsafe-code", "--test"],
+    visibility = ["//tools/tailnet:__pkg__"],
+    deps = [
+        ":sinopia_esp32",
+        "//crates/sinopia-core:sinopia_core",
+        "//crates/sinopia-device:sinopia_device",
+        "//crates/sinopia-storage:sinopia_storage",
     ],
 )

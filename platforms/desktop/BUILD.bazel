@@ -243,3 +243,17 @@ filegroup(
     srcs = [":sinopia_headless"],
     visibility = ["//platforms/web:__pkg__"],
 )
+
+filegroup(
+    name = "shelf_client",
+    testonly = True,
+    srcs = [":sinopia_headless_networking"],
+    visibility = ["//tools/tailnet:__pkg__"],
+)
+
+rust_test(
+    name = "catalog_tests",
+    size = "small",
+    crate = ":catalog",
+    crate_features = ["networking"],
+)

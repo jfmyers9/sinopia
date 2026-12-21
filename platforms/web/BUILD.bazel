@@ -22,6 +22,7 @@ web_site(
     name = "web",
     assets = glob(["public/*"]) + ["//:sample_book", "//:sample_text"],
     font_license = "//crates/sinopia-fonts:license",
+    visibility = ["//tools/tailnet:__pkg__"],
     wasm = ":sinopia_web",
 )
 
@@ -75,4 +76,15 @@ sh_test(
     ],
     env_inherit = ["HOME", "PLAYWRIGHT_BROWSERS_PATH"],
     tags = ["local", "manual"],
+)
+
+test_suite(
+    name = "tests",
+    tags = ["manual"],
+    tests = [
+        ":browser_tests",
+        ":node_tests",
+        "//tools/tailnet:offline_resume",
+        "//tools/tailnet:shelf_tests",
+    ],
 )
