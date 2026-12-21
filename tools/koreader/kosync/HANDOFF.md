@@ -27,6 +27,40 @@ Using remote returns a review warning because the mapping is synthetic.
 Pushing sends a second GET, then one PUT to the in-memory BookOrbit fixture.
 A final pull shows the same position. No invocation persists any state.
 
+## Whole-book progress
+
+Call [`whole_book_fraction(&publication, position)`](src/progress.rs) with
+the same `Publication` and chapter-local `ReadingPosition` used to read the
+EPUB. Divide the number of Unicode scalar values **strictly before** the
+anchor by the count across all normalized linear spine items. Use the
+returned `f64` directly in `Local.whole_book_fraction`. Only the display
+rounds to percent. This measures text position independently of layout.
+KOReader's own rendered percentage can differ.
+
+Count each Rust `char` once, including a combining mark or a four-byte emoji.
+Count the whitespace Sinopia emits, including paragraph breaks and each
+nonempty chapter's terminal newline. Add no other separators. Empty items
+keep their indices and contribute zero. The first anchor gives 0 and the
+final scalar starts below 1. The end byte is outside the chapter. Completion
+cannot be inferred from the anchor alone.
+
+The bundled chapters contain 642, 777 and 461 scalars. The synthetic remote
+passage starts at chapter 0, byte 54 (54 / 1880 ≈ 2.87%). The local passage
+starts at chapter 1, byte 439, after 413 scalars in that chapter.
+Adding the first chapter gives 1055 / 1880 ≈ 56.12%. The [protocol tests](tests/protocol.rs)
+check the full local fraction in both outgoing JSON formats.
+
+Each call scans all linear items and releases each collected section before
+opening the next. Peak extra text storage scales with the largest section,
+subject to the publication's collection limit. Compute this on demand for
+a review. [Progress tests](tests/progress.rs) cover uneven chapter sizes,
+UTF-8 boundaries, empty content and read limits. A missing or invalid chapter,
+an empty target, a continuation byte or an offset past the last scalar yields
+`InvalidPosition`. An entirely empty publication yields `EmptyBook` for
+an existing chapter. Any chapter read failure yields `Publication(error)`.
+On failure skip the push and preserve the anchor. A valid fraction alone
+never authorizes an XPointer restore.
+
 ## Integration with the reader
 
 1. Compute `Document::fingerprint` on an independent seekable file handle.
@@ -34,9 +68,7 @@ A final pull shows the same position. No invocation persists any state.
    from the streaming BookId. The tests check all three [upstream vectors](../upstream.tsv).
    A digest can match after an unsampled edit. It cannot validate a passage.
 2. Provide `Local` with the original chapter and normalized UTF-8 byte,
-   whole-book fraction in 0–1 and reading event time in Unix seconds.
-   The demo uses a fabricated fraction. Computing a real whole-book fraction
-   is still host work. Do not substitute the chapter fraction or current page.
+   the computed whole-book fraction and reading event time in Unix seconds.
 3. Supply a small `Passages` set tied to that file. The [fixture loader](fixture.rs)
    uses only the 19 [synthetic pairs](../synthetic.tsv) already checked by
    the [one-chapter replay](../compat.py). The wire client does no XML
