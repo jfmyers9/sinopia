@@ -6,13 +6,13 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round eight · library exploration and management · in progress
+## Round eight · library exploration and management · integrated
 
-Start from local `main` at `f3e0e1f` plus the integration contract commit.
-Find a book, favourite it, mark it finished, restart and find it again.
-Both marks are independent, local and reversible. Neither edits a book,
-moves its anchor, clears its settings or records a turn. No destructive
-file operations or live services are part of this round.
+All nine sessions started at `dc6d956` from local `main` at `f3e0e1f`.
+The integrated implementation and regression tests are at `9f49828`.
+Readers can find a book, favourite it, mark it finished and find it
+again after restarting. Both marks are independent, local and reversible.
+Neither edits the book, moves its anchor, clears settings or records a turn.
 
 | Owner | Scope for this round | Acceptance check |
 | --- | --- | --- |
@@ -27,10 +27,35 @@ file operations or live services are part of this round.
 | Web | `platforms/web/`. Search, filter, sort and persist marks for saved books. | Accessible controls, old records, restart, storage errors and both browser sizes. |
 | Integration | Shared exports, device `shelf.rs`, storage shelf cursor, cross-host tests, root docs and merges. | Bound exploration to five new file slots per step. Check both devices, portable builds and combined suites. |
 
-The shared contract lands first. The matcher, mark storage and saved
-statistics implementations are independent prerequisites for integration.
-Desktop keeps its existing text identity hints. Web keeps local IndexedDB
-storage. The two filesystem devices share the same actions and record format.
+### Parity after round eight
+
+| Surface | How to explore and manage books |
+| --- | --- |
+| [Desktop](../README.md#desktop-controls) | Press **/** to search titles, authors and filenames. **F** and **X** toggle Favourite and Finished. Combine the **V** and **C** filters with search or change the sort with Tab. |
+| [Web](../platforms/web/README.md#find-and-manage-saved-books) | Search saved metadata, sort by recent use, title or filename and filter by favourite, finished or unfinished. Removing a saved file preserves marks and progress for a later re-add. |
+| [Kindle](../platforms/kindle/README.md#shelf-actions) and [Waveshare](../platforms/esp32/README.md#read-from-microsd) | Press Menu or hold Up + Down on the shelf. Toggle marks, inspect saved totals or find the next favourite, finished or unfinished book. Continue checks up to five more files. Back cancels without losing the original selection. |
+| [OPDS](networking.md#filter-the-current-page) and [reviewed sync](../tools/koreader/kosync/HANDOFF.md#reviews-after-library-changes) | Filter a loaded page locally with **f**. Visible numbers stay stable and hidden choices cannot download. KOSync and BookOrbit fixtures checked rename, duplicate, repackaging, replacement and stale undo. |
+
+The [shared trace](../platforms/desktop/tests/device_parity.rs) checked
+that both devices returned to the same rendered passage after marking
+a book and viewing totals. The 20-file search fixture with one readable
+EPUB peaked at 56,330 host heap bytes against a 128 KiB regression limit.
+This excludes fixtures, the framebuffer, stack, OS buffers and a live
+reader. See [library discovery and marks](architecture.md#library-discovery-and-marks)
+for directory traversal and storage limits.
+
+Local checks passed for 265 default and 204 headless workspace tests,
+40 networking cases across two configurations, 31 standalone KOSync
+tests, 59 Web tests and 54 Chromium runs across two widths and three
+repetitions. Formatting, Clippy, memory benchmarks, the portable target
+and both host frame verifiers passed. Both Waveshare release images fit
+the 3 MiB partition with 30% free in the standard build and 32% in the
+frame-dump build.
+
+Physical hardware, live sync and the Linux native window smoke test
+remain outside this macOS run. The Kindle checks use PW5 and PW6
+simulation. X4 Pro checks cover host rendering. Marks do not sync
+between devices. Collections remain future work.
 
 ## Round seven · fonts and customization · integrated
 
@@ -344,8 +369,8 @@ local service is ready.
    Compare identity and passage on the same file before enabling any
    remote write. Use separate timeouts, cancellation and size limits for
    catalog requests, downloads and sync. Keep credentials out of logs.
-3. Follow up with local library search, finished status, collections,
-   an in-reader typography scope selector and cross-book statistics.
+3. Follow up with collections, an in-reader typography scope selector
+   and cross-book statistics.
    Reserve automatic sync and native networking for the checks below.
 
 ## Checks before device rollout
