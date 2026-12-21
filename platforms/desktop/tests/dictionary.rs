@@ -49,7 +49,7 @@ impl Fixture {
     }
 
     fn path(&self, ext: &str) -> PathBuf {
-        self.0.join("test").with_extension(ext)
+        self.0.join("dictionary").with_extension(ext)
     }
 }
 
@@ -164,13 +164,13 @@ fn button_lookup_restores_the_same_pixels_and_interior_anchor_in_both_orientatio
             change
         };
 
+        assert_eq!(overlay.open(screen.reader()), Change::Opened);
+        assert_eq!(overlay.open(screen.reader()), Change::None);
         for (word, outcome) in [
             (WORD, Ok(Some(long_definition.clone()))),
             ("absent", Ok(None)),
             ("broken", Err(LookupError::Definition)),
         ] {
-            assert_eq!(overlay.open(screen.reader()), Change::Opened);
-            assert_eq!(overlay.open(screen.reader()), Change::None);
             let mut previous = page_start;
             while overlay.selected_word(screen.reader()) != Some(word) {
                 assert_eq!(
@@ -229,20 +229,31 @@ fn button_lookup_restores_the_same_pixels_and_interior_anchor_in_both_orientatio
                 Change::None
             );
             assert_eq!(
-                send(Command::Back, &mut overlay, &frame, &mut screen),
-                Change::Closed
+                send(Command::Select, &mut overlay, &frame, &mut screen),
+                Change::Redraw
             );
+            assert_eq!(overlay.selected_word(screen.reader()), Some(word));
+            assert_eq!(
+                overlay.selected_range(screen.reader()),
+                Some(start..start + word.len())
+            );
+            assert!(overlay.draw(screen.reader(), &mut frame, FONT).unwrap());
+            assert!(frame.pixels() == selection, "return to the same underline");
             assert_eq!(screen.anchor(), anchor);
             assert_eq!(screen.reader().page_number(), page_number);
-            assert!(!overlay.draw(screen.reader(), &mut frame, FONT).unwrap());
-            screen.render(&mut frame, FONT).unwrap();
-            assert!(
-                frame.pixels() == original,
-                "return must restore the original page"
-            );
             assert_eq!(frame.pixels().as_ptr(), buffer);
             assert_eq!(frame.pixels().len(), 48_000);
         }
+        assert_eq!(
+            send(Command::Back, &mut overlay, &frame, &mut screen),
+            Change::Closed
+        );
+        assert!(!overlay.draw(screen.reader(), &mut frame, FONT).unwrap());
+        screen.render(&mut frame, FONT).unwrap();
+        assert!(
+            frame.pixels() == original,
+            "return must restore the original page"
+        );
 
         assert_eq!(overlay.open(screen.reader()), Change::Opened);
         assert_eq!(
@@ -271,6 +282,108 @@ fn button_lookup_restores_the_same_pixels_and_interior_anchor_in_both_orientatio
             frame.pixels() == original,
             "return must restore the original page"
         );
+    }
+}
+
+#[test]
+fn desktop_and_device_tools_show_the_same_second_lookup_and_close_only_on_back() {
+    let fixture = Fixture::write("Coffee house.");
+    let dictionary = open_local(&fixture.path("ifo"));
+    let mut tools = sinopia_device::Tools::new(Some(&fixture.0));
+    let mut overlay = DictionaryOverlay::default();
+    let frame = || Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+    let (mut desktop, mut device) = (frame(), frame());
+    let text = format!("{WORD} absent");
+    let reader = TextReader::new(text.as_str(), FONT, &desktop, TextStyle::new(24)).unwrap();
+    let anchor = reader.position();
+    assert_eq!(overlay.open(&reader), Change::Opened);
+    assert_eq!(tools.open(), Change::Opened);
+    for key in [Command::Down, Command::Select] {
+        assert_eq!(tools.command(key, &reader, &device, FONT), Change::Redraw);
+    }
+    while tools.loading() {
+        tools.advance(&reader);
+    }
+    for key in [
+        Command::Select,
+        Command::Select,
+        Command::Down,
+        Command::Select,
+        Command::Back,
+    ] {
+        let expected = if key == Command::Back {
+            Change::Closed
+        } else {
+            Change::Redraw
+        };
+        assert_eq!(
+            overlay.command(key, &reader, &desktop, FONT, |word| dictionary.lookup(word)),
+            Some(expected)
+        );
+        assert_eq!(tools.command(key, &reader, &device, FONT), expected);
+        assert_eq!(
+            overlay.draw(&reader, &mut desktop, FONT).unwrap(),
+            key != Command::Back
+        );
+        assert_eq!(
+            tools.draw(&reader, &mut device, FONT).unwrap(),
+            key != Command::Back
+        );
+        assert!(desktop.pixels() == device.pixels());
+        assert_eq!(reader.position(), anchor);
+    }
+    assert!(!tools.active());
+    assert_eq!(tools.totals().turns, 0);
+}
+
+#[test]
+fn small_panel_shows_scroll_edges_and_restarts_a_repeated_lookup_at_the_top() {
+    for (format, ui) in [(PixelFormat::Mono1, FONT), (PixelFormat::Gray8, SANS)] {
+        let mut frame = Frame::with_format(144, 144, format, 144 * 144).unwrap();
+        let reader = TextReader::new("Sea sky", FONT, &frame, TextStyle::new(16)).unwrap();
+        let position = reader.position();
+        let mut overlay = DictionaryOverlay::default();
+        assert_eq!(overlay.open(&reader), Change::Opened);
+        let mut queries = Vec::new();
+        let mut press = |key, overlay: &mut DictionaryOverlay, frame: &Frame| {
+            overlay
+                .command(key, &reader, frame, ui, |word| {
+                    queries.push(word.to_owned());
+                    // Identical rows isolate the footer as the only visible difference.
+                    Ok(Some("H\n".repeat(12)))
+                })
+                .unwrap()
+        };
+        let render = |overlay: &DictionaryOverlay, frame: &mut Frame| {
+            assert!(overlay.draw(&reader, frame, ui).unwrap());
+            frame.pixels().to_vec()
+        };
+        let selected = render(&overlay, &mut frame);
+        assert_eq!(press(Command::Select, &mut overlay, &frame), Change::Redraw);
+        assert_eq!(press(Command::Up, &mut overlay, &frame), Change::None);
+        let top = render(&overlay, &mut frame);
+        assert_eq!(press(Command::Down, &mut overlay, &frame), Change::Redraw);
+        let middle = render(&overlay, &mut frame);
+        assert!(middle != top);
+        // Twelve lines fit exactly on three or four panels with these faces.
+        for _ in 0..2 {
+            if press(Command::Down, &mut overlay, &frame) == Change::None {
+                break;
+            }
+        }
+        assert_eq!(press(Command::Down, &mut overlay, &frame), Change::None);
+        let bottom = render(&overlay, &mut frame);
+        assert!(bottom != top && bottom != middle);
+        assert_eq!(press(Command::Select, &mut overlay, &frame), Change::Redraw);
+        assert!(render(&overlay, &mut frame) == selected);
+        assert_eq!(press(Command::Select, &mut overlay, &frame), Change::Redraw);
+        assert!(render(&overlay, &mut frame) == top);
+        for key in [Command::Select, Command::Down, Command::Select] {
+            assert_eq!(press(key, &mut overlay, &frame), Change::Redraw);
+        }
+        assert_eq!(press(Command::Back, &mut overlay, &frame), Change::Closed);
+        assert_eq!(queries, ["Sea", "Sea", "sky"]);
+        assert_eq!(reader.position(), position);
     }
 }
 
@@ -399,18 +512,23 @@ fn large_type_and_maximum_definition_use_bounded_additional_heap() {
         let mut frame = Frame::with_format(width, height, format, usize::MAX).unwrap();
         let reader = TextReader::new(WORD, SANS, &frame, TextStyle::new(96)).unwrap();
         // Exclude the existing reader, frame and static fonts. Include the
-        // owned 8 KiB result and glyph rasterization on both pages.
+        // owned 8 KiB result and glyph rasterization across repeated lookups.
+        let mut overlay = DictionaryOverlay::default();
+        overlay.open(&reader);
         let measured = allocation_counter::measure(|| {
-            let mut overlay = DictionaryOverlay::default();
-            overlay.open(&reader);
-            for command in [Command::Select, Command::Down] {
-                assert_eq!(
-                    overlay.command(command, &reader, &frame, ui, |_| Ok(Some("W".repeat(8192)))),
-                    Some(Change::Redraw)
-                );
-                assert!(overlay.draw(&reader, &mut frame, ui).unwrap());
+            for _ in 0..3 {
+                for command in [Command::Select, Command::Down, Command::Select] {
+                    assert_eq!(
+                        overlay
+                            .command(command, &reader, &frame, ui, |_| Ok(Some("W".repeat(8192)))),
+                        Some(Change::Redraw)
+                    );
+                    assert!(overlay.draw(&reader, &mut frame, ui).unwrap());
+                }
             }
         });
+        // The selection stays live. No definition should remain allocated.
+        assert_eq!(overlay.selected_word(&reader), Some(WORD));
         println!(
             "{width} × {height} definition peak {} bytes",
             measured.bytes_max
