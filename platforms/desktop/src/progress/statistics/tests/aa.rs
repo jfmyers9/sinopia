@@ -110,6 +110,95 @@ fn open<'a>(
 }
 
 #[test]
+fn sleep_and_occlusion_overlap_without_restarting_the_clock_or_replaying_input() {
+    use crate::window::Shortcut;
+    use Cause::*;
+    use sinopia_core::touch::Gesture::Tap;
+
+    let f = Fixture::new();
+    let frame = sinopia_reader::Limits::embedded().frame(480, 800).unwrap();
+    let catalog = Catalog::default();
+    let serif = TypeSettings {
+        font: 0,
+        style: TextStyle::new(32),
+    };
+    let mut view = open(&f, &frame, &catalog, serif);
+    let book = view.screen.reader().book_id();
+    let start = view.screen.anchor();
+
+    f.seconds.set(5);
+    view.lifecycle(Suspend);
+    view.lifecycle(Open);
+    view.lifecycle(Suspend);
+    assert_eq!(view.command(Command::Right, &frame), Change::None);
+    assert_eq!(view.touch(Tap(470, 400), &frame), Change::None);
+    assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::None);
+    f.seconds.set(15);
+    view.lifecycle(Hidden);
+    f.seconds.set(40);
+    view.lifecycle(Resume);
+    view.lifecycle(Resume);
+    f.seconds.set(50);
+    view.lifecycle(Shown);
+
+    f.seconds.set(52);
+    assert_eq!(view.toggle_statistics(), Change::Opened);
+    assert_eq!(f.totals(book).active_ms, 7_000);
+    f.seconds.set(60);
+    view.lifecycle(Suspend);
+    assert_eq!(view.toggle_statistics(), Change::None);
+    assert_eq!(view.command(Command::Back, &frame), Change::None);
+    assert!(view.statistics_title().is_some());
+    f.seconds.set(3660);
+    view.lifecycle(Resume);
+    f.seconds.set(3670);
+    assert_eq!(view.toggle_statistics(), Change::Closed);
+    assert_eq!(view.screen.anchor(), start);
+    assert!(view.store.as_ref().unwrap().writes.is_empty());
+
+    f.seconds.set(3673);
+    assert_eq!(view.command(Command::Right, &frame), Change::Turned);
+    let anchor = view.screen.anchor();
+    assert_ne!(anchor, start);
+    f.seconds.set(3674);
+    view.lifecycle(Suspend);
+    f.seconds.set(7000);
+    view.lifecycle(Close);
+    view.lifecycle(Resume);
+    view.lifecycle(Open);
+    assert_eq!(view.command(Command::Right, &frame), Change::None);
+    assert_eq!(view.store.as_ref().unwrap().writes, [(book, anchor)]);
+    let event = |seconds, cause, position| ReadingEvent {
+        book,
+        position,
+        cause,
+        elapsed: Duration::from_secs(seconds),
+    };
+    assert_eq!(
+        view.events.log,
+        [
+            event(0, Open, start),
+            event(5, Suspend, start),
+            event(15, Hidden, start),
+            event(40, Resume, start),
+            event(50, Shown, start),
+            event(52, Hidden, start),
+            event(60, Suspend, start),
+            event(3660, Resume, start),
+            event(3670, Shown, start),
+            event(3673, Turn, anchor),
+            event(3674, Suspend, anchor),
+            event(7000, Close, anchor),
+        ]
+    );
+    let totals = f.totals(book);
+    assert_eq!(
+        (totals.sessions, totals.turns, totals.active_ms),
+        (1, 1, 11_000)
+    );
+}
+
+#[test]
 fn touch_turn_aa_statistics_and_exit_keep_one_saved_passage() {
     use Cause::*;
     use sinopia_core::touch::{Direction::*, Gesture::*};

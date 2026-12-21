@@ -370,9 +370,6 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
     fn emit(&mut self, cause: Cause) {
         let now = (self.now)();
         if cause == Cause::Open {
-            if self.started.is_some() {
-                return;
-            }
             self.started = Some(now);
         }
         let Some(started) = self.started else { return };
@@ -405,6 +402,9 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn shortcut(&mut self, key: Shortcut, frame: &Frame) -> Change {
+        if !self.session.accepts_input() {
+            return Change::None;
+        }
         match key {
             Shortcut::Statistics => self.toggle_statistics(),
             Shortcut::Dictionary if self.overlay.is_open() && !self.session.occluded() => {
@@ -429,6 +429,9 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn toggle_statistics(&mut self) -> Change {
+        if !self.session.accepts_input() {
+            return Change::None;
+        }
         if self.summary.take().is_some() {
             return self.overlay_changed(Change::Closed);
         }
@@ -455,7 +458,7 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
-        if self.started.is_none() || self.session.occluded() {
+        if self.started.is_none() || !self.session.accepts_input() || self.session.occluded() {
             return Change::None;
         }
         // A modal consumes even a missed row or an unsupported gesture.
@@ -503,6 +506,9 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
+        if !self.session.accepts_input() {
+            return Change::None;
+        }
         if let Some(summary) = &mut self.summary {
             if matches!(command, Command::Select | Command::Back) {
                 return self.toggle_statistics();
@@ -545,13 +551,8 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn lifecycle(&mut self, cause: Cause) {
-        match cause {
-            Cause::Hidden | Cause::Shown => {
-                if let Some(event) = self.session.set_occluded(cause == Cause::Hidden) {
-                    self.emit(event);
-                }
-            }
-            _ => self.emit(cause),
+        if let Some(event) = self.session.lifecycle(cause) {
+            self.emit(event);
         }
     }
 

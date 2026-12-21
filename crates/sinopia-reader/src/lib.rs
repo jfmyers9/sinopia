@@ -37,35 +37,80 @@ pub struct Effects {
     pub events: [Option<Cause>; 2],
 }
 
-/// A single reading surface with one modal layer. The host window can also
-/// be obscured independently. The screen retains the authoritative anchor.
+#[derive(Default, Debug, PartialEq, Eq)]
+enum Phase {
+    // Hosts can dispatch a command before acknowledging the first frame.
+    #[default]
+    Ready,
+    Open,
+    Suspended,
+    Closed,
+}
+
+/// One reading surface. An overlay, window occlusion and suspension can
+/// overlap. The host retains the last successfully presented anchor.
 #[derive(Default, Debug)]
 pub struct Session {
     overlay: bool,
     occluded: bool,
+    phase: Phase,
 }
 
 impl Session {
+    /// Forward only the returned host event to the reading clock. Acknowledge
+    /// Open and Resume after successful presentation. Close ends this session
+    /// even while suspended. Construct a fresh session for a different book.
+    /// Reader operations produce their own events through Effects.
+    #[must_use]
+    pub fn lifecycle(&mut self, cause: Cause) -> Option<Cause> {
+        self.phase = match (&self.phase, cause) {
+            (Phase::Ready, Cause::Open) => Phase::Open,
+            (Phase::Open, Cause::Suspend) => Phase::Suspended,
+            (Phase::Suspended, Cause::Resume) => Phase::Open,
+            (Phase::Open | Phase::Suspended, Cause::Close) => Phase::Closed,
+            (Phase::Open | Phase::Suspended, Cause::Hidden | Cause::Shown) => {
+                return self.set_occluded(cause == Cause::Hidden);
+            }
+            _ => return None,
+        };
+        Some(cause)
+    }
+
+    /// Applies to both page and modal commands. Hosts still choose which
+    /// input to deliver when a window is obscured.
+    pub fn accepts_input(&self) -> bool {
+        matches!(self.phase, Phase::Ready | Phase::Open)
+    }
+
     pub fn visible(&self) -> bool {
-        !self.overlay && !self.occluded
+        self.accepts_input() && !self.obscured()
     }
 
     pub fn occluded(&self) -> bool {
         self.occluded
     }
 
-    fn visibility(&self, was_visible: bool) -> Option<Cause> {
-        match (was_visible, self.visible()) {
-            (true, false) => Some(Cause::Hidden),
-            (false, true) => Some(Cause::Shown),
+    // Hidden/Shown describe the surface independently of Suspend/Resume.
+    // Otherwise a window covered during sleep would start timing on wake.
+    fn obscured(&self) -> bool {
+        self.overlay || self.occluded
+    }
+
+    fn visibility(&self, was_obscured: bool) -> Option<Cause> {
+        match (was_obscured, self.obscured()) {
+            (false, true) => Some(Cause::Hidden),
+            (true, false) => Some(Cause::Shown),
             _ => None,
         }
     }
 
     pub fn set_occluded(&mut self, hidden: bool) -> Option<Cause> {
-        let was_visible = self.visible();
+        if self.phase == Phase::Closed {
+            return None;
+        }
+        let was_obscured = self.obscured();
         self.occluded = hidden;
-        self.visibility(was_visible)
+        self.visibility(was_obscured)
     }
 
     /// Use for reader commands. Hosts with native controls may instead feed
@@ -76,6 +121,9 @@ impl Session {
         command: Command,
         frame: &Frame,
     ) -> Result<(Change, Effects), EpubError> {
+        if !self.accepts_input() {
+            return Ok((Change::None, Effects::default()));
+        }
         let change = screen.handle(command, frame)?;
         Ok((change, self.changed(change)))
     }
@@ -84,12 +132,15 @@ impl Session {
     /// no writes or redraws. A reflow preserves the original source anchor.
     pub fn changed(&mut self, change: Change) -> Effects {
         let mut effects = Effects::default();
+        if !self.accepts_input() {
+            return effects;
+        }
         match change {
             Change::None | Change::Exit => {}
             Change::Turned => return Self::navigation(Cause::Turn),
             Change::Redraw => effects.refresh = Refresh::Overlay,
             Change::Opened | Change::Closed | Change::Reflow => {
-                let was_visible = self.visible();
+                let was_obscured = self.obscured();
                 self.overlay = change == Change::Opened;
                 if change == Change::Reflow {
                     effects.refresh = Refresh::Layout;
@@ -99,7 +150,7 @@ impl Session {
                     effects.refresh = Refresh::Overlay;
                 }
                 let index = usize::from(change == Change::Reflow);
-                effects.events[index] = self.visibility(was_visible);
+                effects.events[index] = self.visibility(was_obscured);
             }
         }
         effects
@@ -107,6 +158,9 @@ impl Session {
 
     /// Successful explicit navigation, distinct from a page turn or restore.
     pub fn jumped(&self) -> Effects {
+        if !self.accepts_input() {
+            return Effects::default();
+        }
         Self::navigation(Cause::Jump)
     }
 
@@ -181,5 +235,48 @@ impl WorkBudget {
             result = reader.try_index_more(1)?;
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cause::*, Change, Effects, Session};
+
+    #[test]
+    fn lifecycle_accepts_each_transition_once_and_close_is_terminal() {
+        let mut session = Session::default();
+        assert!(core::mem::size_of::<Session>() <= 3);
+        for cause in [Suspend, Resume, Close] {
+            assert_eq!(session.lifecycle(cause), None);
+        }
+        for cause in [Open, Hidden, Suspend, Shown, Resume, Suspend, Close] {
+            assert_eq!(session.lifecycle(cause), Some(cause));
+            assert_eq!(session.lifecycle(cause), None);
+            assert_eq!(session.visible(), matches!(cause, Open | Resume));
+            if !session.accepts_input() {
+                assert_eq!(session.changed(Change::Turned), Effects::default());
+                assert_eq!(session.jumped(), Effects::default());
+            }
+        }
+        for cause in [Resume, Open, Hidden, Shown, Turn, Jump, Reflow] {
+            assert_eq!(session.lifecycle(cause), None);
+        }
+        assert!(!session.accepts_input());
+    }
+
+    #[test]
+    fn waking_under_a_modal_waits_for_both_the_window_and_the_page() {
+        let mut session = Session::default();
+        assert_eq!(session.lifecycle(Open), Some(Open));
+        assert_eq!(session.changed(Change::Opened).events[0], Some(Hidden));
+        assert_eq!(session.lifecycle(Suspend), Some(Suspend));
+        assert_eq!(session.lifecycle(Hidden), None);
+        assert_eq!(session.changed(Change::Closed), Effects::default());
+        assert_eq!(session.lifecycle(Resume), Some(Resume));
+        assert!(!session.visible());
+        assert_eq!(session.lifecycle(Shown), None);
+        assert!(!session.visible());
+        assert_eq!(session.changed(Change::Closed).events[0], Some(Shown));
+        assert!(session.visible());
     }
 }
