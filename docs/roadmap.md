@@ -9,6 +9,32 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round seventeen · Bidirectional BookOrbit progress · in progress
+
+Baseline `ef1d2dc`. Open the same EPUB at its KOReader passage, read on,
+close and resume elsewhere without a per-book TSV. Make automatic sync an
+explicit choice. Preview approximate jumps and require confirmation.
+Keep offline reading, undo, separate accounts and conflict review.
+Verify both directions on disposable services. Track real-client evidence
+separately from round trips within Sinopia in the [parity tracker](parity.md).
+
+| Owner | Scope and acceptance |
+| --- | --- |
+| KOReader Compatibility | Core EPUB XPointer conversion in both directions, including non-linear spine and inline Unicode text |
+| Reader Experience | Shared percentage, approximate location and excerpt with bounded memory |
+| Networking | KOSync EPUB-aware preview, fresh comparisons, scoped writes and undo |
+| Reading Statistics | Automatic desktop and simulator sync session with conflict checks, no writes on a silent reopen |
+| Library | Desktop synced reading lifecycle, including offline and failed exits |
+| Hardware | Simulator opt-in connected reading on SD and Paperwhite, separate from physical networking |
+| Kindle | Cross-profile BookOrbit loopback checks for receive, read, send, restart and conflict |
+| Web | In-app same-origin progress with separate login, confirmation, touch controls and browser tests |
+| Dictionaries | Independent KOReader or crengine validation and reproducible evidence |
+| Integration | Core exports and manifests, sync decisions, manual review and simulator sync panel, CI, tests and documentation |
+
+Land the shared interfaces first. Use the core location and XPointer
+helpers in Web and the protocol adapter. The desktop and simulator hosts
+share the automatic session. Keep service work outside device firmware.
+
 ## Round sixteen · Touch-first interaction and navigation · integrated
 
 Baseline `b32eb11`. Integrated implementation `8003ae8`.

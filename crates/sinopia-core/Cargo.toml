@@ -10,6 +10,9 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+sync = []
+
 [dependencies]
 ab_glyph = { version = "0.2.33", default-features = false, features = ["libm"] }
 unicode-segmentation = "1.12"

@@ -7,6 +7,8 @@ mod publication;
 mod stream;
 mod xhtml;
 mod xml;
+#[cfg(feature = "sync")]
+pub mod xpointer;
 
 use limits::Budget;
 pub use limits::EpubLimits;

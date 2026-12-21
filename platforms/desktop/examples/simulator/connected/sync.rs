@@ -2,7 +2,7 @@
 //! The menu owner confirms each choice. Reviews propagate display failures.
 //! Sign-in checks return errors safe for the setup menu.
 #[path = "../../sync/session.rs"]
-mod session;
+pub(super) mod session;
 #[cfg(test)]
 mod tests;
 

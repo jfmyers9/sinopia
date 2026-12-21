@@ -1629,6 +1629,7 @@ version = "0.1.0"
 name = "sinopia-web"
 version = "0.1.0"
 dependencies = [
+ "md5",
  "sinopia-core",
  "sinopia-fonts",
  "sinopia-reader",

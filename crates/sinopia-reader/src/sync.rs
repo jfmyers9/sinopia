@@ -10,6 +10,10 @@ use sinopia_core::ReadingPosition;
 pub enum Evidence {
     Synthetic,
     ClientVerified,
+    /// Mapped directly against this EPUB. No manual client attestation.
+    EpubDerived,
+    /// Local preview only, never a source for an upload.
+    Approximate,
 }
 
 /// An existing but ambiguous or percentage-only record is never an empty slot.
@@ -116,7 +120,8 @@ impl<'a> Review<'a> {
                 Decision::UseRemote,
                 Remote::Mapped {
                     position,
-                    evidence: Evidence::ClientVerified,
+                    evidence:
+                        Evidence::ClientVerified | Evidence::EpubDerived | Evidence::Approximate,
                     ..
                 },
             ) => Action::Restore {

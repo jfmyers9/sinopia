@@ -120,6 +120,14 @@ pub enum Outcome {
 }
 
 impl<S: Sender> Client<S> {
+    pub fn pull_epub<'a>(
+        &'a mut self,
+        _local: &Local,
+        _epub: &[u8],
+    ) -> Result<Preview<'a, S>, Error> {
+        Err(Error::ReviewOnly)
+    }
+
     pub fn pull<'a>(
         &'a mut self,
         local: &Local,

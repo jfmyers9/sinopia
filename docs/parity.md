@@ -20,6 +20,13 @@ to turn. Tap the center for typography. Hold a word for half a second
 and release to look it up with an installed dictionary. The simulator
 also has an on-screen keyboard for BookOrbit setup and search.
 
+## Round seventeen · in progress
+
+Test map-free restore and outbound KOReader pointers separately from
+approximate jumps, opt-in automation and stale-record protection. Check
+the same EPUB on two hosts through a disposable BookOrbit service. The
+matrix below retains the last integrated evidence during development.
+
 ## What you can do
 
 Yes means the workflow is implemented on that host. “SD” means the

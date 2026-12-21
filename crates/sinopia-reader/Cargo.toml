@@ -9,7 +9,7 @@ license.workspace = true
 [features]
 default = []
 opds = []
-sync = []
+sync = ["sinopia-core/sync"]
 
 [dependencies]
 sinopia-core.workspace = true

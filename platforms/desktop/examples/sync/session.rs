@@ -12,6 +12,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[path = "automatic.rs"]
+#[allow(dead_code)]
+pub mod automatic;
 #[path = "local.rs"]
 pub mod local;
 #[path = "transport.rs"]

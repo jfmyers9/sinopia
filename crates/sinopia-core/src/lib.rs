@@ -9,6 +9,10 @@ pub mod controls;
 pub mod dictionary;
 mod epub;
 mod frame;
+#[cfg(feature = "sync")]
+pub use epub::xpointer;
+#[cfg(feature = "sync")]
+pub mod location;
 mod position;
 mod text;
 pub mod touch;

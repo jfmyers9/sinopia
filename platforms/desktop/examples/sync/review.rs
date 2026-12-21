@@ -35,6 +35,8 @@ fn passage(output: &mut impl Write, passage: Option<&Passage>) -> io::Result<()>
     };
     let evidence = match pair.evidence {
         Evidence::ClientVerified => "client-verified",
+        Evidence::EpubDerived => "EPUB location",
+        Evidence::Approximate => "approximate, local only",
         Evidence::Synthetic => "synthetic, review only",
     };
     writeln!(output, "  Passage ({evidence})  {}", quoted(&pair.text))
