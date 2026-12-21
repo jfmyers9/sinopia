@@ -86,6 +86,9 @@ impl Session<'_> {
     where
         D::Error: core::error::Error + 'static,
     {
+        if !self.policy.accepts_input() {
+            return Ok(Change::None);
+        }
         let change = self.tools.advance(self.screen.reader());
         self.show_tools(frame, display, change)
     }
