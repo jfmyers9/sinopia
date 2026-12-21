@@ -59,7 +59,6 @@ pub fn run(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
-    let keys = keys.filter(|k| !matches!(k, Key::Touch(_)));
     let frame = framebuffer(device)?;
     // An initialized card may have had its last book removed. Check for a
     // published EPUB before firmware discovery can load the flash sample.
@@ -112,7 +111,6 @@ pub fn run_book(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
-    let keys = keys.filter(|k| !matches!(k, Key::Touch(_)));
     let frame = framebuffer(device)?;
     let session = Session::open_book(root, book, &frame).map_err(|_| {
         io::Error::new(
@@ -134,9 +132,11 @@ fn read(
     session.presented();
 
     for key in keys {
-        session
-            .press_with_shelf_labels(&mut frame, display, button(key), &SHELF)
-            .map_err(sd_error)?;
+        match key {
+            Key::Touch(gesture) => session.touch(&mut frame, display, gesture, &SHELF),
+            _ => session.press_with_shelf_labels(&mut frame, display, button(key), &SHELF),
+        }
+        .map_err(sd_error)?;
         // next() can block waiting for a window gesture. Finish bounded
         // dictionary batches first. Session presents only the final result.
         while session.tools().loading() {
