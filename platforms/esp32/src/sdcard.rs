@@ -2,6 +2,8 @@
 //! Keep the active book while browsing a bounded window of EPUB metadata.
 mod library;
 mod tools;
+#[cfg(not(target_os = "espidf"))]
+mod touch;
 use crate::{
     DEFAULT_SIZE, FONT, sample_screen,
     waveshare::{Button, SIZES, dispatch, render_screen},
@@ -23,7 +25,7 @@ use sinopia_device::{
     Tools,
     typography::{self, Fonts},
 };
-use sinopia_reader::{Limits, Refresh, Session as ReaderSession};
+use sinopia_reader::{Effects, Limits, Refresh, Session as ReaderSession};
 use sinopia_storage::{FileProgressStore, ReadSeekReader, fat, library::EpubFiles};
 use std::{
     fs::{self, File},
@@ -251,20 +253,32 @@ impl<'a> Session<'a> {
         if change == Change::Exit {
             return self.browse(frame, display, button, labels);
         }
+        let labels = TypeLabels {
+            smaller: "↑−",
+            larger: "↓+",
+            apply: "Hold Up+Down for row",
+            cancel: "Mid · tap set / hold cancel",
+        };
+        self.show_reader(frame, display, previous, change, effects, labels)
+    }
+
+    fn show_reader<D: Display>(
+        &mut self,
+        frame: &mut Frame,
+        display: &mut D,
+        previous: ReadingPosition,
+        change: Change,
+        effects: Effects,
+        labels: TypeLabels<'_>,
+    ) -> Result<Change>
+    where
+        D::Error: core::error::Error + 'static,
+    {
         if effects.refresh == Refresh::None {
             return Ok(change);
         }
         if self.path.is_some() && self.screen.menu_open() {
-            self.screen.render_with_labels(
-                frame,
-                FONT,
-                TypeLabels {
-                    smaller: "↑−",
-                    larger: "↓+",
-                    apply: "Hold Up+Down for row",
-                    cancel: "Mid · tap set / hold cancel",
-                },
-            )?;
+            self.screen.render_with_labels(frame, FONT, labels)?;
         } else {
             render_screen(&self.screen, frame)?;
         }

@@ -11,6 +11,7 @@ use tempfile::TempDir;
 
 #[cfg(feature = "networking")]
 mod shelf;
+mod touch;
 
 const EPUB: &[u8] = include_bytes!("../../../../../examples/the-tide-clock.epub");
 const POSITION: &str = "9ad7e5a436520384.position";
@@ -217,6 +218,7 @@ fn offline_shelf_matches_board_controls() {
 #[test]
 fn connect_reloads_the_reviewed_anchor_on_the_exact_copy_after_the_first_window() {
     use super::run_book;
+    use sinopia_core::touch::{Direction, Gesture};
     use sinopia_core::{ProgressStore, Publication, ReadingPosition};
     use sinopia_storage::{
         FileProgressStore,
@@ -236,7 +238,7 @@ fn connect_reloads_the_reviewed_anchor_on_the_exact_copy_after_the_first_window(
             root.path(),
             &books.join("tide.epub"),
             &mut original,
-            [Down].into_iter(),
+            [Touch(Gesture::Swipe(Direction::Left))].into_iter(),
         )
         .unwrap();
         let id = Publication::open(EPUB).unwrap().book_id();
