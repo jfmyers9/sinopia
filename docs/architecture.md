@@ -600,6 +600,33 @@ dictionary validation in batches before it consumes another key, so a
 slow validation can delay Back. Host memory and timing do not predict
 firmware heap, button latency or panel refresh.
 
+### X4 Pro application
+
+The [X4 Pro application](../platforms/esp32/src/x4.rs) owns the SD session,
+one 48,000-byte Mono1 frame and the state of the reading loop. Both the
+[desktop adapter](../platforms/desktop/examples/simulator/sd/x4.rs) and
+the [S3 diagnostic](../platforms/esp32/firmware/src/diagnostic.rs) use
+this application. Native window contacts produce virtual touch reports.
+Page keys feed the button sampler. Scripted gestures can enter directly
+after classification. The host still supplies menu shortcuts, a filesystem
+and any BookOrbit UI.
+
+Each refresh runs the [panel scan](../platforms/esp32/src/x4/panel.rs)
+over the portrait frame. It packs one 100-byte row at a time using the
+assumed clockwise rotation. The host allocates an extra 48,000 bytes to
+reconstruct the displayed image from these rows. The firmware diagnostic
+checksums the rows as they arrive and can reject the transfer. Neither
+path advances the acknowledged passage on a failed draw. Reopen the
+session after failed navigation because the reader may already have moved.
+
+Suspension keeps the current page or overlay in RAM, pauses statistics
+and ignores ordinary input. Wake reuses the frame and resumes accounting
+only after acknowledgement. A rejected wake leaves the reader suspended
+and permits another wake attempt. Opening a new process instead tests
+the card's committed state. The [comparison procedure](simulator.md#try-sleep-and-wake)
+separates these cases. The S3 diagnostic exercises no SD bus, actual
+power transitions or GPIO.
+
 ### Connect on a virtual card
 
 The desktop package enables `window` and `networking` by default so the
@@ -631,6 +658,14 @@ is shared by the CLI and simulator. It can retain the entire EPUB
 files and server record before a change. A closing window signals
 transport cancellation. Filesystem scans and blocking requests can delay
 shutdown. The review still assumes one writer per card.
+
+The [seekable review API](../tools/koreader/kosync/HANDOFF.md#seekable-sd-review)
+can instead use immutable storage with 512-byte reads, embedded EPUB
+limits and cancellation checks. The [integration test](../platforms/desktop/tests/connected_statistics.rs)
+restores a passage to a virtual card, opens the shared X4 application,
+rejects a wake and a turn, and checks undo after shutdown. The interactive
+BookOrbit review still uses a host snapshot. Native networking and a
+stable on-device file snapshot remain future work.
 
 ## Kindle simulator
 

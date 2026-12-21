@@ -21,7 +21,9 @@ with a disposable catalog and two dictionaries.
 
 Keyboard controls still work. Use **Down** to advance, **Enter** for
 typography, **M** for tools, **Esc** for the library and **Q** to quit.
-Other profiles are `waveshare`, `pw5` and `pw6`. Physical Kindle and
+On X4 Pro, press **S** to sleep and **W** to wake.
+[Compare the simulator and firmware](docs/simulator.md#try-sleep-and-wake)
+without connecting a device. Other profiles are `waveshare`, `pw5` and `pw6`. Physical Kindle and
 X4 Pro support still need device bring-up.
 
 Click **BookOrbit** or press **C** → **Set up BookOrbit**. Enter the

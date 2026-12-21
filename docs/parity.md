@@ -1,17 +1,12 @@
 # Feature parity by platform
 
-**Round eighteen in progress.** Compare the same X4 Pro application on
-the host and in ESP32-S3 firmware. Track input, frame transfer, suspended
-reading, rejected frames and restart separately. The table below records
-the previous integrated build until these checks finish.
-
-Round seventeen · implementation `0f793f9` · [Try sync](sync.md) · [Try touch](simulator.md#try-the-touch-walkthrough) · [Try BookOrbit](bookorbit.md) · [Roadmap](roadmap.md)
+Round eighteen · implementation `51a1d50` · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **All four simulated profiles can reopen a book at a checked passage
 after a turn, a type change and a rejected refresh.** Web and Desktop
 have their own host tests. Kindle and Waveshare use their filesystem
 adapters on the host. The X4 Pro column covers **480 × 800 portrait SD
-simulation with touch, mouse and Waveshare-style buttons**. No column
+simulation with virtual touch, page keys and desktop shortcuts**. No column
 certifies a physical device.
 
 **[Manual sync is the X4 Pro MVP](roadmap.md#x4-pro-sync-priorities).**
@@ -26,12 +21,31 @@ Estimates never trigger automatic restores or authorize uploads.
 **Keep one reader active per book.** Automatic sync checks the remote
 record before a write and reads it back afterwards. Another client can
 still write between requests. If interrupted, compare again. Simulator
-networking uses the computer’s connection. Device firmware is unchanged.
+networking uses the computer’s connection. The X4 Pro firmware diagnostic
+does not connect to BookOrbit.
 
 **Touch navigation** works on the page. Tap a side or swipe horizontally
 to turn. Tap the center for typography. Hold a word for half a second
 and release to look it up with an installed dictionary. The simulator
 also has an on-screen keyboard for BookOrbit setup and search.
+
+## X4 Pro evidence
+
+The [simulator and Xtensa diagnostic](../platforms/esp32/src/x4.rs)
+use the same reading loop. The host can test more scenarios because it
+supplies files and networking. **No physical X4 Pro was accessed.**
+
+| Workflow | Host evidence | ESP32-S3 in QEMU | Physical X4 Pro |
+| --- | --- | --- | --- |
+| Touch, page keys and panel transfer | [Simulator frames](../tests/conformance/x4_power.py) independently repacked into portrait and rotated panel bytes | [Seven steps](../platforms/esp32/README.md#x4-pro-virtual-reader) matched the host on one bundled EPUB, including a rejected transfer | Controller, orientation, input wiring and refresh unverified |
+| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | Deep sleep, battery, wake sources and frontlight unverified |
+| Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | Book in flash, no card or persistent save | SD bus and power loss unverified |
+| Manual BookOrbit sync | [Ordinary reading made zero connections](../tests/conformance/x4_offline.py) to the configured test server. [Seekable restore](../platforms/desktop/tests/connected_statistics.rs) survived a rejected turn. | No network or sync | Wi-Fi, TLS, account storage and live service unverified |
+| Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [seekable sync](../tools/koreader/kosync/HANDOFF.md#seekable-sd-review) with 512-byte reads | Peak increase of 14,728 B internal heap and 92,168 B PSRAM. Minimum unused main stack of 12,504 B | No physical memory or energy measurements |
+
+The firmware run excludes startup allocations, SD, radio and physical
+drivers. The image needed a larger virtual application slot. **Do not
+install the diagnostic on a device.** See the [recovery plan](architecture.md#next-hardware-tests).
 
 ## What you can do
 
@@ -67,6 +81,7 @@ for the subset exercised specifically at portrait size.
 
 | Check | Evidence | Limit |
 | --- | --- | --- |
+| [X4 Pro and Web](../tests/conformance/x4_web.test.mjs) | Six portrait frames matched pixel for pixel after navigation, type changes and restart. The interior byte at “which the swifts” survived reflow. | Matched settings and WASM Mono1 snapshots. Both use the same Rust renderer. |
 | [Automatic sync](../tests/conformance/autosync.py) | All four profiles restored a passage, uploaded one turn, reopened silently and withheld a write after a concurrent change. Signing in alone left the book alone. | Loopback server and synthetic KOReader pointers. |
 | [Cross-profile review](../tests/conformance/bookorbit.py) | X4 Pro sent a passage to PW6 and received a later turn back on independent cards. The first exact restore ignored a deliberately incorrect percentage. | Both clients were Sinopia simulators using the same sample EPUB. |
 | [Engine captures](../tools/koreader/VALIDATION.md#independent-crengine-check) | Two crengine DOM settings and two type sizes. [Web replay](../tests/conformance/crengine.test.mjs) matched 49 reading locations and treated four Contents records as estimates. | One EPUB tested offline. The engine probe exercised candidate paths independently of Sinopia’s sync adapter. Full KOReader and live BookOrbit remain untested. |

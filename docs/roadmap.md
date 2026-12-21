@@ -24,13 +24,15 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round eighteen · X4 Pro firmware and simulator convergence · in progress
+## Round eighteen · X4 Pro firmware and simulator convergence · integrated
 
-Baseline `d006bd6`. Run the same Rust reading application on the X4 Pro
-simulator and in ESP32-S3 firmware with virtual peripherals. Start a
-book, turn by touch and button, suspend, ignore input, wake at the same
-passage and reject a failed presentation. Keep ordinary opens offline.
-Use the desktop renderer as an independent reference for the panel.
+Baseline `d006bd6`. Integrated implementation `51a1d50`.
+The [X4 Pro simulator](simulator.md#try-sleep-and-wake) and the
+[ESP32-S3 diagnostic](../platforms/esp32/README.md#x4-pro-virtual-reader)
+run the same Rust reading application. The release firmware booted in
+QEMU. Its seven steps matched the host, including a swipe, an ignored
+button during sleep, a wake repaint and a rejected page turn. The
+simulator reopened the last acknowledged passage from a virtual card.
 
 | Owner | Scope and acceptance |
 | --- | --- |
@@ -45,9 +47,14 @@ Use the desktop renderer as an independent reference for the panel.
 | Kindle | Kindle and `tests/conformance/x4_resume.py`. Independently compare durable passage, presentation failure and fresh restart across X4 Pro and Paperwhite. |
 | Web | Web and `tests/conformance/x4_web.test.mjs`. Compare portrait pixels and passage against WASM after matched input and restart. |
 
-Use host fixtures and emulation only. Separate simulated peripheral
-behavior from physical measurements. No device writes or live accounts.
-Track results and remaining blockers in the [parity tracker](parity.md).
+**What remains for the X4 Pro MVP.** The [parity tracker](parity.md#x4-pro-evidence)
+separates host storage, virtual firmware and hardware evidence. The
+diagnostic uses a bundled book and retains memory during sleep. It
+exceeded the default 1,500 KiB application slot. The 3 MiB virtual slot
+does not establish that the image fits the device. Confirm the board,
+partition layout and recovery path before any device write. Physical
+display, touch, keys, frontlight, power, SD and networking still need
+board integration. Keep manual sync on demand and measure its cost.
 
 ## Round seventeen · Bidirectional BookOrbit progress · integrated
 

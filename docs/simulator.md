@@ -12,6 +12,35 @@ command again. The passage and size should be unchanged. For a slower
 display, add `--delay-ms 350` (0–5000 ms). Wait for the panel to settle
 before tapping again. Resizing scales the panel.
 
+## Try sleep and wake
+
+With a book open in the X4 Pro simulator, press **S** to sleep. The
+last page stays visible. Try turning a page or opening BookOrbit. Both
+inputs should be ignored. Press **W** to wake. The same page or open
+menu repaints, and reading time resumes only when the page is visible.
+This models retained memory. It cannot measure battery life.
+
+To replay the firmware scenario with a disposable card, run these
+commands from the repository root. They also check that a rejected
+turn leaves the previous page visible on restart.
+
+```sh
+cargo build --locked -p sinopia --example simulator
+python3 -B tests/conformance/x4_power.py -v
+```
+
+The default check runs the firmware diagnostic on the host. After
+[booting the X4 Pro diagnostic in QEMU](../platforms/esp32/README.md#reproduce-the-comparison),
+compare the simulator images with that boot's serial output.
+
+```sh
+python3 -B tests/conformance/x4_power.py -v --uart \
+  platforms/esp32/firmware/target/xtensa-esp32s3-espidf/release/qemu-uart.log
+```
+
+For a window replay, add `--demo 'swipe:left sleep right wake left'`
+to the simulator command and use a fresh `--root` for the sample.
+
 ## Touch controls
 
 Use a finger or the primary mouse button. A gesture takes effect on
@@ -77,8 +106,9 @@ opens the shelf from a page, **M** opens shelf actions and **Q** quits.
 On SD, **Enter**, **Esc** and **M** stand for Middle, holding Middle
 and holding Up + Down. In Aa, **M** cycles fields. On Kindle, use ↑ / ↓
 to choose a field and ← / → to adjust it. From the Kindle shelf, **Esc**
-exits. The X4 Pro profile borrows the Waveshare button scheme. Its panel
-dimensions are a design target. There is no X4 Pro board driver here.
+exits. X4 Pro uses virtual page keys and shares the SD menu shortcuts
+with Waveshare. The virtual touch reports and panel orientation remain
+assumptions until checked against a physical board.
 
 ## Books and state
 
