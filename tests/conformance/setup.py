@@ -82,6 +82,18 @@ class Setup(unittest.TestCase):
             self.assertEqual(other.server.credentials, [False])
             self.assertFalse((s.state / "bookorbit.origin").exists())
 
+    def test_temporary_server_preserves_saved_address_until_explicit_replace(self):
+        with trial("x4-pro") as s, trial("x4-pro") as other:
+            pref = s.state / "bookorbit.origin"
+            self.assertEqual(self.replay(s, REMEMBER, [s.args[-1]]), [])
+            change = SETTINGS + "down " * 3 + "select input select select "
+            self.assertEqual(self.replay(s, change, [other.args[-1]]), [])
+            self.assertEqual(pref.read_text().splitlines()[1], s.args[-1])
+            save = "down " * 6 + "select down select"
+            self.assertEqual(self.replay(s, change + save, [other.args[-1]]), [])
+            self.assertEqual(pref.read_text().splitlines()[1], other.args[-1])
+            self.assertEqual(other.server.calls, [])
+
     def test_cancel_and_sign_out(self):
         with trial("pw5") as s:
             self.assertEqual(self.replay(s, START + "select back", ["https://example.org/path"]), [])

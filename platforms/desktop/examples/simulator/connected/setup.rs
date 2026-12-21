@@ -71,14 +71,8 @@ fn server<D: Display<Error = io::Error>>(
             Some(1) => true,
             _ => break,
         };
-        let result = if remember {
-            preferences::save(root, &origin)
-        } else if config.as_ref().is_some_and(|c| c.remembered) {
-            preferences::forget(root)
-        } else {
-            Ok(())
-        };
-        if result.is_err() {
+        // A session override must leave any previously saved server alone.
+        if remember && preferences::save(root, &origin).is_err() {
             menu.note(
                 "Server unchanged",
                 "Cannot update the saved address on this card.",
@@ -123,15 +117,18 @@ pub(super) fn settings<D: Display<Error = io::Error>>(
             .into(),
         );
         details.push("Use separate logins for books and progress.".into());
-        let choices = [
+        let mut choices = vec![
             format!("OPDS · {}", current.opds.action()),
             format!("KOReader · {}", current.sync.action()),
             "Test catalog".into(),
             "Change server".into(),
             "Sign out".into(),
             "Forget server".into(),
-            "Done · Browse or review".into(),
         ];
+        if !current.remembered {
+            choices.push("Remember server".into());
+        }
+        choices.push("Done · Browse or review".into());
         match menu.pick("BookOrbit settings", &details, &choices)? {
             Some(0) => {
                 sign_in(menu, current, Service::Catalog)?;
@@ -166,6 +163,19 @@ pub(super) fn settings<D: Display<Error = io::Error>>(
                     } else {
                         *config = None;
                         break;
+                    }
+                }
+            }
+            Some(6) if !current.remembered => {
+                if menu.confirm(
+                    "Remember server?",
+                    "Save this address on the card, replacing any previous server. Logins stay in memory.",
+                    "Remember server",
+                )? {
+                    if preferences::save(root, &current.origin).is_ok() {
+                        current.remembered = true;
+                    } else {
+                        menu.note("Server unchanged", "Cannot save the address on this card.")?;
                     }
                 }
             }
