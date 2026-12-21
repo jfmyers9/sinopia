@@ -182,7 +182,17 @@ impl Browser {
         } else {
             return false;
         };
-        let moved = page != shelf.page_number();
+        self.after_navigation(page, changed, card, current)
+    }
+
+    fn after_navigation(
+        &mut self,
+        page: usize,
+        changed: bool,
+        card: &Card<'_>,
+        current: Option<&Path>,
+    ) -> bool {
+        let moved = self.shelf.as_ref().is_some_and(|s| page != s.page_number());
         if moved {
             self.refresh(card, current);
         }
@@ -200,6 +210,61 @@ impl Session<'_> {
 
     pub fn shelf(&self) -> Option<&Shelf> {
         self.browser.as_ref()?.shelf.as_ref()
+    }
+
+    #[cfg(not(target_os = "espidf"))]
+    pub(super) fn touch_shelf<D: Display>(
+        &mut self,
+        frame: &mut Frame,
+        display: &mut D,
+        gesture: sinopia_core::touch::Gesture,
+        labels: &ShelfLabels,
+    ) -> Result<Change>
+    where
+        D::Error: core::error::Error + 'static,
+    {
+        use sinopia_core::{
+            Input,
+            touch::{Direction, Gesture, library_row},
+        };
+
+        let (Some(browser), Some(card)) = (&mut self.browser, &self.card) else {
+            return Ok(Change::None);
+        };
+        let Some(shelf) = &mut browser.shelf else {
+            return Ok(Change::None);
+        };
+        let button = match gesture {
+            // Swipe one item at a time. While actions are open the same
+            // controls move only their focus, never the underlying shelf.
+            Gesture::Swipe(Direction::Left | Direction::Up) => Button::Page(Input::Next),
+            Gesture::Swipe(Direction::Right | Direction::Down) => Button::Page(Input::Previous),
+            _ if browser.actions.active() => {
+                let page = shelf.page_number();
+                let changed = browser.actions.touch(gesture, frame, shelf) != Change::None;
+                if !browser.after_navigation(page, changed, card, self.path.as_deref()) {
+                    return Ok(Change::None);
+                }
+                browser.render(frame, labels)?;
+                display.present(frame)?;
+                return Ok(Change::Redraw);
+            }
+            Gesture::Tap(x, y) | Gesture::Hold(x, y) => {
+                let Some(row) = library_row(frame, shelf.books().len(), x, y) else {
+                    return Ok(Change::None);
+                };
+                if row != shelf.focus() {
+                    shelf.focus_row(row);
+                    browser.message = None;
+                }
+                if matches!(gesture, Gesture::Hold(..)) {
+                    Button::Tools
+                } else {
+                    Button::Middle
+                }
+            }
+        };
+        self.browse(frame, display, button, labels)
     }
 
     pub(super) fn browse<D: Display>(

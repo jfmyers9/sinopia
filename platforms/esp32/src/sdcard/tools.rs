@@ -72,7 +72,7 @@ impl Session<'_> {
         self.show_tools(frame, display, change)
     }
 
-    fn show_tools<D: Display>(
+    pub(super) fn show_tools<D: Display>(
         &mut self,
         frame: &mut Frame,
         display: &mut D,

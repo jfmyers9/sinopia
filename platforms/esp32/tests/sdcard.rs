@@ -44,6 +44,87 @@ impl Display for Panel {
 }
 
 #[test]
+fn touch_opens_an_unfocused_book_only_after_the_display_accepts_it() {
+    use sinopia_core::touch::{Direction, Gesture::*};
+    use sinopia_esp32::sdcard::ShelfLabels;
+    use sinopia_reader::Limits;
+
+    let card = Card::new();
+    let books = card.0.join("Books");
+    let state = card.0.join("Sinopia");
+    fs::create_dir(&books).unwrap();
+    fs::write(books.join("first.epub"), EPUB).unwrap();
+    write_other_book(&books.join("first.epub"), &books.join("other.epub"));
+    for (w, h) in [(480, 800), (800, 480)] {
+        let mut frame = Limits::embedded().frame(w, h).unwrap();
+        let mut panel = Panel::default();
+        let mut session = card.open(&frame);
+        render_screen(session.screen(), &mut frame).unwrap();
+        panel.present(&frame).unwrap();
+        session.presented();
+        let original = session.path().unwrap().to_owned();
+        let last = state.join("last.txt");
+        let previous = fs::read(&last).unwrap();
+        let labels = &ShelfLabels::BUTTONS;
+        let open = Tap(w / 2, h - 1);
+        assert_eq!(
+            session.touch(&mut frame, &mut panel, open, labels).unwrap(),
+            Change::Opened
+        );
+        let shelf = session.shelf().unwrap();
+        let focus = shelf.focus();
+        let row = 1 - focus;
+        let target = shelf.books()[row].locations[0].clone();
+        let next = if row == 1 {
+            Direction::Up
+        } else {
+            Direction::Down
+        };
+        let back = if row == 1 {
+            Direction::Down
+        } else {
+            Direction::Up
+        };
+        for (direction, expected) in [(next, row), (back, focus)] {
+            assert_eq!(
+                session
+                    .touch(&mut frame, &mut panel, Swipe(direction), labels)
+                    .unwrap(),
+                Change::Redraw
+            );
+            assert_eq!(session.shelf().unwrap().focus(), expected);
+            assert_eq!(session.path(), Some(original.as_path()));
+        }
+        let select = Tap(w / 2, 90 + 72 * row as u16);
+        panel.fail = true;
+        assert!(
+            session
+                .touch(&mut frame, &mut panel, select, labels)
+                .is_err()
+        );
+        assert_eq!(session.path(), Some(original.as_path()));
+        assert_eq!(fs::read(&last).unwrap(), previous);
+        assert_eq!(session.tools().totals().turns, 0);
+        drop(session);
+
+        let mut retry = card.open(&frame);
+        panel.fail = false;
+        retry.touch(&mut frame, &mut panel, open, labels).unwrap();
+        assert_eq!(retry.shelf().unwrap().focus(), focus);
+        let before = panel.updates;
+        assert_eq!(
+            retry.touch(&mut frame, &mut panel, select, labels).unwrap(),
+            Change::Closed
+        );
+        assert_eq!(panel.updates, before + 1);
+        assert_eq!(retry.path(), Some(target.as_path()));
+        assert_eq!(retry.tools().totals().turns, 0);
+        drop(retry);
+        assert_eq!(card.open(&frame).path(), Some(target.as_path()));
+    }
+}
+
+#[test]
 fn exact_open_does_not_replace_the_last_book_until_presented() {
     use sinopia_core::{ProgressStore, Publication, ReadingPosition};
     use sinopia_storage::{FileProgressStore, library::EpubFiles};
