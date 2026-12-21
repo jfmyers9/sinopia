@@ -26,7 +26,13 @@ second book in separate processes and checks all four combinations of
 Favourite and Finished while preserving recents and progress. It then
 turns a page in the second book and checks that fresh processes reproduce
 the All books summary and restore the focused shelf row without changing
-any saved records. A second trace applies Liberation Sans with custom
+any saved records. With both readers closed, it replaces the renamed
+book's position with a different interior passage saved by a separate
+simulator process. Sync info must change on the same shelf row. The
+verifier dismisses it, opens that book, checks the exact anchor, pixels
+and history, then exits with two Back commands and no turn. This offline
+fixture exercises the file handoff without contacting a service.
+A second trace applies Liberation Sans with custom
 margins and line gap, cancels a switch back to Serif and compares the
 result with desktop. Desktop CI runs the verifier on Linux and macOS.
 
@@ -66,6 +72,13 @@ Enter each command on its own line.
 | `menu down select` | Toggle Finished and return to the same row. |
 | `menu down down select` | Show Statistics without starting a reading session. |
 | `menu down down down down down down select` | Show All books for this state directory. |
+| `menu down down down down down down down select` | Show Sync info for the focused book. |
+
+**Sync info** reports the local book ID, zero-based chapter and byte
+offset in normalized chapter text. It can also report a missing or
+damaged save. It reads the local record without opening the EPUB,
+validating the passage or contacting a service. Press `back`, `menu` or
+`select` to dismiss it and keep the same shelf row.
 
 **All books** combines saved sessions, turns and active reading time
 across book histories in `$state/statistics/`. A rename or a second copy
@@ -148,6 +161,38 @@ falls back to the primary face at the legacy size, then the profile default,
 without rewriting preferences.
 Use one process per state directory. A display error or a failed reader save ends the run.
 The filesystem tests use Python 3 to repack a second local fixture.
+
+### Review KOSync or BookOrbit progress on the host
+
+Use the exact EPUB and the same `$state` directory you passed to
+`kindle_library`. Turn a page once to create `$state/<BookId>.position`.
+Return to the shelf with `back` and check **Sync info** for the ID and
+saved passage. Press `back` to dismiss it and `back` again to exit. Keep
+the simulator closed until the review finishes. Give the host exclusive
+access to the save. A rename is fine if the EPUB bytes are identical.
+
+From the repository root, choose `kosync` or `bookorbit` for the service.
+Set `origin` to the service's HTTPS origin, `epub` to the local EPUB path
+and `map` to a client-verified passage map for that file.
+
+```sh
+service=kosync
+cargo run -p sinopia --no-default-features --features networking --example sync -- \
+  "$service" "$origin" "$epub" "$state" "$map"
+```
+
+Omit the final `"$map"` argument if you have no verified map. Keep the
+local position when a passage is unknown or ambiguous. A percentage
+alone cannot establish an exact match. Omit `--fat` for this simulator,
+which uses `FileProgressStore::new`. The [host review](../../tools/koreader/kosync/HANDOFF.md)
+handles credentials and network access. Keep both out of the simulator
+and its state directory.
+
+After review, restart the simulator, check **Sync info** against the
+reviewed passage, then dismiss it and select the same book. Only the
+matching `.position` file belongs in a position transfer. Leave history,
+marks, recents and typography in place. Opening a book can update recents
+and accrue normal reading time. Resuming a passage does not count as a turn.
 
 ## Host contract
 
