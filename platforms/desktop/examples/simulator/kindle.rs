@@ -26,6 +26,27 @@ pub fn run(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
+    play(device, root, None, display, keys)
+}
+
+#[cfg(feature = "networking")]
+pub fn run_book(
+    device: Device,
+    root: &Path,
+    book: &Path,
+    display: &mut impl Display<Error = io::Error>,
+    keys: impl Iterator<Item = Key>,
+) -> io::Result<()> {
+    play(device, root, Some(book), display, keys)
+}
+
+fn play(
+    device: Device,
+    root: &Path,
+    book: Option<&Path>,
+    display: &mut impl Display<Error = io::Error>,
+    keys: impl Iterator<Item = Key>,
+) -> io::Result<()> {
     let profile = match device {
         Device::Pw5 => PW5,
         Device::Pw6 => PW6,
@@ -41,7 +62,12 @@ pub fn run(
         frame_bytes: usize::from(profile.width) * usize::from(profile.height),
         ..Limits::embedded()
     };
-    let mut library = Library::open(&root.join("Books"), &root.join("Sinopia"))?;
+    let books = root.join("Books");
+    let state = root.join("Sinopia");
+    let mut library = match book {
+        Some(path) => Library::open_book(&books, &state, path)?,
+        None => Library::open(&books, &state)?,
+    };
     // Library waits for display acknowledgement before committing each turn.
     library
         .run(
