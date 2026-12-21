@@ -1,38 +1,23 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":tests.bzl", "cli_test")
+load("//:rust_deps.bzl", "default_features", "rust_deps")
 
 _APP = glob(["src/**/*.rs"], exclude = ["src/lib.rs", "src/networking/**"])
 
-_COMMON = [
-    "//crates/sinopia-core:sinopia_core",
-    "//crates/sinopia-fonts:sinopia_fonts",
-    "//crates/sinopia-storage:sinopia_storage",
-]
-
-_READER = _COMMON + ["//crates/sinopia-reader:sinopia_reader"]
-
-_WINDOW = [
-    "//crates/sinopia-statistics:sinopia_statistics",
-    "@desktop//softbuffer",
-    "@desktop//time",
-    "@desktop//winit",
-]
-
-_NETWORK = _COMMON + [
-    ":catalog",
-    "//crates/sinopia-reader:opds",
-    "@desktop//ctrlc",
-]
+_COMMON = rust_deps(exclude = ["sinopia-reader"])
+_READER = rust_deps()
+_DEFAULT = default_features()
+_NETWORK = ["networking"]
 
 _FLAGS = ["-Funsafe-code"]
 
 rust_binary(
     name = "sinopia",
     srcs = _APP,
-    crate_features = ["window"],
+    crate_features = _DEFAULT,
     rustc_flags = _FLAGS,
-    deps = _READER + _WINDOW,
+    deps = rust_deps(_DEFAULT),
 )
 
 rust_binary(
@@ -45,61 +30,50 @@ rust_binary(
 rust_library(
     name = "catalog",
     srcs = ["src/lib.rs"] + glob(["src/networking/**/*.rs"]),
-    crate_features = ["networking"],
+    crate_features = _NETWORK,
     crate_name = "sinopia",
     rustc_flags = _FLAGS,
-    deps = _COMMON + [
-        "//crates/sinopia-reader:opds",
-        "@desktop//base64",
-        "@desktop//roxmltree",
-        "@desktop//tempfile",
-        "@desktop//ureq",
-        "@desktop//url",
-    ],
+    deps = rust_deps(_NETWORK, exclude = ["ctrlc"]),
 )
 
 rust_binary(
     name = "sinopia_networking",
     srcs = _APP,
-    crate_features = ["networking", "window"],
+    crate_features = _NETWORK + _DEFAULT,
     rustc_flags = _FLAGS,
-    deps = _NETWORK + _WINDOW,
+    deps = [":catalog"] + rust_deps(_NETWORK + _DEFAULT),
 )
 
 rust_binary(
     name = "sinopia_headless_networking",
     srcs = _APP,
-    crate_features = ["networking"],
+    crate_features = _NETWORK,
     rustc_flags = _FLAGS,
-    deps = _NETWORK,
+    deps = [":catalog"] + rust_deps(_NETWORK),
 )
 
 rust_binary(
     name = "opds",
     srcs = ["examples/opds.rs"],
     rustc_flags = _FLAGS,
-    deps = [":catalog", "@desktop//ctrlc"],
+    deps = [":catalog"] + rust_deps(_NETWORK, only = ["ctrlc"]),
 )
 
 _FIXTURES = glob(["tests/fixtures/*"])
 
 _TEST_FILES = _FIXTURES + ["//crates/sinopia-fonts:faces"]
 
-_TEST_DEPS = [
-    "//crates/sinopia-device:sinopia_device",
-    "@desktop//allocation-counter",
-    "@desktop//tempfile",
-]
+_TEST_DEPS = rust_deps(dev = True, only = ["sinopia-device", "allocation-counter", "tempfile"])
 
 rust_test(
     name = "window_tests",
     size = "small",
     crate = ":sinopia",
-    crate_features = ["window"],
+    crate_features = _DEFAULT,
     compile_data = _FIXTURES + ["//:reading_trace"],
     data = _TEST_FILES,
     rustc_env = {"CARGO_MANIFEST_DIR": "platforms/desktop"},
-    deps = _TEST_DEPS + ["//tools/koreader/kosync:sinopia_kosync"],
+    deps = _TEST_DEPS + rust_deps(dev = True, only = ["sinopia-kosync"]),
 )
 
 rust_test(
@@ -109,7 +83,7 @@ rust_test(
     compile_data = _FIXTURES + ["//:reading_trace"],
     data = _TEST_FILES,
     rustc_env = {"CARGO_MANIFEST_DIR": "platforms/desktop"},
-    deps = _TEST_DEPS + ["//tools/koreader/kosync:sinopia_kosync"],
+    deps = _TEST_DEPS + rust_deps(dev = True, only = ["sinopia-kosync"]),
 )
 
 rust_test(
@@ -118,10 +92,7 @@ rust_test(
     srcs = ["tests/device_parity.rs"],
     compile_data = ["//:sample_book"],
     rustc_flags = _FLAGS,
-    deps = _READER + _TEST_DEPS + [
-        "//platforms/esp32:sdcard",
-        "//platforms/kindle:filesystem",
-    ],
+    deps = rust_deps(dev = True, exclude = ["sinopia-kosync"]),
 )
 
 rust_test(
@@ -156,21 +127,12 @@ cli_test(
     src = "tests/statistics.rs",
     features = ["window"],
     fixtures = _FIXTURES,
-    deps = _TEST_DEPS + [
-        "//crates/sinopia-core:sinopia_core",
-        "//crates/sinopia-statistics:sinopia_statistics",
-    ],
+    deps = _TEST_DEPS + rust_deps(_DEFAULT, only = ["sinopia-core", "sinopia-statistics"]),
 )
 
 # Use the adapters' base reader for the public Limits type. OPDS is
 # internal to :catalog, just as sync is internal to the KOSync client.
-_NETWORK_TEST_DEPS = _READER + _TEST_DEPS + [
-    ":catalog",
-    "//platforms/esp32:sdcard",
-    "//platforms/kindle:filesystem",
-    "//tools/koreader/kosync:sinopia_kosync",
-    "@desktop//ctrlc",
-]
+_NETWORK_TEST_DEPS = [":catalog"] + rust_deps(dev = True) + rust_deps(_NETWORK, only = ["ctrlc"])
 
 cli_test(
     name = "networking",
@@ -207,14 +169,9 @@ rust_binary(
     name = "sync",
     testonly = True,
     srcs = glob(["examples/sync/*.rs"]),
-    crate_features = ["networking"],
+    crate_features = _NETWORK,
     rustc_flags = _FLAGS,
-    deps = [
-        ":catalog",
-        "//crates/sinopia-core:sinopia_core",
-        "//crates/sinopia-storage:sinopia_storage",
-        "//tools/koreader/kosync:sinopia_kosync",
-    ],
+    deps = [":catalog"] + rust_deps(dev = True, only = ["sinopia-core", "sinopia-storage", "sinopia-kosync"]),
 )
 
 rust_test(
@@ -222,11 +179,8 @@ rust_test(
     size = "small",
     crate = ":sync",
     compile_data = _FIXTURES,
-    crate_features = ["networking"],
-    deps = [
-        "@desktop//allocation-counter",
-        "@desktop//tempfile",
-    ],
+    crate_features = _NETWORK,
+    deps = rust_deps(dev = True, only = ["allocation-counter", "tempfile"]),
 )
 
 sh_test(
@@ -279,7 +233,7 @@ rust_test(
     name = "catalog_tests",
     size = "small",
     crate = ":catalog",
-    crate_features = ["networking"],
+    crate_features = _NETWORK,
 )
 
 rust_binary(
@@ -294,7 +248,7 @@ rust_binary(
 rust_test(
     name = "dictionary_tool_tests",
     crate = ":dictionary_tool",
-    deps = ["@desktop//tempfile", "@desktop//allocation-counter"],
+    deps = rust_deps(dev = True, only = ["allocation-counter", "tempfile"]),
 )
 
 rust_binary(
@@ -302,21 +256,17 @@ rust_binary(
     testonly = True,
     srcs = glob(["examples/simulator/**/*.rs"]),
     compile_data = _FIXTURES,
-    crate_features = ["window"],
+    crate_features = _DEFAULT,
     rustc_flags = _FLAGS,
-    deps = _READER + _WINDOW + [
-        "//platforms/esp32:sdcard",
-        "//platforms/kindle:filesystem",
-        "@desktop//tempfile",
-    ],
+    deps = rust_deps(_DEFAULT, dev = True, exclude = ["sinopia-device", "sinopia-kosync", "allocation-counter"]),
 )
 
 rust_test(
     name = "simulator_tests",
     crate = ":simulator",
     compile_data = _FIXTURES + ["//:sample_book"],
-    crate_features = ["window"],
-    deps = ["//crates/sinopia-device:sinopia_device", "@desktop//allocation-counter"],
+    crate_features = _DEFAULT,
+    deps = rust_deps(dev = True, only = ["sinopia-device", "allocation-counter"]),
 )
 
 _SIM_DATA = [

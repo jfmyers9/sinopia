@@ -1,3 +1,4 @@
+# Generated from packages.bzl by bazel run //:sync. Do not edit.
 [package]
 name = "sinopia-device"
 description = "Shared button-driven reading tools for filesystem hosts"
@@ -6,11 +7,11 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 sinopia-core.workspace = true
 sinopia-fonts.workspace = true
 sinopia-storage = { workspace = true, features = ["filesystem"] }
 sinopia-statistics = { version = "0.1.0", path = "../sinopia-statistics" }
-
-[lints]
-workspace = true

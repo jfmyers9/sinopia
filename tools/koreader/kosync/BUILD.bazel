@@ -1,4 +1,5 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
+load("//:rust_deps.bzl", "rust_deps")
 
 rust_library(
     name = "sinopia_kosync",
@@ -6,23 +7,16 @@ rust_library(
     srcs = glob(["src/**/*.rs"]),
     rustc_flags = ["-Funsafe-code"],
     visibility = ["//platforms/desktop:__pkg__"],
-    deps = [
-        "//crates/sinopia-core:sinopia_core",
-        "//crates/sinopia-reader:sync",
-        "@desktop//md5",
-        "@desktop//serde",
-        "@desktop//serde_json",
-    ],
+    deps = rust_deps(),
 )
 
 _FIXTURES = ["//:sample_book", "//tools/koreader:vectors"]
 
-_DEPS = [
-    ":sinopia_kosync",
-    "//crates/sinopia-core:sinopia_core",
-    "//crates/sinopia-reader:sinopia_reader",
-    "@desktop//serde_json",
-]
+# The adapters expose Limits from the base reader. The client itself
+# uses the sync-enabled reader, whose Limits is a distinct Rust type.
+_DEPS = [":sinopia_kosync", "//crates/sinopia-reader:sinopia_reader"] + rust_deps(
+    only = ["sinopia-core", "serde_json"],
+)
 
 rust_test(
     name = "progress",
@@ -42,13 +36,7 @@ rust_test(
     data = ["//tools/koreader:compat.py", "//:sample_book"],
     rustc_env = {"SINOPIA_COMPAT_DIR": "tools/koreader"},
     rustc_flags = ["-Funsafe-code"],
-    deps = _DEPS + [
-        "//crates/sinopia-device:sinopia_device",
-        "//crates/sinopia-fonts:sinopia_fonts",
-        "//crates/sinopia-storage:sinopia_storage",
-        "//platforms/esp32:sdcard",
-        "//platforms/kindle:filesystem",
-    ],
+    deps = _DEPS + rust_deps(dev = True, only = ["sinopia-device", "sinopia-fonts", "sinopia-storage", "sinopia-esp32", "sinopia-kindle"]),
 )
 
 rust_binary(

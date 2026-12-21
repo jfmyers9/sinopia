@@ -43,6 +43,12 @@ root workspace, including those inside feature directories. Hardware and
 KOReader own their standalone manifests and locks. Commit dependency
 changes together with the matching lockfile.
 
+On the Bazel branch, make Rust dependency and package changes in
+[packages.bzl](packages.bzl) under the same ownership rules. Run
+`bazel run //:sync` and commit generated manifests and the module fragment.
+Use `rust_deps` for new Rust targets, keep visibility narrow and verify
+with `tools/bazel/verify.sh`. See [dependency maintenance](docs/bazel.md#dependency-maintenance).
+
 ## Shared reader and platform parity
 
 - Follow the [dependency rules](docs/architecture.md#dependency-rules).

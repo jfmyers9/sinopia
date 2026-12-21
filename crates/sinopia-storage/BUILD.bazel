@@ -1,4 +1,5 @@
 load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
+load("//:rust_deps.bzl", "rust_deps")
 
 rust_library(
     name = "sinopia_storage",
@@ -12,10 +13,7 @@ rust_library(
         "//platforms/kindle:__pkg__",
         "//tools/koreader/kosync:__pkg__",
     ],
-    deps = [
-        "//crates/sinopia-core:sinopia_core",
-        "//vendor/tinyzip",
-    ],
+    deps = rust_deps(["filesystem"]),
 )
 
 rust_library(
@@ -25,10 +23,7 @@ rust_library(
     crate_features = ["web"],
     rustc_flags = ["-Funsafe-code"],
     visibility = ["//platforms/web:__pkg__"],
-    deps = [
-        "//crates/sinopia-core:sinopia_core",
-        "@web//wasm-bindgen",
-    ],
+    deps = rust_deps(["web"]),
 )
 
 filegroup(
@@ -43,7 +38,7 @@ rust_library(
     crate_name = "sinopia_storage",
     rustc_flags = ["-Funsafe-code"],
     visibility = ["//platforms/esp32:__pkg__"],
-    deps = ["//crates/sinopia-core:sinopia_core"],
+    deps = rust_deps(),
 )
 
 _FIXTURES = glob(["tests/fixtures/*"])
@@ -67,7 +62,7 @@ rust_test(
     compile_data = _FIXTURES,
     crate_features = ["filesystem"],
     rustc_flags = ["-Funsafe-code"],
-    deps = [":sinopia_storage", "//crates/sinopia-core:sinopia_core"],
+    deps = [":sinopia_storage"] + rust_deps(only = ["sinopia-core"]),
 )
 
 rust_doc_test(

@@ -1,14 +1,12 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//:rust_deps.bzl", "rust_deps")
 
 rust_library(
     name = "sinopia_kindle",
     srcs = ["src/lib.rs"],
     rustc_flags = ["-Funsafe-code"],
-    deps = [
-        "//crates/sinopia-core:sinopia_core",
-        "//crates/sinopia-reader:sinopia_reader",
-    ],
+    deps = rust_deps(),
 )
 
 rust_test(
@@ -20,11 +18,7 @@ rust_test(
         "//crates/sinopia-core:test_font",
     ],
     rustc_flags = ["-Funsafe-code"],
-    deps = [
-        ":sinopia_kindle",
-        "//crates/sinopia-core:sinopia_core",
-        "//crates/sinopia-reader:sinopia_reader",
-    ],
+    deps = [":sinopia_kindle"] + rust_deps(),
 )
 
 # Intentionally invalid dependency. Only build explicitly to test visibility.
@@ -45,12 +39,7 @@ rust_library(
         "//platforms/desktop:__pkg__",
         "//tools/koreader/kosync:__pkg__",
     ],
-    deps = [
-        "//crates/sinopia-core:sinopia_core",
-        "//crates/sinopia-device:sinopia_device",
-        "//crates/sinopia-reader:sinopia_reader",
-        "//crates/sinopia-storage:sinopia_storage",
-    ],
+    deps = rust_deps(["filesystem"]),
 )
 
 rust_binary(
@@ -61,12 +50,7 @@ rust_binary(
     data = ["verify.py", "verify_tailnet.py"],
     rustc_flags = ["-Funsafe-code"],
     visibility = ["//tools/tailnet:__pkg__"],
-    deps = [
-        ":filesystem",
-        "//crates/sinopia-core:sinopia_core",
-        "//crates/sinopia-fonts:sinopia_fonts",
-        "//crates/sinopia-reader:sinopia_reader",
-    ],
+    deps = [":filesystem"] + rust_deps(dev = True),
 )
 
 rust_binary(
@@ -74,12 +58,7 @@ rust_binary(
     srcs = ["examples/paperwhite.rs"],
     compile_data = ["//:sample_book"],
     rustc_flags = ["-Funsafe-code"],
-    deps = [
-        ":sinopia_kindle",
-        "//crates/sinopia-core:sinopia_core",
-        "//crates/sinopia-fonts:sinopia_fonts",
-        "//crates/sinopia-reader:sinopia_reader",
-    ],
+    deps = [":sinopia_kindle"] + rust_deps(dev = True),
 )
 
 rust_test(
@@ -89,14 +68,7 @@ rust_test(
     crate_features = ["filesystem"],
     crate_root = "tests/filesystem.rs",
     rustc_flags = ["-Funsafe-code"],
-    deps = [
-        ":filesystem",
-        "//crates/sinopia-core:sinopia_core",
-        "//crates/sinopia-device:sinopia_device",
-        "//crates/sinopia-fonts:sinopia_fonts",
-        "//crates/sinopia-reader:sinopia_reader",
-        "//crates/sinopia-storage:sinopia_storage",
-    ],
+    deps = [":filesystem"] + rust_deps(["filesystem"], dev = True),
 )
 
 sh_test(

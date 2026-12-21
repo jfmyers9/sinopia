@@ -1,12 +1,13 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//:rust_deps.bzl", "rust_deps")
 
 rust_binary(
     name = "probe",
     testonly = True,
     srcs = ["src/main.rs"],
     compile_data = ["//crates/sinopia-core:test_font"],
-    deps = ["//crates/sinopia-core:sinopia_core"],
+    deps = rust_deps(),
 )
 
 filegroup(

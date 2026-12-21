@@ -1,6 +1,8 @@
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
+load(":cargo.bzl", "cargo_metadata")
+
 platform(
     name = "thumbv7em-none-eabi",
     constraint_values = [
@@ -99,4 +101,24 @@ sh_binary(
     srcs = ["tools/bazel/fmt.sh"],
     args = ["$(rootpath @rules_rust//rust/toolchain:current_rustfmt_toolchain)"],
     data = ["@rules_rust//rust/toolchain:current_rustfmt_toolchain"],
+)
+
+cargo_metadata(name = "generated_manifests")
+
+sh_binary(
+    name = "sync",
+    srcs = ["tools/bazel/sync.py"],
+    args = ["$(rootpaths :generated_manifests)"],
+    data = [":generated_manifests"],
+)
+
+sh_test(
+    name = "sync_tests",
+    srcs = ["tools/bazel/test_sync.py"],
+    data = [":generated_manifests", "tools/bazel/sync.py"],
+)
+
+sh_binary(
+    name = "architecture",
+    srcs = ["tools/bazel/architecture.sh"],
 )

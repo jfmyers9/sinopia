@@ -1,4 +1,5 @@
 load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library")
+load("//:rust_deps.bzl", "rust_deps")
 
 filegroup(
     name = "faces",
@@ -29,6 +30,7 @@ rust_library(
         "//platforms/web:__pkg__",
         "//tools/koreader/kosync:__pkg__",
     ],
+    deps = rust_deps(),
 )
 
 filegroup(

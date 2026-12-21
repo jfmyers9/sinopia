@@ -5,13 +5,14 @@ set -eu
 cd "$(dirname "$0")/../.."
 
 bazel=${BAZEL:-bazel}
+"$bazel" run //:sync -- --check
+"$bazel" run //:architecture
 "$bazel" test //... --test_output=errors
 "$bazel" run //:fmt -- --check
 "$bazel" build --config=clippy //...
 "$bazel" build --config=clippy --platforms=//:wasm32-unknown-unknown //platforms/web:sinopia_web
 "$bazel" run //:ide
 python3 tools/bazel/check_ide.py
-python3 tools/bazel/check_pins.py
 for platform in thumbv7em-none-eabi wasm32-unknown-unknown; do
     "$bazel" build --platforms="//:$platform" \
         //crates/sinopia-reader:sinopia_reader \

@@ -1,19 +1,13 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-
-_COMMON = [
-    "//crates/sinopia-core:sinopia_core",
-    "//crates/sinopia-fonts:sinopia_fonts",
-    "//crates/sinopia-reader:sinopia_reader",
-    "@crates//crc32fast",
-]
+load("//:rust_deps.bzl", "rust_deps")
 
 rust_library(
     name = "sinopia_esp32",
     srcs = glob(["src/**/*.rs"]),
     compile_data = ["//:sample_book"],
     rustc_flags = ["-Funsafe-code"],
-    deps = _COMMON + ["//crates/sinopia-storage:portable"],
+    deps = rust_deps(),
 )
 
 rust_library(
@@ -28,10 +22,7 @@ rust_library(
         "//platforms/desktop:__pkg__",
         "//tools/koreader/kosync:__pkg__",
     ],
-    deps = _COMMON + [
-        "//crates/sinopia-device:sinopia_device",
-        "//crates/sinopia-storage:sinopia_storage",
-    ],
+    deps = rust_deps(["sdcard"]),
 )
 
 rust_binary(
@@ -59,14 +50,10 @@ rust_test(
     size = "small",
     srcs = ["tests/waveshare.rs"],
     rustc_flags = ["-Funsafe-code"],
-    deps = [":sinopia_esp32", "//crates/sinopia-core:sinopia_core"],
+    deps = [":sinopia_esp32"] + rust_deps(only = ["sinopia-core"]),
 )
 
-_SD_TEST_DEPS = [
-    ":sdcard",
-    "//crates/sinopia-core:sinopia_core",
-    "//crates/sinopia-storage:sinopia_storage",
-]
+_SD_TEST_DEPS = [":sdcard"] + rust_deps(["sdcard"], only = ["sinopia-core", "sinopia-storage"])
 
 rust_test(
     name = "sdcard_tests",
@@ -89,10 +76,7 @@ rust_test(
     rustc_env = {"CARGO_MANIFEST_DIR": "platforms/esp32"},
     rustc_flags = ["-Funsafe-code"],
     visibility = ["//tools/tailnet:__pkg__"],
-    deps = _SD_TEST_DEPS + [
-        "//crates/sinopia-device:sinopia_device",
-        "//crates/sinopia-fonts:sinopia_fonts",
-    ],
+    deps = _SD_TEST_DEPS + rust_deps(["sdcard"], only = ["sinopia-device", "sinopia-fonts"]),
 )
 
 _VERIFY_DATA = [

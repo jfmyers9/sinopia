@@ -2,20 +2,14 @@ load("@rules_rust//rust:defs.bzl", "rust_shared_library")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":site.bzl", "web_site")
+load("//:rust_deps.bzl", "rust_deps")
 
 rust_shared_library(
     name = "sinopia_web",
     srcs = glob(["src/**/*.rs"]),
     rustc_flags = ["-Funsafe-code"],
     target_compatible_with = ["@platforms//cpu:wasm32"],
-    deps = [
-        "//crates/sinopia-core:sinopia_core",
-        "//crates/sinopia-fonts:sinopia_fonts",
-        "//crates/sinopia-reader:sinopia_reader",
-        "//crates/sinopia-statistics:portable",
-        "//crates/sinopia-storage:web",
-        "@web//wasm-bindgen",
-    ],
+    deps = rust_deps(),
 )
 
 web_site(

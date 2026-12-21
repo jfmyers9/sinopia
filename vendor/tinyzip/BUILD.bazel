@@ -1,4 +1,5 @@
 load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library")
+load("//:rust_deps.bzl", "rust_deps")
 
 rust_library(
     name = "tinyzip",
@@ -14,6 +15,7 @@ rust_library(
         "//crates/sinopia-core:__pkg__",
         "//crates/sinopia-storage:__pkg__",
     ],
+    deps = rust_deps(),
 )
 
 filegroup(

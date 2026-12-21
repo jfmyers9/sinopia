@@ -3,8 +3,8 @@
 Use [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel` or install
 Bazel 8.5.1. Keep the host C/C++ toolchain available (Xcode Command Line
 Tools on macOS). The first build downloads rules, Rust and registry crates.
-The test suite uses Python 3 and the lockfile check needs Python 3.11 or
-later. Run these commands from the repository root.
+Use Python 3.11 or later for verification. Install Cargo for the workspace
+metadata check and Git for the full formatting pass. Run these commands from the repository root.
 
 ## Development
 
@@ -114,6 +114,8 @@ Use `bazel build -c opt //platforms/desktop:sinopia` for an optimized build.
 | `opds` | [Catalog example](networking.md) |
 | `sync` | [Manual sync review example](sync.md) |
 | `memory` | Host heap regression benchmark |
+| `dictionary_tool` | Dictionary installation and validation |
+| `simulator` | Desktop device simulator with scripted and interactive modes |
 
 ```sh
 bazel run //platforms/desktop:sinopia_headless -- examples/the-tide-clock.epub --output page.pgm
@@ -134,19 +136,23 @@ variants. OPDS and sync tests use loopback servers and disposable data.
 The dictionary, statistics and device parity suites exercise real storage
 and the filesystem-backed Kindle and ESP32 host adapters.
 
-The verification script runs the non-manual Bazel tests, checks registry pins and
-cross-compiles the portable reader and both device adapters for Thumb and WebAssembly.
+The verification script checks generated files, architecture, formatting,
+Clippy, editor discovery and registry pins. It runs non-manual tests,
+including doctests, dictionary conformance, simulator replay, storage,
+statistics and KOReader compatibility. It cross-compiles the portable
+reader with and without services, storage, statistics and both device
+adapters for Thumb and WebAssembly.
 Finally it verifies the diagnostic for an intentionally forbidden Kindle
 dependency. Set `BAZEL=bazelisk` if that is your executable name.
 
 ### Native desktop restart on Linux
 
 The [Bazel workflow](../.github/workflows/bazel.yml) also
-runs this separate test on Ubuntu 24.04. Install ImageMagick, xdotool,
+runs both native tests on Ubuntu 24.04. Install ImageMagick, xdotool,
 Xvfb, xauth and the X11 libraries listed in that workflow, then run
 
 ```sh
-bazel test //platforms/desktop:native_resume --test_output=errors
+bazel test //platforms/desktop:native_resume //platforms/desktop:native_simulator --test_output=errors
 ```
 
 The test launches the actual window under Xvfb, navigates the library,
@@ -231,7 +237,7 @@ No board is flashed. Panel, power, buttons and SD hardware still require
 ## Inspect the boundaries
 
 The [desktop targets](../platforms/desktop/BUILD.bazel) compile Rust
-directly. Cargo remains the primary workspace and publishing tool.
+directly. The same package declarations generate Cargo compatibility files.
 Bazel visibility limits who can use each shared target. Filesystem
 adapters used by parity tests and the KOSync example dependency are
 marked `testonly`. Default reader builds omit both OPDS and sync policy.
@@ -248,10 +254,37 @@ duplicate reader policy.
 
 ## Dependency maintenance
 
-The [module](../MODULE.bazel) uses [rules_rust](https://bazelbuild.github.io/rules_rust/crate_universe_bzlmod.html)
-with the compiler from `rust-toolchain.toml`. Keep the registry specs and
-first-party BUILD dependencies aligned with their Cargo manifests. There
-are three separate dependency resolutions.
+Edit [packages.bzl](../packages.bzl) for Rust package metadata, registry
+requirements, features and direct dependencies. [rust_deps.bzl](../rust_deps.bzl)
+uses the declarations to choose the dependency targets for each variant.
+BUILD files still choose which variants to build, their sources, fixtures,
+visibility and test-only status. For a new feature that needs its own crate
+variant, add that target and cover the new combination in CI.
+
+```sh
+bazel run //:sync
+bazel run //:sync -- --check
+bazel run //:architecture
+```
+
+The first command writes the root manifest, package manifests (including
+standalone workspaces), and `crates.MODULE.bazel`. Commit those outputs.
+The second prints a diff and fails without writing. Restore the checked-in
+module fragment from Git if it is missing or syntactically invalid because
+Bazel needs it to load the workspace. The third runs the policy tests,
+checks Cargo metadata for all four workspaces and compares resolved pins.
+Cargo users can still build directly from a checkout without running Bazel.
+
+[The generator](../cargo.bzl) supports the current package schema.
+Feature lists can activate optional dependencies with `dep:name` or
+forward a feature with `package/feature`. The device crate's
+`host_features` entry explicitly unifies statistics types for desktop
+parity tests. Tinyzip selects std on hosted platforms. Neither choice
+enables filesystem support in the portable reader.
+
+[The module](../MODULE.bazel) loads the generated registry specifications
+and uses the compiler from `rust-toolchain.toml`. There are three separate
+dependency resolutions.
 
 - `Cargo.Bazel.lock` covers the portable engine. The ZIP adapter enables
   its standard-library file helpers only on hosted targets.
@@ -259,23 +292,27 @@ are three separate dependency resolutions.
   Combining these resolutions enabled the standard library in
   `percent-encoding` through `url` and broke the bare-metal build.
 - `Cargo.web.lock` covers the wasm-bindgen dependencies. When changing
-  `WASM_BINDGEN_VERSION`, update the [host checksums](../platforms/web/repositories.bzl)
+  the exact `wasm-bindgen` requirement, update the [host checksums](../platforms/web/repositories.bzl)
   from the corresponding release. The same file reads the Playwright
   package URLs and integrity values from the [npm lock](../platforms/web/e2e/package-lock.json).
   Review the three-package list there if Playwright adds dependencies.
 
-After changing a spec, refresh and review the affected locks.
+After changing a spec, run `bazel run //:sync` first. Refresh affected
+Cargo locks with a targeted `cargo update -p NAME --precise VERSION`
+in each affected workspace. Then refresh and review the Bazel locks.
 
 ```sh
 bazel test --repo_env=CARGO_BAZEL_REPIN=1 //...
-git diff -- Cargo.Bazel.lock Cargo.desktop.lock Cargo.web.lock MODULE.bazel.lock
+git diff -- Cargo.lock Cargo.Bazel.lock Cargo.desktop.lock Cargo.web.lock MODULE.bazel.lock
 tools/bazel/verify.sh
 ```
 
 The [pin check](../tools/bazel/check_pins.py) requires each registry package
 version, source and checksum to appear in Cargo.lock. Feature selection
-and target coverage still require review. Cargo still drives the standalone
-firmware toolchain, standalone tool suites and remaining workspace tests.
+and target coverage still require review. Cargo still handles registry resolution
+inside crate_universe, metadata for the architecture check, Xtensa
+compilation and publishing. Release packaging and the Cargo CI workflows
+are unchanged.
 
 ## Initial cache experiment
 
