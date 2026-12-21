@@ -19,6 +19,26 @@ pub(super) enum Input {
     },
 }
 
+// Ask the normal reader which legacy save applies to this EPUB. Suppress
+// its migration write, including the marker it creates for unrelated books.
+struct Probe(FileProgressStore);
+
+impl ProgressStore for Probe {
+    type Error = io::Error;
+
+    fn has_legacy_epub(&self) -> io::Result<bool> {
+        self.0.has_legacy_epub()
+    }
+
+    fn load(&self, book: BookId) -> io::Result<Option<ReadingPosition>> {
+        self.0.load(book)
+    }
+
+    fn save(&mut self, _: BookId, _: ReadingPosition) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 fn absent(state: &Path, book: BookId) -> bool {
     ["position", "bak", "new"].iter().all(|ext| {
         state
@@ -68,9 +88,10 @@ impl Input {
         let publication = Publication::open(bytes.as_slice()).map_err(|_| LOCAL)?;
         let book = publication.book_id();
         if !absent(state, book)
-            || FileProgressStore::new(state)
-                .has_legacy_epub()
+            || publication
+                .saved_position(&mut Probe(FileProgressStore::new(state)))
                 .map_err(|_| LOCAL)?
+                .is_some()
         {
             return Err(LOCAL.into());
         }
