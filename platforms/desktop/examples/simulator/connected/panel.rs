@@ -176,7 +176,7 @@ pub fn draw(
     }
     band(frame, unit, footer, (unit / 14).max(1));
     let hint = match items.len() {
-        0 => "Back".to_owned(),
+        0 => "Q  Quit".to_owned(),
         1 => "Select     Back".to_owned(),
         count => format!("{} / {count}     ↑↓ Move     Select     Back", selected + 1),
     };

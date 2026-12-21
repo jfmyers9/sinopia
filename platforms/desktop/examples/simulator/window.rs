@@ -65,6 +65,8 @@ pub fn open(
     // if creation failed or the OS stopped the event loop unexpectedly.
     let error = app.error.take();
     let interrupted = scripted && !app.finished;
+    #[cfg(feature = "networking")]
+    crate::connected::cancel();
     drop(app);
     let adapter = worker
         .join()

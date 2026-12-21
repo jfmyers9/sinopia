@@ -19,7 +19,7 @@ pub struct Browser {
 
 // Validate the original spelling before URL normalization can remove a path,
 // empty userinfo or an escape, or expand a shorthand IP. Permit one final /.
-fn endpoint(input: &str) -> Option<Url> {
+pub(super) fn endpoint(input: &str) -> Option<Url> {
     if input.len() > MAX_URL || !input.is_ascii() {
         return None;
     }

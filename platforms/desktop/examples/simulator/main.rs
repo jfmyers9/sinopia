@@ -51,6 +51,10 @@ pub fn run(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
+    #[cfg(feature = "networking")]
+    return connected::run(device, root, display, keys);
+
+    #[cfg(not(feature = "networking"))]
     if device.is_kindle() {
         kindle::run(device, root, display, keys)
     } else {
@@ -71,6 +75,10 @@ cargo run --locked -p sinopia --example simulator -- [OPTIONS]
   --frames DIR                         Write script frames as PGM files in a new directory
   --fail-frame N                       Reject script presentation N (1 = initial frame)
 
+With --features networking, press C or use the connect script key.
+  --bookorbit ORIGIN                   Trusted BookOrbit HTTPS origin
+  --passages FILE.tsv                  Optional client-verified passage map
+
 Use a dedicated local directory. The simulator keeps Books and Sinopia state there.
 Script keys are up, down, left, right, select, back and menu.
 SD uses Up/Down for pages, Enter for Middle, Esc for hold, M for tools.
@@ -85,6 +93,8 @@ fn main() -> io::Result<()> {
     use std::{env, path::PathBuf, time::Duration};
     let mut args = env::args_os().skip(1);
     let mut device = Device::X4Pro;
+    #[cfg(feature = "networking")]
+    let (mut endpoint, mut passages) = (None, None);
     let mut demo = None;
     let (mut root, mut book, mut script, mut frames, mut failure, mut delay) =
         (None, None, None, None, None, None);
@@ -113,6 +123,14 @@ fn main() -> io::Result<()> {
             }
             "--root" if !value.is_empty() => root = Some(PathBuf::from(value)),
             "--book" if !value.is_empty() => book = Some(PathBuf::from(value)),
+            #[cfg(feature = "networking")]
+            "--bookorbit" => endpoint = Some(string()?.to_owned()),
+            #[cfg(feature = "networking")]
+            "--passages" if !value.is_empty() => passages = Some(PathBuf::from(value)),
+            #[cfg(not(feature = "networking"))]
+            "--bookorbit" | "--passages" => {
+                return Err(invalid("Build the simulator with --features networking"));
+            }
             "--delay-ms" => delay = Some(number()?),
             "--demo" => demo = Some(replay::parse(string()?)?),
             "--script" => script = Some(replay::parse(string()?)?),
@@ -128,6 +146,8 @@ fn main() -> io::Result<()> {
     {
         return Err(invalid(HELP));
     }
+    #[cfg(feature = "networking")]
+    connected::configure(endpoint, passages)?;
     let root = root.unwrap_or_else(|| PathBuf::from("target/simulator").join(device.name()));
     card::prepare(&root, book.as_deref())?;
     eprintln!("Sinopia {} · {}", device.name(), root.display());
