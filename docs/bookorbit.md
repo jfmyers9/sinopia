@@ -22,8 +22,26 @@ cargo run --locked -p sinopia --example simulator -- --device x4-pro
    Use BookOrbit’s dedicated OPDS credentials for books. You can skip
    sign-in for a public catalog or wait until prompted.
 4. Select **Done · Browse or review** or press **Esc**. Choose **Browse
-   OPDS** to download an EPUB or **Review KOReader sync** to compare a
-   saved book. Use the same EPUB bytes as KOReader.
+   OPDS** to download a book. Use the same EPUB bytes as KOReader.
+   Downloading opens the book offline. Return to **BookOrbit** to sync.
+
+## Read with sync
+
+1. Choose **Read with sync** and tap the book. You can select a fresh
+   download before turning a page. If prompted, sign in to KOReader.
+2. Check the result and tap **Continue**. With no local save, an exact
+   remote passage opens automatically. The same applies if the local
+   save is still at the last agreed passage. If both sides already have
+   different saves with no such agreement, use **Review KOReader sync**.
+3. Read normally. Return to the library or open BookOrbit to see the
+   result. A clean exit also ends the synced session. A changed, exact
+   local position is sent only after rechecking the server. Sinopia reads
+   back the result. Reopening and closing without moving sends nothing.
+
+This choice applies to **one opening of one book**. Select **Read with
+sync** each time you want to sync. Opening a book directly from the shelf
+keeps it offline. If sync fails, your local save stays on the card.
+Compare both sides before retrying a send.
 
 Tap any visible row to choose it, swipe vertically for more choices and
 tap the footer to go back. Text fields open a keyboard with **Shift**,
@@ -57,10 +75,11 @@ python3 -B tests/conformance/bookorbit.py --play x4-pro
 1. Press **C** or click **BookOrbit**. Choose **Browse OPDS**.
 2. Select *The Tide Clock*. Move down from **Cancel** to **Download and
    open** and press **Enter**. The new book opens immediately.
-3. Turn a page with **Right**. Press **C**, choose **Review KOReader sync**
-   and select the saved book.
-4. Compare the local and remote positions. The demo offers **Keep**.
-   Choose it and continue to the book. Quit with **Q**.
+3. Before turning a page, click **BookOrbit → Read with sync**, select
+   *The Tide Clock* and continue. The sample server has a position in the
+   opening paragraph.
+4. Turn a page, return to the library and check the sync result. Reopen
+   the book through **Read with sync**. Quit with **Q**.
 
 The demo ignores your Sinopia credentials, uses a loopback HTTP server
 and discards its card on exit. It has one catalog item and one simulated
@@ -85,11 +104,20 @@ and gives each EPUB a new filename under `Books/`. The book stays on the
 card for offline reading. Avoid downloading duplicate editions that share
 a saved position.
 
-**Review.** Turn a page to create a primary save. The chooser reads up to
-256 directory entries and 64 EPUBs of up to 64 MiB each. It stops on
-ambiguous saves. It never guesses a KOReader pointer from a percentage.
-With no verified map, compare positions and choose **Keep**. No background
-sync runs. The reader transfers progress only.
+**Review.** Choose **Review KOReader sync** for a book with a local save.
+The picker checks up to 256 directory entries and 64 EPUBs of up to
+64 MiB each. Duplicate copies sharing a save can make the choice ambiguous.
+
+- **Keep** leaves both copies alone.
+- **Use remote** replaces the local save after confirmation. **Undo** is
+  available immediately.
+- **Jump near this % locally** appears for an unsupported pointer. Read
+  the excerpt before confirming. It is an estimate and cannot authorize
+  an upload.
+- **Set BookOrbit to local now** records the chosen local passage as a
+  new event at confirmation time. This replaces the server position and
+  has no remote undo. It requires an exact local location and either an
+  empty server record or a mapped remote passage.
 
 ## Optional launch settings and verified writes
 
@@ -117,24 +145,23 @@ catalog-only use. The simulator reads them only when you choose a service.
 )
 ```
 
-**Optional writes.** Back up the card first. Follow the [passage verification
-and review guide](sync.md#apply-a-verified-passage) for an independently
-verified mapping for this exact EPUB. Add `--passages /path/to/verified.tsv`
-to the simulator command. The same checks and event-time requirements
-apply as in the terminal. Supply `SINOPIA_SYNC_DEVICE_ID` and
-`SINOPIA_SYNC_MODIFIED` only for a push with a known reading event time.
-Choose **Use remote** to replace the local save or **Push local** to send
-one position. Review and confirm the named action. You can undo a local
-restore immediately. After a timeout, compare again before deciding
-whether to retry. A confirmed remote push has no local undo.
+**Manual review from a launch account.** The simulator can derive
+supported passages directly from the book. To use separately checked
+locations instead, supply `--bookorbit` and `--passages /path/to/verified.tsv`.
+This overrides conversion for manual review only. See the [sync guide](sync.md).
+**Push local** uses `SINOPIA_SYNC_DEVICE_ID` and `SINOPIA_SYNC_MODIFIED`
+for an existing reading event. The in-app login offers a separate
+confirmed **Set BookOrbit to local now** action without these variables.
 
 ## Web library
 
-If the Web reader and catalog share a trusted HTTPS origin, choose
-**Library → BookOrbit → Browse catalog**. Select a section, then **Import**
-on a book to keep it locally. The browser uses dedicated OPDS credentials
-when requested. See [Web constraints](../platforms/web/README.md#import-from-bookorbit).
-Progress exchange on Web still uses files.
+Serve the reader and BookOrbit from the same trusted HTTPS origin.
+Use **Library → BookOrbit → Browse catalog** for OPDS. Open the EPUB,
+tap the center and select **BookOrbit progress**. Enter the separate
+KOReader credentials and choose **Sign in and compare**. Review the
+excerpts or enable **Automatic sync in this tab**. Use **Finish reading
+and sync** before leaving. Closing a tab does not send progress. See
+[Web setup](../platforms/web/README.md).
 
 ## Limits
 

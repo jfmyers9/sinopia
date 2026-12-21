@@ -78,19 +78,28 @@ span a chapter. OPDS and sync policy are optional features. Neither brings
 an HTTP client into firmware.
 
 [Progress sync](sync.md) uses the portable [review policy](../crates/sinopia-reader/src/sync.rs)
-for both services. The desktop example owns HTTP, time, files and explicit
-confirmation. It retains an EPUB of at most 64 MiB, reads one normalized
-chapter at a time for the whole-book fraction and rechecks both files
-with an 8 KiB buffer. An undo can hold a second snapshot. These limits
-exclude chapter decoding, fonts, HTTP and OS caches. A read requires one
-whole-book scan plus validation of the mapped chapters. The host can
-cancel before choosing a write. The local scan and save are synchronous.
+and the optional core `sync` feature. The [XPointer mapper](../crates/sinopia-core/src/epub/xpointer.rs)
+parses the package and streams one XHTML resource per conversion.
+It counts non-linear spine references for KOReader and linear chapters
+for local layout. It bounds depth, sibling names and path length and
+declines ambiguous offsets. [Percentage estimates](../crates/sinopia-core/src/location.rs)
+count normalized scalars in one pass and locate a target in a second.
+They require a separate local choice and cannot enable a push.
 
-Kindle and ESP32 read their own small position records on shelf selection.
-Only the FAT host falls back to the backup. Web previews a file in a
-separate layout of the current EPUB before confirmation. No reader
-transports a credential, reparses a server response or infers a page
-from a progress percentage.
+The host-only [BookOrbit session](../platforms/desktop/examples/sync/automatic.rs)
+runs around a single desktop or simulated opening. It locks one book
+for cooperating sessions and records the agreed position scoped to origin,
+user and document. These identifiers confer no authority. The browser
+uses WASM for location decisions and a same-origin transport. Its extra
+MD5 dependency implements the KOReader wire format. It stays out of
+the portable crates. Neither the device adapters nor firmware gain HTTP.
+
+Host sync can retain up to 64 MiB of EPUB bytes. Computing the local
+fraction and validating a preview each require a whole-book pass. Review
+can decode individual chapters for restore and undo. File comparisons
+use an 8 KiB buffer. These figures exclude decoding, fonts, frames, HTTP
+and OS buffers. The host can cancel between requests. Local parsing is
+synchronous. Keep one writer per book across manual and automatic tools.
 
 `View::render` writes into one reusable frame. `Frame::new` defaults to
 Gray8, one byte per pixel with black at 0 and white at 255. For the X4 Pro,

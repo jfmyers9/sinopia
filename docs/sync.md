@@ -1,19 +1,49 @@
-# Review a KOReader or BookOrbit position
+# Sync KOReader progress through BookOrbit
 
-Sinopia can compare one saved EPUB position with a KOSync server or
-BookOrbit. Use the desktop command below for either service. The
-[simulator BookOrbit menu](bookorbit.md) also supports BookOrbit and uses
-the same guarded review. The terminal displays the raw pointer, while
-the simulator shows percentages and available mapped coordinates.
-Without a passage map you can compare progress without changing either
-copy. A write requires an explicit decision and a mapping you have
-independently checked in KOReader.
+Use the same EPUB file on both sides. A renamed copy is fine. A repacked
+edition can have a different KOReader fingerprint even when the text
+matches. Statistics, credentials and bookmarks stay local.
 
-**Experimental.** Automated tests simulate verified captures and run
-against disposable local servers. We have no verified client captures
-to ship. An XPointer is opaque to Sinopia. Never relabel the synthetic
-test table or trust a map supplied by a server. Try a disposable book,
-account and copy of the save first.
+| Where you read | How to start | How to finish |
+| --- | --- | --- |
+| X4 Pro, Waveshare, PW5 or PW6 simulator | [BookOrbit → Read with sync](bookorbit.md#read-with-sync) | Return to the library or BookOrbit to see the result |
+| Desktop | [Launch the reader with sync](#read-on-desktop) | Close the window normally |
+| Web on the BookOrbit HTTPS origin | Reading settings → BookOrbit progress → Sign in and compare | With automatic sync enabled, choose Finish reading and sync |
+
+**Supported locations need no map.** Sinopia translates KOReader text
+XPointers to chapter and byte offsets using the EPUB itself. This works
+across font sizes. The receiving reader can show the start of the page
+containing the passage. See the [crengine checks](../tools/koreader/VALIDATION.md#independent-crengine-check)
+for the sample EPUB. Other DOM structures, whitespace normalization,
+generated text and non-linear content may not map. When offered a
+percentage estimate, check the excerpt before jumping. It can only
+replace the local save after an explicit choice.
+
+**Automatic sync is opt-in.** On a fresh book, a supported position can
+be restored before reading. A local save still at the agreed position
+can follow remote changes. If two saves disagree without that baseline,
+compare them first. The host checks for a changed record before sending
+a new turn. Neither the percentage nor the newest timestamp decides a
+conflict. Keep one writer per book. There is no atomic transaction across
+readers, and no retry queue. If a send is interrupted, compare again.
+
+## Read on Desktop
+
+Build the default reader and its companion command. Set `SINOPIA_SYNC_USER`
+and `SINOPIA_SYNC_PASSWORD` for the KOReader account in the process
+environment. Use a trusted server. Choose the same progress directory on
+every launch. Set `SINOPIA_SYNC_DEVICE_ID` to distinguish multiple desktops.
+
+```sh
+cargo build --locked -p sinopia --bin sinopia --example sync
+target/debug/examples/sync --read bookorbit https://books.example.org book.epub ./state
+```
+
+The command checks progress before opening the native window. If sync
+is unavailable it reports the problem and starts the reader locally.
+A changed position is eligible for upload only after a successful
+synced opening and clean exit. Use the review commands below to resolve
+conflicts. Use a disposable book and account for a first trial.
 
 ## Choose the save
 
@@ -29,7 +59,7 @@ directory before starting.
 | [Kindle simulator](../platforms/kindle/README.md) | Exit the simulator. Use its EPUB and state directory. | Restart the simulator. Compare **Sync info** in book actions and open the selected book. |
 | [ESP32-S3](../platforms/esp32/README.md) | Shut down before removing the card. Mount it on the computer. Use the card's EPUB, its `Sinopia` directory and `--fat`. | Eject safely, insert with power off and restart. Check **Sync info** and the text at the saved anchor. |
 
-The command requires a regular EPUB up to 64 MiB and its existing
+Manual review requires a regular EPUB up to 64 MiB and its existing
 canonical version 2 save. It does not migrate old keys or repair files.
 If the SD reader recovered from a backup, save another turn on the reader
 first to create a valid primary. Sync info displays stored coordinates.
@@ -73,8 +103,7 @@ serves books and the Web reader. It does not provide a sync endpoint.
 Keep sync credentials and progress files outside the shared shelf.
 
 Put `--tailscale` **before** the service name. Replace the example names
-with the full MagicDNS name of your sync host. These commands omit the
-passage map so you can inspect the remote position first.
+with the full MagicDNS name of your sync host. Choose **keep** after the comparison to leave both saves unchanged.
 
 ```sh
 target/debug/examples/sync --tailscale kosync https://sync.example.ts.net book.epub ./state
@@ -95,20 +124,21 @@ ordinary client. Check host connectivity and the service origin before
 starting a fresh review. Omitting `--tailscale` uses ordinary sync even
 for a `.ts.net` name.
 
-The same map, review and undo rules apply in either mode. Keep the optional
-TSV after the state directory and `--fat` last. Only the computer needs
-tailnet access when reviewing a transferred Web or device save.
+The same review and undo rules apply in either mode. Only the computer
+needs tailnet access when reviewing a transferred Web or device save.
 
 ## Apply a verified passage
 
-Follow the [client checks](../tools/koreader/VALIDATION.md#real-client-validation-still-required)
-and [passage map format](../tools/koreader/kosync/HANDOFF.md#import-a-manually-verified-passage-map).
-Add the trusted TSV path after the state directory. On SD, put `--fat`
-last. This example uses a mounted card.
+Normally omit the TSV. Review the local and remote excerpts and the
+document ID. An optional, [manually checked map](../tools/koreader/kosync/HANDOFF.md#import-a-manually-verified-passage-map)
+can override automatic conversion for this review. Use only captures
+you have verified for these exact EPUB bytes. A supplied map is
+authoritative. If it lacks a location, the command will not guess.
+Keep the optional TSV after the state directory and `--fat` last.
 
 ```sh
 target/debug/examples/sync bookorbit https://books.example.org \
-  /Volumes/CARD/Books/book.epub /Volumes/CARD/Sinopia verified.tsv --fat
+  /Volumes/CARD/Books/book.epub /Volumes/CARD/Sinopia --fat
 ```
 
 To send progress, also set `SINOPIA_SYNC_DEVICE_ID` to a stable identifier
@@ -118,10 +148,11 @@ file's modification time or the current retry time may be misleading.
 If the event time is unknown, leave it unset and skip the BookOrbit push.
 
 - **keep** or Enter leaves both sides alone.
-- **use** saves the verified remote anchor locally. Type **undo** at the
+- **use** saves the exact remote anchor locally. **near** is a separate
+  choice offered only for a percentage estimate. Type **undo** at the
   next prompt to restore the previous save, or Enter to finish. The undo
-  token expires on exit. This action never sends your position.
-- **push** sends one verified local position. A mapped remote position
+  token expires on exit. Neither action sends your position.
+- **push** sends one mapped local position. A mapped remote position
   or an explicitly empty server record is required. Check a fresh pull
   for agreement, especially after a timeout or an older BookOrbit event.
   No book is uploaded or registered.

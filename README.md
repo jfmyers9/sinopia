@@ -26,6 +26,7 @@ X4 Pro support still need device bring-up.
 
 Click **BookOrbit** or press **C** → **Set up BookOrbit**. Enter the
 server address, then sign in to OPDS for books or KOReader for progress.
+Choose **Read with sync** to receive and send progress for one book.
 [Connected reading](docs/bookorbit.md) is included in the standard build.
 Reading offline needs no account. To explore with a disposable catalog
 instead of your own server, run
@@ -265,12 +266,14 @@ Editing the text can give the book a new identity.
   Use the same browser profile, hostname and port to resume, including when
   upgrading from Rustle. Clearing site data removes these records.
 
-Progress stays local by default. To compare your place with **KOReader
-or BookOrbit**, use the [desktop sync command](docs/sync.md). It can
-review desktop saves, Web position files, Kindle simulator state and
-mounted ESP32 cards. Restoring or sending progress requires a manually
-verified passage map for that EPUB. There are no bundled real-client
-captures. The command never syncs statistics.
+Reading stays local by default. To pick up an EPUB from KOReader,
+open **BookOrbit → Read with sync** in the simulator and choose the
+same file. If both readers have different saves, use **Review KOReader
+sync** to compare the passages. On Web, choose **Reading settings →
+BookOrbit progress** on a trusted BookOrbit HTTPS site. On Desktop,
+use [`sync --read`](docs/sync.md#read-on-desktop). Supported EPUB
+locations work without a mapping file. Only progress travels between
+readers. [Try a disposable server](docs/bookorbit.md#try-it-without-an-account).
 
 On Desktop, use [`sinopia --opds URL DIRECTORY`](docs/networking.md)
 to browse, search supported catalogs and import EPUBs into an existing folder.

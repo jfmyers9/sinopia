@@ -102,9 +102,9 @@ progress and history. It has no Tailscale keys or VPN client.
 
 The shelf is read-only. For progress, use a separate KOSync or BookOrbit
 service on your tailnet. Follow the [sync guide](sync.md) for account
-variables, a verified passage map and single-writer instructions.
-Insert `--tailscale` before the service name. This example omits the map
-to compare without writing.
+variables, optional passage maps and single-writer instructions.
+Insert `--tailscale` before the service name. Choose **keep** to
+compare without writing.
 
 ```sh
 target/debug/examples/sync --tailscale bookorbit https://sync.example.ts.net ./downloads/Clock.epub ./state
