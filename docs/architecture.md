@@ -542,6 +542,24 @@ occupied 376 inline bytes on this host. The heap measurement excludes the
 open reader, font, 48,000-byte frame, fixture generation, stack, OS buffers
 and hardware resources. Measure ESP32 stack and heap on the board.
 
+## Interactive device simulation
+
+The desktop [simulator example](simulator.md) uses the existing test
+dependencies to run the SD session or Kindle filesystem library on a
+private directory. A script, a native replay and a human at the keyboard
+all enter the same [adapter dispatch](../platforms/desktop/examples/simulator/main.rs).
+No production host dependency changes. A script can refuse a presentation
+before it writes a frame. The window acknowledges only after softbuffer
+accepts the frame. A failure stops the adapter before it reads another key.
+
+The native worker can hold eight queued inputs and wait on one frame.
+Additional presses are dropped when full. The host can retain the visible
+and pending images in addition to the adapter frame and window surface.
+Resizing scales the image without repagination. The SD loop completes
+dictionary validation in batches before it consumes another key, so a
+slow validation can delay Back. Host memory and timing do not predict
+firmware heap, button latency or panel refresh.
+
 ## Kindle simulator
 
 The optional [filesystem host](../platforms/kindle/src/filesystem.rs)

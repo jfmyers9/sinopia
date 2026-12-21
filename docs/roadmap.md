@@ -1,10 +1,51 @@
 # Sinopia reader roadmap
 
+See [feature parity by platform](parity.md) for current coverage and
+what still needs device testing. The round summaries below record history.
+
 **First milestone — pick up where you left off.** Start in a library,
 open an EPUB, change its type size, turn a page, return to the library
 and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
+
+## Round thirteen · Interactive simulation and confidence · integrated
+
+All nine sessions started at `bdb8e3d` from local `main` at `32d280f`.
+The combined implementation landed at `f1fd2fa`. The [device simulator](simulator.md)
+runs a sample or a local EPUB through the SD and Kindle filesystem
+adapters. Use the window, replay a demo or run a script without a display.
+The [parity tracker](parity.md) records which claims each check supports.
+
+These assignments applied only during round thirteen. Simulator modules
+are in `platforms/desktop/examples/simulator/`.
+
+| Owner | Scope | Acceptance check |
+| --- | --- | --- |
+| Reader Experience | Simulator `window.rs` and `window/` | Native resizable window, keyboard and pointer input, bounded delivery, acknowledge displayed frames and cleanly exit. |
+| Library | Simulator `card.rs` and `card/` | Isolate virtual Books and Sinopia folders. Provision a sample or import a local EPUB. Preserve existing files and state across restarts. |
+| Hardware | Simulator `sd.rs`, `sd/` and ESP32 adapter tests | Drive real card sessions with 480 × 800 portrait and 800 × 480 landscape Mono1. Check failed presentation, bounded validation and restart. |
+| Kindle | Simulator `kindle.rs`, `kindle/` and Kindle tests | Run the real filesystem library on both Paperwhite profiles. Exercise keys, presentation failure, restart and persistence. |
+| Reading Statistics | Device history and statistics tests | Replay hidden time and failed presentation using controlled clocks. Catch incorrect counts after recovery. |
+| Dictionaries | Desktop dictionary tests and core dictionary tests | Exercise repeated lookups and damaged entries under a memory budget. Independently check words and definitions. |
+| Web | Web tests | Check a fixed portrait reading scenario against explicit source locations, saves and events. Demonstrate rejection of a wrong expected result. |
+| KOReader Compatibility | KOReader tools and tests | Exercise transfer interruption and stale or ambiguous restores with offline fixtures for both services. Verify the displayed passage independently. |
+| Networking | Desktop networking tests and networking module | Inject truncated or interrupted local downloads. Check recovery through device discovery and preservation of existing files. |
+| Integration | Simulator entry point, scripts, shared expectations, docs, CI | Replay a fixed passage, reflow, repeated lookup, failed presentation and restart. Test deliberate errors and record results per host. |
+
+### Results and remaining checks
+
+The four profiles passed scripted restart, reflow, shelf marks and rejected
+refresh checks. Native demos on macOS presented a turn, exited and reopened
+with one turn and the expected source position. The replay detects a valid
+but incorrect saved offset. A rejected turn used to change the position
+used to count the next turn. The statistics fix preserves the last visible
+position so a successful retry counts once.
+
+The Linux X11 keyboard, pointer and pixel comparison is wired into CI
+and awaits its first run. The portrait X4 Pro simulation uses the shared
+SD reader and substitute three-button input. Board compatibility, sleep,
+battery life, panel quality and live services remain unverified.
 
 ## Round twelve · Offline dictionaries · integrated
 

@@ -36,6 +36,8 @@ pub enum Cause {
     Open,
     /// A deliberate Next or Previous that the reader successfully applied.
     Turn,
+    /// Settle time on the displayed page. The attempted destination was
+    /// never shown, so it cannot become the baseline for a later retry.
     FailedTurn,
     Jump,
     Reflow,
@@ -225,7 +227,9 @@ impl Session {
         if !visible && self.visible() {
             self.remaining_ms = self.idle_ms;
         }
-        self.record.position = event.position;
+        if event.cause != Cause::FailedTurn {
+            self.record.position = event.position;
+        }
         match event.cause {
             Cause::Suspend | Cause::Close => Update::Flush,
             _ => Update::Updated,
