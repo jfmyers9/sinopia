@@ -275,5 +275,8 @@ fn waveshare_sd_review_reflow_restart_undo_and_turn() {
     }
 }
 
+#[path = "recovery.rs"]
+mod recovery;
+
 #[path = "statistics.rs"]
 mod statistics;
