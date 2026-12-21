@@ -136,6 +136,22 @@ impl<'a> TextReader<'a> {
         frame: &Frame,
         style: TextStyle,
     ) -> Result<Self, EpubError> {
+        Self::open_chapter(
+            book,
+            chapter,
+            font_bytes,
+            (frame.width(), frame.height()),
+            style,
+        )
+    }
+
+    fn open_chapter(
+        book: Rc<Publication<'a>>,
+        chapter: usize,
+        font_bytes: &'a [u8],
+        panel: (usize, usize),
+        style: TextStyle,
+    ) -> Result<Self, EpubError> {
         if chapter >= book.spine().len() {
             return Err(EpubError::Chapter);
         }
@@ -143,14 +159,14 @@ impl<'a> TextReader<'a> {
             .first_readable(chapter..book.spine().len())?
             .ok_or(EpubError::Empty)?;
         let mut metrics =
-            Metrics::new(font_bytes, frame, style, 0, true).map_err(EpubError::Layout)?;
+            Metrics::new(font_bytes, panel, style, 0, true).map_err(EpubError::Layout)?;
         if book.cache.is_some() {
             // Page breaks depend on the actual font, even at identical em sizes.
             let mut id = BookId(u64::from(crc32fast::hash(font_bytes)));
             id.feed(b"layout-v1");
             for value in [
-                frame.width(),
-                frame.height(),
+                panel.0,
+                panel.1,
                 style.font_size.into(),
                 style.margin.into(),
                 style.line_gap.into(),
@@ -179,7 +195,7 @@ impl<'a> TextReader<'a> {
     ) -> Result<Self, TextError> {
         let metrics = Metrics::new(
             font_bytes,
-            frame,
+            (frame.width(), frame.height()),
             style,
             inset,
             !matches!(source, Source::Plain(_)),
@@ -205,10 +221,35 @@ impl<'a> TextReader<'a> {
         style: TextStyle,
         anchor: ReadingPosition,
     ) -> Result<bool, EpubError> {
+        self.reflow(font_bytes, (frame.width(), frame.height()), style, anchor)
+    }
+
+    /// Apply a book's preferred style before the host restores progress.
+    /// Reuse the reader's panel geometry without borrowing a display buffer.
+    pub fn try_restyle(
+        &mut self,
+        font_bytes: &'a [u8],
+        style: TextStyle,
+    ) -> Result<bool, EpubError> {
+        let margins = 2 * self.metrics.margin;
+        let panel = (
+            self.metrics.width as usize + margins,
+            self.metrics.height + margins,
+        );
+        self.reflow(font_bytes, panel, style, self.position())
+    }
+
+    fn reflow(
+        &mut self,
+        font_bytes: &'a [u8],
+        panel: (usize, usize),
+        style: TextStyle,
+        anchor: ReadingPosition,
+    ) -> Result<bool, EpubError> {
         if let Source::Stream(book, pages) = &self.source {
             // Only commit once all fallible reads for the new page succeed.
             let mut next =
-                Self::from_publication(book.clone(), pages.chapter, font_bytes, frame, style)?;
+                Self::open_chapter(book.clone(), pages.chapter, font_bytes, panel, style)?;
             if !next.try_restore_position(anchor)? {
                 return Ok(false);
             }
@@ -223,7 +264,7 @@ impl<'a> TextReader<'a> {
         }
         self.metrics = Metrics::new(
             font_bytes,
-            frame,
+            panel,
             style,
             self.metrics.first_inset as u16,
             matches!(self.source, Source::Epub(_)),
@@ -590,7 +631,7 @@ impl<'a> TextReader<'a> {
 impl<'a> Metrics<'a> {
     fn new(
         font_bytes: &'a [u8],
-        frame: &Frame,
+        panel: (usize, usize),
         style: TextStyle,
         inset: u16,
         epub: bool,
@@ -606,8 +647,8 @@ impl<'a> Metrics<'a> {
         }
 
         let margin = usize::from(style.margin);
-        let width = frame.width().saturating_sub(2 * margin);
-        let height = frame.height().saturating_sub(2 * margin);
+        let width = panel.0.saturating_sub(2 * margin);
+        let height = panel.1.saturating_sub(2 * margin);
         let first_inset = usize::from(inset);
         if width == 0 || (height.saturating_sub(first_inset) as f32) < scale {
             return Err(TextError::PageTooSmall);
@@ -841,6 +882,27 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn restyling_without_a_frame_matches_opening_at_the_new_style() {
+        let panel = frame(481, 320);
+        let text = "Café au lait. Les vagues.
+"
+        .repeat(240);
+        let mut first = TextReader::new(&text[..], FONT, &panel, TextStyle::new(21)).unwrap();
+        assert!(first.handle(Input::Next));
+        let anchor = first.position();
+        let style = TextStyle {
+            font_size: 29,
+            margin: 10,
+            line_gap: 2,
+        };
+        let mut expected = TextReader::new(&text[..], FONT, &panel, style).unwrap();
+        assert!(expected.restore_position(anchor));
+        assert!(first.try_restyle(FONT, style).unwrap());
+        assert_eq!(first.page_range(), expected.page_range());
+        assert_eq!(first.book_id(), expected.book_id());
     }
 
     #[test]
