@@ -69,11 +69,16 @@ totals. [How the statistics work](crates/sinopia-statistics/HANDOFF.md)
 To see per-book statistics or look up a word, hold **Up + Down** together
 for about 0.8 seconds on the [ESP32-S3 reader](platforms/esp32/README.md#reading-tools)
 or press **Up** while reading in the [Kindle simulator](platforms/kindle/README.md#try-the-directory-library).
-Choose **Statistics** or **Dictionary**. For lookup, put an uncompressed
-plain-text StarDict set named `dictionary.ifo`, `dictionary.idx` and
-`dictionary.dict` in the card's `/Sinopia/` folder or the simulator's
-state directory. Use Up and Down to choose a word, then Middle or Select
-to look it up. Hold Middle or press Back to return to the page.
+Choose **Statistics** or **Dictionary**. You can [install up to four
+offline StarDict sets](docs/dictionaries.md#install-on-a-device) in the
+card's `/Sinopia/` folder or the simulator's state directory. Choose a
+dictionary if prompted. Use Up and Down to choose a word, then Middle or
+Select to look it up. Press again to pick another word. Hold Middle or
+press Back to return to the page.
+
+To compare definitions of **Harbour** in the opening of *The Tide Clock*,
+[try two sample dictionaries](docs/dictionaries.md#try-two-dictionaries)
+on Desktop, Web or either filesystem reader.
 
 ## Install the desktop app
 
@@ -117,7 +122,7 @@ slider becomes available after indexing.
 | **Aa** | Choose Serif or Sans, text size, margins, line spacing and page color. Enable separate settings for a book to override your defaults. Turn it off to return to the defaults. |
 | **Aa → Download reading position** | [Transfer the current EPUB passage](platforms/web/README.md) to the Kindle simulator or the ESP32-S3 reader's microSD card. |
 | **Statistics** or **S** | See active time, turns and a seven-day summary for this book. Hidden tabs and open menus pause the timer. |
-| **Dictionary** or **D** | Choose matching uncompressed StarDict `.ifo`, `.idx` and `.dict` files together, pick a visible word and select **Look up**. The dictionary stays in this tab. |
+| **Dictionary** or **D** | Choose matching StarDict `.ifo`, `.idx` and `.dict` files together. Switch among [up to four tab-local sets](platforms/web/README.md#look-up-words-in-local-dictionaries), pick a word and select **Look up**. |
 
 Press **Escape** to return to the page. Reloading opens the sample.
 Reopen a saved book from the library or select the original file again.
@@ -182,7 +187,7 @@ size is 24 panel pixels on X4 Pro and the ESP32-S3 reader, 42 on PW5 and 44 on P
 | X / C | X toggles Finished. C filters by finished books. Combine with V and search to narrow the list. |
 | A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. |
 | S | Show [reading statistics](#reading-statistics) for this book or, from the folder, all saved books. Set `SINOPIA_STATISTICS_DIR` to an empty string to keep history in memory only. |
-| D | Select a word with the arrow keys, press Enter to look it up and Esc to return. Set `SINOPIA_DICTIONARY` to a [StarDict .ifo file](docs/dictionaries.md) or use `SINOPIA_DICTIONARIES` for up to eight paths in lookup order. |
+| D | Use arrows to select a word. Enter opens a definition or returns to the word. D switches sources and Esc closes. [Configure one dictionary or up to eight in search order](docs/dictionaries.md#desktop-configuration). |
 
 By default, Aa changes apply across books. Start with `--book-settings`
 to save the font, size, margins and line spacing for each book separately.

@@ -479,8 +479,11 @@ effort. A crash can lose time since the last checkpoint.
 The [dictionary adapter](../platforms/web/public/dictionary.mjs) reads
 256 KiB chunks and checks up to 1,024 index records before yielding.
 The file limits are 8 KiB for metadata, 8 MiB for the index and 32 MiB
-for definitions. Keeping the previous dictionary usable during import
-can temporarily require space for both dictionaries.
+for definitions. Up to four sets live in the tab. A 64 MiB cap on
+combined file sizes includes the pending import and any source being
+replaced. Offsets, temporary buffers, the reader and browser overhead
+are additional. Removing a source or leaving the page frees its WASM
+dictionary. Closing the dialog cancels an unfinished import.
 
 ## Shared filesystem reading tools
 
@@ -517,13 +520,19 @@ switch. Unavailable calendar dates are shown as such.
 
 The [dictionary loader](../crates/sinopia-device/src/lexicon.rs) accepts
 uncompressed StarDict 2.4.2 or 3.0.0 with 32-bit offsets and
-`sametypesequence=m`. Limits are 8 KiB for metadata, 8 MiB and 250,000
+`sametypesequence=m`. When the user chooses Dictionary, the loader probes
+four fixed metadata paths in slot order. A single set opens directly.
+The chooser keeps only slot numbers and opens just the selected set.
+Limits are 8 KiB for metadata, 8 MiB and 250,000
 records for the index, 2 GiB minus one byte for data, and 8 KiB per
 definition. The metadata file closes before the index and data files
 open. Validation checks up to 64 records per step and keeps one 32-bit
 offset per 64 entries. The ESP32-S3 reader checks input between steps. The
 synchronous Kindle simulator finishes validation before reading another command.
-Closing releases the files and offsets. Reopening validates again.
+Closing releases the files and offsets. Returning from a definition to
+the selected word keeps the validated set open. Reopening the tool
+validates again. The [shared lookup](dictionaries.md#files-and-limits)
+uses up to six bounded spelling probes with one 255-byte scratch buffer.
 
 The [host parity test](../platforms/desktop/tests/device_parity.rs)
 exercises both adapters at 800 × 480 Mono1 with 24 px type. Its separate

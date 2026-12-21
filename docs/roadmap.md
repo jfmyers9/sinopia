@@ -6,15 +6,15 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
-## Round twelve · Offline dictionaries · in progress
+## Round twelve · Offline dictionaries · integrated
 
-Start from local `main` at `070c524`. Open a book, choose a local
-dictionary, look up two words and resume the same passage. The second
-lookup must not require reopening the book or count as a page turn.
-Use the existing plain-text StarDict subset. Keep books, queries and
-dictionary files local.
+All nine sessions started at `bfd2e26` from local `main` at `070c524`.
+The shared changes landed at `81e9ce2`. The combined work landed at
+`17de721`. Readers can now choose a source, look up several words and
+resume the same passage without a page turn. Try the [two sample
+dictionaries](dictionaries.md#try-two-dictionaries) with *The Tide Clock*.
 
-These assignments override the usual ownership for this round only.
+These assignments applied only during round twelve.
 
 | Owner | Scope | Acceptance check |
 | --- | --- | --- |
@@ -29,12 +29,33 @@ These assignments override the usual ownership for this round only.
 | Web | `platforms/web/` | Switch, replace and remove tab-local dictionaries under a memory cap. Test cancellation and accessible controls at both browser widths. |
 | Integration | Shared scenarios, CI and guides | Exercise the generated dictionaries through real hosts, test the combined tree and merge reviewed commits into local main. |
 
-The device slots use `dictionary`, `dictionary2`, `dictionary3` and
-`dictionary4` in the state folder. Tools → Dictionary opens a lone set
-directly. With multiple sets, Down then Select opens the second available
-set. Hardware and Kindle retest after the three shared Rust changes land.
-Web uses the same Rust lookup through WASM. Verify both `ÉCOLE` → `école`
-and `Reader’s` → `reader's` against the first sample.
+### Parity after round twelve
+
+| Host | Behavior and evidence |
+| --- | --- |
+| [Desktop](dictionaries.md#desktop-configuration) | D cycles through up to eight configured sets and automatic search. The library test switched sources on a hit, miss and error. It counted seven seconds of reading outside the overlay, zero turns and no progress writes. |
+| [Web](../platforms/web/README.md#look-up-words-in-local-dictionaries) | Add, replace, remove and switch up to four sources in the tab. The 64 MiB file budget includes a pending replacement. Chromium exercised keyboard controls and cancellation at both widths. |
+| [Kindle](../platforms/kindle/README.md#look-up-words-offline) | Both Paperwhite profiles recovered from a bad slot. With two installed samples, each choice matched its single-source reference frame. |
+| [Waveshare](../platforms/esp32/README.md#offline-dictionaries-on-microsd) | SD simulation exercised four-slot discovery through shared tools, cancellation between 64-record batches, repeated lookup and matching screen contents on return. Only one set stays open. |
+
+The [installation check](../tests/conformance/dictionaries.test.mjs)
+compared both sets byte for byte and verified that the desktop command
+and WASM agree on `ÉCOLE` → `école` and `Reader’s` → `reader's`.
+The [device test](../platforms/desktop/tests/device_parity.rs) compared
+every displayed frame at matching geometry. With a 250,000-entry index
+and an 8 KiB definition, tools used 28,189 additional host heap bytes
+against a 48 KiB limit, excluding the open book, frame, stack and drivers.
+
+**Validation.** The workspace passed 325 default and 244 headless tests.
+The installer passed ten tests in each build. All 73 Web Node tests and
+102 Chromium runs passed. Both Waveshare firmware variants built and fit
+the app partition. The regular image left 29% free.
+
+**Still open.** Measure cancellation latency, stack and heap on real
+hardware. Desktop still validates uncached indexes synchronously, as
+does the Kindle simulator. Web clears dictionary files on reload.
+Support covers [uncompressed plain-text StarDict](dictionaries.md#files-and-limits).
+Physical Kindle and X4 Pro bring-up remain separate.
 
 ## Round eleven · Tailscale access · integrated
 
