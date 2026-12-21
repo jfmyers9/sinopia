@@ -1,10 +1,59 @@
-use super::*;
+use super::{Device, Key};
+use sinopia_core::{Display, PixelFormat, controls::Command};
+use sinopia_kindle::{Error, PW5, PW6, filesystem::Library};
+use sinopia_reader::Limits;
+use std::{io, path::Path};
+
+#[cfg(test)]
+mod tests;
+
+fn command(key: Key) -> Command {
+    match key {
+        Key::Up => Command::Up,
+        Key::Down => Command::Down,
+        Key::Left => Command::Left,
+        Key::Right => Command::Right,
+        Key::Select => Command::Select,
+        Key::Back => Command::Back,
+        Key::Menu => Command::Menu,
+    }
+}
 
 pub fn run(
-    _device: Device,
-    _root: &Path,
-    _display: &mut impl Display<Error = io::Error>,
-    _keys: impl Iterator<Item = Key>,
+    device: Device,
+    root: &Path,
+    display: &mut impl Display<Error = io::Error>,
+    keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
-    Err(io::Error::other("Adapter pending integration"))
+    let profile = match device {
+        Device::Pw5 => PW5,
+        Device::Pw6 => PW6,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Expected a Paperwhite profile",
+            ));
+        }
+    };
+    let limits = Limits {
+        format: PixelFormat::Gray8,
+        frame_bytes: usize::from(profile.width) * usize::from(profile.height),
+        ..Limits::embedded()
+    };
+    let mut library = Library::open(&root.join("Books"), &root.join("Sinopia"))?;
+    // Library waits for display acknowledgement before committing each turn.
+    library
+        .run(
+            profile,
+            sinopia_fonts::SERIF,
+            &limits,
+            display,
+            keys.map(command),
+        )
+        .map_err(|error| match error {
+            Error::Display(error) | Error::Store(error) => error,
+            Error::Book(error) => io::Error::new(io::ErrorKind::InvalidData, error),
+            Error::Frame(error) => io::Error::other(error),
+        })?;
+    Ok(())
 }
