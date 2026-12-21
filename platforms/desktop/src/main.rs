@@ -273,7 +273,13 @@ fn run() -> Result<()> {
     #[cfg(feature = "window")]
     if output.is_none() {
         let screen = sinopia_core::controls::ReaderScreen::new(reader, bytes, style.font_size);
-        let mut view = progress::ReadingView::new(screen, store, explicit_start, resume, |_| {})?;
+        let mut view = progress::ReadingView::new(
+            screen,
+            store,
+            explicit_start,
+            resume,
+            progress::statistics::Statistics::local(),
+        )?;
         return window::run(profile, &mut view, frame);
     }
     export(&reader, frame)
