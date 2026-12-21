@@ -30,10 +30,12 @@ async function enlarge(page) {
   await expect(settings).toHaveAttribute('aria-expanded', 'false');
 }
 
-test('resumes a renamed EPUB after reflow and reload', async ({ page }) => {
+test('resumes the last saved EPUB passage after reflow, an interrupted save and reload', async ({ page }) => {
   const content = page.locator('#content');
   const canvas = page.locator('canvas');
   const chapters = page.getByRole('combobox', { name: 'Go to chapter' });
+  const key = 'sinopia:progress:9ad7e5a436520384';
+  const saved = () => page.evaluate(key => localStorage.getItem(key), key);
 
   await page.goto('/');
   await expect(content).not.toBeEmpty();
@@ -43,6 +45,8 @@ test('resumes a renamed EPUB after reflow and reload', async ({ page }) => {
   await expectPosition(page, 2, 1);
   await page.getByRole('button', { name: 'Next page' }).click();
   await expectPosition(page, 2, 2);
+  const committed = await saved();
+  expect(committed).toMatch(/^2:1:[1-9]\d*$/);
 
   const originalText = await content.textContent();
   const passage = originalText.trim().split(/\s+/).slice(0, 3).join(' ');
@@ -59,6 +63,27 @@ test('resumes a renamed EPUB after reflow and reload', async ({ page }) => {
   await expect.poll(() => frame(canvas)).not.toBe(originalFrame);
   const enlargedText = await content.textContent();
   const enlargedFrame = await frame(canvas);
+  expect(await saved()).toBe(committed);
+
+  // Interrupt just the next progress write before it replaces the good
+  // record. Settings, statistics and subsequent writes still work.
+  await page.evaluate(key => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key) {
+        Storage.prototype.setItem = save;
+        window.interruptedPosition = value;
+        throw new DOMException('Interrupted save', 'AbortError');
+      }
+      return save.call(this, name, value);
+    };
+  }, key);
+  await chapters.selectOption({ label: 'The Other Key' });
+  await expectPosition(page, 3, 1);
+  await expect(content).toContainText('Her father opened the tin of oil.');
+  await expect(page.locator('#error')).toContainText('Local progress storage is unavailable');
+  expect(await page.evaluate(() => window.interruptedPosition)).toBe('2:2:0');
+  expect(await saved()).toBe(committed);
 
   await page.reload();
   await expect(page.getByRole('slider', { name: 'Go to page', exact: true })).toBeVisible();
@@ -67,6 +92,12 @@ test('resumes a renamed EPUB after reflow and reload', async ({ page }) => {
   await expectPosition(page, 2, 2);
   await expect(content).toHaveText(enlargedText);
   await expect.poll(() => frame(canvas)).toBe(enlargedFrame);
+  expect(await saved()).toBe(committed);
+  await chapters.selectOption({ label: 'The Other Key' });
+  await expectPosition(page, 3, 1);
+  expect(await saved()).toBe('2:2:0');
+  await page.getByRole('button', { name: 'Reading statistics' }).click();
+  await expect(page.locator('div:has(> dt:text-is("Page turns")) > dd')).toHaveText('1');
 });
 
 test('keyboard changes to the plain text font and margins survive restart with the same passage', async ({ page }) => {
