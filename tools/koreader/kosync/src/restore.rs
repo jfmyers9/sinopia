@@ -86,14 +86,18 @@ impl<S: Sender> Preview<'_, S> {
     /// its streaming BookId and the EPUB it opened. A no-op returns None.
     /// The public Outcome alone cannot authorize a write.
     pub fn apply_remote<P: ProgressStore>(
-        mut self,
+        self,
         current: &Local,
         book: BookId,
         epub: &[u8],
         store: &mut P,
     ) -> Result<Option<Undo>, RestoreError<P::Error>> {
+        if self.snapshot.book.is_some_and(|reviewed| reviewed != book) {
+            return Err(RestoreError::Review(Error::WrongDocument));
+        }
         let (target, previous) = match self
-            .confirm(current, Decision::UseRemote)
+            .snapshot
+            .confirm(self.client, current, Decision::UseRemote)
             .map_err(RestoreError::Review)?
         {
             None => return Ok(None),
@@ -101,15 +105,27 @@ impl<S: Sender> Preview<'_, S> {
             Some(Action::Push(_)) => return Err(RestoreError::Review(Error::ReviewOnly)),
         };
         let pair = self
-            .incoming
+            .incoming()
             .ok_or(RestoreError::Review(Error::ReviewOnly))?;
         let publication = matching_book(epub, book, &current.document)?;
         validate(&publication, previous, None)?;
-        validate(&publication, target, Some(&pair.text))?;
+        if self.snapshot.book.is_some() {
+            // The displayed excerpt may span or normalize whitespace. Compare
+            // it using the same bounded helper, not as a raw chapter prefix.
+            validate(&publication, target, None)?;
+            if sinopia_core::location::excerpt(&publication, target, crate::epub::EXCERPT_CHARS)
+                .as_deref()
+                != Some(pair.text.as_str())
+            {
+                return Err(RestoreError::PassageMismatch);
+            }
+        } else {
+            validate(&publication, target, Some(&pair.text))?;
+        }
         replace(store, book, previous, target)?;
         Ok(Some(Undo {
             book,
-            document: self.local.document,
+            document: self.snapshot.local.document,
             restored: target,
             previous,
         }))

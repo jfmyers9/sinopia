@@ -1,5 +1,6 @@
 //! Explicit, one-shot KOSync reviews for the host compatibility probe.
 //! No network implementation, automatic writes or live reader mutation.
+mod epub;
 mod progress;
 pub use progress::{ProgressError, whole_book_fraction};
 mod restore;
@@ -9,9 +10,10 @@ pub use verified::{MapError, verified_passages};
 mod wire;
 pub use wire::*;
 
-use sinopia_core::ReadingPosition;
+use sinopia_core::{BookId, ReadingPosition};
 use sinopia_reader::sync::{self, Action, Blocked, Review};
 pub use sinopia_reader::sync::{Decision, Evidence, Relation};
+use std::borrow::Cow;
 use std::io::{self, Read, Seek, SeekFrom};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -65,6 +67,7 @@ pub struct Local {
 
 /// Supply only paired anchors for the exact file. A synthetic pair can be
 /// previewed and sent to the loopback fixture, never accepted into the reader.
+#[derive(Clone)]
 pub struct Passage {
     pub position: ReadingPosition,
     pub pointer: String,
@@ -100,10 +103,17 @@ impl Passages {
 
 pub struct Preview<'a, S> {
     client: &'a mut Client<S>,
+    snapshot: Snapshot<'a>,
+}
+
+// Manual captures stay borrowed. Derived passages outlive the EPUB buffer,
+// while the pending decision borrows only the snapshot, never the transport.
+struct Snapshot<'a> {
     local: Local,
     remote: Option<Remote>,
-    outgoing: Option<&'a Passage>,
-    incoming: Option<&'a Passage>,
+    book: Option<BookId>,
+    outgoing: Option<Cow<'a, Passage>>,
+    incoming: Option<Cow<'a, Passage>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -120,14 +130,6 @@ pub enum Outcome {
 }
 
 impl<S: Sender> Client<S> {
-    pub fn pull_epub<'a>(
-        &'a mut self,
-        _local: &Local,
-        _epub: &[u8],
-    ) -> Result<Preview<'a, S>, Error> {
-        Err(Error::ReviewOnly)
-    }
-
     pub fn pull<'a>(
         &'a mut self,
         local: &Local,
@@ -146,10 +148,15 @@ impl<S: Sender> Client<S> {
             .and_then(|xp| map.unique(|p| p.pointer == xp));
         Ok(Preview {
             client: self,
-            local: local.clone(),
-            remote,
-            incoming,
-            outgoing: map.unique(|p| p.position == local.position),
+            snapshot: Snapshot {
+                local: local.clone(),
+                remote,
+                book: None,
+                incoming: incoming.map(Cow::Borrowed),
+                outgoing: map
+                    .unique(|p| p.position == local.position)
+                    .map(Cow::Borrowed),
+            },
         })
     }
 }
@@ -163,19 +170,9 @@ impl From<Blocked> for Error {
     }
 }
 
-impl<'a, S: Sender> Preview<'a, S> {
-    pub fn remote(&self) -> Option<&Remote> {
-        self.remote.as_ref()
-    }
-    pub fn incoming(&self) -> Option<&Passage> {
-        self.incoming
-    }
-    pub fn outgoing(&self) -> Option<&Passage> {
-        self.outgoing
-    }
-
-    fn review(&self) -> Review<'a> {
-        let remote = match (&self.remote, self.incoming) {
+impl Snapshot<'_> {
+    fn review(&self) -> Review<'_> {
+        let remote = match (&self.remote, self.incoming.as_deref()) {
             (None, _) => sync::Remote::Empty,
             (Some(_), None) => sync::Remote::Unmapped,
             (Some(record), Some(pair)) => sync::Remote::Mapped {
@@ -184,42 +181,98 @@ impl<'a, S: Sender> Preview<'a, S> {
                 evidence: pair.evidence,
             },
         };
+        // The exact local preview is still useful beside an estimated remote
+        // location. Never grant a push capability for an approximate review.
+        let approximate = self
+            .incoming
+            .iter()
+            .chain(&self.outgoing)
+            .any(|pair| pair.evidence == Evidence::Approximate);
         Review {
             position: self.local.position,
             modified: self.local.modified,
             remote,
-            outgoing: self.outgoing.map(|pair| pair.pointer.as_str()),
+            outgoing: self
+                .outgoing
+                .as_deref()
+                .filter(|_| !approximate)
+                .map(|pair| pair.pointer.as_str()),
         }
     }
 
-    pub fn relation(&self) -> Relation {
-        self.review().relation()
-    }
-
     fn confirm(
-        &mut self,
+        &self,
+        client: &mut Client<impl Sender>,
         current: &Local,
         decision: Decision,
-    ) -> Result<Option<Action<'a>>, Error> {
+    ) -> Result<Option<Action<'_>>, Error> {
         let Some(pending) = self.review().decide(decision, &self.local, current)? else {
             return Ok(None);
         };
         // Re-read before either effect. Neither service guarantees compare-and-swap.
-        let fresh = self.client.get(&current.document)?;
+        let fresh = client.get(&current.document)?;
         Ok(Some(pending.confirm(&self.remote, &fresh)?))
+    }
+}
+
+impl<S: Sender> Preview<'_, S> {
+    pub fn remote(&self) -> Option<&Remote> {
+        self.snapshot.remote.as_ref()
+    }
+    pub fn incoming(&self) -> Option<&Passage> {
+        self.snapshot.incoming.as_deref()
+    }
+    pub fn outgoing(&self) -> Option<&Passage> {
+        self.snapshot.outgoing.as_deref()
+    }
+
+    pub fn relation(&self) -> Relation {
+        self.snapshot.review().relation()
     }
 
     /// Consume the review, even on a failed request. Retrying requires another
     /// pull and explicit decision, including when a PUT acknowledgement was lost.
-    pub fn decide(mut self, current: &Local, decision: Decision) -> Result<Outcome, Error> {
-        let Some(action) = self.confirm(current, decision)? else {
+    pub fn decide(self, current: &Local, decision: Decision) -> Result<Outcome, Error> {
+        self.finish(current, decision, None)
+    }
+
+    /// A new, explicitly confirmed "set server to here now" event. Never use
+    /// this to refresh timestamps for a retry or an automatic reading event.
+    pub fn publish_now(self, current: &Local, timestamp: u64) -> Result<Outcome, Error> {
+        if timestamp == 0 {
+            return Err(Error::InvalidLocal);
+        }
+        if [self.incoming(), self.outgoing()]
+            .into_iter()
+            .flatten()
+            .any(|p| matches!(p.evidence, Evidence::Synthetic | Evidence::Approximate))
+        {
+            return Err(Error::ReviewOnly);
+        }
+        self.finish(current, Decision::PushLocal, Some(timestamp))
+    }
+
+    fn finish(
+        self,
+        current: &Local,
+        decision: Decision,
+        event: Option<u64>,
+    ) -> Result<Outcome, Error> {
+        let Some(action) = self.snapshot.confirm(self.client, current, decision)? else {
             return Ok(Outcome::Unchanged);
         };
         match action {
             Action::Restore { target, undo } => Ok(Outcome::Restore { target, undo }),
-            Action::Push(pointer) => Ok(Outcome::Acknowledged {
-                timestamp: self.client.put(current, pointer)?,
-            }),
+            Action::Push(pointer) => {
+                // Compare the original snapshot first, then timestamp only the wire copy.
+                let mut outgoing = current.clone();
+                if let Some(timestamp) = event {
+                    outgoing.modified = timestamp;
+                }
+                Ok(Outcome::Acknowledged {
+                    timestamp: self.client.put(&outgoing, pointer)?,
+                })
+            }
         }
     }
 }
