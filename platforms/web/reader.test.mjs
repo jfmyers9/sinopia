@@ -608,43 +608,83 @@ test('shared page turn trace', () => {
   reader.free();
 });
 
-test('session distinguishes turns across chapters, explicit jumps and silent restores', () => {
-  const book = new EpubBook(readFileSync('examples/the-tide-clock.epub'));
-  const reader = book.layout(480, 800, 24, 30, 6);
+// In OPS/text/part 2.xhtml, join the heading and paragraphs with blank
+// lines. Count UTF-8 bytes, including the curly quotes before this phrase.
+function checkSwiftsAnchor(reader, expected) {
+  assert.equal(reader.chapter, 1);
+  const offset = Buffer.from(reader.content).indexOf('which the swifts came in each April.');
+  assert.notEqual(offset, -1);
+  assert.equal(reader.start + offset, expected);
+}
+
+test('portrait EPUB saves fixed source locations and resumes silently after reflow', () => {
+  const bytes = readFileSync('examples/the-tide-clock.epub');
+  const book = new EpubBook(bytes);
+  const reader = book.layout(480, 800, 24, 30, 6, 0, 'serif');
+  const key = 'sinopia:progress:9ad7e5a436520384';
+  const writes = [];
+  const storage = {
+    setItem(name, value) { assert.equal(name, key); writes.push(value); },
+    getItem: name => name === key ? writes.at(-1) : null,
+  };
   const none = [undefined, false, false];
+  assert.deepEqual([reader.chapter, reader.start], [0, 0]);
   assert.deepEqual(effects(reader), none);
   assert.equal(reader.turn(false), false);
   assert.deepEqual(effects(reader), none);
   assert.ok(reader.turn(true));
-  assert.equal(reader.chapter, 1);
+  assert.deepEqual([reader.chapter, reader.start], [1, 0]);
+  assert.ok(reader.content.startsWith('The Green Buoy\n\n“Dad,” she called down the stairs.'));
   assert.deepEqual(effects(reader), ['Turn', true, true]);
-  assert.ok(reader.index_more(10) > 1);
+  reader.save_progress(storage);
+  assert.deepEqual(writes, ['2:1:0']);
+  assert.equal(reader.index_more(1), 2);
   assert.ok(reader.go_to_page(2));
-  const anchor = reader.start;
+  assert.equal(reader.start, 628);
+  checkSwiftsAnchor(reader, 628);
   assert.deepEqual(effects(reader), ['Jump', true, true]);
+  reader.save_progress(storage);
+  assert.deepEqual(writes, ['2:1:0', '2:1:628']);
   assert.equal(reader.go_to_page(2), false);
   assert.deepEqual(effects(reader), none);
-  assert.ok(reader.go_to_chapter(2));
-  assert.deepEqual(effects(reader), ['Jump', true, true]);
-  assert.throws(() => reader.go_to_chapter(3), /range/);
-  assert.deepEqual(effects(reader), none);
-  assert.equal(reader.chapter, 2);
   reader.free();
 
-  const narrow = book.layout(320, 410, 22, 5, 7, 1);
-  assert.equal(narrow.restore_anchor(anchor), undefined);
-  assert.equal(narrow.index_more(0), undefined);
-  assert.equal(narrow.page_at(anchor), undefined);
-  assert.ok(narrow.index_more(100));
-  assert.equal(narrow.restore_anchor(anchor), true);
-  assert.ok(narrow.start <= anchor && narrow.start + Buffer.byteLength(narrow.content) > anchor);
-  assert.deepEqual(effects(narrow), none);
-  narrow.reflowed();
-  assert.deepEqual(effects(narrow), ['Reflow', true, false]);
-  assert.equal(narrow.restore_anchor(999999), false);
-  assert.deepEqual(effects(narrow), none);
-  narrow.free();
+  const larger = book.layout(480, 800, 26, 30, 6, 1, 'serif');
+  assert.equal(larger.restore_anchor(628), undefined);
+  assert.equal(larger.index_more(0), undefined);
+  assert.equal(larger.page_at(628), undefined);
+  assert.equal(larger.index_more(1), 2);
+  assert.equal(larger.restore_anchor(628), true);
+  assert.deepEqual(effects(larger), none);
+  larger.reflowed();
+  assert.deepEqual(effects(larger), ['Reflow', true, false]);
+  assert.equal(larger.start, 504);
+  checkSwiftsAnchor(larger, 628);
+  // Negative control: a valid byte on the very same page is still wrong.
+  assert.ok(larger.valid_start(629));
+  assert.throws(() => checkSwiftsAnchor(larger, 629),
+    { code: 'ERR_ASSERTION', actual: 628, expected: 629 });
+  larger.free();
   book.free();
+
+  const reopened = new EpubBook(bytes);
+  const [chapter, anchor] = reopened.saved_position(storage);
+  assert.deepEqual([chapter, anchor], [1, 628]);
+  const resumed = reopened.layout(480, 800, 26, 30, 6, chapter, 'serif');
+  resumed.index_more(1);
+  assert.ok(resumed.restore_anchor(anchor));
+  checkSwiftsAnchor(resumed, anchor);
+  assert.deepEqual(effects(resumed), none);
+  assert.deepEqual(writes, ['2:1:0', '2:1:628']);
+  assert.equal(resumed.restore_anchor(999999), false);
+  assert.deepEqual(effects(resumed), none);
+  assert.ok(resumed.go_to_chapter(2));
+  assert.deepEqual(effects(resumed), ['Jump', true, true]);
+  assert.throws(() => resumed.go_to_chapter(3), /range/);
+  assert.deepEqual(effects(resumed), none);
+  assert.equal(resumed.chapter, 2);
+  resumed.free();
+  reopened.free();
 });
 
 test('one-page budgets advance only the index and leave an explicit save usable', () => {
