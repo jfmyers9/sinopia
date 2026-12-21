@@ -1,6 +1,8 @@
 //! X4 Pro reading loop shared by the simulator and the pin-free S3 diagnostic.
 //! Hosts supply mounted storage, input and a synchronous display. Sleep here
 //! retains RAM. A cold boot instead reopens the last acknowledged card save.
+pub mod input;
+
 use crate::{
     sdcard::{Session, ShelfLabels},
     waveshare::{Button, render_screen},
