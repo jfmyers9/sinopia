@@ -1,5 +1,6 @@
 //! Shared actions over a five-file shelf. Read storage on input, never on paint.
 mod details;
+use crate::overview::OverviewScan;
 use sinopia_core::{
     Frame, TextError,
     controls::{Change, Command, draw_list},
@@ -37,6 +38,7 @@ enum Panel {
     Menu(usize),
     Info(Vec<String>),
     Search(Find, Box<Shelf>),
+    Overview(Box<OverviewScan>),
 }
 
 /// Empty hosts can use Default to disable actions until storage is mounted.
@@ -156,12 +158,46 @@ impl Actions {
         self.message("No other match")
     }
 
+    fn advance_overview(&mut self) -> Change {
+        let Panel::Overview(scan) = &mut self.panel else {
+            return Change::None;
+        };
+        match scan.advance(16) {
+            Ok(false) => return Change::Redraw,
+            Err(_) => return self.message("Scan failed"),
+            Ok(true) => {}
+        }
+        let summary = scan.overview();
+        let totals = &summary.totals;
+        let mut rows = vec![
+            format!("Books  {}", summary.books),
+            format!("Sessions  {}", totals.sessions),
+            format!("Turns  {}", totals.turns),
+            format!("Active  {}s", totals.active_ms / 1000),
+        ];
+        if let Some(ms) = totals.average_session_ms() {
+            rows.push(format!("Avg/session  {}s", ms / 1000));
+        }
+        if scan.skipped() != 0 {
+            rows.push("Some skipped".into());
+        }
+        self.panel = Panel::Info(rows);
+        Change::Redraw
+    }
+
     fn select(&mut self, i: usize, shelf: &mut Shelf) -> Change {
         match i {
             3 => return self.find(Find::Favourite, shelf),
             4 => return self.find(Find::Finished, shelf),
             5 => return self.find(Find::Unfinished, shelf),
-            6 => return self.close(),
+            6 => {
+                let Ok(scan) = OverviewScan::open(&self.root) else {
+                    return self.message("Scan failed");
+                };
+                self.panel = Panel::Overview(Box::new(scan));
+                return self.advance_overview();
+            }
+            7 => return self.close(),
             _ => {}
         }
         let Some(id) = shelf.selected().and_then(|b| b.id) else {
@@ -192,9 +228,10 @@ impl Actions {
             (_, Command::Back | Command::Menu) | (Panel::Info(_), Command::Select) => {
                 return self.close();
             }
+            (Panel::Overview(_), Command::Select) => return self.advance_overview(),
             (Panel::Search(kind, _), Command::Select) => return self.find(*kind, shelf),
             (Panel::Menu(i), Command::Up) if *i > 0 => self.panel = Panel::Menu(i - 1),
-            (Panel::Menu(i), Command::Down) if *i < 6 => self.panel = Panel::Menu(i + 1),
+            (Panel::Menu(i), Command::Down) if *i < 7 => self.panel = Panel::Menu(i + 1),
             (Panel::Menu(i), Command::Select) => return self.select(*i, shelf),
             _ => return Change::None,
         }
@@ -209,6 +246,17 @@ impl Actions {
                 rows.push("Back");
                 draw_list(frame, font, "Book details", &rows, rows.len() - 1)
             }
+            Panel::Overview(scan) => draw_list(
+                frame,
+                font,
+                "All books",
+                &[
+                    &format!("{} books so far", scan.overview().books),
+                    "Continue",
+                    "Back to cancel",
+                ],
+                1,
+            ),
             Panel::Search(_, page) => draw_list(
                 frame,
                 font,
@@ -241,6 +289,7 @@ impl Actions {
                         "Next favourite",
                         "Next finished",
                         "Next unfinished",
+                        "All books",
                         "Back",
                     ],
                     *i,

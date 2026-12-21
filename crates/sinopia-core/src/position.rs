@@ -17,6 +17,18 @@ pub struct ReadingPosition {
 pub struct BookId(pub(crate) u64);
 
 impl BookId {
+    /// Parse the canonical lowercase local key used by saved records.
+    pub fn from_key(key: &str) -> Option<Self> {
+        if key.len() != 16
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return None;
+        }
+        u64::from_str_radix(key, 16).ok().map(Self)
+    }
+
     pub(crate) fn feed(&mut self, bytes: &[u8]) {
         for &byte in bytes {
             self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x100000001b3);
