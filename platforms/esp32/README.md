@@ -5,7 +5,9 @@ Liberation Serif Regular at 24 px by default and the core's embedded EPUB limits
 The [firmware](firmware/src/main.rs) checks that the packed pixels
 are in PSRAM and prints memory readings and a checksum to UART0 at 115200 baud.
 The sample and bundled fonts live in read-only flash. The default headless build runs
-once and needs no SD card, display driver or network. Enable
+once and needs no SD card, display driver or network. The
+[X4 Pro diagnostic](#x4-pro-virtual-reader) exercises the shared reading
+application in QEMU. Enable
 [`waveshare`](#full-refresh-on-the-waveshare-esp32-s3-epaper-397) only on the
 Waveshare ESP32-S3-ePaper-3.97.
 
@@ -90,6 +92,98 @@ single factory app partition. This is a development layout. Before using
 a physical board, verify its flash, PSRAM, partition map and recovery
 procedure against the [hardware plan](../../docs/architecture.md#next-hardware-tests).
 The default QEMU build does not drive pins.
+
+## X4 Pro virtual reader
+
+`x4-pro` and `waveshare` are mutually exclusive firmware features. The
+[diagnostic](firmware/src/diagnostic.rs) runs the simulator's X4 Pro
+[App](src/x4.rs) on Xtensa with the bundled EPUB and a synthetic display.
+It never initializes a board driver, mounts a card or contacts a service.
+Sleep retains the app in memory. This exercises input suppression and
+repaint on wake, without putting the SoC into a hardware sleep mode.
+
+### Reproduce the comparison
+
+For the host trace alone, run this from the repository root.
+
+```sh
+cargo test --locked --offline -p sinopia-esp32 --features sdcard --test x4_diagnostic -- --nocapture
+```
+
+For Xtensa, use the Rust and QEMU setup above. These commands use the
+existing local ESP-IDF 5.5.5 installation and cached Rust dependencies.
+The paths below match the macOS tool versions used for this run. Set
+`ESP_TOOLS` to the directory containing the installed `env.sh` and
+`bin/qemu-system-xtensa`, or source your own ESP export and add QEMU
+to PATH as above. Start in the repository root.
+
+```sh
+. "$ESP_TOOLS/env.sh"
+cd platforms/esp32/firmware
+export IDF_TOOLS_PATH="$PWD/.embuild/espressif"
+export IDF_PATH="$IDF_TOOLS_PATH/esp-idf/v5.5.5" ESP_IDF_TOOLS_INSTALL_DIR=fromenv
+export IDF_PYTHON_ENV_PATH="$IDF_TOOLS_PATH/python_env/idf5.5_py3.12_env"
+export ESP_ROM_ELF_DIR="$(echo "$IDF_TOOLS_PATH"/tools/esp-rom-elfs/*)"
+tools="$IDF_TOOLS_PATH/tools"
+export PATH="$tools/ninja/1.12.1:$tools/esp32ulp-elf/2.38_20240113/esp32ulp-elf/bin:$PATH"
+export PATH="$tools/xtensa-esp-elf/esp-14.2.0_20260121/xtensa-esp-elf/bin:$tools/cmake/3.30.2/CMake.app/Contents/bin:$PATH"
+export PATH="$IDF_PYTHON_ENV_PATH/bin:$IDF_PATH/tools:$PATH"
+export CARGO_NET_OFFLINE=true PIP_NO_INDEX=1
+cargo +esp build --locked --offline --release --features x4-pro
+python3 qemu.py --x4-pro
+```
+
+The reader exceeds ESP-IDF's 1,500 KiB factory slot. The runner uses the
+3 MiB development slot from `waveshare.csv` **only on the virtual disk**,
+checks the image size, then boots with 8 MiB octal PSRAM. It invokes
+[verify_x4.py](firmware/verify_x4.py) to compare each UART event with a
+fresh host run. To recheck a saved trace without booting again, run
+`python3 verify_x4.py target/xtensa-esp32s3-espidf/release/qemu-uart.log`
+from the firmware directory. Each QEMU launch replaces that log.
+
+### Input and presentation assumptions
+
+[Tuya's X4 Pro board description](https://github.com/tuya/TuyaOpen/blob/master/boards/ESP32/XTEINK_X4_PRO/board_config.h)
+suggests portrait GT911 coordinates and active-low page keys. The
+[input adapter](src/x4/input.rs) models status and an eight-byte contact
+using the [Goodix report layout](https://github.com/torvalds/linux/blob/v6.12/drivers/input/touchscreen/goodix.c).
+It accepts one contact inside 480 × 800 and classifies the gesture on
+release. Truncated contacts, extra fingers, out-of-range points or a
+changed ID block input until release. Virtual left and right levels
+feed the existing 10 ms button sampler. Each simulated press includes
+four idle, four pressed and four released samples. Power, Home, actual
+bus transactions, interrupts and electrical debounce remain unverified.
+
+Each `X4` line records the latest **attempted** portrait and clockwise
+panel CRCs and the last **acknowledged** zero-based chapter and byte.
+The virtual display streams 480 rows of 100 bytes with one row of
+scratch space. The last step rejects acknowledgement after transfer.
+
+| Stage | Attempts | Chapter, byte | Portrait CRC | Panel CRC |
+| --- | ---: | --- | --- | --- |
+| Start | 1 | 0, 0 | `221c2c74` | `51729001` |
+| Swipe left | 2 | 1, 0 | `ac84b6ba` | `7349defa` |
+| Sleep | 2 | 1, 0 | `ac84b6ba` | `7349defa` |
+| Next asleep | 2 | 1, 0 | `ac84b6ba` | `7349defa` |
+| Wake | 3 | 1, 0 | `ac84b6ba` | `7349defa` |
+| Previous | 4 | 0, 0 | `221c2c74` | `51729001` |
+| Reject Next | 5 | 0, 0 | `ac84b6ba` | `7349defa` |
+
+The release run used one 48,000-byte PSRAM frame. Peak heap deltas
+from the post-boot baseline were 14,728 bytes internal and 92,168 bytes
+external. Both pools returned to baseline. The 32 KiB main task stack
+had 12,504 bytes minimum unused. These numbers exclude boot allocations,
+physical peripheral drivers, card I/O and networking. They cover this
+sample only. A failed navigation requires reopening a session from the
+last acknowledged save. This flash-only replay has no persistent save.
+
+**Do not flash this image to an X4 Pro.** Verify the board revision,
+panel controller and orientation, touch axes, rail sequencing, boot
+straps, security state and actual partitions first. Follow the
+[recovery plan](../../docs/architecture.md#next-hardware-tests) to
+confirm bootloader access, compare repeat backups of original flash and
+SD data, and demonstrate restoration on a matching spare before any
+device write. The QEMU partition layout provides no OTA rollback.
 
 <a name="waveshare-full-refresh"></a>
 
