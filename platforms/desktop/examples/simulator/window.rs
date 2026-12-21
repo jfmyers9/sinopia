@@ -1,4 +1,5 @@
 //! Native simulator. Winit and softbuffer stay on the calling thread.
+mod pointer;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -18,7 +19,7 @@ use view::{Labels, Layout};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
-    event::{ElementState, Ime, MouseButton, TouchPhase, WindowEvent},
+    event::{Ime, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key as LogicalKey, ModifiersState, NamedKey},
     window::{CursorIcon, ImePurpose, Window, WindowId},
@@ -158,6 +159,7 @@ struct Screen {
     window: Rc<Window>,
     surface: Surface<Rc<Window>, Rc<Window>>,
     labels: Labels,
+    pointer: pointer::Pointer,
     hover: Option<Key>,
     hidden: bool,
     editing: bool,
@@ -188,6 +190,7 @@ impl Screen {
             window,
             surface,
             labels: Labels::default(),
+            pointer: pointer::Pointer::default(),
             hover: None,
             hidden: false,
             editing: false,
@@ -217,7 +220,9 @@ impl Screen {
         let mut buffer = self.surface.buffer_mut().map_err(native)?;
         layout.draw(&mut buffer, frame, self.hover, &mut self.labels)?;
         self.window.pre_present_notify();
-        buffer.present().map_err(native)
+        buffer.present().map_err(native)?;
+        self.pointer.presented(*layout, frame);
+        Ok(())
     }
 }
 
@@ -275,6 +280,8 @@ impl ApplicationHandler<Event> for App {
     fn suspended(&mut self, _: &ActiveEventLoop) {
         if let Some(screen) = &mut self.screen {
             screen.hidden = true;
+            screen.pointer.invalidate();
+            screen.pointer.focus_lost();
         }
     }
 
@@ -303,6 +310,9 @@ impl ApplicationHandler<Event> for App {
                 events.exit();
             }
             Event::Refresh(frame) => {
+                if let Some(screen) = &mut self.screen {
+                    screen.pointer.invalidate();
+                }
                 let now = Instant::now();
                 self.frames.pending = Some(frame);
                 self.frames.due = Some(now.checked_add(self.delay).unwrap_or(now));
@@ -328,6 +338,13 @@ impl ApplicationHandler<Event> for App {
         }
         let size = screen.window.inner_size();
         let layout = Layout::new(self.device, size, screen.window.scale_factor());
+        screen.pointer.check_layout(layout);
+        let ticket = || {
+            if screen.hidden || self.frames.pending.is_some() {
+                return None;
+            }
+            self.controls.ticket()
+        };
         let editing = editing();
         if editing != screen.editing {
             screen.editing = editing;
@@ -360,28 +377,47 @@ impl ApplicationHandler<Event> for App {
                     _ => return,
                 }
             }
-            WindowEvent::CursorMoved { position, .. } => return screen.hover(layout.hit(position)),
+            WindowEvent::CursorMoved { position, .. } => {
+                screen.pointer.cursor(Some(position));
+                return screen.hover(layout.hit(position));
+            }
             WindowEvent::Focused(false) => {
                 screen.modifiers = ModifiersState::empty();
+                screen.pointer.focus_lost();
                 return screen.hover(None);
             }
-            WindowEvent::CursorLeft { .. } => return screen.hover(None),
+            WindowEvent::CursorLeft { .. } => {
+                screen.pointer.cursor(None);
+                return screen.hover(None);
+            }
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
-                state: ElementState::Pressed,
+                state,
                 ..
             } => screen
-                .hover
+                .pointer
+                .mouse(state, ticket(), Instant::now())
                 .map_or(Ok(()), |key| self.controls.press(key, editing)),
-            WindowEvent::Touch(touch) if touch.phase == TouchPhase::Started => layout
-                .hit(touch.location)
+            WindowEvent::Touch(touch) => screen
+                .pointer
+                .touch(
+                    touch.id,
+                    touch.phase,
+                    touch.location,
+                    ticket(),
+                    Instant::now(),
+                )
                 .map_or(Ok(()), |key| self.controls.press(key, editing)),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                screen.pointer.invalidate();
+                screen.pointer.cursor(None);
                 screen.hover(None);
                 return screen.window.request_redraw();
             }
             WindowEvent::Occluded(hidden) => {
                 screen.hidden = hidden;
+                screen.pointer.invalidate();
+                screen.pointer.focus_lost();
                 if !hidden {
                     screen.window.request_redraw();
                 }

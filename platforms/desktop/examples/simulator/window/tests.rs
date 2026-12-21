@@ -417,3 +417,5 @@ fn a_full_input_queue_keeps_the_first_eight_presses_and_accepts_more_after_drain
     thread.join().unwrap().unwrap();
     assert!(controls.presented().is_err());
 }
+
+mod contacts;
