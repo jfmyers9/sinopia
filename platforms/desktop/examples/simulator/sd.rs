@@ -98,7 +98,7 @@ pub fn run(
             "No readable EPUB on the virtual SD card",
         ));
     }
-    read(session, frame, display, keys)
+    read(session, frame, display, keys, None)
 }
 
 /// Connect has closed the previous session. Read the current save from
@@ -111,6 +111,18 @@ pub fn run_book(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
+    read_book(device, root, book, display, keys, None)
+}
+
+#[cfg(feature = "networking")]
+pub(super) fn read_book<D: Display<Error = io::Error>>(
+    device: Device,
+    root: &Path,
+    book: &Path,
+    display: &mut D,
+    keys: impl Iterator<Item = Key>,
+    on_shelf: Option<ShelfReturn<'_, D>>,
+) -> io::Result<()> {
     let frame = framebuffer(device)?;
     let session = Session::open_book(root, book, &frame).map_err(|_| {
         io::Error::new(
@@ -118,20 +130,24 @@ pub fn run_book(
             "Cannot open the selected card EPUB",
         )
     })?;
-    read(session, frame, display, keys)
+    read(session, frame, display, keys, on_shelf)
 }
 
-fn read(
+type ShelfReturn<'a, D> =
+    &'a mut dyn FnMut(&mut D, &mut dyn Iterator<Item = Key>) -> io::Result<bool>;
+
+fn read<D: Display<Error = io::Error>>(
     mut session: Session<'_>,
     mut frame: Frame,
-    display: &mut impl Display<Error = io::Error>,
-    keys: impl Iterator<Item = Key>,
+    display: &mut D,
+    mut keys: impl Iterator<Item = Key>,
+    mut on_shelf: Option<ShelfReturn<'_, D>>,
 ) -> io::Result<()> {
     render_screen(session.screen(), &mut frame).map_err(io::Error::other)?;
     display.present(&frame)?;
     session.presented();
 
-    for key in keys {
+    while let Some(key) = keys.next() {
         match key {
             Key::Touch(gesture) => session.touch(&mut frame, display, gesture, &SHELF),
             _ => session.press_with_shelf_labels(&mut frame, display, button(key), &SHELF),
@@ -141,6 +157,16 @@ fn read(
         // dictionary batches first. Session presents only the final result.
         while session.tools().loading() {
             session.poll_tools(&mut frame, display).map_err(sd_error)?;
+        }
+        // Back from a modal never reaches this boundary. Stop before the
+        // next input can open a different book, with the reader hidden.
+        if session.library_open()
+            && let Some(finish) = on_shelf.take()
+        {
+            if !finish(display, &mut keys)? {
+                break;
+            }
+            display.present(&frame)?;
         }
     }
     Ok(())

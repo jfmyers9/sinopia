@@ -162,6 +162,16 @@ fn has_position(state: &Path, book: &Publication<'_>) -> io::Result<bool> {
 /// filenames, migrate a legacy save, recover a backup or choose between two
 /// archives sharing a save. The sync review reopens and verifies the passage.
 pub fn saved(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    discover(root, true)
+}
+
+/// An explicit sync session can receive progress before the first local turn.
+/// Apply the same ambiguity and resource limits as a manual review.
+pub(super) fn available(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    discover(root, false)
+}
+
+fn discover(root: &Path, saved_only: bool) -> io::Result<Vec<(String, PathBuf)>> {
     let books = root.join("Books");
     let state = root.join("Sinopia");
     directory(&books)?;
@@ -187,7 +197,7 @@ pub fn saved(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
             Err(_) => continue,
         };
         let id = book.book_id();
-        if !has_position(&state, &book)? {
+        if saved_only && !has_position(&state, &book)? {
             continue;
         }
         if choices.iter().any(|choice| choice.id == id) {
@@ -368,6 +378,12 @@ mod tests {
         let copy = root.join("Books/other.epub");
         fs::write(&copy, SAMPLE)?;
         assert!(saved(root)?.is_empty());
+        assert!(
+            available(root)
+                .unwrap_err()
+                .to_string()
+                .contains("one copy")
+        );
         fs::write(root.join(PRIMARY), POSITION)?;
         fs::write(root.join("Sinopia/last.txt"), "sample.epub")?;
         assert!(saved(root).unwrap_err().to_string().contains("one copy"));

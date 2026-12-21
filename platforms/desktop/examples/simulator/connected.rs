@@ -1,5 +1,6 @@
 //! Connect suspends the filesystem host at input EOF. Only after that host
 //! has flushed and dropped can a review replace a save or publish a book.
+mod automatic;
 mod books;
 mod catalog;
 mod config;
@@ -12,6 +13,7 @@ mod setup;
 mod sync;
 
 use super::{Device, Key, invalid, kindle, sd};
+use automatic::Reading;
 use config::{Config, Login};
 pub use config::{cancel, configure};
 use menu::Menu;
@@ -30,26 +32,8 @@ pub fn run(
     let loaded = Config::load(root);
     let mut unreadable = loaded.is_err();
     let mut service = loaded.unwrap_or_default();
-    let mut next: Option<PathBuf> = None;
-    loop {
-        let mut connect = false;
-        let reading = keys
-            .by_ref()
-            .filter(|key| !matches!(key, Key::Text(_) | Key::Erase))
-            .take_while(|key| {
-                connect = *key == Key::Connect;
-                !connect
-            })
-            .fuse();
-        match (device.is_kindle(), next.as_deref()) {
-            (false, None) => sd::run(device, root, display, reading)?,
-            (true, None) => kindle::run(device, root, display, reading)?,
-            (false, Some(path)) => sd::run_book(device, root, path, display, reading)?,
-            (true, Some(path)) => kindle::run_book(device, root, path, display, reading)?,
-        }
-        if !connect {
-            return Ok(());
-        }
+    let mut next = None;
+    while read_until_connect(device, root, display, &mut keys, next.take())? {
         let mut menu = Menu::new(device, display, &mut keys)?;
         if unreadable {
             menu.note(
@@ -65,6 +49,36 @@ pub fn run(
             return Ok(());
         }
     }
+    Ok(())
+}
+
+fn read_until_connect(
+    device: Device,
+    root: &Path,
+    display: &mut impl Display<Error = io::Error>,
+    keys: &mut impl Iterator<Item = Key>,
+    next: Option<Reading>,
+) -> io::Result<bool> {
+    let mut connect = false;
+    let reading = keys
+        .by_ref()
+        .filter(|key| !matches!(key, Key::Text(_) | Key::Erase))
+        .take_while(|key| {
+            connect = *key == Key::Connect;
+            !connect
+        })
+        .fuse();
+    if let Some(mut book) = next {
+        book.read(device, root, display, reading)?;
+        if !book.finish(device, display, keys, connect)? {
+            return Ok(false);
+        }
+    } else if device.is_kindle() {
+        kindle::run(device, root, display, reading)?;
+    } else {
+        sd::run(device, root, display, reading)?;
+    }
+    Ok(connect)
 }
 
 fn visit<D: Display<Error = io::Error>>(
@@ -72,7 +86,7 @@ fn visit<D: Display<Error = io::Error>>(
     root: &Path,
     device: Device,
     service: &mut Option<Config>,
-) -> io::Result<Option<PathBuf>> {
+) -> io::Result<Option<Reading>> {
     while !menu.ended() {
         let Some(config) = service else {
             setup::welcome(menu, root, service)?;
@@ -86,6 +100,7 @@ fn visit<D: Display<Error = io::Error>>(
             "Review KOReader sync",
             "Account settings",
             "Return to reader",
+            "Read with sync",
         ]
         .map(String::from);
         let mut details = setup::address(&config.origin);
@@ -94,15 +109,20 @@ fn visit<D: Display<Error = io::Error>>(
         match menu.pick("BookOrbit", &details, &options)? {
             Some(0) => {
                 if let Some(path) = browse(menu, root, config)? {
-                    return Ok(Some(path));
+                    return Ok(Some(Reading::local(path)));
                 }
             }
             Some(1) => {
                 if let Some(path) = review(menu, root, device, config)? {
-                    return Ok(Some(path));
+                    return Ok(Some(Reading::local(path)));
                 }
             }
             Some(2) => setup::settings(menu, root, service)?,
+            Some(4) => {
+                if let Some(book) = automatic::choose(menu, root, device, config)? {
+                    return Ok(Some(book));
+                }
+            }
             _ => break,
         }
     }
