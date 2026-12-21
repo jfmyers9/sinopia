@@ -1,7 +1,9 @@
 //! Explicit, one-shot KOSync reviews for the host compatibility probe.
-//! No network implementation, automatic writes, progress store or reader mutation.
+//! No network implementation, automatic writes or live reader mutation.
 mod progress;
 pub use progress::{ProgressError, whole_book_fraction};
+mod restore;
+pub use restore::{RestoreError, Undo};
 mod wire;
 pub use wire::*;
 
@@ -184,14 +186,25 @@ impl<'a, S: Sender> Preview<'a, S> {
         self.review().relation()
     }
 
-    /// Consume the review, even on a failed request. Retrying requires another
-    /// pull and explicit decision, including when a PUT acknowledgement was lost.
-    pub fn decide(self, current: &Local, decision: Decision) -> Result<Outcome, Error> {
+    fn confirm(
+        &mut self,
+        current: &Local,
+        decision: Decision,
+    ) -> Result<Option<Action<'a>>, Error> {
         let Some(pending) = self.review().decide(decision, &self.local, current)? else {
-            return Ok(Outcome::Unchanged);
+            return Ok(None);
         };
         // Re-read before either effect. Neither service guarantees compare-and-swap.
-        let action = pending.confirm(&self.remote, &self.client.get(&current.document)?)?;
+        let fresh = self.client.get(&current.document)?;
+        Ok(Some(pending.confirm(&self.remote, &fresh)?))
+    }
+
+    /// Consume the review, even on a failed request. Retrying requires another
+    /// pull and explicit decision, including when a PUT acknowledgement was lost.
+    pub fn decide(mut self, current: &Local, decision: Decision) -> Result<Outcome, Error> {
+        let Some(action) = self.confirm(current, decision)? else {
+            return Ok(Outcome::Unchanged);
+        };
         match action {
             Action::Restore { target, undo } => Ok(Outcome::Restore { target, undo }),
             Action::Push(pointer) => Ok(Outcome::Acknowledged {
