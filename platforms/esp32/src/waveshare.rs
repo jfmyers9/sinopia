@@ -6,6 +6,7 @@ use sinopia_core::{
     Card, Display, Frame, FrameError, Input, PixelFormat, TextError, View,
     controls::{Change, Command, ReaderScreen, TypeLabels},
 };
+use sinopia_reader::{Effects, Limits, Refresh, Session};
 
 pub(crate) const SIZES: core::ops::RangeInclusive<u16> = 12..=64;
 
@@ -122,22 +123,39 @@ pub fn handle_command<D: Display>(
 where
     D::Error: core::error::Error + 'static,
 {
+    // Standalone callers only need the change. The card session retains
+    // visibility state across commands and consumes the persistence effects.
+    let (change, _) = dispatch(&mut Session::default(), screen, frame, display, command)?;
+    Ok(change)
+}
+
+/// Return persistence requests only once the panel acknowledges the frame.
+pub(crate) fn dispatch<D: Display>(
+    session: &mut Session,
+    screen: &mut ReaderScreen<'_>,
+    frame: &mut Frame,
+    display: &mut D,
+    command: Command,
+) -> Result<(Change, Effects), Box<dyn core::error::Error>>
+where
+    D::Error: core::error::Error + 'static,
+{
     if let Some(size) = screen.menu_size()
         && ((command == Command::Left && size <= *SIZES.start())
             || (command == Command::Right && size >= *SIZES.end()))
     {
-        return Ok(Change::None);
+        return Ok((Change::None, Effects::default()));
     }
-    let change = screen.handle(command, frame)?;
-    if !matches!(change, Change::None | Change::Exit) {
+    let (change, effects) = session.dispatch(screen, command, frame)?;
+    if effects.refresh != Refresh::None {
         render_screen(screen, frame)?;
         display.present(frame)?;
     }
-    Ok(change)
+    Ok((change, effects))
 }
 
 pub fn framebuffer() -> Result<Frame, FrameError> {
-    Frame::with_format(800, 480, PixelFormat::Mono1, 48_000)
+    Limits::embedded().frame(800, 480)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

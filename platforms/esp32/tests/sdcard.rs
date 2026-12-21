@@ -69,6 +69,69 @@ impl Display for Panel {
 }
 
 #[test]
+fn panel_acknowledges_each_change_before_its_first_sd_write() {
+    struct BeforeSave {
+        record: PathBuf,
+        updates: usize,
+    }
+
+    impl Display for BeforeSave {
+        type Error = io::Error;
+
+        fn present(&mut self, frame: &Frame) -> io::Result<()> {
+            assert!(!self.record.exists());
+            assert!(!self.record.with_extension("new").exists());
+            assert_eq!(frame.pixels().len(), 48_000);
+            self.updates += 1;
+            Ok(())
+        }
+    }
+
+    let card = Card::new();
+    fs::write(card.0.join("book.epub"), EPUB).unwrap();
+    let mut frame = framebuffer().unwrap();
+    let mut session = card.open(&frame);
+    let position = card
+        .0
+        .join(format!("Sinopia/{}.position", session.reader().book_id()));
+    let mut panel = BeforeSave {
+        record: position.clone(),
+        updates: 0,
+    };
+    // An edge press must not even render into the initially blank frame.
+    let blank = checksum(&frame);
+    assert_eq!(
+        session.press(&mut frame, &mut panel, UP).unwrap(),
+        Change::None
+    );
+    assert_eq!(checksum(&frame), blank);
+    assert_eq!(panel.updates, 0);
+    assert_eq!(
+        session.press(&mut frame, &mut panel, DOWN).unwrap(),
+        Change::Turned
+    );
+    assert_eq!(panel.updates, 1);
+    let anchor = session.screen().anchor();
+    let saved = fs::read(&position).unwrap();
+    panel.record = card.size_path(&session);
+    for (key, expected) in [
+        (Middle, Change::Opened),
+        (DOWN, Change::Redraw),
+        (Middle, Change::Reflow),
+    ] {
+        assert_eq!(
+            session.press(&mut frame, &mut panel, key).unwrap(),
+            expected
+        );
+        assert_eq!(session.screen().anchor(), anchor);
+    }
+    assert_eq!(panel.updates, 4);
+    assert_eq!(fs::read_to_string(panel.record).unwrap(), "25");
+    assert_eq!(fs::read(&position).unwrap(), saved);
+    assert!(!position.with_extension("bak").exists());
+}
+
+#[test]
 fn progress_follows_the_book_across_reboots_and_renames() {
     let card = Card::new();
     let file = card.0.join("L'été and the tide.EPUB");
