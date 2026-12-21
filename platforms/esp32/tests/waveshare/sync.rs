@@ -154,4 +154,6 @@ fn sync_info_reads_the_highlighted_fat_save_without_opening_or_repairing_it() {
     // Sync info must also prefer .bak over the unpublished .new.
     fs::rename(&path, path.with_extension("new")).unwrap();
     assert_eq!(inspect(HoldMiddle), (shelf, new_byte));
+    fs::write(&path, b"broken").unwrap();
+    assert_eq!(inspect(Middle), (shelf, new_byte));
 }
