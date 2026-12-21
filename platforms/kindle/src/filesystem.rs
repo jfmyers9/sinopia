@@ -1,10 +1,11 @@
 //! Optional host filesystem adapter. No device paths or platform services.
-use super::{Context, End, Error, Host, Profile, tools::ReadingTools};
+use super::{Context, End, Error, Event, Host, Profile, tools::ReadingTools};
 use alloc::{boxed::Box, format, string::ToString};
 use sinopia_core::{
     BookId, Display, EpubError, Frame, Input, ProgressStore, Publication, ReadingPosition,
     TextError,
     controls::{Cause, Change, Command, LibraryRow, TypeSettings, draw_library},
+    touch::{self, Direction, Gesture},
 };
 use sinopia_device::{shelf::Actions, typography};
 use sinopia_reader::Limits;
@@ -257,10 +258,45 @@ impl Library {
         display: &mut D,
         commands: impl IntoIterator<Item = Command>,
     ) -> Result<Option<ReadingPosition>, Error<D::Error, io::Error>> {
-        let result = self.browse(profile, font, limits, display, commands.into_iter());
+        self.run_inputs(
+            profile,
+            font,
+            limits,
+            display,
+            commands.into_iter().map(Event::Command),
+        )
+    }
+
+    /// Like `run`, accepting interleaved commands and framebuffer gestures.
+    pub fn run_inputs<D: Display>(
+        &mut self,
+        profile: Profile,
+        font: &[u8],
+        limits: &Limits,
+        display: &mut D,
+        inputs: impl IntoIterator<Item = Event>,
+    ) -> Result<Option<ReadingPosition>, Error<D::Error, io::Error>> {
+        let result = self.browse(profile, font, limits, display, inputs.into_iter());
         // Includes EOF and errors. Close only the last acknowledged passage.
         self.tools.close();
         result
+    }
+
+    fn shelf_command(&mut self, frame: &Frame, event: Event) -> Option<Command> {
+        Some(match event {
+            Event::Command(key) => key,
+            Event::Touch(Gesture::Swipe(Direction::Left | Direction::Up)) => Command::Down,
+            Event::Touch(Gesture::Swipe(Direction::Right | Direction::Down)) => Command::Up,
+            Event::Touch(gesture @ (Gesture::Tap(x, y) | Gesture::Hold(x, y))) => {
+                let row = touch::library_row(frame, self.shelf.books().len(), x, y)?;
+                self.shelf.focus_row(row);
+                if matches!(gesture, Gesture::Hold(..)) {
+                    Command::Menu
+                } else {
+                    Command::Select
+                }
+            }
+        })
     }
 
     fn browse<D: Display>(
@@ -269,7 +305,7 @@ impl Library {
         font: &[u8],
         limits: &Limits,
         display: &mut D,
-        mut commands: impl Iterator<Item = Command>,
+        mut inputs: impl Iterator<Item = Event>,
     ) -> Result<Option<ReadingPosition>, Error<D::Error, io::Error>> {
         let mut frame = limits
             .frame(profile.width, profile.height)
@@ -304,7 +340,7 @@ impl Library {
                             save_typography: typography::save,
                         }),
                     },
-                    &mut commands,
+                    &mut inputs,
                 )?;
                 last = Some(anchor);
                 if matches!(end, End::InputEnded) {
@@ -318,34 +354,40 @@ impl Library {
                 display.present(&frame).map_err(Error::Display)?;
                 self.tools.visibility(true);
             }
-            let Some(key) = commands.next() else { break };
+            let Some(event) = inputs.next() else { break };
             let page = self.shelf.page_number();
             // Shelf actions never enter the reading session or consume a book turn.
-            redraw = match key {
-                key if actions.active() => matches!(
-                    actions.command(key, &mut self.shelf),
-                    Change::Opened | Change::Closed | Change::Redraw
-                ),
-                Command::Menu => actions.open(&self.shelf) == Change::Opened,
-                Command::Back => break,
-                Command::Select => {
-                    if self.shelf.selected().is_none() {
-                        false
-                    } else {
-                        pending = self.selected(limits, None);
-                        if pending.is_none() {
-                            message = Some("Cannot open book. Check files and restart.");
+            redraw = if actions.active() {
+                let change = match event {
+                    Event::Command(key) => actions.command(key, &mut self.shelf),
+                    Event::Touch(gesture) => actions.touch(gesture, &frame, &mut self.shelf),
+                };
+                matches!(change, Change::Opened | Change::Closed | Change::Redraw)
+            } else if let Some(key) = self.shelf_command(&frame, event) {
+                match key {
+                    Command::Menu => actions.open(&self.shelf) == Change::Opened,
+                    Command::Back => break,
+                    Command::Select => {
+                        if self.shelf.selected().is_none() {
+                            false
+                        } else {
+                            pending = self.selected(limits, None);
+                            if pending.is_none() {
+                                message = Some("Cannot open book. Check files and restart.");
+                            }
+                            true
                         }
-                        true
                     }
+                    Command::Up | Command::Left => {
+                        self.shelf.step(Input::Previous).map_err(Error::Store)?
+                    }
+                    Command::Down | Command::Right => {
+                        self.shelf.step(Input::Next).map_err(Error::Store)?
+                    }
+                    Command::Turn(input) => self.shelf.step(input).map_err(Error::Store)?,
                 }
-                Command::Up | Command::Left => {
-                    self.shelf.step(Input::Previous).map_err(Error::Store)?
-                }
-                Command::Down | Command::Right => {
-                    self.shelf.step(Input::Next).map_err(Error::Store)?
-                }
-                Command::Turn(input) => self.shelf.step(input).map_err(Error::Store)?,
+            } else {
+                false
             };
             // Both ordinary navigation and an action can move the shelf cursor.
             if self.shelf.page_number() != page {

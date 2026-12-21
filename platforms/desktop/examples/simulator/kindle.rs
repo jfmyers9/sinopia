@@ -1,15 +1,15 @@
 use super::{Device, Key};
 use sinopia_core::{Display, PixelFormat, controls::Command};
-use sinopia_kindle::{Error, PW5, PW6, filesystem::Library};
+use sinopia_kindle::{Error, Event, PW5, PW6, filesystem::Library};
 use sinopia_reader::Limits;
 use std::{io, path::Path};
 
 #[cfg(test)]
 mod tests;
 
-fn command(key: Key) -> Command {
-    match key {
-        Key::Touch(_) => unreachable!("route gestures before buttons"),
+fn input(key: Key) -> Event {
+    Event::Command(match key {
+        Key::Touch(gesture) => return Event::Touch(gesture),
         Key::Text(_) | Key::Erase | Key::Connect => unreachable!("handled by the simulator host"),
         Key::Up => Command::Up,
         Key::Down => Command::Down,
@@ -18,7 +18,7 @@ fn command(key: Key) -> Command {
         Key::Select => Command::Select,
         Key::Back => Command::Back,
         Key::Menu => Command::Menu,
-    }
+    })
 }
 
 pub fn run(
@@ -27,7 +27,6 @@ pub fn run(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
-    let keys = keys.filter(|k| !matches!(k, Key::Touch(_)));
     play(device, root, None, display, keys)
 }
 
@@ -39,7 +38,6 @@ pub fn run_book(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
-    let keys = keys.filter(|k| !matches!(k, Key::Touch(_)));
     play(device, root, Some(book), display, keys)
 }
 
@@ -81,12 +79,12 @@ fn play(
     });
     // Library waits for display acknowledgement before committing each turn.
     library
-        .run(
+        .run_inputs(
             profile,
             sinopia_fonts::SERIF,
             &limits,
             display,
-            keys.map(command),
+            keys.map(input),
         )
         .map_err(|error| match error {
             Error::Display(error) | Error::Store(error) => error,

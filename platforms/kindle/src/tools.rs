@@ -1,9 +1,11 @@
 //! One tools context survives a visit to the shelf. Only an acknowledged
 //! first page switches the active book.
+use super::Event;
 use alloc::boxed::Box;
 use sinopia_core::{
     BookId, EpubError, Frame, ReadingPosition,
     controls::{Cause, Change, Command, ReaderScreen},
+    touch::{self, PageAction},
 };
 use sinopia_device::Tools;
 use sinopia_reader::{Effects, Session};
@@ -84,7 +86,7 @@ impl ReadingTools {
 impl Active {
     pub fn next(
         &mut self,
-        commands: &mut impl Iterator<Item = Command>,
+        inputs: &mut impl Iterator<Item = Event>,
         screen: &mut ReaderScreen<'_>,
         frame: &Frame,
         font: &[u8],
@@ -93,22 +95,70 @@ impl Active {
             // Drain validation before pulling another blocking stdin command.
             self.tools.advance(screen.reader())
         } else {
-            let Some(key) = commands.next() else {
+            let Some(input) = inputs.next() else {
                 return Ok(None);
             };
-            if self.tools.active() {
-                match key {
+            match self.route(input, screen, frame) {
+                Some(Event::Touch(gesture)) => {
+                    self.tools.touch(gesture, screen.reader(), frame, font)
+                }
+                Some(Event::Command(key)) if self.tools.active() => match key {
                     Command::Up | Command::Down | Command::Select | Command::Back => {
                         self.tools.command(key, screen.reader(), frame, font)
                     }
                     _ => Change::None,
+                },
+                Some(Event::Command(Command::Up)) if !screen.menu_open() => self.tools.open(),
+                Some(Event::Command(key)) => {
+                    return self.policy.dispatch(screen, key, frame).map(Some);
                 }
-            } else if key == Command::Up && !screen.menu_open() {
-                self.tools.open()
-            } else {
-                return self.policy.dispatch(screen, key, frame).map(Some);
+                None => Change::None,
             }
         };
         Ok(Some((change, self.policy.changed(change))))
     }
+
+    // Only lookup and active tool gestures require coordinates after hit testing.
+    fn route(&self, input: Event, screen: &mut ReaderScreen<'_>, frame: &Frame) -> Option<Event> {
+        let Event::Touch(gesture) = input else {
+            return Some(input);
+        };
+        if self.tools.active() {
+            return Some(input);
+        }
+        if screen.menu_open() {
+            return screen.type_touch(frame, gesture).map(Event::Command);
+        }
+        Some(Event::Command(match touch::page(frame, gesture)? {
+            PageAction::Turn(input) => Command::Turn(input),
+            PageAction::Typography => Command::Menu,
+            PageAction::Library => Command::Back,
+            PageAction::Tools => Command::Up,
+            PageAction::Lookup(..) => return Some(input),
+        }))
+    }
+}
+
+#[test]
+fn lookup_and_panel_gestures_keep_the_original_coordinates() {
+    use sinopia_core::{TextReader, TextStyle, touch::Gesture};
+    use sinopia_fonts::SERIF;
+
+    let frame = Frame::new(480, 800, 480 * 800).unwrap();
+    let reader = TextReader::new("Tide Clock", SERIF, &frame, TextStyle::new(24)).unwrap();
+    let mut active = Active {
+        book: reader.book_id(),
+        anchor: reader.position(),
+        tools: Tools::new(None),
+        policy: Session::default(),
+    };
+    let mut screen = ReaderScreen::new(reader, SERIF, 24);
+    let hold = Event::Touch(Gesture::Hold(65, 41));
+    assert_eq!(active.route(hold, &mut screen, &frame), Some(hold));
+    screen.handle(Command::Menu, &frame).unwrap();
+    assert_eq!(active.route(hold, &mut screen, &frame), None);
+    screen.handle(Command::Back, &frame).unwrap();
+    active.tools.open();
+    let tap = Event::Touch(Gesture::Tap(240, 400));
+    assert_eq!(active.route(tap, &mut screen, &frame), Some(tap));
 }

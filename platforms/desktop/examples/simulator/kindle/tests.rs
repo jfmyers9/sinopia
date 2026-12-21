@@ -5,6 +5,7 @@ use sinopia_device::{overview::OverviewScan, typography};
 use std::{fs, path::Path};
 
 mod shelf;
+mod touch;
 
 const EPUB: &[u8] = include_bytes!("../../../../../examples/the-tide-clock.epub");
 const PROFILES: [(Device, usize, usize, u16); 2] =
@@ -64,6 +65,7 @@ fn turns(state: &Path) -> u64 {
 #[test]
 fn connected_book_starts_in_reading_and_returns_to_the_shelf() -> io::Result<()> {
     use super::run_book;
+    use sinopia_core::touch::{Direction, Gesture};
     use sinopia_storage::library::{EpubFiles, marks};
 
     for (device, width, height, _) in PROFILES {
@@ -84,7 +86,7 @@ fn connected_book_starts_in_reading_and_returns_to_the_shelf() -> io::Result<()>
             root.path(),
             &book,
             &mut imported,
-            [Right].into_iter(),
+            [Touch(Gesture::Swipe(Direction::Left))].into_iter(),
         )?;
         assert_eq!(imported.shown, 2); // The book is the very first frame.
         let recent = fs::read_to_string(state.join("recent.ids"))?;
