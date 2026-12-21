@@ -1,58 +1,14 @@
 use super::{
-    Button::{self, HoldMiddle, Middle, Tools},
-    Card, Change, DOWN, EPUB, Simulator, UP, another_epub, checksum,
+    Button::{HoldMiddle, Middle, Tools},
+    Card, Change, DOWN, EPUB, Simulator, UP, another_epub, checksum, saves,
 };
 use sinopia_core::ProgressStore;
 use sinopia_device::overview::OverviewScan;
 use sinopia_storage::FileProgressStore;
-use std::{collections::BTreeMap, fs, path::Path};
-
-impl Simulator<'_> {
-    // Every action is local to the library, including Select and Back.
-    fn shelf_key(&mut self, key: Button) {
-        let totals = self.session.tools().totals();
-        let anchor = self.session.screen().anchor();
-        let selected = self.session.shelf().unwrap().selected().unwrap().id;
-        assert_eq!(self.press(key), Change::Redraw);
-        assert_eq!(
-            self.session.shelf().unwrap().selected().unwrap().id,
-            selected
-        );
-        assert!(!self.session.tools().active());
-        assert_eq!(self.session.tools().totals(), totals);
-        assert_eq!(self.session.screen().anchor(), anchor);
-    }
-
-    fn shelf_action(&mut self, index: usize) -> u32 {
-        self.shelf_key(Tools);
-        for _ in 0..index {
-            self.shelf_key(DOWN);
-        }
-        let menu = checksum(&self.frame);
-        self.shelf_key(Middle);
-        let panel = checksum(&self.frame);
-        assert_ne!(panel, menu);
-        panel
-    }
-}
+use std::{fs, path::Path};
 
 const STATISTICS: usize = 2;
 const ALL_BOOKS: usize = 6;
-
-// Include rotated files, last-book hints, positions and statistics. Only
-// the test host takes these snapshots, never the firmware.
-fn saves(root: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
-    [root.to_owned(), root.join("statistics")]
-        .into_iter()
-        .flat_map(|dir| fs::read_dir(dir).unwrap())
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.is_file())
-        .map(|path| {
-            let bytes = fs::read(&path).unwrap();
-            (path, bytes)
-        })
-        .collect()
-}
 
 fn check_history(root: &Path, turns: u64) {
     let mut scan = OverviewScan::open(root).unwrap();

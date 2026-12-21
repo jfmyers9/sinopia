@@ -12,7 +12,12 @@ use sinopia_esp32::{
     },
 };
 use sinopia_storage::FileProgressStore;
-use std::{fs, iter::repeat_n, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    iter::repeat_n,
+    path::{Path, PathBuf},
+};
 
 #[path = "overview.rs"]
 mod overview;
@@ -119,6 +124,33 @@ impl<'a> Simulator<'a> {
         change
     }
 
+    // Every action is local to the library, including Select and Back.
+    fn shelf_key(&mut self, key: Button) {
+        let totals = self.session.tools().totals();
+        let anchor = self.session.screen().anchor();
+        let selected = self.session.shelf().unwrap().selected().unwrap().id;
+        assert_eq!(self.press(key), Change::Redraw);
+        assert_eq!(
+            self.session.shelf().unwrap().selected().unwrap().id,
+            selected
+        );
+        assert!(!self.session.tools().active());
+        assert_eq!(self.session.tools().totals(), totals);
+        assert_eq!(self.session.screen().anchor(), anchor);
+    }
+
+    fn shelf_action(&mut self, index: usize) -> u32 {
+        self.shelf_key(Button::Tools);
+        for _ in 0..index {
+            self.shelf_key(DOWN);
+        }
+        let menu = checksum(&self.frame);
+        self.shelf_key(Middle);
+        let panel = checksum(&self.frame);
+        assert_ne!(panel, menu);
+        panel
+    }
+
     fn focus_book(&mut self, path: &Path) {
         // The five-slot shelf follows filesystem order on the simulated card.
         let shelf = self.session.shelf().unwrap();
@@ -140,6 +172,21 @@ impl<'a> Simulator<'a> {
         assert_eq!(self.press(Middle), Change::Closed);
         assert_eq!(self.session.path(), Some(path));
     }
+}
+
+// Include rotated files, last-book hints, positions and statistics. Only
+// the test host takes these snapshots, never the firmware.
+fn saves(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    [root.to_owned(), root.join("statistics")]
+        .into_iter()
+        .flat_map(|dir| fs::read_dir(dir).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_file())
+        .map(|path| {
+            let bytes = fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect()
 }
 
 #[test]

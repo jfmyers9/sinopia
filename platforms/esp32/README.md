@@ -197,9 +197,13 @@ The Waveshare reader stays offline and reads its usual position file
 when it next opens the book. This workflow requires the desktop
 [sync example](../desktop/examples/sync/main.rs) with host review support.
 
-1. Open the EPUB on the board, turn a page and wait for the refresh and
-   successful save. The review needs an existing `<BookId>.position`.
-   Power off before removing the card.
+1. The review needs an existing `<BookId>.position`. Hold Middle to
+   open the library and highlight the EPUB. Hold Up and Down together
+   for about 0.8 s, release both, press Down seven times and tap Middle
+   for **Sync info**. Note the book ID, zero-based chapter and normalized
+   UTF-8 byte offset. Tap Middle to return to the same library row.
+   If there is no save, open the book and turn a page to create one.
+   Wait for the refresh and save, then power off before removing the card.
 2. Mount the card on the computer. Close any other reader using this save
    and keep the board off until the review is complete. Use the exact EPUB
    from the card and the card's `Sinopia` directory as `STATE_DIR`.
@@ -223,10 +227,16 @@ when it next opens the book. This workflow requires the desktop
    turning a page. A transferred byte can fall inside the displayed page.
    The next successful turn replaces it with the new page's anchor.
 
-The [offline restart test](tests/waveshare/sync.rs) exercises the FAT
-write and device reopen with a temporary card directory and a simulated
-display. It checks the exact passage, backup, font settings and turn count
-without contacting either service.
+**Sync info** reads the highlighted book's local save. It can recover a
+missing or malformed primary from `.bak` and ignores unpublished `.new`
+files. It leaves the files untouched. Opening the book validates the
+passage against the text.
+
+The [offline tests](tests/waveshare/sync.rs) exercise the buttons, FAT
+write and restart with a temporary card directory and a simulated display.
+They check the exact passage, backup, font settings and turn count without
+contacting either service. Run them from the repository root with
+`cargo test --locked --offline -p sinopia-esp32 --features sdcard --test waveshare sync::`.
 
 ### Read with the side buttons
 
