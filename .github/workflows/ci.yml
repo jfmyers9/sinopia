@@ -28,6 +28,7 @@ jobs:
           python3 -B tests/conformance/x4_resume.py -v
           python3 -B tests/conformance/x4_offline.py -v
       - run: python3 -B tests/conformance/simulator.py -v
+      - run: python3 -B tests/conformance/navigation.py -v
       - run: python3 -B tests/conformance/bookorbit.py -v
       - run: python3 -B tests/conformance/autosync.py -v
       - run: python3 -B tests/conformance/setup.py -v
