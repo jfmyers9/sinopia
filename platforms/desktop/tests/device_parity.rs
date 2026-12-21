@@ -18,7 +18,7 @@ use sinopia_reader::Limits;
 use std::{convert::Infallible, fs, path::Path};
 use tempfile::TempDir;
 
-const FONT: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
+const FONT: &[u8] = sinopia_fonts::SERIF;
 const PROFILE: Profile = Profile {
     width: 800,
     height: 480,

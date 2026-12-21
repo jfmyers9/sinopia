@@ -246,7 +246,7 @@ fn device_import_requires_ink_in_each_bundled_face() {
     use sinopia_core::{Publication, TextReader, TextStyle, View};
     use std::rc::Rc;
 
-    const SERIF: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
+    const SERIF: &[u8] = sinopia_fonts::SERIF;
     for (case, expected) in [("serif-only", [true, false]), ("sans-only", [false, true])] {
         let bytes = device_fixture(case);
         // Confirm which font wraps the only visible letter onto page two.
