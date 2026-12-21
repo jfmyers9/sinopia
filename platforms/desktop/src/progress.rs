@@ -1,5 +1,7 @@
 //! Policy for interactive desktop reading. Exports bypass this view entirely.
 pub mod statistics;
+mod summary;
+use summary::Summary;
 
 use crate::{DEFAULT_FONT, window::WindowView};
 use sinopia_core::{
@@ -101,6 +103,9 @@ pub fn resume_epub<S: ProgressStore<Error: Display>>(
 
 pub trait EventSink {
     fn receive(&mut self, event: ReadingEvent);
+    fn summary(&self) -> Option<Summary> {
+        None
+    }
 }
 
 impl<F: FnMut(ReadingEvent)> EventSink for F {
@@ -116,6 +121,7 @@ pub struct ReadingView<'a, S, F> {
     started: Option<Instant>,
     now: Box<dyn Fn() -> Instant + 'a>,
     occluded: bool,
+    summary: Option<Summary>,
 }
 
 impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
@@ -146,11 +152,32 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             started: None,
             now: Box::new(Instant::now),
             occluded: false,
+            summary: None,
         };
         if explicit_start {
             view.save();
         }
         Ok(view)
+    }
+
+    pub fn toggle_statistics(&mut self) -> Change {
+        if self.summary.take().is_some() {
+            if !self.occluded {
+                self.emit(Cause::Shown);
+            }
+            return Change::Closed;
+        }
+        if self.screen.menu_open() || self.occluded || self.started.is_none() {
+            return Change::None;
+        }
+        // Settle the visible interval before taking the snapshot.
+        self.emit(Cause::Hidden);
+        self.summary = self.events.summary();
+        if self.summary.is_none() {
+            self.emit(Cause::Shown);
+            return Change::None;
+        }
+        Change::Opened
     }
 
     fn save(&mut self) {
@@ -182,10 +209,16 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn menu_open(&self) -> bool {
-        self.screen.menu_open()
+        self.summary.is_some() || self.screen.menu_open()
     }
 
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
+        if self.summary.is_some() {
+            return match command {
+                Command::Select | Command::Back => self.toggle_statistics(),
+                _ => Change::None,
+            };
+        }
         let change = self.screen.handle(command, frame).unwrap_or_else(|error| {
             eprintln!("sinopia: could not update page: {error}");
             Change::None
@@ -226,6 +259,11 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     fn draw(&self, frame: &mut Frame) {
         if let Err(error) = self.screen.render(frame, DEFAULT_FONT) {
             eprintln!("sinopia: could not draw menu: {error}");
+        }
+        if let Some(summary) = &self.summary
+            && let Err(error) = summary.draw(frame)
+        {
+            eprintln!("sinopia: could not draw statistics: {error}");
         }
     }
 }

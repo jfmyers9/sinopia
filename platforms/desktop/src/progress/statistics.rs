@@ -1,5 +1,5 @@
 //! One sink per desktop book opening. No clocks or files are opened by exports.
-use super::EventSink;
+use super::{EventSink, Summary};
 use sinopia_core::{
     BookId,
     controls::{Cause, ReadingEvent},
@@ -164,6 +164,15 @@ impl Opened {
 }
 
 impl EventSink for Statistics {
+    fn summary(&self) -> Option<Summary> {
+        let opened = self.opened.as_ref()?;
+        let totals = opened.history.totals((self.calendar)().map(day));
+        Some(Summary::new(
+            totals,
+            opened.writer.is_some() && !opened.failed,
+        ))
+    }
+
     fn receive(&mut self, reading: ReadingEvent) {
         let now = (self.calendar)();
         let event = convert(reading, now);

@@ -251,3 +251,58 @@ fn failed_checkpoint_and_busy_writer_leave_page_turns_and_progress_usable() {
         }
     );
 }
+
+#[test]
+fn summary_is_modal_pauses_reading_and_restores_both_mono1_orientations() {
+    for (width, height) in [(480, 800), (800, 480)] {
+        let f = Fixture::new();
+        let mut frame = Frame::with_format(width, height, PixelFormat::Mono1, 48000).unwrap();
+        let mut view = f.open(TEXT, &frame);
+        let book = view.screen.reader().book_id();
+        view.draw(&mut frame);
+        let page = frame.pixels().to_vec();
+        let anchor = view.screen.anchor();
+        f.seconds.set(12);
+        assert_eq!(view.toggle_statistics(), Change::Opened);
+        let title = view.summary.as_ref().unwrap().title();
+        for value in [
+            "Sessions   1",
+            "Page turns   0",
+            "Active time   12s",
+            "Today   12s",
+            "Undated   0s",
+        ] {
+            assert!(title.contains(value), "{title}");
+        }
+        assert!(!title.contains("Not saved"));
+        view.draw(&mut frame);
+        assert_ne!(frame.pixels(), page);
+        assert_eq!(frame.pixels().len(), 48000);
+        for command in [
+            Command::Right,
+            Command::Turn(sinopia_core::Input::Previous),
+            Command::Menu,
+        ] {
+            assert_eq!(view.command(command, &frame), Change::None);
+        }
+        view.lifecycle(Cause::Hidden);
+        view.lifecycle(Cause::Shown);
+        f.seconds.set(72);
+        assert_eq!(view.command(Command::Select, &frame), Change::Closed);
+        view.draw(&mut frame);
+        assert_eq!(frame.pixels(), page);
+        assert_eq!(view.screen.anchor(), anchor);
+        assert_eq!(view.store.as_ref().unwrap().load(book).unwrap(), None);
+        f.seconds.set(77);
+        view.command(Command::Menu, &frame);
+        assert_eq!(view.toggle_statistics(), Change::None);
+        view.command(Command::Back, &frame);
+        assert_eq!(view.toggle_statistics(), Change::Opened);
+        view.lifecycle(Cause::Hidden);
+        assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+        f.seconds.set(99);
+        view.lifecycle(Cause::Close);
+        assert_eq!(f.totals(book).active_ms, 17_000);
+        assert_eq!(f.totals(book).turns, 0);
+    }
+}
