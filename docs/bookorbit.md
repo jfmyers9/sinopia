@@ -25,9 +25,13 @@ cargo run --locked -p sinopia --example simulator -- --device x4-pro
    OPDS** to download an EPUB or **Review KOReader sync** to compare a
    saved book. Use the same EPUB bytes as KOReader.
 
-Use the arrows and **Enter** to select, **Esc** to go back and **Backspace**
-to correct text. For button-only entry, click **Tools** on SD or **Menu**
-on Kindle to pick characters. C, M and Q are ordinary letters in a field.
+Tap any visible row to choose it, swipe vertically for more choices and
+tap the footer to go back. Text fields open a keyboard with **Shift**,
+**Sym**, **Delete**, **Cancel** and **Done**. Try the [touch walkthrough](simulator.md#try-the-touch-walkthrough)
+with disposable credentials. Keyboard users can use the arrows and
+**Enter** to select, **Esc** to go back and **Backspace** to correct text.
+For button-only entry, click **Tools** on SD or **Menu** on Kindle to
+pick characters. C, M and Q are ordinary letters in a field.
 The server field accepts up to 160 ASCII bytes so the trust screen can
 display the whole address. HTTP is limited to a loopback IP with a port
 for tests.

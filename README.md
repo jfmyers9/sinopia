@@ -13,10 +13,16 @@ export pages from the desktop CLI without opening a window. To try the
 cargo run --locked -p sinopia --example simulator -- --device x4-pro
 ```
 
-Use **Down** to advance, **Enter** for typography, **M** for tools,
-**Esc** for the library and **Q** to quit. The portrait profile uses
-Waveshare controls. Other profiles are `waveshare`, `pw5` and `pw6`.
-Physical Kindle and X4 Pro support still need device bring-up.
+**Tap or click directly on the page.** Turn pages at the sides or
+swipe horizontally. Tap the center for typography, above it for tools
+or below it for the library. Hold a word for half a second, then release
+to look it up. [Try a touch walkthrough](docs/simulator.md#try-the-touch-walkthrough)
+with a disposable catalog and two dictionaries.
+
+Keyboard controls still work. Use **Down** to advance, **Enter** for
+typography, **M** for tools, **Esc** for the library and **Q** to quit.
+Other profiles are `waveshare`, `pw5` and `pw6`. Physical Kindle and
+X4 Pro support still need device bring-up.
 
 Click **BookOrbit** or press **C** → **Set up BookOrbit**. Enter the
 server address, then sign in to OPDS for books or KOReader for progress.
@@ -187,9 +193,13 @@ cargo run --locked -- --text examples/the-tide-clock.txt --font-size 28 --page 2
 cargo run --locked --no-default-features -- examples/the-tide-clock.txt --page 2 --output target/page.pgm
 ```
 
-Use **←** and **→**, or click the left or right half of the window, to turn
-pages. **Esc** leaves the current overlay, returns to the library or quits. Resizing scales the preview while keeping the simulated
-panel fixed. The window title shows the page within the current EPUB chapter.
+Turn pages with **←** and **→**, horizontal swipes or a tap on the left
+or right third of the page. In the middle third, tap the center for Aa,
+the top for statistics or the bottom to return to the folder. Hold a word
+to look it up. In a folder, tap a row to open it, hold for book actions,
+swipe vertically to change pages or tap the heading or footer for options.
+Search accepts keyboard text. **Esc** closes a panel, returns to the
+library or quits. Resizing scales the preview while keeping the panel fixed. The window title shows the page within the current EPUB chapter.
 Use `--chapter N` to jump directly to a linear XHTML spine item. Use
 `--page N` for a page across the whole book. Sinopia reuses available
 chapter indexes and paginates the remaining text as needed. Both start at 1. Pagination depends on the font, size and profile.

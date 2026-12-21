@@ -542,6 +542,35 @@ occupied 376 inline bytes on this host. The heap measurement excludes the
 open reader, font, 48,000-byte frame, fixture generation, stack, OS buffers
 and hardware resources. Measure ESP32 stack and heap on the board.
 
+## Touch input and visible targets
+
+[Shared Rust](../crates/sinopia-core/src/touch.rs) classifies one contact
+in framebuffer pixels on release. A hold takes 500 ms. A swipe needs at
+least one tenth of the short side and twice as much motion along its
+main axis as across it. Ambiguous drags have no effect. Hosts supply time,
+scale coordinates, cancel interrupted contacts and own native event handling.
+The simulator checks that a release belongs to the same outstanding input
+request as the press. It ignores synthesized mouse clicks for 600 ms after touch and new
+touches for 600 ms after a successful click. This avoids duplicate
+activation but can also suppress a rapid switch between input devices.
+
+Route input to the frontmost panel first. A missed control never turns a
+page. [Shared rows](../crates/sinopia-core/src/controls.rs) map directly
+to visible list indices. Aa targets the draft row and then uses normal
+reader commands. A page turn follows the same acknowledgement, statistics
+and save path as a button. BookOrbit uses the menu layout returned by the
+last successful render, including wrapped details and scroll offsets.
+No second hit map is allocated for the SD screen.
+
+For lookup, the [text renderer](../crates/sinopia-core/src/text.rs)
+binary searches visible line tops and replays the pen on one line.
+The [dictionary](../crates/sinopia-core/src/dictionary.rs) segments at
+most the visible page and keeps the selected byte range while validation
+runs. This uses the existing line and glyph metrics. It does not build a
+per-word index or scan the entire chapter. The Web adapter supplies the
+same coordinates through WASM. Physical touch controllers, calibration
+and board interrupts remain separate host work.
+
 ## Interactive device simulation
 
 The desktop [simulator example](simulator.md) uses the existing test

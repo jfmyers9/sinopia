@@ -6,17 +6,58 @@ From the repository root, start the portrait reader with *The Tide Clock*.
 cargo run --locked -p sinopia --example simulator -- --device x4-pro
 ```
 
-Press **Down** to reach *The Green Buoy*. Press **Enter**, **Down**,
-**Enter** to increase type size. Quit with **Q** and run the same command
-again. The passage and size should be unchanged. For a slower display,
-add `--delay-ms 350` (0–5000 ms). Resizing the window scales the panel.
+Tap the right side to reach *The Green Buoy*. Tap the center, then
+**+** beside **Size** and **Apply**. Close the window and run the same
+command again. The passage and size should be unchanged. For a slower
+display, add `--delay-ms 350` (0–5000 ms). Wait for the panel to settle
+before tapping again. Resizing scales the panel.
+
+## Touch controls
+
+Use a finger or the primary mouse button. A gesture takes effect on
+release. When switching between mouse and touch, pause briefly so the
+simulator can ignore duplicate clicks. Keep the pointer inside the displayed page, clear of the dark
+borders and toolbar.
+
+| Where | Gesture | Result |
+| --- | --- | --- |
+| Reading | Tap left or right third, or swipe right or left | Previous or next page |
+| Middle third | Tap top quarter | Reading tools, including statistics |
+| Middle third | Tap center | Typography. Tap the left or right half of a setting, then Apply or Cancel |
+| Middle third | Tap bottom quarter | Library |
+| Text | Hold a word still for at least half a second | Dictionary lookup. Choose a source if prompted |
+| Definition | Swipe up or down, or tap the center | Scroll or close |
+| Library | Tap a book, hold a row or swipe vertically | Open, show actions or move through the list |
+| BookOrbit | Tap a row, swipe vertically or tap the Back footer | Select, scroll or go back |
 
 **BookOrbit** on the toolbar (or **C**) opens [in-app setup](bookorbit.md).
-Type a server address or use **Tools** (**Menu** on Kindle) for on-screen
-keys. **Enter** accepts a field and **Esc** cancels. While typing, C, M
-and Q enter letters. Choose **Done** to browse OPDS or review KOReader
-progress. Try the [disposable catalog](bookorbit.md#try-it-without-an-account)
-if you have no server.
+Tap the on-screen keyboard to enter a server or account. **Shift** toggles
+case, **Sym** opens punctuation and **Done** submits a field. A password
+is masked. You can also type, press **Enter** to submit or **Esc** to
+cancel. While typing, C, M and Q enter letters.
+
+## Try the touch walkthrough
+
+This demo uses a disposable card, two sample dictionaries and a private
+loopback catalog. It starts with a different book so you can see when
+the download opens. No real BookOrbit account is needed.
+
+```sh
+cargo build --locked -p sinopia --example simulator
+python3 -B tests/conformance/touch.py --play x4-pro
+```
+
+1. Tap **BookOrbit → Set up BookOrbit**. Enter the loopback address
+   printed in the terminal, including its port. Tap **Remember server**.
+2. Choose **OPDS · Sign in**. Use the disposable credentials printed by
+   the demo and tap **Test and sign in**. Tap **Continue**, then **Done ·
+   Browse or review**.
+3. Choose **Browse OPDS → The Tide Clock → Download and open**.
+4. Swipe left. Tap the center, increase the size one step and apply.
+   Hold **Buoy** in the heading and choose **Dictionary 1**. Tap the
+   center to dismiss the definition.
+5. Close the window to discard the card and stop the server. To skip
+   account entry, try the [preconfigured demo](bookorbit.md#try-it-without-an-account).
 
 The standard build includes networking and starts offline. The script key
 is `connect`. For a build without the host HTTP client, run
@@ -72,6 +113,13 @@ to the word on the next press. **Esc** returns to the same page.
 
 ## Reproduce a problem
 
+Use `tap:x,y`, `hold:x,y` or `swipe:left` (also right, up or down).
+Coordinates start at the top left of the logical panel. For example,
+`--device x4-pro --demo 'swipe:left tap:240,400 tap:350,304 tap:240,496'`
+turns a page and increases the type size on a fresh card. The script
+action `connect` opens BookOrbit. Use disposable accounts for tests.
+Traces of key coordinates can reveal what you typed.
+
 The same device adapters accept `up down left right select back menu`.
 Use `--demo` to watch the steps in a native window that closes on completion.
 Use `--script` to run without a window. These examples isolate their saves.
@@ -104,6 +152,7 @@ cmp "$run/first/0005.pgm" "$run/after/0001.pgm"
 cargo test --locked -p sinopia --example simulator
 cargo build --locked -p sinopia --example simulator
 python3 -B tests/conformance/simulator.py -v
+python3 -B tests/conformance/touch.py -v
 # With a window server, also exercise native presentation and restart.
 SINOPIA_TEST_WINDOW=1 python3 -B tests/conformance/simulator.py -v Simulator.test_window
 ```
