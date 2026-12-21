@@ -131,6 +131,12 @@ impl Default for Client {
 }
 
 impl Client {
+    /// Restricted client for one Tailscale Serve origin. Fail closed until
+    /// the checked resolver and origin policy are installed.
+    pub fn tailscale(_endpoint: &Url) -> Result<Self, Error> {
+        Err(Error::InvalidUrl)
+    }
+
     /// Use an explicit CA for a private endpoint. This replaces the default
     /// public roots while retaining certificate and hostname verification.
     pub fn with_ca_pem(pem: &[u8]) -> Result<Self, Error> {
