@@ -350,6 +350,42 @@ mod tests {
     }
 
     #[test]
+    fn sleep_checkpoints_visible_time_and_waking_under_an_overlay_stays_hidden() {
+        use Cause::*;
+        let card = Card::new();
+        let id = book("Sleep and wake");
+        let path = card.path(id);
+        let backup = path.with_extension("bak");
+        let mut tracker = card.open(id, 439);
+
+        // The first wake repaint takes an hour to arrive. Credit resumes
+        // only at that acknowledgement, in the same reading session.
+        send(&mut tracker, id, Suspend, 4_100, 439);
+        check(&card.open(id, 439), 1, 0, 4_100);
+        send(&mut tracker, id, Resume, 3_604_100, 439);
+        assert!(!backup.exists());
+        send(&mut tracker, id, Hidden, 3_605_000, 439);
+        check(&card.open(id, 439), 1, 0, 5_000);
+        let prior = fs::read(&backup).unwrap();
+        send(&mut tracker, id, Suspend, 3_606_000, 439);
+        send(&mut tracker, id, Resume, 7_206_000, 439);
+        send(&mut tracker, id, Shown, 7_266_000, 439);
+        check(&tracker, 1, 0, 5_000);
+        assert_eq!(fs::read(&backup).unwrap(), prior);
+
+        send(&mut tracker, id, Turn, 7_267_250, 628);
+        send(&mut tracker, id, Suspend, 7_267_750, 628);
+        check(&card.open(id, 628), 1, 1, 6_750);
+        let prior = fs::read(&backup).unwrap();
+        // Failed wake: no Resume. Closing in sleep must not rotate the
+        // previous checkpoint or add the idle allowance to the last page.
+        send(&mut tracker, id, Close, 10_867_750, 628);
+        check(&tracker, 1, 1, 6_750);
+        assert_eq!(fs::read(&backup).unwrap(), prior);
+        check(&card.open(id, 628), 1, 1, 6_750);
+    }
+
+    #[test]
     fn recovered_history_distinguishes_a_presented_turn_from_a_rejected_frame() {
         use crate::{Tools, overview::OverviewScan};
         use sinopia_core::{

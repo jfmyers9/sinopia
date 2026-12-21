@@ -114,3 +114,132 @@ impl Drop for Session<'_> {
         self.close_book();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BOOK, checksum};
+    use sinopia_core::Input;
+    use sinopia_reader::Limits;
+    use std::{env, format, fs, io, path::PathBuf};
+
+    struct Card(PathBuf);
+
+    impl Drop for Card {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[derive(Default)]
+    struct Panel {
+        reject: bool,
+        visible: u32,
+    }
+
+    impl Display for Panel {
+        type Error = io::Error;
+
+        fn present(&mut self, frame: &Frame) -> io::Result<()> {
+            if self.reject {
+                return Err(io::Error::other("repaint failed"));
+            }
+            self.visible = checksum(frame);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn sleep_preserves_the_displayed_book_and_each_hidden_surface() {
+        use Button::{HoldMiddle, Middle, Page, Tools};
+        let root = env::temp_dir().join(format!("sinopia-sleep-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let card = Card(root);
+        fs::write(card.0.join("clock.epub"), BOOK).unwrap();
+        let mut frame = Limits::embedded().frame(480, 800).unwrap();
+        let mut panel = Panel::default();
+        let mut session = Session::open(Some(&card.0), &frame, |_| {}).unwrap();
+        let id = session.reader().book_id();
+        let progress = card.0.join(format!("Sinopia/{id}.position"));
+
+        session.suspend_reading();
+        session.resume_reading();
+        assert!(session.displayed.is_none());
+        assert_eq!(session.tools().totals().sessions, 0);
+        render_screen(session.screen(), &mut frame).unwrap();
+        panel.present(&frame).unwrap();
+        session.presented();
+        session.suspend_reading();
+        panel.present(&frame).unwrap();
+        session.resume_reading();
+        assert!(!progress.exists());
+
+        let turn = Page(Input::Next);
+        assert_eq!(
+            session.press(&mut frame, &mut panel, turn).unwrap(),
+            Change::Turned
+        );
+        let page = panel.visible;
+        let anchor = session.screen().anchor();
+        let save = fs::read(&progress).unwrap();
+        for open in [HoldMiddle, Tools, Middle] {
+            assert_eq!(
+                session.press(&mut frame, &mut panel, open).unwrap(),
+                Change::Opened
+            );
+            match open {
+                HoldMiddle => assert!(session.shelf().is_some()),
+                Tools => assert_eq!(
+                    session.press(&mut frame, &mut panel, Middle).unwrap(),
+                    Change::Redraw
+                ),
+                Middle => assert_eq!(
+                    session.press(&mut frame, &mut panel, turn).unwrap(),
+                    Change::Redraw
+                ),
+                Page(_) => unreachable!(),
+            }
+            let draft = session.screen().menu_draft();
+            let hidden = session.tools().totals();
+            let overlay = panel.visible;
+            assert_ne!(overlay, page);
+            assert_eq!((hidden.sessions, hidden.turns), (1, 1));
+            session.suspend_reading();
+            panel.present(&frame).unwrap();
+            session.resume_reading();
+            assert_eq!(panel.visible, overlay);
+            assert!(!session.policy.visible());
+            assert_eq!(session.library_open(), open == HoldMiddle);
+            assert_eq!(session.tools().active(), open == Tools);
+            assert_eq!(session.screen().menu_draft(), draft);
+            assert_eq!(session.displayed, Some(anchor));
+            assert_eq!(
+                session.press(&mut frame, &mut panel, HoldMiddle).unwrap(),
+                Change::Closed
+            );
+            assert_eq!(session.tools().totals(), hidden);
+            assert!(session.policy.visible());
+            assert_eq!(panel.visible, page);
+        }
+
+        // A failed wake has no Resume. Shutdown uses the previous anchor
+        // and leaves the checkpoint made on entry to sleep untouched.
+        session.suspend_reading();
+        let asleep = session.tools().totals();
+        panel.reject = true;
+        assert!(panel.present(&frame).is_err());
+        session.close_book();
+        assert_eq!(session.tools().totals(), asleep);
+        drop(session);
+        assert_eq!(fs::read(&progress).unwrap(), save);
+        assert!(!progress.with_extension("bak").exists());
+        let mut reopened = Session::open(Some(&card.0), &frame, |_| {}).unwrap();
+        assert_eq!(reopened.screen().anchor(), anchor);
+        panel.reject = false;
+        render_screen(reopened.screen(), &mut frame).unwrap();
+        panel.present(&frame).unwrap();
+        reopened.presented();
+        assert_eq!(panel.visible, page);
+        assert_eq!(reopened.tools().totals(), asleep);
+    }
+}
