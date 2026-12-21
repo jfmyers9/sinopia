@@ -1,4 +1,9 @@
 //! Read-only, incremental overview of local device history.
+//!
+//! Keep one directory cursor, the state root and fixed-size totals. The
+//! single-writer host must keep this directory stable during the scan.
+//! A primary owns the book even when recovery needs its backup. Only an
+//! orphan backup owns a separate visit, so directory order is immaterial.
 use crate::history::saved_totals;
 use sinopia_core::BookId;
 use sinopia_statistics::Overview;
@@ -15,8 +20,9 @@ pub struct OverviewScan {
 }
 
 impl OverviewScan {
+    /// Open the host's state root. Missing history is an empty overview.
     pub fn open(root: &Path) -> io::Result<Self> {
-        let entries = match fs::read_dir(root.join("statistics")) {
+        let entries = match directory(root).and_then(fs::read_dir) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             result => Some(result?),
         };
@@ -27,35 +33,97 @@ impl OverviewScan {
             skipped: 0,
         })
     }
-    /// True when complete. Drop the scanner to cancel.
+
+    /// Consume at most `budget` directory entries, including unrelated
+    /// names. Each candidate can read at most two 65-byte records. No
+    /// lookahead at the budget boundary. Drop between calls to cancel.
     pub fn advance(&mut self, budget: usize) -> io::Result<bool> {
+        if self.entries.is_none() {
+            return Ok(true);
+        }
+        if budget == 0 {
+            return Ok(false);
+        }
+        // The cursor may still refer to a directory moved between calls,
+        // while saved_totals opens by name under the original state root.
+        #[cfg(not(target_os = "espidf"))]
+        directory(&self.root)?;
         for _ in 0..budget {
             let Some(entry) = self.entries.as_mut().and_then(Iterator::next) else {
+                self.entries = None;
                 return Ok(true);
             };
-            let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            let Some(book) = entry
-                .file_name()
-                .to_str()
-                .and_then(|s| s.strip_suffix(".txt"))
-                .and_then(BookId::from_key)
-            else {
-                continue;
-            };
-            match saved_totals(&self.root, book) {
-                Ok(Some(totals)) => self.overview.push(&totals, None),
-                _ => self.skipped = self.skipped.saturating_add(1),
+            if self.visit(entry?).is_err() {
+                self.skipped = self.skipped.saturating_add(1);
             }
         }
         Ok(false)
     }
+
+    fn visit(&mut self, entry: fs::DirEntry) -> io::Result<()> {
+        let mut path = entry.path();
+        let backup = match path.extension().and_then(|s| s.to_str()) {
+            Some("txt") => false,
+            Some("bak") => true,
+            _ => return Ok(()),
+        };
+        let Some(book) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(BookId::from_key)
+        else {
+            return Ok(());
+        };
+
+        // Check both names before the FAT reader can follow either one.
+        // Even a dangling link occupies the primary name.
+        path.set_extension("txt");
+        let primary = metadata(&path)?;
+        if backup && primary.is_some() {
+            return Ok(());
+        }
+        path.set_extension("bak");
+        if primary.is_some_and(|m| !m.is_file()) || metadata(&path)?.is_some_and(|m| !m.is_file()) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let totals = saved_totals(&self.root, book)?.ok_or(io::ErrorKind::NotFound)?;
+        self.overview.push(&totals, None);
+        Ok(())
+    }
+
     pub fn overview(&self) -> &Overview {
         &self.overview
     }
+
+    /// Unreadable or unsafe book records. Recovered books, staging files
+    /// and names outside the canonical record format do not count.
     pub fn skipped(&self) -> u64 {
         self.skipped
     }
 }
+
+fn directory(root: &Path) -> io::Result<PathBuf> {
+    let dir = root.join("statistics");
+    #[cfg(not(target_os = "espidf"))]
+    for path in [root, &dir] {
+        if !path.symlink_metadata()?.is_dir() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+    Ok(dir)
+}
+
+// ESP-IDF's FAT filesystem has no links and need not implement lstat.
+fn metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    #[cfg(target_os = "espidf")]
+    let result = path.metadata();
+    #[cfg(not(target_os = "espidf"))]
+    let result = path.symlink_metadata();
+    match result {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        result => result.map(Some),
+    }
+}
+
+#[cfg(test)]
+mod tests;
