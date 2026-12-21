@@ -30,6 +30,7 @@ Sinopia desktop reader
     FILE                                Open a reflowable EPUB or UTF-8 text file
     DIRECTORY                           Browse EPUB and TXT books in a window
     --opds URL DIRECTORY                Browse and import EPUBs (networking feature)
+    --opds-device URL DIRECTORY         Check embedded limits before import (networking feature)
     --epub FILE | --text FILE           Specify the format explicitly
     --embedded-limits                   Apply embedded EPUB memory limits
     --chapter-limit BYTES               Expanded XHTML limit per chapter (default 8 MiB)
@@ -152,16 +153,23 @@ fn open_screen<'a>(
 
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
-    if args.peek().is_some_and(|arg| arg == "--opds") {
+    if let Some(mode @ ("--opds" | "--opds-device")) = args.peek().and_then(|arg| arg.to_str()) {
         #[cfg(not(feature = "networking"))]
-        return Err("--opds requires a build with --features networking".into());
+        return Err(format!("{mode} requires a build with --features networking").into());
         #[cfg(feature = "networking")]
         {
-            use sinopia::networking::{Cancellation, run_opds_with_cancel};
+            use sinopia::networking::{
+                Cancellation, run_device_opds_with_cancel, run_opds_with_cancel,
+            };
+            let browse = if mode == "--opds-device" {
+                run_device_opds_with_cancel
+            } else {
+                run_opds_with_cancel
+            };
             args.next();
             let (Some(endpoint), Some(directory), None) = (args.next(), args.next(), args.next())
             else {
-                return Err("usage: sinopia --opds URL DIRECTORY".into());
+                return Err("usage: sinopia (--opds | --opds-device) URL DIRECTORY".into());
             };
             let directory = PathBuf::from(directory);
             if !directory.is_dir() {
@@ -171,7 +179,7 @@ fn run() -> Result<()> {
             let cancel = Cancellation::default();
             let signal = cancel.clone();
             ctrlc::set_handler(move || signal.cancel())?;
-            return run_opds_with_cancel(endpoint, &directory, &cancel);
+            return browse(endpoint, &directory, &cancel);
         }
     }
     let mut profile = "x4-pro".to_owned();

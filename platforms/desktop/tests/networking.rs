@@ -432,6 +432,12 @@ fn browses_bookorbit_sections_and_pages_and_preserves_epub_bytes() {
 
 #[test]
 fn desktop_command_imports_a_book_that_opens_offline() {
+    for mode in ["--opds", "--opds-device"] {
+        check_offline_import(mode);
+    }
+}
+
+fn check_offline_import(mode: &str) {
     use std::process::{Command, Stdio};
 
     let library = tempdir().unwrap();
@@ -453,7 +459,7 @@ fn desktop_command_imports_a_book_that_opens_offline() {
         _ => panic!("unexpected request"),
     });
     let mut child = Command::new(env!("CARGO_BIN_EXE_sinopia"))
-        .args(["--opds", server.url(ROOT).as_str()])
+        .args([mode, server.url(ROOT).as_str()])
         .arg(library.path())
         .env_remove("SINOPIA_OPDS_USER")
         .env_remove("SINOPIA_OPDS_PASSWORD")
@@ -470,6 +476,10 @@ fn desktop_command_imports_a_book_that_opens_offline() {
         .unwrap();
     let result = child.wait_with_output().unwrap();
     assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout).contains("Device import"),
+        mode == "--opds-device"
+    );
     assert_eq!(fs::read(&book).unwrap(), EPUB);
     drop(server);
     let page = Command::new(env!("CARGO_BIN_EXE_sinopia"))
