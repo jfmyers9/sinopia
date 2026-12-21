@@ -1,0 +1,190 @@
+use super::{
+    Device, Display,
+    Key::{self, *},
+    run,
+};
+use sinopia_core::{Frame, PixelFormat};
+use sinopia_device::overview::OverviewScan;
+use sinopia_esp32::checksum;
+use std::{fs, io, path::Path};
+use tempfile::TempDir;
+
+const EPUB: &[u8] = include_bytes!("../../../../../examples/the-tide-clock.epub");
+const POSITION: &str = "9ad7e5a436520384.position";
+
+fn card() -> TempDir {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("Books")).unwrap();
+    fs::write(root.path().join("Books/tide.epub"), EPUB).unwrap();
+    root
+}
+
+struct Panel {
+    size: (usize, usize),
+    buffer: Option<*const u8>,
+    frames: Vec<u32>,
+    fail_at: Option<usize>,
+}
+
+impl Panel {
+    fn new(device: Device) -> Self {
+        Self {
+            size: if device == Device::X4Pro {
+                (480, 800)
+            } else {
+                (800, 480)
+            },
+            buffer: None,
+            frames: Vec::new(),
+            fail_at: None,
+        }
+    }
+}
+
+impl Display for Panel {
+    type Error = io::Error;
+
+    fn present(&mut self, frame: &Frame) -> io::Result<()> {
+        assert_eq!((frame.width(), frame.height()), self.size);
+        assert_eq!(frame.format(), PixelFormat::Mono1);
+        assert_eq!(frame.pixels().len(), 48_000);
+        let ptr = frame.pixels().as_ptr();
+        assert_eq!(*self.buffer.get_or_insert(ptr), ptr);
+        if self.fail_at == Some(self.frames.len()) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        self.frames.push(checksum(frame));
+        Ok(())
+    }
+}
+
+fn turns(state: &Path) -> u64 {
+    let mut scan = OverviewScan::open(state).unwrap();
+    assert!(scan.advance(16).unwrap());
+    scan.overview().totals.turns
+}
+
+#[test]
+fn turn_reflow_and_restart() {
+    // At 24 px the portrait turn opens "The Green Buoy". In landscape
+    // the next page starts at "been, a narrow road" in the opening chapter.
+    for (device, expected, opening) in [
+        (Device::X4Pro, "2:1:0", 0x221c_2c74),
+        (Device::Waveshare, "2:0:519", 0xe25c_794c),
+    ] {
+        let root = card();
+        let state = root.path().join("Sinopia");
+        let mut panel = Panel::new(device);
+        let keys = [Up, Left, Right, Select, Down, Select];
+        run(device, root.path(), &mut panel, keys.into_iter()).unwrap();
+        assert_eq!(panel.frames.len(), 5);
+        assert_eq!(panel.frames[0], opening);
+        assert_ne!(panel.frames[0], panel.frames[1]);
+        assert_ne!(panel.frames[1], panel.frames[4]);
+        let position = state.join(POSITION);
+        assert_eq!(fs::read_to_string(&position).unwrap(), expected);
+        assert!(!position.with_extension("bak").exists());
+        assert_eq!(
+            fs::read_to_string(state.join("sizes/9ad7e5a436520384.txt")).unwrap(),
+            "25"
+        );
+        assert_eq!(turns(&state), 1);
+        let mut resumed = Panel::new(device);
+        run(device, root.path(), &mut resumed, std::iter::empty()).unwrap();
+        assert_eq!(resumed.frames, [panel.frames[4]]);
+        assert_eq!(fs::read_to_string(position).unwrap(), expected);
+        assert_eq!(turns(&state), 1);
+    }
+}
+
+fn interrupt(root: &Path, keys: &[Key], after: usize) -> Vec<u32> {
+    let mut panel = Panel::new(Device::X4Pro);
+    panel.fail_at = Some(after);
+    let input = keys.iter().copied().chain(std::iter::once_with(|| {
+        panic!("read another key after a rejected presentation")
+    }));
+    let error = run(Device::X4Pro, root, &mut panel, input).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(panel.frames.len(), after);
+    panel.frames
+}
+
+#[test]
+fn failed_present_never_commits_an_unseen_book_turn_or_reflow() {
+    let root = card();
+    let state = root.path().join("Sinopia");
+    interrupt(root.path(), &[], 0);
+    assert!(!state.exists());
+
+    let shown = interrupt(root.path(), &[Down, Right], 2);
+    let position = state.join(POSITION);
+    assert_eq!(fs::read_to_string(&position).unwrap(), "2:1:0");
+    assert_eq!(turns(&state), 1);
+
+    let retry = interrupt(root.path(), &[Select, Right, Select], 3);
+    assert_eq!(retry[0], shown[1]);
+    assert!(!state.join("sizes").exists());
+    assert!(!state.join("typography").exists());
+    assert!(!position.with_extension("bak").exists());
+    assert_eq!(turns(&state), 1);
+
+    let mut panel = Panel::new(Device::X4Pro);
+    let keys = [Back, Back, Select, Down, Back, Left, Right, Up, Down];
+    run(Device::X4Pro, root.path(), &mut panel, keys.into_iter()).unwrap();
+    assert_eq!(panel.frames.len(), 10);
+    assert_ne!(panel.frames[1], shown[1]);
+    assert_eq!(panel.frames[2], shown[1]); // Leave the shelf.
+    assert_eq!(panel.frames[5], shown[1]); // Cancel the size draft.
+    assert_eq!(&panel.frames[6..], shown.repeat(2));
+    assert_eq!(turns(&state), 5);
+}
+
+#[test]
+fn dictionary_finishes_before_next_key_and_stops_on_display_failure() {
+    let root = card();
+    let state = root.path().join("Sinopia");
+    fs::create_dir(&state).unwrap();
+    // Three validation batches, one completion frame. Repeated headwords
+    // share their definitions and put "the" in the final batch.
+    let mut index = Vec::new();
+    for (word, offset, size) in
+        std::iter::repeat_n(("harbour", 0u32, 4u32), 129).chain([("the", 4, 7)])
+    {
+        index.extend_from_slice(word.as_bytes());
+        index.push(0);
+        index.extend(offset.to_be_bytes());
+        index.extend(size.to_be_bytes());
+    }
+    let metadata = format!(
+        "StarDict's dict ifo file\nversion=3.0.0\nbookname=Test\nwordcount=130\nidxfilesize={}\nsametypesequence=m\n",
+        index.len()
+    );
+    fs::write(state.join("dictionary.ifo"), metadata).unwrap();
+    fs::write(state.join("dictionary.idx"), index).unwrap();
+    fs::write(state.join("dictionary.dict"), b"PortArticle").unwrap();
+    let loading = interrupt(root.path(), &[Menu, Down, Select], 4);
+    let mut panel = Panel::new(Device::X4Pro);
+    let keys = [Menu, Down, Select, Select, Select, Down, Select, Back];
+    run(Device::X4Pro, root.path(), &mut panel, keys.into_iter()).unwrap();
+    assert_eq!(panel.frames.len(), 10);
+    assert_eq!(panel.frames[..4], loading);
+    assert_ne!(panel.frames[3], panel.frames[4]); // Loading to selection.
+    assert_ne!(panel.frames[4], panel.frames[5]); // Selection to definition.
+    assert_eq!(panel.frames[4], panel.frames[6]);
+    assert_ne!(panel.frames[6], panel.frames[7]); // Next word.
+    assert_ne!(panel.frames[7], panel.frames[8]);
+    assert_eq!(panel.frames[0], panel.frames[9]);
+    assert!(!state.join(POSITION).exists());
+    assert_eq!(turns(&state), 0);
+}
+
+#[test]
+fn failed_import_does_not_masquerade_as_a_successful_sample_boot() {
+    let root = card();
+    fs::write(root.path().join("Books/tide.epub"), b"incomplete").unwrap();
+    let mut panel = Panel::new(Device::X4Pro);
+    let error = run(Device::X4Pro, root.path(), &mut panel, std::iter::empty()).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(panel.frames.is_empty());
+    assert!(!root.path().join("Sinopia").exists());
+}
