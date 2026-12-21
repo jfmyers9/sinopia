@@ -25,11 +25,11 @@ caching is disabled. The example writes six raw frames to stdout.
 
 Use a dedicated, writable state directory. The example overwrites
 `screen.pgm` there on every refresh. From the repository root, open the
-bundled book, turn, increase size, apply and return to the shelf.
+bundled book, turn, visit both tools, increase size and return to the shelf.
 
 ```sh
 state=$(mktemp -d)
-printf '%s\n' select right menu right select back back |
+printf '%s\n' select right up select back up down select back menu right select back back |
   cargo run --locked -p sinopia-kindle --features filesystem --example kindle_library -- pw5 examples "$state"
 printf '%s\n' select |
   cargo run --locked -p sinopia-kindle --features filesystem --example kindle_library -- pw5 examples "$state"
@@ -39,8 +39,26 @@ The second run leaves the resumed page in `$state/screen.pgm`. Replace
 `pw5` with `pw6` or `examples` with a local EPUB directory. For interactive
 use, omit the pipe and enter one lowercase command per line. On the shelf,
 `up`/`down` or `left`/`right` move focus, `select` opens and `back` exits.
-In a book, `back` dismisses Aa first, then returns to the shelf. EOF stops
-on the current frame. Restart to rescan after renames.
+On a reading page, `left` and `right` turn pages. Use `menu` for Aa and
+`up` for reading tools. Inside tools, use `up` and `down` to move and
+`select` to choose. Statistics is first, Dictionary second and Back last.
+Page gestures are ignored while tools are open. Use `back` to dismiss a
+tool or Aa, then `back` again to return to the shelf. EOF keeps the last
+frame. Restart to rescan after renames.
+
+The example logs acknowledged reading events through `Library::on_event`.
+A shelf visit hides the book. Reopening it resumes the session. Displaying
+another book closes the previous session and opens the new one. Exit or
+failure closes the last displayed book. A failed refresh cannot count a turn
+or commit a new size.
+
+The shared tools use the state directory as their root. At the round-six
+base the tracker covers the current session and the dictionary reports
+unavailability. The simulator draws the loading panel, drains validation
+batches synchronously and redraws on completion. It reads the next command
+after validation finishes, so Back can cancel menu selection or dismiss
+the result but cannot interrupt a blocking check. Tools, shelf and book
+reuse one frame. Tool state and validation buffers are additional memory.
 
 The optional `filesystem` feature uses the shared five-file EPUB shelf in
 native directory order. It skips hidden files and subdirectories, groups

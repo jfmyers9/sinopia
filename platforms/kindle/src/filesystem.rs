@@ -1,10 +1,10 @@
 //! Optional host filesystem adapter. No device paths or platform services.
-use super::{End, Error, Host, Profile};
-use alloc::{format, string::ToString};
+use super::{Context, End, Error, Host, Profile, tools::ReadingTools};
+use alloc::{boxed::Box, format, string::ToString};
 use sinopia_core::{
     BookId, Display, EpubError, Frame, Input, ProgressStore, Publication, ReadingPosition,
     TextError,
-    controls::{Command, LibraryRow, draw_library},
+    controls::{Cause, Command, LibraryRow, draw_library},
 };
 use sinopia_reader::Limits;
 use sinopia_storage::{FileProgressStore, FileReader, fat, library::EpubShelf};
@@ -63,6 +63,7 @@ impl Host for FileHost {
 pub struct Library {
     shelf: EpubShelf<5>,
     host: FileHost,
+    tools: ReadingTools,
 }
 
 impl Library {
@@ -71,7 +72,13 @@ impl Library {
         Ok(Self {
             shelf: EpubShelf::open(books, None)?,
             host: FileHost::new(state),
+            tools: ReadingTools::new(state),
         })
+    }
+
+    /// Observe acknowledged reading events in the order delivered to the tools.
+    pub fn on_event(&mut self, observer: impl FnMut(BookId, ReadingPosition, Cause) + 'static) {
+        self.tools.observer = Some(Box::new(observer));
     }
 
     pub fn shelf(&self) -> &EpubShelf<5> {
@@ -148,10 +155,23 @@ impl Library {
         display: &mut D,
         commands: impl IntoIterator<Item = Command>,
     ) -> Result<Option<ReadingPosition>, Error<D::Error, io::Error>> {
+        let result = self.browse(profile, font, limits, display, commands.into_iter());
+        // Includes EOF and errors. Close only the last acknowledged passage.
+        self.tools.close();
+        result
+    }
+
+    fn browse<D: Display>(
+        &mut self,
+        profile: Profile,
+        font: &[u8],
+        limits: &Limits,
+        display: &mut D,
+        mut commands: impl Iterator<Item = Command>,
+    ) -> Result<Option<ReadingPosition>, Error<D::Error, io::Error>> {
         let mut frame = limits
             .frame(profile.width, profile.height)
             .map_err(Error::Frame)?;
-        let mut commands = commands.into_iter();
         let mut last = None;
         let mut message = None;
         let mut redraw = true;
@@ -160,6 +180,7 @@ impl Library {
                 self.draw(&mut frame, font, message.take())
                     .map_err(|e| Error::Book(EpubError::Layout(e)))?;
                 display.present(&frame).map_err(Error::Display)?;
+                self.tools.visibility(true);
             }
             redraw = match commands.next() {
                 None | Some(Command::Back) => break,
@@ -172,7 +193,10 @@ impl Library {
                             font,
                             &mut frame,
                             display,
-                            &mut self.host,
+                            Context {
+                                host: &mut self.host,
+                                tools: Some(&mut self.tools),
+                            },
                             &mut commands,
                         )?;
                         last = Some(anchor);
