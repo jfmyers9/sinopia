@@ -44,6 +44,114 @@ impl Display for Panel {
 }
 
 #[test]
+fn suspended_shelf_tools_and_aa_ignore_buttons_and_touch_before_dispatch() {
+    use sinopia_core::touch::{Direction, Gesture::*};
+    use sinopia_esp32::sdcard::ShelfLabels;
+    use sinopia_reader::Limits;
+
+    let card = Card::new();
+    fs::write(card.0.join("book.epub"), EPUB).unwrap();
+    let mut frame = Limits::embedded().frame(480, 800).unwrap();
+    let mut panel = Panel::default();
+    let mut session = card.open(&frame);
+    let labels = &ShelfLabels::BUTTONS;
+    assert_eq!(
+        session.press(&mut frame, &mut panel, DOWN).unwrap(),
+        Change::Turned
+    );
+    let anchor = session.displayed();
+    let page = checksum(&frame);
+    for (open, button, gesture, awake) in [
+        (HoldMiddle, HoldMiddle, Tap(240, 90), Change::Closed),
+        (
+            Button::Tools,
+            HoldMiddle,
+            Swipe(Direction::Right),
+            Change::Closed,
+        ),
+        (Middle, Button::Tools, Tap(320, 352), Change::Redraw),
+    ] {
+        assert_eq!(
+            session.press(&mut frame, &mut panel, open).unwrap(),
+            Change::Opened
+        );
+        session.suspend_reading();
+        let before = panel.updates;
+        let pixels = checksum(&frame);
+        let draft = session.screen().menu_draft();
+        let totals = session.tools().totals();
+        assert_eq!(
+            session.press(&mut frame, &mut panel, button).unwrap(),
+            Change::None
+        );
+        assert_eq!(
+            session
+                .touch(&mut frame, &mut panel, gesture, labels)
+                .unwrap(),
+            Change::None
+        );
+        assert_eq!(panel.updates, before);
+        assert_eq!(checksum(&frame), pixels);
+        assert_eq!(session.library_open(), open == HoldMiddle);
+        assert_eq!(session.tools().active(), open == Button::Tools);
+        assert_eq!(session.screen().menu_draft(), draft);
+        assert_eq!(session.tools().totals(), totals);
+        assert_eq!(session.displayed(), anchor);
+
+        panel.present(&frame).unwrap();
+        session.resume_reading();
+        assert_eq!(
+            session
+                .touch(&mut frame, &mut panel, gesture, labels)
+                .unwrap(),
+            awake
+        );
+        if open == Middle {
+            assert_eq!(
+                session.press(&mut frame, &mut panel, HoldMiddle).unwrap(),
+                Change::Closed
+            );
+        }
+        assert_eq!(checksum(&frame), page);
+        assert_eq!(session.displayed(), anchor);
+        assert_eq!(session.tools().totals().turns, 1);
+    }
+}
+
+#[test]
+fn suspended_dictionary_poll_keeps_the_pending_result_until_resume() {
+    let card = Card::new();
+    fs::write(card.0.join("book.epub"), EPUB).unwrap();
+    let mut frame = framebuffer().unwrap();
+    let mut panel = Panel::default();
+    let mut session = card.open(&frame);
+    render_screen(session.screen(), &mut frame).unwrap();
+    panel.present(&frame).unwrap();
+    session.presented();
+    // A missing dictionary produces setup guidance on the first poll.
+    for button in [Button::Tools, DOWN, Middle] {
+        session.press(&mut frame, &mut panel, button).unwrap();
+    }
+    assert!(session.tools().loading());
+    session.suspend_reading();
+    let before = panel.updates;
+    assert_eq!(
+        session.poll_tools(&mut frame, &mut panel).unwrap(),
+        Change::None
+    );
+    assert!(session.tools().loading());
+    assert_eq!(panel.updates, before);
+    panel.present(&frame).unwrap();
+    session.resume_reading();
+    assert_eq!(
+        session.poll_tools(&mut frame, &mut panel).unwrap(),
+        Change::Redraw
+    );
+    assert!(!session.tools().loading());
+    assert_eq!(panel.updates, before + 2);
+}
+
+#[test]
 fn touch_opens_an_unfocused_book_only_after_the_display_accepts_it() {
     use sinopia_core::touch::{Direction, Gesture::*};
     use sinopia_esp32::sdcard::ShelfLabels;

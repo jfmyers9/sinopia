@@ -241,6 +241,9 @@ impl<'a> Session<'a> {
     where
         D::Error: core::error::Error + 'static,
     {
+        if !self.policy.accepts_input() {
+            return Ok(Change::None);
+        }
         if self.library_open() {
             return self.browse(frame, display, button, labels);
         }
