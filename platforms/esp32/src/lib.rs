@@ -8,6 +8,8 @@ extern crate std;
 #[cfg(feature = "sdcard")]
 pub mod sdcard;
 pub mod waveshare;
+#[cfg(feature = "sdcard")]
+pub mod x4;
 
 use alloc::{boxed::Box, rc::Rc};
 use sinopia_core::{

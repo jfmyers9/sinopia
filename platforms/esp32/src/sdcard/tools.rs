@@ -36,12 +36,28 @@ impl Session<'_> {
         }
     }
 
-    pub(super) fn close_book(&mut self) {
+    /// Settle the visible interval when the host enters sleep. Suspension
+    /// is independent of whether a shelf, tools panel or Aa hides the page.
+    pub fn suspend_reading(&mut self) {
+        self.displayed_event(Cause::Suspend);
+    }
+
+    /// Call only after the wake repaint succeeds. The same book and any
+    /// open overlay remain active. A failed wake must leave time paused.
+    pub fn resume_reading(&mut self) {
+        self.displayed_event(Cause::Resume);
+    }
+
+    fn displayed_event(&mut self, cause: Cause) {
         // A failed display may have advanced the in-memory reader.
-        if let Some(anchor) = self.displayed.take() {
-            self.tools
-                .event(self.reader().book_id(), anchor, Cause::Close);
+        if let Some(anchor) = self.displayed {
+            self.tools.event(self.reader().book_id(), anchor, cause);
         }
+    }
+
+    pub(super) fn close_book(&mut self) {
+        self.displayed_event(Cause::Close);
+        self.displayed = None;
     }
 
     pub(super) fn press_tools<D: Display>(
