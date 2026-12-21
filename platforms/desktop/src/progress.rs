@@ -1,4 +1,4 @@
-//! Policy for interactive desktop reading. Exports bypass this view entirely.
+//! Desktop adapter for the shared reading session. Exports bypass this view.
 pub mod statistics;
 mod summary;
 use summary::Summary;
@@ -12,6 +12,7 @@ use sinopia_core::{
     BookId, Frame, ProgressStore, Publication, ReadingPosition, View,
     controls::{Cause, Change, Command, ReaderScreen, ReadingEvent},
 };
+use sinopia_reader::{Effects, Refresh, Session};
 use sinopia_storage::{FileProgressStore, FileReader};
 use std::{
     env,
@@ -214,7 +215,7 @@ pub struct ReadingView<'a, S, F> {
     events: F,
     started: Option<Instant>,
     now: Box<dyn Fn() -> Instant + 'a>,
-    occluded: bool,
+    session: Session,
     summary: Option<Summary>,
     dictionary: Option<DictionaryChain>,
     overlay: DictionaryOverlay,
@@ -247,11 +248,13 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             events,
             started: None,
             now: Box::new(Instant::now),
-            occluded: false,
+            session: Session::default(),
             summary: None,
             dictionary: None,
             overlay: DictionaryOverlay::default(),
         };
+        // An explicit CLI start replaces the saved position before Open.
+        // Only subsequent navigation uses the session's save_position effect.
         if explicit_start {
             view.save();
         }
@@ -266,12 +269,39 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
         }
     }
 
+    fn apply(&mut self, change: Change, effects: Effects) -> Change {
+        for cause in effects.events.into_iter().flatten() {
+            self.emit(cause);
+        }
+        if effects.save_position {
+            self.save();
+        }
+        // ReaderScreen already calls the desktop TypeCatalog on Aa apply.
+        // WindowView uses Change to request a redraw or exit the book.
+        if effects.refresh == Refresh::None && change != Change::Exit {
+            Change::None
+        } else {
+            change
+        }
+    }
+
+    fn overlay_changed(&mut self, change: Change) -> Change {
+        let effects = self.session.changed(change);
+        self.apply(change, effects)
+    }
+
     fn emit(&mut self, cause: Cause) {
         let now = (self.now)();
-        if cause == Cause::Open && self.started.is_none() {
+        if cause == Cause::Open {
+            if self.started.is_some() {
+                return;
+            }
             self.started = Some(now);
         }
         let Some(started) = self.started else { return };
+        if cause == Cause::Close {
+            self.started = None;
+        }
         self.events.receive(ReadingEvent {
             book: self.screen.reader().book_id(),
             position: self.screen.anchor(),
@@ -292,21 +322,22 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
 
     fn shortcut(&mut self, key: Shortcut, _: &Frame) -> Change {
         match key {
-            Shortcut::Statistics if !self.dictionary_open() => self.toggle_statistics(),
-            Shortcut::Dictionary if !self.menu_open() && !self.occluded => {
-                self.emit(Cause::Hidden);
+            Shortcut::Statistics => self.toggle_statistics(),
+            Shortcut::Dictionary if self.session.visible() => {
                 if self.dictionary.is_none() {
-                    let Some(chain) = DictionaryChain::from_settings(
+                    self.dictionary = DictionaryChain::from_settings(
                         env::var_os("SINOPIA_DICTIONARIES").as_deref(),
                         env::var_os("SINOPIA_DICTIONARY").as_deref(),
-                    ) else {
-                        return self.overlay.message(
-                            "Set SINOPIA_DICTIONARIES to a path list or SINOPIA_DICTIONARY to one StarDict .ifo file, then restart Sinopia.",
-                        );
-                    };
-                    self.dictionary = Some(chain);
+                    );
                 }
-                self.overlay.open(self.screen.reader())
+                let change = if self.dictionary.is_some() {
+                    self.overlay.open(self.screen.reader())
+                } else {
+                    self.overlay.message(
+                        "Set SINOPIA_DICTIONARIES to a path list or SINOPIA_DICTIONARY to one StarDict .ifo file, then restart Sinopia.",
+                    )
+                };
+                self.overlay_changed(change)
             }
             _ => Change::None,
         }
@@ -314,22 +345,20 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
 
     fn toggle_statistics(&mut self) -> Change {
         if self.summary.take().is_some() {
-            if !self.occluded {
-                self.emit(Cause::Shown);
-            }
-            return Change::Closed;
+            return self.overlay_changed(Change::Closed);
         }
-        if self.screen.menu_open() || self.occluded || self.started.is_none() {
+        if !self.session.visible() || self.started.is_none() {
             return Change::None;
         }
-        // Settle the visible interval before taking the snapshot.
-        self.emit(Cause::Hidden);
+        // Hidden checkpoints the visible interval before the snapshot. If the
+        // sink has no summary, unwind the modal without presenting either state.
+        let change = self.overlay_changed(Change::Opened);
         self.summary = self.events.summary();
         if self.summary.is_none() {
-            self.emit(Cause::Shown);
+            self.overlay_changed(Change::Closed);
             return Change::None;
         }
-        Change::Opened
+        change
     }
 
     fn statistics_title(&self) -> Option<String> {
@@ -347,52 +376,35 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
                 _ => Change::None,
             };
         }
-        let change = if let Some(change) =
+        if let Some(change) =
             self.overlay
                 .command(command, self.screen.reader(), frame, DEFAULT_FONT, |word| {
                     self.dictionary
                         .as_mut()
                         .ok_or(LookupError::Io)?
                         .lookup(word)
-                }) {
-            change
-        } else {
-            self.screen.handle(command, frame).unwrap_or_else(|error| {
+                })
+        {
+            return self.overlay_changed(change);
+        }
+        match self.session.dispatch(&mut self.screen, command, frame) {
+            Ok((change, effects)) => self.apply(change, effects),
+            Err(error) => {
                 eprintln!("sinopia: could not update page: {error}");
                 Change::None
-            })
-        };
-        match change {
-            Change::Turned => {
-                self.emit(Cause::Turn);
-                self.save();
             }
-            Change::Opened if !self.occluded => self.emit(Cause::Hidden),
-            Change::Closed | Change::Reflow => {
-                if change == Change::Reflow {
-                    self.emit(Cause::Reflow);
-                }
-                if !self.occluded {
-                    self.emit(Cause::Shown);
-                }
-            }
-            _ => {}
         }
-        change
     }
 
     fn lifecycle(&mut self, cause: Cause) {
-        if matches!(cause, Cause::Hidden | Cause::Shown) {
-            let hidden = cause == Cause::Hidden;
-            if hidden == self.occluded {
-                return;
+        match cause {
+            Cause::Hidden | Cause::Shown => {
+                if let Some(event) = self.session.set_occluded(cause == Cause::Hidden) {
+                    self.emit(event);
+                }
             }
-            self.occluded = hidden;
-            if self.menu_open() {
-                return;
-            }
+            _ => self.emit(cause),
         }
-        self.emit(cause);
     }
 
     fn draw(&self, frame: &mut Frame) {
@@ -654,6 +666,200 @@ mod tests {
                 Cause::Close
             ]
         );
+    }
+
+    #[derive(Default)]
+    struct TestSink {
+        log: Vec<ReadingEvent>,
+        summary_available: bool,
+    }
+
+    impl EventSink for TestSink {
+        fn receive(&mut self, event: ReadingEvent) {
+            self.log.push(event);
+        }
+
+        fn summary(&self) -> Option<Summary> {
+            // The snapshot must include the visible interval up to this key.
+            assert_eq!(self.log.last().unwrap().cause, Cause::Hidden);
+            self.summary_available
+                .then(|| Summary::new(Default::default(), false))
+        }
+    }
+
+    fn trace_view(frame: &Frame, explicit: bool) -> ReadingView<'static, Writes, TestSink> {
+        let text = include_str!("../tests/fixtures/the-tide-clock.txt");
+        let reader = TextReader::new(text, DEFAULT_FONT, frame, TextStyle::new(24)).unwrap();
+        let mut screen = ReaderScreen::new(reader, DEFAULT_FONT, 24);
+        assert!(
+            screen
+                .restore(ReadingPosition {
+                    chapter: None,
+                    byte_offset: 12,
+                })
+                .unwrap()
+        );
+        ReadingView::new(
+            screen,
+            Some(Writes::default()),
+            explicit,
+            None,
+            TestSink::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn session_orders_reflow_visibility_and_lifecycle_from_an_explicit_start() {
+        use Command::*;
+        use std::{cell::Cell, time::Duration};
+        let frame = sinopia_reader::Limits::embedded().frame(480, 800).unwrap();
+        let millis = Cell::new(100);
+        let origin = Instant::now();
+        let mut view = trace_view(&frame, true);
+        view.now = Box::new(|| origin + Duration::from_millis(millis.get()));
+        let start = view.screen.anchor();
+        assert_eq!(view.store.as_ref().unwrap().0, [start]);
+        assert!(view.events.log.is_empty());
+
+        view.lifecycle(Cause::Open);
+        millis.set(110);
+        view.lifecycle(Cause::Open);
+        assert_eq!(view.command(Left, &frame), Change::None);
+        assert_eq!(view.command(Menu, &frame), Change::Opened);
+        view.lifecycle(Cause::Hidden);
+        view.lifecycle(Cause::Hidden);
+        view.command(Right, &frame);
+        millis.set(120);
+        assert_eq!(view.command(Select, &frame), Change::Reflow);
+        assert!(!view.session.visible());
+        millis.set(130);
+        view.lifecycle(Cause::Shown);
+        view.lifecycle(Cause::Shown);
+        millis.set(140);
+        view.command(Menu, &frame);
+        view.command(Left, &frame);
+        millis.set(150);
+        assert_eq!(view.command(Select, &frame), Change::Reflow);
+        assert_eq!(view.screen.anchor(), start);
+        millis.set(160);
+        assert_eq!(view.command(Right, &frame), Change::Turned);
+        let next = view.screen.anchor();
+        assert_ne!(start, next);
+        millis.set(170);
+        view.lifecycle(Cause::Suspend);
+        millis.set(300);
+        view.lifecycle(Cause::Resume);
+        assert_eq!(view.command(Back, &frame), Change::Exit);
+        millis.set(305);
+        view.lifecycle(Cause::Close);
+        view.lifecycle(Cause::Close);
+
+        assert_eq!(view.store.unwrap().0, [start, next]);
+        let trace = view
+            .events
+            .log
+            .iter()
+            .map(|event| (event.cause, event.elapsed.as_millis(), event.position))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            trace,
+            [
+                (Cause::Open, 0, start),
+                (Cause::Hidden, 10, start),
+                (Cause::Reflow, 20, start),
+                (Cause::Shown, 30, start),
+                (Cause::Hidden, 40, start),
+                (Cause::Reflow, 50, start),
+                (Cause::Shown, 50, start),
+                (Cause::Turn, 60, next),
+                (Cause::Suspend, 70, next),
+                (Cause::Resume, 200, next),
+                (Cause::Close, 205, next),
+            ]
+        );
+    }
+
+    #[test]
+    fn session_recovers_from_no_summary_and_tracks_each_modal_through_occlusion() {
+        let frame = sinopia_reader::Limits::embedded().frame(800, 480).unwrap();
+        let mut view = trace_view(&frame, false);
+        let anchor = view.screen.anchor();
+        assert_eq!(view.toggle_statistics(), Change::None);
+        view.lifecycle(Cause::Open);
+        assert_eq!(view.toggle_statistics(), Change::None);
+        assert!(!view.menu_open());
+        assert!(view.session.visible());
+
+        // An available summary with zero totals still opens and consumes input.
+        view.events.summary_available = true;
+        assert_eq!(view.toggle_statistics(), Change::Opened);
+        assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::None);
+        view.lifecycle(Cause::Hidden);
+        assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+        assert!(!view.session.visible());
+        assert_eq!(view.toggle_statistics(), Change::None);
+        assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::None);
+        view.lifecycle(Cause::Shown);
+
+        let fixture = DictionaryFixture::new();
+        view.dictionary =
+            Some(open_dictionary(&fixture.write("Test", &[("the", b"Article")])).unwrap());
+        assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::Opened);
+        assert_eq!(view.toggle_statistics(), Change::None);
+        assert_eq!(view.command(Command::Select, &frame), Change::Redraw);
+        view.lifecycle(Cause::Hidden);
+        view.lifecycle(Cause::Shown);
+        assert!(!view.session.visible());
+        assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+        assert!(view.session.visible());
+        view.lifecycle(Cause::Close);
+        assert_eq!(view.screen.anchor(), anchor);
+        assert!(view.store.unwrap().0.is_empty());
+        assert_eq!(
+            view.events
+                .log
+                .iter()
+                .map(|event| event.cause)
+                .collect::<Vec<_>>(),
+            [
+                Cause::Open,
+                Cause::Hidden,
+                Cause::Shown,
+                Cause::Hidden,
+                Cause::Shown,
+                Cause::Hidden,
+                Cause::Shown,
+                Cause::Close,
+            ]
+        );
+    }
+
+    #[test]
+    fn session_modal_dispatch_needs_no_heap_after_open() {
+        let frame = sinopia_reader::Limits::embedded().frame(800, 480).unwrap();
+        let reader = TextReader::new("Book", DEFAULT_FONT, &frame, TextStyle::new(24)).unwrap();
+        let mut view = ReadingView::new(
+            ReaderScreen::new(reader, DEFAULT_FONT, 24),
+            Some(Writes::default()),
+            false,
+            None,
+            |_| {},
+        )
+        .unwrap();
+        view.lifecycle(Cause::Open);
+        // Measure only dispatch and visibility with a no-op sink, excluding
+        // frame and reader construction, rendering, reflow and filesystem I/O.
+        let usage = allocation_counter::measure(|| {
+            for _ in 0..1024 {
+                assert_eq!(view.command(Command::Menu, &frame), Change::Opened);
+                view.lifecycle(Cause::Hidden);
+                assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+                view.lifecycle(Cause::Shown);
+            }
+        });
+        assert_eq!(usage.count_total, 0);
+        assert!(view.store.unwrap().0.is_empty());
     }
 
     struct DictionaryFixture(PathBuf);
