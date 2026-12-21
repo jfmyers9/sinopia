@@ -905,10 +905,11 @@ fn bookorbit_review_rechecks_before_pushing_over_desktop_http() {
         chapter: Some(0),
         byte_offset: 54,
     };
+    let book = sinopia_core::Publication::open(EPUB).unwrap();
     let local = sync::Local {
         document: document.clone(),
         position,
-        whole_book_fraction: 0.03,
+        whole_book_fraction: sync::whole_book_fraction(&book, position).unwrap(),
         modified: 100,
     };
     let map = sync::Passages {
