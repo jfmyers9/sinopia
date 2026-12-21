@@ -15,9 +15,9 @@ use alloc::{
 use library::Browser;
 pub use library::Shelf;
 use sinopia_core::{
-    BookId, Display, EpubError, Frame, ProgressStore, Publication, ReadingPosition, TextError,
-    TextReader, TextStyle,
-    controls::{Change, ReaderScreen, TypeCatalog, TypeLabels, TypeSettings},
+    BookId, Display, EpubError, Frame, ProgressStore, Publication, ReadingPosition, TextReader,
+    TextStyle,
+    controls::{Change, ReaderScreen, TypeLabels, TypeSettings},
 };
 use sinopia_device::{
     Tools,
@@ -357,27 +357,15 @@ fn open_chapter(
     settings: TypeSettings,
     legacy_size: u16,
 ) -> core::result::Result<ReaderScreen<'static>, EpubError> {
-    let layout = |settings: TypeSettings| {
-        let font = FONTS
-            .font_bytes(settings.font)
-            .ok_or(EpubError::Layout(TextError::InvalidFont))?;
-        let reader =
-            TextReader::from_publication(book.clone(), chapter, font, frame, settings.style)?;
-        Ok(ReaderScreen::with_typography(reader, &FONTS, settings))
-    };
-    let fallback = TypeSettings {
-        font: 0,
-        style: TextStyle::new(legacy_size),
-    };
-    // A valid record from a larger panel may not fit. Retry the same
-    // chapter at the known size before checking its saved source anchor.
-    if settings != fallback && SIZES.contains(&settings.style.font_size) {
-        match layout(settings) {
-            Err(EpubError::Layout(_)) => (),
-            result => return result,
+    let settings = if SIZES.contains(&settings.style.font_size) {
+        settings
+    } else {
+        TypeSettings {
+            font: 0,
+            style: TextStyle::new(legacy_size),
         }
-    }
-    layout(fallback)
+    };
+    FONTS.open(book, chapter, frame, settings, DEFAULT_SIZE)
 }
 
 #[cfg(test)]

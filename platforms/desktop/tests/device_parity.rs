@@ -210,3 +210,101 @@ fn both_readers_show_the_same_definition_and_reopen_at_the_only_turn() {
     );
     assert_eq!(simulator.0.last(), Some(&enlarged));
 }
+
+// Precompute the page from the exact source location in the chosen face,
+// independently of the menu, records and display adapters.
+fn sans_reference(anchor: sinopia_core::ReadingPosition) -> u32 {
+    use sinopia_core::{Publication, TextStyle, View};
+    use sinopia_device::typography::SANS;
+    let mut frame = framebuffer().unwrap();
+    let source = include_bytes!("../../../examples/the-tide-clock.epub");
+    let book = Publication::with_limits(&source[..], Limits::embedded().epub).unwrap();
+    let mut reader = TextReader::from_publication(
+        book.into(),
+        anchor.chapter.unwrap() as usize,
+        SANS,
+        &frame,
+        TextStyle {
+            font_size: 25,
+            margin: 30,
+            line_gap: 7,
+        },
+    )
+    .unwrap();
+    assert!(reader.try_restore_position(anchor).unwrap());
+    reader.render(&mut frame);
+    checksum(&frame)
+}
+
+#[test]
+fn customized_type_survives_cancellation_and_restart_on_both_hosts() {
+    let card = fixture();
+    let kindle = fixture();
+    let sd = card.path().join("Sinopia");
+    let state = kindle.path().join("state");
+    let books = kindle.path().join("Books");
+    let mut frame = framebuffer().unwrap();
+    let mut panel = Panel::default();
+    let mut session = Session::open(Some(card.path()), &frame, |_| {}).unwrap();
+    assert!(session.path().is_some());
+    render_screen(session.screen(), &mut frame).unwrap();
+    panel.present(&frame).unwrap();
+    session.presented();
+    let up = Button::Page(Input::Previous);
+    let down = Button::Page(Input::Next);
+    let field = Button::Tools;
+    session.press(&mut frame, &mut panel, down).unwrap();
+    let anchor = session.screen().anchor();
+    let id = session.reader().book_id();
+    let record = format!("{id}.position");
+    let saved = fs::read(sd.join(&record)).unwrap();
+    let serif = checksum(&frame);
+    let expected = sans_reference(anchor);
+    assert_ne!(serif, expected);
+    // Size +1, switch face, margin -1 and line gap +1, then apply.
+    for key in [Middle, down, field, down, field, up, field, down, Middle] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+    }
+    assert_eq!(session.screen().anchor(), anchor);
+    assert_eq!(checksum(&frame), expected);
+    for key in [Middle, field, down, HoldMiddle] {
+        session.press(&mut frame, &mut panel, key).unwrap();
+    }
+    assert_eq!(checksum(&frame), expected);
+    drop(session);
+    let reopened = Session::open(Some(card.path()), &frame, |_| {}).unwrap();
+    assert_eq!(reopened.screen().anchor(), anchor);
+    render_screen(reopened.screen(), &mut frame).unwrap();
+    assert_eq!(checksum(&frame), expected);
+
+    for keys in [
+        &[
+            Select, Right, Menu, Right, Down, Right, Down, Left, Down, Right, Select, Menu, Down,
+            Right, Back,
+        ][..],
+        &[Select],
+    ] {
+        let mut display = Panel::default();
+        let mut library = Library::open(&books, &state).unwrap();
+        assert_eq!(
+            library
+                .run(
+                    PROFILE,
+                    FONT,
+                    &Limits::embedded(),
+                    &mut display,
+                    keys.iter().copied()
+                )
+                .unwrap(),
+            Some(anchor)
+        );
+        assert_eq!(display.0.last(), Some(&expected));
+    }
+    for root in [&sd, &state] {
+        assert_eq!(fs::read(root.join(&record)).unwrap(), saved);
+        assert!(!root.join(&record).with_extension("bak").exists());
+        let mut tools = Tools::new(Some(root));
+        tools.event(id, anchor, Cause::Open);
+        assert_eq!(tools.totals().turns, 1);
+    }
+}
