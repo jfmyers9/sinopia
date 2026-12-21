@@ -1,4 +1,4 @@
-//! Browser bridge. The font lives in the module, the text belongs to the
+//! Browser bridge. Both fonts live in the module, the text belongs to the
 //! reader, and each returned pixel buffer is a snapshot safe across WASM calls.
 mod dictionary;
 mod statistics;
@@ -13,7 +13,12 @@ use sinopia_storage::{MemoryReader, WebCache, WebStorage, record};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
-const FONT: &[u8] = include_bytes!("../../desktop/assets/fonts/LiberationSerif-Regular.ttf");
+fn font(face: Option<&str>) -> &'static [u8] {
+    match face {
+        Some("sans") => include_bytes!("../../desktop/assets/fonts/LiberationSans-Regular.ttf"),
+        _ => include_bytes!("../../desktop/assets/fonts/LiberationSerif-Regular.ttf"),
+    }
+}
 
 #[wasm_bindgen]
 pub struct Reader {
@@ -57,6 +62,10 @@ impl Reader {
     }
 
     #[wasm_bindgen(constructor)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "append optional face to the existing JS API"
+    )]
     pub fn new(
         text: String,
         width: u16,
@@ -65,6 +74,7 @@ impl Reader {
         margin: u16,
         gap: u16,
         inset: u16,
+        face: Option<String>,
     ) -> Result<Reader, JsError> {
         let frame = Frame::new(width, height, 8 * 1024 * 1024)?;
         let style = TextStyle {
@@ -73,7 +83,8 @@ impl Reader {
             line_gap: gap,
         };
 
-        let book = TextReader::with_first_page_inset(text, FONT, &frame, style, inset)?;
+        let book =
+            TextReader::with_first_page_inset(text, font(face.as_deref()), &frame, style, inset)?;
         Ok(Self::from_layout(book, frame))
     }
 
@@ -277,6 +288,10 @@ impl EpubBook {
         }))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "append optional face to the existing JS API"
+    )]
     pub fn layout(
         &self,
         width: u16,
@@ -285,6 +300,7 @@ impl EpubBook {
         margin: u16,
         gap: u16,
         chapter: Option<usize>,
+        face: Option<String>,
     ) -> Result<Reader, JsError> {
         let frame = Frame::new(width, height, 8 * 1024 * 1024)?;
         let style = TextStyle {
@@ -295,7 +311,7 @@ impl EpubBook {
         let book = TextReader::from_publication(
             self.0.clone(),
             chapter.unwrap_or(0),
-            FONT,
+            font(face.as_deref()),
             &frame,
             style,
         )?;

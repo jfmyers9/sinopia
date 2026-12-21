@@ -37,6 +37,36 @@ test('WASM matches every desktop X4 Pro page byte for byte', () => {
   reader.free();
 });
 
+test('both formats match desktop Sans at X4 Pro geometry and fall back to the original Serif', () => {
+  for (const ext of ['txt', 'epub']) {
+    const path = 'examples/the-tide-clock.' + ext;
+    const source = readFileSync(path);
+    const epub = ext === 'epub' ? new EpubBook(source) : undefined;
+    function pixels(face, margin = 2) {
+      const reader = epub
+        ? epub.layout(480, 800, 24, margin, 9, 0, face)
+        : new Reader(source.toString(), 480, 800, 24, margin, 9, 0, face);
+      const frame = Buffer.from(reader.render());
+      reader.free();
+      return frame;
+    }
+    const original = pixels();
+    assert.ok(original.equals(pixels('serif')));
+    assert.ok(original.equals(pixels('missing')));
+    const sans = pixels('sans');
+    assert.ok(!sans.equals(original));
+    const wide = pixels('sans', 48);
+    assert.ok(!wide.equals(sans));
+    const pgm = execFileSync('cargo', [
+      'run', '--quiet', '--locked', '-p', 'sinopia', '--no-default-features',
+      '--', path, '--profile', 'x4-pro', '--font', 'platforms/desktop/assets/fonts/LiberationSans-Regular.ttf',
+      '--font-size', '24', '--margin', '48', '--line-gap', '9', '--page', '1', '--output', '-',
+    ]);
+    assert.ok(pgm.equals(Buffer.concat([Buffer.from('P5\n480 800\n255\n'), wide])), ext);
+    epub?.free();
+  }
+});
+
 test('reflow locates a UTF-8 byte across different page geometries', () => {
   const text = 'Été sur la côte.\r\n'.repeat(120);
   const wide = new Reader(text, 800, 480, 30, 30, 6, 0);
