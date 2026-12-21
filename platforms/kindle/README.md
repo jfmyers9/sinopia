@@ -48,6 +48,23 @@ damaged index. All fixtures are generated locally.
 | pw5 | 1236 × 1648 | 42 px | 2,036,928 | 255,440 |
 | pw6 | 1264 × 1680 | 44 px | 2,123,520 | 265,440 |
 
+## Paperwhite simulator gestures
+
+The [desktop simulator](../../docs/simulator.md) sends logical framebuffer
+gestures and buttons to `Library::run_inputs` on PW5 and PW6. Hosts classify
+contacts before sending `Event::Touch`. The stdin example and command-only
+`Library::run` remain available.
+
+* Tap a visible book to open it or hold its row for actions. Tap an action
+  to choose it. Swipe up or left to move to the next book, down or right
+  for the previous book.
+* While reading, tap the left or right third to turn back or forward.
+  Swipe left to advance or right to go back. In the middle third, tap
+  the top quarter for Tools, the bottom quarter for the shelf or the
+  center for Aa. A hold sends the word coordinates to the dictionary tool.
+* In Aa, tap the left or right half of a setting to adjust it, then
+  tap Apply or Cancel. Gestures on an open panel stay within that panel.
+
 ## Try the directory library
 
 Use a dedicated, writable state directory. The example overwrites

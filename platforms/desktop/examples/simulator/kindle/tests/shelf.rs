@@ -1,5 +1,6 @@
 use super::*;
 use sinopia_core::controls::{Command, LibraryRow, draw_library};
+use sinopia_core::touch::{Direction, Gesture};
 use sinopia_kindle::{PW5, PW6, filesystem::Library};
 use sinopia_reader::Limits;
 
@@ -63,7 +64,15 @@ fn shelf_shortcut_and_empty_instructions_follow_host_support() -> io::Result<()>
             footer,
         )
         .unwrap();
-        run(device, root.path(), &mut panel, [Select, Back].into_iter())?;
+        // The placeholder looks like a row but is never a selectable book.
+        let keys = [
+            Touch(Gesture::Tap(600, 250)),
+            Touch(Gesture::Hold(600, 250)),
+            Touch(Gesture::Swipe(Direction::Up)),
+            Select,
+            Back,
+        ];
+        run(device, root.path(), &mut panel, keys.into_iter())?;
         assert_eq!(panel.shown, 5);
         assert!(panel.last == expected.pixels(), "{device:?} empty shelf");
         assert_eq!(fs::read_dir(root.path().join("Sinopia"))?.count(), 0);
