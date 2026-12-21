@@ -60,7 +60,7 @@ fn browse(
     if matches!(target, ImportTarget::Device) {
         writeln!(
             output,
-            "Device import checks embedded limits and paginates each book before saving."
+            "Device import checks the first page in Sans and Serif, then paginates the book in Serif."
         )?;
     }
     loop {

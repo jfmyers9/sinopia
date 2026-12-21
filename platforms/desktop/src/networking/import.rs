@@ -96,22 +96,32 @@ fn validate(source: &ValidationReader<'_, '_>) -> Result<(), Error> {
 }
 
 fn validate_device(source: &ValidationReader<'_, '_>) -> Result<(), Error> {
-    const FONT: &[u8] = include_bytes!("../../assets/fonts/LiberationSerif-Regular.ttf");
+    const SERIF: &[u8] = include_bytes!("../../assets/fonts/LiberationSerif-Regular.ttf");
+    const SANS: &[u8] = include_bytes!("../../assets/fonts/LiberationSans-Regular.ttf");
     let limits = Limits::embedded();
     let book =
         Publication::with_limits(source, limits.epub).map_err(|_| Error::DeviceIncompatible)?;
+    let book = Rc::new(book);
     source.operation.remaining()?;
     let mut frame = limits
         .frame(480, 800)
         .map_err(|_| Error::DeviceIncompatible)?;
-    let mut reader =
-        TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(24))
-            .map_err(|_| Error::DeviceIncompatible)?;
-    source.operation.remaining()?;
-    reader.render(&mut frame);
-    if reader.page_text().trim().is_empty() || frame.pixels().iter().all(|&byte| byte == 255) {
-        return Err(Error::DeviceIncompatible);
-    }
+    let mut first_page = |font: &'static [u8]| {
+        source.operation.remaining()?;
+        let reader =
+            TextReader::from_publication(book.clone(), 0, font, &frame, TextStyle::new(24))
+                .map_err(|_| Error::DeviceIncompatible)?;
+        source.operation.remaining()?;
+        reader.render(&mut frame);
+        if reader.page_text().trim().is_empty() || frame.pixels().iter().all(|&byte| byte == 255) {
+            return Err(Error::DeviceIncompatible);
+        }
+        Ok(reader)
+    };
+    // Each render clears the same frame. Keep only the default face's
+    // reader for the remaining pages, with one shared archive read budget.
+    drop(first_page(SANS)?);
+    let mut reader = first_page(SERIF)?;
     drop(frame);
 
     // Finish decoding every linear item, including CRC checks. Collecting

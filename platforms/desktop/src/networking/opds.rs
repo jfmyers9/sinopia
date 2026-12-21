@@ -210,8 +210,8 @@ impl Catalog {
         )
     }
 
-    /// Device staging uses embedded package limits, renders the first
-    /// readable page and walks the spine with the streaming reader.
+    /// Device staging checks first-page ink with both bundled faces under
+    /// embedded limits, then walks the remaining spine once with Serif.
     pub fn import_for(
         &self,
         target: ImportTarget,

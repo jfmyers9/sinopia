@@ -132,22 +132,26 @@ For a single download use
 `Catalog::import_for(ImportTarget::Device, &link.url, library, basename, &cancel)`.
 Before publishing, the importer reads the open temporary file under
 [`Limits::embedded()` package limits](architecture.md#memory-limits).
-It skips empty spine items, lays out the first readable page with the
-bundled Liberation Serif at 24 pixels and requires text and visible ink
-on a 480 × 800 Mono1 frame. It releases that 48,000-byte frame and advances
-through the remaining pages to check layout, decoding and chapter CRCs.
-Only the first page is rendered. The reader streams chapters up to 8 MiB
-each, including chapters over the 64 KiB whole-chapter collection limit.
+It skips empty spine items and renders the first readable page at 24 pixels
+with each bundled face. Both Liberation Sans and Liberation Serif must
+produce nonblank text and visible ink. The importer drops the Sans reader
+before opening the default Serif reader, reusing one 480 × 800 Mono1
+frame (48,000 bytes). It then releases the frame and advances through
+the remaining pages once in Serif to check layout, decoding and chapter
+CRCs. The reader streams chapters up to 8 MiB each, including chapters
+over the 64 KiB whole-chapter collection limit.
 
-Validation checks the shared deadline and cancellation between pages
-and on archive reads. The 256 MiB archive-read budget counts bytes read
-from the file. Large books may exhaust the import deadline during layout.
+Validation checks cancellation and the shared deadline between faces,
+between pages and on archive reads. Both layouts share the same 256 MiB
+archive-read budget, including repeated reads of the opening page.
+Large books may exhaust the import deadline during layout.
 On failure, the menu reports the error and the temporary file is removed.
 An existing destination, including a symlink, is never replaced.
 
-This checks one reference layout. Other screen sizes, fonts, glyph coverage,
-optional navigation, non-spine assets, hardware memory and card filesystems
-remain unverified. Staging uses no saved paths, progress, settings or caches.
+Only the first page is rendered. Later Sans pages, other screen sizes,
+custom typography, glyph coverage, optional navigation, non-spine assets,
+hardware memory and card filesystems remain unverified.
+Staging uses no saved paths, progress, settings or caches.
 It leaves copying the file to the device as a separate step.
 
 ### Handoff to KOSync (C)
@@ -218,7 +222,9 @@ hostname, and downgrade rejection.
 Device tests use Python 3's standard `zipfile` module to repack the fixture.
 They cover excessive package metadata, an oversized grapheme, a malformed
 later chapter, an empty leading item and a destination created during
-download. The long-chapter test allows 384 KiB of peak live Rust heap on
+download. Two more fixtures fit a single letter on the first page in only
+one face each. Device staging rejects both and ordinary import accepts both.
+The long-chapter test allows 384 KiB of peak live Rust heap on
 the importing thread for 540,000 bytes of expanded text. This fixture
 measurement includes the frame and excludes fixture generation, client
 construction, the server thread, TLS, static font bytes and stack space.

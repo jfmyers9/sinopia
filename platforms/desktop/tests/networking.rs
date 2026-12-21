@@ -206,6 +206,12 @@ with zipfile.ZipFile(sys.argv[2]) as src, zipfile.ZipFile(blob, "w") as dst:
         if case == "metadata" and entry.filename.endswith(".opf"):
             data += b" " * (256 * 1024)
         if entry.filename.endswith("part 1.xhtml"):
+            if case in ("serif-only", "sans-only"):
+                # Leave one line with just enough room for a single letter
+                # in one face. Zero-width spaces keep both pages nonempty.
+                tail = "\u200as" if case == "serif-only" else "\u2009f"
+                text = "\u200b<br/>" * 21 + "\u2003" * 17 + tail
+                data = f"<html><body>{text}</body></html>".encode()
             if case == "layout":
                 data = ("<html><body>a" + "\u0301" * 17000 + "</body></html>").encode()
             if case == "stream":
@@ -231,6 +237,51 @@ sys.stdout.buffer.write(blob.getvalue())
         String::from_utf8_lossy(&output.stderr)
     );
     output.stdout
+}
+
+#[test]
+fn device_import_requires_ink_in_each_bundled_face() {
+    use sinopia_core::{Publication, TextReader, TextStyle, View};
+    use std::rc::Rc;
+
+    const SERIF: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
+    for (case, expected) in [("serif-only", [true, false]), ("sans-only", [false, true])] {
+        let bytes = device_fixture(case);
+        // Confirm which font wraps the only visible letter onto page two.
+        // Removing either face from validation must fail one of these cases.
+        let limits = sinopia_reader::Limits::embedded();
+        let ink = [SERIF, sinopia_device::typography::SANS].map(|font| {
+            let book = Publication::with_limits(bytes.as_slice(), limits.epub).unwrap();
+            let mut frame = limits.frame(480, 800).unwrap();
+            let reader =
+                TextReader::from_publication(Rc::new(book), 0, font, &frame, TextStyle::new(24))
+                    .unwrap();
+            assert!(!reader.page_text().trim().is_empty());
+            reader.render(&mut frame);
+            frame.pixels().iter().any(|&byte| byte != 255)
+        });
+        assert_eq!(ink, expected, "{case}");
+
+        let server = Server::fixture(move |_, stream| respond(stream, "200 OK", "", &bytes));
+        let catalog = server.catalog(CatalogLimits::default());
+        let directory = tempdir().unwrap();
+        let url = server.url("/book");
+        let cancel = Cancellation::default();
+        let name = "Test.epub";
+        let result =
+            catalog.import_for(ImportTarget::Device, &url, directory.path(), name, &cancel);
+        assert!(
+            matches!(result, Err(Error::DeviceIncompatible)),
+            "{case}: {result:?}"
+        );
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+        assert!(
+            catalog
+                .import(&url, directory.path(), name, &cancel)
+                .unwrap()
+                .is_file()
+        );
+    }
 }
 
 #[test]
