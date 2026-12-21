@@ -5,26 +5,28 @@ use sinopia_core::{Frame, TextReader, TextStyle, View};
 use std::io;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 
-type Button = (Key, &'static str);
+// Relative widths leave the SD Next target over the midpoint and reserve
+// room for the full service name even at the smallest window size.
+type Button = (Key, &'static str, usize);
 const SD: &[Button] = &[
-    (Key::Up, "Prev"),
-    (Key::Select, "Select"),
-    (Key::Down, "Next"),
-    (Key::Back, "Back"),
-    (Key::Menu, "Tools"),
+    (Key::Up, "Prev", 6),
+    (Key::Select, "Select", 6),
+    (Key::Down, "Next", 10),
+    (Key::Back, "Back", 5),
+    (Key::Menu, "Tools", 5),
     #[cfg(feature = "networking")]
-    (Key::Connect, "Connect"),
+    (Key::Connect, "BookOrbit", 8),
 ];
 const KINDLE: &[Button] = &[
-    (Key::Left, "Left"),
-    (Key::Up, "Up"),
-    (Key::Select, "Select"),
-    (Key::Down, "Down"),
-    (Key::Right, "Right"),
-    (Key::Back, "Back"),
-    (Key::Menu, "Menu"),
+    (Key::Left, "Left", 5),
+    (Key::Up, "Up", 5),
+    (Key::Select, "Select", 5),
+    (Key::Down, "Down", 5),
+    (Key::Right, "Right", 5),
+    (Key::Back, "Back", 5),
+    (Key::Menu, "Menu", 5),
     #[cfg(feature = "networking")]
-    (Key::Connect, "Connect"),
+    (Key::Connect, "BookOrbit", 8),
 ];
 
 pub(super) struct Layout {
@@ -45,14 +47,25 @@ impl Layout {
         }
     }
 
+    fn edge(&self, index: usize) -> usize {
+        if !cfg!(feature = "networking") {
+            return (self.width * index).div_ceil(self.buttons.len());
+        }
+        let units = |buttons: &[Button]| buttons.iter().map(|b| b.2).sum::<usize>();
+        (self.width * units(&self.buttons[..index])).div_ceil(units(self.buttons))
+    }
+
     pub fn hit(&self, point: PhysicalPosition<f64>) -> Option<Key> {
         if !(0.0..self.width as f64).contains(&point.x)
             || !((self.height - self.bar) as f64..self.height as f64).contains(&point.y)
         {
             return None;
         }
-        let index = point.x as usize * self.buttons.len() / self.width;
-        Some(self.buttons[index].0)
+        self.buttons
+            .iter()
+            .enumerate()
+            .find(|(i, _)| point.x < self.edge(i + 1) as f64)
+            .map(|(_, button)| button.0)
     }
 
     pub fn draw(
@@ -87,11 +100,13 @@ impl Layout {
             *labels = Labels::new(self.buttons, size)?;
         }
         let gap = usize::from(size / 6);
-        for (index, &(key, _)) in self.buttons.iter().enumerate() {
-            let left = (width * index).div_ceil(count) + gap;
-            let right = (width * (index + 1)).div_ceil(count) - gap;
+        for (index, &(key, _, _)) in self.buttons.iter().enumerate() {
+            let left = self.edge(index) + gap;
+            let right = self.edge(index + 1) - gap;
             let color = if hover == Some(key) {
                 0x346b65
+            } else if key == Key::Connect {
+                0x196055
             } else if key == Key::Select {
                 0x2b4948
             } else {
@@ -135,11 +150,12 @@ impl Labels {
             line_gap: 0,
         };
         let mut masks = Vec::with_capacity(buttons.len());
-        for &(_, text) in buttons {
+        for &(_, text, _) in buttons {
             let mut mask =
-                Frame::new(4 * size, size * 5 / 4, 4 * 48 * 60).map_err(io::Error::other)?;
+                Frame::new(5 * size, size * 5 / 4, 5 * 48 * 60).map_err(io::Error::other)?;
             let reader = TextReader::new(text, sinopia_fonts::SANS, &mask, style)
                 .map_err(io::Error::other)?;
+            debug_assert_eq!(reader.page_text(), text);
             reader.render(&mut mask);
             let width = (0..mask.width())
                 .rfind(|&x| (0..mask.height()).any(|y| mask.gray_at(x, y) < 255))

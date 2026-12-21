@@ -7,6 +7,10 @@ use winit::dpi::PhysicalPosition;
 fn shortcuts_match_the_device_buttons() {
     use NamedKey::*;
     for device in [Device::X4Pro, Device::Waveshare, Device::Pw5, Device::Pw6] {
+        assert_eq!(
+            title(device, false).contains("C BookOrbit"),
+            cfg!(feature = "networking")
+        );
         let press = |key| keyboard(device, &LogicalKey::Named(key));
         assert_eq!(press(ArrowUp), Some(Action::Press(Key::Up)));
         assert_eq!(press(ArrowDown), Some(Action::Press(Key::Down)));
@@ -64,9 +68,9 @@ fn toolbar_hit_testing_and_labels_follow_physical_pixels_on_resize() {
         (Device::Pw6, kindle),
     ] {
         let mut labels = Labels::default();
-        for scale in [1, 2, 3] {
-            let width = 423 * scale;
-            let height = 540 * scale;
+        for (base, scale) in [(336, 1), (423, 1), (480, 1), (423, 2), (423, 3)] {
+            let width = base * scale;
+            let height = if base == 480 { 856 } else { 540 * scale };
             let size = PhysicalSize::new(width as u32, height as u32);
             let layout = Layout::new(device, size, scale as f64);
             let hit = |x, y| layout.hit(PhysicalPosition::new(x, y));
@@ -79,9 +83,18 @@ fn toolbar_hit_testing_and_labels_follow_physical_pixels_on_resize() {
             assert_eq!(hit(-1.0, top as f64), None);
             assert_eq!(hit(width as f64, top as f64), None);
             assert_eq!(hit(0.0, height as f64), None);
+            if !device.is_kindle() {
+                assert_eq!(hit(width as f64 / 2.0, top as f64 + 30.0), Some(Down));
+            }
+            let mut left = 0;
             for (index, key) in keys.iter().enumerate() {
-                let left = (width * index).div_ceil(keys.len());
-                let right = (width * (index + 1)).div_ceil(keys.len());
+                let right = (left..width)
+                    .find(|&x| hit(x as f64, top as f64) != Some(*key))
+                    .unwrap_or(width);
+                assert!(right > left);
+                if !cfg!(feature = "networking") {
+                    assert_eq!(right, (width * (index + 1)).div_ceil(keys.len()));
+                }
                 assert_eq!(hit(left as f64, top as f64), Some(*key));
                 assert_eq!(hit((right - 1) as f64, (height - 1) as f64), Some(*key));
                 assert!(
@@ -90,7 +103,9 @@ fn toolbar_hit_testing_and_labels_follow_physical_pixels_on_resize() {
                         .any(|p| *p > 0x909090)),
                     "missing label for {key:?}"
                 );
+                left = right;
             }
+            assert_eq!(left, width);
         }
     }
 }

@@ -106,6 +106,25 @@ fn keyboard(device: Device, key: &LogicalKey) -> Option<Action> {
     }))
 }
 
+fn title(device: Device, editing: bool) -> String {
+    if editing {
+        return format!(
+            "Sinopia · {}   BookOrbit · Enter select · Esc back",
+            device.name()
+        );
+    }
+    let menu = if device.is_kindle() { "menu" } else { "tools" };
+    let navigation = if cfg!(feature = "networking") {
+        "C BookOrbit"
+    } else {
+        "Arrows"
+    };
+    format!(
+        "Sinopia · {}   {navigation} · Enter select · Esc back · M {menu} · Q quit",
+        device.name()
+    )
+}
+
 struct Screen {
     window: Rc<Window>,
     surface: Surface<Rc<Window>, Rc<Window>>,
@@ -127,18 +146,8 @@ impl Screen {
             let logical = monitor.size().to_logical::<u32>(monitor.scale_factor());
             height = height.min(logical.height * 9 / 10);
         }
-        let menu = if device.is_kindle() { "menu" } else { "tools" };
-        let navigation = if cfg!(feature = "networking") {
-            "C connect"
-        } else {
-            "Arrows"
-        };
-        let title = format!(
-            "Sinopia · {}   {navigation} · Enter select · Esc back · M {menu} · Q quit",
-            device.name()
-        );
         let attrs = Window::default_attributes()
-            .with_title(title)
+            .with_title(title(device, false))
             .with_inner_size(LogicalSize::new(width, height))
             .with_min_inner_size(LogicalSize::new(336, 240));
         let window = Rc::new(events.create_window(attrs).map_err(native)?);
