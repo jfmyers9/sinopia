@@ -6,9 +6,10 @@ use crate::{
 };
 use alloc::{format, string::String, vec::Vec};
 use sinopia_core::{
-    Display, Frame, Input, ProgressStore, TextError,
+    Display, Frame, ProgressStore, TextError,
     controls::{Change, LibraryRow, draw_library},
 };
+use sinopia_device::shelf::Actions;
 use sinopia_storage::library::{Availability, EpubShelf};
 use std::{path::Path, println};
 
@@ -18,22 +19,15 @@ pub type Shelf = EpubShelf<WINDOW>;
 #[derive(Default)]
 pub(super) struct Browser {
     pub shelf: Option<Shelf>,
-    resumable: [bool; WINDOW],
+    actions: Actions,
+    rows: [Row; WINDOW],
     message: Option<&'static str>,
 }
 
-// Snapshot one marker per distinct row. Never open chapter text to check
-// an anchor here. The reader validates it when the user selects the book.
-fn resume_flags(shelf: &Shelf, card: &Card<'_>, current: Option<&Path>) -> [bool; WINDOW] {
-    let mut flags = [false; WINDOW];
-    for (flag, book) in flags.iter_mut().zip(shelf.books()) {
-        if let Some(id) = book.id
-            && !current.is_some_and(|path| book.locations.iter().any(|p| p == path))
-        {
-            *flag = matches!(card.progress.load(id), Ok(Some(pos)) if pos.chapter.is_some());
-        }
-    }
-    flags
+#[derive(Default)]
+struct Row {
+    detail: String,
+    fallback: &'static str,
 }
 
 impl Browser {
@@ -45,11 +39,15 @@ impl Browser {
             };
         };
         match Shelf::open(&book_dir(card.root), current) {
-            Ok(shelf) => Self {
-                resumable: resume_flags(&shelf, card, current),
-                shelf: Some(shelf),
-                message: None,
-            },
+            Ok(shelf) => {
+                let mut browser = Self {
+                    actions: Actions::new(&card.root.join("Sinopia")),
+                    shelf: Some(shelf),
+                    ..Self::default()
+                };
+                browser.refresh(card, current);
+                browser
+            }
             Err(error) => {
                 println!("SD library unavailable {error}");
                 Self {
@@ -60,11 +58,43 @@ impl Browser {
         }
     }
 
-    pub fn render(
-        &self,
-        frame: &mut Frame,
-        current: Option<&Path>,
-    ) -> core::result::Result<(), TextError> {
+    // Read only the visible window. Marks can change in place, so keep the
+    // fallback status separately and let Actions resolve it at paint time.
+    fn refresh(&mut self, card: &Card<'_>, current: Option<&Path>) {
+        let Some(shelf) = &self.shelf else { return };
+        self.actions.refresh(shelf);
+        self.rows = Default::default();
+        for (row, book) in self.rows.iter_mut().zip(shelf.books()) {
+            if book.availability != Availability::Available {
+                row.detail = String::from("Could not read EPUB metadata");
+                row.fallback = "Unavailable";
+                continue;
+            }
+            let reading = book.locations.iter().find(|p| Some(p.as_path()) == current);
+            let path = reading.unwrap_or(&book.locations[0]);
+            let name = path.file_name().unwrap().to_string_lossy();
+            row.detail = if book.author.is_empty() {
+                name.into_owned()
+            } else {
+                format!("{}    ·    {name}", book.author)
+            };
+            if reading.is_some() {
+                row.fallback = "Reading";
+                continue;
+            }
+            let resume = book.id.is_some_and(
+                |id| matches!(card.progress.load(id), Ok(Some(pos)) if pos.chapter.is_some()),
+            );
+            row.fallback = match (resume, book.locations.len() > 1) {
+                (true, true) => "Resume · Copies",
+                (true, false) => "Resume",
+                (false, true) => "Copies",
+                (false, false) => "",
+            };
+        }
+    }
+
+    pub fn render(&self, frame: &mut Frame) -> core::result::Result<(), TextError> {
         let Some(shelf) = self.shelf.as_ref().filter(|s| !s.books().is_empty()) else {
             let row = LibraryRow {
                 title: self.message.unwrap_or("No EPUBs found"),
@@ -73,49 +103,14 @@ impl Browser {
             };
             return draw_library(frame, FONT, &[row], None, "", "Hold Middle to return");
         };
-        let details: Vec<String> = shelf
-            .books()
-            .iter()
-            .map(|book| {
-                let path = book
-                    .locations
-                    .iter()
-                    .find(|p| Some(p.as_path()) == current)
-                    .unwrap_or(&book.locations[0]);
-                let name = path.file_name().unwrap().to_string_lossy();
-                if book.availability != Availability::Available {
-                    String::from("Could not read EPUB metadata")
-                } else if book.author.is_empty() {
-                    name.into_owned()
-                } else {
-                    format!("{}    ·    {name}", book.author)
-                }
-            })
-            .collect();
         let rows: Vec<_> = shelf
             .books()
             .iter()
-            .zip(&details)
-            .zip(self.resumable)
-            .map(|((book, detail), resume)| {
-                let status = if current.is_some_and(|p| book.locations.iter().any(|l| l == p)) {
-                    "Reading"
-                } else if book.availability != Availability::Available {
-                    "Unavailable"
-                } else if resume && book.locations.len() > 1 {
-                    "Resume · Copies"
-                } else if resume {
-                    "Resume"
-                } else if book.locations.len() > 1 {
-                    "Copies"
-                } else {
-                    ""
-                };
-                LibraryRow {
-                    title: &book.title,
-                    detail,
-                    status,
-                }
+            .enumerate()
+            .map(|(i, book)| LibraryRow {
+                title: &book.title,
+                detail: &self.rows[i].detail,
+                status: self.actions.status(i, self.rows[i].fallback),
             })
             .collect();
         let page = format!(
@@ -123,32 +118,50 @@ impl Browser {
             shelf.page_number(),
             if shelf.has_next_page() { "    ↓" } else { "" }
         );
-        let footer = self.message.unwrap_or(
-            "Up / Down to browse         Tap Middle to open         Hold Middle to return",
-        );
-        draw_library(frame, FONT, &rows, Some(shelf.focus()), &page, footer)
+        let footer = self
+            .message
+            .unwrap_or("Tap Mid to open     Hold Mid to return     Hold Up+Down for actions");
+        draw_library(frame, FONT, &rows, Some(shelf.focus()), &page, footer)?;
+        if self.actions.active() {
+            self.actions.draw(frame, FONT)?;
+        }
+        Ok(())
     }
 
-    fn step(&mut self, input: Input, card: Option<&Card<'_>>, current: Option<&Path>) -> bool {
+    fn navigate(
+        &mut self,
+        button: Button,
+        card: Option<&Card<'_>>,
+        current: Option<&Path>,
+    ) -> bool {
         let (Some(shelf), Some(card)) = (&mut self.shelf, card) else {
             return false;
         };
         let page = shelf.page_number();
-        match shelf.step(input) {
-            Ok(false) => false,
-            Ok(true) => {
-                if page != shelf.page_number() {
-                    self.resumable = resume_flags(shelf, card, current);
+        let changed = if self.actions.active() {
+            self.actions.command(button.menu_command(), shelf) != Change::None
+        } else if button == Button::Tools {
+            self.actions.open(shelf) != Change::None
+        } else if let Button::Page(input) = button {
+            match shelf.step(input) {
+                Ok(moved) => moved,
+                Err(error) => {
+                    println!("SD library scan failed {error}");
+                    self.message = Some("Cannot read this page. Hold Middle to return.");
+                    return true;
                 }
-                self.message = None;
-                true
             }
-            Err(error) => {
-                println!("SD library scan failed {error}");
-                self.message = Some("Cannot read this page. Hold Middle to return.");
-                true
-            }
+        } else {
+            return false;
+        };
+        let moved = page != shelf.page_number();
+        if moved {
+            self.refresh(card, current);
         }
+        if moved || changed {
+            self.message = None;
+        }
+        moved || changed
     }
 }
 
@@ -172,7 +185,7 @@ impl Session<'_> {
     {
         let Some(browser) = &mut self.browser else {
             let browser = Browser::open(self.card.as_ref(), self.path());
-            browser.render(frame, self.path())?;
+            browser.render(frame)?;
             display.present(frame)?;
             self.browser = Some(browser);
             let effects = self.policy.changed(Change::Opened);
@@ -186,13 +199,7 @@ impl Session<'_> {
                 .is_some_and(|p| book.locations.contains(p))
         });
         match button {
-            Button::Tools => return Ok(Change::None),
-            Button::Page(input) => {
-                if !browser.step(input, self.card.as_ref(), self.path.as_deref()) {
-                    return Ok(Change::None);
-                }
-            }
-            Button::Middle if !current => {
+            Button::Middle if !browser.actions.active() && !current => {
                 let (Some(book), Some(card)) = (selected, &self.card) else {
                     return Ok(Change::None);
                 };
@@ -223,7 +230,7 @@ impl Session<'_> {
                 }
                 browser.message = Some(message);
             }
-            Button::HoldMiddle | Button::Middle => {
+            Button::HoldMiddle | Button::Middle if !browser.actions.active() => {
                 render_screen(&self.screen, frame)?;
                 display.present(frame)?;
                 self.browser = None;
@@ -231,8 +238,15 @@ impl Session<'_> {
                 self.acknowledge(self.screen.anchor(), effects);
                 return Ok(Change::Closed);
             }
+            _ => {
+                // The reader remains hidden for the entire shelf visit,
+                // including opening, closing and navigating book actions.
+                if !browser.navigate(button, self.card.as_ref(), self.path.as_deref()) {
+                    return Ok(Change::None);
+                }
+            }
         }
-        browser.render(frame, self.path.as_deref())?;
+        browser.render(frame)?;
         display.present(frame)?;
         Ok(Change::Redraw)
     }

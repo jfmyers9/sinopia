@@ -19,6 +19,17 @@ pub enum Button {
 }
 
 impl Button {
+    #[cfg(feature = "sdcard")]
+    pub(crate) fn menu_command(self) -> Command {
+        match self {
+            Self::Page(Input::Previous) => Command::Up,
+            Self::Page(Input::Next) => Command::Down,
+            Self::Middle => Command::Select,
+            Self::HoldMiddle => Command::Back,
+            Self::Tools => Command::Menu,
+        }
+    }
+
     /// Resolve gestures on the reader task, after any queued screen changes.
     pub fn command(self, menu_open: bool) -> Command {
         match (self, menu_open) {

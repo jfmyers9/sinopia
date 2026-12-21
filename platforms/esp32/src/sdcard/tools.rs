@@ -5,8 +5,8 @@ use crate::{
     waveshare::{Button, render_screen},
 };
 use sinopia_core::{
-    Display, Frame, Input, ReadingPosition,
-    controls::{Cause, Change, Command},
+    Display, Frame, ReadingPosition,
+    controls::{Cause, Change},
 };
 use sinopia_device::Tools;
 use sinopia_reader::{Effects, Refresh};
@@ -53,19 +53,12 @@ impl Session<'_> {
     where
         D::Error: core::error::Error + 'static,
     {
-        let command = match button {
-            Button::Page(Input::Previous) => Command::Up,
-            Button::Page(Input::Next) => Command::Down,
-            Button::Middle => Command::Select,
-            Button::HoldMiddle => Command::Back,
-            Button::Tools => {
-                let change = self.tools.open();
-                return self.show_tools(frame, display, change);
-            }
+        let change = if button == Button::Tools {
+            self.tools.open()
+        } else {
+            self.tools
+                .command(button.menu_command(), self.screen.reader(), frame, FONT)
         };
-        let change = self
-            .tools
-            .command(command, self.screen.reader(), frame, FONT);
         self.show_tools(frame, display, change)
     }
 
