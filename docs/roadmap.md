@@ -6,6 +6,61 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round eleven · Tailscale access · integrated
+
+All nine sessions started at `d6eb76d` from local `main` at `3ad917e`.
+The integrated implementation and tests landed at `eb41906`. See the
+[private shelf guide](tailscale.md) for setup and access limits.
+
+A computer already on the tailnet can publish selected EPUBs and
+the Web reader through [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve).
+Another enrolled host can browse and download through OPDS, review KOSync
+or BookOrbit progress, or stage validated books for an offline device.
+The host owns enrollment, DNS, HTTPS and credentials.
+Shared Rust and firmware have no new dependencies.
+
+The following assignments applied only during round eleven. Python paths are
+under `tools/tailnet/` and use only the standard library.
+
+| Owner | Scope | Acceptance check |
+| --- | --- | --- |
+| Networking | Desktop `networking/mod.rs` and `networking/tailscale.rs`. Implement `Client::tailscale`. | Restrict each request to one MagicDNS HTTPS origin and check actual resolved destinations before connection. Retain TLS verification and deadlines. |
+| KOReader | Desktop `examples/sync/` and `docs/sync.md`. Add `--tailscale` before the service name. | Run both service profiles through the restricted client. Reject bad origins before authentication and preserve reviewed writes and ordinary sync. |
+| Library | `catalog.py` and its tests. Snapshot explicitly selected books and generate Web and OPDS catalogs. | Bound input, preserve EPUB bytes, use generated names, escape titles and exclude other files. |
+| Reader Experience | `assets.py` and tests. Stage a complete Web build for the private reader. | Include only required assets, fail closed on missing or linked inputs, exercise a real build and avoid private files. |
+| Dictionaries | `server.py` and tests. Provide a loopback-only read-only backend for Serve. | Require allowed host and exact published routes, handle concurrent assets, refuse traversal and keep request details out of logs. |
+| Reading Statistics | `test_privacy.py`. Verify the published surface against real reader state. | Keep reading history, positions, credentials, dictionaries and unrelated books local. Test explicit selection, errors and cleanup. |
+| Web | `platforms/web/`. Offer an accessible shared shelf from the same origin. | Explicit fetch, no redirects or credentials, bounded sizes, cancel, offline failure, resume and no phantom turns at both Chromium widths. |
+| Hardware | `platforms/esp32/`. Exercise a staged download in the SD simulator. | Verify exact content, button-driven navigation and persistence after transfer. Exercise interruption and document the device boundary. |
+| Kindle | `platforms/kindle/`. Exercise a staged download in both Paperwhite simulators. | Verify actual reopens, saved progress, offline reading and absence of credentials. Document safe transfer. |
+| Integration | `share.py`, CLI wiring, shared contracts, cross-platform tests, guides and CI. | Test a disposable share through the real Web app and both desktop import modes, validate device handoffs, review and merge all nine branches. |
+
+### Parity after round eleven
+
+| Host | What works and what was checked |
+| --- | --- |
+| [Publisher](../tools/tailnet/README.md) | On a trusted host, stage the Web reader and up to 64 selected EPUBs behind a loopback server for Serve. Fixtures verified exact routes, excluded private files and cleanup after cancellation. |
+| [Desktop](networking.md#tailscale-over-the-desktop-host) | `--tailscale-opds` and `--tailscale-device` pin one HTTPS origin. Injected resolver and connector tests rejected mixed address lists, external links and redirects off that origin. |
+| [KOReader and BookOrbit](sync.md#review-over-tailscale) | The sync example accepts `--tailscale` before the service name. In-memory tests covered both profiles through authentication, pull, confirmation and an explicit push. Round ten's evidence requirements still apply. |
+| [Web](../platforms/web/README.md#open-a-shared-book-over-tailscale) | **Library → Shared shelf** fetches a same-origin catalog on request. At both Chromium widths the real loopback shelf opened a selected book, saved it explicitly and resumed it offline in the loaded app. |
+| [Kindle](../platforms/kindle/README.md) and [ESP32-S3](../platforms/esp32/README.md) | A computer stages the book and the reader works offline. PW5, PW6 and Waveshare SD simulations ignored partial copies and reopened a completed transfer after the publisher stopped. |
+
+**Validation.** The [end-to-end check](../tools/tailnet/verify.py)
+compared both ordinary loopback OPDS downloads byte for byte before
+passing the device download to the simulators. Separate fixtures tested
+the HTTPS-only policy. The combined workspace passed 306 default and
+228 headless tests, 29 publisher tests, six restricted client tests,
+21 networking and 23 sync example tests in each of two builds, 70 Web
+Node tests and 90 Chromium runs. The architecture checks, formatting,
+Clippy, portable builds, memory benchmarks and host frame checks passed.
+
+**Still open.** Run the [authorized tailnet trial](networking.md#tailscale-over-the-desktop-host)
+with real MagicDNS, certificate verification, access denial, reconnects
+and direct and relayed paths. Live accounts and physical readers were
+not exercised. Firmware and Kindle still rely on the transfer host.
+Measure ordinary Wi-Fi and TLS on hardware before the separate
+[native ESP32 trial](networking.md#native-esp32-s3-feasibility).
+
 ## Round ten · KOReader and BookOrbit progress sync · integrated
 
 All nine sessions started at `46d5bac` from local `main` at `bf9148a`.

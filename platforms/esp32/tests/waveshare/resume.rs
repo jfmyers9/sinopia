@@ -23,6 +23,8 @@ use std::{
 mod overview;
 #[path = "sync.rs"]
 mod sync;
+#[path = "tailnet.rs"]
+mod tailnet;
 
 const UP: Button = Button::Page(Input::Previous);
 const DOWN: Button = Button::Page(Input::Next);

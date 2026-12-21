@@ -269,6 +269,14 @@ construction, the server thread, TLS, static font bytes and stack space.
 
 ## Tailscale over the desktop host
 
+See the [private shelf guide](tailscale.md) for the publisher, Web access,
+restricted desktop downloads, device staging and sync commands. The
+[Tailscale client](../platforms/desktop/src/networking/tailscale.rs) checks
+the resolved addresses used for connection and pins one HTTPS origin.
+This additional policy is opt-in. Use `--tailscale-opds`,
+`--tailscale-device` or `--tailscale` in the sync example. The ordinary
+commands retain their existing redirect and download policies.
+
 A host joined to the tailnet can use the same HTTPS client with an
 authorized BookOrbit or sync endpoint. With MagicDNS and Tailscale Serve,
 use the full HTTPS hostname covered by the certificate, such as

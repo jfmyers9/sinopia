@@ -1,6 +1,6 @@
 // The host owns the dialog and all reader transitions. Only the Add button
 // hands file contents to storage. The shelf itself uses metadata throughout.
-export function createLibrary({ root, store, openFile, notify, matches }) {
+export function createLibrary({ root, store, openFile, notify, matches, shared }) {
   const doc = root.ownerDocument;
   const dialog = root.closest('dialog');
   let book, books, opening, searchTimer;
@@ -100,11 +100,14 @@ export function createLibrary({ root, store, openFile, notify, matches }) {
     }
     // openFile reports the new book before resolving. Let its caller close
     // this view, but invalidate an outstanding read on an unrelated open.
-    if (dialog.open && !reopening) return show();
+    if (dialog.open && !root.hidden && !reopening) return show();
     return writes;
   }
 
-  function busy(message) {
+  function busy(message, loading = false) {
+    // A first catalog read can finish behind the shared shelf. A local
+    // book open or write must settle before switching views.
+    if (shared) shared.disabled = !loading;
     root.setAttribute('aria-busy', 'true');
     status.textContent = message;
     retry.hidden = true;
@@ -115,6 +118,7 @@ export function createLibrary({ root, store, openFile, notify, matches }) {
   }
 
   function ready(message) {
+    if (shared) shared.disabled = false;
     root.setAttribute('aria-busy', 'false');
     updateCurrent();
     controls.hidden = !books?.length;
@@ -125,7 +129,7 @@ export function createLibrary({ root, store, openFile, notify, matches }) {
 
   function failure(message) {
     ready(message);
-    notify(message);
+    if (!root.hidden) notify(message);
   }
 
   function focus(node) {
@@ -240,7 +244,7 @@ export function createLibrary({ root, store, openFile, notify, matches }) {
     books = undefined;
     updateCurrent();
     list.replaceChildren();
-    busy('Loading saved books…');
+    busy('Loading saved books…', true);
     return load(++generation);
   }
 

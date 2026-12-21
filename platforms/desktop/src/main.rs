@@ -31,6 +31,8 @@ Sinopia desktop reader
     DIRECTORY                           Browse EPUB and TXT books in a window
     --opds URL DIRECTORY                Browse and import EPUBs (networking feature)
     --opds-device URL DIRECTORY         Check embedded limits before import (networking feature)
+    --tailscale-opds URL DIRECTORY      Browse one Tailscale HTTPS origin (networking feature)
+    --tailscale-device URL DIRECTORY    Stage a device EPUB from that origin (networking feature)
     --epub FILE | --text FILE           Specify the format explicitly
     --embedded-limits                   Apply embedded EPUB memory limits
     --chapter-limit BYTES               Expanded XHTML limit per chapter (default 8 MiB)
@@ -161,23 +163,23 @@ fn run() -> Result<()> {
         env::set_current_dir(directory)?;
     }
     let mut args = env::args_os().skip(1).peekable();
-    if let Some(mode @ ("--opds" | "--opds-device")) = args.peek().and_then(|arg| arg.to_str()) {
+    if let Some(mode @ ("--opds" | "--opds-device" | "--tailscale-opds" | "--tailscale-device")) =
+        args.peek().and_then(|arg| arg.to_str())
+    {
         #[cfg(not(feature = "networking"))]
         return Err(format!("{mode} requires a build with --features networking").into());
         #[cfg(feature = "networking")]
         {
-            use sinopia::networking::{
-                Cancellation, run_device_opds_with_cancel, run_opds_with_cancel,
+            use sinopia::networking::{Cancellation, opds::ImportTarget, run_catalog};
+            let target = match mode {
+                "--opds-device" | "--tailscale-device" => ImportTarget::Device,
+                _ => ImportTarget::Desktop,
             };
-            let browse = if mode == "--opds-device" {
-                run_device_opds_with_cancel
-            } else {
-                run_opds_with_cancel
-            };
+            let tailscale = mode.starts_with("--tailscale-");
             args.next();
             let (Some(endpoint), Some(directory), None) = (args.next(), args.next(), args.next())
             else {
-                return Err("usage: sinopia (--opds | --opds-device) URL DIRECTORY".into());
+                return Err("usage: sinopia (--opds | --opds-device | --tailscale-opds | --tailscale-device) URL DIRECTORY".into());
             };
             let directory = PathBuf::from(directory);
             if !directory.is_dir() {
@@ -187,7 +189,7 @@ fn run() -> Result<()> {
             let cancel = Cancellation::default();
             let signal = cancel.clone();
             ctrlc::set_handler(move || signal.cancel())?;
-            return browse(endpoint, &directory, &cancel);
+            return run_catalog(endpoint, &directory, &cancel, target, tailscale);
         }
     }
     let mut profile = "x4-pro".to_owned();

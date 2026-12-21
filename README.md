@@ -40,6 +40,14 @@ in any order. Every word must match. Marks stay local to each host.
 The [OPDS browser](docs/networking.md#filter-the-current-page) also
 supports local filtering with **f**.
 
+### Share selected EPUBs over Tailscale
+
+The [private shelf guide](docs/tailscale.md) shows how to publish selected
+EPUBs and the Web reader through Tailscale Serve. Open **Library → Shared
+shelf** on the hosted site, or use the desktop networking build with
+`--tailscale-opds` or `--tailscale-device`. Kindle and ESP32 can read a
+checked copy offline. Use a separate sync service for reading positions.
+
 ## Reading statistics
 
 | Platform | Current book and session | All books |

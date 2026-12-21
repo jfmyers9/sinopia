@@ -3,6 +3,7 @@
 
 mod import;
 pub mod opds;
+mod tailscale;
 mod terminal;
 
 use std::{
@@ -15,13 +16,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use terminal::{run_device_opds_with_cancel, run_opds, run_opds_with_cancel};
+pub use terminal::{run_catalog, run_device_opds_with_cancel, run_opds, run_opds_with_cancel};
 pub use ureq::http;
 pub use url::Url;
 
 use http::{Request, Response, StatusCode, header};
 use ureq::{
     Agent, Body,
+    config::Config,
     tls::{Certificate, RootCerts, TlsConfig},
 };
 use url::Host;
@@ -122,7 +124,10 @@ impl From<io::Error> for Error {
 }
 
 #[derive(Clone)]
-pub struct Client(Agent);
+pub struct Client {
+    agent: Agent,
+    pinned_origin: Option<url::Origin>,
+}
 
 impl Default for Client {
     fn default() -> Self {
@@ -142,7 +147,14 @@ impl Client {
     }
 
     fn with_tls(tls: TlsConfig) -> Self {
-        let config = Agent::config_builder()
+        Self {
+            agent: Agent::new_with_config(Self::config(tls)),
+            pinned_origin: None,
+        }
+    }
+
+    fn config(tls: TlsConfig) -> Config {
+        Agent::config_builder()
             .tls_config(tls)
             .proxy(None)
             .http_status_as_error(false)
@@ -151,8 +163,7 @@ impl Client {
             .timeout_resolve(Some(Duration::from_secs(5)))
             .timeout_connect(Some(Duration::from_secs(5)))
             .timeout_recv_response(Some(Duration::from_secs(10)))
-            .build();
-        Self(Agent::new_with_config(config))
+            .build()
     }
 
     /// Single HTTP exchange for bounded protocol messages. Returns every HTTP
@@ -197,6 +208,19 @@ impl Client {
         }
         let url = Url::parse(&raw_url).map_err(|_| Error::InvalidUrl)?;
         check_url(&url)?;
+        if let Some(origin) = &self.pinned_origin {
+            // Url canonicalizes empty userinfo away. Reject it on the input URI too.
+            if request
+                .uri()
+                .authority()
+                .is_some_and(|a| a.as_str().contains('@'))
+            {
+                return Err(Error::InvalidUrl);
+            }
+            if &url.origin() != origin {
+                return Err(Error::Origin);
+            }
+        }
         *request.uri_mut() = url.as_str().parse().map_err(|_| Error::InvalidUrl)?;
         if request.body().len() > max_body {
             return Err(Error::TooLarge);
@@ -230,11 +254,11 @@ impl Client {
         // The transport owns redirect, proxy and TLS configuration.
         request.extensions_mut().clear();
         let request = self
-            .0
+            .agent
             .configure_request(request)
             .timeout_global(Some(operation.remaining()?))
             .build();
-        let result = self.0.run(request);
+        let result = self.agent.run(request);
         operation.remaining()?;
         result.map_err(|error| http_error(error, url.scheme() == "https"))
     }
