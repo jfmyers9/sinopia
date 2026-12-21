@@ -9,6 +9,7 @@ mod tests;
 
 fn command(key: Key) -> Command {
     match key {
+        Key::Touch(_) => unreachable!("route gestures before buttons"),
         Key::Text(_) | Key::Erase | Key::Connect => unreachable!("handled by the simulator host"),
         Key::Up => Command::Up,
         Key::Down => Command::Down,
@@ -26,6 +27,7 @@ pub fn run(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
+    let keys = keys.filter(|k| !matches!(k, Key::Touch(_)));
     play(device, root, None, display, keys)
 }
 
@@ -37,6 +39,7 @@ pub fn run_book(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
+    let keys = keys.filter(|k| !matches!(k, Key::Touch(_)));
     play(device, root, Some(book), display, keys)
 }
 

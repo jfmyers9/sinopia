@@ -244,6 +244,30 @@ impl<'a> ReaderScreen<'a> {
         Ok(restored)
     }
 
+    /// Target the visible Aa row without intermediate redraws. Route the
+    /// returned command through the host's usual save and presentation path.
+    pub fn type_touch(&mut self, frame: &Frame, gesture: crate::touch::Gesture) -> Option<Command> {
+        let crate::touch::Gesture::Tap(x, y) = gesture else {
+            return None;
+        };
+        let menu = self.menu.as_mut()?;
+        let fields = match self.mode {
+            Mode::SizeOnly(_) => 1,
+            Mode::Full(_) => 4,
+        };
+        let i = crate::touch::list_row(frame, fields + 2, x, y)?;
+        menu.focus = i;
+        Some(if i == fields + 1 {
+            Command::Back
+        } else if i == fields {
+            Command::Select
+        } else if usize::from(x) < frame.width() / 2 {
+            Command::Left
+        } else {
+            Command::Right
+        })
+    }
+
     pub fn handle(&mut self, command: Command, frame: &Frame) -> Result<Change, EpubError> {
         let Some(menu) = &mut self.menu else {
             let input = match command {
@@ -401,8 +425,7 @@ pub fn draw_list(
     rows: &[&str],
     focus: usize,
 ) -> Result<(), TextError> {
-    let side = frame.width().min(frame.height());
-    let unit = (side / 20).min(frame.height() / (2 * rows.len() + 5));
+    let unit = crate::touch::list_unit(frame, rows.len());
     if unit < 6 {
         return Err(TextError::PageTooSmall);
     }

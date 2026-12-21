@@ -43,6 +43,7 @@ pub enum Key {
     Back,
     Menu,
     Connect,
+    Touch(sinopia_core::touch::Gesture),
     Text(char),
     Erase,
 }
@@ -58,6 +59,7 @@ impl std::fmt::Debug for Key {
             Self::Select => "Select",
             Self::Back => "Back",
             Self::Menu => "Menu",
+            Self::Touch(_) => "Touch",
             Self::Connect => "Connect",
             Self::Text(_) => "Text(redacted)",
             Self::Erase => "Erase",

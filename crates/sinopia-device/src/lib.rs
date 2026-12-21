@@ -59,6 +59,17 @@ impl Tools {
         self.tracker.totals()
     }
 
+    /// Route a held word on a page or a gesture on the active tools panel.
+    pub fn touch(
+        &mut self,
+        _gesture: sinopia_core::touch::Gesture,
+        _reader: &TextReader<'_>,
+        _frame: &Frame,
+        _font: &[u8],
+    ) -> Change {
+        Change::None
+    }
+
     pub fn active(&self) -> bool {
         self.panel != Panel::Closed
     }

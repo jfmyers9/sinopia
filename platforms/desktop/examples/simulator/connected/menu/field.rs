@@ -143,6 +143,7 @@ impl<D: Display<Error = io::Error>> Menu<'_, D> {
                 let direction = match self.keys.next() {
                     Some(Key::Up | Key::Left) => Command::Up,
                     Some(Key::Down | Key::Right) => Command::Down,
+                    Some(Key::Touch(_)) => continue,
                     Some(Key::Back | Key::Connect) => return Ok(None),
                     Some(Key::Menu) => {
                         break Edit::Show(match keyboard {

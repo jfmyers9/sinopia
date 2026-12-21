@@ -11,6 +11,7 @@ mod epub;
 mod frame;
 mod position;
 mod text;
+pub mod touch;
 
 pub use cache::{CacheKey, MAX_CACHE_RECORD, ReaderCache};
 pub use calibration::Card;

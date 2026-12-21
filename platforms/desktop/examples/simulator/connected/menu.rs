@@ -76,6 +76,7 @@ impl<'a, D: Display<Error = io::Error>> Menu<'a, D> {
         self.show(title, details, items, selected)?;
         while let Some(key) = self.keys.next() {
             let direction = match key {
+                Key::Touch(_) => continue,
                 Key::Back | Key::Connect => return Ok(None),
                 Key::Select => return Ok(Some(selected)),
                 Key::Down | Key::Right => Command::Down,

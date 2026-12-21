@@ -31,6 +31,11 @@ pub struct DictionaryOverlay {
 }
 
 impl DictionaryOverlay {
+    /// Open the word under a held contact. A miss leaves the page alone.
+    pub fn open_at(&mut self, _reader: &TextReader<'_>, _x: u16, _y: u16) -> Change {
+        Change::None
+    }
+
     pub fn is_open(&self) -> bool {
         self.state.is_some()
     }

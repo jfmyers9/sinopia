@@ -14,6 +14,12 @@ KOReader progress without launch flags or environment variables. The
 simulator uses the computer’s connection. Only an explicitly remembered
 address persists. Verified writes still need a passage map and confirmation.
 
+## Round sixteen · in progress
+
+Track panel taps, swipes, on-screen entry, typography and held-word
+lookup separately from hardware driver support. Keep round fifteen as
+the evidence baseline until integrated pointer workflows pass.
+
 ## What you can do
 
 Yes means the workflow is implemented on that host. “SD” means the

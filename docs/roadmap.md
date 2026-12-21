@@ -9,6 +9,27 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round sixteen · Touch-first interaction and navigation · in progress
+
+Baseline `b32eb11`. A pointer-only user should be able to set up
+BookOrbit, download a book, navigate, change typography and look up
+a word on a virtual X4 Pro. Retain keyboard, accessible browser controls
+and button workflows. Shared gestures are expressed in framebuffer
+coordinates. Only the host manages contacts, scaling and time.
+
+| Owner | Scope | Acceptance check |
+| --- | --- | --- |
+| Reader Experience | Simulator window and worker | Translate a primary touch or mouse contact once, ignoring gutters, cancellation and stale frames |
+| Library | Desktop window and library | Open a visible book directly and route reading gestures through WindowView |
+| Reading Statistics | Desktop progress and ReadingView | Turn, reflow, visit statistics and dismiss overlays with correct time and saves |
+| Dictionaries | Core dictionary and text hit testing, device Tools and panels | Hold a word for lookup. Keep the selection through dictionary loading and dismiss without a turn |
+| Networking | Simulator connected/menu/field.rs and touch keyboard | Enter a server, masked credentials and a search using on-screen keys |
+| KOReader Compatibility | Simulator connected/menu.rs, panel.rs and review tests | Tap visible rows, scroll long lists and require a separate confirmation for writes |
+| Hardware | SD simulator and ESP32 adapter | Portrait and landscape reading, Aa, tools, library and action routing |
+| Kindle | Paperwhite simulator and Kindle adapter | Both profiles support shelf, page, Aa and tools gestures |
+| Web | Web reader and browser tests | Touch page navigation and long-press lookup with accessible alternatives |
+| Integration | Shared gesture and row geometry, simulator Key, replay, CI and docs | Pointer-only connected reading with disposable accounts, cross-host checks and rejected refreshes |
+
 ## Round fifteen · Discoverability and in-app BookOrbit setup · integrated
 
 Baseline `71f00a4`. Integrated implementation `73cc11c`.

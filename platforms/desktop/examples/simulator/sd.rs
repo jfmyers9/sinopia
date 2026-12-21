@@ -23,6 +23,7 @@ const SHELF: ShelfLabels = ShelfLabels::BUTTONS;
 
 fn button(key: Key) -> Button {
     match key {
+        Key::Touch(_) => unreachable!("route gestures before buttons"),
         Key::Text(_) | Key::Erase | Key::Connect => unreachable!("handled by the simulator host"),
         Key::Up | Key::Left => Button::Page(Input::Previous),
         Key::Down | Key::Right => Button::Page(Input::Next),
@@ -58,6 +59,7 @@ pub fn run(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
+    let keys = keys.filter(|k| !matches!(k, Key::Touch(_)));
     let frame = framebuffer(device)?;
     // An initialized card may have had its last book removed. Check for a
     // published EPUB before firmware discovery can load the flash sample.
@@ -110,6 +112,7 @@ pub fn run_book(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
+    let keys = keys.filter(|k| !matches!(k, Key::Touch(_)));
     let frame = framebuffer(device)?;
     let session = Session::open_book(root, book, &frame).map_err(|_| {
         io::Error::new(

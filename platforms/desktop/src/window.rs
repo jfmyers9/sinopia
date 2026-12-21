@@ -75,6 +75,9 @@ fn blit(frame: &Frame, output: &mut [u32], width: usize, height: usize) {
 pub trait WindowView {
     fn content(&self) -> &dyn View;
     fn command(&mut self, command: Command, frame: &Frame) -> Change;
+    fn touch(&mut self, _gesture: sinopia_core::touch::Gesture, _frame: &Frame) -> Change {
+        Change::None
+    }
     fn draw(&self, frame: &mut Frame) {
         self.content().render(frame);
     }
