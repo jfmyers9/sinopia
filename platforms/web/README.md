@@ -75,9 +75,10 @@ check that the server serves the OPDS path without redirects. **Retry**
 repeats the request. **Back to library** returns to your saved books.
 **Shared shelf** keeps its separate host and path restrictions.
 
-Web does not sync progress with BookOrbit. With an EPUB open, use
-**Reading settings (Aa)** → **Download reading position** or
-**Import reading position** to exchange a position file manually.
+Importing a book does not sign you into progress sync. With an EPUB open,
+choose **Reading settings (Aa)** → **BookOrbit progress** for the separate
+sync account. **Download reading position** and **Import reading position**
+remain available for manual file exchange.
 
 Requests use only this origin, omit cookies and referrers, reject redirects
 and time out after two minutes. Sinopia sends no reading state. It accepts
@@ -229,10 +230,68 @@ size or screen width can move the passage partway down the page.
 Downloads are manual and local. Export leaves the browser's saved position
 unchanged. Plain text files do not offer this action.
 
+## Sync EPUB progress with BookOrbit
+
+Open the same EPUB bytes on both readers. The Web reader and BookOrbit
+must share a trusted HTTPS origin. The sync service must serve
+`/api/v1/koreader` directly. HTTP loopback, other origins and redirects
+are blocked for progress, even where anonymous catalog browsing works.
+
+1. Open **Reading settings (Aa)** → **BookOrbit progress**. Check the
+   server. Enter your **KOReader sync** username and password, separately
+   from OPDS. Choose **Sign in and compare** to read the saved position.
+   Sign-in keeps the username and reusable password digest in memory
+   for this tab. **Sign out**, a reload or leaving the page clears them.
+2. Review the chapter, byte and excerpt on each side. **Back to reading**
+   leaves the choice open. **Compare again** reads the current record.
+   A percentage by itself cannot identify a word. An **Approximate**
+   preview requires **Use approximate position** and confirmation.
+   An estimate never authorizes an upload.
+3. Choose **Use remote** → **Confirm local restore** to save the reviewed
+   passage here. **Undo local restore** returns to the previous passage
+   until you navigate, import another position or open another book.
+   Undo works locally and leaves the server alone.
+4. **Push local** → **Confirm push** sets the server to this exact passage
+   as a new event now. There is no remote undo. A push requires a pointer
+   that resolves back to the same byte. An unmapped record blocks a push.
+   The reader checks the current local save and fetches the server record
+   again before writing, then reads the position back to verify the push.
+   These requests are separate. Another device can still write between
+   them. If the outcome is unknown, compare again before retrying.
+
+### Optional automatic sync
+
+After signing in, select **Automatic sync in this tab**. On opening a local
+or library EPUB, the reader checks BookOrbit. An exact passage can resume
+automatically with no local save, or if the local anchor still matches
+the last agreed passage for that book and login. A changed local passage
+and a different remote passage require review. The reader remembers up
+to 64 agreed anchors in memory. No server record means there is nothing
+to restore.
+
+When done, choose **Reading settings (Aa)** → **Finish reading and sync**.
+This can send a newly saved turn or jump from an agreed or initially empty
+record, using the reading event time. It checks that the remote record
+has not changed, verifies an exact pointer and reads the result back.
+Reflow, opening a panel, leaving the tab and switching books never push.
+Use Finish before switching books. Closing the tab does not run a final
+upload. Without a connection you can still return to local reading.
+
+The browser sends a KOReader document fingerprint, position and device
+metadata, never the EPUB. The device ID is random per login. Requests use
+the KOReader authentication headers without cookies or referrers, time out
+after 15 seconds and limit each JSON body to 16 KiB including decoded
+responses. Only an explicit empty object is an empty record. The reader
+compares scalar fields regardless of JSON key order. The fingerprint samples
+at most 12 KiB of the shared archive. Whole-book percentage and XPointer
+conversion run synchronously in WASM. A restore owns one additional layout
+and yields between batches of up to eight pages, targeting 6 ms per batch.
+
 ## Review a KOReader or BookOrbit position
 
-The Web reader exchanges local files. Only the desktop host contacts a
-service or handles credentials. The browser has no background sync.
+For a standalone KOReader server or a separate BookOrbit origin, use the
+desktop host and manual position files. This workflow needs no sync login
+in the browser.
 
 1. Open the exact EPUB you will use on the host. In **Reading settings**,
    choose **Download reading position**. Back up the download, then put a
