@@ -67,6 +67,33 @@ test('both formats match desktop Sans at X4 Pro geometry and fall back to the or
   }
 });
 
+test('both bundled faces match desktop EPUB pages on all four panel profiles', () => {
+  const path = 'examples/the-tide-clock.epub';
+  const book = new EpubBook(readFileSync(path));
+  const profiles = [
+    ['x4-pro', 480, 800, 24], ['waveshare', 800, 480, 24],
+    ['pw5', 1236, 1648, 42], ['pw6', 1264, 1680, 44],
+  ];
+  for (const [name, width, height, size] of profiles) {
+    const header = Buffer.from(`P5\n${width} ${height}\n255\n`);
+    for (const face of ['serif', 'sans']) {
+      const reader = book.layout(width, height, size, 28, 9, 0, face);
+      for (const page of [1, 2]) {
+        if (page === 2) assert.ok(reader.turn(true));
+        const expected = execFileSync('cargo', [
+          'run', '--quiet', '--locked', '-p', 'sinopia', '--no-default-features',
+          '--', path, '--profile', name, '--typeface', face, '--margin', '28',
+          '--line-gap', '9', '--page', String(page), '--output', '-',
+        ], { maxBuffer: width * height + 1024 });
+        const actual = Buffer.concat([header, Buffer.from(reader.render())]);
+        assert.ok(expected.equals(actual), `${name} ${face} page ${page}`);
+      }
+      reader.free();
+    }
+  }
+  book.free();
+});
+
 test('reflow locates a UTF-8 byte across different page geometries', () => {
   const text = 'Été sur la côte.\r\n'.repeat(120);
   const wide = new Reader(text, 800, 480, 30, 30, 6, 0);
