@@ -317,6 +317,7 @@ fn last_seven_days_include_both_ends_and_only_dated_time_for_this_book() {
         ..other
     });
     assert!(!history.insert(foreign.record()));
+    assert!(!history.aggregate(Some(2)).push(foreign.record()));
 
     let week = history.last_seven_days(Some(2)).unwrap();
     assert_eq!(week.map(|d| d.active_ms), [24, 0, 4, 0, 0, 0, 2]);

@@ -4,7 +4,9 @@
 
 extern crate alloc;
 
+mod accumulator;
 mod record;
+pub use accumulator::Accumulator;
 
 #[cfg(any(test, feature = "filesystem"))]
 extern crate std;
@@ -126,7 +128,11 @@ impl Record {
     }
 
     fn supersedes(&self, old: &Self) -> bool {
-        !old.closed && self.revision > old.revision
+        self.can_replace(old.revision, old.closed)
+    }
+
+    fn can_replace(&self, revision: u64, closed: bool) -> bool {
+        !closed && self.revision > revision
     }
 }
 
@@ -275,41 +281,24 @@ impl History {
         true
     }
 
+    /// Compute both all-time totals and the local week in one pass over
+    /// the latest checkpoint for each id, regardless of insertion order.
+    pub fn aggregate(&self, today: Option<Day>) -> Accumulator {
+        let mut result = Accumulator::new(self.book, today);
+        for record in self.records() {
+            result.push(record);
+        }
+        result
+    }
+
     /// Today first, followed by the preceding six local dates, including
     /// zeroes for days without reading. Undated time stays in all-time totals.
     /// Returns None without a calendar or if the date range cannot fit in Day.
     pub fn last_seven_days(&self, today: Option<Day>) -> Option<[DailyTime; 7]> {
-        let today = today?;
-        let first = today.checked_sub(6)?;
-        let mut days = core::array::from_fn(|i| DailyTime {
-            day: today - i as Day,
-            active_ms: 0,
-        });
-        for record in self.records() {
-            for (&date, &ms) in record.active_ms.range(Some(first)..=Some(today)) {
-                if let Some(day) = date {
-                    let bucket = &mut days[(today - day) as usize];
-                    bucket.active_ms = bucket.active_ms.saturating_add(ms);
-                }
-            }
-        }
-        Some(days)
+        self.aggregate(today).last_seven_days()
     }
 
     pub fn totals(&self, today: Option<Day>) -> Totals {
-        let mut totals = Totals {
-            today_ms: today.map(|_| 0),
-            ..Totals::default()
-        };
-        for record in self.records() {
-            totals.sessions += 1;
-            totals.turns = totals.turns.saturating_add(record.turns);
-            totals.active_ms = totals.active_ms.saturating_add(record.active_ms());
-            totals.undated_ms = totals.undated_ms.saturating_add(record.time_ms(None));
-            if let (Some(day), Some(ms)) = (today, &mut totals.today_ms) {
-                *ms = ms.saturating_add(record.time_ms(Some(day)));
-            }
-        }
-        totals
+        self.aggregate(today).totals()
     }
 }
