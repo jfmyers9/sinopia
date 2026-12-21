@@ -6,7 +6,8 @@ The [firmware](firmware/src/main.rs) checks that the packed pixels
 are in PSRAM and prints memory readings and a checksum to UART0 at 115200 baud.
 The sample and bundled fonts live in read-only flash. The default headless build runs
 once and needs no SD card, display driver or network. Enable
-[`waveshare`](#waveshare-full-refresh) only on the matching board.
+[`waveshare`](#full-refresh-on-the-waveshare-esp32-s3-epaper-397) only on the
+Waveshare ESP32-S3-ePaper-3.97.
 
 ## Compare on a development machine
 
@@ -90,9 +91,11 @@ a physical board, verify its flash, PSRAM, partition map and recovery
 procedure against the [hardware plan](../../docs/architecture.md#next-hardware-tests).
 The default QEMU build does not drive pins.
 
-## Waveshare full refresh
+<a name="waveshare-full-refresh"></a>
 
-This feature targets the **ESP32-S3-ePaper-3.97** with SSD1677 and AXP2101.
+## Full refresh on the Waveshare ESP32-S3-ePaper-3.97
+
+This board uses the SSD1677 display controller and AXP2101 power management chip.
 Confirm the [board pinout](https://docs.waveshare.com/ESP32-S3-ePaper-3.97)
 and the development flash layout above. The X4 Pro requires its own board
 adapter. Do not use this image on it.
@@ -265,7 +268,7 @@ From `platforms/esp32/firmware` with the ESP environment loaded, build the
 board image. Use `--features waveshare,dump-frame` in place of
 `--features waveshare` to run the two calibration cards before reading
 and dump all three startup frames over UART. This build bypasses microSD.
-The [Waveshare partition table](firmware/waveshare.csv) keeps the factory
+The [development partition table](firmware/waveshare.csv) keeps the factory
 app at `0x10000` and gives it 3 MiB for the reader and both fonts. The
 SDK's default 1500 KiB app slot is too small. Run the offline packaging
 check after each build and stop if the image does not fit.
@@ -278,9 +281,9 @@ PY=$(echo .embuild/espressif/python_env/idf5.5_*/bin/python)
 ```
 
 **The following command overwrites the bootloader, partition table and
-factory app.** Use it only on a backed-up development board with confirmed
-recovery access and the matching 16 MiB layout. Set `PORT` to its serial
-device. Keep the three binaries from the same build together.
+factory app.** Use it only on a backed-up Waveshare ESP32-S3-ePaper-3.97 with
+confirmed recovery access and the matching 16 MiB layout. Set `PORT` to its
+serial device. Keep the three binaries from the same build together.
 
 ```sh
 "$PY" -m esptool --chip esp32s3 --port "${PORT:?Set PORT to the Waveshare device}" write_flash \
