@@ -9,6 +9,32 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round fifteen · Discoverability and in-app BookOrbit setup · in progress
+
+Baseline `71f00a4`. A normal simulator launch must lead from a visible
+BookOrbit action to setup, optional checks, catalog import and manual sync
+review. No terminal configuration or account required to start reading.
+The desktop package enables networking by default. Keep the window-only
+build and all portable and firmware defaults independent of host transport.
+
+| Owner | Scope | Acceptance check |
+| --- | --- | --- |
+| Reader Experience | Simulator window and input worker | Visible BookOrbit shortcut, actual native typing, no shortcuts while editing |
+| Library | Simulator connected/preferences.rs | Remember or forget a validated server on one virtual card, never credentials |
+| Networking | Simulator connected/catalog.rs and OPDS transport | Explicit accounts and a read-only catalog check, no ambient account fallback |
+| KOReader Compatibility | Simulator connected/sync.rs and sync example | Separate sign-in check and guarded review with explicit session credentials |
+| Hardware | Simulator sd.rs and ESP32 SD adapter | Discover BookOrbit from the virtual SD shelf, preserve offline and physical paths |
+| Kindle | Simulator kindle.rs and Kindle filesystem | Visible shelf guidance for BookOrbit including the empty library |
+| Dictionaries | Simulator connected/menu/field.rs | Reusable text editor, masked passwords and button-only fallback |
+| Reading Statistics | Simulator session lifecycle tests | Opening settings, cancelling and resuming never invent turns or alter a saved position |
+| Web | platforms/web | Discoverable browser setup and clear connection, privacy and retry states |
+| Integration | Defaults, launcher, setup flow, replay, CI, cross-feature fixtures and docs | Fresh setup through import and progress review in a default build |
+
+Only the host may initiate HTTP. Use explicit actions, separate OPDS and
+KOReader credentials and the existing trust rules. A remembered server
+cannot opt into shell credentials. Clear session accounts on an origin
+change. Keep explicit confirmation and verified mapping for writes.
+
 ## Round fourteen · Connected reading through BookOrbit · integrated
 
 All nine sessions started at `e199094` from local `main` at `f211e19`.

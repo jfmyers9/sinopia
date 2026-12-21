@@ -11,7 +11,7 @@ repository.workspace = true
 workspace = true
 
 [features]
-default = ["window"]
+default = ["window", "networking"]
 window = ["dep:softbuffer", "dep:winit", "dep:sinopia-statistics", "dep:time"]
 networking = ["sinopia-reader/opds", "dep:base64", "dep:ctrlc", "dep:roxmltree", "dep:tempfile", "dep:ureq", "dep:url"]
 

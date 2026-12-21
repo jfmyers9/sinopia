@@ -9,7 +9,7 @@ mod tests;
 
 fn command(key: Key) -> Command {
     match key {
-        Key::Connect => unreachable!("handled by the simulator host"),
+        Key::Text(_) | Key::Erase | Key::Connect => unreachable!("handled by the simulator host"),
         Key::Up => Command::Up,
         Key::Down => Command::Down,
         Key::Left => Command::Left,

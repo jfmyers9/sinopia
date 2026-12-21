@@ -33,7 +33,7 @@ impl Device {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Copy, Clone, PartialEq, Eq)]
 pub enum Key {
     Up,
     Down,
@@ -43,7 +43,30 @@ pub enum Key {
     Back,
     Menu,
     Connect,
+    Text(char),
+    Erase,
 }
+
+// A keyboard event may carry part of an account password.
+impl std::fmt::Debug for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Up => "Up",
+            Self::Down => "Down",
+            Self::Left => "Left",
+            Self::Right => "Right",
+            Self::Select => "Select",
+            Self::Back => "Back",
+            Self::Menu => "Menu",
+            Self::Connect => "Connect",
+            Self::Text(_) => "Text(redacted)",
+            Self::Erase => "Erase",
+        })
+    }
+}
+
+#[cfg(feature = "networking")]
+pub static EDITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn run(
     device: Device,
@@ -75,7 +98,7 @@ cargo run --locked -p sinopia --example simulator -- [OPTIONS]
   --frames DIR                         Write script frames as PGM files in a new directory
   --fail-frame N                       Reject script presentation N (1 = initial frame)
 
-With --features networking, press C or use the connect script key.
+Press C for BookOrbit setup or use the connect script key in a networking build.
   --bookorbit ORIGIN                   Trusted BookOrbit HTTPS origin
   --passages FILE.tsv                  Optional client-verified passage map
 

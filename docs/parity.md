@@ -13,6 +13,13 @@ The computer supplies its connection. The physical readers gained no
 network access. BookOrbit review works without a map. Applying or sending
 positions requires a verified map and explicit confirmation.
 
+## Round fifteen · in progress
+
+Verify launch with default features, in-app setup, separate sign-in checks,
+remember and forget, restart, credential isolation and offline access.
+Keep the previous baseline until integrated checks pass. The simulator
+uses the host network. Physical networking remains separate.
+
 ## What you can do
 
 Yes means the workflow is implemented on that host. “SD” means the

@@ -10,7 +10,7 @@ use std::{io, path::Path};
 
 fn button(key: Key) -> Button {
     match key {
-        Key::Connect => unreachable!("handled by the simulator host"),
+        Key::Text(_) | Key::Erase | Key::Connect => unreachable!("handled by the simulator host"),
         Key::Up | Key::Left => Button::Page(Input::Previous),
         Key::Down | Key::Right => Button::Page(Input::Next),
         Key::Select => Button::Middle,

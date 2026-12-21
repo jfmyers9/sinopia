@@ -1,3 +1,4 @@
+mod field;
 use super::{Device, Key, invalid, panel};
 use sinopia_core::{
     Display, Frame, PixelFormat,
@@ -79,7 +80,7 @@ impl<'a, D: Display<Error = io::Error>> Menu<'a, D> {
                 Key::Select => return Ok(Some(selected)),
                 Key::Down | Key::Right => Command::Down,
                 Key::Up | Key::Left => Command::Up,
-                Key::Menu => continue,
+                Key::Text(_) | Key::Erase | Key::Menu => continue,
             };
             let focus = move_focus(selected, items.len(), direction);
             if focus != selected {

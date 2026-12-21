@@ -5,6 +5,7 @@ mod catalog;
 mod config;
 mod menu;
 mod panel;
+mod preferences;
 mod sync;
 
 use super::{Device, Key, invalid, kindle, sd};
@@ -28,6 +29,7 @@ pub fn run(
         let mut connect = false;
         let reading = keys
             .by_ref()
+            .filter(|key| !matches!(key, Key::Text(_) | Key::Erase))
             .take_while(|key| {
                 connect = *key == Key::Connect;
                 !connect
