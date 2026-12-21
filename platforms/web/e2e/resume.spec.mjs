@@ -69,6 +69,60 @@ test('resumes a renamed EPUB after reflow and reload', async ({ page }) => {
   await expect.poll(() => frame(canvas)).toBe(enlargedFrame);
 });
 
+test('keyboard changes to the plain text font and margins survive restart with the same passage', async ({ page }) => {
+  const content = page.locator('#content');
+  const canvas = page.locator('canvas');
+  const settings = page.getByRole('button', { name: 'Reading settings' });
+  const face = page.getByLabel('Font', { exact: true });
+  const margin = page.getByLabel('Margins');
+  await page.addInitScript(() => {
+    const key = 'sinopia:preferences:v1:global';
+    if (!localStorage.getItem(key)) {
+      localStorage.setItem(key, JSON.stringify({ size: 20, spacing: '0.39', theme: 'light' }));
+    }
+  });
+  await page.goto('/');
+  await expect(content).not.toBeEmpty();
+  const anchor = Buffer.byteLength(await content.textContent());
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expect(page.locator('#number')).toHaveText(/^Page 2\b/);
+  const original = await frame(canvas);
+
+  await settings.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(face).toBeFocused();
+  await expect(face).toHaveValue('serif');
+  await expect(margin).toHaveValue('2');
+  await expect(page.locator('#size')).toHaveText('20');
+  await face.pressSequentially('Liberation Sans');
+  await expect(face).toHaveValue('sans');
+  await expect(content).not.toBeEmpty();
+  const sans = await frame(canvas);
+  expect(sans).not.toBe(original);
+  await margin.press('w');
+  await expect(margin).toHaveValue('48');
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeFocused();
+  await expect(content).not.toBeEmpty();
+  const wide = await frame(canvas);
+  expect(wide).not.toBe(sans);
+  const passage = await content.textContent();
+  const text = readFileSync(new URL('../../../examples/the-tide-clock.txt', import.meta.url), 'utf8');
+  const body = Buffer.from(text.split(/\r?\n/).slice(1).join('\n').trimStart());
+  const start = body.indexOf(passage);
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(start).toBeLessThanOrEqual(anchor);
+  expect(start + Buffer.byteLength(passage)).toBeGreaterThan(anchor);
+  await page.reload();
+  await expect(content).toHaveText(passage);
+  expect(await frame(canvas)).toBe(wide);
+  await settings.click();
+  await expect(face).toHaveValue('sans');
+  await expect(margin).toHaveValue('48');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+});
+
 test('downloads only the requested EPUB position after reflow and interior restore', async ({ page }) => {
   const id = '9ad7e5a436520384';
   const key = 'sinopia:progress:' + id;
@@ -113,7 +167,16 @@ test('downloads only the requested EPUB position after reflow and interior resto
   await page.getByRole('button', { name: 'Next page' }).click();
   await expectPosition(page, 2, 2);
   await enlarge(page);
+  const face = page.getByLabel('Font', { exact: true });
+  const margin = page.getByLabel('Margins');
+  await settings.click();
+  await page.getByLabel('Use separate settings for this book').check();
+  await face.selectOption('sans');
+  await margin.selectOption('24');
+  await page.getByLabel('Line spacing').selectOption('0.64');
+  await page.keyboard.press('Escape');
   await expect(content).not.toBeEmpty();
+  expect(await page.evaluate(() => window.progressWrites)).toEqual(['2:1:0', '2:1:' + anchor]);
   expect(downloads).toHaveLength(0);
   // A changed store must not override the passage currently on screen.
   await page.evaluate(key => localStorage.setItem(key, '2:1:19'), key);
@@ -121,8 +184,20 @@ test('downloads only the requested EPUB position after reflow and interior resto
 
   await page.reload();
   await expect(content).not.toBeEmpty();
+  await settings.click();
+  await expect(face).toHaveValue('serif');
+  await expect(margin).toHaveValue('2');
+  await page.keyboard.press('Escape');
   await upload(page, 'another-name.epub');
   await expectPosition(page, 2, 1);
+  await settings.click();
+  await expect(face).toHaveValue('sans');
+  await expect(margin).toHaveValue('24');
+  await expect(page.getByLabel('Line spacing')).toHaveValue('0.64');
+  await page.getByRole('button', { name: 'Use my defaults' }).click();
+  await expect(face).toHaveValue('serif');
+  await expect(margin).toHaveValue('2');
+  await page.keyboard.press('Escape');
   await enlarge(page);
   await expect(content).toContainText('Dad');
   expect(downloads).toHaveLength(1);
@@ -146,6 +221,9 @@ test('reopens a saved book with its own settings and one turn after visiting bot
   await button('Reading settings').click();
   await page.getByLabel('Use separate settings for this book').check();
   await button('Larger text').click();
+  await page.getByLabel('Font', { exact: true }).selectOption('sans');
+  await page.getByLabel('Margins').selectOption('48');
+  await page.getByLabel('Line spacing').selectOption('0.18');
   await page.keyboard.press('Escape');
   await expect(content).not.toBeEmpty();
   const passage = await content.textContent();
@@ -229,6 +307,16 @@ test('unavailable browser storage leaves reading and in-memory settings usable',
   await expect(page.locator('#number')).toHaveText(/^Page 2\b/);
   await page.keyboard.press('s');
   await expect(dialog).toContainText('only in memory');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Reading settings' }).click();
+  await page.getByLabel('Font', { exact: true }).selectOption('sans');
+  await page.getByLabel('Margins').selectOption('48');
+  await page.keyboard.press('Escape');
+  await upload(page, 'offline.epub');
+  await expectPosition(page, 1, 1);
+  await page.getByRole('button', { name: 'Reading settings' }).click();
+  await expect(page.getByLabel('Font', { exact: true })).toHaveValue('sans');
+  await expect(page.getByLabel('Margins')).toHaveValue('48');
   expect(errors).toEqual([]);
 });
 

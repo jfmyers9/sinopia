@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Preferences } from './public/preferences.mjs';
 
-const defaults = { size: 19, spacing: '0.39', theme: 'paper' };
-const globalStyle = { size: 22, spacing: '0.39', theme: 'light', perBook: false };
-const compact = { size: 14, spacing: '0.18', theme: 'paper', perBook: true };
-const large = { size: 34, spacing: '0.64', theme: 'night', perBook: true };
+const defaults = { size: 19, spacing: '0.39', theme: 'paper', face: 'serif', margin: 2 };
+const globalStyle = { ...defaults, size: 22, theme: 'light', face: 'sans', margin: 24, perBook: false };
+const compact = { ...defaults, size: 14, spacing: '0.18', perBook: true };
+const large = { size: 34, spacing: '0.64', theme: 'night', face: 'sans', margin: 48, perBook: true };
 
 function mockStorage(t) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -40,9 +40,30 @@ test('defaults are independent snapshots and reads leave progress and cache unto
   assert.equal(prefs.save('a', { ...large, anchor: 0 }), true);
   assert.equal(records.size, unrelated.size + 1);
   const saved = JSON.parse([...records.values()].at(-1));
-  assert.deepEqual(saved, { size: 34, spacing: '0.64', theme: 'night' });
+  assert.deepEqual(saved, { size: 34, spacing: '0.64', theme: 'night', face: 'sans', margin: 48 });
   assert.equal(prefs.reset('a'), true);
   assert.deepEqual(records, unrelated);
+});
+
+test('legacy and unknown typography fields retain other settings without rewriting storage', t => {
+  const { records } = mockStorage(t);
+  const prefs = new Preferences(defaults);
+  const old = { size: 23, spacing: '0.64', theme: 'night' };
+  const legacy = { ...old, face: 'serif', margin: 2 };
+  records.set('sinopia:preferences:v1:global', JSON.stringify(old));
+  assert.deepEqual(prefs.get('a'), { ...legacy, perBook: false });
+  const key = 'sinopia:preferences:v1:book:a';
+  for (const [extra, valid] of [
+    [{}, {}],
+    [{ face: 'missing', margin: 48 }, { margin: 48 }],
+    [{ face: 'sans', margin: '24' }, { face: 'sans' }],
+    [{ face: null, margin: 65535 }, {}],
+  ]) {
+    const raw = JSON.stringify({ ...old, ...extra });
+    records.set(key, raw);
+    assert.deepEqual(prefs.get('a'), { ...legacy, ...valid, perBook: true });
+    assert.equal(records.get(key), raw);
+  }
 });
 
 test('stable book IDs survive rename and restart, global save clears only the current override', t => {
@@ -107,7 +128,7 @@ test('invalid saves never replace a valid override', t => {
   prefs.save('a', compact);
   const before = new Map(records);
   for (const change of [{ size: NaN }, { size: Infinity }, { spacing: '0.4' },
-    { theme: null }, { perBook: 'false' }]) {
+    { theme: null }, { perBook: 'false' }, { face: 'other' }, { margin: 400 }]) {
     assert.equal(prefs.save('a', { ...large, ...change }), false);
   }
   assert.deepEqual(records, before);

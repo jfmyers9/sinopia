@@ -224,6 +224,10 @@ function startIndex(reflow) {
   job.timer = setTimeout(step, 0);
 }
 
+function typeSettings() {
+  return { size, face: $('face').value, margin: Number($('margin').value), spacing: $('spacing').value };
+}
+
 function layout(opening = false) {
   if (source === undefined) return;
   const scale = 2;
@@ -233,21 +237,21 @@ function layout(opening = false) {
   let next, prefs;
   try {
     const inset = $('frontispiece').offsetHeight * scale;
-    const make = (px, spacing) => {
+    const make = ({ size: px, spacing, face, margin }) => {
       const gap = Math.round(px * scale * Number(spacing));
       return source instanceof EpubBook
-        ? source.layout(width, height, scale * px, 2, gap, chapter)
-        : new Reader(source, width, height, scale * px, 2, gap, inset);
+        ? source.layout(width, height, scale * px, margin, gap, chapter, face)
+        : new Reader(source, width, height, scale * px, margin, gap, inset, face);
     };
     if (opening && source instanceof EpubBook) prefs = preferences.get(source.book_id);
-    const initial = prefs ?? { size, spacing: $('spacing').value };
-    next = make(initial.size, initial.spacing);
+    const initial = prefs ?? typeSettings();
+    next = make(initial);
     if (opening && !prefs) {
       // A plain-text identity is available once the reader has decoded it.
       prefs = preferences.get(next.book_id);
-      if (prefs.size !== size || prefs.spacing !== initial.spacing) {
+      if (Object.keys(initial).some(key => prefs[key] !== initial[key])) {
         next.free();
-        next = make(prefs.size, prefs.spacing);
+        next = make(prefs);
       }
     }
   } catch (error) {
@@ -444,6 +448,8 @@ document.addEventListener('keydown', event => {
 function applyPreferences(prefs) {
   size = prefs.size;
   changeSize(0);
+  $('face').value = prefs.face;
+  $('margin').value = prefs.margin;
   $('spacing').value = prefs.spacing;
   document.documentElement.dataset.theme = prefs.theme;
   document.querySelector('input[name=theme][value="' + prefs.theme + '"]').checked = true;
@@ -461,7 +467,7 @@ function savePreferences(reflow) {
   const perBook = $('per-book').checked;
   $('reset-book').hidden = !perBook;
   if (!preferences.save(id, {
-    size, spacing: $('spacing').value, theme: document.documentElement.dataset.theme, perBook,
+    ...typeSettings(), theme: document.documentElement.dataset.theme, perBook,
   })) showError('Settings are available for this visit only.');
 }
 
@@ -483,7 +489,7 @@ function changeSize(delta) {
 changeSize(0);
 $('smaller').onclick = () => changeSize(-1);
 $('larger').onclick = () => changeSize(1);
-$('spacing').onchange = () => savePreferences(true);
+for (const id of ['face', 'margin', 'spacing']) $(id).onchange = () => savePreferences(true);
 document.querySelector('fieldset').onchange = event => {
   document.documentElement.dataset.theme = event.target.value;
   paint();

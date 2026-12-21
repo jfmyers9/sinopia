@@ -405,6 +405,12 @@ test('browser cache is opt-in, reusable after reload and separate from progress'
   assert.ok(next.turn(true));
   assert.equal(next.content, text);
   next.free();
+  // Both choices affect wrapping. Neither can inherit the Serif page index.
+  for (const [face, margin] of [['sans', 30], ['serif', 48]]) {
+    const reflow = reopened.layout(480, 800, 24, margin, 6, index, face);
+    assert.equal(reflow.index_more(0), undefined);
+    reflow.free();
+  }
   const changed = reopened.layout(480, 800, 32, 30, 6, index);
   assert.equal(changed.index_more(0), undefined);
   assert.ok(changed.index_more(10000) > count);
