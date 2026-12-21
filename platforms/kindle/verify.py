@@ -123,6 +123,35 @@ def last_passage(output):
     return int(match[1])
 
 
+def verify_actions(command, state):
+    # Mark the second row. Only the first book has been read and has progress.
+    recent = (state / "recent.ids").read_bytes()
+    positions = {p.name: p.read_bytes() for p in state.glob("*.position")}
+
+    def shelf(keys):
+        output = subprocess.check_output(
+            command, input="\n".join(keys.split()), text=True, timeout=10,
+        )
+        if "ReadingPosition" in output:
+            raise AssertionError(f"Shelf actions emitted reading events: {output}")
+        if (state / "recent.ids").read_bytes() != recent:
+            raise AssertionError("Shelf actions changed recent books")
+        if {p.name: p.read_bytes() for p in state.glob("*.position")} != positions:
+            raise AssertionError("Shelf actions changed progress")
+        return (state / "screen.pgm").read_bytes()
+
+    plain = shelf("down")
+    favourite = shelf("down menu select")
+    both = shelf("down menu down select")
+    if shelf("down") != both:
+        raise AssertionError("Both shelf marks must survive a fresh launch")
+    finished = shelf("down menu select")
+    if len({plain, favourite, both, finished}) != 4:
+        raise AssertionError("Expected four distinct shelf statuses")
+    if shelf("down menu down select") != plain:
+        raise AssertionError("Undoing both marks did not restore the original shelf")
+
+
 def verify_library(executable, profile, width, height, size):
     with tempfile.TemporaryDirectory(prefix="sinopia-kindle-resume-") as temp:
         root = Path(temp)
@@ -174,7 +203,8 @@ def verify_library(executable, profile, width, height, size):
                 or screen.read_bytes() != enlarged or position.read_bytes() != saved):
             raise AssertionError(f"{profile}: renamed book did not restore its anchor and pixels\n"
                                  f"{reopened.stdout}")
-    print(f"{profile} filesystem: same interior anchor and pixels after quit, rename and restart")
+        verify_actions(command, state)
+    print(f"{profile} filesystem: anchor, pixels, recents and reversible marks survive restart")
 
 
 def verify_typography(executable, profile, width, height, size):
