@@ -11,9 +11,9 @@ pub mod waveshare;
 
 use alloc::{boxed::Box, rc::Rc};
 use sinopia_core::{
-    EpubLimits, Frame, PixelFormat, ProgressStore, Publication, TextReader, TextStyle,
-    controls::ReaderScreen,
+    Frame, ProgressStore, Publication, TextReader, TextStyle, controls::ReaderScreen,
 };
+use sinopia_reader::Limits;
 use sinopia_storage::MemoryProgressStore;
 
 // Keep both inputs in read-only flash. A byte slice already implements ReadAt.
@@ -29,7 +29,7 @@ pub const DESKTOP_CRC32: u32 = 0x221c_2c74;
 pub fn render_sample(
     mut checkpoint: impl FnMut(&str),
 ) -> Result<Frame, Box<dyn core::error::Error>> {
-    let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000)?;
+    let mut frame = Limits::embedded().frame(480, 800)?;
     checkpoint("frame");
     render_page(&mut frame, checkpoint)?;
     Ok(frame)
@@ -50,7 +50,7 @@ pub fn sample_screen(
     frame: &Frame,
     mut checkpoint: impl FnMut(&str),
 ) -> Result<ReaderScreen<'static>, Box<dyn core::error::Error>> {
-    let book = Rc::new(Publication::with_limits(BOOK, EpubLimits::embedded())?);
+    let book = Rc::new(Publication::with_limits(BOOK, Limits::embedded().epub)?);
     checkpoint("opened");
     let reader =
         TextReader::from_publication(book.clone(), 0, FONT, frame, TextStyle::new(DEFAULT_SIZE))?;
@@ -72,6 +72,7 @@ pub fn checksum(frame: &Frame) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sinopia_core::PixelFormat;
 
     #[test]
     fn x4_pro_sample_matches_desktop() {

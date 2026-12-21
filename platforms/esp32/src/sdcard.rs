@@ -3,7 +3,7 @@
 mod library;
 use crate::{
     DEFAULT_SIZE, FONT, sample_screen,
-    waveshare::{Button, SIZES, handle_command},
+    waveshare::{Button, SIZES, dispatch},
 };
 use alloc::{
     boxed::Box,
@@ -14,9 +14,10 @@ use alloc::{
 use library::Browser;
 pub use library::Shelf;
 use sinopia_core::{
-    BookId, Display, EpubLimits, Frame, ProgressStore, Publication, TextReader, TextStyle,
+    BookId, Display, Frame, ProgressStore, Publication, TextReader, TextStyle,
     controls::{Change, ReaderScreen},
 };
+use sinopia_reader::{Limits, Session as ReaderSession};
 use sinopia_storage::{FileProgressStore, ReadSeekReader, fat, library::EpubFiles};
 use std::{
     fs::{self, File},
@@ -32,6 +33,7 @@ type Result<T> = core::result::Result<T, Box<dyn core::error::Error>>;
 const SIZE_DIR: &str = "Sinopia/sizes";
 
 pub struct Session<'a> {
+    policy: ReaderSession,
     screen: ReaderScreen<'static>,
     path: Option<PathBuf>,
     card: Option<Card<'a>>,
@@ -84,6 +86,7 @@ impl<'a> Session<'a> {
                 Ok(Some((screen, path))) => {
                     checkpoint("restored");
                     return Ok(Self {
+                        policy: ReaderSession::default(),
                         screen,
                         path: Some(path),
                         card,
@@ -96,6 +99,7 @@ impl<'a> Session<'a> {
         }
         println!("BOOK bundled sample");
         Ok(Self {
+            policy: ReaderSession::default(),
             screen: sample_screen(frame, checkpoint)?,
             path: None,
             card,
@@ -150,7 +154,8 @@ impl<'a> Session<'a> {
             return self.browse(frame, display, button);
         }
         let command = button.command(self.screen.menu_open());
-        let change = handle_command(&mut self.screen, frame, display, command)?;
+        let (change, effects) =
+            dispatch(&mut self.policy, &mut self.screen, frame, display, command)?;
         if change == Change::Exit {
             return self.browse(frame, display, button);
         }
@@ -158,13 +163,15 @@ impl<'a> Session<'a> {
             return Ok(change);
         };
         let book = self.screen.reader().book_id();
-        let saved = match change {
-            Change::Turned => card.progress.save(book, self.screen.anchor()),
-            Change::Reflow => card.save_size(book, self.screen.size()),
-            _ => return Ok(change),
-        };
-        if let Err(error) = saved {
-            println!("SD save failed after {change:?}: {error}");
+        if effects.save_position
+            && let Err(error) = card.progress.save(book, self.screen.anchor())
+        {
+            println!("SD position save failed after {change:?}: {error}");
+        }
+        if effects.save_settings
+            && let Err(error) = card.save_size(book, self.screen.size())
+        {
+            println!("SD size save failed after {change:?}: {error}");
         }
         Ok(change)
     }
@@ -228,7 +235,7 @@ fn last_name(root: &Path) -> io::Result<String> {
 
 fn open_epub(path: &Path, frame: &Frame, card: &Card<'_>) -> Result<ReaderScreen<'static>> {
     let source = ReadSeekReader::new(File::open(path)?);
-    let book = Rc::new(Publication::with_limits(source, EpubLimits::embedded())?);
+    let book = Rc::new(Publication::with_limits(source, Limits::embedded().epub)?);
     let id = book.book_id();
     let size = card.load_size(id);
     let open = |chapter| {
