@@ -26,8 +26,8 @@ impl Session<'_> {
         let book = self.reader().book_id();
         // A host can also start directly with press(). Keep the pre-turn
         // anchor so the first acknowledged turn counts in that case.
-        if self.displayed.is_none() {
-            self.tools.event(book, previous, Cause::Open);
+        if let Some(open) = self.policy.lifecycle(Cause::Open) {
+            self.tools.event(book, previous, open);
         }
         let anchor = self.screen.anchor();
         self.displayed = Some(anchor);
@@ -50,7 +50,9 @@ impl Session<'_> {
 
     fn displayed_event(&mut self, cause: Cause) {
         // A failed display may have advanced the in-memory reader.
-        if let Some(anchor) = self.displayed {
+        if let Some(anchor) = self.displayed
+            && let Some(cause) = self.policy.lifecycle(cause)
+        {
             self.tools.event(self.reader().book_id(), anchor, cause);
         }
     }
@@ -169,12 +171,26 @@ mod tests {
         render_screen(session.screen(), &mut frame).unwrap();
         panel.present(&frame).unwrap();
         session.presented();
+        let start = session.screen().anchor();
+        let turn = Page(Input::Next);
         session.suspend_reading();
+        session.suspend_reading();
+        panel.reject = true;
+        assert!(panel.present(&frame).is_err());
+        assert!(!session.policy.accepts_input());
+        assert_eq!(
+            session.press(&mut frame, &mut panel, turn).unwrap(),
+            Change::None
+        );
+        assert_eq!(session.screen().anchor(), start);
+        assert_eq!(session.tools().totals().turns, 0);
+        panel.reject = false;
         panel.present(&frame).unwrap();
         session.resume_reading();
+        session.resume_reading();
+        assert!(session.policy.visible());
         assert!(!progress.exists());
 
-        let turn = Page(Input::Next);
         assert_eq!(
             session.press(&mut frame, &mut panel, turn).unwrap(),
             Change::Turned
@@ -205,9 +221,11 @@ mod tests {
             assert_ne!(overlay, page);
             assert_eq!((hidden.sessions, hidden.turns), (1, 1));
             session.suspend_reading();
+            assert!(!session.policy.accepts_input());
             panel.present(&frame).unwrap();
             session.resume_reading();
             assert_eq!(panel.visible, overlay);
+            assert!(session.policy.accepts_input());
             assert!(!session.policy.visible());
             assert_eq!(session.library_open(), open == HoldMiddle);
             assert_eq!(session.tools().active(), open == Tools);
@@ -229,6 +247,8 @@ mod tests {
         panel.reject = true;
         assert!(panel.present(&frame).is_err());
         session.close_book();
+        session.resume_reading();
+        assert!(!session.policy.accepts_input());
         assert_eq!(session.tools().totals(), asleep);
         drop(session);
         assert_eq!(fs::read(&progress).unwrap(), save);
