@@ -154,12 +154,12 @@ impl Opened {
 impl EventSink for Statistics {
     fn summary(&self) -> Option<Summary> {
         let opened = self.opened.as_ref()?;
-        let today = (self.calendar)().map(day);
+        let aggregate = opened.history.aggregate((self.calendar)().map(day));
         let summary = Summary::new(
-            opened.history.totals(today),
+            aggregate.totals(),
             opened.writer.is_some() && !opened.failed,
         );
-        Some(summary.with_week(opened.history.last_seven_days(today)))
+        Some(summary.with_week(aggregate.last_seven_days()))
     }
 
     fn receive(&mut self, reading: ReadingEvent) {

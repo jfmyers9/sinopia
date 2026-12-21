@@ -521,3 +521,143 @@ fn days_left_idle_only_credit_the_first_five_minutes_across_midnight() {
         assert!(title.contains(value), "{title}");
     }
 }
+
+#[test]
+fn history_fold_allocates_nothing_for_ten_thousand_sessions() {
+    use sinopia_statistics::Accumulator;
+
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    let reader = TextReader::new(TEXT, DEFAULT_FONT, &frame, TextStyle::new(24)).unwrap();
+    let book = reader.book_id();
+    let mut history = History::new(book);
+    for id in 1..=10_000 {
+        let open = Event {
+            book,
+            position: reader.position(),
+            elapsed_ms: 0,
+            day: Some((id % 10) as Day),
+            cause: Action::Open,
+        };
+        let mut session = Session::start(id, open, IDLE_MS).unwrap();
+        session.apply(Event {
+            elapsed_ms: 5,
+            day: None,
+            cause: Action::Clock,
+            ..open
+        });
+        session.apply(Event {
+            elapsed_ms: 8,
+            day: None,
+            cause: Action::Close,
+            ..open
+        });
+        history.insert(session.record());
+    }
+
+    // Only the fold and its numeric outputs. Input records, I/O and UI
+    // formatting are outside the measured region.
+    let measured = allocation_counter::measure(|| {
+        let aggregate = history.aggregate(Some(9));
+        assert_eq!(aggregate.totals().active_ms, 80_000);
+        assert_eq!(aggregate.totals().undated_ms, 30_000);
+        assert_eq!(
+            aggregate.last_seven_days().unwrap().map(|d| d.active_ms),
+            [5000; 7]
+        );
+    });
+    println!(
+        "Accumulator {} bytes, fold {} heap allocations",
+        size_of::<Accumulator>(),
+        measured.count_total
+    );
+    assert_eq!(measured.count_total, 0);
+}
+
+#[test]
+fn forward_and_backward_clock_corrections_relabel_only_subsequent_intervals() {
+    let f = Fixture::new();
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    // A wall-clock jump crosses midnight during the first 10 monotonic seconds.
+    f.date
+        .set(Some(OffsetDateTime::UNIX_EPOCH - Duration::from_secs(5)));
+    let mut view = f.open(TEXT, &frame);
+    f.seconds.set(10);
+    f.date.set(Some(
+        OffsetDateTime::UNIX_EPOCH + Duration::from_secs(86400),
+    ));
+    view.command(Command::Right, &frame);
+    f.seconds.set(30);
+    f.date.set(Some(OffsetDateTime::UNIX_EPOCH));
+    view.command(Command::Left, &frame);
+    f.seconds.set(35);
+    view.toggle_statistics();
+    let title = view.statistics_title().unwrap();
+    for label in [
+        "Active time   35s",
+        "Last 7 days   15s",
+        "1970-01-01   5s",
+        "1969-12-31   10s",
+    ] {
+        assert!(title.contains(label), "{title}");
+    }
+    view.lifecycle(Cause::Close);
+    let (history, _) = FileStore::new(&f.root)
+        .load(view.screen.reader().book_id())
+        .unwrap();
+    assert_eq!(
+        history
+            .last_seven_days(Some(1))
+            .unwrap()
+            .map(|d| d.active_ms),
+        [20_000, 5000, 10_000, 0, 0, 0, 0]
+    );
+}
+
+#[test]
+fn portable_reader_effects_and_desktop_commands_produce_identical_checkpoints() {
+    use Command::*;
+    let f = Fixture::new();
+    let frame = sinopia_reader::Limits::embedded().frame(480, 800).unwrap();
+    let mut desktop = f.open(TEXT, &frame);
+    let reader = TextReader::new(TEXT, DEFAULT_FONT, &frame, TextStyle::new(24)).unwrap();
+    let book = reader.book_id();
+    let mut screen = ReaderScreen::new(reader, DEFAULT_FONT, 24);
+    let mut policy = sinopia_reader::Session::default();
+    let event = |cause, position| {
+        Event::from_reading_event(
+            ReadingEvent {
+                book,
+                position,
+                cause,
+                elapsed: Duration::from_secs(f.seconds.get()),
+            },
+            Some(0),
+        )
+    };
+    let mut counter = Session::start(1, event(Cause::Open, screen.anchor()), IDLE_MS).unwrap();
+    let mut saved = None;
+    for (seconds, command) in [(1, Left), (5, Right), (10, Menu), (20, Right), (40, Select)] {
+        f.seconds.set(seconds);
+        let (change, effects) = policy.dispatch(&mut screen, command, &frame).unwrap();
+        assert_eq!(desktop.command(command, &frame), change);
+        for cause in effects.events.into_iter().flatten() {
+            counter.apply(event(cause, screen.anchor()));
+        }
+        if effects.save_position {
+            saved = Some(screen.anchor());
+        }
+        assert_eq!(desktop.store.as_ref().unwrap().load(book).unwrap(), saved);
+        assert_eq!(desktop.screen.anchor(), screen.anchor());
+        assert_eq!(
+            desktop.events.opened.as_ref().unwrap().session.record(),
+            counter.record()
+        );
+    }
+    f.seconds.set(45);
+    desktop.lifecycle(Cause::Close);
+    counter.apply(event(Cause::Close, screen.anchor()));
+    let (history, _) = FileStore::new(&f.root).load(book).unwrap();
+    assert_eq!(history.records().next(), Some(counter.record()));
+    assert_eq!(counter.record().active_ms(), 15_000);
+    assert_eq!(counter.record().turns(), 1);
+}
