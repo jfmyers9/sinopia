@@ -12,6 +12,8 @@ const SD: &[Button] = &[
     (Key::Down, "Next"),
     (Key::Back, "Back"),
     (Key::Menu, "Tools"),
+    #[cfg(feature = "networking")]
+    (Key::Connect, "Connect"),
 ];
 const KINDLE: &[Button] = &[
     (Key::Left, "Left"),
@@ -21,6 +23,8 @@ const KINDLE: &[Button] = &[
     (Key::Right, "Right"),
     (Key::Back, "Back"),
     (Key::Menu, "Menu"),
+    #[cfg(feature = "networking")]
+    (Key::Connect, "Connect"),
 ];
 
 pub(super) struct Layout {
