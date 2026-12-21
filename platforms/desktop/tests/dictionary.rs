@@ -368,6 +368,86 @@ fn desktop_and_device_tools_show_the_same_second_lookup_and_close_only_on_back()
     assert_eq!(pair.tools.totals().turns, 0);
 }
 
+#[test]
+fn sparse_source_error_stays_local_and_reopening_uses_the_repaired_set() {
+    use Command::{Back, Down, Select};
+    let second = Fixture::write("Coffee house.");
+    let fourth = Fixture::write("Wrong source.");
+    let root = tempfile::tempdir().unwrap();
+    for (slot, source) in [(2, &second), (4, &fourth)] {
+        for ext in ["ifo", "idx", "dict"] {
+            let path = root.path().join(format!("dictionary{slot}.{ext}"));
+            fs::copy(source.path(ext), path).unwrap();
+        }
+    }
+    let index = root.path().join("dictionary2.idx");
+    fs::write(&index, b"truncated").unwrap();
+    let mut tools = sinopia_device::Tools::new(Some(root.path()));
+    let frame = || Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+    let mut actual = frame();
+    let mut expected = frame();
+    let reader = TextReader::new(WORD, FONT, &actual, TextStyle::new(24)).unwrap();
+    let anchor = reader.position();
+    reader.render(&mut actual);
+    let original = actual.pixels().to_vec();
+
+    for repaired in [false, true] {
+        if repaired {
+            fs::copy(second.path("idx"), &index).unwrap();
+        }
+        assert_eq!(tools.open(), Change::Opened);
+        for key in [Down, Select] {
+            assert_eq!(tools.command(key, &reader, &actual, FONT), Change::Redraw);
+        }
+        assert!(!tools.loading());
+        // First row must be slot 2, even when its index is bad. No fallback
+        // to slot 4, and no validation while moving the highlight.
+        let navigation = allocation_counter::measure(|| {
+            for key in [Down, Command::Up] {
+                assert_eq!(tools.command(key, &reader, &actual, FONT), Change::Redraw);
+                assert_eq!(tools.advance(&reader), Change::None);
+            }
+        });
+        assert_eq!(navigation.count_total, 0);
+        assert_eq!(
+            tools.command(Select, &reader, &actual, FONT),
+            Change::Redraw
+        );
+        assert!(tools.loading());
+        assert_eq!(tools.advance(&reader), Change::Redraw);
+        assert!(!tools.loading());
+        if repaired {
+            assert_eq!(
+                tools.command(Select, &reader, &actual, FONT),
+                Change::Redraw
+            );
+            let mut overlay = DictionaryOverlay::default();
+            overlay.open(&reader);
+            overlay.lookup_selected(&reader, |word| {
+                assert_eq!(word, WORD);
+                Ok(Some("Coffee house.".into()))
+            });
+            assert!(overlay.draw(&reader, &mut expected, FONT).unwrap());
+            assert!(tools.draw(&reader, &mut actual, FONT).unwrap());
+            assert!(actual.pixels() == expected.pixels());
+            assert_eq!(tools.command(Back, &reader, &actual, FONT), Change::Closed);
+        } else {
+            assert!(tools.draw(&reader, &mut actual, FONT).unwrap());
+            assert!(actual.pixels() != original);
+            // Select closes a standalone error, unlike a word selection.
+            assert_eq!(
+                tools.command(Select, &reader, &actual, FONT),
+                Change::Closed
+            );
+        }
+        assert!(!tools.active());
+        assert_eq!(tools.totals().turns, 0);
+        assert_eq!(reader.position(), anchor);
+        reader.render(&mut actual);
+        assert!(actual.pixels() == original);
+    }
+}
+
 fn checked_lookup(
     dictionary: &StarDict<FileReader, FileReader>,
     query: &str,

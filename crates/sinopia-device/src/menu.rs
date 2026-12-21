@@ -1,11 +1,12 @@
 //! Reading tools use the same in-place, high-contrast list as the Aa menu.
 use crate::{
     history::{Activity, Tracker},
-    lexicon::{Lexicon, Slots},
+    lexicon::{Lexicon, Load},
 };
 use sinopia_core::{
     Frame, TextError, TextReader, View,
     controls::{Command, draw_list},
+    dictionary::{SlotPicker, SlotSelection},
     touch::{Direction, Gesture, list_row},
 };
 use sinopia_statistics::Totals;
@@ -20,19 +21,25 @@ pub(super) enum Panel {
     Menu(usize),
     Statistics,
     Session,
-    Choose(Slots, u8),
-    Loading(u8),
+    Choose(SlotPicker),
+    Loading(Load),
     Dictionary,
 }
 
 impl Panel {
     pub(super) fn dictionary(lexicon: &Lexicon) -> Self {
-        let slots = lexicon.slots();
-        if slots.count > 1 {
-            Self::Choose(slots, 0)
-        } else {
-            // With no installation the primary slot shows setup guidance.
-            Self::Loading(slots.indices[0])
+        lexicon
+            .slots()
+            .map_or(Self::Loading(Load::Unreadable), Self::selection)
+    }
+
+    fn selection(selection: SlotSelection) -> Self {
+        match selection {
+            SlotSelection::Choose(picker) => Self::Choose(picker),
+            SlotSelection::Open(index) => Self::Loading(Load::Slot(index)),
+            // Keep the usual cancellable transition to setup guidance,
+            // without opening a file that wasn't in the snapshot.
+            SlotSelection::Missing => Self::Loading(Load::Missing),
         }
     }
 
@@ -55,9 +62,9 @@ impl Panel {
                 *focus = list_row(frame, TOOLS.len(), x, y)?;
                 Some(Command::Select)
             }
-            Self::Choose(slots, focus) => {
-                *focus = list_row(frame, usize::from(slots.count), x, y)? as u8;
-                Some(Command::Select)
+            Self::Choose(picker) => {
+                let row = list_row(frame, picker.slots().len(), x, y)?;
+                picker.focus_row(row).then_some(Command::Select)
             }
             Self::Loading(_) => {
                 (list_row(frame, LOADING.len(), x, y)? == 1).then_some(Command::Back)
@@ -91,13 +98,7 @@ impl Panel {
             (Self::Menu(i), Command::Down) => Self::Menu((i + 1).min(TOOLS.len() - 1)),
             (Self::Menu(0), Command::Select) => Self::Statistics,
             (Self::Menu(1), Command::Select) => Self::dictionary(lexicon),
-            (Self::Choose(slots, i), Command::Up) => Self::Choose(slots, i.saturating_sub(1)),
-            (Self::Choose(slots, i), Command::Down) => {
-                Self::Choose(slots, (i + 1).min(slots.count - 1))
-            }
-            (Self::Choose(slots, i), Command::Select) => {
-                Self::Loading(slots.indices[usize::from(i)])
-            }
+            (Self::Choose(picker), key) => Self::selection(picker.command(key)),
             (Self::Statistics, Command::Down) => Self::Session,
             (Self::Session, Command::Up) => Self::Statistics,
             (Self::Menu(_) | Self::Statistics | Self::Session, Command::Select) => Self::Closed,
@@ -129,20 +130,23 @@ impl Panel {
                 rows.extend(summary.lines());
                 draw_list(frame, font, title, &rows, rows.len() - 1)
             }
-            Self::Choose(slots, i) => {
+            Self::Choose(picker) => {
                 let labels = [
                     "Dictionary 1",
                     "Dictionary 2",
                     "Dictionary 3",
                     "Dictionary 4",
                 ];
-                let rows = slots.indices.map(|slot| labels[usize::from(slot)]);
+                let mut rows = [""; SlotSelection::CAPACITY];
+                for (row, &slot) in rows.iter_mut().zip(picker.slots()) {
+                    *row = labels[usize::from(slot)];
+                }
                 draw_list(
                     frame,
                     font,
                     "Choose dictionary",
-                    &rows[..usize::from(slots.count)],
-                    usize::from(i),
+                    &rows[..picker.slots().len()],
+                    picker.focus(),
                 )
             }
             // Validation is indeterminate. Back is handled by Tools, and
@@ -223,10 +227,13 @@ mod tests {
     use sinopia_core::{Input, PixelFormat, TextStyle, controls::Change};
 
     const FONT: &[u8] = sinopia_fonts::SERIF;
-    const ALL: Slots = Slots {
-        indices: [0, 1, 2, 3],
-        count: 4,
-    };
+    fn chooser(row: usize) -> Panel {
+        let SlotSelection::Choose(mut picker) = SlotSelection::probe(|_| true) else {
+            unreachable!()
+        };
+        assert!(picker.focus_row(row));
+        Choose(picker)
+    }
 
     #[test]
     fn taps_target_visible_statistics_actions_and_ignore_labels_and_gutters() {
@@ -263,7 +270,7 @@ mod tests {
         assert_eq!(Session.next(Select, &lexicon), Closed);
         let lookup = Menu(0).next(Down, &lexicon);
         assert_eq!(lookup.next(Up, &lexicon), Menu(0));
-        assert_eq!(lookup.next(Select, &lexicon), Loading(0));
+        assert_eq!(lookup.next(Select, &lexicon), Loading(Load::Missing));
         assert_eq!(lookup.next(Down, &lexicon), Menu(2));
         assert_eq!(Menu(2).next(Down, &lexicon), Menu(2));
         assert_eq!(Menu(2).next(Up, &lexicon), lookup);
@@ -274,8 +281,8 @@ mod tests {
             Menu(2),
             Statistics,
             Session,
-            Choose(ALL, 0),
-            Loading(0),
+            chooser(0),
+            Loading(Load::Slot(0)),
             Dictionary,
         ] {
             assert_eq!(panel.next(Back, &lexicon), Closed);
@@ -290,7 +297,10 @@ mod tests {
             }
         }
         for key in [Up, Down, Select] {
-            assert_eq!(Loading(0).next(key, &lexicon), Loading(0));
+            assert_eq!(
+                Loading(Load::Slot(0)).next(key, &lexicon),
+                Loading(Load::Slot(0))
+            );
         }
     }
 
@@ -332,7 +342,7 @@ mod tests {
         let mut panel = Frame::new(480, 800, 384_000).unwrap();
         let reader = TextReader::new("Page", FONT, &small, TextStyle::new(12)).unwrap();
         let activity = Activity::default();
-        for state in [Menu(0), Statistics, Session, Loading(0)] {
+        for state in [Menu(0), Statistics, Session, Loading(Load::Slot(0))] {
             assert_eq!(
                 state.draw(&reader, &mut small, FONT, &sample(), activity, true),
                 Err(TextError::PageTooSmall)
@@ -512,8 +522,8 @@ mod tests {
                     (Menu(0), sample(), true, 3, 0),
                     (Menu(1), sample(), true, 3, 1),
                     (Menu(2), sample(), true, 3, 2),
-                    (Choose(ALL, 3), sample(), true, 4, 3),
-                    (Loading(0), sample(), true, 2, 1),
+                    (chooser(3), sample(), true, 4, 3),
+                    (Loading(Load::Slot(0)), sample(), true, 2, 1),
                     (Statistics, sample(), false, 8, 7),
                     (Statistics, large(9_999_999_999), true, 8, 7),
                     (Statistics, large(99_999_999_999), true, 10, 9),
