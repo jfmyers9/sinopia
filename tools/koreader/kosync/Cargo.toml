@@ -14,5 +14,8 @@ serde_json = "1"
 sinopia-core = { path = "../../../crates/sinopia-core" }
 sinopia-reader = { path = "../../../crates/sinopia-reader", features = ["sync"] }
 
+[dev-dependencies]
+sinopia-storage = { path = "../../../crates/sinopia-storage", features = ["filesystem"] }
+
 [lints.rust]
 unsafe_code = "forbid"

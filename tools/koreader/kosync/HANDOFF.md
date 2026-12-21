@@ -2,7 +2,7 @@
 
 This Rust crate runs on a host. It has its own manifest and lockfile and
 does not add dependencies to the portable reader, UI, firmware or the existing
-Python probe. There is no socket transport or progress store here.
+Python probe. Hosts supply the transport and the optional progress store.
 `Client::loopback` constructs only literal IPv4 loopback URLs. All examples
 and tests use synthetic credentials and in-memory senders.
 
@@ -26,6 +26,54 @@ and local points to “need the other key.” Keeping local sends no PUT.
 Using remote returns a review warning because the mapping is synthetic.
 Pushing sends a second GET, then one PUT to the in-memory BookOrbit fixture.
 A final pull shows the same position. No invocation persists any state.
+
+## Reviewed restore and undo
+
+Run the [offline persistence tests](tests/protocol/restore.rs) from this
+directory with `cargo test --locked --offline --test protocol restore::`.
+The restart test uses a disposable directory and the filesystem adapter
+from `sinopia-storage`, a dev dependency of this standalone crate. It
+simulates a client-verified mapping in test memory only. For each of KOSync
+and BookOrbit, it starts at chapter 1, byte 439, pulls once, confirms with
+a second GET, and saves chapter 0, byte 54. A fresh store, publication and
+reader reopen at “sea went missing” at 32 px. After undo, another fresh
+reader reopens at “need the other key” at 18 px. The checks use the exact
+anchor and the text at its offset within the displayed page. Neither action
+sends a PUT.
+
+For explicit acceptance, call
+[`preview.apply_remote(&current, book_id, epub_bytes, &mut store)`](src/restore.rs)
+instead of consuming the preview with `decide`. Pass a fresh `Local` snapshot,
+the active streaming reader's `BookId` and its immutable EPUB bytes. The
+method uses the same one-shot confirmation as the existing demo. It requires
+a unique client-verified target, compares both file identifiers, validates
+both normalized chapter/byte anchors and checks the exact passage at the
+target. It re-reads the saved position immediately before writing. Missing
+saves are rejected because `ProgressStore` cannot undo a new insertion.
+
+- `Ok(None)` leaves an already matching position alone.
+- `Ok(Some(undo))` means the store accepted the new position. Reopen from
+  the store before continuing to read. These methods never mutate a live
+  screen. Avoid flushing the old reader's anchor over the new save.
+- Call `undo.undo(screen.anchor(), epub_bytes, &mut store)` explicitly.
+  The book, live anchor and saved anchor must still match the restore.
+  The token is consumed on every attempt. It survives re-creating the reader
+  and store within the process. Only the position persists across process exit.
+- On an error, surface it and reload authoritative progress before any retry.
+  The test store injects read and write failures before mutation. A real
+  adapter must preserve the previous record on failure. The trait provides
+  neither rollback nor compare-and-swap. Serialize local writes, discard
+  undo after intervening navigation, and prevent edits during confirmation.
+  A move away and back to an identical stored anchor has no detectable
+  revision in this format.
+
+Apply and undo borrow the caller's archive. Each opens the package and
+checks two sections sequentially with the default publication limits, keeping
+at most one collected section at a time. The token retains two positions,
+the local key and the digest. The host can cancel before accepting the
+review or during the confirmation GET. Local validation and saving are
+synchronous. The tests also cover damaged text outside the digest samples,
+stale records, rejected evidence and invalid UTF-8 offsets.
 
 ## Portable review policy
 
@@ -118,12 +166,12 @@ never authorizes an XPointer restore.
    preview sends nothing. Only explicit `PushLocal` can issue a PUT. Synthetic
    pairs may exercise this **only in the offline fixture**. `UseRemote`
    requires a unique client-verified pair. It returns a proposed restore and
-   undo anchor. The host must validate the target with the open publication,
-   restore successfully and check the sentence before saving. A remote jump
-   is not a page turn or reading-time event.
+   undo anchor. For persistence use [the explicit store path](#reviewed-restore-and-undo)
+   on the original preview. A remote jump is not a page turn or reading-time
+   event.
 
-No real KOReader client or crengine was available. The trust-gate test
-injects a simulated verified pair solely to exercise the restore result.
+No real KOReader client or crengine was available. The trust-gate and
+persistence tests inject simulated verified pairs.
 No fixture is marked verified on disk. To enable a mapping, independently
 capture page progress and annotation anchors, check the DOM version and
 compare the actual sentence in both directions at two layouts using the
