@@ -25,6 +25,7 @@ use std::{
 };
 
 const IDLE_MS: u64 = 300_000;
+const DIRECTORY: &str = "statistics";
 
 // Hex widths of 8, 8 and 16 fit alongside the version, full book ID and
 // checksum in a single FAT helper record. All counters saturate.
@@ -36,6 +37,16 @@ struct Counts {
 }
 
 impl Counts {
+    fn totals(self) -> Totals {
+        Totals {
+            sessions: self.sessions.into(),
+            turns: self.turns.into(),
+            active_ms: self.active_ms,
+            undated_ms: self.active_ms,
+            today_ms: None,
+        }
+    }
+
     fn plus(self, other: Self) -> Self {
         Self {
             sessions: self.sessions.saturating_add(other.sessions),
@@ -78,11 +89,31 @@ fn checksum(data: &str) -> u32 {
     })
 }
 
+fn record_path(directory: &Path, book: BookId) -> PathBuf {
+    directory.join(format!("{book}.txt"))
+}
+
 fn load(path: &Path, book: BookId) -> io::Result<Counts> {
     match fat::load(path, Counts::decode)? {
         Some((id, counts)) if id == book.to_string().as_bytes() => Ok(counts),
         Some(_) => Err(io::ErrorKind::InvalidData.into()),
         None => Ok(Counts::default()),
+    }
+}
+
+/// Read the last published totals without opening a session or repairing
+/// files. A valid record always contains at least one session. The FAT
+/// reader treats missing and malformed data alike, so check for a damaged
+/// primary or backup only when neither yielded a record. Ignore staging.
+pub(super) fn saved_totals(root: &Path, book: BookId) -> io::Result<Option<Totals>> {
+    let path = record_path(&root.join(DIRECTORY), book);
+    let counts = load(&path, book)?;
+    if counts.sessions > 0 {
+        Ok(Some(counts.totals()))
+    } else if path.try_exists()? || path.with_extension("bak").try_exists()? {
+        Err(io::ErrorKind::InvalidData.into())
+    } else {
+        Ok(None)
     }
 }
 
@@ -97,7 +128,7 @@ pub(super) struct Tracker {
 impl Tracker {
     pub(super) fn new(root: Option<&Path>) -> Self {
         Self {
-            directory: root.map(|root| root.join("statistics")),
+            directory: root.map(|root| root.join(DIRECTORY)),
             session: None,
             before: Counts::default(),
             stored: None,
@@ -121,9 +152,10 @@ impl Tracker {
             if reopen {
                 self.before = self.counts();
             } else {
-                self.stored = self.directory.as_ref().and_then(|dir| {
-                    load(&dir.join(format!("{}.txt", reading.book)), reading.book).ok()
-                });
+                self.stored = self
+                    .directory
+                    .as_ref()
+                    .and_then(|dir| load(&record_path(dir, reading.book), reading.book).ok());
                 self.before = self.stored.unwrap_or_default();
             }
             self.session = Session::start(u64::from(self.before.sessions) + 1, event, IDLE_MS);
@@ -166,7 +198,7 @@ impl Tracker {
             return;
         }
         let book = session.record().book();
-        let path = dir.join(format!("{book}.txt"));
+        let path = record_path(dir, book);
         let counts = if self.stored.is_none() {
             let Ok(previous) = load(&path, book) else {
                 return;
@@ -185,14 +217,7 @@ impl Tracker {
     }
 
     pub(super) fn totals(&self) -> Totals {
-        let counts = self.counts();
-        Totals {
-            sessions: counts.sessions.into(),
-            turns: counts.turns.into(),
-            active_ms: counts.active_ms,
-            undated_ms: counts.active_ms,
-            today_ms: None,
-        }
+        self.counts().totals()
     }
 
     pub(super) fn saved(&self) -> bool {
@@ -448,6 +473,28 @@ mod tests {
     }
 
     #[test]
+    fn reading_saved_totals_does_not_advance_or_flush_the_active_session() {
+        let card = Card::new();
+        let a = book("A");
+        let mut t = card.open(a, 0);
+        send(&mut t, a, Cause::Turn, 1500, 10);
+        let saved = t.totals();
+        send(&mut t, a, Cause::Reflow, 3500, 10);
+        let live = t.session.as_ref().unwrap().record().clone();
+        let path = card.path(a);
+        let bytes = fs::read(&path).unwrap();
+        for _ in 0..3 {
+            assert_eq!(saved_totals(&card.0, a).unwrap().as_ref(), Some(&saved));
+        }
+        assert_eq!(t.session.as_ref().unwrap().record(), &live);
+        assert!(!t.saved());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        send(&mut t, a, Cause::Close, 4000, 10);
+        check(&card.open(a, 10), 1, 1, 4000);
+    }
+
+    #[test]
     fn record_size_is_fixed_at_the_counter_limits_and_foreign_data_is_protected() {
         let card = Card::new();
         let (a, b) = (book("A"), book("B"));
@@ -465,13 +512,17 @@ mod tests {
         }
         let path = card.path(b);
         fs::create_dir(path.parent().unwrap()).unwrap();
+        fs::write(card.path(a), &record).unwrap();
+        assert_eq!(saved_totals(&card.0, a).unwrap(), Some(max.totals()));
         fs::write(&path, &record).unwrap();
+        assert!(saved_totals(&card.0, b).is_err());
         let mut t = card.open(b, 0);
         send(&mut t, b, Cause::Turn, 500, 10);
         check(&t, 1, 1, 500);
         assert!(!t.saved());
         assert_eq!(fs::read_to_string(&path).unwrap(), record);
         fs::write(&path, [b'X'; 8192]).unwrap();
+        assert!(saved_totals(&card.0, b).is_err());
         let mut t = card.open(b, 10);
         check(&t, 0, 0, 0);
         send(&mut t, b, Cause::Close, 900, 10);
