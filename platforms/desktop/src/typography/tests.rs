@@ -159,6 +159,7 @@ fn explicit_options_override_individual_fields_but_only_apply_writes_them() {
     };
     save_settings(&fixture.0, saved, None).unwrap();
     let overrides = Overrides {
+        per_book: false,
         font: Some(custom.clone()),
         size: Some(26),
         line_gap: Some(0),
@@ -220,4 +221,249 @@ fn corrupt_preferences_invalid_fonts_and_write_failures_leave_the_book_readable(
     assert_eq!(screen.size(), 26);
     assert_eq!(text(&typography, &frame).size(), 26);
     assert_eq!(screen.handle(Right, &frame), Ok(Change::Turned));
+}
+
+fn per_book() -> Overrides {
+    Overrides {
+        per_book: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn library_applies_settings_by_content_before_resume_across_restart_and_rename() {
+    use crate::{library::reader::Options, progress::statistics::Statistics};
+    use sinopia_core::EpubLimits;
+    for (width, height) in [(480, 800), (800, 480)] {
+        let mut frame = Frame::with_format(width, height, PixelFormat::Mono1, 48000).unwrap();
+        let fixture = Fixture::new();
+        let plain = fixture.0.join("book.txt");
+        let epub = fixture.0.join("other.epub");
+        let renamed = fixture.0.join("renamed.epub");
+        fs::write(
+            &plain,
+            include_bytes!("../../tests/fixtures/the-tide-clock.txt"),
+        )
+        .unwrap();
+        fs::write(
+            &epub,
+            include_bytes!("../../tests/fixtures/the-tide-clock.epub"),
+        )
+        .unwrap();
+        let global = TextStyle::new(24);
+        save_settings(&fixture.0, global, None).unwrap();
+        let progress = || FileProgressStore::new(fixture.0.join("progress"));
+        let cache = || Some(FileCache::open(fixture.0.join("cache")).unwrap());
+        let types = fixture.load(&frame, per_book());
+        let options = Options {
+            typography: &types,
+            limits: EpubLimits::default(),
+        };
+        let open = |path: &Path, frame: &Frame| {
+            options
+                .open(path, frame, Some(progress()), cache, Statistics::new(None))
+                .unwrap()
+        };
+        let (a, mut first) = open(&plain, &frame);
+        let (b, mut second) = open(&epub, &frame);
+        // Both screens are live. Apply on the earlier one after opening the other.
+        assert_ne!(a, b);
+        let mut pages = Vec::new();
+        for (id, view, step) in [(a, &mut first, Right), (b, &mut second, Left)] {
+            assert_eq!(view.command(Right, &frame), Change::Turned);
+            let saved = progress().load(id).unwrap().unwrap();
+            for command in [Menu, step, step, Down, Down, step, Down, step] {
+                view.command(command, &frame);
+            }
+            assert_eq!(view.command(Select, &frame), Change::Reflow);
+            assert_eq!(progress().load(id).unwrap(), Some(saved));
+            assert_eq!(types.layout().1, global);
+            view.draw(&mut frame);
+            pages.push(frame.pixels().to_vec());
+        }
+        assert_eq!(read_settings(&fixture.0), Some((global, None)));
+        for (id, size, margin, line_gap) in [(a, 26, 31, 7), (b, 22, 29, 5)] {
+            let style = TextStyle {
+                font_size: size,
+                margin,
+                line_gap,
+            };
+            assert_eq!(
+                read_settings(&book_dir(&fixture.0, id)),
+                Some((style, None))
+            );
+        }
+        drop((first, second));
+        fs::rename(epub, &renamed).unwrap();
+        for (i, path) in [&plain, &renamed].iter().enumerate() {
+            let (_, view) = open(path, &frame);
+            view.draw(&mut frame);
+            assert!(frame.pixels() == pages[i]);
+        }
+        // Rebuild the catalog and the EPUB page cache from scratch.
+        fs::remove_dir_all(fixture.0.join("cache")).unwrap();
+        let restarted = fixture.load(&frame, per_book());
+        let fresh = Options {
+            typography: &restarted,
+            limits: EpubLimits::default(),
+        };
+        for (i, path) in [&plain, &renamed].iter().enumerate() {
+            let (id, view) = fresh
+                .open(path, &frame, Some(progress()), cache, Statistics::new(None))
+                .unwrap();
+            assert_eq!(id, [a, b][i]);
+            view.draw(&mut frame);
+            assert!(frame.pixels() == pages[i]);
+        }
+        assert_eq!(
+            text(&fixture.load(&frame, Overrides::default()), &frame)
+                .settings()
+                .style,
+            global
+        );
+    }
+}
+
+#[test]
+fn per_book_explicit_overrides_cancel_external_font_and_fallback() {
+    assert!(!Overrides::default().any());
+    assert!(per_book().any());
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    let fixture = Fixture::new();
+    let global = TextStyle::new(21);
+    save_settings(&fixture.0, global, None).unwrap();
+    let custom = fixture.0.join("External font.ttf");
+    fs::write(&custom, DEFAULT_FONT).unwrap();
+    let options = Overrides {
+        font: Some(custom.clone()),
+        size: Some(28),
+        margin: Some(17),
+        ..per_book()
+    };
+    let types = fixture.load(&frame, options);
+    let mut reader = text(&types, &frame);
+    let book = reader.reader().book_id();
+    let record = book_dir(&fixture.0, book);
+    for command in [Menu, Down, Down, Left, Back] {
+        reader.handle(command, &frame).unwrap();
+    }
+    assert!(!record.exists());
+    reader.handle(Menu, &frame).unwrap();
+    assert_eq!(reader.handle(Select, &frame), Ok(Change::Closed));
+    let saved = reader.settings().style;
+    assert_eq!(read_settings(&record), Some((saved, Some(custom.clone()))));
+    let other_options = Overrides {
+        line_gap: Some(13),
+        ..per_book()
+    };
+    let restarted = fixture.load(&frame, other_options);
+    let mut reader = text(&restarted, &frame);
+    assert_eq!(
+        reader.settings(),
+        TypeSettings {
+            font: 1,
+            style: TextStyle {
+                line_gap: 13,
+                ..saved
+            }
+        }
+    );
+    assert_eq!(restarted.font_name(1), "External font");
+    for command in [Menu, Right, Down, Down, Down, Down, Down, Select] {
+        reader.handle(command, &frame).unwrap();
+    }
+    assert_eq!(read_settings(&record), Some((saved, Some(custom.clone()))));
+    let another = fixture.0.join("Explicit.ttf");
+    fs::write(&another, DEFAULT_FONT).unwrap();
+    let cli = fixture.load(
+        &frame,
+        Overrides {
+            font: Some(another),
+            size: Some(23),
+            ..per_book()
+        },
+    );
+    let chosen = text(&cli, &frame).settings();
+    assert_eq!(cli.font_name(chosen.font), "Explicit");
+    assert_eq!(
+        chosen.style,
+        TextStyle {
+            font_size: 23,
+            ..saved
+        }
+    );
+    for missing in [false, true] {
+        if missing {
+            fs::remove_file(&custom).unwrap();
+        } else {
+            fs::write(&custom, "bad").unwrap();
+        }
+        let fallback = fixture.load(&frame, per_book());
+        assert_eq!(
+            text(&fallback, &frame).settings(),
+            TypeSettings {
+                font: 0,
+                style: saved
+            }
+        );
+    }
+    for data in ["bad", "31 9999 5\n", "22 28 3\nrelative.ttf"] {
+        fs::write(record.join(FILE), data).unwrap();
+        let fallback = fixture.load(&frame, per_book());
+        assert_eq!(text(&fallback, &frame).settings().style, global);
+    }
+    assert_eq!(read_settings(&fixture.0), Some((global, None)));
+}
+
+#[test]
+fn explicit_page_uses_the_book_layout_and_headless_uses_only_flags() {
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    let fixture = Fixture::new();
+    let types = fixture.load(&frame, per_book());
+    let mut reader = text(&types, &frame);
+    reader.handle(Menu, &frame).unwrap();
+    for _ in 0..8 {
+        reader.handle(Right, &frame).unwrap();
+    }
+    assert_eq!(reader.handle(Select, &frame), Ok(Change::Reflow));
+    assert_eq!(reader.handle(Right, &frame), Ok(Change::Turned));
+    let expected = reader.anchor();
+    let reopened = fixture.load(&frame, per_book());
+    let (font, style) = reopened.layout();
+    let content = include_str!("../../tests/fixtures/the-tide-clock.txt");
+    let mut book = TextReader::new(content, font, &frame, style).unwrap();
+    let settings = reopened.prepare(&mut book);
+    book.try_index_more(1).unwrap();
+    assert!(book.try_go_to_page(2).unwrap());
+    let explicit = ReaderScreen::with_typography(book, &reopened, settings);
+    assert_eq!(explicit.anchor(), expected);
+    let headless = Typography::load(&frame, 24, per_book(), None).unwrap();
+    let mut exported = text(&headless, &frame);
+    assert_eq!(exported.size(), 24);
+    exported.handle(Right, &frame).unwrap();
+    assert_ne!(exported.anchor(), expected);
+}
+
+#[test]
+fn failed_book_write_is_session_local_and_does_not_touch_the_global_record() {
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    let fixture = Fixture::new();
+    let global = TextStyle::new(23);
+    save_settings(&fixture.0, global, None).unwrap();
+    fs::write(
+        fixture.0.join("books"),
+        b"cannot create a subdirectory here",
+    )
+    .unwrap();
+    let types = fixture.load(&frame, per_book());
+    let mut book = text(&types, &frame);
+    for command in [Menu, Right, Select] {
+        book.handle(command, &frame).unwrap();
+    }
+    assert_eq!(book.handle(Right, &frame), Ok(Change::Turned));
+    assert_eq!(text(&types, &frame).size(), 24);
+    assert_eq!(fixture.epub(&types, &frame).settings().style, global);
+    assert_eq!(read_settings(&fixture.0), Some((global, None)));
+    let restarted = fixture.load(&frame, per_book());
+    assert_eq!(text(&restarted, &frame).settings().style, global);
 }

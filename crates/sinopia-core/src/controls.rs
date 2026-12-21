@@ -70,6 +70,12 @@ pub trait TypeCatalog {
     fn font_name(&self, index: usize) -> &str;
     fn font_bytes(&self, index: usize) -> Option<&[u8]>;
     fn applied(&self, settings: TypeSettings);
+
+    /// Pass the identity from the screen that actually committed the draft.
+    /// Global catalogs can keep handling Apply without tracking a current book.
+    fn applied_to(&self, _book: crate::BookId, settings: TypeSettings) {
+        self.applied(settings);
+    }
 }
 
 /// Move within a visible list without wrapping or turning a page.
@@ -287,7 +293,7 @@ impl<'a> ReaderScreen<'a> {
                     }
                 }
                 if let Mode::Full(catalog) = self.mode {
-                    catalog.applied(draft);
+                    catalog.applied_to(self.reader.book_id(), draft);
                 }
                 self.menu = None;
                 return Ok(if changed {
