@@ -21,8 +21,9 @@ cargo run --locked -p sinopia --no-default-features --features networking \
 
 Select a catalog entry, **Next page** or **Previous page**, then a listed
 EPUB. Give the download a local basename such as `The Tide Clock.epub`.
-When the current page offers search, enter `s` and type a query. Browse
-and import from the results using the same numbered choices. A blank
+Enter `f` to filter the loaded page locally. When the catalog advertises
+search, enter `s` to send a separate query to the catalog. Browse and
+import from the results using the same numbered choices. A blank catalog
 search or filename returns to the menu. Enter `r` to return to the catalog
 root or `q` to quit. EOF exits at any prompt. Input lines are limited to
 4,096 bytes including the line ending.
@@ -73,6 +74,31 @@ HTTP on literal loopback IPs for local fixtures. HTTPS checks the
 certificate chain and hostname against public roots by default.
 `Client::with_ca_pem` can explicitly trust a private CA instead. The
 connector uses host routing and DNS with environment proxies disabled.
+
+### Filter the current page
+
+In either import mode or the example, enter `f` and type words from the
+title or authors. Enter `f` again with a blank line to clear. This works
+on any loaded page, including search results, without sending a request.
+The [shared library matcher](../crates/sinopia-storage/src/library/search.rs)
+checks every whitespace-separated word, ignoring case. Words can match
+different authors or the title in any order. For example, `été åsa` matches
+*Été* by Åsa. OPDS entries have no local filename. The matcher skips
+link URLs and edition labels.
+
+Visible choices keep their original numbers, including separate numbers
+for each EPUB edition. Hidden choices cannot be selected. Up, Previous
+page and Next page remain available when advertised, even with no matches.
+A successful page change clears the filter. It stays active after an
+import, a failed request or a blank line at the save or search prompt.
+
+The filter accepts up to 512 UTF-8 bytes after trimming. Control characters
+and longer queries leave the previous filter in place. The menu scans up
+to 256 entries per redraw and checks cancellation between entries. Each
+entry has at most 16 authors and 16 links of each supported kind. Filtering
+uses the existing page and one numbered list of borrowed links or hidden
+slots. Ctrl-C signals cancellation in the command and example. A pending
+terminal read still needs input or EOF.
 
 ### Portable search policy
 
@@ -211,6 +237,9 @@ The integration tests bind ephemeral loopback ports and use only
 synthetic credentials and the committed EPUB fixture. They check the
 catalog path from navigation to pagination to byte-for-byte import,
 library rescan and headless export after the server shuts down.
+Scripted terminal tests check Unicode filtering, hidden and restored
+numbers, empty matches, pagination and cancelled prompts in local fixtures.
+They verify the request sequence for both ordinary and device imports.
 Search fixtures cover inline and description links, encoded
 UTF-8 queries, paginated results, import, unsupported advertisements and
 origin restrictions. Other coverage includes bounded response bodies,
