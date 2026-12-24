@@ -1,6 +1,18 @@
 //! Headless ESP32-S3 bring-up, virtual X4 Pro or interactive Waveshare reader.
 #![deny(unsafe_code)]
 
+#[cfg(all(
+    feature = "x4-persistent",
+    any(feature = "waveshare", feature = "x4-pro")
+))]
+compile_error!("x4-persistent requires a separate firmware build");
+
+#[cfg(feature = "x4-persistent")]
+#[allow(unsafe_code)]
+mod persistent;
+#[cfg(feature = "x4-persistent")]
+use persistent::run;
+
 #[cfg(all(feature = "x4-pro", feature = "waveshare"))]
 compile_error!("Select either x4-pro or waveshare, never both");
 
@@ -16,7 +28,9 @@ mod memory;
 #[allow(unsafe_code)]
 mod sdmmc;
 
+#[cfg(not(feature = "x4-persistent"))]
 use sinopia_core::Frame;
+#[cfg(not(feature = "x4-persistent"))]
 use sinopia_esp32::checksum;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -44,7 +58,7 @@ fn main() {
     }
 }
 
-#[cfg(not(any(feature = "waveshare", feature = "x4-pro")))]
+#[cfg(not(any(feature = "waveshare", feature = "x4-pro", feature = "x4-persistent")))]
 fn run() -> Result<u32> {
     use sinopia_esp32::{DESKTOP_CRC32, render_sample};
     let frame = render_sample(memory::checkpoint)?;
@@ -255,6 +269,7 @@ fn read_buttons(
     })
 }
 
+#[cfg(not(feature = "x4-persistent"))]
 fn inspect(frame: &Frame, expected: u32) -> Result<u32> {
     if !memory::in_psram(frame.pixels()) {
         return Err("framebuffer fell back to internal RAM".into());
