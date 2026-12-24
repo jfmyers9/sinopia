@@ -24,7 +24,7 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round twenty-three · Faster, touch-first X4 Pro reading · in progress
+## Round twenty-three · Faster, touch-first X4 Pro reading · integrated
 
 Baseline `344bd36`. The target is one tap to find the reading controls,
 faster page turns and the same acknowledged page on Power wake.
@@ -42,28 +42,23 @@ faster page turns and the same acknowledged page on Power wake.
 | Web | Web client and browser tests. Make reading controls easy to find by touch and preserve offline resume and keyboard access. |
 | Integration | Board parent, timing, `daily.rs`, power, shared X4 exports, simulator, fixtures, cross-host tests and exclusive physical trial. |
 
-The board enables SPI after identification. The daily host owns light
-and sleep effects. Shared code supplies touch targets and the SD
-checkpoint. Verify all three together before installation. Track timing
-and restart evidence in [platform parity](parity.md#x4-pro-evidence).
+All nine sessions started from `968dd02`. The installed daily application
+(`a1c1310`) and the [offline simulator](simulator.md#try-the-x4-pro-daily-firmware-controls)
+(`fd635a3`) share the reading menu, quick settings and sleep checkpoint.
+Tap the center of a page to find the controls. Page buttons remain shortcuts.
+The reader retries outstanding saves before sleep and warns if they fail.
 
-The first personal-card trial exposed two problems. Each refresh took
-about 6.2 seconds and users had to guess when to tap or hold a key.
+On the [physical X4 Pro](parity.md#x4-pro-evidence), switching to hardware
+SPI after panel identification cut full refresh time from about 6.2 to
+1.9 seconds. The panel cycle now accounts for about 1.7 seconds. A saved
+passage reopened at startup. Three page turns by key, a shelf return
+and opening a book by touch completed. The host replay checks cold wake
+after reflow and a light change, including rejected turns and save errors.
 
-1. Measure input, layout, wire transfer, panel BUSY and save separately.
-   The [software bus](../platforms/esp32/firmware/src/x4_board/pins.rs)
-   sends 120,000 bytes per frame. Its two 1 µs waits per bit and 37
-   pauses of 10 ms account for about 2.29 seconds of requested delays
-   alone. Try hardware SPI for bulk data after identification, keeping
-   the same panel profile. Check the bytes, power-off acknowledgement,
-   ghosting and repeated page turns before considering waveform changes.
-2. Make touch the primary navigation. Show one obvious way to reach
-   Library, type, tools and light from a book. Keep the page buttons
-   as fast shortcuts and a complete fallback. Test whether a new reader
-   can open a book, adjust type and light, and return without a gesture guide.
-3. On the same personal EPUB, confirm turn count, saved passage, type and
-   light after deep sleep and cold restart. Check battery indication and
-   idle drain. Keep manual BookOrbit sync on the MVP list.
+**Next checks.** Compare the visible passage, type and frontlight after
+Power wake on the same book. Check repeated turns for ghosting, measure
+idle drain and verify the battery indication. Make the frontlight label
+clearer on the device. Manual BookOrbit sync remains a separate MVP goal.
 
 ## Round twenty-two · Offline daily reading on X4 Pro · integrated
 

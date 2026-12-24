@@ -310,21 +310,28 @@ card without the test marker. It never formats the card. Sinopia reads
 EPUBs in place and saves only under `/Sinopia`. Flash recovery does not
 restore SD contents. Leave the card in place while the reader is running.
 
-**Start with touch.** Tap a book to open it. Hold a shelf row for actions.
+**Start with touch.** Tap a book to open it. Tap the center of the page
+for the [reading menu](src/x4/menu.rs). Choose Library, Text & layout,
+Reading tools, Light & battery, Sleep or Resume. The × also closes it.
+[Try the same controls on your desktop](../../docs/simulator.md#try-the-x4-pro-daily-firmware-controls).
+
+Hold a shelf row for actions.
 While reading, tap the left or right third to turn, or swipe horizontally.
 The middle third has three targets.
 
 | Where to tap | What opens |
 | --- | --- |
 | Top center | Tools |
-| Center | Typography |
+| Center | Reading menu |
 | Bottom center | Library |
 
-A page button also turns a page. The current build takes about six seconds
-per full refresh. Wait for it to finish before touching the screen again.
+A page button also turns a page. A full refresh on the tested QY panel took
+about two seconds. Wait for it to finish before the next touch.
 
-**Light and battery.** Tap Power to open Quick settings. Tap the brightness
-or warmth track. Tap Power again or choose Close to resume. Battery appears
+**Frontlight and battery.** The frontlight illuminates the e-ink page in
+dim rooms. Choose **Light & battery** or tap Power. Tap halfway along
+Brightness for 50%. Warmth shifts the light from cool white to amber.
+Tap Power again or choose Close to resume. Battery appears
 only after a valid gauge reading. Light starts off and changed levels are
 saved on close or sleep.
 
@@ -334,7 +341,7 @@ then press Power. Keep both page keys released during wake. A saved book
 should reopen at startup. Check the passage, type and light.
 
 **Button shortcuts.** Previous and Next move focus. Hold Next for about
-one second and release to select, edit or open typography. Hold Previous
+one second and release to select, edit or open the reading menu. Hold Previous
 or use Home to go back. Hold both page buttons for actions.
 
 The shelf checks `/Books` first, then the card root and conventional
@@ -410,6 +417,12 @@ or binary is linked.
   data pin released to input. Both reset passes (1 ms then 50 ms low)
   must yield FLG `13` and VER `00 00 01 ff ff`. Other IDs, floating data
   or disagreement stop before controller initialization.
+- After both probes and controller initialization, `x4-daily` hands the
+  clock and data pins to [SPI2](firmware/src/x4_board/pins/spi.rs) at
+  16 MHz. The 100-byte row travels in two FIFO transfers of 64 and 36
+  bytes under one chip select. Only one transaction can be pending.
+  A timeout stops the write. The panel profile and waveform are unchanged.
+  Other physical profiles keep the software bus.
 - The drive profile uses S3 stock 26120701 settings, including the SDK's
   documented `0x14` VCOM fallback after power-on. This is a fixed profile,
   with no measurement, calibration lookup, custom waveform or NVS write.
@@ -428,11 +441,16 @@ or binary is linked.
 - The [card driver](firmware/src/x4_board/card/idf.rs) uses one-bit
   SDMMC on GPIO41/42/40. Up to four attempts cycle the active-low GPIO5
   gate, mount FAT without formatting and read sector zero into 512 bytes
-  of internal DMA memory. A failed unmount stops retries.
+  of internal DMA memory. A failed unmount stops retries. Before daily
+  sleep, the reader retries failed position and typography saves for the
+  displayed book, checks its selection and saves changed light levels.
+  A failed checkpoint leaves the reader awake with a warning.
 - The [touch driver](firmware/src/x4_board/touch.rs) checks the GT911 ID
   before polling. Each poll reads status, at most one point and clears
   the ready report before dispatch. Mixed contacts cancel. Physical keys
-  take priority and a contact begun during pause is discarded.
+  take priority. After each daily refresh the driver checks one status
+  byte and clears any stale report. An interrupted contact cannot become
+  a tap on the next screen.
 - [Frontlight](firmware/src/x4_board/power.rs) channels on GPIO8 and
   GPIO9 share one 10-bit brightness budget at 25 kHz. Power on GPIO3 is
   the active-low EXT1 wake source. The shared touch bus reads the CW2017

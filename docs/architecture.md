@@ -689,14 +689,25 @@ The touchscreen build drains reports while suspended and falls back to
 the two page keys on a bus failure. Power pauses the application in RAM.
 Neither a suspended UI nor a retained e-ink image establishes deep sleep.
 
-The [daily build](../platforms/esp32/firmware/src/x4_board/daily.rs) uses
-the same mounted application on an ordinary FAT card. The board debounces
-Power and pauses the reader while settings are visible. It retains the
-accepted page and allocates another 48,000-byte PSRAM frame for settings
-plus a 3,024-byte text surface. Closing settings presents the retained
-frame before restarting reading time. Sleep closes the session, releases
-the light and touch bus and checks the SD unmount before arming Power.
-Wake runs normal startup and reads the saved passage from the card.
+The [daily reader](../platforms/esp32/src/x4/daily.rs) is shared by
+the [physical adapter](../platforms/esp32/firmware/src/x4_board/daily.rs)
+and the [offline simulator](simulator.md#try-the-x4-pro-daily-firmware-controls).
+The adapter supplies battery and light access and checks frame placement.
+The board uses GPIO for identification and switches to SPI2 for display
+writes only after both probes and initialization succeed. It records
+transfer and panel time separately. It discards a pending touch report
+after a successful repaint.
+
+A menu retains the acknowledged page and pauses reading time. Settings
+and navigation reuse a single extra 48,000-byte frame with a 3,024-byte
+text surface. Jumping to another menu avoids a full page repaint in
+between. On a sleep request the shared reader retries outstanding writes
+for the acknowledged passage and type, checks the selected book and
+saves any changed light levels. Failure opens a warning. On success the
+host drops the reader. The board checks unmount, releases the peripherals,
+displays the sleep screen and arms Power on GPIO3. Wake and rejected sleep
+both reopen the card. The simulator recreates the reader on Wake, with
+no physical rail, battery or timing model.
 
 ### Connect on a virtual card
 

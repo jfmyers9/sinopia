@@ -1,6 +1,30 @@
 # Try a device on your desktop
 
-From the repository root, start the portrait reader with *The Tide Clock*.
+## Try the X4 Pro daily firmware controls
+
+From the repository root run
+
+```sh
+cargo run --locked -p sinopia --example simulator -- --device x4-daily
+```
+
+On first launch tap *The Tide Clock*. Turn with a swipe, a tap on the
+left or right side, or the arrow keys. Tap the center for the reading
+menu. Choose **Light & battery** and tap halfway along Brightness for
+50% frontlight. Adjust Warmth and choose **Close**.
+Tap the center again, choose **Sleep**, then click **Wake**. The reader
+is dropped and recreated from the saved files. The settings are real,
+but the screen emits no simulated light and the battery is unavailable.
+
+Use **M** for light, **S** for sleep and **W** for wake. To run the
+[offline replay](../tests/conformance/x4_daily.py) after building, run
+`python3 -B tests/conformance/x4_daily.py -v`. It checks a cold reopen,
+failed saves, a rejected turn and matching touch and button frames.
+
+## Try connected reading
+
+The default portrait profile includes BookOrbit and uses a separate
+virtual card. Start it with *The Tide Clock*.
 
 ```sh
 cargo run --locked -p sinopia --example simulator -- --device x4-pro
@@ -30,7 +54,7 @@ python3 -B tests/conformance/navigation.py -v
 
 ## Try sleep and wake
 
-With a book open in the X4 Pro simulator, press **S** to sleep. The
+With a book open in the `x4-pro` simulator, press **S** to sleep. The
 last page stays visible. Try turning a page or opening BookOrbit. Both
 inputs should be ignored. Press **W** to wake. The same page or open
 menu repaints, and reading time resumes only when the page is visible.
@@ -117,12 +141,13 @@ is `connect`. For a build without the host HTTP client, run
 
 | `--device` | Panel | Start | Turn | Typography | Reading tools |
 | --- | --- | --- | --- | --- | --- |
+| `x4-daily` (offline) | 480 × 800 Mono1 | Shelf or saved book | ↑ / ↓ | Center → Text & layout | Center → Reading tools |
 | `x4-pro` (default) | 480 × 800 Mono1 | Page | ↑ / ↓ | Enter | M |
 | `waveshare` | 800 × 480 Mono1 | Page | ↑ / ↓ | Enter | M |
 | `pw5` | 1236 × 1648 Gray8 | Shelf, Enter opens | ← / → | M | ↑ |
 | `pw6` | 1264 × 1680 Gray8 | Shelf, Enter opens | ← / → | M | ↑ |
 
-Use the toolbar or keyboard. **Enter** selects, **Esc** goes back or
+For the connected profiles, use the toolbar or keyboard. **Enter** selects, **Esc** goes back or
 opens the shelf from a page, **M** opens shelf actions and **Q** quits.
 On SD, **Enter**, **Esc** and **M** stand for Middle, holding Middle
 and holding Up + Down. In Aa, **M** cycles fields. On Kindle, use ↑ / ↓

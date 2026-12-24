@@ -1,12 +1,12 @@
 # Feature parity by platform
 
-Round twenty-three in progress · Last installed X4 Pro build `674745b` · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-three · X4 Pro build `a1c1310` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
-**The physical X4 Pro opened a personal EPUB and turned a page.**
+**The physical X4 Pro now refreshes in about 1.9 seconds, down from 6.2.**
 The [daily build](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
-runs offline. Full refreshes took about 6.2 seconds, and the mix of taps
-and button holds was confusing. Physical sleep, wake and restoration of
-the same passage remain open. See [device evidence](#x4-pro-evidence).
+reopened a saved passage at startup. Tap the center of a page for
+the reading menu. Physical Power wake and frontlight restoration still
+need confirmation. See [device evidence](#x4-pro-evidence).
 
 **Web, Desktop folders and all four device profiles share Rust decisions
 for opening books and returning to the shelf.** The [application guide](architecture.md#application-navigation)
@@ -35,39 +35,50 @@ still write between requests. If interrupted, compare again. Simulator
 networking uses the computer’s connection. The physical X4 Pro firmware
 does not connect to BookOrbit.
 
-**Touch navigation** works on the page. Tap a side or swipe horizontally
-to turn. Tap the center for typography. Hold a word for half a second
-and release to look it up with an installed dictionary. The simulator
-also has an on-screen keyboard for BookOrbit setup and search.
+**Touch navigation.** Tap a side or swipe horizontally to turn.
+On the physical daily build and `x4-daily` simulator, tap the center for
+the reading menu and choose **Text & layout** for typography. The connected
+`x4-pro` simulator opens typography directly and includes an on-screen
+keyboard for BookOrbit and search. Hold a word for half a second and
+release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
-Round twenty-three will compare transfer and panel time against the
-6,211–6,232 ms full refresh baseline. Check touch navigation and button
-fallback separately. A successful cold restart requires the saved book,
-passage, type, turn count and light after a real Power wake.
+**Daily build · `a1c1310`.** The original recovery files and previous
+slot were checked before writing only the 3,812,544-byte application.
+The full active slot verified afterward, along with the unchanged
+bootloader, partition table and selector. Sinopia remains installed.
+The flash backups exclude SD data. Saves stay under `/Sinopia`.
 
+Both QY probes matched before the switch to hardware SPI. The first six
+full refreshes took **1,921–1,942 ms** each, about 69% less time than
+the previous build. Transfer took 222 ms each and the panel phase took
+1,699–1,720 ms. The first three button turns took 2,078, 2,055 and
+2,474 ms from sampled input through post-display work. These timings
+exclude button debounce and do not measure when the image became readable.
+A button returned to the shelf and a tap opened a book.
+
+A saved passage reopened on ordinary startup. The [daily replay](../tests/conformance/x4_daily.py)
+checks the passage, type, turn count and frontlight settings after recreating
+the reader. Physical deep sleep, wake, frontlight output, battery indication
+and idle consumption remain open.
 
 The [shared reading loop](../platforms/esp32/src/x4.rs) runs on the
-simulator, emulated ESP32-S3 and the physical board. Only the simulator
-has host networking. The X4 Pro column below the evidence table still
-refers to the simulator.
+simulator, emulated ESP32-S3 and the physical board. The [daily controls](../platforms/esp32/src/x4/daily.rs)
+run on the physical board and offline simulator. The X4 Pro column in
+the feature matrix covers the connected simulator (`x4-pro`).
 
-**Personal-card trial · `674745b`.** Integration verified the original
+**Earlier personal-card trial · `674745b`.** Integration verified the original
 active slot and boot metadata, installed only the 2,982,208-byte
 `x4-daily` application and checked it and the unchanged bootloader,
-partition table and selector. Sinopia remains installed. The flash
-backups exclude SD data. The card stays in place and application saves
-are confined to `/Sinopia`.
+partition table and selector.
 
 Both QY probes matched. SDMMC mounted, the touch and light drivers
 initialized, and the first shelf frame reported five entries. The
 firmware acknowledged a book open, a turn from chapter index 0 to 1,
 a shelf return and another open. The reader reported that it mostly
 worked and felt slow. Six display transactions took 6,211–6,232 ms each,
-excluding layout and saves. The captured events do not distinguish taps from keys
-or identify books. Separate checks are still needed for Home, actual
-light output, battery status and persistence across physical sleep.
+excluding layout and saves. That build did not distinguish taps from keys in its logs.
 
 **Earlier bundled-book trial.** Two complete 16 MiB flash reads matched after USB
 retries. CrossPoint needed manual intervention after that reset. Before
@@ -87,13 +98,13 @@ does not verify a full-chip replacement or automatic OTA rollback.
 
 | Workflow | Host evidence | ESP32-S3 in QEMU | Physical X4 Pro |
 | --- | --- | --- | --- |
-| Touch, page keys and panel transfer | [Simulator frames](../tests/conformance/x4_power.py) independently repacked into portrait and rotated panel bytes | [Seven steps](../platforms/esp32/README.md#x4-pro-virtual-reader) matched the host on one bundled EPUB, including a rejected transfer | QY UC8179 and GT911 identified. A turn and shelf return completed. Individual gestures and keys still need isolation. |
+| Touch, page keys and panel transfer | [Simulator frames](../tests/conformance/x4_power.py) independently repacked into portrait and rotated panel bytes | [Seven steps](../platforms/esp32/README.md#x4-pro-virtual-reader) matched the host on one bundled EPUB, including a rejected transfer | QY UC8179 and GT911 identified. Page keys turned pages and returned to the shelf. Touch opened a book. |
 | Panel failures | [Transport tests](../platforms/esp32/src/x4/panel/transactions.rs) stop on failed writes, abort once and allow a subsequent transfer | Injected a row failure at index 240 and a timeout after eight BUSY samples. Neither probe accepted a frame. | Virtual polls give no physical timing or recovery guarantee |
-| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | [Quick settings](../platforms/esp32/firmware/src/x4_board/settings.rs), Power wake and 15-minute timeout built. Actual sleep, battery reading and light output unconfirmed. |
-| Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. Persistence on that card and power loss unverified. |
+| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | [Quick settings](../platforms/esp32/src/x4/daily/settings.rs), Power wake and 15-minute timeout built. Actual sleep, battery reading and light output unconfirmed. |
+| Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. A saved passage reopened. Sudden power loss unverified. |
 | Board and recovery | [Six board profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests and Xtensa release builds | The new daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
 | Manual BookOrbit sync | [Ordinary reading made zero connections](../tests/conformance/x4_offline.py) to the configured test server. [Seekable restore](../platforms/desktop/tests/connected_statistics.rs) survived a rejected turn. | No network or sync | Wi-Fi, TLS, account storage and live service unverified |
-| Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,664 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,912 B main stack free. | Daily build through shelf navigation used 85,220 B additional internal heap and 137,856 B PSRAM, with at least 24,552 B reader task stack free at sampled checkpoints. Energy unmeasured. |
+| Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,440 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,816 B main stack free. | First six daily refreshes used 100,336 B additional internal heap and 181,892 B PSRAM, with at least 12,312 B reader task stack free at sampled checkpoints. Energy unmeasured. |
 
 These measurements exclude startup allocations and radio. Only the physical
 measurement includes SDMMC and the panel driver. It excludes quick settings. **Keep both virtual images off the device.** See the
