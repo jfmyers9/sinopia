@@ -304,6 +304,25 @@ with zipfile.ZipFile(sys.stdout.buffer, "w") as z:
     assert!(review_peak < 192 * 1024);
     assert!(card.read.get() < 128 * 1024);
 
+    // Include both reviews, the PUT and the verifying GET. Use an empty
+    // server slot so the single large chapter is the only exact passage.
+    let manual_peak = allocation_counter::measure(|| {
+        use sinopia_kosync::manual::{Anchor,Confirmation,Outcome};
+        let book = Publication::with_limits(xpointer::bounded(&card, &||false),limits()).unwrap().book_id();
+        let here = Anchor {book, position, modified:100};
+        let mut fake = Fake::default();
+        let digest = local.document.digest();
+        let mut client = fake.client(Service::BookOrbit,[
+            response(200,json!({})),response(200,json!({})),
+            response(200,json!({"document":digest,"timestamp":100})),
+            response(200,json!({"document":digest,"timestamp":100,"progress":pointer,"device_id":"local","percentage":0.0})),
+        ]);
+        let review = client.manual_at(&card,here,||false).unwrap();
+        assert_eq!(review.confirm(Confirmation::Publish,&card,||Some(here),||false),Ok(Outcome::Published{timestamp:100}));
+    }).bytes_max;
+    println!("peak additional Rust heap for manual transfer: {manual_peak} bytes");
+    assert!(manual_peak < 192 * 1024);
+
     // After the last physical read, expanded blocks still poll cancellation.
     card.read.set(0);
     assert_eq!(
@@ -353,3 +372,6 @@ fn capture_validation_uses_sector_reads_and_honours_chapter_limits() {
 
 #[path = "seekable/x4.rs"]
 mod x4;
+
+#[path = "seekable/manual.rs"]
+mod manual;

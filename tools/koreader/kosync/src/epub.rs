@@ -52,6 +52,44 @@ impl Document {
     }
 }
 
+pub(super) fn exact_incoming(
+    book: &Publication<'_>,
+    source: &impl ReadAt,
+    limits: EpubLimits,
+    cancelled: &impl Fn() -> bool,
+    record: &Remote,
+) -> Result<Option<Passage>, Error> {
+    if let Some(pointer) = &record.progress
+        && let Some(position) = xpointer::resolve_at(source, pointer, limits, cancelled)
+            .map_err(|_| stopped(cancelled))?
+    {
+        return passage(book, position, pointer.clone(), Evidence::EpubDerived)
+            .map(Some)
+            .ok_or_else(|| stopped(cancelled));
+    }
+    Ok(None)
+}
+
+pub(super) fn outgoing(
+    book: &Publication<'_>,
+    source: &impl ReadAt,
+    limits: EpubLimits,
+    cancelled: &impl Fn() -> bool,
+    position: ReadingPosition,
+) -> Result<Option<Passage>, Error> {
+    let fail = || stopped(cancelled);
+    if let Some(pointer) =
+        xpointer::encode_at(source, position, limits, cancelled).map_err(|_| fail())?
+        && xpointer::resolve_at(source, &pointer, limits, cancelled).map_err(|_| fail())?
+            == Some(position)
+    {
+        return passage(book, position, pointer, Evidence::EpubDerived)
+            .map(Some)
+            .ok_or_else(fail);
+    }
+    Ok(None)
+}
+
 fn incoming(
     book: &Publication<'_>,
     source: &impl ReadAt,
@@ -59,12 +97,8 @@ fn incoming(
     cancelled: &impl Fn() -> bool,
     record: &Remote,
 ) -> Result<Passage, Error> {
-    if let Some(pointer) = &record.progress
-        && let Some(position) = xpointer::resolve_at(source, pointer, limits, cancelled)
-            .map_err(|_| stopped(cancelled))?
-    {
-        return passage(book, position, pointer.clone(), Evidence::EpubDerived)
-            .ok_or_else(|| stopped(cancelled));
+    if let Some(exact) = exact_incoming(book, source, limits, cancelled, record)? {
+        return Ok(exact);
     }
     // The original, unresolved pointer remains in Remote for the second GET.
     // A percentage supplies a local target only, never an outbound pointer.
@@ -104,16 +138,7 @@ impl<S: Sender> Client<S> {
         if location::fraction(&book, local.position) != Some(local.whole_book_fraction) {
             return Err(fail());
         }
-        let mut outgoing = None;
-        if let Some(pointer) =
-            xpointer::encode_at(source, local.position, limits, &cancelled).map_err(|_| fail())?
-            && xpointer::resolve_at(source, &pointer, limits, &cancelled).map_err(|_| fail())?
-                == Some(local.position)
-        {
-            outgoing = Some(
-                passage(&book, local.position, pointer, Evidence::EpubDerived).ok_or_else(fail)?,
-            );
-        }
+        let outgoing = outgoing(&book, source, limits, &cancelled, local.position)?;
         if cancelled() {
             return Err(fail());
         }

@@ -71,6 +71,48 @@ The [comparison tests](tests/protocol/compare.rs) replay recorded crengine
 positions through a synthetic sender. The large fixture below also checks
 that the comparison stays under 192 KiB of additional Rust heap.
 
+## Exact manual transfer for X4
+
+The [manual API](src/manual.rs) is separate from the read-only check.
+Only the [host fixture](tests/protocol/seekable/manual.rs) exercises this
+transfer here. It installs no UI, transport or device writer.
+
+1. On explicit request supply a configured `Client<S>`, an immutable
+   `sinopia_core::ReadAt` and `manual::Anchor { book, position, modified }`
+   from the acknowledged page. Use zero for an unknown event time.
+   `client.manual_at(&source, anchor, cancelled)` checks the book and
+   derives an exact local round trip before one GET. It rejects unsupported
+   or ambiguous remote records. Show `review.local()` and `review.remote()`.
+   Default to keeping local by dropping the review.
+2. After separate user confirmation, reopen the file and consume the review
+   with `review.confirm(choice, &source, current, cancelled)`. The `current`
+   callback must reread the acknowledged anchor and return `None` on
+   failure or replacement. Serialize changes during each call. Confirmation
+   rechecks the local and remote passages, book ID, sampled digest, local
+   fraction and complete parsed GET record. A same-position review is a no-op.
+3. `Confirmation::Restore` yields a `RestoreCandidate` only. The host still
+   owns rechecking the live page, presenting the target and verifying the
+   persisted anchor after acknowledgement. No local progress is written here.
+4. `Confirmation::Publish` uses the reading event time for BookOrbit.
+   An undated save requires a distinct `SetBookOrbitNow(unix_seconds)`
+   action with trusted time. A single PUT must receive a valid receipt.
+   A final GET must match the document, exact outbound pointer, device ID
+   and receipt timestamp. `TransferError::Rejected` precedes PUT.
+   `Unverified` means the server may have accepted the change. Never replay
+   it automatically. A fresh manual review can detect an already applied
+   upload. No service guarantees atomicity between GET and PUT.
+
+Both phases use embedded limits and no chapter collection. Each makes one
+streaming fraction pass over the linear spine plus selected chapter passes
+for XPointer mapping and excerpts. Cancellation is polled at sector reads,
+during XPointer decoding and around requests. Share the signal with the
+sender for in-flight cancellation. The large fixture below also checks
+the full publication path against the 192 KiB host heap threshold.
+
+```sh
+cargo test --locked --offline --test protocol -- seekable::manual seekable::large_file --nocapture
+```
+
 ## Seekable SD review
 
 Enable the core `sync` feature. Borrow an immutable `sinopia_core::ReadAt`
