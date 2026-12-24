@@ -31,6 +31,8 @@ const NEXT: Event = Event::Button(Button::Page(Input::Next));
 const SELECT: Event = Event::Button(Button::Middle);
 const BACK: Event = Event::Button(Button::HoldMiddle);
 const GREEN: Event = Event::Touch(Gesture::Hold(110, 50));
+const SECOND_ROW: Event = Event::Touch(Gesture::Tap(240, 448));
+const CENTER_TAP: Event = Event::Touch(Gesture::Tap(240, 400));
 const WORDS: usize = 65_537;
 const DEFINITION: &str = "Green — the colour of the buoy in the harbour.";
 const SINGLE_INFO: &str = "StarDict's dict ifo file\nversion=3.0.0\nbookname=Other\n\
@@ -136,6 +138,7 @@ fn install(state: &Path) -> io::Result<()> {
 struct Panel {
     updates: usize,
     crc: u32,
+    reject: bool,
 }
 
 impl Display for Panel {
@@ -143,6 +146,9 @@ impl Display for Panel {
 
     fn present(&mut self, frame: &Frame) -> io::Result<()> {
         assert_eq!(frame.pixels().len(), 48_000);
+        if self.reject {
+            return Err(io::Error::other("wake interrupted"));
+        }
         self.updates += 1;
         self.crc = checksum(frame);
         Ok(())
@@ -162,12 +168,15 @@ fn step(app: &mut App<'_>, panel: &mut Panel, event: Event) {
 }
 
 fn choose(app: &mut App<'_>, panel: &mut Panel) {
+    let before = panel.updates;
     step(app, panel, GREEN);
     assert!(app.session().tools().active());
     assert!(!app.session().tools().loading());
-    step(app, panel, NEXT);
-    step(app, panel, SELECT);
+    assert_eq!(panel.updates, before + 1);
+    // A tap goes straight to checking, with no intervening focus redraw.
+    step(app, panel, SECOND_ROW);
     assert!(app.session().tools().loading());
+    assert_eq!(panel.updates, before + 2);
 }
 
 fn pending(app: &mut App<'_>, panel: &mut Panel, count: usize) {
@@ -308,9 +317,12 @@ fn mounted_lookup_across_interruption_and_reboot() {
     let turns = app.session().tools().totals().turns;
     // Slot 1 lacks its own index, even though both other directories have
     // one with the same name. Check the actual recovery advice on the panel.
-    for event in [GREEN, SELECT, Event::Poll] {
+    let before = panel.updates;
+    for event in [GREEN, CENTER_TAP, Event::Poll] {
         step(&mut app, &mut panel, event);
     }
+    assert_eq!(panel.updates, before + 2);
+    assert!(!app.session().tools().loading());
     let mut reference = Limits::embedded().frame(480, 800).unwrap();
     let mut message = DictionaryOverlay::default();
     message
@@ -321,16 +333,19 @@ fn mounted_lookup_across_interruption_and_reboot() {
             .unwrap()
     );
     assert!(app.frame().pixels() == reference.pixels());
-    step(&mut app, &mut panel, BACK);
+    step(&mut app, &mut panel, CENTER_TAP);
     assert_eq!(panel.crc, page);
+    assert_eq!(panel.updates, before + 3);
 
     // Cancel a live job, then require a whole new validation on the next visit.
     choose(&mut app, &mut panel);
     let before_cancel = app.session().tools().totals();
     let saved_history = copies(&history);
     pending(&mut app, &mut panel, 17);
-    step(&mut app, &mut panel, BACK);
+    let checking_updates = panel.updates;
+    step(&mut app, &mut panel, SECOND_ROW);
     step(&mut app, &mut panel, Event::Poll);
+    assert_eq!(panel.updates, checking_updates + 1);
     assert!(!app.session().tools().active());
     assert_eq!(panel.crc, page);
     assert_eq!(app.session().displayed(), Some(anchor));
@@ -347,13 +362,24 @@ fn mounted_lookup_across_interruption_and_reboot() {
     // advance validation until the panel accepts a wake repaint.
     pending(&mut app, &mut panel, 1);
     let checking = panel.crc;
+    let before_sleep = panel.updates;
     step(&mut app, &mut panel, Event::Sleep);
     assert!(app.sleeping());
-    step(&mut app, &mut panel, BACK);
+    step(&mut app, &mut panel, SECOND_ROW);
     pending(&mut app, &mut panel, WORDS.div_ceil(64));
+    panel.reject = true;
+    assert!(app.step(&mut panel, Event::Wake, &SHELF_LABELS).is_err());
+    assert!(app.sleeping());
+    step(&mut app, &mut panel, NEXT);
+    pending(&mut app, &mut panel, 1);
+    assert_eq!(panel.updates, before_sleep);
+    assert_eq!(app.session().tools().totals(), hidden);
+    assert_eq!(app.session().displayed(), Some(anchor));
+    panel.reject = false;
     step(&mut app, &mut panel, Event::Wake);
     assert!(!app.sleeping());
     assert_eq!(panel.crc, checking);
+    assert_eq!(panel.updates, before_sleep + 1);
     pending(&mut app, &mut panel, WORDS.div_ceil(64) - 2);
     let updates = panel.updates;
     step(&mut app, &mut panel, Event::Poll);
@@ -373,8 +399,9 @@ fn mounted_lookup_across_interruption_and_reboot() {
     assert!(overlay.draw(reader, &mut reference, SERIF).unwrap());
     assert!(app.frame().pixels() == reference.pixels());
     assert_eq!(panel.crc, checksum(&reference));
-    step(&mut app, &mut panel, BACK);
+    step(&mut app, &mut panel, CENTER_TAP);
     step(&mut app, &mut panel, Event::Poll);
+    assert_eq!(panel.updates, before_sleep + 3);
     assert!(!app.session().tools().active());
     assert_eq!(panel.crc, page);
     assert_eq!(app.frame().pixels().as_ptr(), pixels);

@@ -61,7 +61,29 @@ impl Tools {
     }
 
     /// Route a held word on a page or a gesture on the active tools panel.
+    /// A touch starting lookup opens the files and can finish one small
+    /// index immediately. Poll only while `loading()` remains true.
     pub fn touch(
+        &mut self,
+        gesture: Gesture,
+        reader: &TextReader<'_>,
+        frame: &Frame,
+        font: &[u8],
+    ) -> Change {
+        let change = self.route_touch(gesture, reader, frame, font);
+        // Collapse a short lookup into the frame already requested by a
+        // hold or source tap. Keep Opened so visibility changes exactly once.
+        // Ignored gestures on the checking panel must never advance a job.
+        if matches!(change, Change::Opened | Change::Redraw)
+            && let Panel::Loading(slot) = self.panel
+        {
+            let result = self.lexicon.start_touch(slot);
+            self.dictionary_result(reader, result);
+        }
+        change
+    }
+
+    fn route_touch(
         &mut self,
         gesture: Gesture,
         reader: &TextReader<'_>,
@@ -115,7 +137,16 @@ impl Tools {
         let Panel::Loading(slot) = self.panel else {
             return Change::None;
         };
-        match self.lexicon.step(slot) {
+        let result = self.lexicon.step(slot);
+        self.dictionary_result(reader, result)
+    }
+
+    fn dictionary_result(
+        &mut self,
+        reader: &TextReader<'_>,
+        result: Result<bool, &'static str>,
+    ) -> Change {
+        match result {
             Ok(false) => return Change::None,
             // Only a hold opens the selection before source choice and
             // validation. Menu entry still begins at the first word.

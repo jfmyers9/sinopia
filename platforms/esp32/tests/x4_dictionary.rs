@@ -145,7 +145,14 @@ impl<'a> Reader<'a> {
         let before = self.panel.accepted;
         assert_eq!(self.poll(), Change::Redraw);
         assert_eq!(self.panel.accepted, before + 1);
+        self.check_and_dismiss(expected);
+    }
+
+    fn check_and_dismiss(&mut self, expected: DictionaryOverlay) {
         assert!(!self.session.tools().loading());
+        let before = self.panel.accepted;
+        assert_eq!(self.poll(), Change::None);
+        assert_eq!(self.panel.accepted, before);
         let mut reference = Limits::embedded().frame(480, 800).unwrap();
         assert!(
             expected
@@ -159,6 +166,7 @@ impl<'a> Reader<'a> {
         assert_eq!(self.panel.last, checksum(&reference));
         // Right edge is normally Next. Here it must only dismiss.
         assert_eq!(self.touch(Tap(479, 400)), Change::Closed);
+        assert_eq!(self.panel.accepted, before + 1);
     }
 
     fn lookup(&mut self, batches: usize) {
@@ -185,7 +193,11 @@ impl<'a> Reader<'a> {
             assert_eq!(word, "Green");
             Ok(Some(body.into()))
         });
-        self.finish(expected);
+        if batches == 1 {
+            self.check_and_dismiss(expected);
+        } else {
+            self.finish(expected);
+        }
     }
 }
 
@@ -237,8 +249,9 @@ fn visit(reader: &mut Reader<'_>, gesture: Gesture, action: impl FnOnce(&mut Rea
     let pixels = reader.frame.pixels().as_ptr();
     let page = reader.panel.last;
     let turns = reader.session.tools().totals().turns;
+    let before = reader.panel.accepted;
     assert_eq!(reader.touch(gesture), Change::Opened);
-    assert!(reader.session.tools().loading());
+    assert_eq!(reader.panel.accepted, before + 1);
     assert_ne!(reader.panel.last, page);
     // Hidden may legitimately checkpoint the preceding visible interval.
     let hidden = reader.session.tools().totals();
@@ -256,6 +269,24 @@ fn visit(reader: &mut Reader<'_>, gesture: Gesture, action: impl FnOnce(&mut Rea
     assert_eq!(reader.session.tools().totals(), hidden);
     assert_eq!(copies(&progress), saved);
     assert_eq!(copies(&stats), history);
+}
+
+#[test]
+fn single_batch_touch_needs_only_the_definition_and_return_frames() {
+    let card = Card::new();
+    let mut reader = start(&card);
+    for words in [1, 64, 65] {
+        install(&card, words, BODY);
+        let before = reader.panel.accepted;
+        visit(&mut reader, GREEN, |reader| {
+            reader.lookup(words.div_ceil(64))
+        });
+        // The 65th record requires a cancellable checking panel.
+        assert_eq!(
+            reader.panel.accepted - before,
+            if words <= 64 { 2 } else { 3 }
+        );
+    }
 }
 
 #[test]
@@ -399,7 +430,7 @@ fn interrupted_validation_and_replacement_survive_cold_restarts() {
             "Copy matching .ifo, .idx and .dict files to the Sinopia folder. \
             Choose a free name from dictionary, dictionary2, dictionary3 or dictionary4.",
         );
-        reader.finish(message);
+        reader.check_and_dismiss(message);
     });
     drop(reader);
     assert_eq!(assets(), partial);

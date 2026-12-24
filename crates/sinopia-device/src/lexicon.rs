@@ -212,6 +212,16 @@ impl Lexicon {
     }
 
     pub(super) fn step(&mut self, load: Load) -> Result<bool, &'static str> {
+        self.validate(load, false)
+    }
+
+    /// Open once. Resolve setup errors and one-batch dictionaries before
+    /// painting. Leave larger indexes untouched until the first poll.
+    pub(super) fn start_touch(&mut self, load: Load) -> Result<bool, &'static str> {
+        self.validate(load, true)
+    }
+
+    fn validate(&mut self, load: Load, on_touch: bool) -> Result<bool, &'static str> {
         let root = self
             .root
             .as_deref()
@@ -232,7 +242,9 @@ impl Lexicon {
             Some(job) => job,
             None => begin(root, slot)?,
         };
-        if !validation.job.step(RECORDS_PER_STEP).map_err(guidance)? {
+        if (on_touch && validation.job.remaining() > RECORDS_PER_STEP)
+            || !validation.job.step(RECORDS_PER_STEP).map_err(guidance)?
+        {
             self.pending = Some(validation);
             return Ok(false);
         }
@@ -500,9 +512,9 @@ mod tests {
         // An interrupted copy has no publication marker yet.
         fs::write(files.path("idx"), b"incomplete").unwrap();
         assert_eq!(tools.touch(hold, &reader, &frame, FONT), Change::Opened);
-        assert_eq!(tools.panel, Panel::Loading(Load::Missing));
+        assert_eq!(tools.panel, Panel::Dictionary);
         files.install(&[("reader's", b"Possessive")]);
-        assert_eq!(tools.advance(&reader), Change::Redraw);
+        assert_eq!(tools.advance(&reader), Change::None);
         assert!(tools.lexicon.pending.is_none() && tools.lexicon.ready.is_none());
         assert!(tools.overlay.selected_word(&reader).is_none());
         let mut expected = DictionaryOverlay::default();
@@ -517,8 +529,8 @@ mod tests {
         );
 
         assert_eq!(tools.touch(hold, &reader, &frame, FONT), Change::Opened);
-        assert_eq!(tools.panel, Panel::Loading(Load::Slot(0)));
-        assert_eq!(tools.advance(&reader), Change::Redraw);
+        assert_eq!(tools.panel, Panel::Dictionary);
+        assert_eq!(tools.advance(&reader), Change::None);
         assert_eq!(tools.overlay.selected_word(&reader), Some("Reader’s"));
         assert_eq!(
             tools.lexicon.lookup("Reader’s").unwrap().as_deref(),
@@ -569,6 +581,10 @@ mod tests {
             Change::Redraw
         );
         assert_eq!(tools.panel, Panel::Loading(Load::Slot(2)));
+        assert_eq!(
+            tools.lexicon.pending.as_ref().unwrap().job.remaining(),
+            RECORDS_PER_STEP + 1
+        );
         assert_eq!(tools.advance(&reader), Change::None);
         assert_eq!(tools.overlay.selected_range(&reader), Some(4..11));
         assert_eq!(tools.advance(&reader), Change::Redraw);
@@ -619,7 +635,7 @@ mod tests {
             tools.touch(Tap(240, 400), &reader, &frame, FONT),
             Change::Redraw
         );
-        assert_eq!(tools.advance(&reader), Change::Redraw);
+        assert_eq!(tools.advance(&reader), Change::None);
         check(&tools, &mut frame, "First source");
         assert_eq!(
             tools.touch(Tap(120, 740), &reader, &frame, FONT),
@@ -649,6 +665,15 @@ mod tests {
         let send = |tools: &mut Tools, gesture| tools.touch(gesture, &reader, &frame, FONT);
         assert_eq!(send(&mut tools, Hold(115, 45)), Change::Opened);
         assert_eq!(tools.overlay.selected_word(&reader), Some("Reader’s"));
+        assert_eq!(send(&mut tools, Hold(115, 45)), Change::None);
+        assert_eq!(send(&mut tools, Tap(240, 400)), Change::None);
+        assert_eq!(
+            tools.lexicon.pending.as_ref().unwrap().job.remaining(),
+            RECORDS_PER_STEP + 1
+        );
+        assert_eq!(send(&mut tools, Tap(240, 448)), Change::Closed);
+        assert!(tools.lexicon.pending.is_none());
+        assert_eq!(send(&mut tools, Hold(115, 45)), Change::Opened);
         assert_eq!(tools.advance(&reader), Change::None);
         assert!(tools.lexicon.pending.is_some());
         assert_eq!(send(&mut tools, Tap(240, 400)), Change::None);
@@ -667,7 +692,7 @@ mod tests {
         // A failed open replaces the pending selection with setup guidance.
         fs::remove_file(files.path("dict")).unwrap();
         assert_eq!(send(&mut tools, Hold(115, 45)), Change::Opened);
-        assert_eq!(tools.advance(&reader), Change::Redraw);
+        assert_eq!(tools.advance(&reader), Change::None);
         assert_eq!(tools.overlay.selected_word(&reader), None);
         assert_eq!(send(&mut tools, Tap(240, 400)), Change::Closed);
     }
