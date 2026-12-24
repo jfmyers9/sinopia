@@ -22,6 +22,44 @@ async function reopen(page) {
   await expect(page.locator('#content')).not.toBeEmpty();
 }
 
+function offlineProfile(baseURL, viewport) {
+  const profile = mkdtempSync(join(tmpdir(), 'sinopia-offline-'));
+  const requests = [];
+  let context;
+  async function start(offline, init) {
+    await context?.close();
+    context = await chromium.launchPersistentContext(profile, { baseURL, viewport, offline });
+    const page = context.pages()[0];
+    if (init) await page.addInitScript(init);
+    let loading = true;
+    context.on('request', request => {
+      const url = new URL(request.url());
+      if (!loading || url.origin !== baseURL || url.search ||
+          (url.pathname !== '/' && !publicAsset.test(url.pathname))) {
+        requests.push(request.url());
+      }
+    });
+    const response = await page.goto('/');
+    if (offline) expect(response.fromServiceWorker()).toBe(true);
+    await expect(page.locator('#content')).not.toBeEmpty();
+    if (!offline) {
+      await button(page, 'Library').click();
+      await button(page, 'Save reader offline').click();
+      await expect(page.locator('#offline-status')).toContainText('Reader saved');
+      await page.keyboard.press('Escape');
+      await context.setOffline(true);
+    }
+    loading = false;
+    return page;
+  }
+  async function close() {
+    await context?.close();
+    rmSync(profile, { recursive: true, force: true });
+    expect(requests).toEqual([]);
+  }
+  return { start, close };
+}
+
 test('second of two identically titled EPUBs resumes at its own byte and type across cold offline starts',
   async ({ baseURL, viewport }) => {
     // Use the simulator's second edition, including its distinct package ID.
@@ -32,34 +70,7 @@ book = io.BytesIO()
 other_edition(book)
 sys.stdout.buffer.write(book.getvalue())
 `], { cwd: new URL('../../../tests/conformance/', import.meta.url) });
-    const profile = mkdtempSync(join(tmpdir(), 'sinopia-editions-'));
-    const requests = [];
-    let context;
-    async function start(offline) {
-      await context?.close();
-      context = await chromium.launchPersistentContext(profile, { baseURL, viewport, offline });
-      const page = context.pages()[0];
-      let loading = true;
-      context.on('request', request => {
-        const url = new URL(request.url());
-        if (!loading || url.origin !== baseURL || url.search ||
-            (url.pathname !== '/' && !publicAsset.test(url.pathname))) {
-          requests.push(request.url());
-        }
-      });
-      const response = await page.goto('/');
-      if (offline) expect(response.fromServiceWorker()).toBe(true);
-      await expect(page.locator('#content')).not.toBeEmpty();
-      if (!offline) {
-        await button(page, 'Library').click();
-        await button(page, 'Save reader offline').click();
-        await expect(page.locator('#offline-status')).toContainText('Reader saved');
-        await page.keyboard.press('Escape');
-        await context.setOffline(true);
-      }
-      loading = false;
-      return page;
-    }
+    const { start, close } = offlineProfile(baseURL, viewport);
     const rows = page => page.getByRole('button', { name: /^Open The Tide Clock.*Sinopia/ });
     try {
       const setup = await start(false);
@@ -130,12 +141,112 @@ sys.stdout.buffer.write(book.getvalue())
       await resumed.keyboard.press('PageDown');
       expect(await otherPosition()).toMatch(/^2:/);
       expect(await saved(resumed)).toEqual(committed);
-      await context.close();
-      context = undefined;
-      expect(requests).toEqual([]);
     } finally {
-      await context?.close();
-      rmSync(profile, { recursive: true, force: true });
+      await close();
+    }
+  });
+
+test('overnight suspension excludes hidden time, retries failed saves and resumes offline once',
+  async ({ baseURL, viewport }) => {
+    const { start, close } = offlineProfile(baseURL, viewport);
+    const history = 'sinopia:statistics:v1:9ad7e5a436520384';
+    const clock = () => {
+      const evening = new Date(2026, 0, 15, 23, 59, 50).getTime();
+      window.tick = 0;
+      performance.now = () => window.tick;
+      Date.now = () => evening + window.tick;
+    };
+    async function checkStats(page, sessions, turns, active, today, sessionTurns) {
+      await button(page, 'Reading statistics').click();
+      const metric = label => page.getByRole('dialog').locator(`div:has(> dt:text-is("${label}")) > dd`);
+      await expect(metric('Sessions')).toHaveText(sessions);
+      await expect(metric('Page turns')).toHaveText(turns);
+      await expect(metric('Active time')).toHaveText(active);
+      await expect(metric('Today')).toHaveText(today);
+      await button(page, 'Session').click();
+      await expect(metric('Page turns')).toHaveText(sessionTurns);
+      await page.keyboard.press('Escape');
+      // The native dialog disappears before its close event resumes the clock.
+      await expect(page.locator('#statistics-panel')).toHaveJSProperty('hidden', true);
+    }
+    try {
+      const page = await start(false, clock);
+      await page.locator('#file').setInputFiles(epub);
+      await expect(page.locator('#content')).toContainText('The Harbour Bell');
+      await button(page, 'Library').click();
+      await button(page, 'Add current book').click();
+      await expect(button(page, 'In library')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await page.locator('#chapters').selectOption({ label: 'The Green Buoy' });
+      const before = await saved(page);
+      expect(before[0]).toBe('2:1:0');
+      const firstPage = await page.locator('#content').textContent();
+
+      // Reject the turn's position and the following Hidden checkpoint once.
+      await page.evaluate(([position, history]) => {
+        window.tick += 3000;
+        const write = Storage.prototype.setItem;
+        window.rejected = [];
+        Storage.prototype.setItem = function (key, value) {
+          if (key === position || (key === history && document.hidden)) {
+            window.rejected.push(key);
+            if (window.rejected.length === 2) Storage.prototype.setItem = write;
+            throw new DOMException('Interrupted write', 'AbortError');
+          }
+          return write.call(this, key, value);
+        };
+      }, [position, history]);
+      await button(page, 'Next page').click();
+      await expect(page.locator('#error')).toContainText('Local progress storage is unavailable');
+      const awake = await page.locator('#content').textContent();
+      const checkpoint = await page.evaluate(key => localStorage.getItem(key), history);
+      expect(checkpoint).toBeTruthy();
+      await page.evaluate(() => {
+        // Headless tabs stay visible. Deliver the document's lifecycle events
+        // and a delayed page command while the reader is hidden.
+        window.tick += 2000;
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        document.getElementById('forward').click();
+        const chapters = document.getElementById('chapters');
+        chapters.selectedIndex = 2;
+        chapters.dispatchEvent(new Event('change'));
+        window.tick += 8 * 60 * 60 * 1000;
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(await page.evaluate(() => window.rejected)).toEqual([position, history]);
+      await expect(page.locator('#chapters')).toHaveValue('1');
+      expect(await page.locator('#content').textContent()).toBe(awake);
+      expect(await saved(page)).toEqual(before);
+      expect(await page.evaluate(key => localStorage.getItem(key), history)).toBe(checkpoint);
+
+      await page.evaluate(() => window.tick += 4000);
+      await button(page, 'Next page').click();
+      const retried = (await saved(page))[0];
+      expect(retried).toBe('2:1:' + Buffer.byteLength(firstPage + awake));
+      expect(await page.evaluate(key => localStorage.getItem(key), history)).not.toBe(checkpoint);
+      const size = Number(await page.locator('#size').textContent());
+      await button(page, 'Reading settings').click();
+      await page.getByLabel('Use separate settings for this book').check();
+      await button(page, 'Larger text').click();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#content')).not.toBeEmpty();
+      const passage = await page.locator('#content').textContent();
+      await checkStats(page, '1', '2', '9s', '4s', '2');
+
+      const resumed = await start(true, clock);
+      await resumed.evaluate(() => window.tick = 8 * 60 * 60 * 1000 + 9000);
+      await reopen(resumed);
+      await expect(resumed.locator('#content')).toHaveText(passage);
+      await expect(resumed.locator('#size')).toHaveText(String(size + 1));
+      expect((await saved(resumed))[0]).toBe(retried);
+      await checkStats(resumed, '1', '2', '9s', '4s', '0');
+      await resumed.evaluate(() => window.tick += 2000);
+      await button(resumed, 'Previous page').click();
+      await checkStats(resumed, '2', '3', '11s', '6s', '1');
+    } finally {
+      await close();
     }
   });
 
