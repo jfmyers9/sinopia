@@ -1,5 +1,6 @@
 //! One dictionary per open tools panel. Dismissal releases the index and
 //! both file handles, so a retry also sees repaired or replaced files.
+use sinopia_core::ReadAt;
 use sinopia_core::dictionary::{LookupError, SlotSelection, StarDict, StarDictOpen};
 use sinopia_storage::ReadSeekReader;
 use std::{
@@ -8,8 +9,31 @@ use std::{
     path::{Path, PathBuf},
 };
 
-type Source = ReadSeekReader<File>;
-type Validation = StarDictOpen<Source, Source>;
+// ReadSeekReader::size seeks to EOF and back. On FAT, seeking to the
+// end of a large .dict may walk its cluster chain. Use the checked path
+// lengths instead, and verify them again before publishing the result.
+struct Source {
+    reader: ReadSeekReader<File>,
+    len: u64,
+}
+
+impl ReadAt for Source {
+    type Error = io::Error;
+
+    fn size(&self) -> io::Result<u64> {
+        Ok(self.len)
+    }
+
+    fn read_exact_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<()> {
+        self.reader.read_exact_at(pos, buf)
+    }
+}
+
+struct Validation {
+    job: StarDictOpen<Source, Source>,
+    slot: u8,
+    files: [Stamp; 3],
+}
 
 const INFO_FILES: [&str; SlotSelection::CAPACITY] = [
     "dictionary.ifo",
@@ -19,9 +43,9 @@ const INFO_FILES: [&str; SlotSelection::CAPACITY] = [
 ];
 
 const RECORDS_PER_STEP: usize = 64;
-// Core caps metadata and sparse checkpoints separately. At 250,000
-// headwords the 15,628 bytes of offsets can coexist with our .ifo copy
-// during begin_open, the boxed job during validation, or one 8 KiB result.
+// The single metadata buffer is released before reserving up to 15,628
+// bytes of sparse offsets. The offsets coexist with the boxed job during
+// validation or with one 8 KiB definition after validation.
 const OPEN_HEAP: usize = 16 * 1024;
 const MAX_METADATA: u64 = 8 * 1024;
 const MAX_INDEX: u64 = 8 * 1024 * 1024;
@@ -63,7 +87,17 @@ fn metadata(path: &Path) -> io::Result<fs::Metadata> {
     path.symlink_metadata()
 }
 
-fn file_size(path: &Path, limit: u64) -> Result<u64, &'static str> {
+// Best-effort detection of interrupted replacements. FAT timestamps can
+// be coarse or unavailable. The caller must still keep open sets stable.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(all(unix, not(target_os = "espidf")))]
+    identity: (u64, u64),
+}
+
+fn stamp(path: &Path, limit: u64) -> Result<Stamp, &'static str> {
     let info = metadata(path).map_err(file_error)?;
     if !info.is_file() || info.len() == 0 {
         return Err(DAMAGED);
@@ -71,14 +105,31 @@ fn file_size(path: &Path, limit: u64) -> Result<u64, &'static str> {
     if info.len() > limit {
         return Err(TOO_LARGE);
     }
-    Ok(info.len())
+    Ok(Stamp {
+        len: info.len(),
+        modified: info.modified().ok(),
+        #[cfg(all(unix, not(target_os = "espidf")))]
+        identity: {
+            use std::os::unix::fs::MetadataExt;
+            (info.dev(), info.ino())
+        },
+    })
+}
+
+fn snapshot(path: &Path) -> Result<[Stamp; 3], &'static str> {
+    Ok([
+        stamp(path, MAX_METADATA)?,
+        stamp(&path.with_extension("idx"), MAX_INDEX)?,
+        stamp(&path.with_extension("dict"), MAX_DATA)?,
+    ])
 }
 
 fn begin(root: &Path, slot: u8) -> Result<Box<Validation>, &'static str> {
     // Close the small .ifo before opening either long-lived file. Even
     // during setup the SD mount only needs two free descriptors.
     let path = root.join(INFO_FILES.get(usize::from(slot)).ok_or(INSTALL)?);
-    let len = file_size(&path, MAX_METADATA)? as usize;
+    let files = snapshot(&path)?;
+    let len = files[0].len as usize;
     let mut metadata = Vec::new();
     metadata.try_reserve_exact(len).map_err(|_| TOO_LARGE)?;
     metadata.resize(len, 0);
@@ -86,19 +137,21 @@ fn begin(root: &Path, slot: u8) -> Result<Box<Validation>, &'static str> {
         .and_then(|mut file| file.read_exact(&mut metadata))
         .map_err(file_error)?;
 
-    let index = path.with_extension("idx");
-    let data = path.with_extension("dict");
-    file_size(&index, MAX_INDEX)?;
-    file_size(&data, MAX_DATA)?;
-    let job = StarDict::begin_open(
-        metadata.as_slice(),
-        Source::new(File::open(index).map_err(file_error)?),
-        Source::new(File::open(data).map_err(file_error)?),
+    let open = |ext, file: Stamp| -> Result<Source, &'static str> {
+        let handle = File::open(path.with_extension(ext)).map_err(file_error)?;
+        Ok(Source {
+            reader: ReadSeekReader::new(handle),
+            len: file.len,
+        })
+    };
+    let job = StarDict::begin_open_with_metadata(
+        metadata,
+        open("idx", files[1])?,
+        open("dict", files[2])?,
         OPEN_HEAP,
     )
     .map_err(guidance)?;
-    drop(metadata);
-    Ok(Box::new(job))
+    Ok(Box::new(Validation { job, slot, files }))
 }
 
 /// Retain only the chosen index or a probe failure until the next poll.
@@ -166,16 +219,22 @@ impl Lexicon {
             return Ok(true);
         }
         // A failed batch drops the job here. The next attempt starts fresh.
-        let mut job = match self.pending.take() {
+        let mut validation = match self.pending.take() {
             Some(job) => job,
             None => begin(root, slot)?,
         };
-        if !job.step(RECORDS_PER_STEP).map_err(guidance)? {
-            self.pending = Some(job);
+        if !validation.job.step(RECORDS_PER_STEP).map_err(guidance)? {
+            self.pending = Some(validation);
             return Ok(false);
         }
+        // An index can be completely buffered before a later poll. Check
+        // the names on disk, even if the open handles still read successfully.
+        let path = root.join(INFO_FILES[usize::from(validation.slot)]);
+        if snapshot(&path)? != validation.files {
+            return Err(UNREADABLE);
+        }
         // finish() can drain an unfinished job, so only call it after true.
-        self.ready = Some(job.finish().map_err(guidance)?);
+        self.ready = Some(validation.job.finish().map_err(guidance)?);
         Ok(true)
     }
 
@@ -299,7 +358,7 @@ mod tests {
         entries.push(("apple", b"Out of order"));
         files.install(&entries);
         assert_eq!(lexicon.step(Load::Slot(0)), Ok(false));
-        assert_eq!(lexicon.pending.as_ref().unwrap().remaining(), 1);
+        assert_eq!(lexicon.pending.as_ref().unwrap().job.remaining(), 1);
         assert_eq!(lexicon.lookup("sea"), Ok(None));
         lexicon.cancel();
         assert!(lexicon.pending.is_none());
@@ -318,6 +377,55 @@ mod tests {
         assert_eq!(lexicon.step(Load::Slot(0)), Ok(true));
         assert_eq!(lexicon.lookup("sky").unwrap().as_deref(), Some("Blue"));
         assert_eq!(lexicon.lookup("sea"), Ok(None));
+    }
+
+    #[test]
+    fn finishing_a_buffered_index_rechecks_all_three_files_and_releases_the_job() {
+        let files = Fixture::new();
+        let mut lexicon = Lexicon::new(Some(&files.0));
+        for ext in ["ifo", "idx", "dict"] {
+            // All 65 records fit in one read. Even without another refill,
+            // a changed file must prevent the partially validated set going live.
+            files.install(&[("sea", b"Ocean".as_slice()); RECORDS_PER_STEP + 1]);
+            assert_eq!(lexicon.step(Load::Slot(0)), Ok(false));
+            let path = files.path(ext);
+            let len = fs::metadata(&path).unwrap().len();
+            File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_len(len - 1)
+                .unwrap();
+            assert_eq!(lexicon.step(Load::Slot(0)), Err(UNREADABLE), "{ext}");
+            assert!(lexicon.pending.is_none() && lexicon.ready.is_none());
+            assert_eq!(lexicon.lookup("sea"), Ok(None));
+        }
+        files.install(&[("sea", b"Repaired")]);
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(true));
+        assert_eq!(lexicon.lookup("sea").unwrap().as_deref(), Some("Repaired"));
+    }
+
+    #[cfg(all(unix, not(target_os = "espidf")))]
+    #[test]
+    fn same_size_and_timestamp_replacement_does_not_publish_an_unlinked_file() {
+        let files = Fixture::new();
+        files.install(&[("sea", b"Ocean".as_slice()); RECORDS_PER_STEP + 1]);
+        let mut lexicon = Lexicon::new(Some(&files.0));
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(false));
+        let path = files.path("dict");
+        let replacement = files.path("new");
+        fs::write(&replacement, b"Water".repeat(RECORDS_PER_STEP + 1)).unwrap();
+        File::options()
+            .write(true)
+            .open(&replacement)
+            .unwrap()
+            .set_modified(fs::metadata(&path).unwrap().modified().unwrap())
+            .unwrap();
+        fs::rename(replacement, path).unwrap();
+        assert_eq!(lexicon.step(Load::Slot(0)), Err(UNREADABLE));
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(false));
+        assert_eq!(lexicon.step(Load::Slot(0)), Ok(true));
+        assert_eq!(lexicon.lookup("sea").unwrap().as_deref(), Some("Water"));
     }
 
     #[test]
@@ -670,7 +778,7 @@ mod tests {
             open_dictionary(&mut tools, &reader, &frame);
             assert_eq!(press(&mut tools, Select), Change::Redraw);
             assert_eq!(tools.advance(&reader), Change::None);
-            assert_eq!(tools.lexicon.pending.as_ref().unwrap().remaining(), 1);
+            assert_eq!(tools.lexicon.pending.as_ref().unwrap().job.remaining(), 1);
             assert_eq!(tools.lexicon.lookup("sea"), Ok(None));
             if !cancel {
                 assert_eq!(tools.advance(&reader), Change::Redraw);

@@ -28,7 +28,7 @@ const PADDING_BYTES: usize = 224;
 
 // Long sorted keys followed by the target. Neither the index nor one
 // 64-record batch fits in the 2 KiB read buffer.
-fn install(card: &Card, count: usize) {
+fn install(card: &Card, count: usize, body: &str) {
     let state = card.0.join("Sinopia");
     fs::create_dir_all(&state).unwrap();
     let mut index = Vec::new();
@@ -36,7 +36,7 @@ fn install(card: &Card, count: usize) {
         index.extend_from_slice(key.as_bytes());
         index.push(0);
         index.extend(0u32.to_be_bytes());
-        index.extend((BODY.len() as u32).to_be_bytes());
+        index.extend((body.len() as u32).to_be_bytes());
     };
     for i in 0..count - 1 {
         record(&format!("a{i:0214}"));
@@ -47,9 +47,9 @@ fn install(card: &Card, count: usize) {
         "StarDict's dict ifo file\nversion=3.0.0\nbookname=Buoys\nwordcount={count}\nidxfilesize={}\nsametypesequence=m\n",
         index.len()
     );
-    fs::write(state.join("dictionary.ifo"), info).unwrap();
     fs::write(state.join("dictionary.idx"), index).unwrap();
-    fs::write(state.join("dictionary.dict"), BODY).unwrap();
+    fs::write(state.join("dictionary.dict"), body).unwrap();
+    fs::write(state.join("dictionary.ifo"), info).unwrap();
 }
 
 #[derive(Default)]
@@ -162,6 +162,10 @@ impl<'a> Reader<'a> {
     }
 
     fn lookup(&mut self, batches: usize) {
+        self.lookup_body(batches, BODY);
+    }
+
+    fn lookup_body(&mut self, batches: usize, body: &str) {
         for _ in 1..batches {
             self.pending();
         }
@@ -179,7 +183,7 @@ impl<'a> Reader<'a> {
         );
         expected.lookup_selected(reader, |word| {
             assert_eq!(word, "Green");
-            Ok(Some(BODY.into()))
+            Ok(Some(body.into()))
         });
         self.finish(expected);
     }
@@ -187,7 +191,7 @@ impl<'a> Reader<'a> {
 
 fn start(card: &Card) -> Reader<'_> {
     fs::write(card.0.join("book.epub"), EPUB).unwrap();
-    install(card, 129);
+    install(card, 129, BODY);
     let mut reader = Reader::boot(card);
     // Earn a real turn and durable position away from the book's first page.
     for _ in 0..3 {
@@ -266,7 +270,7 @@ fn cancel_between_batches_then_lookup_another_word_and_reopen() {
     visit(&mut reader, GREEN, |reader| reader.lookup(3));
     // A new visit must reopen the files. Removing one record takes the
     // index exactly down to two 64-record polls.
-    install(&card, 128);
+    install(&card, 128, BODY);
     visit(&mut reader, GREEN, |reader| reader.lookup(2));
 }
 
@@ -288,7 +292,7 @@ fn lost_index_during_validation_reports_storage_error_and_repair_retries() {
         message.message("Cannot read the dictionary. Check storage and try again.");
         reader.finish(message);
     });
-    install(&card, 129);
+    install(&card, 129, BODY);
     visit(&mut reader, GREEN, |reader| reader.lookup(3));
 }
 
@@ -327,4 +331,108 @@ fn rejected_definition_preserves_the_last_acknowledged_passage_on_restart() {
     assert_eq!(retry.session.tools().totals(), hidden);
     assert!(!retry.session.tools().active());
     visit(&mut retry, GREEN, |reader| reader.lookup(3));
+}
+
+#[test]
+fn interrupted_validation_and_replacement_survive_cold_restarts() {
+    let card = Card::new();
+    let state = card.0.join("Sinopia");
+    let mut reader = start(&card);
+    let id = reader.session.reader().book_id();
+    let position = state.join(format!("{id}.position"));
+    let stats = state.join(format!("statistics/{id}.txt"));
+    let saved = copies(&position);
+    let page = reader.panel.last;
+    let anchor = reader.session.screen().anchor();
+    let turns = reader.session.tools().totals().turns;
+    let assets = || {
+        let mut files = fs::read_dir(&state)
+            .unwrap()
+            .map(Result::unwrap)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("dictionary")
+            })
+            .map(|entry| {
+                (
+                    entry.file_name(),
+                    entry.metadata().unwrap().modified().unwrap(),
+                    fs::read(entry.path()).unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        files
+    };
+
+    // Interrupt a real, partially validated set while reading is hidden.
+    let original = assets();
+    assert_eq!(reader.touch(GREEN), Change::Opened);
+    reader.pending();
+    let hidden = copies(&stats);
+    drop(reader);
+    assert_eq!(copies(&stats), hidden);
+    assert_eq!(copies(&position), saved);
+    assert_eq!(assets(), original);
+
+    let restart = || {
+        let reader = Reader::boot(&card);
+        assert_eq!(reader.session.screen().anchor(), anchor);
+        assert_eq!(reader.panel.last, page);
+        assert_eq!(reader.session.tools().totals().turns, turns);
+        assert!(!reader.session.tools().active());
+        reader
+    };
+    let info = state.join("dictionary.ifo");
+    let staging = state.join("dictionary.part");
+    let index = state.join("dictionary.idx");
+    // The installer publishes .ifo last. Neither a staged marker nor
+    // orphaned index and data files should be treated as a ready set.
+    fs::rename(&info, &staging).unwrap();
+    let partial = assets();
+    let mut reader = restart();
+    visit(&mut reader, GREEN, |reader| {
+        let mut message = DictionaryOverlay::default();
+        message.message(
+            "Add matching .ifo, .idx and .dict files to the state folder. \
+            Use dictionary, dictionary2, dictionary3 or dictionary4 as the name.",
+        );
+        reader.finish(message);
+    });
+    drop(reader);
+    assert_eq!(assets(), partial);
+
+    // Keep the declared length intact but damage the last key. The new
+    // session must validate all three batches before allowing lookup.
+    let mut bytes = fs::read(&index).unwrap();
+    bytes[128 * PADDING_BYTES] = 0xff;
+    fs::write(&index, bytes).unwrap();
+    fs::rename(&staging, &info).unwrap();
+    let damaged = assets();
+    let mut reader = restart();
+    visit(&mut reader, GREEN, |reader| {
+        reader.pending();
+        reader.pending();
+        let mut message = DictionaryOverlay::default();
+        message
+            .message("Invalid dictionary. Replace the three files with a matching StarDict set.");
+        reader.finish(message);
+    });
+    drop(reader);
+    assert_eq!(assets(), damaged);
+
+    // Replace the same slot with a shorter index and a different definition.
+    fs::remove_file(info).unwrap();
+    let replacement = "A freshly painted buoy.";
+    install(&card, 65, replacement);
+    let repaired = assets();
+    let mut reader = restart();
+    visit(&mut reader, GREEN, |reader| {
+        reader.lookup_body(2, replacement)
+    });
+    drop(reader);
+    assert_eq!(assets(), repaired);
+    assert_eq!(copies(&position), saved);
 }
