@@ -347,6 +347,19 @@ impl<'a> Reader<'a> {
                 Input::Reader(Event::Poll) => {
                     return if let Some(outcome) = worker.poll() {
                         self.show(panel, host, View::Result(outcome))
+                    } else if let Some(mut link) = worker.take_login() {
+                        if link.is_empty() {
+                            return self.redraw(panel);
+                        }
+                        let overlay = self.overlay.as_mut().ok_or("missing review")?;
+                        let drawn = connect::draw_login(
+                            &mut overlay.frame,
+                            core::str::from_utf8(&link).unwrap_or_default(),
+                        );
+                        link.fill(0);
+                        drawn?;
+                        panel.present(&overlay.frame)?;
+                        Ok(false)
                     } else {
                         Ok(false)
                     };
@@ -491,7 +504,14 @@ impl<'a> Reader<'a> {
                     M::None => return Ok(false),
                     M::Redraw => return self.redraw(panel),
                     M::Close => return self.close(panel, host),
-                    M::BookOrbit => return self.show(panel, host, View::Setup(Box::default())),
+                    M::BookOrbit => {
+                        let form = if host.reviewer().is_some_and(|w| w.tailnet()) {
+                            connect::Form::tailnet()
+                        } else {
+                            connect::Form::default()
+                        };
+                        return self.show(panel, host, View::Setup(Box::new(form)));
+                    }
                     M::Home => return self.home(panel, host),
                     M::Light => return self.light_panel(panel, host),
                     M::Sleep => return self.sleep(panel, host),

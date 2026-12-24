@@ -154,6 +154,7 @@ fn tailnet_host(host: &str) -> bool {
         if net.eq_ignore_ascii_case("net") && ts.eq_ignore_ascii_case("ts"))
 }
 
+#[cfg(any(test, not(feature = "x4-tailnet")))]
 pub(super) fn fetch(
     ssid: &str,
     password: &str,

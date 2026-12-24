@@ -1,16 +1,21 @@
 //! ESP-IDF 5.5.5. The default event loop and radio belong exclusively to
 //! this operation. IDF keeps its process-wide lwIP task after first use.
-use super::{Budget, Error, Response, Result, Target, http};
+use super::{Budget, Error, Result};
+#[cfg(not(feature = "x4-tailnet"))]
+use super::{Response, Target, http};
 use esp_idf_sys as sys;
 use std::{
-    ffi::CString,
     sync::Mutex,
     thread,
     time::{Duration, Instant},
 };
 
+#[cfg(not(feature = "x4-tailnet"))]
+use std::ffi::CString;
+#[cfg(not(feature = "x4-tailnet"))]
 mod dns;
 mod station;
+#[cfg(not(feature = "x4-tailnet"))]
 mod tls;
 
 // Missing certificate date support must fail the build, never downgrade TLS.
@@ -58,6 +63,7 @@ pub(super) fn run<T>(
     result
 }
 
+#[cfg(not(feature = "x4-tailnet"))]
 pub(super) fn get(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> {
     let host = CString::new(target.host).map_err(|_| Error::Offline)?;
     let address = dns::resolve(&host, budget)?;

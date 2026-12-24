@@ -17,8 +17,30 @@ use std::{
     thread,
 };
 
+#[cfg(feature = "x4-tailnet")]
 #[derive(Default)]
-pub(super) struct Worker(Option<Job>);
+struct Approval(std::sync::Mutex<Option<Vec<u8>>>);
+
+#[cfg(feature = "x4-tailnet")]
+impl Approval {
+    fn clear(&self) {
+        if let Some(mut link) = self.0.lock().unwrap().take() {
+            link.fill(0);
+        }
+    }
+
+    fn publish(&self, link: &str) {
+        self.clear();
+        let mut bytes = Vec::new();
+        if link.len() < 256 && bytes.try_reserve_exact(link.len()).is_ok() {
+            bytes.extend_from_slice(link.as_bytes());
+        }
+        *self.0.lock().unwrap() = Some(bytes);
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Worker(Option<Job>, #[cfg(feature = "x4-tailnet")] Arc<Approval>);
 
 struct Job {
     stop: Arc<AtomicBool>,
@@ -57,6 +79,15 @@ impl Worker {
 }
 
 impl Reviewer for Worker {
+    fn tailnet(&self) -> bool {
+        cfg!(feature = "x4-tailnet")
+    }
+
+    #[cfg(feature = "x4-tailnet")]
+    fn take_login(&mut self) -> Option<Vec<u8>> {
+        self.1.0.lock().unwrap().take()
+    }
+
     fn begin(
         &mut self,
         check: Check,
@@ -65,6 +96,8 @@ impl Reviewer for Worker {
         position: ReadingPosition,
     ) -> Result<(), Outcome> {
         let path = path.to_owned();
+        #[cfg(feature = "x4-tailnet")]
+        let approval = self.1.clone();
         self.spawn(move |stop| {
             let cancel = || stop.load(Ordering::Acquire);
             let (ssid, password, origin, user, key) = form.fields();
@@ -80,6 +113,10 @@ impl Reviewer for Worker {
                 return Outcome::NoBook;
             };
             let sender = Http {
+                #[cfg(feature = "x4-tailnet")]
+                peer: form.peer(),
+                #[cfg(feature = "x4-tailnet")]
+                approval: &approval,
                 ssid,
                 password,
                 origin,
@@ -95,13 +132,18 @@ impl Reviewer for Worker {
         if !self.0.as_ref()?.handle.is_finished() {
             return None;
         }
-        Some(self.0.take()?.handle.join().unwrap_or(Outcome::Unavailable))
+        let result = self.0.take()?.handle.join().unwrap_or(Outcome::Unavailable);
+        #[cfg(feature = "x4-tailnet")]
+        self.1.clear();
+        Some(result)
     }
 
     fn cancel(&mut self) {
         if let Some(job) = self.0.take() {
             job.stop.store(true, Ordering::Release);
             let _ = job.handle.join();
+            #[cfg(feature = "x4-tailnet")]
+            self.1.clear();
         }
     }
 }
@@ -113,6 +155,10 @@ impl Drop for Worker {
 }
 
 struct Http<'a> {
+    #[cfg(feature = "x4-tailnet")]
+    peer: Option<std::net::Ipv4Addr>,
+    #[cfg(feature = "x4-tailnet")]
+    approval: &'a Approval,
     ssid: &'a str,
     password: &'a str,
     origin: &'a str,
@@ -121,6 +167,17 @@ struct Http<'a> {
 
 impl Sender for Http<'_> {
     fn send(&mut self, request: Request) -> Result<Response, TransportError> {
+        #[cfg(feature = "x4-tailnet")]
+        return network::fetch_tailnet(
+            self.ssid,
+            self.password,
+            self.origin,
+            self.peer.ok_or(TransportError::Offline)?,
+            request,
+            self.cancel,
+            &|link| self.approval.publish(link),
+        );
+        #[cfg(not(feature = "x4-tailnet"))]
         network::fetch(self.ssid, self.password, self.origin, request, self.cancel)
     }
 }

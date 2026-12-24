@@ -28,6 +28,15 @@ pub enum Outcome {
 }
 
 pub trait Reviewer {
+    /// Require the private peer field only on the native tunnel profile.
+    fn tailnet(&self) -> bool {
+        false
+    }
+    /// Consume a changed approval link exactly once. Empty clears the
+    /// prompt. Never include links in status messages or saved state.
+    fn take_login(&mut self) -> Option<alloc::vec::Vec<u8>> {
+        None
+    }
     /// Move the one-use credentials to a worker. An error leaves no job.
     fn begin(
         &mut self,

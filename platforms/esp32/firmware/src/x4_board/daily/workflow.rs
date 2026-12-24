@@ -37,9 +37,14 @@ fn tap(x: u16, y: u16) -> Input {
 
 fn enter(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, index: u16, text: &str) {
     let mut press = |input| assert!(!reader.step(panel, input, board).unwrap());
-    press(tap(190, 138 + 92 * index));
+    let stride = if cfg!(feature = "x4-tailnet") { 76 } else { 90 };
+    press(tap(190, 138 + stride * index));
     let keys = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_";
     for c in text.chars() {
+        if index == 6 && c == '.' {
+            press(tap(126, 568));
+            continue;
+        }
         let i = keys.find(c).unwrap() as u16;
         press(tap(32 + 46 * (i % 10), 326 + 60 * (i / 10)));
     }
@@ -70,10 +75,15 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
     for (i, text) in [
         "demo",
         "password",
+        #[cfg(not(feature = "x4-tailnet"))]
         "reader.example",
+        #[cfg(feature = "x4-tailnet")]
+        "reader.fixture.ts.net",
         "fixture",
         "fixture-pass",
         "202612241200",
+        #[cfg(feature = "x4-tailnet")]
+        "100.98.76.54",
     ]
     .iter()
     .enumerate()
@@ -84,14 +94,26 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
     reader.step(&mut panel, tap(364, 708), &mut board).unwrap();
     assert!(reader.loading());
     let start = Instant::now();
+    #[cfg(feature = "x4-tailnet")]
+    let mut login_frames = Vec::new();
     while reader.loading() {
         reader
             .step(&mut panel, Input::Reader(Event::Poll), &mut board)
             .unwrap();
+        #[cfg(feature = "x4-tailnet")]
+        if login_frames.last() != Some(&panel.0) {
+            login_frames.push(panel.0);
+        }
         assert!(start.elapsed() < Duration::from_secs(10));
         std::thread::yield_now();
     }
     let mut result = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();
+    #[cfg(feature = "x4-tailnet")]
+    {
+        sinopia_esp32::x4::connect::draw_login(&mut result, "https://login.tailscale.com/a/demo")
+            .unwrap();
+        assert!(login_frames.contains(&checksum(&result)));
+    }
     result.clear();
     draw_list(
         &mut result,
