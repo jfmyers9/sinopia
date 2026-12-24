@@ -1,6 +1,6 @@
 # Feature parity by platform
 
-Round twenty-four · Software `e727b6e` · Installed X4 Pro build `a1c1310` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-four · Installed X4 Pro build `e727b6e` · `x4-fast` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
@@ -59,10 +59,27 @@ Neither host timings nor QEMU measure the physical waveform.
 The daily simulator and firmware share Home, full-height shelf controls,
 the reading menu and frontlight settings. The jacket uses the title and
 an illustration. Totals are for the current book. No calendar streak is
-inferred from undated time. The 4,230,144-byte `x4-fast` application
-built for Xtensa and passed image verification. The last physical trial
-was round 23. Device latency, ghosting, repeated key input, frontlight
-output, wake and overnight drain remain unverified on round 24.
+inferred from undated time.
+
+**Physical fast trial.** A USB interruption stopped the first preflight
+before writing. Three subsequent checks matched the prior app slot and
+boot metadata. Only the 4,230,144-byte `x4-fast` application was written.
+The entire slot, bootloader, partition table and selector verified afterward.
+Both QY probes matched, the personal card mounted and Sinopia opened a book.
+
+| Physical operation | Transfer including plane sync | Panel phase | Display total | Sampled input through post-display work |
+| --- | ---: | ---: | ---: | ---: |
+| Initial full refresh | 354 ms | 1,709 ms | 2,063 ms | — |
+| First button turn | 264 ms | 778 ms | 1,042 ms | 1,142 ms |
+| Second button turn | 264 ms | 769 ms | 1,033 ms | 1,481 ms |
+
+Both differential turns advanced the passage and incremented the counter
+once. These two refreshes took about 46% less time than round 23 full
+refreshes, still above the 500 ms target. The step timer excludes time
+waiting for debounce or a queued press. A subsequent overlay and the
+sleep screen used full refreshes. The firmware reported the card closed.
+A longer physical button sequence, sixth-turn cleanup, ghosting, Power
+wake, frontlight output and overnight drain remain unconfirmed.
 
 **Round 23 daily build · `a1c1310`.** The original recovery files and previous
 slot were checked before writing only the 3,812,544-byte application.
@@ -116,9 +133,9 @@ does not verify a full-chip replacement or automatic OTA rollback.
 
 | Workflow | Host evidence | ESP32-S3 in QEMU | Physical X4 Pro |
 | --- | --- | --- | --- |
-| Touch, page keys and panel transfer | [Simulator frames](../tests/conformance/x4_power.py) independently repacked into portrait and rotated panel bytes | [Seven steps](../platforms/esp32/README.md#x4-pro-virtual-reader) matched the host on one bundled EPUB, including a rejected transfer | QY UC8179 and GT911 identified. Page keys turned pages and returned to the shelf. Touch opened a book. |
+| Touch, page keys and panel transfer | [Simulator frames](../tests/conformance/x4_power.py) independently repacked into portrait and rotated panel bytes | [Seven steps](../platforms/esp32/README.md#x4-pro-virtual-reader) matched the host on one bundled EPUB, including a rejected transfer | QY UC8179 and GT911 identified. Round 23 opened a book by touch. Round 24 recorded two differential button turns. |
 | Panel failures | [Transport tests](../platforms/esp32/src/x4/panel/transactions.rs) stop on failed writes, abort once and allow a subsequent transfer | Injected a row failure at index 240 and a timeout after eight BUSY samples. Neither probe accepted a frame. | Virtual polls give no physical timing or recovery guarantee |
-| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | [Quick settings](../platforms/esp32/src/x4/daily/settings.rs), Power wake and 15-minute timeout built. Actual sleep, battery reading and light output unconfirmed. |
+| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | [Quick settings](../platforms/esp32/src/x4/daily/settings.rs), Power wake and 15-minute timeout built. Card closure logged on sleep. Wake, battery reading and frontlight output unconfirmed. |
 | Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. A saved passage reopened. Sudden power loss unverified. |
 | Board and recovery | [Seven board profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests and Xtensa release builds | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
 | Manual BookOrbit sync | [Ordinary reading made zero connections](../tests/conformance/x4_offline.py) to the configured test server. [Seekable restore](../platforms/desktop/tests/connected_statistics.rs) survived a rejected turn. | No network or sync | Wi-Fi, TLS, account storage and live service unverified |
