@@ -1,4 +1,6 @@
 //! Five file slots per window, including duplicate copies and damaged EPUBs.
+mod portrait;
+
 use super::{Card, Result, Session, book_dirs, card_tools, open_epub};
 use crate::{
     FONT,
@@ -32,6 +34,13 @@ pub struct ShelfLabels {
 }
 
 impl ShelfLabels {
+    /// The daily host opts into portrait browsing and handles the Home tap.
+    pub const DAILY_BROWSE: &str = "Tap to read · Hold for actions";
+
+    fn portrait(&self, frame: &Frame) -> bool {
+        (frame.width(), frame.height()) == (480, 800) && self.browse == Self::DAILY_BROWSE
+    }
+
     const HINT: &str = "Tap Mid to open     Hold Mid to return     Hold Up+Down for actions";
     pub const BUTTONS: Self = Self {
         browse: Self::HINT,
@@ -55,6 +64,7 @@ pub(super) struct Browser {
 #[derive(Default)]
 struct Row {
     detail: String,
+    filename_start: usize,
     fallback: &'static str,
 }
 
@@ -147,11 +157,13 @@ impl Browser {
             let reading = current.location(book);
             let path = reading.unwrap_or(&book.locations[0]);
             let name = path.file_name().unwrap().to_string_lossy();
+            let bytes = name.len();
             row.detail = if book.author.is_empty() {
                 name.into_owned()
             } else {
                 format!("{}    ·    {name}", book.author)
             };
+            row.filename_start = row.detail.len() - bytes;
             if reading.is_some() {
                 row.fallback = "Reading";
                 continue;
@@ -174,6 +186,9 @@ impl Browser {
         labels: &ShelfLabels,
         failed_row: Option<usize>,
     ) -> core::result::Result<(), TextError> {
+        if labels.portrait(frame) {
+            return self.render_portrait(frame, labels, failed_row);
+        }
         let Some(shelf) = self.shelf.as_ref().filter(|s| !s.books().is_empty()) else {
             let row = LibraryRow {
                 title: self.message.unwrap_or("No EPUBs found"),
@@ -311,6 +326,11 @@ impl Session<'_> {
         self.browser.is_some()
     }
 
+    /// Modal book actions own all input, including the daily Home area.
+    pub fn shelf_actions_open(&self) -> bool {
+        self.browser.as_ref().is_some_and(|b| b.actions.active())
+    }
+
     pub fn shelf(&self) -> Option<&Shelf> {
         self.browser.as_ref()?.shelf.as_ref()
     }
@@ -327,7 +347,7 @@ impl Session<'_> {
     {
         use sinopia_core::{
             Input,
-            touch::{Direction, Gesture, library_row},
+            touch::{Direction, Gesture, ShelfTarget, library_row, portrait_shelf},
         };
 
         let (Some(browser), Some(card)) = (&mut self.browser, &self.card) else {
@@ -356,10 +376,30 @@ impl Session<'_> {
                 return Ok(Change::Redraw);
             }
             Gesture::Tap(x, y) | Gesture::Hold(x, y) => {
-                let Some(row) = library_row(frame, shelf.books().len(), x, y) else {
+                let tap = matches!(gesture, Gesture::Tap(..));
+                let row = if labels.portrait(frame) {
+                    match portrait_shelf(x, y) {
+                        Some(ShelfTarget::Row(i)) if i < shelf.books().len() => i,
+                        Some(ShelfTarget::Page(input)) if tap => {
+                            let current = Current {
+                                path: self.path.as_deref(),
+                                id: self.screen.reader().book_id(),
+                            };
+                            if !browser.page(input, card, current, labels) {
+                                return Ok(Change::None);
+                            }
+                            browser.render(frame, labels, None)?;
+                            display.present(frame)?;
+                            return Ok(Change::Redraw);
+                        }
+                        _ => return Ok(Change::None),
+                    }
+                } else if let Some(i) = library_row(frame, shelf.books().len(), x, y) {
+                    i
+                } else {
                     return Ok(Change::None);
                 };
-                if matches!(gesture, Gesture::Tap(..)) {
+                if tap {
                     return self.leave_library(frame, display, Some(row), labels);
                 }
                 if row != shelf.focus() {

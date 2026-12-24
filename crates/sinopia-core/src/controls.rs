@@ -600,6 +600,154 @@ pub fn draw_library(
     Ok(())
 }
 
+/// A five-slot 480 × 800 library with a fixed footer, including on short
+/// pages. The host supplies only the current window. See touch::portrait_shelf.
+pub struct PortraitLibrary<'a> {
+    pub folder: &'a str,
+    pub page: &'a str,
+    pub hint: &'a str,
+    pub previous: bool,
+    pub next: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct PortraitRow<'a> {
+    pub title: &'a str,
+    pub author: &'a str,
+    pub filename: &'a str,
+    pub status: &'a str,
+}
+
+impl PortraitLibrary<'_> {
+    /// Draw into the existing framebuffer without allocating a line buffer.
+    pub fn draw(
+        &self,
+        frame: &mut Frame,
+        font: &[u8],
+        rows: &[PortraitRow<'_>],
+        focus: Option<usize>,
+    ) -> Result<(), TextError> {
+        use crate::touch::{PAGER_TOP, ROW_PITCH, ROW_TOP};
+        if (frame.width(), frame.height()) != (480, 800) || rows.len() > 5 {
+            return Err(TextError::PageTooSmall);
+        }
+        let face = FontRef::try_from_slice(font).map_err(|_| TextError::InvalidFont)?;
+        let width = |font: &ab_glyph::PxScaleFont<FontRef<'_>>, text: &str| {
+            text.chars()
+                .map(|ch| font.h_advance(font.glyph_id(ch)))
+                .sum::<f32>() as usize
+        };
+        let line = |frame: &mut Frame,
+                    size: f32,
+                    text: &str,
+                    left: usize,
+                    right: usize,
+                    cy: usize,
+                    centered: bool| {
+            let font = face.clone().into_scaled(size);
+            let w = right - left;
+            let baseline = cy as f32 + font.ascent() - font.height() / 2.0;
+            let cut = crate::text::line_len(&font, text, w as f32);
+            if cut < text.len() {
+                let end = right.saturating_sub(width(&font, "…")).max(left);
+                let n = crate::text::line_len(&font, text, (end - left) as f32);
+                let part = text[..n].trim_end();
+                draw_line(frame, &font, left, baseline, part, Some(end));
+                draw_line(
+                    frame,
+                    &font,
+                    end.min(left + width(&font, part)),
+                    baseline,
+                    "…",
+                    Some(right),
+                );
+            } else {
+                let x = if centered {
+                    left + w.saturating_sub(width(&font, text)) / 2
+                } else {
+                    left
+                };
+                draw_line(frame, &font, x, baseline, text, Some(right));
+            }
+        };
+        let rule = |frame: &mut Frame, y| {
+            for x in 12..468 {
+                frame.set_gray(x, y, 0);
+            }
+        };
+        frame.clear();
+        line(frame, 30.0, "‹ Home", 0, 112, 32, true);
+        line(frame, 43.0, "Library", 112, 368, 32, true);
+        if !self.folder.is_empty() {
+            // Small tabbed folder distinguishes its index from the page count.
+            for x in 374..402 {
+                let top = if x < 386 { 21 } else { 25 };
+                for y in top..44 {
+                    if y < top + 2 || y >= 42 || !(376..400).contains(&x) || (x == 385 && y < 26) {
+                        frame.set_gray(x, y, 0);
+                    }
+                }
+            }
+            line(frame, 23.0, self.folder, 406, 472, 32, true);
+        }
+        rule(frame, 64);
+        for (i, row) in rows.iter().enumerate() {
+            let y = ROW_TOP + ROW_PITCH * i;
+            if i != 0 {
+                rule(frame, y);
+            }
+            let status = row.status;
+            let status_width = width(&face.clone().into_scaled(23.0), status).min(192);
+            let status_x = 452 - status_width;
+            let end = if status.is_empty() {
+                452
+            } else {
+                status_x - 16
+            };
+            let title_size =
+                if crate::text::line_len(&face.clone().into_scaled(35.0), row.title, 424.0)
+                    < row.title.len()
+                {
+                    30.0
+                } else {
+                    35.0
+                };
+            let (title_y, detail_y) = if row.author.is_empty() {
+                (42, 84)
+            } else {
+                (30, 96)
+            };
+            line(frame, title_size, row.title, 28, 452, y + title_y, false);
+            line(frame, 27.0, row.author, 28, 452, y + 64, false);
+            line(frame, 23.0, row.filename, 28, end, y + detail_y, false);
+            if !status.is_empty() {
+                line(frame, 23.0, status, status_x, 454, y + detail_y, false);
+            }
+            if focus == Some(i) {
+                invert_row(frame, 12, 468, y + 4, ROW_PITCH - 8);
+            }
+        }
+        rule(frame, ROW_TOP + 5 * ROW_PITCH);
+        line(frame, 25.0, self.hint, 16, 464, 710, true);
+        line(frame, 27.0, self.page, 148, 332, PAGER_TOP + 32, true);
+        for (enabled, left, caption) in [(self.previous, 12, "‹ Prev"), (self.next, 332, "Next ›")]
+        {
+            if enabled {
+                line(frame, 29.0, caption, left, left + 136, PAGER_TOP + 32, true);
+                for x in left..left + 136 {
+                    frame.set_gray(x, PAGER_TOP + 4, 0);
+                    frame.set_gray(x, PAGER_TOP + 59, 0);
+                }
+                for y in PAGER_TOP + 4..PAGER_TOP + 60 {
+                    frame.set_gray(left, y, 0);
+                    frame.set_gray(left + 135, y, 0);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
