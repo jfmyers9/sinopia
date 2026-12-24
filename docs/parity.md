@@ -1,6 +1,9 @@
 # Feature parity by platform
 
-Round twenty-one · implementation `8f29d55` · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-two in progress · baseline `21e3f3f` · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+
+Round twenty-two tracks ordinary card access, input, light, battery
+and deep sleep separately. The evidence below covers round twenty-one.
 
 **Sinopia displayed an EPUB on a physical X4 Pro.** The bundled-book
 build and the [offline card builds](../platforms/esp32/README.md#physical-x4-pro)

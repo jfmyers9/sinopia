@@ -24,6 +24,29 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round twenty-two · Offline daily reading on X4 Pro · in progress
+
+Baseline `21e3f3f`. Open a local EPUB, turn pages, set type and light,
+sleep and return to the same passage after waking. Check the book, size,
+turn count, battery and physical controls. Ordinary use stays offline.
+
+| Owner | Scope and acceptance |
+| --- | --- |
+| Hardware | Board `power.rs`. Bounded warm and cool output, deep sleep after card release, wake by Power. |
+| Reader Experience | Board `settings.rs`. Readable light and battery panel with touch and button controls. |
+| Library | SD reader and shelf discovery. Open an ordinary card and keep every save under `/Sinopia`. |
+| Reading Statistics | Board `idle.rs` and device history tests. Ignore boot holds, distinguish short and long Power, sleep after inactivity and exclude hidden time. |
+| Networking | Board `touch.rs` and its I²C driver. Read battery and charge state without affecting touch or starting Wi-Fi. |
+| Dictionaries | Validate mounted dictionary use, cancellation and recovery without changing other files. |
+| KOReader | Exercise offline manual review against interrupted or changed FAT saves. |
+| Web | Verify suspended reading and offline resume after storage errors. |
+| Kindle | Check sleep and cold resume with interrupted saves on both profiles. |
+| Integration | Own firmware entry points and manifest, board event loop and diagnostics, CI, recovery, physical installation and evidence. |
+
+Board modules live under `platforms/esp32/firmware/src/x4_board/`.
+Only the main session may use the reader. Keep the original app recoverable
+and leave the authorized development build installed between trials.
+
 ## Round twenty-one · Physical offline reading on X4 Pro · software integrated
 
 Baseline `0b2ace0`. Session base `3c78580`. Integrated implementation

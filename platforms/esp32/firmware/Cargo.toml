@@ -43,3 +43,5 @@ x4-uc8179 = ["x4-board"]
 x4-inspect = ["x4-uc8179"]
 x4-offline = ["x4-uc8179"]
 x4-touch = ["x4-offline"]
+# Ordinary personal card, explicit opt-in independent of the test profiles.
+x4-daily = ["x4-touch"]
