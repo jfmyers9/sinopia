@@ -1,18 +1,19 @@
 //! Five file slots per window, including duplicate copies and damaged EPUBs.
-use super::{Card, Result, Session, book_dir, card_tools, open_epub};
+use super::{Card, Result, Session, book_dirs, card_tools, open_epub};
 use crate::{
     FONT,
     waveshare::{Button, render_screen},
 };
 use alloc::{format, string::String, vec::Vec};
 use sinopia_core::{
-    BookId, Display, Frame, ProgressStore, TextError,
+    BookId, Display, Frame, Input, ProgressStore, TextError,
     controls::{Change, LibraryRow, draw_library},
 };
 use sinopia_device::shelf::Actions;
 use sinopia_reader::app::{Intent, Return, Route, Selection, Surface, navigate};
-use sinopia_storage::library::{Availability, Book, EpubShelf};
+use sinopia_storage::library::{Availability, Book, EpubFiles, EpubShelf};
 use std::{
+    io,
     path::{Path, PathBuf},
     println,
 };
@@ -44,6 +45,8 @@ impl ShelfLabels {
 #[derive(Default)]
 pub(super) struct Browser {
     pub shelf: Option<Shelf>,
+    folders: Vec<PathBuf>,
+    folder: usize,
     actions: Actions,
     rows: [Row; WINDOW],
     message: Option<&'static str>,
@@ -95,20 +98,34 @@ impl Browser {
                 ..Self::default()
             };
         };
-        match Shelf::open(&book_dir(card.root), current.path) {
-            Ok(shelf) => {
-                let mut browser = Self {
-                    actions: Actions::on_fat(&card.root.join("Sinopia")),
-                    shelf: Some(shelf),
-                    ..Self::default()
-                };
+        let open = || -> io::Result<Self> {
+            let folders = book_dirs(card)?;
+            let folder = folders
+                .iter()
+                .position(|dir| current.path.and_then(Path::parent) == Some(dir))
+                .unwrap_or(0);
+            let shelf = Shelf::open(&folders[folder], current.path)?;
+            Ok(Self {
+                folders,
+                folder,
+                actions: Actions::on_fat(&card.root.join("Sinopia")),
+                shelf: Some(shelf),
+                ..Self::default()
+            })
+        };
+        match open() {
+            Ok(mut browser) => {
                 browser.refresh(card, current);
                 browser
             }
             Err(error) => {
                 println!("SD library unavailable {error}");
                 Self {
-                    message: Some("Cannot read the SD card"),
+                    message: Some(if error.kind() == io::ErrorKind::InvalidData {
+                        "Card scan limit reached"
+                    } else {
+                        "Cannot read the SD card"
+                    }),
                     ..Self::default()
                 }
             }
@@ -175,11 +192,14 @@ impl Browser {
                 status: self.actions.status(i, self.rows[i].fallback),
             })
             .collect();
-        let page = format!(
+        let mut page = format!(
             "Page {}{}",
             shelf.page_number(),
             if shelf.has_next_page() { "    ↓" } else { "" }
         );
+        if self.folders.len() > 1 {
+            page = format!("Folder {}/{} · {page}", self.folder + 1, self.folders.len());
+        }
         let (focus, footer) = match failed_row {
             Some(row) => (row, labels.open_error),
             None => {
@@ -198,6 +218,36 @@ impl Browser {
         Ok(())
     }
 
+    // A folder boundary acts like another page. Retain the original
+    // selection if the destination disappeared. Rewind by filename only.
+    fn adjacent(&mut self, input: Input) -> io::Result<bool> {
+        let index = match input {
+            Input::Previous if self.folder > 0 => self.folder - 1,
+            Input::Next if self.folder + 1 < self.folders.len() => self.folder + 1,
+            _ => return Ok(false),
+        };
+        let dir = &self.folders[index];
+        let last = if input == Input::Previous {
+            let mut last = None;
+            for file in EpubFiles::open(dir)? {
+                last = Some(file?);
+            }
+            last
+        } else {
+            None
+        };
+        let mut shelf = Shelf::open(dir, last.as_deref())?;
+        if shelf.books().is_empty() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        if input == Input::Previous {
+            shelf.focus_row(shelf.books().len() - 1);
+        }
+        self.shelf = Some(shelf);
+        self.folder = index;
+        Ok(true)
+    }
+
     fn controls(
         &mut self,
         button: Button,
@@ -208,13 +258,20 @@ impl Browser {
         let (Some(shelf), Some(card)) = (&mut self.shelf, card) else {
             return false;
         };
+        let folder = self.folder;
         let page = shelf.page_number();
         let changed = if self.actions.active() {
             self.actions.command(button.menu_command(), shelf) != Change::None
         } else if button == Button::Tools {
             self.actions.open(shelf) != Change::None
         } else if let Button::Page(input) = button {
-            match shelf.step(input) {
+            match shelf.step(input).and_then(|changed| {
+                if changed {
+                    Ok(true)
+                } else {
+                    self.adjacent(input)
+                }
+            }) {
                 Ok(moved) => moved,
                 Err(error) => {
                     println!("SD library scan failed {error}");
@@ -225,17 +282,20 @@ impl Browser {
         } else {
             return false;
         };
-        self.after_navigation(page, changed, card, current)
+        self.after_navigation((folder, page), changed, card, current)
     }
 
     fn after_navigation(
         &mut self,
-        page: usize,
+        previous: (usize, usize),
         changed: bool,
         card: &Card<'_>,
         current: Current<'_>,
     ) -> bool {
-        let moved = self.shelf.as_ref().is_some_and(|s| page != s.page_number());
+        let moved = self
+            .shelf
+            .as_ref()
+            .is_some_and(|s| previous != (self.folder, s.page_number()));
         if moved {
             self.refresh(card, current);
         }
@@ -288,7 +348,7 @@ impl Session<'_> {
                     path: self.path.as_deref(),
                     id: self.screen.reader().book_id(),
                 };
-                if !browser.after_navigation(page, changed, card, current) {
+                if !browser.after_navigation((browser.folder, page), changed, card, current) {
                     return Ok(Change::None);
                 }
                 browser.render(frame, labels, None)?;
