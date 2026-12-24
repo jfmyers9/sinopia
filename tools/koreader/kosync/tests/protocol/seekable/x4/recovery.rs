@@ -205,3 +205,124 @@ fn staged_match_without_a_committed_save_cannot_authorize_restore() {
         assert_eq!(outside_state(root), before);
     }
 }
+
+struct RejectTurn;
+
+impl sinopia_core::Display for RejectTurn {
+    type Error = std::io::Error;
+
+    fn present(&mut self, _: &sinopia_core::Frame) -> std::io::Result<()> {
+        Err(std::io::Error::other("turn refresh rejected"))
+    }
+}
+
+#[test]
+fn bookorbit_restore_survives_hidden_sleep_and_rejected_turn() {
+    use sinopia_core::ReadingPosition;
+    use sinopia_device::overview::OverviewScan;
+
+    let mount = Mount::new("bookorbit-sleep");
+    let root = &mount.0;
+    let before = seed_crosspoint(root);
+    save_second_book(root);
+    let mut fake = Fake::default();
+    let card = Card::new(File::open(root.join("Books/B.epub")).unwrap());
+    let state = root.join("Sinopia");
+    let mut store = FileProgressStore::on_fat(&state);
+    let (id, local) = snapshot(&card, &store);
+    let primary = state.join(format!("{id}.position"));
+    let saved = |position, turns| {
+        assert_eq!(
+            fs::read_to_string(&primary).unwrap(),
+            sinopia_storage::record::encode(position)
+        );
+        assert!(!primary.with_extension("new").try_exists().unwrap());
+        let progress = FileProgressStore::on_fat(&state);
+        assert_eq!(progress.load(id).unwrap(), Some(position));
+        let mut history = OverviewScan::open(&state).unwrap();
+        while !history.advance(1).unwrap() {}
+        assert_eq!(history.skipped(), 0);
+        assert_eq!(history.overview().books, 1);
+        assert_eq!(history.overview().totals.turns, turns);
+    };
+    saved(local.position, 2);
+    let mut client = fake.client(
+        Service::BookOrbit,
+        [record(REMOTE, 110), record(REMOTE, 110)],
+    );
+    let preview = client
+        .pull_epub_at(&local, &card, limits(), || false)
+        .unwrap();
+    confirm(&preview, &local, id, &store);
+    saved(local.position, 2);
+    let undo = preview
+        .apply_remote_at(&local, id, &card, limits(), || false, &mut store)
+        .unwrap()
+        .unwrap();
+    saved(TARGET, 2);
+    assert_eq!(fake.methods(), ["GET", "GET"]);
+
+    let reopen = |anchor: ReadingPosition, excerpt: &str, turns| {
+        let app = boot(root);
+        let session = app.session();
+        assert_eq!(session.reader().book_id(), id);
+        assert_eq!(session.screen().size(), 25);
+        assert!(!session.screen().menu_open());
+        assert_eq!(session.displayed(), Some(anchor));
+        let reader = session.reader();
+        assert_eq!(reader.position().chapter, anchor.chapter);
+        let byte = anchor.byte_offset as usize;
+        assert!(reader.page_range().contains(&byte));
+        assert!(reader.page_text()[byte - reader.page_range().start..].starts_with(excerpt));
+        assert_eq!(session.tools().totals().turns, turns);
+        app
+    };
+    let remote = "sea went missing, Nell was in the clock tower";
+    let next = Event::Button(Button::Page(Input::Next));
+    let mut app = reopen(TARGET, remote, 2);
+    // Leave a pending type change hiding the page, then sleep and lose RAM.
+    app.step(&mut Panel, Event::Button(Button::Middle), &SHELF_LABELS)
+        .unwrap();
+    assert!(app.session().screen().menu_open());
+    let hidden = app.session().tools().totals();
+    for event in [next, Event::Sleep, next] {
+        app.step(&mut Panel, event, &SHELF_LABELS).unwrap();
+    }
+    assert!(app.sleeping());
+    assert_eq!(app.session().screen().menu_size(), Some(26));
+    assert_eq!(app.session().tools().totals(), hidden);
+    assert_eq!(app.session().displayed(), Some(TARGET));
+    drop(app);
+    saved(TARGET, 2);
+    assert_eq!(outside_state(root), before);
+
+    let mut app = reopen(TARGET, remote, 2);
+    let failure = app.step(&mut RejectTurn, next, &SHELF_LABELS).unwrap_err();
+    assert_eq!(failure.to_string(), "turn refresh rejected");
+    // The layout moved to chapter two, but the panel never showed it.
+    let buoy = ReadingPosition {
+        chapter: Some(1),
+        byte_offset: 0,
+    };
+    assert_eq!(app.session().screen().anchor(), buoy);
+    assert_eq!(app.session().displayed(), Some(TARGET));
+    assert_eq!(app.session().tools().totals().turns, 2);
+    drop(app);
+    saved(TARGET, 2);
+
+    let mut app = reopen(TARGET, remote, 2);
+    app.step(&mut Panel, next, &SHELF_LABELS).unwrap();
+    assert_eq!(app.session().displayed(), Some(buoy));
+    assert_eq!(app.session().tools().totals().turns, 3);
+    drop(app);
+    saved(buoy, 3);
+    assert!(matches!(
+        undo.undo_at(TARGET, &card, limits(), || false, &mut store),
+        Err(RestoreError::Review(Error::Changed))
+    ));
+    drop(reopen(buoy, "The Green Buoy", 3));
+    saved(buoy, 3);
+    assert_eq!(fs::read(primary.with_extension("bak")).unwrap(), b"2:0:54");
+    assert_eq!(fake.methods(), ["GET", "GET"]);
+    assert_eq!(outside_state(root), before);
+}
