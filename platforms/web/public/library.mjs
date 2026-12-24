@@ -1,3 +1,40 @@
+// Install only on request. Keep the native button focused for status and retry.
+export function offlineSetup(button, status) {
+  if (!window.isSecureContext || !('serviceWorker' in navigator)) return;
+  const script = new URL('offline.js', import.meta.url);
+  const scope = new URL('./', script);
+  button.hidden = false;
+  button.onclick = async () => {
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    button.setAttribute('aria-disabled', 'true');
+    status.textContent = 'Saving the reader and bundled samples…';
+    try {
+      const workers = navigator.serviceWorker;
+      const existing = await workers.getRegistration(scope);
+      if ([existing?.active, existing?.waiting, existing?.installing]
+        .some(worker => worker && worker.scriptURL !== script.href)) {
+        throw new Error('Another application controls this address.');
+      }
+      const registration = await workers.register(script);
+      const worker = registration.installing || registration.waiting || registration.active;
+      await new Promise((resolve, reject) => {
+        function check() {
+          if (worker.state === 'activated' || (worker.state === 'installed' && registration.active)) resolve();
+          else if (worker.state === 'redundant') reject();
+          else return;
+          worker.removeEventListener('statechange', check);
+        }
+        worker.addEventListener('statechange', check);
+        check();
+      });
+      status.textContent = 'Reader saved. Reopen this site offline and choose a saved book in Library.';
+    } catch {
+      status.textContent = 'Could not save the reader. Check the connection and browser storage, then retry.';
+      button.removeAttribute('aria-disabled');
+    }
+  };
+}
+
 // The host owns the dialog and all reader transitions. Only explicit Add
 // and Import actions hand file contents to storage.
 export function createLibrary({ root, store, openFile, notify, matches, navigate, shared = [] }) {
