@@ -78,6 +78,12 @@ impl Pins {
 
     #[cfg(not(feature = "x4-inspect"))]
     pub(super) fn enable_keys(&self) -> io::Result<()> {
+        #[cfg(feature = "x4-daily")]
+        // SAFETY: Reclaim only our active-low EXT1 key after deep sleep.
+        unsafe {
+            esp!(sys::gpio_hold_dis(POWER)).map_err(io::Error::other)?;
+            esp!(sys::rtc_gpio_deinit(POWER)).map_err(io::Error::other)?;
+        }
         #[cfg(feature = "x4-offline")]
         configure(1 << POWER, false, true)?;
         configure((1 << LEFT) | (1 << RIGHT), false, true)

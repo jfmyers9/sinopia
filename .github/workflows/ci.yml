@@ -49,7 +49,7 @@ jobs:
       - run: cargo test --locked -p sinopia-esp32 --features sdcard
       - name: Test physical X4 Pro protocol on a mock display
         run: |
-          for profile in x4-board x4-inspect x4-offline x4-touch; do
+          for profile in x4-board x4-inspect x4-offline x4-touch x4-daily; do
             cargo test --locked --manifest-path platforms/esp32/firmware/Cargo.toml --features "$profile" --bin sinopia-s3
           done
       - run: cargo test --locked -p sinopia-kindle --features filesystem

@@ -18,9 +18,18 @@ trait Slot {
     fn unmount(&mut self) -> io::Result<()>;
 }
 
-struct Mounted<S: Slot>(S);
+struct Mounted<S: Slot>(S, bool);
 
 impl<S: Slot> Mounted<S> {
+    fn close(&mut self) -> io::Result<()> {
+        // Never retry a consumed IDF handle, even on failure.
+        if std::mem::take(&mut self.1) {
+            self.0.unmount()?;
+            self.0.gate_high(true)?;
+        }
+        Ok(())
+    }
+
     fn mount(mut slot: S) -> io::Result<Self> {
         for attempt in 1..=ATTEMPTS {
             // GPIO5 gates the data path throughout the session. A retry
@@ -35,7 +44,7 @@ impl<S: Slot> Mounted<S> {
             let error = match slot.mount_fat() {
                 Err(error) => error,
                 Ok(()) => match slot.read_sector_zero() {
-                    Ok(()) => return Ok(Self(slot)),
+                    Ok(()) => return Ok(Self(slot, true)),
                     Err(error) => {
                         // Never cycle a gate under a possibly live filesystem.
                         slot.unmount()?;
@@ -54,7 +63,7 @@ impl<S: Slot> Mounted<S> {
 
 impl<S: Slot> Drop for Mounted<S> {
     fn drop(&mut self) {
-        if let Err(error) = self.0.unmount().and_then(|()| self.0.gate_high(true)) {
+        if let Err(error) = self.close() {
             println!("X4 SD cleanup failed: {error}");
         }
     }
@@ -71,6 +80,11 @@ impl Card {
         Ok(Self {
             _mount: Mounted::mount(idf::Port::open()?)?,
         })
+    }
+
+    #[cfg(feature = "x4-daily")]
+    pub(super) fn close(mut self) -> io::Result<()> {
+        self._mount.close()
     }
 
     pub(super) fn root(&self) -> &std::path::Path {

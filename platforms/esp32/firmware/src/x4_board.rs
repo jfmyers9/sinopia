@@ -12,9 +12,18 @@ use std::io;
 #[cfg(any(feature = "x4-inspect", feature = "x4-offline"))]
 #[allow(unsafe_code)]
 mod card;
+#[cfg(feature = "x4-daily")]
+mod daily;
+#[cfg(feature = "x4-daily")]
+mod idle;
 #[cfg(not(test))]
 #[allow(unsafe_code)]
 mod pins;
+#[cfg(feature = "x4-daily")]
+#[allow(unsafe_code)]
+mod power;
+#[cfg(feature = "x4-daily")]
+mod settings;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "x4-touch")]
@@ -120,6 +129,8 @@ impl<B: Bus> Display for Panel<B> {
         if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        #[cfg(feature = "x4-daily")]
+        let start = self.0.now_ms();
         self.wait(false, 100, "before write")?;
         // Full refresh only. DTM2 uses portrait columns, followed by 120 white
         // padding rows. DTM1 is all white, even on subsequent page turns.
@@ -145,7 +156,10 @@ impl<B: Bus> Display for Panel<B> {
             println!("X4 still BUSY, power-off unconfirmed");
             return result.and(Err(io::ErrorKind::TimedOut.into()));
         }
-        result.and(self.power(false))
+        result.and(self.power(false))?;
+        #[cfg(feature = "x4-daily")]
+        println!("X4 refresh ms={}", self.0.now_ms().saturating_sub(start));
+        Ok(())
     }
 }
 
@@ -213,7 +227,19 @@ fn mounted() -> crate::Result<()> {
     Ok(())
 }
 
-#[cfg(all(not(test), feature = "x4-offline"))]
+#[cfg(all(not(test), feature = "x4-daily"))]
+fn mounted() -> crate::Result<()> {
+    loop {
+        daily::run()?;
+        // A press during shutdown cancels sleep. Reopen the card from
+        // scratch, just as on wake, after all handles have been released.
+        if let Err(error) = power::deep_sleep() {
+            println!("X4 sleep cancelled: {error}");
+        }
+    }
+}
+
+#[cfg(all(not(test), feature = "x4-offline", not(feature = "x4-daily")))]
 fn mounted() -> crate::Result<()> {
     use crate::{memory, offline};
     use sinopia_esp32::{

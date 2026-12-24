@@ -116,3 +116,13 @@ fn failed_enable_and_dma_allocation_stop_without_retry() {
     );
     assert_eq!(slot.trace, [&START[..], &[Read, Unmount, High]].concat());
 }
+
+#[test]
+fn explicit_sleep_cleanup_reports_errors_without_a_second_unmount() {
+    let mut slot = Mock::default();
+    slot.faults.push((Unmount, ErrorKind::ResourceBusy));
+    let mut card = Mounted::mount(&mut slot).unwrap();
+    assert_eq!(card.close().unwrap_err().kind(), ErrorKind::ResourceBusy);
+    drop(card);
+    assert_eq!(slot.trace, [&START[..], &[Read, Unmount]].concat());
+}

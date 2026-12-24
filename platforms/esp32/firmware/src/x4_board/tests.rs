@@ -321,3 +321,82 @@ fn marked_card_two_key_reading_restores_the_acknowledged_wire_image() {
     assert!(plane(panel.0) == accepted);
     assert_eq!(fs::read(&state).unwrap(), b"unchanged");
 }
+
+#[cfg(feature = "x4-daily")]
+#[test]
+fn personal_card_settings_suspend_then_resume_and_cold_start_on_the_same_page() {
+    use super::idle::Action::{Settings, Sleep};
+    use sinopia_core::touch::Gesture;
+    use sinopia_esp32::x4::{light, panel_crc};
+    use std::fs;
+
+    let card = fixture::Card::new();
+    let root = &card.0;
+    fs::create_dir(root.join("Books")).unwrap();
+    fs::write(root.join("Books/book.epub"), fixture::EPUB).unwrap();
+    fs::write(root.join("state.bin"), b"keep").unwrap();
+    let mut bus = Mock::default();
+    let mut panel = Panel::open(&mut bus, true).unwrap().unwrap();
+    let mut reader = daily::Reader::open(root).unwrap();
+    reader.app.start(&mut panel).unwrap();
+    assert!(!root.join("Sinopia").exists());
+    let next = Event::Button(Button::Page(Input::Next));
+    for event in [Event::Button(Button::Middle), next] {
+        assert!(
+            !reader
+                .step(&mut panel, None, Some(event), &mut None)
+                .unwrap()
+        );
+    }
+    let anchor = reader.app.session().displayed().unwrap();
+    let crc = panel_crc(reader.app.frame());
+    assert!(
+        !reader
+            .step(&mut panel, Some(Settings), Some(next), &mut None)
+            .unwrap()
+    );
+    assert!(reader.app.sleeping());
+    let level = Event::Touch(Gesture::Tap(240, 250));
+    assert!(
+        !reader
+            .step(&mut panel, None, Some(level), &mut None)
+            .unwrap()
+    );
+    assert_eq!(light::load(root).unwrap(), light::DEFAULT);
+    assert!(
+        !reader
+            .step(&mut panel, Some(Settings), None, &mut None)
+            .unwrap()
+    );
+    assert_eq!(light::load(root).unwrap(), (50, 50));
+    assert!(!reader.app.sleeping());
+    assert_eq!(panel_crc(reader.app.frame()), crc);
+    assert!(
+        !reader
+            .step(&mut panel, Some(Settings), None, &mut None)
+            .unwrap()
+    );
+    let warmth = Event::Touch(Gesture::Tap(360, 430));
+    assert!(
+        !reader
+            .step(&mut panel, None, Some(warmth), &mut None)
+            .unwrap()
+    );
+    assert!(
+        reader
+            .step(&mut panel, Some(Sleep), None, &mut None)
+            .unwrap()
+    );
+    drop(reader);
+    assert_eq!(light::load(root).unwrap(), (50, 100));
+    let mut reader = daily::Reader::open(root).unwrap();
+    reader.app.start(&mut panel).unwrap();
+    assert_eq!(reader.app.session().displayed(), Some(anchor));
+    assert_eq!(reader.app.session().tools().totals().turns, 1);
+    assert_eq!(panel_crc(reader.app.frame()), crc);
+    assert_eq!(fs::read(root.join("state.bin")).unwrap(), b"keep");
+    assert_eq!(
+        fs::read(root.join("Books/book.epub")).unwrap(),
+        fixture::EPUB
+    );
+}
