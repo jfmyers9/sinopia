@@ -6,7 +6,9 @@
 //! An opening counts once it earns a turn or a millisecond. Credit stops
 //! after five idle minutes. Visible turns and returns to reading renew it.
 //! If writing fails we keep the current book in memory and retry at the
-//! next checkpoint. Unsaved data cannot follow a switch to another book.
+//! next checkpoint. A pending turn also retries on return from a shelf
+//! or settings panel. Time-only deltas wait for a normal checkpoint.
+//! Unsaved data cannot follow a switch to another book.
 //! On suspend or close after activity, recheck the last known publication.
 //! Repair a lost publication while the cumulative counters are still in RAM.
 //! A cold boot alone can recover only the last valid published snapshot.
@@ -129,7 +131,8 @@ pub(super) struct Tracker {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Checkpoint {
-    // Only an unread opening baseline may be added to in-memory totals.
+    // An absent record can also mean temporarily unavailable media. Recheck
+    // before the first write. Only this state may add a baseline to RAM.
     Unread,
     Known(Counts),
     // Keep the last publication separate from a failed verification.
@@ -177,7 +180,9 @@ impl Tracker {
                     .as_ref()
                     .and_then(|dir| load(&record_path(dir, reading.book), reading.book).ok());
                 self.before = stored.unwrap_or_default();
-                self.checkpoint = stored.map_or(Checkpoint::Unread, Checkpoint::Known);
+                self.checkpoint = stored
+                    .filter(|s| s.sessions > 0)
+                    .map_or(Checkpoint::Unread, Checkpoint::Known);
             }
             self.session = Session::start(u64::from(self.before.sessions) + 1, event, IDLE_MS);
             return;
@@ -189,7 +194,8 @@ impl Tracker {
         let turns = session.record().turns();
         let update = session.apply(event);
         if update == Update::Flush
-            || (update == Update::Updated && reading.cause == Cause::Hidden)
+            || (update == Update::Updated
+                && matches!(reading.cause, Cause::Hidden | Cause::Shown | Cause::Resume))
             || session.record().turns() != turns
         {
             self.flush(reading.cause);
@@ -220,18 +226,16 @@ impl Tracker {
             return;
         };
         let counts = self.counts();
-        if counts.sessions == 0 {
+        let returning = matches!(cause, Cause::Shown | Cause::Resume);
+        if counts.sessions == 0 && !returning {
             return;
         }
         if let Checkpoint::Known(last) = self.checkpoint {
             // After a long visit to the shelf, the last turn might need
             // repair even if the counters have not advanced.
-            if last.sessions > 0
-                && counts != self.before
-                && matches!(cause, Cause::Suspend | Cause::Close)
-            {
+            if counts != self.before && matches!(cause, Cause::Suspend | Cause::Close) {
                 self.checkpoint = Checkpoint::Verify(last);
-            } else if counts == last {
+            } else if counts == last || (returning && counts.turns == last.turns) {
                 return;
             }
         }
@@ -245,11 +249,12 @@ impl Tracker {
                 self.checkpoint = Checkpoint::Known(disk);
                 return;
             }
-            // Don't recreate a missing mount or overwrite newer history.
-            if disk.sessions > last.sessions
+            // No extra rotation for time alone on wake. Never overwrite
+            // a newer publication when retrying a failed verification.
+            if (returning && counts.turns == disk.turns)
+                || disk.sessions > last.sessions
                 || disk.turns > last.turns
                 || disk.active_ms > last.active_ms
-                || (disk.sessions == 0 && !dir.is_dir())
             {
                 return;
             }
@@ -258,15 +263,25 @@ impl Tracker {
             let Ok(previous) = load(&path, book) else {
                 return;
             };
-            self.before = previous.plus(self.before);
-            self.checkpoint = Checkpoint::Known(previous);
+            if previous.sessions > 0 {
+                self.before = previous.plus(self.before);
+                self.checkpoint = Checkpoint::Known(previous);
+            }
+            // A quick wake may recover saved history before this opening
+            // earns any time. Leave that publication and its backup intact.
+            if counts.sessions == 0 || (returning && counts.turns == 0) {
+                return;
+            }
+            // Create storage only for the initial publication. Subsequent
+            // turns reuse it, and a missing directory leaves a pending retry.
+            if previous.sessions == 0 && fs::create_dir_all(dir).is_err() {
+                return;
+            }
             previous.plus(counts)
         } else {
             counts
         };
-        if fs::create_dir_all(dir).is_ok()
-            && fat::save(&path, &counts.encode(book), Counts::decode).is_ok()
-        {
+        if fat::save(&path, &counts.encode(book), Counts::decode).is_ok() {
             self.checkpoint = Checkpoint::Known(counts);
         }
     }
@@ -846,6 +861,100 @@ mod tests {
         assert!(tracker.saved());
         assert_eq!(fs::read(path.with_extension("bak")).unwrap(), committed);
         check(&card.open(id, 20), 1, 2, 1_550);
+    }
+
+    #[test]
+    fn history_returning_after_open_survives_a_rapid_shelf_and_power_cycle() {
+        use Cause::*;
+        let card = Card::new();
+        let id = book("Resumed");
+        let path = card.path(id);
+        let mut reader = card.open(id, 0);
+        send(&mut reader, id, Turn, 250, 42);
+        drop(reader);
+        let original = fs::read(&path).unwrap();
+
+        let directory = path.parent().unwrap();
+        let offline = card.0.join("offline");
+        // A zero-time opening followed by settings must recover the turn
+        // on wake even if there is no new activity to save.
+        fs::rename(directory, &offline).unwrap();
+        let mut reader = card.open(id, 42);
+        send(&mut reader, id, Suspend, 0, 42);
+        fs::rename(&offline, directory).unwrap();
+        send(&mut reader, id, Resume, 900_000, 42);
+        check(&reader, 1, 1, 250);
+        send(&mut reader, id, Close, 900_000, 42);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(!path.with_extension("bak").exists());
+
+        // This time the record returns just before the first shelf save.
+        fs::rename(directory, &offline).unwrap();
+        let mut reader = card.open(id, 42);
+        fs::rename(&offline, directory).unwrap();
+        send(&mut reader, id, Hidden, 1, 42);
+        check(&reader, 2, 1, 251);
+        assert_eq!(fs::read(path.with_extension("bak")).unwrap(), original);
+        let shelf = fs::read(&path).unwrap();
+        for (cause, ms) in [
+            (Suspend, 1),
+            (Resume, 5_001),
+            (Shown, 5_001),
+            (Hidden, 5_001),
+            (Suspend, 5_001),
+            (Close, 905_001),
+        ] {
+            send(&mut reader, id, cause, ms, 42);
+            check(&reader, 2, 1, 251);
+        }
+        drop(reader);
+        assert_eq!(fs::read(&path).unwrap(), shelf);
+        assert_eq!(fs::read(path.with_extension("bak")).unwrap(), original);
+        check(&card.open(id, 42), 2, 1, 251);
+    }
+
+    #[test]
+    fn returning_to_the_page_retries_a_blocked_turn_before_a_cold_restart() {
+        use Cause::*;
+        for (cover, uncover) in [(Hidden, Shown), (Suspend, Resume)] {
+            let card = Card::new();
+            let id = book("Turn and cover");
+            let path = card.path(id);
+            let mut reader = card.open(id, 0);
+            // A completed turn and the subsequent overlay both failed to
+            // checkpoint. Recovery must not depend on one more page turn.
+            fs::create_dir_all(path.with_extension("new")).unwrap();
+            send(&mut reader, id, Turn, 100, 42);
+            send(&mut reader, id, cover, 101, 42);
+            assert!(!reader.saved());
+            assert!(!path.exists());
+            fs::remove_dir(path.with_extension("new")).unwrap();
+            send(&mut reader, id, uncover, 900_101, 42);
+            assert!(reader.saved());
+            drop(reader);
+            check(&card.open(id, 42), 1, 1, 101);
+            assert!(!path.with_extension("bak").exists());
+        }
+    }
+
+    #[test]
+    fn a_turn_and_shelf_visit_do_not_recreate_a_missing_history_directory() {
+        use Cause::*;
+        let card = Card::new();
+        let id = book("Missing media");
+        let path = card.path(id);
+        let directory = path.parent().unwrap();
+        let offline = card.0.join("offline");
+        let mut reader = card.open(id, 0);
+        send(&mut reader, id, Turn, 100, 42);
+        fs::rename(directory, &offline).unwrap();
+        send(&mut reader, id, Turn, 102, 84);
+        send(&mut reader, id, Hidden, 103, 84);
+        assert!(!reader.saved());
+        assert!(!directory.exists());
+        fs::rename(offline, directory).unwrap();
+        send(&mut reader, id, Shown, 500, 84);
+        check(&card.open(id, 84), 1, 2, 103);
     }
 
     #[test]
