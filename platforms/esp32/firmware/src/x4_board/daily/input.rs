@@ -3,10 +3,7 @@
 use super::super::idle;
 use sinopia_esp32::{
     waveshare::Buttons,
-    x4::{
-        daily::{Input, Reader},
-        input::PageKeys,
-    },
+    x4::{daily::Input, input::PageKeys},
 };
 use std::{
     sync::{Arc, Mutex},
@@ -17,30 +14,7 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-pub(super) fn reading(reader: &Reader<'_>) -> bool {
-    let session = reader.app().session();
-    !reader.app().sleeping()
-        && !session.library_open()
-        && !session.screen().menu_open()
-        && !session.tools().active()
-}
-
 type Levels = (bool, bool, bool);
-
-#[cfg(not(test))]
-#[allow(unsafe_code)]
-pub(super) fn levels() -> Levels {
-    use esp_idf_sys::gpio_get_level;
-    // SAFETY: Pins::enable_keys configured Previous, Next and Power as
-    // inputs before startup. Only read them, and join before EXT1 setup.
-    unsafe {
-        (
-            gpio_get_level(0) != 0,
-            gpio_get_level(7) != 0,
-            gpio_get_level(3) != 0,
-        )
-    }
-}
 
 struct State {
     keys: PageKeys,

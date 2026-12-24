@@ -111,12 +111,19 @@ impl Pins {
         configure((1 << LEFT) | (1 << RIGHT), false, true)
     }
 
-    #[cfg(not(feature = "x4-inspect"))]
+    // The polling task reads only the configured GPIO levels. Its lifetime
+    // is bounded by the daily reader, before wake pins are reconfigured.
+    #[cfg(feature = "x4-daily")]
+    pub(super) fn daily_levels() -> (bool, bool, bool) {
+        (high(LEFT), high(RIGHT), high(POWER))
+    }
+
+    #[cfg(not(any(feature = "x4-inspect", feature = "x4-daily")))]
     pub(super) fn levels(&self) -> (bool, bool) {
         (high(LEFT), high(RIGHT))
     }
 
-    #[cfg(feature = "x4-offline")]
+    #[cfg(all(feature = "x4-offline", not(feature = "x4-daily")))]
     pub(super) fn power_high(&self) -> bool {
         high(POWER)
     }

@@ -61,6 +61,7 @@ use sinopia_esp32::{
 struct Timed<'a> {
     panel: &'a mut Panel<Pins>,
     presented: Option<(u64, u64)>,
+    turn: bool,
 }
 
 #[cfg(not(test))]
@@ -68,7 +69,11 @@ impl Display for Timed<'_> {
     type Error = io::Error;
     fn present(&mut self, frame: &Frame) -> io::Result<()> {
         let start = self.panel.0.now_ms();
-        self.panel.present(frame)?;
+        if self.turn {
+            self.panel.present_turn(frame)?;
+        } else {
+            self.panel.present(frame)?;
+        }
         self.presented = Some((start, self.panel.0.now_ms()));
         Ok(())
     }
@@ -94,7 +99,7 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
     let mut reader = Reader::open(card.root(), board)?;
     reader.start(panel)?;
     touch::after_refresh(&mut board.touch);
-    let keys = input::Poller::start(input::levels);
+    let keys = input::Poller::start(Pins::daily_levels);
     println!(
         "X4 daily ready touch={} light={} entries={} open_ms={}",
         board.touch.is_some(),
@@ -111,10 +116,7 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
     loop {
         std::thread::sleep(std::time::Duration::from_millis(Buttons::POLL_MS));
         let now = panel.0.now_ms();
-        let (key, suppress) = keys.take(|| {
-            let (left, right) = panel.0.levels();
-            (left, right, panel.0.power_high())
-        });
+        let (key, suppress) = keys.take(Pins::daily_levels);
         let gesture = touch::sample(&mut board.touch, suppress);
         let action = match key.or_else(|| gesture.map(Input::Reader)) {
             Some(action) => action,
@@ -124,17 +126,18 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
         if gesture.is_some() {
             keys.activity();
         }
-        let reading = input::reading(&reader);
+        let turn = reader.is_page_turn(action);
         let mut timed = Timed {
             panel,
             presented: None,
+            turn,
         };
         if reader.step(&mut timed, action, board)? {
             return Ok(());
         }
         if let Some((start, end)) = timed.presented {
             let done = panel.0.now_ms();
-            keys.after_refresh(reading && input::reading(&reader));
+            keys.after_refresh(turn && reader.reading());
             println!(
                 "X4 step before_ms={} after_ms={} total_ms={}",
                 start.saturating_sub(now),
@@ -163,6 +166,9 @@ pub(super) fn run() -> crate::Result<()> {
     let mut panel = Panel::open(Pins::open()?, true)?.ok_or("X4 display unavailable")?;
     // Switch only after both GPIO ID reads, never for an unknown panel.
     panel.0.enable_spi()?;
+    if cfg!(feature = "x4-fast") {
+        panel.enable_differential();
+    }
     panel.0.enable_keys()?;
     let card = match Card::mount() {
         Ok(card) => card,

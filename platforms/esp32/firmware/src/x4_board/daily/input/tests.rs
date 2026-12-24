@@ -1,5 +1,6 @@
 use super::*;
 use sinopia_core::{Display, Frame, Input as Turn};
+use sinopia_esp32::x4::daily::Reader;
 use sinopia_esp32::{waveshare::Button, x4::Event};
 use std::{fs, io};
 
@@ -78,7 +79,7 @@ fn fifty_presses_across_busy_intervals_turn_fifty_times() {
     let mut reader = Reader::open(&card.0, &mut board).unwrap();
     let mut panel = Panel(0);
     reader.start(&mut panel).unwrap();
-    assert!(reading(&reader));
+    assert!(reader.reading());
     let initial = reader.app().session().displayed().unwrap();
     let mut state = State::new();
     let mut busy_until = 0;
@@ -89,7 +90,7 @@ fn fifty_presses_across_busy_intervals_turn_fifty_times() {
             continue;
         }
         if now == busy_until && now > 0 {
-            state.after_refresh(now, reading(&reader));
+            state.after_refresh(now, reader.reading());
         }
         if let (Some(action), true) = state.take(now) {
             let next = turns % 2 == 0;
@@ -97,6 +98,7 @@ fn fifty_presses_across_busy_intervals_turn_fifty_times() {
                 action,
                 key(Button::Page(if next { Turn::Next } else { Turn::Previous }))
             );
+            assert!(reader.is_page_turn(action));
             assert!(!reader.step(&mut panel, action, &mut board).unwrap());
             assert_eq!(reader.app().session().displayed() == Some(initial), !next);
             turns += 1;

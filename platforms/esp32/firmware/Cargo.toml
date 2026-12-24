@@ -45,3 +45,6 @@ x4-offline = ["x4-uc8179"]
 x4-touch = ["x4-offline"]
 # Ordinary personal card, explicit opt-in independent of the test profiles.
 x4-daily = ["x4-touch"]
+# Trial cadence on the identified QY panel. The original full-refresh
+# profile remains available without this opt-in.
+x4-fast = ["x4-daily"]
