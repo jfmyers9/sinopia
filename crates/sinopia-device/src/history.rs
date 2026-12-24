@@ -6,8 +6,9 @@
 //! An opening counts once it earns a turn or a millisecond. Credit stops
 //! after five idle minutes. Visible turns and returns to reading renew it.
 //! If writing fails we keep the current book in memory and retry at the
-//! next checkpoint. A pending turn also retries on return from a shelf
-//! or settings panel. Time-only deltas wait for a normal checkpoint.
+//! next checkpoint. A pending turn also retries on a repeated acknowledgement
+//! or return from a shelf or settings panel. Time-only deltas wait for a
+//! normal checkpoint.
 //! Unsaved data cannot follow a switch to another book.
 //! On suspend or close after activity, recheck the last known publication.
 //! Repair a lost publication while the cumulative counters are still in RAM.
@@ -193,13 +194,28 @@ impl Tracker {
         };
         let turns = session.record().turns();
         let update = session.apply(event);
-        if update == Update::Flush
-            || (update == Update::Updated
-                && matches!(reading.cause, Cause::Hidden | Cause::Shown | Cause::Resume))
-            || session.record().turns() != turns
-        {
+        let checkpoint = match update {
+            Update::Ignored => false,
+            Update::Flush => true,
+            Update::Updated => match reading.cause {
+                Cause::Hidden | Cause::Shown | Cause::Resume => true,
+                Cause::Turn => session.record().turns() != turns || self.pending_turn(),
+                _ => false,
+            },
+        };
+        if checkpoint {
             self.flush(reading.cause);
         }
+    }
+
+    // An acknowledgement replay can repair a failed save even though
+    // Session correctly declines to count the same page a second time.
+    fn pending_turn(&self) -> bool {
+        let published = match self.checkpoint {
+            Checkpoint::Unread => 0,
+            Checkpoint::Known(last) | Checkpoint::Verify(last) => last.turns,
+        };
+        self.counts().turns > published
     }
 
     pub(super) fn activity(&self) -> Activity {
@@ -911,6 +927,36 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), shelf);
         assert_eq!(fs::read(path.with_extension("bak")).unwrap(), original);
         check(&card.open(id, 42), 2, 1, 251);
+    }
+
+    #[test]
+    fn retrying_an_acknowledged_turn_repairs_only_an_unpublished_turn() {
+        let card = Card::new();
+        let id = book("Retry");
+        let path = card.path(id);
+        let staged = path.with_extension("new");
+        let backup = path.with_extension("bak");
+        let mut reader = card.open(id, 0);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for turn in 1..=2 {
+            // Retry the same acknowledged page once the card can write.
+            // Power could be lost before any other checkpoint.
+            fs::create_dir(&staged).unwrap();
+            send(&mut reader, id, Cause::Turn, turn * 1000, turn);
+            assert!(!reader.saved());
+            fs::remove_dir(&staged).unwrap();
+            send(&mut reader, id, Cause::Turn, turn * 1000, turn);
+            assert!(reader.saved());
+            check(&card.open(id, turn), 1, turn, turn * 1000);
+
+            // Later duplicates can settle time in RAM but may not rotate
+            // a healthy checkpoint or displace its preceding backup.
+            let prior = fs::read(&backup).ok();
+            send(&mut reader, id, Cause::Turn, turn * 1000 + 100, turn);
+            check(&reader, 1, turn, turn * 1000 + 100);
+            check(&card.open(id, turn), 1, turn, turn * 1000);
+            assert_eq!(fs::read(&backup).ok(), prior);
+        }
     }
 
     #[test]
