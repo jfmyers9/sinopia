@@ -1006,6 +1006,94 @@ mod tests {
     }
 
     #[test]
+    fn fifty_turns_across_books_and_ten_cold_sleeps_preserve_each_books_time() {
+        use crate::overview::OverviewScan;
+        use Cause::*;
+        let card = Card::new();
+        let (a, b) = (book("Morning"), book("Evening"));
+        let stage = |id| card.path(id).with_extension("new");
+        let rollover = 1_u64 << 32;
+
+        for boot in 0..10 {
+            let (start_a, start_b) = (boot * 30, boot * 20);
+            let mut reader = card.open(a, start_a);
+            check(&reader, boot, boot * 3, boot * 4_000);
+            for n in 1..=3 {
+                send(&mut reader, a, Turn, n * 1_000, start_a + n * 10);
+            }
+            let page = start_a + 30;
+            let committed = fs::read(card.path(a)).unwrap();
+
+            // The overlay and sleep both fail to publish the same 250 ms.
+            // Recover the card only after the first return attempt. Either
+            // dismissal order must preserve the other pending retry.
+            fs::create_dir(stage(a)).unwrap();
+            send(&mut reader, a, Hidden, 3_250, page);
+            send(&mut reader, a, Suspend, 4_000, page);
+            let (first, last) = if boot % 2 == 0 {
+                (Resume, Shown)
+            } else {
+                (Shown, Resume)
+            };
+            send(&mut reader, a, first, rollover - 1, page);
+            assert!(!reader.saved());
+            assert_eq!(fs::read(card.path(a)).unwrap(), committed);
+            fs::remove_dir(stage(a)).unwrap();
+            send(&mut reader, a, last, rollover + 3_250, page);
+            assert!(reader.saved());
+            check(&reader, boot + 1, boot * 3 + 3, boot * 4_000 + 3_250);
+            // A stale low timestamp and a replay of the displayed page
+            // cannot manufacture a fourth turn after cancellation.
+            send(&mut reader, a, Turn, 3_500, page + 10);
+            send(&mut reader, a, Turn, rollover + 3_500, page);
+            send(&mut reader, a, Hidden, rollover + 4_000, page);
+            send(&mut reader, a, Close, rollover + 800_000, page);
+            assert!(reader.saved());
+            let closed = fs::read(card.path(a)).unwrap();
+
+            // Switch at a fresh clock origin. Late input for A must not
+            // advance B's clock. Its last turn survives via Close alone.
+            send(&mut reader, b, Open, 0, start_b);
+            check(&reader, boot, boot * 2, boot * 2_000);
+            send(&mut reader, a, Turn, rollover + 900_000, page + 10);
+            send(&mut reader, b, Turn, 500, start_b + 10);
+            fs::create_dir(stage(b)).unwrap();
+            send(&mut reader, b, Turn, 1_500, start_b + 20);
+            send(&mut reader, b, Suspend, 2_000, start_b + 20);
+            assert!(!reader.saved());
+            fs::remove_dir(stage(b)).unwrap();
+            send(&mut reader, b, Close, rollover + 2_000, start_b + 20);
+            assert!(reader.saved());
+            drop(reader);
+
+            let cycles = boot + 1;
+            assert_eq!(fs::read(card.path(a)).unwrap(), closed);
+            check(&card.open(a, page), cycles, cycles * 3, cycles * 4_000);
+            check(
+                &card.open(b, start_b + 20),
+                cycles,
+                cycles * 2,
+                cycles * 2_000,
+            );
+        }
+
+        let mut scan = OverviewScan::open(&card.0).unwrap();
+        while !scan.advance(1).unwrap() {}
+        assert_eq!(scan.skipped(), 0);
+        assert_eq!(scan.overview().books, 2);
+        assert_eq!(
+            scan.overview().totals,
+            Totals {
+                sessions: 20,
+                turns: 50,
+                active_ms: 60_000,
+                undated_ms: 60_000,
+                today_ms: None,
+            }
+        );
+    }
+
+    #[test]
     fn switch_flushes_settled_time_and_keeps_progress_and_other_books_separate() {
         use Cause::*;
         let card = Card::new();
