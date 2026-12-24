@@ -7,8 +7,9 @@
 //! after five idle minutes. Visible turns and returns to reading renew it.
 //! If writing fails we keep the current book in memory and retry at the
 //! next checkpoint. A pending turn also retries on a repeated acknowledgement
-//! or return from a shelf or settings panel. A failed suspend checkpoint
-//! gets one retry on resume even if only elapsed time changed.
+//! or return from a shelf or settings panel. Failed Hidden and Suspend
+//! checkpoints each get one retry on the matching return to reading,
+//! even if only elapsed time changed.
 //! Unsaved data cannot follow a switch to another book.
 //! On suspend or close after activity, recheck the last known publication.
 //! Repair a lost publication while the cumulative counters are still in RAM.
@@ -128,6 +129,7 @@ pub(super) struct Tracker {
     session: Option<Session>,
     before: Counts,
     checkpoint: Checkpoint,
+    retry_hidden: bool,
     retry_suspend: bool,
 }
 
@@ -157,6 +159,7 @@ impl Tracker {
             session: None,
             before: Counts::default(),
             checkpoint: Checkpoint::Unread,
+            retry_hidden: false,
             retry_suspend: false,
         }
     }
@@ -175,6 +178,7 @@ impl Tracker {
             // A switch without Close can still save time already settled by
             // a jump or reflow. The new clock cannot measure the old tail.
             self.flush(Cause::Open);
+            self.retry_hidden = false;
             self.retry_suspend = false;
             if reopen {
                 self.before = self.counts();
@@ -208,8 +212,10 @@ impl Tracker {
         };
         if checkpoint {
             self.flush(reading.cause);
-            if reading.cause == Cause::Suspend {
-                self.retry_suspend = !self.saved();
+            match reading.cause {
+                Cause::Hidden => self.retry_hidden = !self.saved(),
+                Cause::Suspend => self.retry_suspend = !self.saved(),
+                _ => {}
             }
         }
     }
@@ -249,10 +255,14 @@ impl Tracker {
         };
         let counts = self.counts();
         let returning = matches!(cause, Cause::Shown | Cause::Resume);
-        // Storage may have recovered during a menu visit. Retry the
-        // failed suspension once, without turning repeated wake notices
-        // into checkpoints for newly accrued time.
-        let retry = cause == Cause::Resume && std::mem::take(&mut self.retry_suspend);
+        // The page may still be hidden when waking. A failed wake retry
+        // must not consume the retry for dismissing the overlay, or vice
+        // versa. Duplicate notices never checkpoint newly accrued time.
+        let retry = match cause {
+            Cause::Shown => std::mem::take(&mut self.retry_hidden),
+            Cause::Resume => std::mem::take(&mut self.retry_suspend),
+            _ => false,
+        };
         let turn_only = returning && !retry;
         if counts.sessions == 0 && !returning {
             return;
@@ -680,6 +690,13 @@ mod tests {
             screen.render(&mut frame, SERIF).unwrap();
             panel.present(&frame).unwrap();
             tools.tracker.event(event(displayed, Cause::Shown, 654_500));
+            // Cancellation is the first chance to publish the time
+            // earned before the overlay. A restart now must recover it.
+            assert!(tools.tracker.saved());
+            assert_eq!(saved_totals(&card.0, id).unwrap(), Some(tools.totals()));
+            assert_eq!(fs::read(&backup).unwrap(), committed);
+            let recovered = fs::read(&path).unwrap();
+            assert!(!staged.exists());
             assert_eq!(screen.handle(turn, &frame).unwrap(), Change::Turned);
             assert_ne!(screen.anchor(), displayed);
             screen.render(&mut frame, SERIF).unwrap();
@@ -690,7 +707,7 @@ mod tests {
             }
             tools.tracker.event(event(displayed, Cause::Close, 656_750));
             assert!(tools.tracker.saved());
-            assert_eq!(fs::read(&backup).unwrap(), committed);
+            assert_eq!(fs::read(&backup).unwrap(), recovered);
             assert!(!staged.exists());
             drop(tools);
 
@@ -986,6 +1003,94 @@ mod tests {
         assert!(fs::metadata(&backup).unwrap().len() <= 63);
         assert_eq!(load(&backup, a).unwrap().sessions, 31);
         check(&card.open(a, 10), 32, 32, 32 * IDLE_MS);
+    }
+
+    #[test]
+    fn fifty_turns_across_books_and_ten_cold_sleeps_preserve_each_books_time() {
+        use crate::overview::OverviewScan;
+        use Cause::*;
+        let card = Card::new();
+        let (a, b) = (book("Morning"), book("Evening"));
+        let stage = |id| card.path(id).with_extension("new");
+        let rollover = 1_u64 << 32;
+
+        for boot in 0..10 {
+            let (start_a, start_b) = (boot * 30, boot * 20);
+            let mut reader = card.open(a, start_a);
+            check(&reader, boot, boot * 3, boot * 4_000);
+            for n in 1..=3 {
+                send(&mut reader, a, Turn, n * 1_000, start_a + n * 10);
+            }
+            let page = start_a + 30;
+            let committed = fs::read(card.path(a)).unwrap();
+
+            // The overlay and sleep both fail to publish the same 250 ms.
+            // Recover the card only after the first return attempt. Either
+            // dismissal order must preserve the other pending retry.
+            fs::create_dir(stage(a)).unwrap();
+            send(&mut reader, a, Hidden, 3_250, page);
+            send(&mut reader, a, Suspend, 4_000, page);
+            let (first, last) = if boot % 2 == 0 {
+                (Resume, Shown)
+            } else {
+                (Shown, Resume)
+            };
+            send(&mut reader, a, first, rollover - 1, page);
+            assert!(!reader.saved());
+            assert_eq!(fs::read(card.path(a)).unwrap(), committed);
+            fs::remove_dir(stage(a)).unwrap();
+            send(&mut reader, a, last, rollover + 3_250, page);
+            assert!(reader.saved());
+            check(&reader, boot + 1, boot * 3 + 3, boot * 4_000 + 3_250);
+            // A stale low timestamp and a replay of the displayed page
+            // cannot manufacture a fourth turn after cancellation.
+            send(&mut reader, a, Turn, 3_500, page + 10);
+            send(&mut reader, a, Turn, rollover + 3_500, page);
+            send(&mut reader, a, Hidden, rollover + 4_000, page);
+            send(&mut reader, a, Close, rollover + 800_000, page);
+            assert!(reader.saved());
+            let closed = fs::read(card.path(a)).unwrap();
+
+            // Switch at a fresh clock origin. Late input for A must not
+            // advance B's clock. Its last turn survives via Close alone.
+            send(&mut reader, b, Open, 0, start_b);
+            check(&reader, boot, boot * 2, boot * 2_000);
+            send(&mut reader, a, Turn, rollover + 900_000, page + 10);
+            send(&mut reader, b, Turn, 500, start_b + 10);
+            fs::create_dir(stage(b)).unwrap();
+            send(&mut reader, b, Turn, 1_500, start_b + 20);
+            send(&mut reader, b, Suspend, 2_000, start_b + 20);
+            assert!(!reader.saved());
+            fs::remove_dir(stage(b)).unwrap();
+            send(&mut reader, b, Close, rollover + 2_000, start_b + 20);
+            assert!(reader.saved());
+            drop(reader);
+
+            let cycles = boot + 1;
+            assert_eq!(fs::read(card.path(a)).unwrap(), closed);
+            check(&card.open(a, page), cycles, cycles * 3, cycles * 4_000);
+            check(
+                &card.open(b, start_b + 20),
+                cycles,
+                cycles * 2,
+                cycles * 2_000,
+            );
+        }
+
+        let mut scan = OverviewScan::open(&card.0).unwrap();
+        while !scan.advance(1).unwrap() {}
+        assert_eq!(scan.skipped(), 0);
+        assert_eq!(scan.overview().books, 2);
+        assert_eq!(
+            scan.overview().totals,
+            Totals {
+                sessions: 20,
+                turns: 50,
+                active_ms: 60_000,
+                undated_ms: 60_000,
+                today_ms: None,
+            }
+        );
     }
 
     #[test]
