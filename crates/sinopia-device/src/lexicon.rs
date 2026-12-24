@@ -43,6 +43,8 @@ const INFO_FILES: [&str; SlotSelection::CAPACITY] = [
 ];
 
 const RECORDS_PER_STEP: usize = 64;
+// At most 255 UTF-8 bytes, a NUL, and two 32-bit fields per record.
+const MAX_BATCH_BYTES: u64 = RECORDS_PER_STEP as u64 * (255 + 1 + 4 + 4);
 // The single metadata buffer is released before reserving up to 15,628
 // bytes of sparse offsets. The offsets coexist with the boxed job during
 // validation or with one 8 KiB definition after validation.
@@ -128,18 +130,16 @@ fn snapshot(path: &Path) -> Result<[Stamp; 3], &'static str> {
     ])
 }
 
-fn begin(root: &Path, slot: u8) -> Result<Box<Validation>, &'static str> {
+fn begin(path: &Path, slot: u8, files: [Stamp; 3]) -> Result<Box<Validation>, &'static str> {
     // Close the small .ifo before opening either long-lived file. Even
     // during setup the SD mount only needs two free descriptors.
-    let path = root.join(INFO_FILES.get(usize::from(slot)).ok_or(INSTALL)?);
-    let files = snapshot(&path)?;
     let len = files[0].len as usize;
     let mut metadata = Vec::new();
     metadata.try_reserve_exact(len).map_err(|_| TOO_LARGE)?;
     metadata.resize(len, 0);
     // Once all three files have been seen, a failed open can indicate a
     // card change. Do not suggest installing over a previously visible set.
-    File::open(&path)
+    File::open(path)
         .and_then(|mut file| file.read_exact(&mut metadata))
         .map_err(|_| UNREADABLE)?;
 
@@ -215,8 +215,8 @@ impl Lexicon {
         self.validate(load, false)
     }
 
-    /// Open once. Resolve setup errors and one-batch dictionaries before
-    /// painting. Leave larger indexes untouched until the first poll.
+    /// Resolve setup errors and one-batch dictionaries before painting.
+    /// Large indexes can be cancelled before opening any files.
     pub(super) fn start_touch(&mut self, load: Load) -> Result<bool, &'static str> {
         self.validate(load, true)
     }
@@ -240,7 +240,17 @@ impl Lexicon {
         // A failed batch drops the job here. The next attempt starts fresh.
         let mut validation = match self.pending.take() {
             Some(job) => job,
-            None => begin(root, slot)?,
+            None => {
+                let path = root.join(INFO_FILES.get(usize::from(slot)).ok_or(INSTALL)?);
+                let files = snapshot(&path)?;
+                // No valid index this large can finish in one batch. Show
+                // Cancel before reading metadata or reserving checkpoints.
+                // The first poll rechecks the same slot before opening it.
+                if on_touch && files[1].len > MAX_BATCH_BYTES {
+                    return Ok(false);
+                }
+                begin(&path, slot, files)?
+            }
         };
         if (on_touch && validation.job.remaining() > RECORDS_PER_STEP)
             || !validation.job.step(RECORDS_PER_STEP).map_err(guidance)?
@@ -369,6 +379,45 @@ mod tests {
         install();
         assert_eq!(lexicon.step(Load::Slot(0)), Ok(true));
         assert_eq!(lexicon.lookup("Sea").unwrap().as_deref(), Some("Ocean"));
+    }
+
+    #[test]
+    fn large_touch_can_cancel_before_reading_metadata_or_allocating_the_job() {
+        use sinopia_core::touch::Gesture::{Hold, Tap};
+        let files = Fixture::new();
+        let frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let reader = TextReader::new("Sea", FONT, &frame, TextStyle::new(24)).unwrap();
+        let mut tools = Tools::new(Some(&files.0));
+        let send = |tools: &mut Tools, gesture| tools.touch(gesture, &reader, &frame, FONT);
+        let longest = "x".repeat(255);
+        let record = (longest.as_str(), b"word".as_slice());
+        files.install(&[record; RECORDS_PER_STEP]);
+        assert_eq!(
+            fs::metadata(files.path("idx")).unwrap().len(),
+            MAX_BATCH_BYTES
+        );
+        assert_eq!(send(&mut tools, Hold(45, 45)), Change::Opened);
+        assert!(tools.lexicon.ready.is_some());
+        assert_eq!(send(&mut tools, Tap(240, 400)), Change::Closed);
+
+        files.install(&[record; RECORDS_PER_STEP + 1]);
+        fs::write(files.path("ifo"), b"damaged").unwrap();
+        // A malformed header would immediately fail if the touch opened it.
+        for cancel in [true, false] {
+            assert_eq!(send(&mut tools, Hold(45, 45)), Change::Opened);
+            assert!(tools.loading());
+            assert!(tools.lexicon.pending.is_none() && tools.lexicon.ready.is_none());
+            if cancel {
+                assert_eq!(send(&mut tools, Tap(240, 448)), Change::Closed);
+            } else {
+                assert_eq!(tools.advance(&reader), Change::Redraw);
+                assert!(!tools.loading());
+                assert_eq!(tools.overlay.selected_word(&reader), None);
+                assert_eq!(send(&mut tools, Tap(240, 400)), Change::Closed);
+            }
+            assert_eq!(tools.advance(&reader), Change::None);
+            assert!(tools.lexicon.pending.is_none() && tools.lexicon.ready.is_none());
+        }
     }
 
     #[test]

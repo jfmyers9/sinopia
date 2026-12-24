@@ -61,8 +61,8 @@ impl Tools {
     }
 
     /// Route a held word on a page or a gesture on the active tools panel.
-    /// A touch starting lookup opens the files and can finish one small
-    /// index immediately. Poll only while `loading()` remains true.
+    /// A touch can finish one small index immediately. Poll only while
+    /// `loading()` remains true, including before a large set is opened.
     pub fn touch(
         &mut self,
         gesture: Gesture,
