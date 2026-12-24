@@ -1,22 +1,36 @@
 use super::{
-    CANCEL, CHECK, Editor, Form, LABELS, LIMIT, ORIGIN, Rect, UTC, WIFI, keyboard, secret, target,
+    CANCEL, CHECK, Editor, Form, LABELS, LIMIT, Layout, ORIGIN, PEER, Rect, UTC, WIFI, keyboard,
+    secret, target,
 };
 use crate::x4::UI_FONT;
 use alloc::format;
-use sinopia_core::{Frame, PixelFormat, TextReader, TextStyle, View};
+use sinopia_core::{Frame, PixelFormat, TextError, TextReader, TextStyle, View};
 use std::io;
 
 pub(super) fn paint(form: &Form, frame: &mut Frame) -> io::Result<()> {
-    let mut page = Page {
-        frame,
-        strip: Frame::with_format(432, 52, PixelFormat::Mono1, 2808).map_err(io::Error::other)?,
-    };
-    page.frame.clear();
+    let mut page = Page::new(frame).map_err(io::Error::other)?;
     if let Some(editor) = &form.edit {
-        page.editor(form.focus, editor, form.message)
+        page.editor(form.focus, editor, form.message, form.tailnet)
     } else {
         page.summary(form)
     }
+}
+
+const LOGIN: &str = "https://login.tailscale.com/a/";
+// Second list row of the X4's two-row pending notice. Keep in sync with
+// daily::review::dismiss via the list_row regression test.
+const CANCEL_LOGIN: Rect = Rect(72, 424, 336, 48);
+
+/// Render the complete private approval address or a generic failure.
+/// Never show an abbreviated token, user-controlled host or diagnostic.
+pub fn draw_login(frame: &mut Frame, url: &str) -> Result<(), TextError> {
+    let mut page = Page::new(frame)?;
+    let token = url.strip_prefix(LOGIN).filter(|s| {
+        (1..=80).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    });
+    page.login(token).map_err(|_| TextError::PageTooSmall)
 }
 
 struct Page<'a> {
@@ -24,12 +38,62 @@ struct Page<'a> {
     strip: Frame,
 }
 
-impl Page<'_> {
+impl<'a> Page<'a> {
+    fn new(frame: &'a mut Frame) -> Result<Self, TextError> {
+        if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
+            return Err(TextError::PageTooSmall);
+        }
+        frame.clear();
+        let strip = Frame::with_format(432, 52, PixelFormat::Mono1, 2808)
+            .map_err(|_| TextError::PageTooSmall)?;
+        Ok(Self { frame, strip })
+    }
+
+    fn login(&mut self, token: Option<&str>) -> io::Result<()> {
+        self.center(240, 43, 36, "Tailscale approval")?;
+        self.bar(24, 80, 432, 2);
+        if let Some(token) = token {
+            self.center(240, 116, 24, "Open on a trusted phone or computer.")?;
+            self.center(240, 153, 22, "Type the lines as one address.")?;
+            self.outline(Rect(18, 186, 444, 210));
+            // At most five lines. ASCII was validated before any rendering.
+            let first = 291 - 16 * token.len().div_ceil(16);
+            self.center(240, first, 27, LOGIN)?;
+            for (row, chunk) in token.as_bytes().chunks(16).enumerate() {
+                self.center(
+                    240,
+                    first + 32 * (row + 1),
+                    26,
+                    core::str::from_utf8(chunk).expect("ASCII"),
+                )?;
+            }
+            self.center(240, 574, 28, "Keep this link private.")?;
+            self.center(240, 625, 23, "Only approve the reader you recognize.")?;
+            self.center(240, 663, 23, "Leave this screen open while you sign in.")?;
+            self.center(240, 742, 23, "Waiting for approval…")?;
+        } else {
+            self.center(240, 192, 28, "Cannot show this approval link.")?;
+            self.center(240, 250, 23, "The address is invalid or too long.")?;
+            self.center(240, 305, 23, "Cancel and start a new check.")?;
+        }
+        self.button(CANCEL_LOGIN, "Cancel", 27, true)?;
+        self.center(240, 502, 21, "Hold Previous or Next to cancel")
+    }
+
     fn summary(&mut self, form: &Form) -> io::Result<()> {
         self.left(20, 26, 36, "BookOrbit")?;
         self.center(362, 26, 22, "Read-only check")?;
         self.outline(Rect(264, 6, 196, 40));
-        self.left(21, 60, 22, "Wi-Fi only · Tailscale unavailable")?;
+        self.left(
+            21,
+            60,
+            22,
+            if form.tailnet {
+                "Wi-Fi + Tailscale · Private route only"
+            } else {
+                "Wi-Fi only · Tailscale unavailable"
+            },
+        )?;
         self.left(21, 87, 21, "One use · Credentials are never saved")?;
         let hints = [
             "Enter network name",
@@ -38,23 +102,25 @@ impl Page<'_> {
             "Enter username",
             "Enter password",
             "YYYYMMDDhhmm",
+            "BookOrbit device address",
         ];
-        for (i, value) in form.values.iter().enumerate() {
-            let area = target(i);
+        for (i, value) in form.values[..form.field_count()].iter().enumerate() {
+            let area = target(i, form.tailnet);
             let Rect(x, y, w, h) = area;
             self.left(x + 12, y + 19, 20, LABELS[i])?;
             if value.0.is_empty() {
-                self.left(x + 12, y + 56, 25, hints[i])?;
+                self.left(x + 12, y + h - 22, 25, hints[i])?;
             } else if secret(i) {
-                self.left(x + 12, y + 56, 25, "••••••••")?;
+                self.left(x + 12, y + h - 22, 25, "••••••••")?;
             } else if i == UTC {
-                self.left(x + 12, y + 56, 25, &utc_display(value.text()))?;
+                self.left(x + 12, y + h - 22, 25, &utc_display(value.text()))?;
             } else {
-                self.tail(x + 12, y + 56, value.text(), 25)?;
+                self.tail(x + 12, y + h - 22, value.text(), 25)?;
             }
+            let mid = y + if form.tailnet { h / 2 } else { 40 };
             for d in 0..10 {
-                self.bar(x + w - 18 - d, y + 40 + d, 3, 3);
-                self.bar(x + w - 18 - d, y + 40 - d, 3, 3);
+                self.bar(x + w - 18 - d, mid + d, 3, 3);
+                self.bar(x + w - 18 - d, mid - d, 3, 3);
             }
             if i == form.focus {
                 self.invert(area);
@@ -68,7 +134,7 @@ impl Page<'_> {
             (WIFI, "Test Wi-Fi"),
             (CHECK, "Check progress"),
         ] {
-            self.button(target(i), name, 23, form.focus == i)?;
+            self.button(target(i, form.tailnet), name, 23, form.focus == i)?;
         }
         self.center(
             240,
@@ -80,15 +146,23 @@ impl Page<'_> {
         self.center(240, 782, 21, "Hold Previous to cancel and clear all")
     }
 
-    fn editor(&mut self, i: usize, edit: &Editor, message: Option<&str>) -> io::Result<()> {
+    fn editor(
+        &mut self,
+        i: usize,
+        edit: &Editor,
+        message: Option<&str>,
+        tailnet: bool,
+    ) -> io::Result<()> {
         let text = edit.draft.text();
         let kb = &edit.keyboard;
-        let numeric = i == UTC;
+        let layout = Layout::for_field(i);
         self.left(20, 39, 34, LABELS[i])?;
         self.center(397, 39, 23, &format!("{} / {}", text.len(), LIMIT[i]))?;
         let hint = match i {
             0 => "Enter the exact network name.",
             1 => "Use 8–63 characters. Case matters.",
+            ORIGIN if tailnet => "Use the device.tailnet.ts.net name.",
+            PEER => "Use the BookOrbit host’s Tailscale IP.",
             ORIGIN => "Enter the host name and optional port.",
             3 => "Use your BookOrbit sync username.",
             UTC => "Use current UTC from a trusted clock.",
@@ -109,12 +183,16 @@ impl Page<'_> {
                 240,
                 274,
                 21,
-                message.unwrap_or("Wi-Fi must reach this host directly."),
+                message.unwrap_or(if tailnet {
+                    "Use the device.tailnet.ts.net name."
+                } else {
+                    "Wi-Fi must reach this host directly."
+                }),
             )?;
         } else {
             self.left(20, 86, 22, hint)?;
             self.outline(Rect(18, 116, 444, 100));
-            if numeric {
+            if i == UTC {
                 self.center(240, 166, 31, &utc_display(text))?;
             } else if secret(i) {
                 if text.is_empty() {
@@ -135,7 +213,19 @@ impl Page<'_> {
                 ),
                 1 => (
                     "Test Wi-Fi ends this session.",
-                    "To compare progress, fill in all six fields.",
+                    if tailnet {
+                        "Fill all seven fields for a comparison."
+                    } else {
+                        "To compare progress, fill in all six fields."
+                    },
+                ),
+                PEER => (
+                    "Match the device in the HTTPS name.",
+                    "Only its Tailscale IPv4 address works.",
+                ),
+                ORIGIN if tailnet => (
+                    "Keep the HTTPS name for verification.",
+                    "Enter the peer IP in the last field.",
                 ),
                 ORIGIN => (
                     "Wi-Fi must reach this host directly.",
@@ -153,19 +243,22 @@ impl Page<'_> {
             self.center(240, 238, 21, detail)?;
             self.center(240, 272, 21, message.unwrap_or(help))?;
         }
-        if numeric {
+        if i == UTC {
             self.center(240, 405, 26, "Year · Month · Day")?;
             self.center(240, 451, 26, "Hour · Minute")?;
             self.center(240, 496, 22, "Month through minute use two digits.")?;
+        } else if i == PEER {
+            self.center(240, 414, 26, "100.64.0.0 to 100.127.255.255")?;
+            self.center(240, 466, 22, "Use dots between the four numbers.")?;
         }
         // Use a small surface for single glyphs. Each draw has a fixed
         // bound of 40 printable keys and seven editing controls.
         let mut glyph =
             Frame::with_format(40, 40, PixelFormat::Mono1, 200).map_err(io::Error::other)?;
         for row in 0..6 {
-            let count = keyboard::columns(row, numeric);
+            let count = keyboard::columns(row, layout);
             for col in 0..count {
-                let rect = keyboard::area(row, col, numeric);
+                let rect = keyboard::area(row, col, layout);
                 let selected = kb.row == row && kb.column == Some(col);
                 if row < 4 {
                     let ch = [kb.character(row, col)];
@@ -187,7 +280,8 @@ impl Page<'_> {
                     }
                 } else {
                     let name = match row {
-                        4 if numeric => "Delete last digit",
+                        4 if i == UTC => "Delete last digit",
+                        4 if i == PEER => ["Dot (.)", "Delete"][col],
                         4 => [
                             if kb.caps { "abc" } else { "Caps" },
                             if kb.symbols { "ABC" } else { "#+=" },
@@ -200,7 +294,7 @@ impl Page<'_> {
                 }
             }
             if row == kb.row && kb.column.is_none() {
-                let Rect(_, y, _, h) = keyboard::area(row, 0, numeric);
+                let Rect(_, y, _, h) = keyboard::area(row, 0, layout);
                 self.bar(1, y, 7, h);
                 self.bar(472, y, 7, h);
             }

@@ -1,5 +1,22 @@
 use super::{Button, Event, Gesture, Input, Rect};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Layout {
+    Text,
+    Time,
+    Address,
+}
+
+impl Layout {
+    pub(super) fn for_field(field: usize) -> Self {
+        match field {
+            super::UTC => Self::Time,
+            super::PEER => Self::Address,
+            _ => Self::Text,
+        }
+    }
+}
+
 const DIGITS: &[u8; 10] = b"1234567890";
 const LETTERS: [&[u8; 10]; 4] = [DIGITS, b"qwertyuiop", b"asdfghjkl@", b"zxcvbnm.-_"];
 const SYMBOLS: [&[u8; 10]; 4] = [DIGITS, b"!#$%^&*()+", b"=[]{}<>:;/", br#""'`~|\?,@-"#];
@@ -23,21 +40,23 @@ pub(super) enum Key {
     Done,
 }
 
-pub(super) fn columns(row: usize, numeric: bool) -> usize {
+pub(super) fn columns(row: usize, layout: Layout) -> usize {
     match row {
         0 => 10,
-        1..=3 if numeric => 0,
+        1..=3 if layout != Layout::Text => 0,
         1..=3 => 10,
-        4 if numeric => 1,
+        4 if layout == Layout::Address => 2,
+        4 if layout == Layout::Time => 1,
         4 => 4,
         _ => 3,
     }
 }
 
-pub(super) fn area(row: usize, column: usize, numeric: bool) -> Rect {
+pub(super) fn area(row: usize, column: usize, layout: Layout) -> Rect {
     match row {
         0..=3 => Rect(11 + 46 * column, 298 + 60 * row, 44, 56),
-        4 if numeric => Rect(12, 542, 456, 56),
+        4 if layout == Layout::Address => Rect(12 + 230 * column, 542, 226, 56),
+        4 if layout == Layout::Time => Rect(12, 542, 456, 56),
         4 => [
             Rect(12, 542, 96, 56),
             Rect(112, 542, 96, 56),
@@ -63,12 +82,12 @@ impl Keyboard {
 
     // Select a row and then a key. At most two short circular lists, so
     // physical navigation never has to traverse the entire keyboard.
-    pub(super) fn input(&mut self, event: Event, numeric: bool) -> Key {
+    pub(super) fn input(&mut self, event: Event, layout: Layout) -> Key {
         let (r, c) = match event {
             Event::Touch(Gesture::Tap(x, y)) => {
                 let Some(hit) = (0..6).find_map(|r| {
-                    (0..columns(r, numeric))
-                        .find(|&c| area(r, c, numeric).hit(x, y))
+                    (0..columns(r, layout))
+                        .find(|&c| area(r, c, layout).hit(x, y))
                         .map(|c| (r, c))
                 }) else {
                     return Key::None;
@@ -81,10 +100,10 @@ impl Keyboard {
                     Input::Previous => (i + n - 1) % n,
                 };
                 if let Some(c) = self.column {
-                    self.column = Some(step(c, columns(self.row, numeric)));
+                    self.column = Some(step(c, columns(self.row, layout)));
                 } else {
                     self.row = step(self.row, 6);
-                    while columns(self.row, numeric) == 0 {
+                    while columns(self.row, layout) == 0 {
                         self.row = step(self.row, 6);
                     }
                 }
@@ -92,7 +111,7 @@ impl Keyboard {
             }
             Event::Button(Button::Middle) => match self.column {
                 Some(c) => (self.row, c),
-                None if columns(self.row, numeric) == 1 => (self.row, 0),
+                None if columns(self.row, layout) == 1 => (self.row, 0),
                 None => {
                     self.column = Some(0);
                     return Key::Redraw;
@@ -112,7 +131,8 @@ impl Keyboard {
         self.column = None;
         match (r, c) {
             (0..=3, _) => Key::Add(self.character(r, c)),
-            (4, _) if numeric => Key::Delete,
+            (4, 0) if layout == Layout::Address => Key::Add(b'.'),
+            (4, _) if layout != Layout::Text => Key::Delete,
             (4, 0) => {
                 self.symbols = false;
                 self.caps = !self.caps;
