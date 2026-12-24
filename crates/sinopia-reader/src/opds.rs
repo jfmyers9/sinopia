@@ -3,6 +3,7 @@
 //! Hosts bound the raw input and URL before calling these routines. Query
 //! expansion uses a caller buffer. Transfers retain no URLs or credentials.
 
+pub mod response;
 pub mod transfer;
 
 const PLACEHOLDER: &str = "{searchTerms}";

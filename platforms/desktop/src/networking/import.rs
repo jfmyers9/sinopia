@@ -1,7 +1,7 @@
 use std::{
     cell::Cell,
     fs,
-    io::{self, ErrorKind},
+    io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -54,7 +54,12 @@ pub(super) fn save(
         .prefix(".sinopia-import-")
         .suffix(".part")
         .tempfile_in(directory)?;
-    copy_body(body, temporary.as_file_mut(), limit, operation)?;
+    copy_body(body, limit, operation, |chunk| {
+        temporary
+            .as_file_mut()
+            .write_all(chunk)
+            .map_err(Error::from)
+    })?;
 
     let source = ValidationReader {
         inner: FileReader::from(temporary.as_file().try_clone()?),
