@@ -24,6 +24,32 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round twenty-one · Physical offline reading on X4 Pro · in progress
+
+Baseline `0b2ace0`. Start on the shelf, choose the second of two EPUBs,
+turn pages, change type size, return to the shelf and restart at the
+acknowledged passage. Keep the radio off. Test discovery without writing
+first, then exercise saves only on a designated test card.
+
+The main session owns physical access, board entry point and firmware
+manifest, feature gates, two-key fallback, integration tests and docs.
+The board modules below are relative to `platforms/esp32/firmware/src/`.
+Specialists use local fixtures and builds only. The main session first
+checks CrossPoint responsiveness with the owner. Device writes require
+separate approval and a recovery plan.
+
+| Owner | Scope and acceptance |
+| --- | --- |
+| Hardware | Firmware x4_board/card.rs and its submodules. Implement X4-specific one-bit SDMMC mount, bounded full retry with power sequencing and sector verification, no format, cleanup and mock tests. Export pub(super) struct Card with Card::mount() -> io::Result<Self> and card.root() -> &Path. Use cfg(not(test)) on IDF code. No display or entry point edits. |
+| Kindle | Kindle only. Compare PW5 and PW6 cold restarts after offline two-book navigation, reflow and a failed display. Check acknowledged anchor and saved settings with temporary cards. Focus on parity regression and fixes for evidenced failures. |
+| Reader Experience | Firmware x4_board/touch.rs and submodules plus ESP32 src/x4/input.rs. Implement opt-in GT911 polling and Home using the shared Contact and Event types, bounded reads, release, axis mapping, acknowledge and mock tests. Export pub(super) struct Touch with Touch::open() -> io::Result<Self>, touch.poll(&mut self) -> io::Result<Option<Event>>. cfg(not(test)) on IDF code. No edits to parent modules. |
+| Library | ESP32 src/sdcard.rs and sdcard/library.rs, new tests. Implement read-only startup inspection of mounted /Books without creating files or writing any state. Expose sinopia_esp32::sdcard::inspect_books(root: &Path) -> std::io::Result<usize> counting usable EPUBs with strict bounded work. Handle missing, mixed corrupt and good books, preserve unrelated and CrossPoint files. Check subsequent App::open and restart. |
+| Reading Statistics | Device history and new platforms/esp32/tests/x4_offline_history.rs. Prove a real multi-book App::open session with reflow, shelf return, failed draw, suspension and cold resume counts acknowledged turns once, excludes hidden time. Fix evidenced defects in history only. |
+| KOReader Compatibility | tools/koreader/ and new focused tests there. Prove an offline FAT saved passage created by App::open after reflow and restart remains compatible with seekable manual review, including changed-file refusal. Use local fixtures, no network or new runtime dependencies. Keep focus on offline interoperability. |
+| Web | Web only. Exercise the same offline reading journey across cold browser restarts with two local EPUBs, reflow, return to shelf, correct book and passage, no remote requests. Focus on parity regression and fixes for evidenced failures. |
+| Networking | Desktop simulator networking tests and a new platforms/desktop/tests/offline_reader.py if useful. Strengthen offline regression with configured BookOrbit and unreachable service through shelf navigation, type change, restart and save. Prove zero requests including on errors. Fix evidenced networking regressions only. No new radio functionality. |
+| Dictionaries | Device lexicon, dictionary tools and new platforms/esp32/tests/x4_offline_dictionary.rs. Verify lookup from a mounted App on a realistic constrained SD fixture, bounded polling, interruption, reboot and no passage or history drift. Fix demonstrated dictionary issues. |
+
 ## Round twenty · X4 Pro bring-up and persistent firmware · integrated
 
 Baseline `01e0da7`. Session base `b72c022`. Integrated implementation

@@ -1,6 +1,9 @@
 # Feature parity by platform
 
-Round twenty · implementation `2604463` · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-one in progress · baseline `0b2ace0` · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+
+Track physical display, card discovery, saves, input, restart and
+CrossPoint recovery separately. The evidence below is from round twenty.
 
 **The X4 Pro simulator and two separate ESP32-S3 boots now agree on
 the saved page, type size and turn count.** The firmware used a disposable
