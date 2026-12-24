@@ -5,6 +5,7 @@ import { seekPassage } from './position.mjs';
 
 const limit = 16 * 1024;
 const denied = Symbol('sync credentials rejected');
+const originChanged = Symbol('sync origin changed');
 const stale = Symbol('review changed');
 const remoteChanged = Symbol('BookOrbit record changed');
 const storage = Symbol('save unavailable');
@@ -19,6 +20,10 @@ export function syncServer(href) {
 
 function valid(ok) {
   if (!ok) throw Error('Invalid sync response.');
+}
+
+function checkOrigin(server) {
+  if (!server || server !== syncServer(location.href)) throw originChanged;
 }
 
 async function readRecord(response, signal) {
@@ -59,8 +64,9 @@ async function readRecord(response, signal) {
 }
 
 export async function exchange(account, document, signal, update) {
-  const server = syncServer(location.href);
-  valid(server && server === account.server && /^[a-f0-9]{32}$/.test(document));
+  const { server } = account;
+  checkOrigin(server);
+  valid(/^[a-f0-9]{32}$/.test(document));
   const url = server + '/syncs/progress' + (update ? '' : '/' + document);
   const headers = { Accept: 'application/json', 'X-Auth-User': account.user, 'X-Auth-Key': account.key };
   let body;
@@ -81,10 +87,12 @@ export async function exchange(account, document, signal, update) {
       mode: 'same-origin', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
     });
     request.signal.throwIfAborted();
+    checkOrigin(server);
     valid(!response.redirected && response.url === url);
     if (response.status === 401 || response.status === 403) throw denied;
     valid(response.status === 200);
     const { record, wire } = await readRecord(response, request.signal);
+    checkOrigin(server);
     if (!update && !Object.keys(record).length) return { wire };
     valid(record.document === document);
     const timestamp = record.timestamp;
@@ -152,12 +160,13 @@ export function createSync({ get, current, layout, apply }) {
   function buttons() {
     const ready = !!current();
     const busy = !!request;
+    const trusted = server && server === syncServer(location.href);
     get('sync').hidden = !ready && !account;
     finish.hidden = !ready || !account || !auto.checked;
-    field('login').hidden = !server || !ready || !!account || busy;
+    field('login').hidden = !trusted || !ready || !!account || busy;
     field('session').hidden = !account;
     auto.disabled = busy;
-    compare.hidden = !ready || !server || busy;
+    compare.hidden = !ready || !trusted || busy;
     compare.textContent = account ? 'Compare again' : 'Sign in and compare';
     field('undo').hidden = !undo || busy;
     field('actions').hidden = busy || !!pending;
@@ -211,7 +220,11 @@ export function createSync({ get, current, layout, apply }) {
 
   function check(original, signal) {
     signal.throwIfAborted();
-    if (!dialog.open) throw stale;
+    if (!dialog.open || request?.signal !== signal) throw stale;
+    if (original.session) {
+      if (original.session !== account?.device) throw stale;
+      checkOrigin(server);
+    }
     const now = snapshot(original);
     if (now.reader !== original.reader) throw stale;
     return now.local;
@@ -326,7 +339,9 @@ export function createSync({ get, current, layout, apply }) {
   }
 
   async function pull(mode, signal) {
-    const original = snapshot();
+    // Each login has its own device ID. Bind the review to that login
+    // without retaining its credentials in the local undo snapshot.
+    const original = { ...snapshot(), session: account.device };
     const remote = await exchange(account, original.document, signal);
     check(original, signal);
     account.authenticated = true;
@@ -403,14 +418,18 @@ export function createSync({ get, current, layout, apply }) {
       }
     } catch (error) {
       if (job !== request || !dialog.open) return;
-      if (login || error === denied) signOut();
+      const reset = login || error === denied || error === originChanged;
+      if (reset) signOut();
       baseline = undefined;
       clearReview();
       // A manual confirmation is single-use, even on a failed recheck.
       // Offer only a new comparison here, never a retry of the write.
       const transfer = mode === 'use' || mode === 'push';
       if (transfer && account && error !== storage) confirm.before(compare);
-      status.textContent = uncertain ? 'Push outcome unknown. Compare again before deciding whether to retry.'
+      status.textContent = error === originChanged ? 'The reader address changed. Reopen your trusted BookOrbit site to sync.'
+        : uncertain && !account ? 'Push outcome unknown. Sign in again to compare before retrying.'
+        : uncertain ? 'Push outcome unknown. Compare again before deciding whether to retry.'
+        : error === denied && !login ? 'Sync access expired or was denied. Sign in again to compare.'
         : error === denied ? 'Sync sign-in rejected. Check your KOReader credentials.'
         : error === remoteChanged ? 'BookOrbit progress changed. Your place is unchanged. Compare again to review the latest position.'
         : error === stale ? 'The book, save or server record changed. Compare again before choosing.'
@@ -418,8 +437,8 @@ export function createSync({ get, current, layout, apply }) {
         : transfer ? 'Could not recheck BookOrbit. Your place is unchanged. Compare again before choosing.'
         : 'Could not verify BookOrbit progress. Keep reading offline or ' +
           (account ? 'choose Compare again when connected.' : 'sign in again when connected.');
-      // A rejected login clears the active request during signOut().
-      if (login || error === denied) focusStatus();
+      // Signing out clears the active request before the finally block.
+      if (reset) focusStatus();
     } finally {
       if (job === request) {
         request = undefined;

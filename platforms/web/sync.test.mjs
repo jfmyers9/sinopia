@@ -88,6 +88,23 @@ test('transport rejects untrusted origins, wrong documents, malformed and excess
     { body: '{}', headers: { 'Content-Length': '16385' } },
     { body: '{}'.padEnd(16385), headers: { 'Content-Encoding': 'gzip', 'Content-Length': '10' } },
   ]) await assert.rejects(exchange(account, doc, signal));
+  // A response can have the expected URL even when the page's authority
+  // has changed while its body was still arriving.
+  const reading = Promise.withResolvers();
+  let finish;
+  reply = { body: new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{}'));
+      finish = () => controller.close();
+    },
+    pull() { reading.resolve(); },
+  }) };
+  const pending = exchange(account, doc, signal);
+  await reading.promise;
+  location.href = 'https://other.invalid/';
+  finish();
+  await assert.rejects(pending);
+  location.href = site;
   reply = { body: '{}' };
   assert.deepEqual(await exchange(account, doc, signal), { wire: '{}' });
   for (const { arguments: [url, options] } of fetch.mock.calls) {

@@ -14,7 +14,7 @@ const exact = { document: documentID, progress: '/body/DocFragment[2]/body/p[1]/
 const otherPassage = '/body[1]/DocFragment[3]/body[1]/p[5]/text()[1].25';
 
 async function fixture(page, record) {
-  const peer = { record, calls: [], puts: [] };
+  const peer = { record, calls: [], puts: [], user: 'progress-only' };
   await serveReader(page, origin, async (route, url, req) => {
     const headers = await req.allHeaders();
     peer.calls.push(req.method() + ' ' + url.pathname);
@@ -23,7 +23,7 @@ async function fixture(page, record) {
     expect(headers.cookie).toBeUndefined();
     expect(headers.referer).toBeUndefined();
     expect(headers.authorization).toBeUndefined();
-    expect(headers['x-auth-user']).toBe('progress-only');
+    expect(headers['x-auth-user']).toBe(peer.user);
     expect(headers['x-auth-key']).toBe('d513c70327c5e88a445a05cae1aed964');
     if (peer.intercept) return peer.intercept(route);
     if (req.method() === 'GET') {
@@ -54,7 +54,7 @@ async function fixture(page, record) {
   }
   async function signIn() {
     await settings();
-    await dialog.getByLabel('Sync username').fill('progress-only');
+    await dialog.getByLabel('Sync username').fill(peer.user);
     await page.keyboard.press('Enter');
     await expect(dialog.getByLabel('Sync password')).toBeFocused();
     await dialog.getByLabel('Sync password').fill('sync-password');
@@ -386,6 +386,45 @@ test('stopping a manual push leaves the outcome unknown until a fresh comparison
   expect(await saved()).toBeNull();
 });
 
+test('a signed-out restore cannot replace the passage or the next account’s review', async ({ page }) => {
+  const { peer, dialog, status, button, saved, signIn } = await fixture(page, exact);
+  const content = page.locator('#content');
+  await page.keyboard.press('PageDown');
+  const local = await saved();
+  const passage = await content.textContent();
+  await signIn();
+  await button('Use remote').click();
+  const reply = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  peer.intercept = async route => {
+    await reply.promise;
+    try { await route.fulfill({ json: exact }); } finally { finished.resolve(); }
+  };
+  try {
+    await button('Confirm local restore').click();
+    await expect.poll(() => peer.calls.length).toBe(2);
+    await button('Sign out').click();
+    await expect(status).toContainText('Signed out');
+    await expect(dialog.getByLabel('Sync username')).toHaveValue('');
+    await expect(dialog.getByLabel('Sync password')).toHaveValue('');
+    await button('Back to reading').click();
+    peer.intercept = undefined;
+    peer.user = 'second-reader';
+    peer.record = { ...exact, progress: otherPassage };
+    await signIn();
+    await expect(dialog.locator('#sync-remote')).toContainText('Chapter 2 · Byte 439');
+  } finally {
+    reply.resolve();
+  }
+  await finished.promise;
+  await expect(dialog.locator('#sync-remote')).toContainText('Chapter 2 · Byte 439');
+  await expect(button('Confirm local restore')).toHaveCount(0);
+  await button('Back to reading').click();
+  await expect(content).toHaveText(passage);
+  expect(await saved()).toBe(local);
+  expect(peer.calls).toEqual(Array(3).fill('GET ' + pull));
+});
+
 test('no sync credentials on HTTP and rejected sync login never redirects or reveals the response', async ({ page }) => {
   const { peer, dialog, status, button, signIn, saved } = await fixture(page, exact);
   peer.intercept = route => route.fulfill({ status: 401, body: 'private error detail' });
@@ -416,6 +455,43 @@ test('no sync credentials on HTTP and rejected sync login never redirects or rev
 
 test.describe('touch review', () => {
   test.use({ isMobile: true, hasTouch: true });
+  test('expiry during the push recheck discards the decision and allows a fresh login', async ({ page }) => {
+    const { peer, dialog, status, button, saved, signIn } = await fixture(page, exact);
+    const content = page.locator('#content');
+    await button('Next page').tap();
+    const passage = await content.textContent();
+    const local = await saved();
+    await signIn();
+    await button('Push local').tap();
+    const reply = Promise.withResolvers();
+    peer.intercept = async route => {
+      await reply.promise;
+      await route.fulfill({ status: 403, body: 'private server response' });
+    };
+    try {
+      await button('Confirm push').tap();
+      await expect.poll(() => peer.calls.length).toBe(2);
+    } finally {
+      reply.resolve();
+    }
+    await expect(status).toContainText('Sign in again');
+    await expect(dialog).not.toContainText('private server response');
+    await expect(dialog.locator('#sync-review')).toBeHidden();
+    await expect(button('Confirm push')).toHaveCount(0);
+    await expect(dialog.getByLabel('Sync password')).toHaveValue('');
+    await button('Back to reading').tap();
+    await expect(content).toHaveText(passage);
+    expect(await saved()).toBe(local);
+    await button('Previous page').tap();
+    await expect(content).toContainText('The Harbour Bell');
+    peer.intercept = undefined;
+    await signIn();
+    await expect(status).toContainText('positions differ');
+    await expect(button('Confirm push')).toHaveCount(0);
+    await expect(button('Use remote')).toBeVisible();
+    expect(peer.calls).toEqual(Array(3).fill('GET ' + pull));
+  });
+
   test('a new server save blocks a pending push and a lost receipt requires another comparison', async ({ page }) => {
     const { peer, dialog, status, button, saved, signIn } = await fixture(page, {});
     const content = page.locator('#content');
