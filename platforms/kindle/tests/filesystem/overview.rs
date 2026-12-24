@@ -21,6 +21,118 @@ fn counts(dir: &Directory) -> (u64, u64, u64, u64) {
     )
 }
 
+#[test]
+fn waking_on_aa_or_the_shelf_keeps_the_reading_clock_hidden() {
+    use sinopia_core::touch::Gesture;
+    use sinopia_kindle::Event::{Command, Sleep, Touch, Wake};
+    use std::{thread, time::Duration};
+
+    for profile in [PW5, PW6] {
+        let limits = Limits {
+            frame_bytes: usize::from(profile.width).div_ceil(8) * usize::from(profile.height),
+            ..Limits::embedded()
+        };
+        for cover in [Menu, Back] {
+            let dir = Directory::new();
+            fs::write(dir.0.join("story.epub"), EPUB).unwrap();
+            let mut library = dir.open();
+            let trace = observe(&mut library);
+            let mut panel = Panel::default();
+            let mut hidden = None;
+            let inputs = [
+                Command(Select),
+                Command(Right),
+                Command(cover),
+                Sleep,
+                Sleep,
+                Command(Select),
+                Touch(Gesture::Tap(600, 250)),
+                Wake,
+                Wake,
+                Sleep,
+            ]
+            .into_iter()
+            .inspect(|event| {
+                // Cross a real clock tick before sleep, during sleep and after
+                // waking under the cover. No wall-time upper bound is needed.
+                if *event == Sleep {
+                    hidden.get_or_insert_with(|| counts(&dir));
+                    thread::sleep(Duration::from_millis(3));
+                }
+            });
+            let last = library
+                .run_inputs(profile, FONT, &limits, &mut panel, inputs)
+                .unwrap();
+            let saved = counts(&dir);
+            assert_eq!(Some(saved), hidden);
+            assert_eq!((saved.0, saved.1, saved.2), (1, 1, 1));
+            assert_eq!(panel.frames.len(), 5);
+            assert!(panel.frames[3] == panel.frames[4]);
+            let events = trace.borrow();
+            assert_eq!(
+                events.iter().map(|e| e.2).collect::<Vec<_>>(),
+                [
+                    Cause::Open,
+                    Cause::Turn,
+                    Cause::Hidden,
+                    Cause::Suspend,
+                    Cause::Resume,
+                    Cause::Suspend,
+                    Cause::Close
+                ]
+            );
+            assert!(events[1..].iter().all(|e| Some(e.1) == last));
+        }
+    }
+}
+
+#[test]
+fn failed_wake_closes_at_the_sleep_checkpoint_without_resuming() {
+    use sinopia_kindle::Event::{Command, Sleep, Wake};
+    for profile in [PW5, PW6] {
+        let dir = Directory::new();
+        fs::write(dir.0.join("story.epub"), EPUB).unwrap();
+        let mut library = dir.open();
+        let trace = observe(&mut library);
+        let limits = Limits {
+            frame_bytes: 265_440,
+            ..Limits::embedded()
+        };
+        let mut panel = Panel {
+            fail_at: 4,
+            ..Panel::default()
+        };
+        let mut asleep = None;
+        let mut inputs = [Command(Select), Command(Right), Sleep, Wake, Command(Right)]
+            .into_iter()
+            .inspect(|event| {
+                if *event == Wake {
+                    asleep = Some(counts(&dir));
+                    std::thread::sleep(std::time::Duration::from_millis(3));
+                }
+            });
+        assert!(matches!(
+            library.run_inputs(profile, FONT, &limits, &mut panel, &mut inputs),
+            Err(Error::Display(_))
+        ));
+        assert_eq!(inputs.next(), Some(Command(Right)));
+        assert_eq!(Some(counts(&dir)), asleep);
+        let events = trace.borrow();
+        assert_eq!(
+            events.iter().map(|e| e.2).collect::<Vec<_>>(),
+            [Cause::Open, Cause::Turn, Cause::Suspend, Cause::Close]
+        );
+        let mut fresh = Panel::default();
+        let shown = dir
+            .open()
+            .run(profile, FONT, &limits, &mut fresh, [Select])
+            .unwrap();
+        assert_eq!(shown, Some(events[1].1));
+        assert!(fresh.frames[1] == panel.frames[2]);
+        assert_eq!(counts(&dir).2, 1);
+    }
+}
+
 fn summary(library: &mut Library, profile: Profile, dismiss: Key) -> (Vec<u8>, Vec<u8>) {
     let focus = library.shelf().selected().unwrap().id;
     let trace = observe(library);

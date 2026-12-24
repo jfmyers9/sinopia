@@ -25,6 +25,12 @@ pub enum Event {
     Command(Command),
     #[cfg(feature = "filesystem")]
     Touch(sinopia_core::touch::Gesture),
+    /// Checkpoint reading time and ignore input until Wake or EOF.
+    #[cfg(feature = "filesystem")]
+    Sleep,
+    /// Present the retained frame before resuming the reading clock.
+    #[cfg(feature = "filesystem")]
+    Wake,
 }
 
 /// Simulator defaults match the desktop profiles. A host can supply its own.
@@ -74,6 +80,8 @@ struct Context<'a, H: Host> {
     library: Option<filesystem::LibraryContext<'a, H::Error>>,
 }
 
+type Transition = (Change, Effects);
+
 impl<H: Host> Context<'_, H> {
     fn event(&mut self, id: BookId, anchor: ReadingPosition, cause: Cause) {
         self.host.event(id, anchor, cause);
@@ -88,27 +96,55 @@ impl<H: Host> Context<'_, H> {
         }
     }
 
-    fn next(
+    fn next<D: Display>(
         &mut self,
         inputs: &mut impl Iterator<Item = Event>,
         policy: &mut Session,
         screen: &mut ReaderScreen<'_>,
         frame: &Frame,
         _font: &[u8],
-    ) -> Result<Option<(Change, Effects)>, EpubError> {
+        _display: &mut D,
+    ) -> Result<Option<Transition>, Error<D::Error, H::Error>> {
         #[cfg(feature = "filesystem")]
-        if let Some(library) = &mut self.library
-            && let Some(active) = &mut library.tools.active
-        {
-            return active.next(inputs, screen, frame, _font);
+        if let Some(library) = &mut self.library {
+            // Complete outstanding dictionary batches before blocking on input.
+            if let Some(active) = &mut library.tools.active
+                && active.tools.loading()
+            {
+                return Ok(Some(active.advance(screen)));
+            }
+            let input = library
+                .tools
+                .input(inputs, frame, _display)
+                .map_err(Error::Display)?;
+            return input
+                .zip(library.tools.active.as_mut())
+                .map(|(input, active)| active.dispatch(input, screen, frame, _font))
+                .transpose()
+                .map_err(Error::Book);
         }
         // The standalone profile supplies only commands.
         match inputs.next() {
-            Some(Event::Command(key)) => policy.dispatch(screen, key, frame).map(Some),
+            Some(Event::Command(key)) => policy
+                .dispatch(screen, key, frame)
+                .map(Some)
+                .map_err(Error::Book),
             #[cfg(feature = "filesystem")]
-            Some(Event::Touch(_)) => Ok(Some((Change::None, Effects::default()))),
+            Some(_) => Ok(Some((Change::None, Effects::default()))),
             None => Ok(None),
         }
+    }
+
+    fn present<D: Display>(
+        &mut self,
+        screen: &ReaderScreen<'_>,
+        frame: &mut Frame,
+        font: &[u8],
+        display: &mut D,
+    ) -> Result<(), Error<D::Error, H::Error>> {
+        self.draw(screen, frame, font)
+            .map_err(|e| Error::Book(EpubError::Layout(e)))?;
+        display.present(frame).map_err(Error::Display)
     }
 
     fn draw(
@@ -205,27 +241,19 @@ impl Profile {
         mut inputs: impl Iterator<Item = Event>,
     ) -> Result<(ReadingPosition, End), Error<D::Error, H::Error>> {
         let id = screen.reader().book_id();
-        let mut present =
-            |context: &mut Context<'_, H>, screen: &ReaderScreen<'_>, frame: &mut Frame| {
-                context
-                    .draw(screen, frame, font)
-                    .map_err(|e| Error::Book(EpubError::Layout(e)))?;
-                display.present(frame).map_err(Error::Display)
-            };
-        present(&mut context, &screen, frame)?;
+        context.present(&screen, frame, font, display)?;
         let mut shown = screen.anchor();
         context.event(id, shown, Cause::Open);
         let mut session = Session::default();
         let result = (|| {
-            while let Some((change, effects)) = context
-                .next(&mut inputs, &mut session, &mut screen, frame, font)
-                .map_err(Error::Book)?
+            while let Some((change, effects)) =
+                context.next(&mut inputs, &mut session, &mut screen, frame, font, display)?
             {
                 if change == Change::Exit {
                     return Ok((shown, End::Back));
                 }
                 if effects.refresh != Refresh::None {
-                    present(&mut context, &screen, frame)?;
+                    context.present(&screen, frame, font, display)?;
                     shown = screen.anchor();
                 }
                 for cause in effects.events.into_iter().flatten() {

@@ -7,7 +7,7 @@ fn main() {
 #[cfg(feature = "filesystem")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use sinopia_core::{Display, Frame, PixelFormat, controls::Command};
-    use sinopia_kindle::{PW5, PW6, filesystem::Library};
+    use sinopia_kindle::{Event, PW5, PW6, filesystem::Library};
     use sinopia_reader::Limits;
     use std::{
         env, fs,
@@ -55,6 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut display = Screen(fs::File::create(&path)?);
     println!("Display at {}", path.display());
     println!("Enter one command per line (up, down, left, right, select, menu, back).");
+    println!("Use sleep to pause and wake to redisplay. Other input during sleep is ignored.");
     println!("On the shelf, menu opens book actions. Use up/down, select and back.");
     println!(
         "For All books, press menu on the shelf, down six times, then select. Select continues a scan."
@@ -66,13 +67,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input_error = None;
     let commands = io::stdin().lock().lines().map_while(|line| {
         let result = line.and_then(|line| match line.trim() {
-            "up" => Ok(Command::Up),
-            "down" => Ok(Command::Down),
-            "left" => Ok(Command::Left),
-            "right" => Ok(Command::Right),
-            "menu" => Ok(Command::Menu),
-            "select" => Ok(Command::Select),
-            "back" => Ok(Command::Back),
+            "sleep" => Ok(Event::Sleep),
+            "wake" => Ok(Event::Wake),
+            "up" => Ok(Event::Command(Command::Up)),
+            "down" => Ok(Event::Command(Command::Down)),
+            "left" => Ok(Event::Command(Command::Left)),
+            "right" => Ok(Event::Command(Command::Right)),
+            "menu" => Ok(Event::Command(Command::Menu)),
+            "select" => Ok(Event::Command(Command::Select)),
+            "back" => Ok(Event::Command(Command::Back)),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "unknown command",
@@ -87,7 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let last = library
-        .run(profile, FONT, &limits, &mut display, commands)
+        .run_inputs(profile, FONT, &limits, &mut display, commands)
         .map_err(|error| format!("Kindle simulator failed: {error:?}"))?;
     if let Some(error) = input_error {
         return Err(error.into());

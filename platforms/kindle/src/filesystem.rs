@@ -257,7 +257,7 @@ impl Library {
         )
     }
 
-    /// Like `run`, accepting interleaved commands and framebuffer gestures.
+    /// Like `run`, accepting commands, framebuffer gestures and sleep/wake.
     pub fn run_inputs<D: Display>(
         &mut self,
         profile: Profile,
@@ -275,6 +275,7 @@ impl Library {
     fn shelf_command(&mut self, frame: &Frame, event: Event) -> Option<Command> {
         Some(match event {
             Event::Command(key) => key,
+            Event::Sleep | Event::Wake => return None,
             Event::Touch(Gesture::Swipe(Direction::Left | Direction::Up)) => Command::Down,
             Event::Touch(Gesture::Swipe(Direction::Right | Direction::Down)) => Command::Up,
             Event::Touch(gesture @ (Gesture::Tap(x, y) | Gesture::Hold(x, y))) => {
@@ -354,13 +355,20 @@ impl Library {
                 display.present(&frame).map_err(Error::Display)?;
                 self.tools.visibility(true);
             }
-            let Some(event) = inputs.next() else { break };
+            let Some(event) = self
+                .tools
+                .input(&mut inputs, &frame, display)
+                .map_err(Error::Display)?
+            else {
+                break;
+            };
             let page = self.shelf.page_number();
             // Shelf actions never enter the reading session or consume a book turn.
             redraw = if actions.active() {
                 let change = match event {
                     Event::Command(key) => actions.command(key, &mut self.shelf),
                     Event::Touch(gesture) => actions.touch(gesture, &frame, &mut self.shelf),
+                    Event::Sleep | Event::Wake => Change::None,
                 };
                 matches!(change, Change::Opened | Change::Closed | Change::Redraw)
             } else if let Some(key) = self.shelf_command(&frame, event) {

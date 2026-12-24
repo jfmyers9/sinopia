@@ -3,7 +3,7 @@
 use super::Event;
 use alloc::boxed::Box;
 use sinopia_core::{
-    BookId, EpubError, Frame, ReadingPosition,
+    BookId, Display, EpubError, Frame, ReadingPosition,
     controls::{Cause, Change, Command, ReaderScreen},
     touch::{self, PageAction},
 };
@@ -61,12 +61,46 @@ impl ReadingTools {
             });
         }
         if let Some(active) = self.active.as_mut() {
+            if matches!(
+                cause,
+                Cause::Open | Cause::Suspend | Cause::Resume | Cause::Close
+            ) && active.policy.lifecycle(cause).is_none()
+            {
+                return;
+            }
             active.anchor = anchor;
             active.tools.event(id, anchor, cause);
             if let Some(observe) = &mut self.observer {
                 observe(id, anchor, cause);
             }
         }
+    }
+
+    // Both the shelf and the reader block here. Keep the displayed surface
+    // (including any modal) in the existing framebuffer throughout sleep.
+    pub fn input<D: Display>(
+        &mut self,
+        inputs: &mut impl Iterator<Item = Event>,
+        frame: &Frame,
+        display: &mut D,
+    ) -> Result<Option<Event>, D::Error> {
+        let mut asleep = false;
+        for event in inputs {
+            let cause = match (asleep, event) {
+                (false, Event::Sleep) => Cause::Suspend,
+                (true, Event::Wake) => {
+                    display.present(frame)?;
+                    Cause::Resume
+                }
+                (true, _) | (false, Event::Wake) => continue,
+                (false, input) => return Ok(Some(input)),
+            };
+            asleep = cause == Cause::Suspend;
+            if let Some(active) = &self.active {
+                self.event(active.book, active.anchor, cause);
+            }
+        }
+        Ok(None)
     }
 
     pub fn visibility(&mut self, shelf: bool) {
@@ -87,38 +121,33 @@ impl ReadingTools {
 }
 
 impl Active {
-    pub fn next(
+    pub fn advance(&mut self, screen: &ReaderScreen<'_>) -> (Change, Effects) {
+        let change = self.tools.advance(screen.reader());
+        (change, self.policy.changed(change))
+    }
+
+    pub fn dispatch(
         &mut self,
-        inputs: &mut impl Iterator<Item = Event>,
+        input: Event,
         screen: &mut ReaderScreen<'_>,
         frame: &Frame,
         font: &[u8],
-    ) -> Result<Option<(Change, Effects)>, EpubError> {
-        let change = if self.tools.loading() {
-            // Drain validation before pulling another blocking stdin command.
-            self.tools.advance(screen.reader())
-        } else {
-            let Some(input) = inputs.next() else {
-                return Ok(None);
-            };
-            match self.route(input, screen, frame) {
-                Some(Event::Touch(gesture)) => {
-                    self.tools.touch(gesture, screen.reader(), frame, font)
+    ) -> Result<(Change, Effects), EpubError> {
+        let change = match self.route(input, screen, frame) {
+            Some(Event::Touch(gesture)) => self.tools.touch(gesture, screen.reader(), frame, font),
+            Some(Event::Command(key)) if self.tools.active() => match key {
+                Command::Up | Command::Down | Command::Select | Command::Back => {
+                    self.tools.command(key, screen.reader(), frame, font)
                 }
-                Some(Event::Command(key)) if self.tools.active() => match key {
-                    Command::Up | Command::Down | Command::Select | Command::Back => {
-                        self.tools.command(key, screen.reader(), frame, font)
-                    }
-                    _ => Change::None,
-                },
-                Some(Event::Command(Command::Up)) if !screen.menu_open() => self.tools.open(),
-                Some(Event::Command(key)) => {
-                    return self.policy.dispatch(screen, key, frame).map(Some);
-                }
-                None => Change::None,
+                _ => Change::None,
+            },
+            Some(Event::Command(Command::Up)) if !screen.menu_open() => self.tools.open(),
+            Some(Event::Command(key)) => {
+                return self.policy.dispatch(screen, key, frame);
             }
+            _ => Change::None,
         };
-        Ok(Some((change, self.policy.changed(change))))
+        Ok((change, self.policy.changed(change)))
     }
 
     // Only lookup and active tool gestures require coordinates after hit testing.
@@ -132,6 +161,7 @@ impl Active {
             }
             Event::Command(_) => return Some(input),
             Event::Touch(gesture) => gesture,
+            Event::Sleep | Event::Wake => return None,
         };
         if screen.menu_open() {
             return screen.type_touch(frame, gesture).map(Event::Command);
