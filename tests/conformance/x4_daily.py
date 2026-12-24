@@ -74,6 +74,18 @@ class Daily(unittest.TestCase):
         self.assertFalse((self.state / "last.id").exists())
         self.assertFalse((self.state / "statistics").exists())
 
+    def test_shelf_page_number_is_inert_and_hold_opens_actions_directly(self):
+        frames = self.capture("actions", [
+            LIBRARY, tap(240, 764), "hold:240,130", tap(240, 544),
+            "hold:240,130", "back", OPEN,
+        ])
+        self.assertEqual(len(frames), 7)
+        self.assertTrue(frames[1] == frames[3] == frames[5])
+        self.assertEqual(frames[2], frames[4])
+        self.assertNotEqual(frames[1], frames[2])
+        self.assertEqual((self.state / "last.id").read_text(), ID)
+        self.assertFalse((self.state / "recent.ids").exists())
+
     def test_home_returns_to_the_current_book_from_reader_or_shelf(self):
         frames = self.capture("home", [
             LIBRARY, OPEN, "right", MENU, tap(240, 720),

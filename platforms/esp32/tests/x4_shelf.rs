@@ -15,9 +15,11 @@ use sinopia_core::{
 };
 use sinopia_esp32::{
     sdcard::{Session, ShelfLabels},
-    x4::UI_FONT,
+    waveshare::Button,
+    x4::{Event, UI_FONT, input::PageKeys},
 };
 use sinopia_reader::Limits;
+use sinopia_storage::library::marks;
 use std::{fs, io};
 
 const DAILY: ShelfLabels = ShelfLabels {
@@ -168,6 +170,8 @@ fn daily_footer_pages_once_and_actions_capture_the_whole_screen() {
         Tap(50, 30),
         Hold(60, 35),
         Tap(80, 764),
+        Tap(240, 764),
+        Hold(240, 764),
         Hold(400, 764),
         Tap(80, 710),
     ] {
@@ -178,13 +182,39 @@ fn daily_footer_pages_once_and_actions_capture_the_whole_screen() {
     assert!(session.shelf_actions_open());
     assert_eq!(session.shelf().unwrap().focus(), 4);
     assert_eq!(ink(&frame, 0, 0, 112, 64), 0);
-    for g in [Tap(50, 30), Tap(400, 764)] {
+    let actions = frame.pixels().to_vec();
+    // The old nine-row Back target is now outside the six visible actions.
+    for g in [Tap(50, 30), Tap(400, 764), Tap(240, 592)] {
         assert_eq!(touch(&mut session, &mut frame, &mut panel, g), Change::None);
     }
     assert!(session.shelf_actions_open());
-    touch(&mut session, &mut frame, &mut panel, Tap(240, 592));
+    touch(&mut session, &mut frame, &mut panel, Tap(240, 544));
     assert!(!session.shelf_actions_open());
     assert_eq!(session.shelf().unwrap().focus(), 4);
+    // Both active-low contacts held for 900 ms and released together.
+    let mut keys = PageKeys::default();
+    let events: Vec<_> = (0..98)
+        .filter_map(|tick| {
+            let released = !(4..94).contains(&tick);
+            keys.sample(released, released)
+        })
+        .collect();
+    assert_eq!(events, [Event::Button(Button::Tools)]);
+    for key in [Button::Tools, Button::Middle] {
+        session
+            .press_with_shelf_labels(&mut frame, &mut panel, key, &DAILY)
+            .unwrap();
+        if key == Button::Tools {
+            assert_eq!(frame.pixels(), actions);
+        }
+    }
+    assert!(!session.shelf_actions_open());
+    let shelf = session.shelf().unwrap();
+    assert_eq!(shelf.focus(), 4);
+    for (index, book) in shelf.books().iter().enumerate() {
+        let flags = marks::load(&card.0.join("Sinopia"), book.id.unwrap()).unwrap();
+        assert_eq!(flags.favourite, index == 4);
+    }
     let before = panel.0;
     touch(&mut session, &mut frame, &mut panel, Tap(400, 764));
     assert_eq!(panel.0, before + 1);
@@ -208,6 +238,7 @@ fn daily_footer_pages_once_and_actions_capture_the_whole_screen() {
     touch(&mut session, &mut frame, &mut panel, Tap(240, 625));
     assert!(!session.library_open());
     assert_eq!(session.reader().book_id(), fifth);
+    assert!(!card.0.join("Sinopia/recent.ids").exists());
 }
 
 #[test]

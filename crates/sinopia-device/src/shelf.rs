@@ -32,11 +32,60 @@ impl Find {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Item {
+    Favourite,
+    Finished,
+    Statistics,
+    Next(Find),
+    Overview,
+    Sync,
+    Back,
+}
+
+impl Item {
+    fn label(self, flags: Marks) -> &'static str {
+        match self {
+            Self::Favourite if flags.favourite => "Unfavourite",
+            Self::Favourite => "Favourite",
+            Self::Finished if flags.finished => "Undo finished",
+            Self::Finished => "Mark finished",
+            Self::Statistics => "Statistics",
+            Self::Next(Find::Favourite) => "Next favourite",
+            Self::Next(Find::Finished) => "Next finished",
+            Self::Next(Find::Unfinished) => "Next unfinished",
+            Self::Overview => "All books",
+            Self::Sync => "Sync info",
+            Self::Back => "Back",
+        }
+    }
+}
+
+const FULL: [Item; 9] = [
+    Item::Favourite,
+    Item::Finished,
+    Item::Statistics,
+    Item::Next(Find::Favourite),
+    Item::Next(Find::Finished),
+    Item::Next(Find::Unfinished),
+    Item::Overview,
+    Item::Sync,
+    Item::Back,
+];
+const WITHOUT_SEARCH: [Item; 6] = [
+    Item::Favourite,
+    Item::Finished,
+    Item::Statistics,
+    Item::Overview,
+    Item::Sync,
+    Item::Back,
+];
+
 #[derive(Default)]
 enum Panel {
     #[default]
     Closed,
-    Menu(usize),
+    Menu(usize, &'static [Item]),
     Info(&'static str, Vec<String>),
     Search(Find, Box<Shelf>),
     Overview(Box<OverviewScan>),
@@ -99,11 +148,20 @@ impl Actions {
     }
 
     pub fn open(&mut self, shelf: &Shelf) -> Change {
+        self.open_menu(shelf, &FULL)
+    }
+
+    /// Keep touch, keys and rendering on the same list when the host omits search.
+    pub fn open_without_search(&mut self, shelf: &Shelf) -> Change {
+        self.open_menu(shelf, &WITHOUT_SEARCH)
+    }
+
+    fn open_menu(&mut self, shelf: &Shelf, items: &'static [Item]) -> Change {
         if self.root.as_os_str().is_empty() || shelf.selected().is_none() || self.active() {
             return Change::None;
         }
         self.selected = shelf.focus();
-        self.panel = Panel::Menu(0);
+        self.panel = Panel::Menu(0, items);
         Change::Opened
     }
 
@@ -185,36 +243,34 @@ impl Actions {
         Change::Redraw
     }
 
-    fn select(&mut self, i: usize, shelf: &mut Shelf) -> Change {
-        match i {
-            3 => return self.find(Find::Favourite, shelf),
-            4 => return self.find(Find::Finished, shelf),
-            5 => return self.find(Find::Unfinished, shelf),
-            6 => {
+    fn select(&mut self, item: Item, shelf: &mut Shelf) -> Change {
+        match item {
+            Item::Next(kind) => return self.find(kind, shelf),
+            Item::Overview => {
                 let Ok(scan) = OverviewScan::open(&self.root) else {
                     return self.message("Scan failed");
                 };
                 self.panel = Panel::Overview(Box::new(scan));
                 return self.advance_overview();
             }
-            8 => return self.close(),
-            _ => {}
+            Item::Back => return self.close(),
+            Item::Favourite | Item::Finished | Item::Statistics | Item::Sync => {}
         }
         let Some(id) = shelf.selected().and_then(|b| b.id) else {
             return self.message("No book ID");
         };
-        if i == 2 {
+        if matches!(item, Item::Statistics) {
             self.panel = Panel::Info("Book details", details::lines(&self.root, id));
             return Change::Redraw;
         }
-        if i == 7 {
+        if matches!(item, Item::Sync) {
             self.panel = Panel::Info("Sync info", sync::lines(&self.root, id, self.fat_progress));
             return Change::Redraw;
         }
         let Ok(mut flags) = marks::load(&self.root, id) else {
             return self.message("Read failed");
         };
-        if i == 0 {
+        if matches!(item, Item::Favourite) {
             flags.favourite = !flags.favourite;
         } else {
             flags.finished = !flags.finished;
@@ -240,8 +296,8 @@ impl Actions {
         let hit = |count| sinopia_core::touch::list_row(frame, count, x, y);
         match &self.panel {
             Panel::Closed => Change::None,
-            Panel::Menu(_) => match hit(9) {
-                Some(row) => self.select(row, shelf),
+            Panel::Menu(_, items) => match hit(items.len()) {
+                Some(row) => self.select(items[row], shelf),
                 None => Change::None,
             },
             Panel::Info(_, rows) if hit(rows.len() + 1) == Some(rows.len()) => self.close(),
@@ -262,9 +318,13 @@ impl Actions {
             }
             (Panel::Overview(_), Command::Select) => return self.advance_overview(),
             (Panel::Search(kind, _), Command::Select) => return self.find(*kind, shelf),
-            (Panel::Menu(i), Command::Up) if *i > 0 => self.panel = Panel::Menu(i - 1),
-            (Panel::Menu(i), Command::Down) if *i < 8 => self.panel = Panel::Menu(i + 1),
-            (Panel::Menu(i), Command::Select) => return self.select(*i, shelf),
+            (Panel::Menu(i, items), Command::Up) if *i > 0 => {
+                self.panel = Panel::Menu(i - 1, items)
+            }
+            (Panel::Menu(i, items), Command::Down) if i + 1 < items.len() => {
+                self.panel = Panel::Menu(i + 1, items)
+            }
+            (Panel::Menu(i, items), Command::Select) => return self.select(items[*i], shelf),
             _ => return Change::None,
         }
         Change::Redraw
@@ -300,33 +360,13 @@ impl Actions {
                 ],
                 1,
             ),
-            Panel::Menu(i) => {
+            Panel::Menu(i, items) => {
                 let flags = self.flags[self.selected].unwrap_or_default();
-                draw_list(
-                    frame,
-                    font,
-                    "Book actions",
-                    &[
-                        if flags.favourite {
-                            "Unfavourite"
-                        } else {
-                            "Favourite"
-                        },
-                        if flags.finished {
-                            "Undo finished"
-                        } else {
-                            "Mark finished"
-                        },
-                        "Statistics",
-                        "Next favourite",
-                        "Next finished",
-                        "Next unfinished",
-                        "All books",
-                        "Sync info",
-                        "Back",
-                    ],
-                    *i,
-                )
+                let mut labels = [""; FULL.len()];
+                for (label, item) in labels.iter_mut().zip(*items) {
+                    *label = item.label(flags);
+                }
+                draw_list(frame, font, "Book actions", &labels[..items.len()], *i)
             }
         }
     }

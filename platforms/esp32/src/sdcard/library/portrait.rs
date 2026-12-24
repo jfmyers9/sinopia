@@ -7,11 +7,6 @@ use sinopia_core::{
     controls::{PortraitLibrary, PortraitRow},
 };
 
-// Keep the existing pager and Home targets intact.
-pub(super) fn find_target(x: u16, y: u16) -> bool {
-    (156..324).contains(&x) && (732..796).contains(&y)
-}
-
 impl Browser {
     fn can_page(&self, shelf: &Shelf, direction: Input) -> bool {
         !shelf.books().is_empty()
@@ -68,10 +63,6 @@ impl Browser {
         labels: &ShelfLabels,
         failed_row: Option<usize>,
     ) -> Result<(), TextError> {
-        if self.finder.active() {
-            frame.clear();
-            return self.finder.draw(frame);
-        }
         if self.actions.active() {
             // Do not leave an apparently tappable Home or pager behind a modal.
             frame.clear();
@@ -100,7 +91,7 @@ impl Browser {
         } else {
             Default::default()
         };
-        let hint = format!("Page {} · {}", shelf.page_number(), labels.browse);
+        let page = format!("Page {}", shelf.page_number());
         let mut rows = [PortraitRow::default(); super::WINDOW];
         for (i, book) in shelf.books().iter().enumerate() {
             let row = &self.rows[i];
@@ -113,11 +104,11 @@ impl Browser {
         }
         PortraitLibrary {
             folder: &folder,
-            page: "Find · Hold both",
+            page: &page,
             hint: if failed_row.is_some() {
                 labels.open_error
             } else {
-                self.message.unwrap_or(&hint)
+                self.message.unwrap_or(labels.browse)
             },
             previous: self.can_page(shelf, Input::Previous),
             next: self.can_page(shelf, Input::Next),
@@ -127,15 +118,6 @@ impl Browser {
             FONT,
             &rows[..shelf.books().len()],
             Some(failed_row.unwrap_or(shelf.focus())),
-        )?;
-        for x in 156..324 {
-            frame.set_gray(x, 736, 0);
-            frame.set_gray(x, 791, 0);
-        }
-        for y in 736..792 {
-            frame.set_gray(156, y, 0);
-            frame.set_gray(323, y, 0);
-        }
-        Ok(())
+        )
     }
 }

@@ -360,16 +360,12 @@ can start the board and cannot establish whether Power woke it.
 **Button shortcuts.** Hold Next for about a second and release to select,
 edit or open the reading menu. Hold Previous to go back one level, return
 Home from the shelf or page, or continue the book from Home. Hold both
-keys for Find on the shelf or reading tools on the page.
+keys together for Book actions on the shelf or reading tools on the page.
 
-**Find in all folders.** Tap **Find** between Previous and Next or hold
-both keys. Choose **Next favourite**, **Next finished**, **Next unfinished**
-or **Next recent (last 4)**. Find highlights a match in shelf order.
-Tap the row to open it. Each step checks up to five entries. Choose
-**Continue** to check more or go back to keep the original selection.
-Redrawing the menu does not advance the search. Recent IDs are saved in
-`/Sinopia/recent.ids` after a book is displayed. For marks, hold a row
-or choose **Book actions** in Find.
+**Book actions.** Long-press a book or highlight it with the side keys
+and hold both keys together. Either gesture opens the same menu directly.
+Choose Favourite, Mark finished, Statistics, All books, Sync info or Back.
+The page number between Previous and Next is a label.
 
 The shelf checks `/Books` first, then the card root and conventional
 folders such as `/eBooks`, `/EPUB`, `/EPUBs`, `/Library` and `/Documents`.

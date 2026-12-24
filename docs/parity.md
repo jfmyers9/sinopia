@@ -49,14 +49,20 @@ release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
+**Library follow-up.** The updated daily reader replaces Find with the
+page number. A long press on a row or holding both page keys opens
+Book actions directly. [Shelf tests](../platforms/esp32/tests/x4_shelf.rs)
+compare both paths and verify the selected book receives the mark.
+The installed build below still has Find.
+
 **Round 25 · offline device · `7d7fb87`.** The previous app slot and boot
 metadata matched the recovery records. Only the 1,894,848-byte `x4-fast`
 app was written. The full 6.25 MiB slot, bootloader, partition table and
 selector verified afterward. Both QY probes passed, SD mounted and a saved
 book reopened on USB reset. First full refresh took 2,050 ms (354 ms
 transfer and 1,696 ms panel). This gives no new differential turn timing.
-Library → Find searches across folders for favourites, finished,
-unfinished or recently opened books. Saves stay under `/Sinopia`.
+In this build Library → Find searched across folders for favourites,
+finished, unfinished or recently opened books. Saves stay under `/Sinopia`.
 The owner confirmed that Find opened, Back returned to the shelf, and
 the book reopened. After a page turn on battery, Power sleep and wake
 returned to the same passage. Individual Find results remain untested
@@ -210,7 +216,7 @@ for the subset exercised specifically at portrait size.
 | Return from the shelf to the same book | Resume in memory | Reopen from disk | Reopen from disk | Resume in memory | Resume in memory |
 | Daily Home with book jacket, time, turns and Settings | Continue reading in Library | No | No | No | Offline `x4-daily` only |
 | [Library](roadmap.md#parity-after-round-eight) · favourite and finished marks | Yes | Yes | Yes | Yes | Yes |
-| Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | SD and [daily Find](../platforms/esp32/tests/x4_shelf.rs) across folders by mark or recent ID |
+| Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | Next matching mark in `x4-pro`. Browse by page in the daily reader. |
 | [Statistics](roadmap.md#parity-after-round-nine) · book, session and all books | Yes | Yes | Yes | Yes | SD |
 | Seven-day history | Yes | Yes | No | No | No |
 | [BookOrbit setup](bookorbit.md) | Same-origin HTTPS for sync | CLI | In app | In app | In app |
