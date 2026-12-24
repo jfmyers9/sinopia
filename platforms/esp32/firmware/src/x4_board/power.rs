@@ -4,13 +4,24 @@ use std::io;
 #[cfg(not(test))]
 mod idf;
 #[cfg(not(test))]
-pub(crate) use idf::woke_by_power;
+pub(crate) use idf::start_board;
 #[cfg(not(test))]
 use idf::{Pwm, Wake};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 use tests::{Pwm, Wake};
+
+// X4 Pro RTC-capable output pads. Keep the battery latch asserted
+// while the active-low touch and card supplies are off. Panel RESET is
+// not the hardware Reset button. Keep it inactive until the next probe.
+const LATCH: i32 = 1;
+const POWER: i32 = 3;
+const SLEEP_HIGH: [i32; 4] = [LATCH, 2, 5, 14];
+
+fn power_wake(deep_reset: bool, ext1: bool, mask: u64) -> bool {
+    deep_reset && ext1 && mask == 1 << POWER
+}
 
 const MAX: u32 = (1 << 10) - 1;
 
@@ -90,6 +101,11 @@ pub(super) fn deep_sleep() -> io::Result<()> {
 fn sleep(wake: &mut Wake) -> io::Result<()> {
     if !wake.released() {
         return Err(io::ErrorKind::WouldBlock.into());
+    }
+    // Called only after SD unmount, touch teardown and the final paint.
+    // A failed hold must not leave us asleep on an unpowered board.
+    for pin in SLEEP_HIGH {
+        wake.hold_high(pin)?;
     }
     wake.arm()?;
     wake.settle();

@@ -415,6 +415,23 @@ impl Session<'_> {
         self.browse(frame, display, button, labels)
     }
 
+    /// Only while Home covers a modal and the next action switches
+    /// between shelf and book. That transition owns presentation and
+    /// visibility. Discard the draft or lookup without selecting anything.
+    pub(crate) fn dismiss_hidden_modal(&mut self, frame: &Frame) -> Result<()> {
+        let back = Button::HoldMiddle.menu_command();
+        if let Some(browser) = &mut self.browser {
+            if let Some(shelf) = &mut browser.shelf {
+                browser.actions.command(back, shelf);
+            }
+        } else if self.tools.active() {
+            self.tools.command(back, self.screen.reader(), frame, FONT);
+        } else if self.screen.menu_open() {
+            self.screen.handle(back, frame)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn browse<D: Display>(
         &mut self,
         frame: &mut Frame,

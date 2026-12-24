@@ -3,6 +3,7 @@
 use esp_idf_sys::{self as sys, esp};
 use std::{io, ptr, thread, time::Duration};
 
+#[cfg(not(feature = "x4-daily"))]
 const LATCH: i32 = 1;
 const POWER_N: i32 = 2;
 const RESET: i32 = 4;
@@ -43,6 +44,8 @@ pub(super) struct Hardware {
 
 impl Hardware {
     pub(super) fn open() -> io::Result<Self> {
+        // Daily owns this rail from app_main through sleep.
+        #[cfg(not(feature = "x4-daily"))]
         output(LATCH, true)?;
         let mut hardware = Self {
             bus: ptr::null_mut(),

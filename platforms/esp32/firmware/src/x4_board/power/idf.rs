@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-const POWER: i32 = 3;
+use super::{LATCH, POWER, power_wake};
 const PINS: [i32; 2] = [8, 9]; // cool, warm, both active high
 const CHANNELS: [sys::ledc_channel_t; 2] = [
     sys::ledc_channel_t_LEDC_CHANNEL_4,
@@ -133,19 +133,52 @@ fn park_lights() -> io::Result<()> {
     low(PINS[0]).and(low(PINS[1]))
 }
 
-pub(crate) fn woke_by_power() -> bool {
-    // SAFETY: Read the latched cause of the last boot. Only the Power
-    // pad is selected by this firmware's EXT1 configuration.
+// Preload before switching the pad to output and releasing any RTC
+// hold from the previous sleep. Never pulse the battery latch low.
+fn drive_high(pin: i32) -> io::Result<()> {
+    let config = sys::gpio_config_t {
+        pin_bit_mask: 1 << pin,
+        mode: sys::gpio_mode_t_GPIO_MODE_OUTPUT,
+        ..Default::default()
+    };
+    // SAFETY: Only the board's latch, inactive peripheral gates and
+    // panel reset use this helper. Their drivers are not running here.
     unsafe {
-        sys::esp_sleep_get_wakeup_cause() == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_EXT1
-            && sys::esp_sleep_get_ext1_wakeup_status() == 1 << POWER
+        esp!(sys::gpio_set_level(pin, 1)).map_err(io::Error::other)?;
+        esp!(sys::gpio_config(&config)).map_err(io::Error::other)?;
+        esp!(sys::gpio_hold_dis(pin)).map_err(io::Error::other)
     }
+}
+
+pub(crate) fn start_board() -> io::Result<()> {
+    drive_high(LATCH)?;
+    // SAFETY: Only read the last reset and RTC wake records. External
+    // power can cold boot the device without a Power key wake.
+    unsafe {
+        let reset = sys::esp_reset_reason();
+        let cause = sys::esp_sleep_get_wakeup_cause();
+        let mask = sys::esp_sleep_get_ext1_wakeup_status();
+        let power = power_wake(
+            reset == sys::esp_reset_reason_t_ESP_RST_DEEPSLEEP,
+            cause == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_EXT1,
+            mask,
+        );
+        println!("X4 power_wake={power} reset={reset} wake={cause} ext1={mask:#x}");
+    }
+    Ok(())
 }
 
 #[derive(Default)]
 pub(super) struct Wake {}
 
 impl Wake {
+    pub(super) fn hold_high(&mut self, pin: i32) -> io::Result<()> {
+        drive_high(pin)?;
+        // SAFETY: These four pins are RTC-capable on S3. Use individual
+        // pad holds only. Do not freeze USB, the boot strap or Power.
+        unsafe { esp!(sys::rtc_gpio_hold_en(pin)) }.map_err(io::Error::other)
+    }
+
     pub(super) fn released(&self) -> bool {
         // SAFETY: Pins::enable_keys configured GPIO3 as an input with pull-up.
         unsafe { sys::gpio_get_level(POWER) != 0 }
@@ -155,9 +188,9 @@ impl Wake {
         // A failed Drop cannot report errors to its caller. Recheck both
         // pads before sleep, even when the light failed to open.
         park_lights()?;
-        // SAFETY: GPIO3 alone is the active-low Power key. IDF 5.5.5
-        // switches EXT1 to RTC input on entry and holds the pull when
-        // RTC_PERIPH powers down. Leave the digital input live until then.
+        // SAFETY: GPIO3 alone is the active-low Power key. Keep the
+        // RTC pull-up powered. IDF switches the pad to RTC input on
+        // entry, leaving the digital release check live until then.
         unsafe {
             if !sys::esp_sleep_is_valid_wakeup_gpio(POWER) {
                 return Err(io::Error::other("X4 Power is not wake capable"));
@@ -168,7 +201,15 @@ impl Wake {
                 1 << POWER,
                 sys::esp_sleep_ext1_wakeup_mode_t_ESP_EXT1_WAKEUP_ANY_LOW
             ))
-            .map_err(io::Error::other)
+            .map_err(io::Error::other)?;
+            if let Err(error) = esp!(sys::esp_sleep_pd_config(
+                sys::esp_sleep_pd_domain_t_ESP_PD_DOMAIN_RTC_PERIPH,
+                sys::esp_sleep_pd_option_t_ESP_PD_OPTION_ON,
+            )) {
+                self.disarm()?;
+                return Err(io::Error::other(error));
+            }
+            Ok(())
         }
     }
 
@@ -194,9 +235,14 @@ impl Wake {
         unsafe {
             let disabled =
                 sys::esp_sleep_disable_wakeup_source(sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_EXT1);
+            let domain = sys::esp_sleep_pd_config(
+                sys::esp_sleep_pd_domain_t_ESP_PD_DOMAIN_RTC_PERIPH,
+                sys::esp_sleep_pd_option_t_ESP_PD_OPTION_AUTO,
+            );
             esp!(sys::gpio_hold_dis(POWER)).map_err(io::Error::other)?;
             esp!(sys::gpio_config(&key)).map_err(io::Error::other)?;
-            esp!(disabled).map_err(io::Error::other)
+            esp!(disabled).map_err(io::Error::other)?;
+            esp!(domain).map_err(io::Error::other)
         }
     }
 }

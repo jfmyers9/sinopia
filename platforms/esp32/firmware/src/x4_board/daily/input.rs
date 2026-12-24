@@ -61,12 +61,8 @@ impl State {
             // still advance debounce, but cannot build a backlog of turns.
             self.pending.get_or_insert((now, Input::Reader(event)));
         }
-        if let Some(action) = self.timer.sample(now, power) {
-            let input = match action {
-                idle::Action::Settings => Input::Settings,
-                idle::Action::Sleep => Input::Sleep,
-            };
-            self.pending = Some((now, input));
+        if self.timer.sample(now, power).is_some() {
+            self.pending = Some((now, Input::Sleep));
         }
     }
 

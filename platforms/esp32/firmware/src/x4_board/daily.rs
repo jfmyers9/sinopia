@@ -118,7 +118,7 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
         let now = panel.0.now_ms();
         let (key, suppress) = keys.take(Pins::daily_levels);
         let gesture = touch::sample(&mut board.touch, suppress);
-        let action = match key.or_else(|| gesture.map(Input::Reader)) {
+        let action = match key.or_else(|| gesture.map(Input::from_touch)) {
             Some(action) => action,
             None if reader.loading() => Input::Reader(Event::Poll),
             None => continue,
@@ -151,7 +151,8 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
                     Input::Reader(Event::Button(_)) => "button",
                     Input::Reader(Event::Touch(_)) => "touch",
                     Input::Reader(_) => "poll",
-                    Input::Settings => "power",
+                    Input::Home => "home",
+                    Input::Settings => "settings",
                     Input::Sleep => "sleep-blocked",
                 },
             );
@@ -162,7 +163,6 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
 
 #[cfg(not(test))]
 pub(super) fn run() -> crate::Result<()> {
-    println!("X4 power_wake={}", power::woke_by_power());
     let mut panel = Panel::open(Pins::open()?, true)?.ok_or("X4 display unavailable")?;
     // Switch only after both GPIO ID reads, never for an unknown panel.
     panel.0.enable_spi()?;

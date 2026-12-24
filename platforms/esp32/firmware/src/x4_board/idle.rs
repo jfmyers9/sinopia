@@ -1,13 +1,12 @@
 //! Daily profile policy. The caller supplies monotonic milliseconds and the
-//! raw active-low Power level. Only the board loop performs either action.
+//! raw active-low Power level. Only the board loop initiates sleep.
 
 const DEBOUNCE_MS: u64 = 30;
-const HOLD_MS: u64 = 800;
 const IDLE_MS: u64 = 15 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
-    Settings,
+    Power,
     Sleep,
 }
 
@@ -15,7 +14,7 @@ enum Power {
     // A button held through boot or a clock discontinuity is not a press.
     Unarmed,
     Released,
-    Pressed(u64),
+    Pressed,
 }
 
 pub(super) struct Idle {
@@ -49,7 +48,7 @@ impl Idle {
         }
     }
 
-    /// A short press opens settings. Both manual and automatic sleep require
+    /// A tap or hold requests sleep once. Both it and idle sleep require
     /// a stable release so that the active-low wake source is inactive.
     pub(super) fn sample(&mut self, now_ms: u64, power_high: bool) -> Option<Action> {
         if now_ms < self.last_ms {
@@ -71,20 +70,17 @@ impl Idle {
         }
         if !power_high {
             if matches!(self.power, Power::Released) {
-                self.power = Power::Pressed(self.edge_ms);
+                self.power = Power::Pressed;
             }
             return None;
         }
 
-        // Measure edge to edge. A late poll confirming the release must
-        // never turn a 799 ms press into a long one.
         let previous = core::mem::replace(&mut self.power, Power::Released);
-        if let Power::Pressed(start) = previous {
-            self.activity(now_ms);
-            if self.edge_ms - start < HOLD_MS {
-                return Some(Action::Settings);
-            }
-        } else if self.sleep_sent || now_ms - self.activity_ms < IDLE_MS {
+        if matches!(previous, Power::Pressed) {
+            self.sleep_sent = true;
+            return Some(Action::Power);
+        }
+        if self.sleep_sent || now_ms - self.activity_ms < IDLE_MS {
             return None;
         }
         self.sleep_sent = true;
@@ -117,13 +113,13 @@ mod tests {
         quiet(&mut idle, true, &[900_120, 900_150, 900_200]);
         quiet(&mut idle, false, &[900_300, 900_330]);
         quiet(&mut idle, true, &[900_350, 900_379]);
-        assert_eq!(idle.sample(900_380, true), Some(Action::Settings));
+        assert_eq!(idle.sample(900_380, true), Some(Action::Power));
         quiet(&mut idle, true, &[900_380, 900_400]);
     }
 
     #[test]
-    fn debounce_both_edges_and_measure_hold_to_release_not_confirmation() {
-        for (duration, action) in [(799, Action::Settings), (800, Action::Sleep)] {
+    fn debounce_both_edges_and_sleep_once_on_tap_or_hold() {
+        for duration in [200, 799, 800, 3000] {
             let mut idle = armed();
             quiet(&mut idle, false, &[50, 79]);
             quiet(&mut idle, true, &[80, 110]); // too short to register
@@ -132,7 +128,7 @@ mod tests {
             quiet(&mut idle, false, &[330, 380]);
             let release = 200 + duration;
             quiet(&mut idle, true, &[release, release + 29]);
-            assert_eq!(idle.sample(release + 100, true), Some(action));
+            assert_eq!(idle.sample(release + 100, true), Some(Action::Power));
             quiet(&mut idle, true, &[release + 110, release + 800]);
         }
     }
@@ -155,16 +151,17 @@ mod tests {
             &[3_900_000, 3_900_030, 3_900_800, 5_000_000],
         );
         quiet(&mut idle, true, &[5_000_010, 5_000_039]);
-        assert_eq!(idle.sample(5_000_040, true), Some(Action::Sleep));
+        assert_eq!(idle.sample(5_000_040, true), Some(Action::Power));
         quiet(&mut idle, true, &[5_000_050, 6_000_000]);
     }
 
     #[test]
-    fn short_press_over_the_deadline_renews_the_full_timeout() {
+    fn power_wins_over_idle_and_cancel_renews_the_full_timeout() {
         let mut idle = armed();
         quiet(&mut idle, false, &[899_980, 900_010]);
         quiet(&mut idle, true, &[900_020]);
-        assert_eq!(idle.sample(900_050, true), Some(Action::Settings));
+        assert_eq!(idle.sample(900_050, true), Some(Action::Power));
+        idle.activity(900_050);
         quiet(&mut idle, true, &[1_800_049]);
         assert_eq!(idle.sample(1_800_050, true), Some(Action::Sleep));
     }
@@ -176,7 +173,7 @@ mod tests {
         quiet(&mut idle, true, &[900, 80, 930, 960]);
         quiet(&mut idle, false, &[1_000, 1_030]);
         quiet(&mut idle, true, &[1_050]);
-        assert_eq!(idle.sample(1_080, true), Some(Action::Settings));
+        assert_eq!(idle.sample(1_080, true), Some(Action::Power));
         let mut late = Idle::new(u64::MAX - 100);
         quiet(
             &mut late,
@@ -233,9 +230,7 @@ mod tests {
         let anchor = app.session().displayed().unwrap();
         let mut idle = armed();
         for (start, return_to_book) in [(100, true), (60_000, false)] {
-            quiet(&mut idle, false, &[start, start + 30]);
-            quiet(&mut idle, true, &[start + 100]);
-            assert_eq!(idle.sample(start + 130, true), Some(Action::Settings));
+            idle.activity(start);
             // Settings takes over the display. The App retains its page.
             app.step(&mut panel, Event::Sleep, &SHELF_LABELS).unwrap();
             let paused = app.session().tools().totals();

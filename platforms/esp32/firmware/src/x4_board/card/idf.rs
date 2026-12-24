@@ -38,11 +38,12 @@ impl Port {
         // SAFETY: Exclusive ownership of the X4 SD pads. Clear retained
         // holds and preload the inactive level before enabling the output.
         unsafe {
-            for pad in [CLK, CMD, DAT0, ENABLE_N] {
+            for pad in [CLK, CMD, DAT0] {
                 esp!(sys::gpio_hold_dis(pad)).map_err(io::Error::other)?;
             }
             esp!(sys::gpio_set_level(ENABLE_N, 1)).map_err(io::Error::other)?;
             esp!(sys::gpio_config(&config)).map_err(io::Error::other)?;
+            esp!(sys::gpio_hold_dis(ENABLE_N)).map_err(io::Error::other)?;
         }
         Ok(port)
     }

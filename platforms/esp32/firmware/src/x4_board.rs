@@ -24,6 +24,8 @@ mod pins;
 #[cfg(feature = "x4-daily")]
 #[allow(unsafe_code)]
 mod power;
+#[cfg(all(not(test), feature = "x4-daily"))]
+pub(super) use power::start_board;
 #[cfg(all(test, feature = "x4-daily"))]
 #[path = "x4_board/pins/transfer.rs"]
 mod spi_transfer;

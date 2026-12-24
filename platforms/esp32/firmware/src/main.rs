@@ -70,6 +70,11 @@ mod descriptor {
 #[cfg(not(test))]
 fn main() {
     esp_idf_sys::link_patches();
+    #[cfg(feature = "x4-daily")]
+    if let Err(error) = x4_board::start_board() {
+        println!("SINOPIA FAIL X4 power latch: {error}");
+        return;
+    }
     let bytes = memory::psram_size();
     println!("SINOPIA esp32s3 psram_bytes={bytes}");
     if bytes == 0 {

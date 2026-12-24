@@ -169,12 +169,12 @@ fn debounce_hold_chord_and_power_cancel_do_not_replay() {
         assert_eq!(s.take(t.0), (Some(key(button)), true));
         assert_eq!(s.take(t.0), (None, false));
     }
-    for (samples, power) in [(10, Input::Settings), (90, Input::Sleep)] {
+    for samples in [10, 90] {
         t.feed(&mut s, 7, NEXT);
         t.feed(&mut s, 4, UP);
         t.feed(&mut s, samples, POWER);
         t.feed(&mut s, 4, UP);
-        assert_eq!(s.take(t.0), (Some(power), true));
+        assert_eq!(s.take(t.0), (Some(Input::Sleep), true));
         assert_eq!(s.take(t.0), (None, false));
     }
 }
@@ -256,4 +256,16 @@ fn foreground_fallback_stays_armed_for_immediate_repeat() {
         );
         poller.after_refresh(true);
     }
+}
+
+#[test]
+fn capacitive_home_is_distinct_from_held_previous() {
+    use sinopia_esp32::x4::input::Contact;
+    let mut pad = Contact::default();
+    assert_eq!(pad.report(&[0x90], 0), None);
+    assert_eq!(pad.report(&[0x90], 50), None);
+    let home = pad.report(&[0x80], 100).map(Input::from_touch);
+    assert_eq!(home, Some(Input::Home));
+    assert_ne!(home, Some(key(Button::HoldMiddle)));
+    assert_eq!(pad.report(&[0x80], 150), None);
 }

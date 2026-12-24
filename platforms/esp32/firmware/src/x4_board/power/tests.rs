@@ -122,11 +122,21 @@ fn partial_setup_and_either_update_failure_stop_both_channels() {
 pub(super) struct Wake {
     high: bool,
     fail_arm: bool,
+    held: Vec<i32>,
+    fail_pin: Option<i32>,
     pressed_during_setup: bool,
     calls: Vec<&'static str>,
 }
 
 impl Wake {
+    pub(super) fn hold_high(&mut self, pin: i32) -> io::Result<()> {
+        if self.fail_pin == Some(pin) {
+            return Err(io::Error::other("hold failed"));
+        }
+        self.held.push(pin);
+        Ok(())
+    }
+
     pub(super) fn released(&self) -> bool {
         self.high
     }
@@ -161,6 +171,7 @@ fn held_power_or_failed_wake_setup_prevents_sleep() {
     let mut wake = Wake::default();
     assert!(sleep(&mut wake).is_err());
     assert!(wake.calls.is_empty());
+    assert!(wake.held.is_empty());
     wake.high = true;
     wake.fail_arm = true;
     assert!(sleep(&mut wake).is_err());
@@ -184,4 +195,35 @@ fn recheck_release_and_disarm_on_cancel_or_rejection() {
     wake.pressed_during_setup = false;
     assert_eq!(sleep(&mut wake).unwrap_err().to_string(), "rejected");
     assert_eq!(wake.calls, ["arm", "settle", "enter", "disarm"]);
+}
+
+#[test]
+fn require_latch_and_inactive_rails_before_sleep() {
+    for (n, pin) in [1, 2, 5, 14].into_iter().enumerate() {
+        let mut wake = Wake {
+            high: true,
+            fail_pin: Some(pin),
+            ..Wake::default()
+        };
+        assert!(sleep(&mut wake).is_err());
+        assert_eq!(wake.held, [1, 2, 5, 14][..n]);
+        assert!(wake.calls.is_empty());
+    }
+    let mut wake = Wake {
+        high: true,
+        ..Wake::default()
+    };
+    assert!(sleep(&mut wake).is_err()); // mock returns from deep sleep
+    assert_eq!(wake.held, [1, 2, 5, 14]);
+    assert_eq!(wake.calls, ["arm", "settle", "enter", "disarm"]);
+}
+
+#[test]
+fn only_deep_sleep_ext1_on_the_top_power_button_counts_as_wake() {
+    assert!(power_wake(true, true, 8));
+    assert!(!power_wake(false, true, 8));
+    assert!(!power_wake(true, false, 8));
+    for mask in [0, 1, 1 << 7, 0x88] {
+        assert!(!power_wake(true, true, mask));
+    }
 }

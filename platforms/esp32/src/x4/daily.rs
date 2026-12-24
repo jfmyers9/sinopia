@@ -66,9 +66,21 @@ pub struct Reader<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
+    Home,
     Settings,
     Sleep,
     Reader(Event),
+}
+
+impl Input {
+    /// The GT911 key and held Previous share the legacy Back code. Only
+    /// a key reported by the touch controller is the dedicated Home pad.
+    pub fn from_touch(event: Event) -> Self {
+        match event {
+            Event::Button(Button::HoldMiddle) => Self::Home,
+            event => Self::Reader(event),
+        }
+    }
 }
 
 impl<'a> Reader<'a> {
@@ -216,10 +228,22 @@ impl<'a> Reader<'a> {
         self.overlay = None;
         if self.app.state == State::ColdShelf {
             self.app.start_with_labels(panel, &LABELS)?;
-        } else if self.app.session().library_open() == library {
-            self.app.step(panel, Event::Wake, &LABELS)?;
         } else {
-            self.replace(panel, Button::HoldMiddle)?;
+            let session = self.app.session();
+            let switching = session.library_open() != library;
+            let nested = session.shelf_actions_open()
+                || session.tools().active()
+                || session.screen().menu_open();
+            if switching && nested {
+                // Both surfaces hide the book. Cancel the old modal without
+                // flashing a page or reporting a spurious reading interval.
+                self.app.session.dismiss_hidden_modal(&self.app.frame)?;
+            }
+            if switching || nested {
+                self.replace(panel, Button::HoldMiddle)?;
+            } else {
+                self.app.step(panel, Event::Wake, &LABELS)?;
+            }
         }
         Ok(false)
     }
@@ -299,6 +323,19 @@ impl<'a> Reader<'a> {
         let event = match input {
             Input::Sleep | Input::Reader(Event::Sleep) => return self.sleep(panel, host),
             Input::Reader(Event::Wake) => return Ok(false),
+            Input::Home => {
+                if self
+                    .overlay
+                    .as_ref()
+                    .is_some_and(|o| matches!(o.view, View::Home(_)))
+                {
+                    return Ok(false);
+                }
+                if self.save_light().is_err() {
+                    return self.show(panel, host, View::Warning("Light not saved"));
+                }
+                return self.home(panel, host);
+            }
             Input::Settings => {
                 return if self
                     .overlay

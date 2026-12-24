@@ -73,8 +73,6 @@ impl Pins {
             #[cfg(feature = "x4-daily")]
             spi: None,
         };
-        // SAFETY: Release only the display reset latch retained across sleep.
-        unsafe { esp!(sys::gpio_hold_dis(RESET)) }.map_err(io::Error::other)?;
         write(RESET, true)?;
         write(CLOCK, false)?;
         write(DC, false)?;
@@ -83,6 +81,8 @@ impl Pins {
             true,
             false,
         )?;
+        // SAFETY: Release only the display reset latch retained across sleep.
+        unsafe { esp!(sys::gpio_hold_dis(RESET)) }.map_err(io::Error::other)?;
         configure(1 << BUSY_N, false, false)?;
         Ok(pins)
     }
