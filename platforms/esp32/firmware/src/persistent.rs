@@ -196,6 +196,18 @@ fn exercise(app: &mut App<'_>, root: &Path, fresh: bool) -> Result<u32> {
         }
     }
 
+    use sinopia_esp32::x4::light;
+    if fresh {
+        if light::load(root)? != light::DEFAULT {
+            return Err("unexpected initial frontlight".into());
+        }
+        light::save(root, (35, 70))?;
+    }
+    if light::load(root)? != (35, 70) {
+        return Err("frontlight did not survive".into());
+    }
+    println!("LIGHT brightness=35 warmth=70");
+
     // On the second boot inspect the very first presentation, before input.
     let session = app.session();
     let reader = session.reader();

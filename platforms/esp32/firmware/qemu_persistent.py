@@ -115,8 +115,10 @@ def check_guard(work):
 def boot(work, number):
     lines = run_qemu(work, number)
     for line in lines:
-        if line.startswith(("SINOPIA ", "PERSIST ", "MEM ", "SD ", "BOOK ", "SHELF ", "INSPECT ")):
+        if line.startswith(("SINOPIA ", "PERSIST ", "MEM ", "SD ", "BOOK ", "SHELF ", "INSPECT ", "LIGHT ")):
             print(line, flush=True)
+    if [row for row in lines if row.startswith("LIGHT ")] != ["LIGHT brightness=35 warmth=70"]:
+        raise RuntimeError("missing persisted light levels")
     inspections = [line for line in lines if line.startswith("INSPECT ")]
     if inspections != (["INSPECT books=2 state=absent"] if number == 1 else []):
         raise SystemExit(f"Unexpected inspection on boot {number}\n" + "\n".join(lines[-50:]))

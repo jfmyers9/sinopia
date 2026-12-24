@@ -2,6 +2,10 @@
 //! Hosts supply mounted storage, input and a synchronous display. Sleep here
 //! retains RAM. A cold boot instead reopens the last acknowledged card save.
 pub mod input;
+pub mod light;
+
+/// Share the bundled reader font with device overlays.
+pub const UI_FONT: &[u8] = crate::FONT;
 
 use crate::{
     sdcard::{Session, ShelfLabels},
