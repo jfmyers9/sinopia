@@ -1,6 +1,12 @@
 # Feature parity by platform
 
-Round twenty-three · X4 Pro build `a1c1310` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-four in progress · Installed X4 Pro build `a1c1310` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+
+**Daily reading follow-up.** The installed build sometimes appears to
+ignore every second press. Its shelf shows five rows and incorrectly
+suggests tapping the center for a menu. [Round twenty-four](roadmap.md)
+tracks these reports, a dedicated Home screen and faster turns. Keep
+these device checks separate from the connected simulator.
 
 **The physical X4 Pro now refreshes in about 1.9 seconds, down from 6.2.**
 The [daily build](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)

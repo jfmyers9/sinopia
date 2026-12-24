@@ -24,6 +24,34 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round twenty-four · X4 Pro daily reading · in progress
+
+Base `200cc08`. The first screen on an empty or new installation should
+be Home. Show Continue Reading, time and turns for the current book,
+Library and Settings. Return directly to a saved page on wake. The
+reader reported a misleading library hint, wasted space below five
+rows and every other page press apparently going missing.
+
+| Owner | Assignment and acceptance |
+| --- | --- |
+| Reader Experience | X4 `daily/home.rs` and children. Accessible Home with a typographic cover, real book totals, touch targets and matching key navigation. |
+| Library | Portrait shelf drawing, hit testing and SD browser. Fill the height with legible rows, include an explicit Home target on daily, keep action menus and landscape intact. |
+| Hardware | Board panel driver in `x4_board.rs` and new driver modules. Prototype guarded differential turns for identified panels with full fallback and cleanup. Test failure and resync without hardware. |
+| Networking | X4 `input.rs`, board `daily.rs` input loop and new input modules. Trace consecutive presses during and after redraw. Preserve holds, reject bounce and avoid phantom turns. Document transport constraints separately. |
+| Reading Statistics | Device history and statistics. Verify time and turns across repeated Home, settings, sleep and cold resume. Keep home totals bounded and undated. |
+| Dictionaries | Device lookup and X4 dictionary tests. Check held words, cancellation and fresh input after dismissal. |
+| KOReader | Seekable manual sync adapter and tests. Exercise interrupted bounded transfers and recovery for a future on-demand device connection. |
+| Web | Browser reader and tests. Ensure shelf and reading instructions match the current screen, preserve touch and keyboard access. |
+| Kindle | Kindle host and tests. Verify repeated page turns and resume on both profiles, including failed refresh and no double counts. |
+| Integration | Daily navigation, menu, shared exports, simulator, conformance, firmware integration and device evidence. Review each branch before merging. |
+
+Check a 50-turn replay and ten sleep cycles. Measure physical latency
+against the 1.92–1.94 s full refresh baseline, with a target under 500 ms
+for ordinary turns. Check ghosting, mixed button and touch input, exact
+resume, frontlight, battery and overnight drain separately. Only integration
+may use the device after authorization. Keep Wi-Fi off for ordinary reading.
+See [physical and simulated results](parity.md#x4-pro-evidence).
+
 ## Round twenty-three · Faster, touch-first X4 Pro reading · integrated
 
 Baseline `344bd36`. The target is one tap to find the reading controls,
