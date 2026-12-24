@@ -28,6 +28,7 @@ pub enum Contact {
     #[default]
     Idle,
     Blocked,
+    Home,
     Tracking {
         id: u8,
         first: (u16, u16),
@@ -37,26 +38,29 @@ pub enum Contact {
 }
 
 impl Contact {
-    /// Status at 0x814e followed by the first eight-byte contact, if any.
+    /// Status at 0x814e followed by the contact ID and portrait point, if any.
+    /// Home (bit 4) is Back on release. A mixed key and point cancels both.
     /// The caller owns the bus, acknowledgement and monotonic clock.
     pub fn report(&mut self, bytes: &[u8], ms: u64) -> Option<Event> {
         match bytes {
             [status, ..] if status & 0x80 == 0 => return None, // no fresh sample
             [0x80, ..] => {
-                if let Self::Tracking {
-                    first, last, since, ..
-                } = core::mem::take(self)
-                {
-                    return touch::classify(
+                return match core::mem::take(self) {
+                    Self::Home => Some(button(Button::HoldMiddle)),
+                    Self::Tracking {
+                        first, last, since, ..
+                    } => touch::classify(
                         WIDTH.into(),
                         HEIGHT.into(),
                         first,
                         last,
                         ms.checked_sub(since)?,
                     )
-                    .and_then(gesture);
-                }
+                    .and_then(gesture),
+                    _ => None,
+                };
             }
+            [0x90, ..] if matches!(self, Self::Idle | Self::Home) => *self = Self::Home,
             [0x81, id, xl, xh, yl, yh, _, _, _, ..] if *id < 16 => {
                 let point = (
                     u16::from_le_bytes([*xl, *xh]),
@@ -179,6 +183,22 @@ mod tests {
             input.report(&[0x80], 60),
             Some(Event::Touch(Gesture::Swipe(Direction::Left)))
         ));
+    }
+
+    #[test]
+    fn home_waits_for_a_clean_release_and_cancels_overlapping_contacts() {
+        let mut input = Contact::default();
+        for packet in [[0x90], [0], [0x90]] {
+            assert_eq!(input.report(&packet, 10), None);
+        }
+        assert_eq!(
+            input.report(&[0x80], 1000),
+            Some(button(Button::HoldMiddle))
+        );
+        assert_eq!(input.report(&[0x80], 1010), None);
+        for packet in [&[0x90][..], &DOWN, &[0x90], &[0x80]] {
+            assert_eq!(input.report(packet, 1020), None);
+        }
     }
 
     #[test]
