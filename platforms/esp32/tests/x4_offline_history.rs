@@ -64,13 +64,91 @@ fn saved_ms(card: &Card, sessions: u64, turns: u64) -> u64 {
     totals.active_ms
 }
 
-#[test]
-fn offline_turns_belong_only_to_the_presented_book_and_passage() {
+fn two_books() -> Card {
     let card = Card::new();
     let books = card.0.join("Books");
     fs::create_dir(&books).unwrap();
     fs::write(books.join("A.epub"), EPUB).unwrap();
     another_epub(&books.join("A.epub"), &books.join("B.epub"));
+    card
+}
+
+#[test]
+fn same_book_reselection_and_power_wake_keep_one_acknowledged_turn() {
+    let card = two_books();
+    let mut panel = Panel::default();
+    let mut app = boot(&card, &mut panel);
+    let rows = app.session().shelf().unwrap().books();
+    let other = rows[0].id.unwrap();
+    let id = rows[1].id.unwrap();
+    assert_ne!(id, other);
+    let select = Touch(Tap(240, 162));
+    step(&mut app, &mut panel, select);
+    assert_eq!(app.session().reader().book_id(), id);
+    let history = card.0.join(format!("Sinopia/statistics/{id}.txt"));
+    let staged = history.with_extension("new");
+    let backup = history.with_extension("bak");
+
+    // Block the first publication through the shelf and settings checkpoint.
+    fs::create_dir_all(&staged).unwrap();
+    step(&mut app, &mut panel, NEXT);
+    let page = panel.visible;
+    let anchor = app.session().displayed().unwrap();
+    step(&mut app, &mut panel, BACK);
+    let hidden = app.session().tools().totals();
+    assert_eq!((hidden.sessions, hidden.turns), (1, 1));
+    step(&mut app, &mut panel, Sleep);
+    assert!(!history.exists());
+    fs::remove_dir(&staged).unwrap();
+    step(&mut app, &mut panel, Wake);
+    assert!(app.session().library_open());
+    let published = fs::read(&history).unwrap();
+    step(&mut app, &mut panel, select);
+    assert_eq!(app.session().tools().totals(), hidden);
+    assert_eq!(fs::read(&history).unwrap(), published);
+    assert!(!backup.exists());
+
+    for action in [SELECT, select] {
+        step(&mut app, &mut panel, BACK);
+        let shelf = app.session().shelf().unwrap();
+        assert_eq!(shelf.selected().unwrap().id, Some(id));
+        let paused = app.session().tools().totals();
+        for event in [Sleep, Sleep, NEXT, Wake, Wake, action] {
+            step(&mut app, &mut panel, event);
+        }
+        assert_eq!(app.session().reader().book_id(), id);
+        assert_eq!(app.session().displayed(), Some(anchor));
+        assert_eq!(panel.visible, page);
+        assert_eq!(app.session().tools().totals(), paused);
+        assert_eq!((paused.sessions, paused.turns), (1, 1));
+    }
+
+    step(&mut app, &mut panel, BACK);
+    step(&mut app, &mut panel, Sleep);
+    let saved = app.session().tools().totals();
+    drop(app);
+    // Cold boot between FAT renames. Only the backup is committed.
+    fs::copy(&history, &backup).unwrap();
+    fs::rename(&history, &staged).unwrap();
+    fs::write(&staged, b"partial").unwrap();
+    let mut app = boot(&card, &mut panel);
+    assert_eq!(app.session().reader().book_id(), id);
+    assert_eq!(app.session().displayed(), Some(anchor));
+    assert_eq!(app.session().tools().totals(), saved);
+    assert_eq!((saved.sessions, saved.turns), (1, 1));
+    step(&mut app, &mut panel, NEXT);
+    let after = app.session().tools().totals();
+    assert_eq!((after.sessions, after.turns), (2, 2));
+    assert!(!staged.exists());
+    step(&mut app, &mut panel, BACK);
+    step(&mut app, &mut panel, Touch(Tap(240, 90)));
+    assert_eq!(app.session().reader().book_id(), other);
+    assert_eq!(app.session().tools().totals().turns, 0);
+}
+
+#[test]
+fn offline_turns_belong_only_to_the_presented_book_and_passage() {
+    let card = two_books();
     let state = card.0.join("Sinopia");
     let mut panel = Panel::default();
     let mut app = boot(&card, &mut panel);
