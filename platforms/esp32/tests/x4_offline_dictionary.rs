@@ -6,6 +6,9 @@
 #[path = "support/card.rs"]
 mod card;
 
+#[path = "x4_offline_dictionary/daily.rs"]
+mod daily;
+
 use sinopia_core::{
     Display, Frame, Input, controls::Command, dictionary::DictionaryOverlay, touch::Gesture,
 };
