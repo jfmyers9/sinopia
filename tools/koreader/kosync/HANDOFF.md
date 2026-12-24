@@ -55,9 +55,14 @@ timeouts, cancellation, response limits and connection teardown.
   IDs remain errors. No result authorizes a write.
 
 The synchronous check uses 512-byte reads, embedded limits and zero
-chapter collection. Before the GET it validates a visible local passage
-through the end of its chapter and samples up to 12 KiB for the digest.
-An exact lookup then reads package metadata and the remote chapter.
+chapter collection. Before the GET and after a successful reply it validates
+the displayed passage through the end of its chapter and samples up to
+12 KiB for the digest per pass. Both the local book ID and the sampled
+digest must agree across an interactive approval wait, even for an empty
+reply. Exact lookup then reads package metadata and the remote chapter.
+These checks see changes through the supplied handle. The host must still
+discard results after a reader switch or path replacement that leaves
+the open handle pointing at the original file.
 Each chapter is limited to 8 MiB expanded. Pass a `Fn() -> bool` that
 returns true to cancel. The check remembers cancellation through cleanup
 and returns `Error::Transport(TransportError::Cancelled)`. It polls before
@@ -66,7 +71,11 @@ and during XPointer resolution. Share a cancellation flag with the sender
 to stop blocked network I/O. A pending file read must return before the
 next poll.
 
-Run `cargo test --locked --offline --test protocol -- compare:: seekable::large_file --nocapture`.
+Run `cargo test --locked --offline --test protocol -- compare:: x4::enrollment seekable::large_file --nocapture`.
+The [approval tests](tests/protocol/seekable/x4/enrollment.rs) use scripted
+pending steps, the real request builder and a disposable X4 FAT save.
+They cover cancellation, expiry, credentials, changed files and exact
+word ordering on one page. No real enrollment or network is involved.
 The [comparison tests](tests/protocol/compare.rs) replay recorded crengine
 positions through a synthetic sender. The large fixture below also checks
 that the comparison stays under 192 KiB of additional Rust heap.

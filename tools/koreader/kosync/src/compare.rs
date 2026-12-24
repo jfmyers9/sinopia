@@ -135,21 +135,27 @@ fn compare(
         ..EpubLimits::embedded()
     };
     let chapter = position.chapter.ok_or(Error::InvalidLocal)?;
-    // Check the local UTF-8 boundary and chapter CRC before sending anything.
-    // A read-only comparison needs neither an outbound pointer nor a spine scan.
-    let book = Publication::with_limits(xpointer::bounded(source, cancelled), limits)
-        .map_err(|_| Error::InvalidLocal)?;
-    location::excerpt(&book, position, 1).ok_or(Error::InvalidLocal)?;
-    drop(book);
-
-    let document = Document::fingerprint_at(source, cancelled)?;
-    let progress = match client.get(&document)? {
-        None => return Ok(Comparison::Missing),
-        Some(record) => record.progress,
+    // Keep only the two independent keys across interactive enrollment.
+    // Reopen metadata and verify the local chapter CRC and scalar boundary
+    // on both sides of the wait, without retaining decoder windows.
+    let identify = || -> Result<_, Error> {
+        let book = Publication::with_limits(xpointer::bounded(source, cancelled), limits)
+            .map_err(|_| Error::InvalidLocal)?;
+        location::excerpt(&book, position, 1).ok_or(Error::InvalidLocal)?;
+        let id = book.book_id();
+        drop(book);
+        Ok((Document::fingerprint_at(source, cancelled)?, id))
     };
+    let (document, book) = identify()?;
+    let progress = client.get(&document)?.map(|r| r.progress);
     drop(client);
-    let Some(pointer) = progress else {
-        return Ok(Comparison::Unmapped);
+    if identify()? != (document, book) {
+        return Err(Error::WrongDocument);
+    }
+    let pointer = match progress {
+        None => return Ok(Comparison::Missing),
+        Some(None) => return Ok(Comparison::Unmapped),
+        Some(Some(pointer)) => pointer,
     };
     let Some(remote) = xpointer::resolve_at(source, &pointer, limits, cancelled)
         .map_err(|_| Error::InvalidLocal)?

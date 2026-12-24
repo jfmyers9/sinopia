@@ -264,3 +264,6 @@ fn reflowed_fat_save_survives_seekable_review_undo_and_replacement() {
         review(service);
     }
 }
+
+#[path = "x4/enrollment.rs"]
+mod enrollment;
