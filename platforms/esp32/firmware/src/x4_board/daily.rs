@@ -4,6 +4,8 @@ use super::{power, touch};
 use sinopia_esp32::x4::daily::Host;
 use std::io;
 
+mod input;
+
 pub(super) struct Board {
     lamp: Option<power::Light>,
     touch: Option<touch::Touch>,
@@ -43,7 +45,7 @@ impl Host for Board {
 }
 
 #[cfg(not(test))]
-use super::{Bus, Panel, card::Card, idle, pins::Pins};
+use super::{Bus, Panel, card::Card, pins::Pins};
 #[cfg(not(test))]
 use sinopia_core::{Display, Frame};
 #[cfg(not(test))]
@@ -52,7 +54,6 @@ use sinopia_esp32::{
     x4::{
         Event, UI_FONT,
         daily::{Input, Reader, sleep_screen},
-        input::PageKeys,
     },
 };
 
@@ -91,9 +92,9 @@ fn report(reader: &Reader<'_>, input: &str) {
 fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Result<()> {
     let opened = panel.0.now_ms();
     let mut reader = Reader::open(card.root(), board)?;
-    let mut keys = PageKeys::default();
     reader.start(panel)?;
     touch::after_refresh(&mut board.touch);
+    let keys = input::Poller::start(input::levels);
     println!(
         "X4 daily ready touch={} light={} entries={} open_ms={}",
         board.touch.is_some(),
@@ -107,32 +108,23 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
     );
     report(&reader, "start");
     crate::memory::checkpoint("daily-ready");
-    let mut timer = idle::Idle::new(panel.0.now_ms());
     loop {
         std::thread::sleep(std::time::Duration::from_millis(Buttons::POLL_MS));
-        let (left, right) = panel.0.levels();
-        let high = panel.0.power_high();
         let now = panel.0.now_ms();
-        let key = if high {
-            keys.sample(left, right)
-        } else {
-            keys = PageKeys::default();
-            None
+        let (key, suppress) = keys.take(|| {
+            let (left, right) = panel.0.levels();
+            (left, right, panel.0.power_high())
+        });
+        let gesture = touch::sample(&mut board.touch, suppress);
+        let action = match key.or_else(|| gesture.map(Input::Reader)) {
+            Some(action) => action,
+            None if reader.loading() => Input::Reader(Event::Poll),
+            None => continue,
         };
-        let gesture = touch::sample(&mut board.touch, !high || !left || !right || key.is_some());
-        let input = key.or(gesture);
-        if input.is_some() || !left || !right {
-            timer.activity(now);
+        if gesture.is_some() {
+            keys.activity();
         }
-        let action = match timer.sample(now, high) {
-            Some(idle::Action::Sleep) => Input::Sleep,
-            Some(idle::Action::Settings) => Input::Settings,
-            None if input.is_none() && reader.loading() => Input::Reader(Event::Poll),
-            None => match input {
-                Some(event) => Input::Reader(event),
-                None => continue,
-            },
-        };
+        let reading = input::reading(&reader);
         let mut timed = Timed {
             panel,
             presented: None,
@@ -142,6 +134,7 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
         }
         if let Some((start, end)) = timed.presented {
             let done = panel.0.now_ms();
+            keys.after_refresh(reading && input::reading(&reader));
             println!(
                 "X4 step before_ms={} after_ms={} total_ms={}",
                 start.saturating_sub(now),
@@ -149,8 +142,6 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
                 done.saturating_sub(now)
             );
             touch::after_refresh(&mut board.touch);
-            keys = PageKeys::default();
-            timer.activity(done);
             report(
                 &reader,
                 match action {
