@@ -396,8 +396,8 @@ fn interrupted_validation_and_replacement_survive_cold_restarts() {
     visit(&mut reader, GREEN, |reader| {
         let mut message = DictionaryOverlay::default();
         message.message(
-            "Add matching .ifo, .idx and .dict files to the state folder. \
-            Use dictionary, dictionary2, dictionary3 or dictionary4 as the name.",
+            "Copy matching .ifo, .idx and .dict files to the Sinopia folder. \
+            Choose a free name from dictionary, dictionary2, dictionary3 or dictionary4.",
         );
         reader.finish(message);
     });
