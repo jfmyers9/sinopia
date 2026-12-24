@@ -2,6 +2,9 @@
 //! Keep the active book while browsing a bounded window of EPUB metadata.
 #[cfg(test)]
 mod checkpoint_tests;
+// The daily firmware may only write under /Sinopia.
+#[cfg(not(target_os = "espidf"))]
+pub mod import;
 mod library;
 mod tools;
 mod touch;
