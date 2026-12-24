@@ -16,23 +16,30 @@ use tests::Mock as Hardware;
 const PRODUCT: u16 = 0x8140;
 const STATUS: u16 = 0x814e;
 const POINT: u16 = 0x8150;
+const CLEAR: [u8; 3] = [0x81, 0x4e, 0];
 
 pub(super) struct Touch {
     bus: Hardware,
     contact: Contact,
 }
 
+/// Call once after a synchronous presentation, including boot and wake.
+/// Discard just the pending report. Polling until quiet could consume the
+/// first deliberate touch on the new screen.
+pub(super) fn after_refresh(touch: &mut Option<Touch>) {
+    let _ = sample(touch, true);
+}
+
 /// Drain reports even when a physical button takes priority. A contact
 /// begun during suspension must not turn a page on release after wake.
 pub(super) fn sample(touch: &mut Option<Touch>, suppress: bool) -> Option<Event> {
     let device = touch.as_mut()?;
-    match device.poll() {
-        Ok(_) if suppress => {
-            if !matches!(device.contact, Contact::Idle) {
-                device.contact = Contact::Blocked;
-            }
-            None
-        }
+    let result = if suppress {
+        device.discard_report().map(|()| None)
+    } else {
+        device.poll()
+    };
+    match result {
         Ok(event) => event,
         Err(error) => {
             println!("X4 touch disabled, using keys: {error}");
@@ -106,6 +113,25 @@ impl Touch {
             .inspect_err(|_| self.contact = Contact::Blocked)
     }
 
+    /// One status read and at most one clear. Stale coordinates are irrelevant.
+    fn discard_report(&mut self) -> io::Result<()> {
+        let mut status = [0];
+        self.bus.read(STATUS, &mut status)?;
+        if status[0] & 0x80 != 0 {
+            self.bus.write(&CLEAR)?;
+            self.contact = if status[0] == 0x80 {
+                Contact::Idle
+            } else {
+                Contact::Blocked
+            };
+        } else if !matches!(self.contact, Contact::Idle) {
+            // No new data is not a release. A finger or Home press from
+            // the previous screen must still lift before input resumes.
+            self.contact = Contact::Blocked;
+        }
+        Ok(())
+    }
+
     fn read_report(&mut self) -> io::Result<Option<Event>> {
         let mut report = [0; 10];
         self.bus.read(STATUS, &mut report[..1])?;
@@ -123,7 +149,7 @@ impl Touch {
         };
         // Clear even a damaged point. Do not deliver any gesture, including
         // release or Home, until the controller acknowledges the clear.
-        let clear = self.bus.write(&[0x81, 0x4e, 0]);
+        let clear = self.bus.write(&CLEAR);
         read?;
         clear?;
         // QY DTM2 wire order already matches portrait (x, y). Contact
