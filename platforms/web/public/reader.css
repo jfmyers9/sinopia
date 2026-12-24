@@ -154,7 +154,8 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
   flex: 1; flex-direction: column; gap: 4px; padding: 8px 2px;
   border: 1px solid var(--line); background: var(--paper); font-weight: 500;
 }
-.touch-help { color: var(--muted); margin: 10px 0 0 }
+#reading-help { color: var(--muted); margin: 0 0 12px; font-size: .9rem }
+.touch-help { display: none }
 #settings { overscroll-behavior: contain }
 #import-position-panel p { margin: 4px 0 12px }
 #position-excerpt { margin: 8px 0 16px; padding-inline-start: 12px; border-inline-start: 3px solid var(--accent); font: 18px/1.4 Georgia, serif }
@@ -196,6 +197,8 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
   nav > button, #contents { padding-inline: 5px }
 }
 @media (any-pointer: coarse) {
+  .touch-help { display: inline }
+  .key-help { display: none }
   header nav > button, #open, #contents, .arrow, #settings button,
   #tools button, #tools select, #tools input, #settings select, #settings label {
     min-height: 44px;

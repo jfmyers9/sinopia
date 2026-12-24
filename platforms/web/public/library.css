@@ -10,7 +10,24 @@
   flex-wrap: wrap;
   padding-block: 8px;
 }
-.web-library .library-now > .library-title { flex: 1 1 8rem }
+.web-library .library-continue {
+  flex: 1 1 9rem;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 7px 10px;
+  text-align: start;
+  font-size: .9rem;
+  font-weight: 600;
+  background: var(--desk);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.web-library .library-continue .library-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .web-library .library-title {
   min-width: 0;
   font: 1.18rem/1.35 Georgia, serif;

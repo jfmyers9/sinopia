@@ -142,6 +142,37 @@ test('cancelled, off-page, stale, multi-contact and out-and-back drags have no p
   await expect(page.locator('#number')).toHaveText(/^Page 2\b/);
 });
 
+test('Continue reading stays reachable and consecutive page inputs count once each', async ({ page }) => {
+  const { tap } = await reader(page);
+  await page.context().setOffline(true);
+  await tap(.5);
+  await expect(page.locator('.key-help')).toBeHidden();
+  await expect(page.locator('.touch-help')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.touch-help')).toContainText('bottom center for Library');
+  await page.locator('#tool-library').tap();
+  const dialog = page.getByRole('dialog');
+  const resume = dialog.getByRole('button', { name: 'Continue reading sea.txt' });
+  await expect(dialog.getByText('Add a copy')).toBeVisible();
+  await expect(resume).toBeInViewport({ ratio: 1 });
+  await dialog.getByRole('button', { name: 'Add current book' }).tap();
+  await expect(dialog.getByRole('button', { name: 'In library' })).toBeVisible();
+  await dialog.evaluate(el => el.scrollTop = el.scrollHeight);
+  await page.keyboard.press('Escape');
+  await tap(.5, .9);
+  await expect(dialog.getByText('Removing a copy')).toBeVisible();
+  await expect(resume).toBeInViewport({ ratio: 1 });
+  await resume.tap();
+  for (let i = 0; i < 4; i++) await tap(.85);
+  await expect(page.locator('#number')).toHaveText(/^Page 5\b/);
+  await page.keyboard.press('l');
+  await resume.press('Enter');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#number')).toHaveText(/^Page 1\b/);
+  await expect(page.locator('#library')).toBeFocused();
+  await page.keyboard.press('s');
+  await expect(dialog.locator('div:has(> dt:text-is("Page turns")) > dd')).toHaveText('8');
+});
+
 test('touch-sized controls and scrolling a BookOrbit list never acquire a book or turn a page', async ({ page }) => {
   const { tap, swipe } = await reader(page);
   let downloads = 0;

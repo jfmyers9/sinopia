@@ -47,6 +47,11 @@ reader for local reading while the host is reachable.
 
 ## Find and manage saved books
 
+Open **Library** (L) and choose **Continue reading** to return to your
+open file without reloading it. From the default text preview, this opens
+the most recently saved or opened library copy, even after an offline
+restart. Search, filter and sort leave this shortcut unchanged.
+
 Open a local EPUB or text file, choose **Library** (L), then **Add current
 book** to keep an offline copy in this browser. Search accepts up to 64
 characters. Each word can match part of the title, author or filename.

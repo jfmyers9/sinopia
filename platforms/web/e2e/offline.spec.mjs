@@ -120,12 +120,20 @@ sys.stdout.buffer.write(book.getvalue())
       const resumed = await start(true);
       await button(resumed, 'Library').click();
       await expect(rows(resumed).first()).toHaveAccessibleName(/saved\.epub/);
-      await rows(resumed).first().press('Enter');
+      const recent = resumed.getByRole('button', { name: /^Continue reading The Tide Clock.*saved\.epub/ });
+      await expect(recent).toBeInViewport({ ratio: 1 });
+      await expect(resumed.locator('#library-panel .library-hint')).toContainText('Choose a saved book');
+      await resumed.keyboard.press('Tab');
+      await expect(recent).toBeFocused();
+      await resumed.keyboard.press('Enter');
       await expect(resumed.locator('#content')).toHaveText(passage);
       await expect(resumed.locator('#size')).toHaveText(String(size + 3));
       // Read the live anchor too. A stale storage value can hide a restore
       // that snapped to the beginning of the same page.
       await button(resumed, 'Reading settings').click();
+      await expect(resumed.locator('.key-help')).toContainText('L for Library');
+      await expect(resumed.locator('.key-help')).toBeInViewport({ ratio: 1 });
+      await expect(resumed.locator('.touch-help')).toBeHidden();
       const download = resumed.waitForEvent('download');
       await button(resumed, 'Download reading position').click();
       const file = await download;
@@ -341,9 +349,14 @@ test('a missing sample and a failed offline install leave the keyboard and local
     await page.route('**/the-tide-clock.txt', route => route.abort());
     await page.goto('/');
     await expect(page.locator('#status')).toContainText('Choose Library');
+    await button(page, 'Reading settings').click();
+    await expect(page.locator('#reading-help')).toBeHidden();
+    await page.keyboard.press('Escape');
     // Fail one asset partway through installation, then retry the full batch.
     await context.route('**/reader.css', route => route.abort());
     await page.keyboard.press('l');
+    await expect(page.locator('#library-panel .library-hint')).toContainText('Close Library');
+    await expect(page.getByRole('button', { name: /^Continue reading/ })).toHaveCount(0);
     const install = button(page, 'Save reader offline');
     await install.press('Enter');
     await expect(page.locator('#offline-status')).toContainText('Could not save');

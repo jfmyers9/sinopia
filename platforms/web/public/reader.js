@@ -99,9 +99,11 @@ function openTool(key, held) {
   if (tools.open || $(key).disabled) return;
   if (key === 'library' && library.route('library') !== 'library') return;
   cancelContact();
-  // A shortcut in Settings disappears as the dialog opens. Give the
-  // browser a visible toolbar button to return focus to on dismissal.
-  if (!$('settings').hidden && key !== 'import-position' && key !== 'sync') $(key).focus();
+  // Library gestures and shortcuts have no focusable opener. Settings
+  // shortcuts disappear. Restore focus to a visible toolbar button instead.
+  if (key === 'library' || (!$('settings').hidden && key !== 'import-position' && key !== 'sync')) {
+    $(key).focus();
+  }
   activeTool = key;
   $('tool-error').hidden = true;
   $(key + '-panel').hidden = false;
@@ -618,6 +620,7 @@ function settings(open, showTools = false) {
   $('type').setAttribute('aria-expanded', open);
   if (open) {
     for (const key of shortcuts) $('tool-' + key).disabled = $(key).disabled;
+    $('reading-help').hidden = !reader || restoring;
     $('settings').scrollTop = 0;
     if (showTools) $('tool-library').scrollIntoView({ block: 'nearest' });
   }
