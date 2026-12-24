@@ -1,5 +1,5 @@
 //! Session-only BookOrbit progress check. The host performs the read and
-//! validates the calendar date only on Check. This view never starts I/O.
+//! rechecks the date and sets the clock only on Check. This view never starts I/O.
 use super::Event;
 use crate::waveshare::Button;
 use alloc::vec::Vec;
@@ -38,6 +38,7 @@ const PREFIX: &str = "https://";
 const CANCEL: usize = 6;
 const WIFI: usize = 7;
 const CHECK: usize = 8;
+const MEMORY_ERROR: &str = "Low memory. Cancel and try again.";
 
 fn secret(index: usize) -> bool {
     matches!(index, 1 | 4)
@@ -97,7 +98,7 @@ fn target(index: usize) -> Rect {
         CANCEL => Rect(20, 672, 104, 64),
         WIFI => Rect(132, 672, 132, 64),
         CHECK => Rect(272, 672, 188, 64),
-        _ => Rect(20, 100 + index * 92, 440, 84),
+        _ => Rect(20, 107 + index * 90, 440, 78),
     }
 }
 
@@ -185,7 +186,7 @@ impl Form {
                 self.focus = index;
                 let mut draft = Value::default();
                 if draft.0.try_reserve_exact(LIMIT[index]).is_err() {
-                    self.message = Some("Not enough memory to edit");
+                    self.message = Some(MEMORY_ERROR);
                     return Action::Redraw;
                 }
                 draft.0.extend_from_slice(&self.values[index].0);
@@ -238,7 +239,7 @@ impl Form {
             Key::Add(c) => {
                 if value.0.len() >= LIMIT[self.focus] {
                     editor.overflow = true;
-                    self.message = Some("Field full. Delete a character first.");
+                    self.message = Some("Field full. Delete or clear to continue.");
                     return Action::Redraw;
                 }
                 value.0.push(c);
@@ -253,16 +254,40 @@ fn invalid(index: usize, field: &str) -> Option<&'static str> {
     match index {
         0 if field.trim().is_empty() => Some("Enter a Wi-Fi name."),
         1 if field.len() < 8 => Some("Wi-Fi password needs 8–63 characters."),
-        ORIGIN if parse_origin(field).is_none() => Some("Use a DNS name like reader.test."),
+        ORIGIN if parse_origin(field).is_none() => Some("Use a name like reader.test. No path."),
         3 if field.is_empty() || field != field.trim() => {
             Some("Enter a username without outer spaces.")
         }
         4 if field.is_empty() => Some("Enter the sync password."),
-        UTC if field.len() != 12 || !field.bytes().all(|c| c.is_ascii_digit()) => {
-            Some("Enter 12 UTC digits, YYYYMMDDhhmm.")
-        }
+        UTC => utc_error(field),
         _ => None,
     }
+}
+
+// Catch typos before the host consumes the one-shot form. The firmware
+// remains responsible for checking and converting the date before TLS.
+fn utc_error(field: &str) -> Option<&'static str> {
+    if field.len() != 12 || !field.bytes().all(|c| c.is_ascii_digit()) {
+        return Some("Enter 12 digits in YYYYMMDDhhmm order.");
+    }
+    let year = field[..4].parse::<u16>().expect("four digits");
+    if !(2024..2100).contains(&year) {
+        return Some("Use a year from 2024 to 2099.");
+    }
+    let pair = |i: usize| field[i..i + 2].parse::<u8>().expect("two digits");
+    let days = match pair(4) {
+        2 => 28 + u8::from(year % 4 == 0),
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return Some("Month must be 01 to 12."),
+    };
+    if !(1..=days).contains(&pair(6)) {
+        return Some("Check the day for this month.");
+    }
+    if pair(8) > 23 || pair(10) > 59 {
+        return Some("Use UTC time from 00:00 to 23:59.");
+    }
+    None
 }
 
 /// Parse the HTTPS destination for both the editor and transport. Returns

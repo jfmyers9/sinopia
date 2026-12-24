@@ -26,10 +26,11 @@ struct Page<'a> {
 
 impl Page<'_> {
     fn summary(&mut self, form: &Form) -> io::Result<()> {
-        self.left(20, 34, 38, "BookOrbit")?;
-        self.center(383, 34, 23, "Read only")?;
-        self.outline(Rect(310, 12, 146, 44));
-        self.left(21, 76, 22, "Session only · No details saved")?;
+        self.left(20, 26, 36, "BookOrbit")?;
+        self.center(362, 26, 22, "Read-only check")?;
+        self.outline(Rect(264, 6, 196, 40));
+        self.left(21, 60, 22, "Wi-Fi only · Tailscale unavailable")?;
+        self.left(21, 87, 21, "One use · Credentials are never saved")?;
         let hints = [
             "Enter network name",
             "8–63 characters",
@@ -41,7 +42,7 @@ impl Page<'_> {
         for (i, value) in form.values.iter().enumerate() {
             let area = target(i);
             let Rect(x, y, w, h) = area;
-            self.left(x + 12, y + 21, 20, LABELS[i])?;
+            self.left(x + 12, y + 19, 20, LABELS[i])?;
             if value.0.is_empty() {
                 self.left(x + 12, y + 56, 25, hints[i])?;
             } else if secret(i) {
@@ -61,6 +62,7 @@ impl Page<'_> {
                 self.bar(x, y + h + 3, w, 1);
             }
         }
+        self.center(240, 653, 21, "Test Wi-Fi ends setup without comparing.")?;
         for (i, name) in [
             (CANCEL, "Cancel"),
             (WIFI, "Test Wi-Fi"),
@@ -70,11 +72,12 @@ impl Page<'_> {
         }
         self.center(
             240,
-            766,
+            754,
             21,
             form.message
                 .unwrap_or("Page keys move · Hold Next to select"),
-        )
+        )?;
+        self.center(240, 782, 21, "Hold Previous to cancel and clear all")
     }
 
     fn editor(&mut self, i: usize, edit: &Editor, message: Option<&str>) -> io::Result<()> {
@@ -86,9 +89,9 @@ impl Page<'_> {
         let hint = match i {
             0 => "Enter the exact network name.",
             1 => "Use 8–63 characters. Case matters.",
-            ORIGIN => "Host and optional port only. No path.",
+            ORIGIN => "Enter the host name and optional port.",
             3 => "Use your BookOrbit sync username.",
-            UTC => "Enter the current UTC date and time.",
+            UTC => "Use current UTC from a trusted clock.",
             _ => "Use your BookOrbit sync password.",
         };
         // Keep the complete destination visible before committing it.
@@ -102,7 +105,12 @@ impl Page<'_> {
                     core::str::from_utf8(chunk).expect("ASCII"),
                 )?;
             }
-            self.center(240, 274, 21, message.unwrap_or(hint))?;
+            self.center(
+                240,
+                274,
+                21,
+                message.unwrap_or("Wi-Fi must reach this host directly."),
+            )?;
         } else {
             self.left(20, 86, 22, hint)?;
             self.outline(Rect(18, 116, 444, 100));
@@ -120,17 +128,30 @@ impl Page<'_> {
             } else {
                 self.tail(36, 166, text, 28)?;
             }
-            self.center(
-                240,
-                253,
-                22,
-                message.unwrap_or(match i {
-                    UTC => "YYYYMMDDhhmm · 24-hour time",
-                    ORIGIN => "The https:// prefix is fixed.",
-                    1 | 4 => "Password hidden",
-                    _ => "Tap a key to type.",
-                }),
-            )?;
+            let (detail, help) = match i {
+                0 => (
+                    "Test Wi-Fi checks the network only.",
+                    "It needs just the Wi-Fi name and password.",
+                ),
+                1 => (
+                    "Test Wi-Fi ends this session.",
+                    "To compare progress, fill in all six fields.",
+                ),
+                ORIGIN => (
+                    "Wi-Fi must reach this host directly.",
+                    "Tailscale is unavailable in this build.",
+                ),
+                UTC => (
+                    "YYYYMMDDhhmm · 24-hour time",
+                    "Check sets the clock to verify HTTPS.",
+                ),
+                _ => (
+                    "Compare the two reading positions.",
+                    "Neither saved position will change.",
+                ),
+            };
+            self.center(240, 238, 21, detail)?;
+            self.center(240, 272, 21, message.unwrap_or(help))?;
         }
         if numeric {
             self.center(240, 405, 26, "Year · Month · Day")?;
@@ -173,7 +194,7 @@ impl Page<'_> {
                             "Space",
                             "Del",
                         ][col],
-                        _ => ["Cancel", "Clear", "Done"][col],
+                        _ => ["Discard edit", "Clear", "Done"][col],
                     };
                     self.button(rect, name, 24, selected)?;
                 }
@@ -201,7 +222,7 @@ impl Page<'_> {
             if kb.column.is_some() {
                 "Hold Previous for rows"
             } else {
-                "Hold Previous to cancel this edit"
+                "Hold Previous to discard this edit"
             },
         )
     }
