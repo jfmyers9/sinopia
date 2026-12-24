@@ -15,6 +15,7 @@ pub enum Action {
     Redraw,
     Close,
     Home,
+    BookOrbit,
     Library,
     Typography,
     Tools,
@@ -25,6 +26,7 @@ pub enum Action {
 #[derive(Default)]
 pub struct Menu {
     focus: usize,
+    connected: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -79,6 +81,27 @@ const TARGETS: [Target; 7] = [
         action: Action::Home,
     },
 ];
+// Keep the offline menu and its hit areas unchanged. When the host has
+// a review transport, the Home row shares space with BookOrbit.
+const CONNECTED: [Target; 8] = [
+    TARGETS[0],
+    TARGETS[1],
+    TARGETS[2],
+    TARGETS[3],
+    TARGETS[4],
+    TARGETS[5],
+    Target {
+        width: 224,
+        ..TARGETS[6]
+    },
+    Target {
+        x: 264,
+        width: 192,
+        action: Action::BookOrbit,
+        ..TARGETS[6]
+    },
+];
+
 const DISMISS: Target = Target {
     x: 384,
     y: 18,
@@ -88,27 +111,39 @@ const DISMISS: Target = Target {
 };
 
 impl Menu {
+    pub(crate) fn new(connected: bool) -> Self {
+        Self {
+            connected,
+            focus: 0,
+        }
+    }
+
+    fn targets(&self) -> &'static [Target] {
+        if self.connected { &CONNECTED } else { &TARGETS }
+    }
+
     pub fn draw(&self, frame: &mut Frame) -> io::Result<()> {
         if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        draw::paint(frame, TARGETS[self.focus])
+        draw::paint(frame, self.targets(), self.targets()[self.focus])
     }
 
     pub fn input(&mut self, event: Event) -> Action {
         match event {
-            Event::Touch(Gesture::Tap(x, y)) => TARGETS
+            Event::Touch(Gesture::Tap(x, y)) => self
+                .targets()
                 .iter()
                 .chain([&DISMISS])
                 .find(|target| target.contains(usize::from(x), usize::from(y)))
                 .map_or(Action::None, |target| target.action),
-            Event::Button(Button::Middle) => TARGETS[self.focus].action,
+            Event::Button(Button::Middle) => self.targets()[self.focus].action,
             Event::Button(Button::HoldMiddle) => Action::Close,
             Event::Button(Button::Page(input)) => {
                 let old = self.focus;
                 self.focus = match input {
                     Input::Previous => old.saturating_sub(1),
-                    Input::Next => (old + 1).min(TARGETS.len() - 1),
+                    Input::Next => (old + 1).min(self.targets().len() - 1),
                 };
                 if self.focus == old {
                     Action::None

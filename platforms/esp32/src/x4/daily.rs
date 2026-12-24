@@ -2,6 +2,10 @@
 //! A menu suspends reading while retaining the acknowledged frame. Deep
 //! sleep is a host effect. The next boot opens a new reader from the card.
 mod home;
+mod review;
+use super::connect;
+use alloc::boxed::Box;
+pub use review::{Check, Outcome, Reviewer};
 mod settings;
 use super::{App, Event, Result, ShelfLabels, State, UI_FONT, light, menu};
 use crate::waveshare::Button;
@@ -23,6 +27,10 @@ const LABELS: ShelfLabels = ShelfLabels {
 
 /// Hosts provide peripheral access without sharing device handles with the reader.
 pub trait Host {
+    /// Offline profiles never expose setup or request a connection.
+    fn reviewer(&mut self) -> Option<&mut dyn Reviewer> {
+        None
+    }
     fn light(&mut self, brightness: u8, warmth: u8) -> io::Result<()>;
     fn battery(&mut self) -> Option<(u8, bool)>;
     fn check_frame(&self, _pixels: &[u8]) -> io::Result<()> {
@@ -45,6 +53,9 @@ pub fn sleep_screen(host: &impl Host) -> Result<Frame> {
 enum View {
     Home(home::Home),
     Menu(menu::Menu),
+    Setup(Box<connect::Form>),
+    Checking,
+    Result(Outcome),
     Light(settings::Settings, Option<(u8, bool)>),
     Warning(&'static str),
 }
@@ -148,7 +159,11 @@ impl<'a> Reader<'a> {
     }
 
     pub fn loading(&self) -> bool {
-        self.overlay.is_none() && self.app.session().tools().loading()
+        self.checking() || (self.overlay.is_none() && self.app.session().tools().loading())
+    }
+
+    fn checking(&self) -> bool {
+        matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Checking))
     }
 
     fn save_light(&mut self) -> io::Result<()> {
@@ -196,6 +211,9 @@ impl<'a> Reader<'a> {
                 home.draw(&mut overlay.frame, title, totals.active_ms, totals.turns)?;
             }
             View::Menu(menu) => menu.draw(&mut overlay.frame)?,
+            View::Setup(form) => form.draw(&mut overlay.frame)?,
+            View::Checking => review::notice(&mut overlay.frame, None)?,
+            View::Result(result) => review::notice(&mut overlay.frame, Some(*result))?,
             View::Light(settings, battery) => settings.draw(&mut overlay.frame, *battery)?,
             View::Warning(title) => draw_list(
                 &mut overlay.frame,
@@ -320,6 +338,27 @@ impl<'a> Reader<'a> {
         use home::Action as H;
         use menu::Action as M;
         use settings::Action as L;
+        // Never access saved state, leave the overlay or drop the card
+        // while the worker may still be reading the selected EPUB.
+        if self.checking() {
+            let overlay = self.overlay.as_ref().ok_or("missing review")?;
+            let worker = host.reviewer().ok_or("review host unavailable")?;
+            match input {
+                Input::Reader(Event::Poll) => {
+                    return if let Some(outcome) = worker.poll() {
+                        self.show(panel, host, View::Result(outcome))
+                    } else {
+                        Ok(false)
+                    };
+                }
+                Input::Reader(Event::Sleep) | Input::Home | Input::Sleep => worker.cancel(),
+                Input::Reader(event) if review::dismiss(&overlay.frame, event) => {
+                    worker.cancel();
+                    return self.close(panel, host);
+                }
+                _ => return Ok(false),
+            }
+        }
         let event = match input {
             Input::Sleep | Input::Reader(Event::Sleep) => return self.sleep(panel, host),
             Input::Reader(Event::Wake) => return Ok(false),
@@ -335,6 +374,14 @@ impl<'a> Reader<'a> {
                     return self.show(panel, host, View::Warning("Light not saved"));
                 }
                 return self.home(panel, host);
+            }
+            Input::Settings
+                if self
+                    .overlay
+                    .as_ref()
+                    .is_some_and(|o| matches!(o.view, View::Setup(_) | View::Result(_))) =>
+            {
+                return Ok(false);
             }
             Input::Settings => {
                 return if self
@@ -368,9 +415,43 @@ impl<'a> Reader<'a> {
                     _ => false,
                 };
                 if open && self.plain_page() {
-                    return self.show(panel, host, View::Menu(menu::Menu::default()));
+                    let menu = menu::Menu::new(host.reviewer().is_some());
+                    return self.show(panel, host, View::Menu(menu));
                 }
                 event
+            }
+            Some(View::Checking) => return Ok(false),
+            Some(View::Result(_)) => {
+                let overlay = self.overlay.as_ref().ok_or("missing result")?;
+                return if review::dismiss(&overlay.frame, event) {
+                    self.close(panel, host)
+                } else {
+                    Ok(false)
+                };
+            }
+            Some(View::Setup(form)) => {
+                use connect::Action;
+                let check = match form.input(event) {
+                    Action::None => return Ok(false),
+                    Action::Redraw => return self.redraw(panel),
+                    Action::Close => return self.close(panel, host),
+                    Action::Wifi => Check::Wifi,
+                    Action::Check => Check::Progress,
+                };
+                let form = core::mem::take(form);
+                // Show Cancel before the first possible network operation.
+                self.show(panel, host, View::Checking)?;
+                let session = self.app.session();
+                let start = match (host.reviewer(), session.path(), session.displayed()) {
+                    (Some(worker), Some(path), Some(position)) => {
+                        worker.begin(check, form, path, position)
+                    }
+                    _ => Err(Outcome::NoBook),
+                };
+                if let Err(failure) = start {
+                    return self.show(panel, host, View::Result(failure));
+                }
+                return Ok(false);
             }
             Some(View::Home(home)) => {
                 return match home.input(event) {
@@ -410,6 +491,7 @@ impl<'a> Reader<'a> {
                     M::None => return Ok(false),
                     M::Redraw => return self.redraw(panel),
                     M::Close => return self.close(panel, host),
+                    M::BookOrbit => return self.show(panel, host, View::Setup(Box::default())),
                     M::Home => return self.home(panel, host),
                     M::Light => return self.light_panel(panel, host),
                     M::Sleep => return self.sleep(panel, host),

@@ -45,42 +45,7 @@ fn digest(s: &str) -> bool {
 }
 
 fn target<'a>(origin: &'a str, request: &'a Request) -> Option<Target<'a>> {
-    if origin.len() > 268 {
-        return None;
-    }
-    let authority = origin.strip_prefix("https://")?;
-    let authority = authority.strip_suffix('/').unwrap_or(authority);
-    let (host, port) = match authority.split_once(':') {
-        Some((host, port))
-            if !port.starts_with('0')
-                && port.len() <= 5
-                && port.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            (host, port.parse().ok()?)
-        }
-        Some(_) => return None,
-        None => (authority, 443),
-    };
-    // DNS names only. Reject userinfo, paths, escaped separators, numeric
-    // hosts, empty labels and ambiguous alternate address spellings.
-    if host.len() > 253
-        || !host.contains('.')
-        || !host
-            .rsplit('.')
-            .next()?
-            .bytes()
-            .all(|b| b.is_ascii_alphabetic())
-        || host.split('.').any(|label| {
-            !(1..=63).contains(&label.len())
-                || label.starts_with('-')
-                || label.ends_with('-')
-                || !label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
-    {
-        return None;
-    }
+    let (authority, host, port) = sinopia_esp32::x4::connect::parse_origin(origin)?;
     let document = request
         .url
         .strip_prefix("http://127.0.0.1:1/api/v1/koreader/syncs/progress/")?;

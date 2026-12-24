@@ -1,12 +1,17 @@
-//! Physical peripherals for the shared offline reader. Own each handle on
+//! Physical peripherals for the shared daily reader. Own each handle on
 //! one task and drop the reader before unmounting or arming EXT1.
 use super::{power, touch};
 use sinopia_esp32::x4::daily::Host;
 use std::io;
 
 mod input;
+#[cfg(feature = "x4-connected")]
+mod review;
 
 pub(super) struct Board {
+    // Drop (cancel and join) before the peripherals or mounted volume.
+    #[cfg(feature = "x4-connected")]
+    review: review::Worker,
     lamp: Option<power::Light>,
     touch: Option<touch::Touch>,
 }
@@ -14,6 +19,8 @@ pub(super) struct Board {
 impl Board {
     pub(super) fn open() -> Self {
         Self {
+            #[cfg(feature = "x4-connected")]
+            review: review::Worker::default(),
             lamp: power::Light::open().ok(),
             touch: touch::Touch::open().ok(),
         }
@@ -21,6 +28,11 @@ impl Board {
 }
 
 impl Host for Board {
+    #[cfg(feature = "x4-connected")]
+    fn reviewer(&mut self) -> Option<&mut dyn sinopia_esp32::x4::daily::Reviewer> {
+        Some(&mut self.review)
+    }
+
     fn light(&mut self, brightness: u8, warmth: u8) -> io::Result<()> {
         self.lamp
             .as_mut()

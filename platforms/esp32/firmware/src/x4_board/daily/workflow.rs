@@ -1,0 +1,129 @@
+//! Real portrait controls, SD session, worker, EPUB mapper and request
+//! serialization. The station and server are in-memory firmware fixtures.
+use super::super::Board;
+use sinopia_core::{Display, Frame, PixelFormat, controls::draw_list, touch::Gesture};
+use sinopia_esp32::{
+    checksum,
+    x4::{
+        Event, UI_FONT,
+        daily::{Input, Reader},
+    },
+};
+use std::{
+    fs, io,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+struct Card(PathBuf);
+impl Drop for Card {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap()
+    }
+}
+
+struct Panel(u32);
+impl Display for Panel {
+    type Error = io::Error;
+    fn present(&mut self, frame: &Frame) -> io::Result<()> {
+        self.0 = checksum(frame);
+        Ok(())
+    }
+}
+
+fn tap(x: u16, y: u16) -> Input {
+    Input::Reader(Event::Touch(Gesture::Tap(x, y)))
+}
+
+fn enter(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, index: u16, text: &str) {
+    let mut press = |input| assert!(!reader.step(panel, input, board).unwrap());
+    press(tap(190, 138 + 92 * index));
+    let keys = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_";
+    for c in text.chars() {
+        let i = keys.find(c).unwrap() as u16;
+        press(tap(32 + 46 * (i % 10), 326 + 60 * (i / 10)));
+    }
+    press(tap(396, 640));
+}
+
+#[test]
+fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
+    let card =
+        Card(std::env::temp_dir().join(format!("sinopia-board-review-{}", std::process::id())));
+    fs::create_dir(&card.0).unwrap();
+    let book = include_bytes!("../../../../../../examples/the-tide-clock.epub");
+    fs::write(card.0.join("book.epub"), book).unwrap();
+    let mut panel = Panel(0);
+    let mut board = Board::open();
+    let mut reader = Reader::open(&card.0, &mut board).unwrap();
+    reader.start(&mut panel).unwrap();
+    for input in [tap(128, 646), tap(240, 130)] {
+        reader.step(&mut panel, input, &mut board).unwrap();
+    }
+    assert!(reader.reading());
+    let page = panel.0;
+    let position = reader.app().session().displayed().unwrap();
+    let turns = reader.app().session().tools().totals().turns;
+    for input in [tap(240, 400), tap(360, 720)] {
+        reader.step(&mut panel, input, &mut board).unwrap();
+    }
+    for (i, text) in [
+        "demo",
+        "password",
+        "reader.example",
+        "fixture",
+        "fixture-pass",
+        "202612241200",
+    ]
+    .iter()
+    .enumerate()
+    {
+        enter(&mut reader, &mut panel, &mut board, i as u16, text);
+    }
+    assert!(board.review.0.is_none());
+    reader.step(&mut panel, tap(364, 708), &mut board).unwrap();
+    assert!(reader.loading());
+    let start = Instant::now();
+    while reader.loading() {
+        reader
+            .step(&mut panel, Input::Reader(Event::Poll), &mut board)
+            .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::yield_now();
+    }
+    let mut result = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();
+    result.clear();
+    draw_list(
+        &mut result,
+        UI_FONT,
+        "BookOrbit",
+        &["Server is ahead", "Resume reading"],
+        1,
+    )
+    .unwrap();
+    assert_eq!(panel.0, checksum(&result));
+    assert!(board.review.0.is_none());
+    reader.step(&mut panel, tap(240, 448), &mut board).unwrap();
+    assert!(reader.reading());
+    assert_eq!(panel.0, page);
+    assert_eq!(reader.app().session().displayed(), Some(position));
+    assert_eq!(reader.app().session().tools().totals().turns, turns);
+    assert_eq!(fs::read(card.0.join("book.epub")).unwrap(), book);
+    assert!(!card.0.join("Sinopia/bookorbit.origin").exists());
+
+    // Even a completed job must be discarded if Power wins before Poll.
+    for input in [tap(240, 400), tap(360, 720)] {
+        reader.step(&mut panel, input, &mut board).unwrap();
+    }
+    enter(&mut reader, &mut panel, &mut board, 0, "demo");
+    enter(&mut reader, &mut panel, &mut board, 1, "password");
+    reader.step(&mut panel, tap(184, 710), &mut board).unwrap();
+    assert!(reader.loading() && board.review.0.is_some());
+    assert!(reader.step(&mut panel, Input::Sleep, &mut board).unwrap());
+    assert!(board.review.0.is_none());
+    drop(reader);
+    let mut resumed = Reader::open(&card.0, &mut board).unwrap();
+    resumed.start(&mut panel).unwrap();
+    assert_eq!(panel.0, page);
+    assert_eq!(resumed.app().session().displayed(), Some(position));
+}

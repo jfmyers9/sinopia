@@ -1,11 +1,11 @@
-use super::{Action, DISMISS, TARGETS, Target, UI_FONT};
+use super::{Action, DISMISS, Target, UI_FONT};
 use sinopia_core::{Frame, PixelFormat, TextReader, TextStyle, View};
 use std::io;
 
 const BLACK: u8 = 0;
 const WHITE: u8 = 255;
 
-pub(super) fn paint(frame: &mut Frame, focus: Target) -> io::Result<()> {
+pub(super) fn paint(frame: &mut Frame, targets: &[Target], focus: Target) -> io::Result<()> {
     // TextReader clears its destination. Reuse one 3,024-byte line buffer
     // for every caption instead of allocating another portrait frame.
     let mut page = Page {
@@ -19,7 +19,7 @@ pub(super) fn paint(frame: &mut Frame, focus: Target) -> io::Result<()> {
         DISMISS.y + DISMISS.height / 2,
     );
     page.bar(24, 99, 432, 2);
-    for target in TARGETS {
+    for &target in targets {
         page.control(target)?;
     }
     // Visual focus changes only the two targets involved in a move.
@@ -52,7 +52,14 @@ impl Page<'_> {
             Action::Home => {
                 self.chevron(x + 26, cy, false);
                 self.text(x + 49, cy, 30, "Home")?;
+                if width < 432 {
+                    self.bar(x + width + 7, y + 5, 2, height - 10);
+                    return Ok(());
+                }
                 return self.text(x + 193, cy, 23, "Book · Stats · Settings");
+            }
+            Action::BookOrbit => {
+                return self.text(x + 20, cy, 32, "BookOrbit");
             }
             Action::Library => {
                 self.books(cx, cy);

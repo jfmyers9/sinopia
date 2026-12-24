@@ -63,6 +63,22 @@ pub(super) fn run<T>(
 pub(super) fn get(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> {
     let (a, b, c) = TRACE.get();
     TRACE.set((a, b + 1, c));
+    // The board workflow test runs the actual comparison worker and sends
+    // the bundled Tide Clock fingerprint through the same HTTP encoder.
+    if target.host == "reader.example" && target.port == 443 {
+        assert_eq!(target.document, "cb7cb42d05988b4a87504f2163a6af36");
+        assert_eq!(target.user, "fixture");
+        assert_eq!(target.key, "ca65c9472573cc381b190e5764039326");
+        let body = r#"{"document":"cb7cb42d05988b4a87504f2163a6af36","percentage":0.0,"progress":"/body[1]/DocFragment[3]/body[1]/h1[1]/text()[1].0"}"#;
+        let message = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let mut stream = Fixture::new(message.as_bytes());
+        let reply = http::exchange(&mut stream, target, budget)?;
+        assert!(stream.sent.starts_with(b"GET /api/v1/koreader/syncs/progress/cb7cb42d05988b4a87504f2163a6af36 HTTP/1.1\r\nHost: reader.example\r\n"));
+        return Ok(reply);
+    }
     assert_eq!((target.host, target.port), ("reader.example", 8443));
     let mut stream = Fixture::new(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
     let response = http::exchange(&mut stream, target, budget)?;
