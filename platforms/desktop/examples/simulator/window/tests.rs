@@ -444,3 +444,17 @@ fn a_full_input_queue_keeps_the_first_eight_presses_and_accepts_more_after_drain
 }
 
 mod contacts;
+
+#[test]
+fn daily_has_dedicated_home_and_power() {
+    for (key, input) in [
+        (LogicalKey::Named(NamedKey::Home), Key::Home),
+        (LogicalKey::Character("p".into()), Key::Power),
+    ] {
+        assert_eq!(
+            keyboard(Device::X4Daily, &key, false),
+            Some(Action::Press(input))
+        );
+        assert_eq!(keyboard(Device::X4Pro, &key, false), None);
+    }
+}

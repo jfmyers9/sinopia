@@ -39,7 +39,9 @@ pub enum Contact {
 
 impl Contact {
     /// Status at 0x814e followed by the contact ID and portrait point, if any.
-    /// Home (bit 4) is Back on release. A mixed key and point cancels both.
+    /// Home (bit 4) emits the legacy Back code on release. The daily
+    /// profile routes this through Input::from_touch before merging keys.
+    /// A mixed key and point cancels both.
     /// The caller owns the bus, acknowledgement and monotonic clock.
     pub fn report(&mut self, bytes: &[u8], ms: u64) -> Option<Event> {
         match bytes {

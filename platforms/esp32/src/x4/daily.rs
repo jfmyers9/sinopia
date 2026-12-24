@@ -235,7 +235,7 @@ impl<'a> Reader<'a> {
                 || session.tools().active()
                 || session.screen().menu_open();
             if switching && nested {
-                // Both surfaces hide the book. Cancel the old modal without
+                // Home hides the modal. Cancel it without
                 // flashing a page or reporting a spurious reading interval.
                 self.app.session.dismiss_hidden_modal(&self.app.frame)?;
             }
@@ -340,7 +340,7 @@ impl<'a> Reader<'a> {
                 return if self
                     .overlay
                     .as_ref()
-                    .is_some_and(|o| !matches!(o.view, View::Home(_)))
+                    .is_some_and(|o| matches!(o.view, View::Light(..) | View::Warning(_)))
                 {
                     self.close(panel, host)
                 } else {

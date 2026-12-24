@@ -311,6 +311,17 @@ card without the test marker. It never formats the card. Sinopia reads
 EPUBs in place and saves only under `/Sinopia`. Flash recovery does not
 restore SD contents. Leave the card in place while the reader is running.
 
+These controls apply to the updated daily and fast builds. The original
+round 24 build uses a short Power press for settings and a hold for sleep.
+
+| Control | While awake | While sleeping |
+| --- | --- | --- |
+| Top Reset | Hardware restart. Use only if stuck. Unsaved changes can be lost. | Restarts the board. Leave both page keys released. |
+| Top-right Power | Press and release once to save and sleep. Longer presses do the same. | Press once to wake. |
+| Side keys | Previous and Next turn pages or move focus up and down. Hold Previous for Back or Next to select. | Leave both released. |
+| Home pad below the screen | Go straight to Home. A second tap stays there. | Inactive |
+| Touchscreen | Tap visible controls. In a book, tap the center for the reading menu. | Inactive |
+
 **Home.** On first use, tap **Library** to browse the card. Tap a row
 to read or hold it for actions. Previous and Next below the list change
 pages. Tap Home at the top left to leave the shelf. The current book’s
@@ -321,25 +332,27 @@ to go back. On startup, an available saved book reopens directly.
 **While reading**, tap the left or right third to turn or swipe horizontally.
 Tap the center for the [reading menu](src/x4/menu.rs). Choose Home,
 Library, Text & layout, Reading tools, Frontlight & battery, Sleep or
-Resume. The × closes the menu. Top center opens tools and bottom center
-opens Library. [Try the same controls on your desktop](../../docs/simulator.md#try-the-x4-pro-daily-firmware-controls).
+Resume. The × closes the menu. On the page, top center opens tools and
+lower center opens Library. The separate pad below the page goes Home.
+[Try the same controls on your desktop](../../docs/simulator.md#try-the-x4-pro-daily-firmware-controls).
 
 **Frontlight and battery.** The frontlight illuminates the page in dim
-rooms. Tap Settings on Home, Frontlight & battery in the menu or briefly
-press Power. Tap halfway along Brightness for 50%. Warmth shifts the
-light from cool white to amber. Tap Power again or choose Close to
-return. Battery appears only after a valid gauge reading. The frontlight
-starts off. Close or sleep to save changes.
+rooms. Choose Settings on Home or Frontlight & battery in the reading
+menu. Tap halfway along Brightness for 50%. Warmth shifts the light from
+cool white to amber. Close, Home and sleep save changes. Battery appears
+only after a valid gauge reading. The frontlight starts off.
 
-**Sleep.** Choose Sleep or hold Power for at least 0.8 seconds and
-release. Inactivity requests sleep after 15 minutes. Wait for Sleeping,
-then press Power. Keep both page keys released during wake. Check the
-passage, type and light.
+**Sleep.** Use Power or choose Sleep. Inactivity also requests sleep
+after 15 minutes. Wait for the Sleeping refresh to finish, then press
+top-right Power with both page keys released. The reader reopens the
+saved passage. A save warning keeps it awake. To check battery operation,
+repeat the sequence with USB disconnected throughout. Reconnecting USB
+can start the board and cannot establish whether Power woke it.
 
-**Button shortcuts.** Tap Previous or Next to turn a page or move focus.
-Hold Next for about a second and release to select, edit or open the
-reading menu. Hold Previous or use the Home sensor to leave a book or
-the shelf for Home, or go back within a menu. Hold both keys for actions.
+**Button shortcuts.** Hold Next for about a second and release to select,
+edit or open the reading menu. Hold Previous to go back one level, return
+Home from the shelf or page, or continue the book from Home. Hold both
+keys for book actions on the shelf or reading tools on the page.
 
 The shelf checks `/Books` first, then the card root and conventional
 folders such as `/eBooks`, `/EPUB`, `/EPUBs`, `/Library` and `/Documents`.
@@ -458,7 +471,12 @@ or binary is linked.
   a tap on the next screen.
 - [Frontlight](firmware/src/x4_board/power.rs) channels on GPIO8 and
   GPIO9 share one 10-bit brightness budget at 25 kHz. Power on GPIO3 is
-  the active-low EXT1 wake source. The shared touch bus reads the CW2017
+  the only active-low EXT1 wake source. Keep the RTC pull-up powered.
+  The daily firmware drives the GPIO1 battery latch high before probing
+  peripherals and holds it through sleep. Separate holds keep touch and
+  card gates inactive and panel reset high. A deep-sleep reset with
+  EXT1 mask `0x8` logs `power_wake=true`. A cold boot cannot prove wake.
+  The shared touch bus reads the CW2017
   gauge and checks charge status on GPIO21 when settings open.
 - Active-low page keys use pull-ups on GPIO0 (previous) and GPIO7 (next).
   GPIO0 is a boot strap. Keep it released during reset. The daily

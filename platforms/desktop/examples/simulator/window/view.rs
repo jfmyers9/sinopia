@@ -14,8 +14,8 @@ const DAILY: &[Button] = &[
     (Key::Down, "Next", 5),
     (Key::Back, "Back", 5),
     (Key::Menu, "Light", 5),
-    (Key::Sleep, "Sleep", 5),
-    (Key::Wake, "Wake", 5),
+    (Key::Home, "Home", 5),
+    (Key::Power, "Power", 5),
 ];
 const SD: &[Button] = &[
     (Key::Up, "Prev", 6),

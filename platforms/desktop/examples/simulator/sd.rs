@@ -26,7 +26,13 @@ const SHELF: ShelfLabels = ShelfLabels::BUTTONS;
 fn button(key: Key) -> Button {
     match key {
         Key::Touch(_) => unreachable!("route gestures before buttons"),
-        Key::Text(_) | Key::Erase | Key::Connect | Key::Sleep | Key::Wake => {
+        Key::Home
+        | Key::Power
+        | Key::Text(_)
+        | Key::Erase
+        | Key::Connect
+        | Key::Sleep
+        | Key::Wake => {
             unreachable!("handled by the simulator host")
         }
         Key::Up | Key::Left => Button::Page(Input::Previous),

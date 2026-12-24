@@ -10,7 +10,13 @@ mod tests;
 fn input(key: Key) -> Event {
     Event::Command(match key {
         Key::Touch(gesture) => return Event::Touch(gesture),
-        Key::Text(_) | Key::Erase | Key::Connect | Key::Sleep | Key::Wake => {
+        Key::Home
+        | Key::Power
+        | Key::Text(_)
+        | Key::Erase
+        | Key::Connect
+        | Key::Sleep
+        | Key::Wake => {
             unreachable!("handled by the simulator host")
         }
         Key::Up => Command::Up,

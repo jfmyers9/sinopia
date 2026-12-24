@@ -151,14 +151,22 @@ pub(crate) fn daily(
     let mut awake = Some(boot(&mut host, &mut panel)?);
     for key in keys {
         let Some(reader) = &mut awake else {
-            if key == Key::Wake {
+            if matches!(key, Key::Wake | Key::Power) {
                 awake = Some(boot(&mut host, &mut panel)?);
             }
             continue;
         };
         let action = match key {
             Key::Wake => continue,
-            Key::Sleep => Input::Sleep,
+            Key::Home => {
+                let mut pad = input::Contact::default();
+                pad.report(&[0x90], 0);
+                let Some(event) = pad.report(&[0x80], 100) else {
+                    continue;
+                };
+                Input::from_touch(event)
+            }
+            Key::Power | Key::Sleep => Input::Sleep,
             Key::Menu => Input::Settings,
             Key::Touch(g) => Input::Reader(Event::Touch(g)),
             Key::Connect | Key::Text(_) | Key::Erase => {

@@ -48,6 +48,15 @@ release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
+**Controls follow-up, host and build only.** The installed round 24
+reader appeared to wake on USB connection but failed to respond to
+Power. The new firmware asserts the battery latch early and holds it
+through sleep. [Daily replay](../tests/conformance/x4_daily.py) checks
+the Home pad from menus and the shelf, a new process without sleep,
+and Power sleep and resume. Confirm on battery with USB disconnected
+throughout. On a separate wired run, check for `power_wake=true` and
+the saved page. A startup after connecting the cable is inconclusive.
+
 **Round 24 · `e727b6e`.** The [timed host test](../platforms/esp32/firmware/src/x4_board/daily/input/tests.rs)
 places the second key press during, across or immediately after a 2.08 s
 step. The previous foreground loop missed every second press. A 10 ms

@@ -52,6 +52,8 @@ pub enum Key {
     Right,
     Select,
     Back,
+    Home,
+    Power,
     Menu,
     Sleep,
     Wake,
@@ -70,6 +72,8 @@ impl std::fmt::Debug for Key {
             Self::Left => "Left",
             Self::Right => "Right",
             Self::Select => "Select",
+            Self::Home => "Home",
+            Self::Power => "Power",
             Self::Back => "Back",
             Self::Menu => "Menu",
             Self::Sleep => "Sleep",
@@ -111,6 +115,7 @@ cargo run --locked -p sinopia --example simulator -- [OPTIONS]
 
   --device x4-pro|x4-daily|waveshare|pw5|pw6    Default x4-pro
   x4-daily opens Home or the saved book. Tap page center for the menu.
+  Use Home for the bottom pad and P for Power (script keys home and power).
   M opens light settings. S sleeps and W reopens the card from disk.
   --root DIR                           Virtual card, default target/simulator/<device>
   --book FILE.epub                     Import a copy of a local book

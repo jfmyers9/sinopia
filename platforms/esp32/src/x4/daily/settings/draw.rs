@@ -16,7 +16,7 @@ pub(crate) fn sleeping(frame: &mut Frame) -> io::Result<()> {
     page.disk(240, 328, 49, INK);
     page.disk(261, 312, 44, PAPER);
     page.text(166, 435, 40, "Sleeping", false)?;
-    page.text(74, 493, 24, "Press top-right Power to wake", false)?;
+    page.text(95, 493, 24, "Press top-right Power to wake", false)?;
     page.text(196, 733, 27, "Sinopia", false)
 }
 

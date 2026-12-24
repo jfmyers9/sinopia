@@ -88,6 +88,44 @@ class Daily(unittest.TestCase):
         self.assertEqual((self.state / f"{ID}.position").read_text(), "2:1:0")
         self.assertEqual((self.state / f"statistics/{ID}.txt").read_text().split()[3], "1")
 
+    def test_light_shortcut_matches_reading_menu(self):
+        frames = self.capture("light", [LIBRARY, OPEN, MENU, LIGHT, CLOSE, MENU, "menu", CLOSE])
+        self.assertEqual(len(frames), 9)
+        self.assertEqual(frames[4], frames[7])
+        self.assertTrue(frames[2] == frames[5] == frames[8])
+
+    def test_restart_without_sleep_uses_last_saved_page(self):
+        # A fresh process checks startup from the card without an orderly
+        # sleep request. This cannot simulate a reset during an SD write.
+        frames = self.capture("before", [LIBRARY, OPEN, "right", MENU, TYPE, tap(350, 304)])
+        self.assertEqual(self.capture("restart", []), [frames[3]])
+        self.assertFalse((self.state / f"sizes/{ID}.txt").exists())
+
+    def test_home_pad_and_power_are_global(self):
+        frames = self.capture("controls", [
+            "home", LIBRARY, OPEN, "right", MENU, "home", "home",
+            CONTINUE, MENU, LIGHT, tap(240, 250), "home", CONTINUE,
+            "power", "home", "right", MENU, "power",
+        ])
+        # Home on Home is inert. Only Power can leave sleep.
+        self.assertEqual(len(frames), 14)
+        self.assertTrue(frames[3] == frames[6] == frames[11] == frames[13])
+        self.assertEqual(frames[5], frames[10])
+        self.assertNotEqual(frames[12], frames[13])
+        self.assertEqual((self.state / "frontlight.txt").read_text().split()[1], "50")
+        self.assertEqual((self.state / f"statistics/{ID}.txt").read_text().split()[3], "1")
+
+    def test_home_exits_modals_without_intermediate_refresh_or_apply(self):
+        frames = self.capture("modals", [
+            LIBRARY, OPEN, MENU, TYPE, tap(350, 304), "home", CONTINUE,
+            MENU, TYPE, "home", LIBRARY, "hold:240,130", "home", CONTINUE,
+            tap(240, 40), "home", LIBRARY, "hold:240,130", "home", LIBRARY,
+        ])
+        self.assertEqual(len(frames), 21)
+        self.assertTrue(frames[2] == frames[7] == frames[14])
+        self.assertTrue(frames[11] == frames[17] == frames[20])
+        self.assertFalse((self.state / f"sizes/{ID}.txt").exists())
+
     def test_fifty_consecutive_turns_and_ten_cold_wakes(self):
         # Use only two known pages. Compare every acknowledged frame to an
         # independent reference pair, so a dropped or doubled input is visible.

@@ -715,7 +715,10 @@ between. On a sleep request the shared reader retries outstanding writes
 for the acknowledged passage and type, checks the selected book and
 saves any changed light levels. Failure opens a warning. On success the
 host drops the reader. The board checks unmount, releases the peripherals,
-displays the sleep screen and arms Power on GPIO3. Wake and rejected sleep
+displays the sleep screen and arms Power on GPIO3. GPIO1 holds the
+battery latch high from startup through deep sleep. The daily host maps
+the GT911 Home report separately from held Previous before combining
+touch and key input. Wake and rejected sleep
 both reopen the card. The simulator recreates the reader on Wake, with
 no physical rail, battery or timing model.
 

@@ -14,12 +14,16 @@ of the page and choose **Home** to see the current book, reading time
 and page turns. Tap the jacket or **Continue reading** to resume.
 
 Choose **Settings** on Home or **Frontlight & battery** in the reading
-menu. Try 50% brightness, change Warmth and choose **Close**. Select
-**Sleep**, then **Wake**. The simulator creates a fresh reader and
+menu. Try 50% brightness, change Warmth and choose **Close**. Click
+**Power** once to sleep and again to wake. The simulator creates a fresh reader and
 reopens the saved passage. It stores light settings, but cannot model
 physical light output, battery use or panel timing.
 
-Use **M** for settings, **S** for sleep and **W** for wake. After building,
+**Home** simulates the pad below the screen. It always goes Home while
+awake. **Esc** simulates holding Previous for Back. **Enter** simulates
+holding Next to select. **P** is Power. The script equivalents are
+`home`, `back`, `select` and `power`. The simulator also accepts **M** for
+settings, **S** for sleep and **W** for wake. After building,
 run `python3 -B tests/conformance/x4_daily.py -v` for the [offline replay](../tests/conformance/x4_daily.py).
 It compares the page on every turn and wake, checks Home and shelf
 navigation, and injects failed saves and a rejected turn.

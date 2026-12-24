@@ -106,6 +106,10 @@ fn keyboard(device: Device, key: &LogicalKey, editing: bool) -> Option<Action> {
         LogicalKey::Named(NamedKey::ArrowLeft) => Key::Up,
         LogicalKey::Named(NamedKey::ArrowRight) => Key::Down,
         LogicalKey::Named(NamedKey::Enter) => Key::Select,
+        LogicalKey::Named(NamedKey::Home) if device == Device::X4Daily => Key::Home,
+        LogicalKey::Character(c) if device == Device::X4Daily && c.eq_ignore_ascii_case("p") => {
+            Key::Power
+        }
         LogicalKey::Named(NamedKey::Escape) => Key::Back,
         LogicalKey::Named(NamedKey::Backspace | NamedKey::Delete) if editing => Key::Erase,
         // Never fall through to a shortcut when a field has keyboard focus.
@@ -162,7 +166,7 @@ fn title(device: Device, editing: bool) -> String {
         "Arrows"
     };
     if device == Device::X4Daily {
-        return "Sinopia · Offline X4 Pro   M light · S sleep · W wake · Q quit".into();
+        return "Sinopia · Offline X4 Pro   Home · P power · M light · Q quit".into();
     }
     if device == Device::X4Pro {
         return format!("Sinopia · x4-pro   {navigation} · S sleep · W wake · M tools · Q quit");
