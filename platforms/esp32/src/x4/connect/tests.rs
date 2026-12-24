@@ -229,7 +229,7 @@ fn full_fields_render_and_overflow_cannot_silently_submit() {
         let start = if i == ORIGIN { PREFIX.len() } else { 0 };
         for j in start..limit {
             let c = match i {
-                UTC => b'1',
+                UTC => b"202611111111"[j],
                 ORIGIN if j % 50 == 0 => b'.',
                 _ => b'W',
             };
@@ -300,4 +300,106 @@ fn blank_input_and_key_focus_keep_the_form_drawable() {
     assert_eq!(f.input(tap(479, 799)), Action::None);
     assert_eq!(f.input(Event::Touch(Gesture::Hold(366, 704))), Action::None);
     assert_eq!(f.input(tap(198, 704)), Action::Redraw);
+}
+
+#[test]
+fn setup_messages_fit_the_portrait_panel() {
+    let mut f = Form::default();
+    let mut screen = frame();
+    f.message = Some(MEMORY_ERROR);
+    f.draw(&mut screen).unwrap();
+    for (i, text) in [
+        "local",
+        "12345678",
+        "a.test",
+        "user",
+        "secret",
+        "202402291200",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        advance(&mut f, tap(366, 704));
+        assert_eq!(f.focus, i);
+        assert!(f.message.is_some());
+        f.draw(&mut screen).unwrap();
+        type_text(&mut f, i as u16, text);
+        f.draw(&mut screen).unwrap();
+        advance(&mut f, DONE);
+    }
+    for event in [NEXT, NEXT, NEXT] {
+        advance(&mut f, event);
+        f.draw(&mut screen).unwrap();
+    }
+}
+
+#[test]
+fn correct_invalid_utc_before_losing_the_one_shot_form() {
+    for valid in ["202401010000", "202402291230", "209912312359"] {
+        assert_eq!(utc_error(valid), None);
+    }
+    let mut screen = frame();
+    let mut f = Form::default();
+    for (i, value) in [
+        (0, "local"),
+        (1, "12345678"),
+        (2, "a.test"),
+        (3, "user"),
+        (4, "secret"),
+    ] {
+        type_text(&mut f, i, value);
+        advance(&mut f, DONE);
+    }
+    for invalid in [
+        "202301010000",
+        "210001010000",
+        "202413010000",
+        "202404310000",
+        "202401012400",
+        "202401012360",
+        "202502290000",
+    ] {
+        type_text(&mut f, 5, invalid);
+        advance(&mut f, DONE);
+        assert!(f.message.is_some());
+        assert_eq!(f.input(tap(366, 704)), Action::None);
+        f.draw(&mut screen).unwrap();
+        advance(&mut f, BACK);
+        assert_eq!(f.utc(), "");
+    }
+    type_text(&mut f, 5, "202402291260");
+    advance(&mut f, DONE);
+    // Select Delete twice, correct the minutes, then choose Done by key.
+    for event in [
+        NEXT, SELECT, NEXT, SELECT, SELECT, SELECT, SELECT, SELECT, PREV, SELECT, PREV, SELECT,
+    ] {
+        advance(&mut f, event);
+    }
+    assert_eq!(f.utc(), "202402291211");
+    assert_eq!(f.input(tap(366, 704)), Action::Check);
+}
+
+#[test]
+fn leaving_setup_clears_both_passwords_and_any_draft() {
+    let mut blank = frame();
+    Form::default().draw(&mut blank).unwrap();
+    for exit in [tap(74, 704), BACK, Event::Sleep] {
+        let mut f = Form::default();
+        for (i, value) in [(1, "12345678"), (4, "secret"), (5, "202406301205")] {
+            type_text(&mut f, i, value);
+            advance(&mut f, DONE);
+        }
+        type_text(&mut f, 4, "draft");
+        if exit != Event::Sleep {
+            advance(&mut f, if exit == BACK { BACK } else { tap(86, 640) });
+            assert_eq!(f.fields().4, "secret");
+        }
+        assert_eq!(f.input(exit), Action::Close);
+        assert!(f.edit.is_none());
+        assert_eq!(f.fields(), ("", "", "", "", ""));
+        assert_eq!(f.utc(), "");
+        let mut cleared = frame();
+        f.draw(&mut cleared).unwrap();
+        assert!(blank.pixels() == cleared.pixels());
+    }
 }
