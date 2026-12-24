@@ -11,7 +11,7 @@ use history::Tracker;
 use lexicon::Lexicon;
 use menu::Panel;
 use sinopia_core::{
-    BookId, Frame, ReadingPosition, TextError, TextReader,
+    BookId, Frame, ReadingPosition, TextError, TextReader, View,
     controls::{Cause, Change, Command, ReadingEvent},
     dictionary::DictionaryOverlay,
     touch::Gesture,
@@ -209,8 +209,14 @@ impl Tools {
             Panel::Closed => Ok(false),
             Panel::Dictionary => self.overlay.draw(reader, frame, font),
             panel => {
+                // A hold selects the word before choosing a source or
+                // checking its index. Paint that selection in the same
+                // frame as the panel, with no intermediate page refresh.
+                if !self.overlay.draw(reader, frame, font)? {
+                    reader.render(frame);
+                }
                 panel.draw(
-                    reader,
+                    self.overlay.selected_word(reader),
                     frame,
                     font,
                     &self.tracker.totals(),

@@ -4,7 +4,7 @@ use crate::{
     lexicon::{Lexicon, Load},
 };
 use sinopia_core::{
-    Frame, TextError, TextReader, View,
+    Frame, TextError,
     controls::{Command, draw_list},
     dictionary::{SlotPicker, SlotSelection},
     touch::{Direction, Gesture, list_row},
@@ -108,14 +108,13 @@ impl Panel {
 
     pub(super) fn draw(
         self,
-        reader: &TextReader<'_>,
+        held_word: Option<&str>,
         frame: &mut Frame,
         font: &[u8],
         totals: &Totals,
         activity: Activity,
         saved: bool,
     ) -> Result<(), TextError> {
-        reader.render(frame);
         match self {
             Self::Menu(i) => draw_list(frame, font, "Reading tools", &TOOLS, i),
             Self::Statistics | Self::Session => {
@@ -151,7 +150,14 @@ impl Panel {
             }
             // Validation is indeterminate. Back is handled by Tools, and
             // another Select must not accidentally cancel the lookup.
-            Self::Loading(_) => draw_list(frame, font, "Dictionary", &LOADING, 1),
+            Self::Loading(_) => {
+                // The panel may cover the selection. Borrow the word for
+                // its title, bounded by StarDict's 255-byte headword limit.
+                let title = held_word
+                    .filter(|word| word.len() <= 255)
+                    .unwrap_or("Dictionary");
+                draw_list(frame, font, title, &LOADING, 1)
+            }
             _ => Ok(()),
         }
     }
@@ -224,7 +230,7 @@ mod tests {
     use super::*;
     use Command::{Back, Down, Left, Right, Select, Turn, Up};
     use Panel::*;
-    use sinopia_core::{Input, PixelFormat, TextStyle, controls::Change};
+    use sinopia_core::{Input, PixelFormat, TextReader, TextStyle, View, controls::Change};
 
     const FONT: &[u8] = sinopia_fonts::SERIF;
     fn chooser(row: usize) -> Panel {
@@ -340,15 +346,14 @@ mod tests {
     fn rejects_unusable_panels_and_fonts() {
         let mut small = Frame::new(100, 100, 10_000).unwrap();
         let mut panel = Frame::new(480, 800, 384_000).unwrap();
-        let reader = TextReader::new("Page", FONT, &small, TextStyle::new(12)).unwrap();
         let activity = Activity::default();
         for state in [Menu(0), Statistics, Session, Loading(Load::Slot(0))] {
             assert_eq!(
-                state.draw(&reader, &mut small, FONT, &sample(), activity, true),
+                state.draw(None, &mut small, FONT, &sample(), activity, true),
                 Err(TextError::PageTooSmall)
             );
             assert_eq!(
-                state.draw(&reader, &mut panel, &[], &sample(), activity, true),
+                state.draw(None, &mut panel, &[], &sample(), activity, true),
                 Err(TextError::InvalidFont)
             );
         }
@@ -545,8 +550,9 @@ mod tests {
                         turns: totals.turns,
                         active_ms: totals.active_ms,
                     };
+                    reader.render(&mut frame);
                     panel
-                        .draw(&reader, &mut frame, FONT, &totals, activity, saved)
+                        .draw(None, &mut frame, FONT, &totals, activity, saved)
                         .unwrap();
                     check_rows(&frame, count, focus);
                     assert_eq!(frame.pixels().as_ptr(), pixels);
