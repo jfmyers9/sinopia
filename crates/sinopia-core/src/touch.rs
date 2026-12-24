@@ -128,6 +128,38 @@ pub fn library_row(frame: &Frame, count: usize, x: u16, y: u16) -> Option<usize>
     (i < count).then_some(i)
 }
 
+/// Fixed five-slot portrait library. The host handles Home independently.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShelfTarget {
+    Home,
+    Row(usize),
+    Page(Input),
+}
+
+pub(crate) const ROW_TOP: usize = 68;
+pub(crate) const ROW_PITCH: usize = 124;
+pub(crate) const PAGER_TOP: usize = 732;
+
+/// Logical 480 × 800 coordinates. The caller filters unoccupied rows and
+/// disabled directions. Header, rows and pager have disjoint hit areas.
+pub fn portrait_shelf(x: u16, y: u16) -> Option<ShelfTarget> {
+    let (x, y) = (usize::from(x), usize::from(y));
+    if x < 112 && y < 64 {
+        return Some(ShelfTarget::Home);
+    }
+    if (12..468).contains(&x) && (ROW_TOP..ROW_TOP + 5 * ROW_PITCH).contains(&y) {
+        return Some(ShelfTarget::Row((y - ROW_TOP) / ROW_PITCH));
+    }
+    if (PAGER_TOP..PAGER_TOP + 64).contains(&y) {
+        return match x {
+            12..=147 => Some(ShelfTarget::Page(Input::Previous)),
+            332..=467 => Some(ShelfTarget::Page(Input::Next)),
+            _ => None,
+        };
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
