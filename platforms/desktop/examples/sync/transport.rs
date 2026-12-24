@@ -517,6 +517,7 @@ pub(crate) mod tests {
     fn refuses_redirects_preserves_statuses_and_never_replays_a_lost_reply() {
         let redirect = concat!(
             "HTTP/1.1 307 Temporary Redirect\r\n",
+            "Connection: close\r\n",
             "Location: /users/auth\r\nContent-Length: 0\r\n\r\n"
         );
         let count = fixture(
@@ -558,15 +559,15 @@ pub(crate) mod tests {
                 1 => reply("200 OK", &"b".repeat(sync::BODY_LIMIT + 1)),
                 // Truncated bodies ensure oversized headers take precedence.
                 2 => format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX: {}\r\n\r\n",
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 5\r\nX: {}\r\n\r\n",
                     "x".repeat(sync::HEADER_LIMIT)
                 ),
                 3 => format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n{}\r\n",
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 5\r\n{}\r\n",
                     "X: a\r\n".repeat(sync::MAX_HEADERS)
                 ),
                 4 => format!(
-                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n0\r\n\r\n",
                     sync::BODY_LIMIT + 1,
                     "x".repeat(sync::BODY_LIMIT + 1)
                 ),
