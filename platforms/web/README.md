@@ -280,7 +280,7 @@ are blocked for progress, even where anonymous catalog browsing works.
    Sign-in keeps the username and reusable password digest in memory
    for this tab. **Sign out**, a reload or leaving the page clears them.
 2. Review the chapter, byte and excerpt on each side. **Back to reading**
-   leaves the choice open. **Compare again** reads the current record.
+   dismisses the review. **Compare again** reads the current record.
    A percentage by itself cannot identify a word. An **Approximate**
    preview requires **Use approximate position** and confirmation.
    An estimate never authorizes an upload.
@@ -295,6 +295,18 @@ are blocked for progress, even where anonymous catalog browsing works.
    again before writing, then reads the position back to verify the push.
    These requests are separate. Another device can still write between
    them. If the outcome is unknown, compare again before retrying.
+
+### Return to reading offline
+
+While comparing or rechecking a local restore, choose **Cancel and read
+offline** or press Escape. The reader keeps your local passage and ignores
+late replies. If the connection fails, choose **Back to reading**. When
+connected, reopen **BookOrbit progress** and choose **Compare again** or
+sign in again if prompted. A new comparison requires a new decision.
+
+Once a push starts, **Stop waiting and read offline** ends the wait.
+The server may already have accepted the change. Compare again before
+deciding whether to push.
 
 ### Optional automatic sync
 
