@@ -432,6 +432,28 @@ no physical power cut, panel or live service. Comparing the two frames
 uses 96,000 bytes of pixel data, excluding EPUB, layout, fonts, text and
 test runtime allocations.
 
+## X4 Pro manual review after reflow
+
+Run `cargo test --locked --offline --test protocol seekable::x4` in this
+directory. The [X4 tests](tests/protocol/seekable/x4.rs) create the first
+save through the mounted app. After two turns and a size increase, the
+saved word “which” remains at chapter 1, byte 628 inside the reflowed page.
+Both service profiles use scripted replies and 512-byte maximum EPUB reads.
+
+The [recovery cases](tests/protocol/seekable/x4/recovery.rs) exercise the
+reader and review as successive writers to `/Sinopia`.
+
+- Between FAT renames, the reader and review use the committed `.bak`.
+  Explicit restore and undo return to the exact word after restart.
+- A turn during the confirmation GET commits “The Other Key”. The final
+  store check rejects the stale restore. A matching `.new` alone also
+  cannot authorize a restore when the committed records are lost.
+
+The tests compare names, file bytes and modification times outside
+`/Sinopia`, including synthetic `.crosspoint` data. They model interruptions
+on a host filesystem. The host must still serialize the final store check
+and save because the FAT store has no atomic compare-and-swap.
+
 ## Portable review policy
 
 Enable the optional `sync` feature of [sinopia-reader](../../../crates/sinopia-reader/src/sync.rs).
