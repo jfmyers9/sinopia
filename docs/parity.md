@@ -1,15 +1,12 @@
 # Feature parity by platform
 
-Round twenty-two in progress · baseline `21e3f3f` · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-two · X4 Pro build `674745b` · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
-Round twenty-two tracks ordinary card access, input, light, battery
-and deep sleep separately. The evidence below covers round twenty-one.
-
-**Sinopia displayed an EPUB on a physical X4 Pro.** The bundled-book
-build and the [offline card builds](../platforms/esp32/README.md#physical-x4-pro)
-are separate. The simulator and two Xtensa boots agreed on the passage,
-type size and turn count using disposable media. Reading from a real SD
-card and restarting with progress are still pending.
+**The physical X4 Pro opened a personal EPUB and turned a page.**
+The [daily build](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
+runs offline. Full refreshes took about 6.2 seconds, and the mix of taps
+and button holds was confusing. Physical sleep, wake and restoration of
+the same passage remain open. See [device evidence](#x4-pro-evidence).
 
 **Web, Desktop folders and all four device profiles share Rust decisions
 for opening books and returning to the shelf.** The [application guide](architecture.md#application-navigation)
@@ -35,7 +32,7 @@ Estimates never trigger automatic restores or authorize uploads.
 **Keep one reader active per book.** Automatic sync checks the remote
 record before a write and reads it back afterwards. Another client can
 still write between requests. If interrupted, compare again. Simulator
-networking uses the computer’s connection. The X4 Pro firmware diagnostic
+networking uses the computer’s connection. The physical X4 Pro firmware
 does not connect to BookOrbit.
 
 **Touch navigation** works on the page. Tap a side or swipe horizontally
@@ -50,7 +47,23 @@ simulator, emulated ESP32-S3 and the physical board. Only the simulator
 has host networking. The X4 Pro column below the evidence table still
 refers to the simulator.
 
-**Device trial.** Two complete 16 MiB flash reads matched after USB
+**Personal-card trial · `674745b`.** Integration verified the original
+active slot and boot metadata, installed only the 2,982,208-byte
+`x4-daily` application and checked it and the unchanged bootloader,
+partition table and selector. Sinopia remains installed. The flash
+backups exclude SD data. The card stays in place and application saves
+are confined to `/Sinopia`.
+
+Both QY probes matched. SDMMC mounted, the touch and light drivers
+initialized, and the first shelf frame reported five entries. The
+firmware acknowledged a book open, a turn from chapter index 0 to 1,
+a shelf return and another open. The reader reported that it mostly
+worked and felt slow. Six display transactions took 6,211–6,232 ms each,
+excluding layout and saves. The captured events do not distinguish taps from keys
+or identify books. Separate checks are still needed for Home, actual
+light output, battery status and persistence across physical sleep.
+
+**Earlier bundled-book trial.** Two complete 16 MiB flash reads matched after USB
 retries. CrossPoint needed manual intervention after that reset. Before
 the trial, the bootloader, partition table, OTA selector and active app
 slot matched the backup. The first bundled-book build (`65f3e4b`) displayed
@@ -58,7 +71,7 @@ slot matched the backup. The first bundled-book build (`65f3e4b`) displayed
 twice before driving the panel. The corrected build (`8f29d55`) rotates
 the wire image 180°. Neither trial mounted the SD card. The corrected
 build reported the first refresh complete. Upright text and page-key
-operation still need visual confirmation.
+operation were unconfirmed at the end of that trial.
 
 **Recovery.** After the second trial, the original CrossPoint application
 was written back over USB. Digest verification matched the entire 6.25 MiB
@@ -68,16 +81,16 @@ does not verify a full-chip replacement or automatic OTA rollback.
 
 | Workflow | Host evidence | ESP32-S3 in QEMU | Physical X4 Pro |
 | --- | --- | --- | --- |
-| Touch, page keys and panel transfer | [Simulator frames](../tests/conformance/x4_power.py) independently repacked into portrait and rotated panel bytes | [Seven steps](../platforms/esp32/README.md#x4-pro-virtual-reader) matched the host on one bundled EPUB, including a rejected transfer | QY UC8179 identified and first refresh acknowledged. Physical GT911 and Home untested. |
+| Touch, page keys and panel transfer | [Simulator frames](../tests/conformance/x4_power.py) independently repacked into portrait and rotated panel bytes | [Seven steps](../platforms/esp32/README.md#x4-pro-virtual-reader) matched the host on one bundled EPUB, including a rejected transfer | QY UC8179 and GT911 identified. A turn and shelf return completed. Individual gestures and keys still need isolation. |
 | Panel failures | [Transport tests](../platforms/esp32/src/x4/panel/transactions.rs) stop on failed writes, abort once and allow a subsequent transfer | Injected a row failure at index 240 and a timeout after eight BUSY samples. Neither probe accepted a frame. | Virtual polls give no physical timing or recovery guarantee |
-| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | Deep sleep, battery, wake sources and frontlight unverified |
-| Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) built and tested on mocks. Card I/O and power loss unverified. |
-| Board and recovery | [Five board profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests and Xtensa release builds | All five stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
+| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | [Quick settings](../platforms/esp32/firmware/src/x4_board/settings.rs), Power wake and 15-minute timeout built. Actual sleep, battery reading and light output unconfirmed. |
+| Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. Persistence on that card and power loss unverified. |
+| Board and recovery | [Six board profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests and Xtensa release builds | The new daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
 | Manual BookOrbit sync | [Ordinary reading made zero connections](../tests/conformance/x4_offline.py) to the configured test server. [Seekable restore](../platforms/desktop/tests/connected_statistics.rs) survived a rejected turn. | No network or sync | Wi-Fi, TLS, account storage and live service unverified |
-| Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,760 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,976 B main stack free. | Bundled build through first refresh used 8,036 B additional internal heap and 92,168 B PSRAM, with 12,056 B minimum unused main stack. Energy unmeasured. |
+| Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,664 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,912 B main stack free. | Daily build through shelf navigation used 85,220 B additional internal heap and 137,856 B PSRAM, with at least 24,552 B reader task stack free at sampled checkpoints. Energy unmeasured. |
 
-Both measurements exclude startup allocations, SD and radio. The physical
-measurement includes the panel driver and excludes later page turns. **Keep both virtual images off the device.** See the
+These measurements exclude startup allocations and radio. Only the physical
+measurement includes SDMMC and the panel driver. It excludes quick settings. **Keep both virtual images off the device.** See the
 [recovery check](../platforms/esp32/README.md#crosspoint-recovery-check).
 
 ## What you can do
@@ -128,6 +141,7 @@ for the subset exercised specifically at portrait size.
 | [Desktop sync](../platforms/desktop/tests/sync_desktop.py) | The built sync command restored before launch, sent one turn, skipped an unchanged reopen and handled offline, failed exit and conflict cases. | Loopback service and a substitute reader process. |
 | [Pointer replay](../tests/conformance/touch.py) | All four profiles checked a rejected turn, type change, shelf return, restart, swipe and exact held-word definition. X4 Pro also went from on-screen sign-in to a downloaded book and lookup after reflow. | Local sample accounts. The native macOS window replay used internal events through download and a swipe. [Linux CI](../.github/workflows/desktop-e2e.yml) covers X11 clicks separately. |
 | [Desktop gestures](../platforms/desktop/src/library/tests/gestures.rs) | Tap a visible row, manage a book, return to the shelf and reopen a real EPUB at the same passage. [Window tests](../platforms/desktop/src/window.rs) reject drags returning to the press point. | Host tests. Folder search still uses typing. |
+| Sleep and restart | [Web](../platforms/web/e2e/offline.spec.mjs) ignores delayed navigation while hidden and retries failed saves. [Kindle](../platforms/kindle/verify.py) cold-restores after interrupted history rotation on PW5 and PW6. | Synthetic browser visibility and time, host filesystem and separate processes. No physical Kindle trial. |
 | [Web touch](../platforms/web/e2e/touch.spec.mjs) | Browser touch events checked taps, swipes, cancellation, held words, saved progress, statistics and scrolling a catalog without downloading. | Chromium at two widths. Other browsers and physical touch panels remain unverified. |
 | [In-app setup](../tests/conformance/setup.py) | X4 Pro used separate logins, downloaded the book, restored “other key.” at chapter index 1, byte 448 despite a wrong percentage, then sent one turn after restart. Waveshare changes servers, PW5 cancels and signs out, PW6 signs in after a challenge and searches. | Disposable loopback accounts. macOS replay supplies input internally. The X11 typing test is configured for Linux CI. |
 | [BookOrbit simulation](../tests/conformance/bookorbit.py) | All four profiles imported a distinct book, opened it, turned a page, compared progress and restarted offline. The X4 Pro profile also ran a native Mac replay and button search. | Disposable loopback server. Search depends on a supported OPDS advertisement. No live service or hardware claim. |

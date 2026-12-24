@@ -271,16 +271,17 @@ A match leaves SD data (including hidden `.crosspoint/`), automatic rollback
 and physical restoration unverified. See the [hardware test plan](../../docs/architecture.md#next-hardware-tests)
 before considering a separately authorized device write.
 
-After USB access, close the port and confirm CrossPoint responds to
-input. A reset message or a retained e-ink page cannot confirm startup.
+After USB access, close the port and check input on the installed app.
+After restoring CrossPoint, check it responds too. A reset message or a retained e-ink page cannot confirm startup.
 If the reader is unresponsive, stop further trials and use the owner's
 CrossPoint power and reset procedure before proceeding.
 
 ## Physical X4 Pro
 
-The [board adapter](firmware/src/x4_board.rs) displayed the bundled book
-on one physical X4 Pro. Card and touch builds have only been exercised
-on mocks and virtual media. The X4 Pro has multiple display variants.
+The [board adapter](firmware/src/x4_board.rs) mounted an ordinary SD card
+and completed a shelf refresh on one physical X4 Pro. See the
+[trial record](../../docs/parity.md#x4-pro-evidence) for input and wake checks.
+The X4 Pro has multiple display variants.
 Neither the model name nor an NVS record can authorize the display sequence.
 
 | Firmware feature | Behavior |
@@ -292,14 +293,56 @@ Neither the model name nor an NVS record can authorize the display sequence.
 | `x4-inspect` | Probe, mount and check the first page of books in `/Books`. Report the count over serial without opening reader state or refreshing the panel. |
 | `x4-offline` | QY display, marked test card, two-key navigation and retained pause. |
 | `x4-touch` | Offline build with GT911 touch and Home. A failed touch bus leaves button controls available. |
+| `x4-daily` | Ordinary FAT card, touch and page keys, light, battery and Power wake. Requires explicit selection. |
 
 Keep the physical build separate from the virtual features, Waveshare and
-`dump-frame`. The compiler rejects inspection combined with either writable
-mode. These builds provide no radio, frontlight, battery monitor or hardware
-deep sleep. The probe drives display GPIO and **is a physical operation** if
-executed on a board. Follow the recovery checks above before considering
+`dump-frame`. The compiler rejects inspection combined with a writable
+mode. All physical profiles leave Wi-Fi off. Only `x4-daily` enables the
+frontlight, battery checks and hardware sleep. The probe drives display GPIO
+and **is a physical operation** if executed on a board. Follow the recovery checks above before considering
 deployment. The QEMU partition layout and Waveshare packaging commands
 do not apply here.
+
+### Reading on the X4 Pro with x4-daily
+
+The [daily reader](firmware/src/x4_board/daily.rs) accepts a personal FAT
+card without the test marker. It never formats the card. Sinopia reads
+EPUBs in place and saves only under `/Sinopia`. Flash recovery does not
+restore SD contents. Leave the card in place while the reader is running.
+
+**Start with touch.** Tap a book to open it. Hold a shelf row for actions.
+While reading, tap the left or right third to turn, or swipe horizontally.
+The middle third has three targets.
+
+| Where to tap | What opens |
+| --- | --- |
+| Top center | Tools |
+| Center | Typography |
+| Bottom center | Library |
+
+A page button also turns a page. The current build takes about six seconds
+per full refresh. Wait for it to finish before touching the screen again.
+
+**Light and battery.** Tap Power to open Quick settings. Tap the brightness
+or warmth track. Tap Power again or choose Close to resume. Battery appears
+only after a valid gauge reading. Light starts off and changed levels are
+saved on close or sleep.
+
+**Sleep.** Choose Sleep now or hold Power for at least 0.8 seconds and
+release. Inactivity requests sleep after 15 minutes. Wait for Sleeping,
+then press Power. Keep both page keys released during wake. A saved book
+should reopen at startup. Check the passage, type and light.
+
+**Button shortcuts.** Previous and Next move focus. Hold Next for about
+one second and release to select, edit or open typography. Hold Previous
+or use Home to go back. Hold both page buttons for actions.
+
+The shelf checks `/Books` first, then the card root and conventional
+folders such as `/eBooks`, `/EPUB`, `/EPUBs`, `/Library` and `/Documents`.
+Names are case insensitive. One more level of collection folders is
+supported. Move past a shelf boundary to reach the next folder. Discovery
+stops at 64 directories or 4,096 entries. A scan error leaves the books
+in place. Hidden entries and the CrossPoint state directory are excluded.
 
 ### Offline reading on designated test media
 
@@ -311,7 +354,7 @@ per request. It holds one publication and frame at a time. Invalid books
 are skipped. A scan limit is an error. This path performs no application
 writes. The driver does not enforce hardware write protection.
 
-For a writable trial only, the root file `SINOPIA.TST` must contain exactly
+For `x4-offline` and `x4-touch`, the root file `SINOPIA.TST` must contain exactly
 `sinopia-x4-test` followed by one LF. The firmware never creates this
 marker or formats a card. [Startup](firmware/src/offline.rs) checks the
 marker before opening the reader. Saves live under `/Sinopia`. The marker
@@ -336,6 +379,7 @@ reader, button decoder and QY wire order with synthetic register responses.
 
 ```sh
 cargo test --locked --offline --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-touch --bin sinopia-s3
+cargo test --locked --offline --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-daily --bin sinopia-s3
 ```
 
 With the ESP environment from the virtual reader section loaded, run
@@ -348,6 +392,7 @@ cargo +esp build --locked --offline --release --features x4-uc8179
 cargo +esp build --locked --offline --release --features x4-inspect
 cargo +esp build --locked --offline --release --features x4-offline
 cargo +esp build --locked --offline --release --features x4-touch
+cargo +esp build --locked --offline --release --features x4-daily
 ```
 
 ### Hardware reference and limits
@@ -388,6 +433,10 @@ or binary is linked.
   before polling. Each poll reads status, at most one point and clears
   the ready report before dispatch. Mixed contacts cancel. Physical keys
   take priority and a contact begun during pause is discarded.
+- [Frontlight](firmware/src/x4_board/power.rs) channels on GPIO8 and
+  GPIO9 share one 10-bit brightness budget at 25 kHz. Power on GPIO3 is
+  the active-low EXT1 wake source. The shared touch bus reads the CW2017
+  gauge and checks charge status on GPIO21 when settings open.
 - Active-low page keys use pull-ups on GPIO0 (previous) and GPIO7 (next).
   GPIO0 is a boot strap. Keep it released during reset. The loop samples
   every 10 ms while idle. Only the bundled-book trial suppresses chords.

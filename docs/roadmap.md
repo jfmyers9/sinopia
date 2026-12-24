@@ -24,7 +24,27 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round twenty-two · Offline daily reading on X4 Pro · in progress
+## Next priority · Faster, touch-first X4 Pro reading
+
+The first personal-card trial exposed two problems. Each refresh took
+about 6.2 seconds and users had to guess when to tap or hold a key.
+
+1. Measure input, layout, wire transfer, panel BUSY and save separately.
+   The [software bus](../platforms/esp32/firmware/src/x4_board/pins.rs)
+   sends 120,000 bytes per frame. Its two 1 µs waits per bit and 37
+   pauses of 10 ms account for about 2.29 seconds of requested delays
+   alone. Try hardware SPI for bulk data after identification, keeping
+   the same panel profile. Check the bytes, power-off acknowledgement,
+   ghosting and repeated page turns before considering waveform changes.
+2. Make touch the primary navigation. Show one obvious way to reach
+   Library, type, tools and light from a book. Keep the page buttons
+   as fast shortcuts and a complete fallback. Test whether a new reader
+   can open a book, adjust type and light, and return without a gesture guide.
+3. On the same personal EPUB, confirm turn count, saved passage, type and
+   light after deep sleep and cold restart. Check battery indication and
+   idle drain. Keep manual BookOrbit sync on the MVP list.
+
+## Round twenty-two · Offline daily reading on X4 Pro · integrated
 
 Baseline `21e3f3f`. Open a local EPUB, turn pages, set type and light,
 sleep and return to the same passage after waking. Check the book, size,
@@ -43,6 +63,10 @@ turn count, battery and physical controls. Ordinary use stays offline.
 | Kindle | Check sleep and cold resume with interrupted saves on both profiles. |
 | Integration | Own firmware entry points and manifest, board event loop and diagnostics, CI, recovery, physical installation and evidence. |
 
+All nine branches landed from `cd40dd2`. The installed app from `674745b`
+mounted the existing card, displayed a shelf and acknowledged a book open,
+page turn and return to the shelf. The [evidence log](parity.md#x4-pro-evidence)
+separates these observations from virtual restart and recovery tests.
 Board modules live under `platforms/esp32/firmware/src/x4_board/`.
 Only the main session may use the reader. Keep the original app recoverable
 and leave the authorized development build installed between trials.

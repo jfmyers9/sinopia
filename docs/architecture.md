@@ -674,20 +674,29 @@ a fixture marker and never formats the volume. This tests the filesystem
 boundary without modeling an SD controller or a power cut during a write.
 
 The [physical adapter](../platforms/esp32/README.md#physical-x4-pro)
-keeps the controller probe, card inspection, bundled book and marked-card
-builds separate. Only two matching controller reads allow the QY display
+keeps the controller probe, card inspection, bundled book, marked-card
+trial and daily profile separate. Only two matching controller reads allow the QY display
 profile. It streams portrait columns top first with controller padding.
 A completed refresh and power-off acknowledge the page. The virtual panel
 CRC still uses its original clockwise order. Compare physical wire bytes
 after accounting for the orientation and extra gates.
 
-The [card reader](../platforms/esp32/firmware/src/offline.rs) and QEMU
+The [marked-card trial](../platforms/esp32/firmware/src/offline.rs) and QEMU
 share the test marker check, startup and button decoder. Inspection uses
 one frame, one publication at a time and at most 8 MiB of charged reads.
 The physical driver owns a single SDMMC mount. It never formats media.
 The touchscreen build drains reports while suspended and falls back to
 the two page keys on a bus failure. Power pauses the application in RAM.
 Neither a suspended UI nor a retained e-ink image establishes deep sleep.
+
+The [daily build](../platforms/esp32/firmware/src/x4_board/daily.rs) uses
+the same mounted application on an ordinary FAT card. The board debounces
+Power and pauses the reader while settings are visible. It retains the
+accepted page and allocates another 48,000-byte PSRAM frame for settings
+plus a 3,024-byte text surface. Closing settings presents the retained
+frame before restarting reading time. Sleep closes the session, releases
+the light and touch bus and checks the SD unmount before arming Power.
+Wake runs normal startup and reads the saved passage from the card.
 
 ### Connect on a virtual card
 
