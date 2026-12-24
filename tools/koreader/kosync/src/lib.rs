@@ -6,7 +6,7 @@ pub use progress::{ProgressError, whole_book_fraction};
 mod restore;
 pub use restore::{RestoreError, Undo};
 mod verified;
-pub use verified::{MapError, verified_passages};
+pub use verified::{MapError, verified_passages, verified_passages_at};
 mod wire;
 pub use wire::*;
 

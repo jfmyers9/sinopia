@@ -72,8 +72,9 @@ any change, serialize writers and keep storage immutable during each call.
 - For an issued undo token use
   `undo.undo_at(live_position, &source, limits, cancelled, &mut store)`.
   Both operations recheck document, book and saved position. The
-  separate manual TSV importer still requires the entire EPUB slice
-  and manual raw-prefix validation can collect a chapter.
+  optional TSV importer supports the same seekable source. Exact raw
+  prefix validation collects one mapped chapter at a time under the
+  supplied collection limit. Exceeding the limit rejects the map.
 
 Reads are capped at 512 bytes. Conversion also polls before each 4 KiB of
 expanded chapter data, including when DEFLATE needs no further input.
@@ -97,7 +98,8 @@ not establish a worst-case heap budget or a physical device measurement.
 Use [`verified_passages(input, epub)`](src/verified.rs) only with a trusted,
 manually checked map for the exact EPUB being reviewed. Pass an open file
 or another `std::io::Read` and the same immutable EPUB byte slice used for
-local review. On success, pass the returned `Passages` by reference to
+local review. For a seekable book, call
+`verified_passages_at(input, &source, limits, cancelled)` instead. On success, pass the returned `Passages` by reference to
 `Client::pull`. On `MapError`, stop the review. Errors identify malformed
 rows by one-based line number without printing their contents.
 
