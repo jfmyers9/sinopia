@@ -6,7 +6,7 @@ pub(super) mod session;
 #[cfg(test)]
 mod tests;
 
-use session::{Completion, Failure, Options, Prompts, local::Snapshot, transport::Network};
+use session::{Completion, Failure, Options, Prompts, local::Manual, transport::Network};
 use sinopia::networking::Cancellation;
 use sinopia_core::ReadingPosition;
 use sinopia_kosync::{Error, Preview, Sender, Service, TransportError};
@@ -193,7 +193,7 @@ impl Prompts for Menu<'_, '_> {
 
     fn choose(
         &mut self,
-        snapshot: &Snapshot,
+        snapshot: &Manual,
         preview: &Preview<'_, impl Sender>,
         review: &Review,
     ) -> io::Result<Choice> {

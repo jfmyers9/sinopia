@@ -225,3 +225,187 @@ fn in_app_set_now_checks_the_remote_again_and_sends_the_local_epub_pointer() {
     assert_eq!(count, 4);
     assert_eq!(fs::read(&card.save).unwrap(), b"2:1:439");
 }
+
+#[test]
+fn interactive_fat_review_keeps_large_archives_off_the_heap_even_with_a_map() {
+    use sinopia_kosync::Document;
+    use std::{fs::File, process::Command};
+
+    // A chapter too large to collect on FAT, plus an 8 MiB stored asset.
+    // Only the thread running the review is measured. This excludes fixture
+    // generation, the loopback peer, the OS file cache and the stack.
+    let mut card = Card::new();
+    let original = card.root.path().join("original.epub");
+    fs::rename(&card.epub, &original).unwrap();
+    assert!(
+        Command::new("python3")
+            .args([
+                "-c",
+                r#"
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], 'w') as z:
+    for name in src.namelist():
+        if name == "OPS/text/part 3.xhtml":
+            xml = b"<html><body><p>" + b"word " * 200000 + b"end</p></body></html>"
+            z.writestr(name, xml, zipfile.ZIP_DEFLATED)
+        else:
+            z.writestr(name, src.read(name))
+    with z.open("OPS/large.bin", 'w') as asset:
+        for _ in range(128):
+            asset.write(bytes(65536))
+"#
+            ])
+            .arg(&original)
+            .arg(&card.epub)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(fs::metadata(&card.epub).unwrap().len() > 8 << 20);
+    let document = Document::fingerprint(File::open(&card.epub).unwrap()).unwrap();
+    let digest = document.digest();
+    let publication = sinopia_core::Publication::with_limits(
+        sinopia_storage::FileReader::from(File::open(&card.epub).unwrap()),
+        sinopia_core::EpubLimits::embedded(),
+    )
+    .unwrap();
+    assert!(matches!(
+        publication.open_chapter(2),
+        Err(sinopia_core::EpubError::Limit)
+    ));
+    let id = publication.book_id().to_string();
+    let save = card.root.path().join(format!("{id}.position"));
+    fs::rename(&card.save, &save).unwrap();
+    card.save = save;
+    fs::write(
+        &card.map,
+        MAP.replace(DIGEST, digest).replace("9ad7e5a436520384", &id),
+    )
+    .unwrap();
+    for map in [None, Some(card.map.as_path())] {
+        let count = fixture(
+            |index, request| {
+                let verified = account_response(index, &request.replace(digest, DIGEST));
+                if index == 0 {
+                    return verified;
+                }
+                let pointer = if map.is_some() {
+                    "/fixture/remote"
+                } else {
+                    "/body/DocFragment[2]/body/p[1]/em/text().0"
+                };
+                reply(
+                    "200 OK",
+                    &format!(
+                        r#"{{"document":"{digest}","progress":"{pointer}","percentage":0.03}}"#
+                    ),
+                )
+            },
+            |origin| {
+                let mut menus = 0;
+                let measured = allocation_counter::measure(|| {
+                    let message = review_account(
+                        origin,
+                        &card.epub,
+                        card.root.path(),
+                        true,
+                        map,
+                        &Cancellation::default(),
+                        ACCOUNT,
+                        &mut |details, choices| {
+                            menus += 1;
+                            if menus == 1 {
+                                assert_eq!(choices[1], "Use remote");
+                                // 1,055 scalars before the local anchor in the enlarged book.
+                                assert!(details.join(" ").contains("Local 0.11%"));
+                                if map.is_none() {
+                                    assert!(details.join(" ").contains("sea went missing"));
+                                }
+                            } else {
+                                assert_eq!(choices, ["Keep", "Undo"]);
+                                assert_eq!(fs::read(&card.save).unwrap(), b"2:0:54");
+                            }
+                            Ok(1)
+                        },
+                    )
+                    .unwrap();
+                    assert!(message.contains("Restored"), "{message}");
+                });
+                assert_eq!(menus, 2);
+                println!(
+                    "FAT review with TSV={} peak Rust heap {} bytes",
+                    map.is_some(),
+                    measured.bytes_max
+                );
+                assert!(measured.bytes_max < 512 * 1024);
+            },
+        );
+        assert_eq!(count, 3);
+        assert_eq!(fs::read(&card.save).unwrap(), b"2:1:439");
+        assert_eq!(
+            fs::read(card.save.with_extension("bak")).unwrap(),
+            b"2:0:54"
+        );
+    }
+}
+
+#[test]
+fn replacement_or_truncation_at_confirmation_blocks_restore_and_set_now() {
+    for choice in [1, 2] {
+        for replace in [false, true] {
+            let card = Card::new();
+            let count = fixture(
+                |index, request| {
+                    let auth = account_response(index, request);
+                    if index == 0 {
+                        return auth;
+                    }
+                    if index == 2 {
+                        if replace {
+                            // Same bytes and both IDs. The reviewed file is gone.
+                            fs::rename(&card.epub, card.root.path().join("prior.epub")).unwrap();
+                            fs::write(&card.epub, BOOK).unwrap();
+                        } else {
+                            fs::File::options()
+                                .write(true)
+                                .open(&card.epub)
+                                .unwrap()
+                                .set_len(32)
+                                .unwrap();
+                        }
+                    }
+                    reply(
+                        "200 OK",
+                        &format!(
+                            r#"{{"document":"{DIGEST}","progress":"/body/DocFragment[2]/body/p[1]/em/text().0","percentage":0.03}}"#
+                        ),
+                    )
+                },
+                |origin| {
+                    let note = review_account(
+                        origin,
+                        &card.epub,
+                        card.root.path(),
+                        true,
+                        None,
+                        &Cancellation::default(),
+                        ACCOUNT,
+                        &mut |_, choices| {
+                            assert_eq!(
+                                choices,
+                                ["Keep", "Use remote", "Set BookOrbit to local now"]
+                            );
+                            Ok(choice)
+                        },
+                    )
+                    .unwrap();
+                    assert!(note.contains("changed"), "{note}");
+                },
+            );
+            assert_eq!(count, 3);
+            assert_eq!(fs::read(&card.save).unwrap(), b"2:1:439");
+            assert!(!card.save.with_extension("bak").exists());
+            assert!(!card.save.with_extension("new").exists());
+        }
+    }
+}

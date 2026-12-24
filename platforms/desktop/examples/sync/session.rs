@@ -1,12 +1,10 @@
 //! One guarded transaction shared by the terminal and device simulator.
 use sinopia::networking::Cancellation;
-use sinopia_core::EpubLimits;
 use sinopia_kosync::{
     Client, Decision, Error, Local, Outcome, Preview, Request, Response, RestoreError, Sender,
     Service, TransportError,
 };
 use sinopia_reader::sync::manual::{Choice, Request as Change, Review, Upload};
-use sinopia_storage::FileProgressStore;
 use std::{
     env::VarError,
     io,
@@ -61,7 +59,7 @@ pub trait Prompts {
 
     fn choose(
         &mut self,
-        snapshot: &local::Snapshot,
+        snapshot: &local::Manual,
         preview: &Preview<'_, impl Sender>,
         review: &Review,
     ) -> io::Result<Choice>;
@@ -86,7 +84,7 @@ pub fn manual(local: &Local, preview: &Preview<'_, impl Sender>, upload: Upload)
 // GET/PUT pair, the host must still serialize other writers.
 struct Guarded<'a, S> {
     inner: S,
-    snapshot: &'a local::Snapshot,
+    snapshot: &'a local::Manual,
     cancel: &'a Cancellation,
 }
 
@@ -182,9 +180,26 @@ pub fn run(
         }.to_owned())?;
     let modified = event_time(var("SINOPIA_SYNC_MODIFIED"))?;
     let device = var("SINOPIA_SYNC_DEVICE_ID").unwrap_or_default();
-    let mut snapshot = local::load(epub, state, fat, modified).map_err(Failure::Load)?;
-    let passages = snapshot.passages(map)?;
     let cancelled = || cancel.check().is_err();
+    let cancellation = || Failure::Message(failure(Error::Transport(TransportError::Cancelled)));
+    let mut snapshot =
+        local::Manual::open(epub, state, fat, modified, cancel.clone()).map_err(|e| {
+            if cancelled() {
+                cancellation()
+            } else {
+                Failure::Load(e)
+            }
+        })?;
+    let passages = snapshot.passages(map).map_err(|e| {
+        if cancelled() {
+            cancellation()
+        } else {
+            e.into()
+        }
+    })?;
+    if !snapshot.unchanged() {
+        return Err(failure(Error::Changed).into());
+    }
     let upload = match service {
         _ if device.trim().is_empty() => Upload::NoDevice,
         Service::KoSync => Upload::KoSync,
@@ -211,8 +226,8 @@ pub fn run(
     } else {
         client.pull_epub_at(
             &snapshot.local,
-            &snapshot.epub.as_slice(),
-            EpubLimits::default(),
+            &snapshot.epub,
+            snapshot.limits(),
             cancelled,
         )
     }
@@ -246,11 +261,6 @@ pub fn run(
         };
     }
 
-    let mut store = if fat {
-        FileProgressStore::on_fat(state)
-    } else {
-        FileProgressStore::new(state)
-    };
     let target = preview
         .incoming()
         .ok_or(Error::ReviewOnly)
@@ -260,10 +270,10 @@ pub fn run(
         .apply_remote_at(
             &snapshot.local,
             snapshot.book,
-            &snapshot.epub.as_slice(),
-            EpubLimits::default(),
+            &snapshot.epub,
+            snapshot.limits(),
             cancelled,
-            &mut store,
+            &mut snapshot.progress(),
         )
         .map_err(|error| match error {
             RestoreError::Review(error) => failure(error),
@@ -272,22 +282,22 @@ pub fn run(
     let Some(token) = undo else {
         return Ok(Completion::Kept);
     };
-    let restored = snapshot
-        .restored(target)
+    snapshot
+        .pin_restored(target)
         .map_err(|_| "Cannot verify the new position. Undo cancelled.".to_owned())?;
     if cancelled() || !prompts.undo().map_err(Failure::Display)? || cancelled() {
         return Ok(Completion::Saved);
     }
-    if !restored() {
+    if !snapshot.unchanged() {
         return Err(failure(Error::Changed).into());
     }
     token
         .undo_at(
             target,
-            &snapshot.epub.as_slice(),
-            EpubLimits::default(),
+            &snapshot.epub,
+            snapshot.limits(),
             cancelled,
-            &mut store,
+            &mut snapshot.progress(),
         )
         .map_err(|_| "Undo failed. Check the local save.".to_owned())?;
     Ok(Completion::Undone)

@@ -303,3 +303,28 @@ with zipfile.ZipFile(sys.stdout.buffer, "w") as z:
     ));
     assert_eq!(polls.get(), 8);
 }
+
+#[test]
+fn capture_validation_uses_sector_reads_and_honours_chapter_limits() {
+    use sinopia_kosync::{MapError, verified_passages_at};
+    let card = Card::tide();
+    let map = concat!(
+        "sinopia-kosync\t1\tclient-verified\t9ad7e5a436520384\tcb7cb42d05988b4a87504f2163a6af36\n",
+        "chapter\tbyte\txpointer\texcerpt\n",
+        "1\t439\t/fixture/b\tneed the other key\n",
+        "0\t54\t/fixture/a\tsea went missing\n",
+    );
+    let read = |limits, stop| {
+        verified_passages_at(map.as_bytes(), &card, limits, || card.read.get() >= stop)
+    };
+    let captures = read(EpubLimits::embedded(), usize::MAX).unwrap();
+    assert_eq!(captures.entries[0].position.byte_offset, 439);
+    assert_eq!(captures.entries[1].position.byte_offset, 54);
+    assert_eq!(
+        read(limits(), usize::MAX).err(),
+        Some(MapError::Publication)
+    );
+    card.read.set(0);
+    assert!(read(EpubLimits::embedded(), 512).is_err());
+    assert_eq!(card.read.get(), 512);
+}

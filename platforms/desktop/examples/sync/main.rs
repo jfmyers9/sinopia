@@ -124,7 +124,7 @@ struct Terminal;
 impl session::Prompts for Terminal {
     fn choose(
         &mut self,
-        snapshot: &local::Snapshot,
+        snapshot: &local::Manual,
         preview: &Preview<'_, impl Sender>,
         review: &Review,
     ) -> io::Result<Choice> {

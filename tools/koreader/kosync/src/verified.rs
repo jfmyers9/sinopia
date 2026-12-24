@@ -1,10 +1,10 @@
 //! Import manual client captures. An XPointer is an opaque lookup key.
 //! Only a human with the matching KOReader build can attest to its meaning.
 use crate::{Document, Evidence, Passage, Passages};
-use sinopia_core::{BookId, Publication, ReadingPosition};
+use sinopia_core::{BookId, EpubLimits, Publication, ReadAt, ReadingPosition, xpointer};
 use std::{
     fmt,
-    io::{self, Cursor, Read},
+    io::{self, Read},
 };
 
 const MAX_BYTES: usize = 64 * 1024;
@@ -153,6 +153,22 @@ fn copy_field(s: &str) -> Result<String, MapError> {
 /// identifiers, but cannot establish that KOReader resolves the supplied
 /// pointers. Anyone can write the attestation, so the map's origin matters.
 pub fn verified_passages(input: impl Read, epub: &[u8]) -> Result<Passages, MapError> {
+    verified_passages_at(input, &epub, EpubLimits::default(), || false)
+}
+
+/// Validate a trusted capture file against the same immutable seekable
+/// source as the review. Raw prefixes require one chapter at a time under
+/// `limits.collected_chapter_bytes`. A failed or cancelled read rejects
+/// the whole map. Never fall back to an unverified mapping.
+pub fn verified_passages_at(
+    input: impl Read,
+    source: &impl ReadAt,
+    limits: EpubLimits,
+    cancelled: impl Fn() -> bool,
+) -> Result<Passages, MapError> {
+    if cancelled() {
+        return Err(MapError::Read(io::ErrorKind::Interrupted));
+    }
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(MAX_BYTES + 1)
@@ -182,11 +198,13 @@ pub fn verified_passages(input: impl Read, epub: &[u8]) -> Result<Passages, MapE
         return Err(MapError::TooLarge);
     }
 
-    let document = Document::fingerprint(Cursor::new(epub)).map_err(|_| MapError::Publication)?;
+    let document =
+        Document::fingerprint_at(source, &cancelled).map_err(|_| MapError::Publication)?;
     if document.digest() != digest {
         return Err(MapError::WrongDocument);
     }
-    let book = Publication::open(epub).map_err(|_| MapError::Publication)?;
+    let book = Publication::with_limits(xpointer::bounded(source, &cancelled), limits)
+        .map_err(|_| MapError::Publication)?;
     if BookId::from_key(key) != Some(book.book_id()) {
         return Err(MapError::WrongBook);
     }
@@ -208,6 +226,9 @@ pub fn verified_passages(input: impl Read, epub: &[u8]) -> Result<Passages, MapE
     }
     validate(&mut rows, &book)?;
     drop(book);
+    if cancelled() {
+        return Err(MapError::Read(io::ErrorKind::Interrupted));
+    }
 
     let mut entries = Vec::new();
     entries

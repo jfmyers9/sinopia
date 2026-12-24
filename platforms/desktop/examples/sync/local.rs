@@ -2,7 +2,7 @@
 //! closed through confirmation and any write. A recheck is not a file lock.
 use sinopia_core::{BookId, Publication, ReadingPosition};
 use sinopia_kosync::{
-    Document, Local, Passages, ProgressError, verified_passages, whole_book_fraction,
+    Document, Local, Passages, ProgressError, verified_passages_at, whole_book_fraction,
 };
 use sinopia_storage::record;
 use std::{
@@ -12,13 +12,18 @@ use std::{
     time::SystemTime,
 };
 
-/// Match the desktop OPDS import ceiling. Rechecking needs only a small
-/// scratch buffer, independent of the length of the retained EPUB.
+#[path = "local/manual.rs"]
+mod manual;
+pub use manual::Manual;
+
+/// Match the desktop OPDS import ceiling.
 pub const MAX_EPUB_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SAVE_BYTES: usize = 33; // 2:<u32>:<u64>
 
-pub struct Snapshot {
-    pub epub: Vec<u8>,
+// Automatic sessions retain their existing byte snapshots. Interactive
+// reviews keep an open, seekable file for the duration of the transaction.
+pub struct Snapshot<E = Vec<u8>> {
+    pub epub: E,
     pub book: BookId,
     pub local: Local,
     source: Source,
@@ -48,7 +53,10 @@ struct Stamp {
 
 impl Stamp {
     fn read(path: &Path) -> io::Result<Self> {
-        let meta = path.symlink_metadata()?;
+        Self::from_metadata(path.symlink_metadata()?)
+    }
+
+    fn from_metadata(meta: std::fs::Metadata) -> io::Result<Self> {
         if !meta.is_file() {
             return Err(invalid("Expected a regular sync input file"));
         }
@@ -145,16 +153,7 @@ pub fn load(epub: &Path, state: &Path, fat: bool, modified: u64) -> io::Result<S
     let (source, epub) = Source::read(epub, MAX_EPUB_BYTES)?;
     let publication = Publication::open(epub.as_slice()).map_err(|_| invalid("Invalid EPUB"))?;
     let book = publication.book_id();
-    let path = state.join(format!("{book}.position"));
-    let (save, bytes) = Source::read(&path, MAX_SAVE_BYTES)?;
-    if fat {
-        check_rotation(&path, &source.path)?;
-    }
-    let position = std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(record::decode)
-        .filter(|p| p.chapter.is_some() && record::encode(*p).as_bytes() == bytes)
-        .ok_or_else(|| invalid("Expected a canonical EPUB position"))?;
+    let (save, bytes, position) = saved(state, book, fat, &source.path)?;
     let fraction = whole_book_fraction(&publication, position).map_err(|error| match error {
         ProgressError::InvalidPosition => invalid("Invalid saved EPUB anchor"),
         ProgressError::EmptyBook => invalid("EPUB contains no readable text"),
@@ -179,7 +178,34 @@ pub fn load(epub: &Path, state: &Path, fat: bool, modified: u64) -> io::Result<S
     })
 }
 
+fn saved(
+    state: &Path,
+    book: BookId,
+    fat: bool,
+    epub: &Path,
+) -> io::Result<(Source, Vec<u8>, ReadingPosition)> {
+    let path = state.join(format!("{book}.position"));
+    let (save, bytes) = Source::read(&path, MAX_SAVE_BYTES)?;
+    if fat {
+        check_rotation(&path, epub)?;
+    }
+    let position = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(record::decode)
+        .filter(|p| p.chapter.is_some() && record::encode(*p).as_bytes() == bytes)
+        .ok_or_else(|| invalid("Expected a canonical EPUB position"))?;
+    Ok((save, bytes, position))
+}
+
 impl Snapshot {
+    pub fn unchanged(&self) -> bool {
+        self.source.matches(&self.epub).unwrap_or(false)
+            && (!self.fat || check_rotation(&self.save.path, &self.source.path).is_ok())
+            && self.save.matches(&self.save_bytes).unwrap_or(false)
+    }
+}
+
+impl Manual {
     // Pin the exact attestation while the menu is open and through the
     // confirmation GET. Never import a synthetic TSV as verified evidence.
     pub fn passages(&mut self, path: Option<&Path>) -> Result<Passages, String> {
@@ -199,8 +225,10 @@ impl Snapshot {
         }
         let (source, bytes) = Source::read(&target, 64 * 1024)
             .map_err(|_| "Expected a readable passage map file up to 64 KiB.")?;
-        let result = verified_passages(bytes.as_slice(), &self.epub)
-            .map_err(|e| format!("Invalid passage map ({e})."))?;
+        let result = verified_passages_at(bytes.as_slice(), &self.epub, self.limits(), || {
+            self.epub.cancelled()
+        })
+        .map_err(|e| format!("Invalid passage map ({e})."))?;
         self.map = Some(MapFile {
             selected: path.to_owned(),
             source,
@@ -210,7 +238,7 @@ impl Snapshot {
     }
 
     fn inputs_unchanged(&self) -> bool {
-        self.source.matches(&self.epub).unwrap_or(false)
+        self.epub.matches(&self.source).unwrap_or(false)
             && self.map.as_ref().is_none_or(|map| {
                 map.selected
                     .canonicalize()
@@ -227,12 +255,14 @@ impl Snapshot {
 
     /// Pin the newly committed record before offering undo. Keep the original
     /// EPUB snapshot, including its file identity, through the second prompt.
-    pub fn restored(&self, target: ReadingPosition) -> io::Result<impl FnOnce() -> bool> {
+    pub fn pin_restored(&mut self, target: ReadingPosition) -> io::Result<()> {
         let (save, bytes) = Source::read(&self.save.path, MAX_SAVE_BYTES)?;
         if bytes != record::encode(target).as_bytes() {
             return Err(invalid("Unexpected restored position"));
         }
-        Ok(move || self.inputs_unchanged() && save.matches(&bytes).unwrap_or(false))
+        self.save = save;
+        self.save_bytes = bytes;
+        Ok(())
     }
 }
 
@@ -348,6 +378,43 @@ mod tests {
         assert!(!replacement.unchanged());
         fs::remove_file(epub).unwrap();
         assert!(!snapshot.unchanged());
+    }
+
+    #[test]
+    fn manual_checks_full_content_and_rechecks_before_saving() {
+        use sinopia::networking::Cancellation;
+        use sinopia_core::ReadAt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (path, save, _) = fixture(root, true);
+        let mut bytes = EPUB[..EPUB.len() - 2].to_vec();
+        bytes.extend_from_slice(&12_000u16.to_le_bytes());
+        bytes.resize(EPUB.len() + 12_000, b'a');
+        fs::write(&path, &bytes).unwrap();
+        let cancel = Cancellation::default();
+        let mut snapshot = Manual::open(&path, root, true, 0, cancel.clone()).unwrap();
+        assert!(snapshot.unchanged());
+        assert!(snapshot.epub.read_exact_at(0, &mut [0; 513]).is_err());
+        *bytes.last_mut().unwrap() = b'b';
+        fs::write(&path, bytes).unwrap();
+        let current = Manual::open(&path, root, true, 0, cancel.clone()).unwrap();
+        assert_eq!(current.local, snapshot.local);
+        assert_eq!(current.book, snapshot.book);
+        // Simulate coarse filesystem timestamps. The same-length edit was
+        // outside both the text and every KOReader fingerprint sample.
+        snapshot.source.stamp = Stamp::read(&path).unwrap();
+        assert!(!snapshot.unchanged());
+        assert!(snapshot.progress().save(snapshot.book, RESTORED).is_err());
+
+        assert!(current.unchanged());
+        cancel.cancel();
+        assert!(!current.unchanged());
+        assert!(current.epub.read_exact_at(0, &mut [0; 1]).is_err());
+        assert!(current.progress().save(current.book, RESTORED).is_err());
+        assert!(Manual::open(&path, root, true, 0, cancel).is_err());
+        assert_eq!(fs::read(&save).unwrap(), b"2:1:439");
+        assert!(!save.with_extension("bak").exists());
+        assert!(!save.with_extension("new").exists());
     }
 
     #[test]
