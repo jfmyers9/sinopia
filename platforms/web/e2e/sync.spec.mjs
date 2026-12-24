@@ -11,6 +11,7 @@ const epub = readFileSync(new URL('../../../examples/the-tide-clock.epub', impor
 const start = '/body[1]/DocFragment[2]/body[1]/h1[1]/text()[1].0';
 const exact = { document: documentID, progress: '/body/DocFragment[2]/body/p[1]/em/text().0',
   percentage: 0.01, timestamp: 14 };
+const otherPassage = '/body[1]/DocFragment[3]/body[1]/p[5]/text()[1].25';
 
 async function fixture(page, record) {
   const peer = { record, calls: [], puts: [] };
@@ -175,7 +176,7 @@ test('automated open and Finish reading require an unchanged exact baseline and 
   await expect.poll(() => peer.calls.length).toBe(9);
   await expect(dialog).toBeHidden();
   // Same login, same saved passage, a turn from another device.
-  peer.record = { ...exact, progress: '/body[1]/DocFragment[3]/body[1]/p[5]/text()[1].25', timestamp: 88 };
+  peer.record = { ...exact, progress: otherPassage, timestamp: 88 };
   await open();
   await expect.poll(saved).toBe('2:1:439');
   await expect(dialog).toBeHidden();
@@ -238,6 +239,48 @@ test('stale records, estimates, cancellation and cross-tab changes never authori
   await expect(button('Use remote')).toHaveCount(0);
   expect(await saved()).toBe('2:0:0');
   expect(peer.puts).toEqual([]);
+});
+
+test('a competing passage invalidates the restore even at the same timestamp and percentage', async ({ page }) => {
+  const { peer, dialog, status, button, saved, signIn } = await fixture(page, exact);
+  await page.keyboard.press('PageDown');
+  const local = await saved();
+  const content = page.locator('#content');
+  const passage = await content.textContent();
+  await signIn();
+  await expect(dialog.locator('#sync-remote')).toContainText('Chapter 1 · Byte 54');
+  await button('Use remote').press('Enter');
+  peer.record = { ...exact, progress: otherPassage };
+  await page.keyboard.press('Enter');
+  await expect(status).toContainText('BookOrbit progress changed');
+  await expect(dialog.locator('#sync-review')).toBeHidden();
+  await expect(dialog.locator('#sync-passage')).toBeEmpty();
+  await expect(button('Confirm local restore')).toHaveCount(0);
+  await expect(button('Push local')).toHaveCount(0);
+  expect(await saved()).toBe(local);
+  expect(await content.textContent()).toBe(passage);
+  await page.keyboard.press('Tab');
+  await expect(button('Compare again')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog.locator('#sync-remote')).toContainText('Chapter 2 · Byte 439');
+  await expect(button('Confirm local restore')).toHaveCount(0);
+  expect(await saved()).toBe(local);
+  expect(peer.calls).toEqual(Array(3).fill('GET ' + pull));
+
+  // A truncated verification response must also consume this new decision.
+  await button('Use remote').click();
+  peer.intercept = route => route.fulfill({ contentType: 'application/json',
+    body: JSON.stringify(peer.record).slice(0, -1) });
+  await button('Confirm local restore').click();
+  await expect(status).toContainText('Could not recheck BookOrbit');
+  await expect(button('Use remote')).toHaveCount(0);
+  await expect(button('Undo local restore')).toHaveCount(0);
+  expect(await saved()).toBe(local);
+  await button('Back to reading').click();
+  await expect(content).toHaveText(passage);
+  await page.keyboard.press('PageUp');
+  await expect(content).toContainText('The Harbour Bell');
+  expect(peer.calls).toEqual(Array(4).fill('GET ' + pull));
 });
 
 test('a receipt without a matching read-back never counts as a successful finish', async ({ page }) => {
@@ -373,6 +416,46 @@ test('no sync credentials on HTTP and rejected sync login never redirects or rev
 
 test.describe('touch review', () => {
   test.use({ isMobile: true, hasTouch: true });
+  test('a new server save blocks a pending push and a lost receipt requires another comparison', async ({ page }) => {
+    const { peer, dialog, status, button, saved, signIn } = await fixture(page, {});
+    const content = page.locator('#content');
+    await button('Next page').tap();
+    const local = await saved();
+    const passage = await content.textContent();
+    await signIn();
+    await button('Push local').tap();
+    peer.record = exact;
+    await button('Confirm push').tap();
+    await expect(status).toContainText('BookOrbit progress changed');
+    await expect(button('Compare again')).toBeInViewport({ ratio: 1 });
+    // A late activation of the previous action cannot recreate its confirmation.
+    await dialog.locator('#sync-push').evaluate(button => button.click());
+    await expect(button('Confirm push')).toHaveCount(0);
+    await expect(button('Push local')).toHaveCount(0);
+    expect(peer.calls).toEqual(Array(2).fill('GET ' + pull));
+    expect(await saved()).toBe(local);
+    await button('Compare again').tap();
+    await expect(dialog.locator('#sync-remote')).toContainText('Chapter 1 · Byte 54');
+    await expect(button('Confirm push')).toHaveCount(0);
+    await button('Push local').tap();
+    peer.intercept = route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: peer.record });
+      peer.record = route.request().postDataJSON();
+      return route.abort('connectionreset');
+    };
+    await button('Confirm push').tap();
+    await expect(status).toContainText('Push outcome unknown');
+    await expect(button('Compare again')).toBeInViewport({ ratio: 1 });
+    await expect(button('Push local')).toHaveCount(0);
+    peer.intercept = undefined;
+    await button('Compare again').tap();
+    await expect(status).toContainText('positions match');
+    await button('Back to reading').tap();
+    await expect(content).toHaveText(passage);
+    expect(await saved()).toBe(local);
+    expect(peer.calls).toEqual([...Array(4).fill('GET ' + pull), 'PUT ' + push, 'GET ' + pull]);
+  });
+
   test('a dropped comparison clears the old review and allows offline reading and explicit retry', async ({ page }) => {
     const { peer, status, button, saved, signIn, settings } = await fixture(page, exact);
     const content = page.locator('#content');

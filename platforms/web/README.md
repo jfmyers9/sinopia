@@ -296,6 +296,11 @@ are blocked for progress, even where anonymous catalog browsing works.
    These requests are separate. Another device can still write between
    them. If the outcome is unknown, compare again before retrying.
 
+If another reader changes the BookOrbit record before confirmation or the
+recheck fails, Sinopia discards the decision and keeps your local passage.
+Choose **Compare again** beside the warning to review the latest record.
+Restoring or pushing requires a new choice and confirmation.
+
 ### Return to reading offline
 
 While comparing or rechecking a local restore, choose **Cancel and read
