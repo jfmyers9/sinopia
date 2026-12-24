@@ -34,10 +34,11 @@ A final pull shows the same position. No invocation persists any state.
 
 ## Read-only BookOrbit check
 
-Call `sinopia_kosync::compare_at(sender, &mut file, displayed, username, password)`
-only on request. Supply the acknowledged position and a stable, seekable
-EPUB. The function restores the cursor on return and reports a failed
-seek as `Error::InvalidLocal`. It takes no progress store.
+On explicit request, call
+`sinopia_kosync::compare_at_cancellable(sender, &mut file, displayed, username, password, cancelled)`.
+Supply the acknowledged position and a stable, seekable EPUB. The check
+restores the cursor on return. It takes no progress store. The shorter
+`compare_at` wrapper omits the last argument and disables local polling.
 
 The sender receives one empty-body GET for
 `http://127.0.0.1:1/api/v1/koreader/syncs/progress/<32 lowercase hex digits>`.
@@ -57,8 +58,13 @@ The synchronous check uses 512-byte reads, embedded limits and zero
 chapter collection. Before the GET it validates a visible local passage
 through the end of its chapter and samples up to 12 KiB for the digest.
 An exact lookup then reads package metadata and the remote chapter.
-Each chapter is limited to 8 MiB expanded. Local work has no cancellation
-callback in this API. A host may abort via a failed file read or seek.
+Each chapter is limited to 8 MiB expanded. Pass a `Fn() -> bool` that
+returns true to cancel. The check remembers cancellation through cleanup
+and returns `Error::Transport(TransportError::Cancelled)`. It polls before
+each bounded storage read, immediately before and after the sender call
+and during XPointer resolution. Share a cancellation flag with the sender
+to stop blocked network I/O. A pending file read must return before the
+next poll.
 
 Run `cargo test --locked --offline --test protocol -- compare:: seekable::large_file --nocapture`.
 The [comparison tests](tests/protocol/compare.rs) replay recorded crengine

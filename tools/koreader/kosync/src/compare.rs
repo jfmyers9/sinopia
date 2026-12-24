@@ -1,8 +1,8 @@
 //! A single user-requested BookOrbit lookup. No restore, retry or upload.
-use crate::{Client, Document, Error, Sender, Service};
+use crate::{Client, Document, Error, Request, Response, Sender, Service, TransportError};
 use sinopia_core::{EpubLimits, Publication, ReadAt, ReadingPosition, location, xpointer};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     cmp::Ordering,
     io::{self, Read, Seek, SeekFrom},
 };
@@ -50,8 +50,55 @@ pub fn compare_at<S: Sender>(
     username: &str,
     password: &str,
 ) -> Result<Comparison, Error> {
+    compare_at_cancellable(sender, file, position, username, password, || false)
+}
+
+// Check at the actual transport boundary, before decoding even an empty
+// record or translating the response status. The sender cancels blocked I/O.
+struct Cancellable<S, C> {
+    sender: S,
+    cancelled: C,
+}
+
+impl<S: Sender, C: Fn() -> bool> Sender for Cancellable<S, C> {
+    fn send(&mut self, request: Request) -> Result<Response, TransportError> {
+        if (self.cancelled)() {
+            return Err(TransportError::Cancelled);
+        }
+        let response = self.sender.send(request);
+        if (self.cancelled)() {
+            return Err(TransportError::Cancelled);
+        }
+        response
+    }
+}
+
+/// Like [compare_at], with cooperative cancellation before each sector,
+/// on both sides of the GET and during XPointer resolution. Share the
+/// cancellation signal with the sender to interrupt in-flight operations.
+pub fn compare_at_cancellable<S: Sender>(
+    sender: S,
+    file: &mut (impl Read + Seek),
+    position: ReadingPosition,
+    username: &str,
+    password: &str,
+    cancelled: impl Fn() -> bool,
+) -> Result<Comparison, Error> {
+    // Keep even a one-shot input event asserted across parser error handling
+    // and the final cursor restore.
+    let latched = Cell::new(false);
+    let cancelled = || {
+        latched.set(latched.get() || cancelled());
+        latched.get()
+    };
+    if cancelled() {
+        return Err(Error::Transport(TransportError::Cancelled));
+    }
     let client = Client::loopback(
-        sender,
+        Cancellable {
+            sender,
+            cancelled: &cancelled,
+        },
         1,
         Service::BookOrbit,
         username,
@@ -60,9 +107,17 @@ pub fn compare_at<S: Sender>(
         "local",
     )?;
     let cursor = file.stream_position().map_err(|_| Error::InvalidLocal)?;
-    let result = compare(client, &FileSource(RefCell::new(&mut *file)), position);
-    file.seek(SeekFrom::Start(cursor))
-        .map_err(|_| Error::InvalidLocal)?;
+    let result = compare(
+        client,
+        &FileSource(RefCell::new(&mut *file)),
+        position,
+        &cancelled,
+    );
+    let restored = file.seek(SeekFrom::Start(cursor));
+    if cancelled() {
+        return Err(Error::Transport(TransportError::Cancelled));
+    }
+    restored.map_err(|_| Error::InvalidLocal)?;
     result
 }
 
@@ -70,6 +125,7 @@ fn compare(
     mut client: Client<impl Sender>,
     source: &impl ReadAt,
     position: ReadingPosition,
+    cancelled: &impl Fn() -> bool,
 ) -> Result<Comparison, Error> {
     let limits = EpubLimits {
         collected_chapter_bytes: 0,
@@ -78,12 +134,12 @@ fn compare(
     let chapter = position.chapter.ok_or(Error::InvalidLocal)?;
     // Check the local UTF-8 boundary and chapter CRC before sending anything.
     // A read-only comparison needs neither an outbound pointer nor a spine scan.
-    let book = Publication::with_limits(xpointer::bounded(source, &|| false), limits)
+    let book = Publication::with_limits(xpointer::bounded(source, cancelled), limits)
         .map_err(|_| Error::InvalidLocal)?;
     location::excerpt(&book, position, 1).ok_or(Error::InvalidLocal)?;
     drop(book);
 
-    let document = Document::fingerprint_at(source, || false)?;
+    let document = Document::fingerprint_at(source, cancelled)?;
     let progress = match client.get(&document)? {
         None => return Ok(Comparison::Missing),
         Some(record) => record.progress,
@@ -92,7 +148,7 @@ fn compare(
     let Some(pointer) = progress else {
         return Ok(Comparison::Unmapped);
     };
-    let Some(remote) = xpointer::resolve_at(source, &pointer, limits, || false)
+    let Some(remote) = xpointer::resolve_at(source, &pointer, limits, cancelled)
         .map_err(|_| Error::InvalidLocal)?
     else {
         return Ok(Comparison::Unmapped);

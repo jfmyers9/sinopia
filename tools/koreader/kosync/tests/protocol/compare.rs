@@ -217,3 +217,74 @@ fn storage_loss_after_get_is_an_error_even_if_percentage_matches() {
     assert!(removed.get());
     assert_eq!(file.0.position(), 42);
 }
+
+#[test]
+fn cancellation_on_either_side_of_get_preserves_the_cursor_and_stops_reads() {
+    use sinopia_kosync::{Request, Sender, compare_at_cancellable};
+
+    #[derive(Clone, Copy)]
+    enum Stop {
+        Never,
+        AfterReads(usize),
+        Response,
+    }
+    #[derive(Default)]
+    struct Trace {
+        reads: Cell<usize>,
+        sent_at: Cell<Option<usize>>,
+    }
+    struct Input<'a>(Cursor<&'static [u8]>, &'a Trace);
+    impl Seek for Input<'_> {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+    impl Read for Input<'_> {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            assert!(bytes.len() <= 512);
+            self.1.reads.set(self.1.reads.get() + 1);
+            self.0.read(bytes)
+        }
+    }
+    impl Sender for &Trace {
+        fn send(&mut self, request: Request) -> Reply {
+            assert_eq!(request.method, "GET");
+            assert_eq!(self.sent_at.replace(Some(self.reads.get())), None);
+            record(REMOTE, 12)
+        }
+    }
+
+    let run = |stop: Stop, expected| {
+        let trace = Trace::default();
+        let mut file = Input(Cursor::new(BOOK), &trace);
+        file.0.set_position(42);
+        let fired = Cell::new(false);
+        let result =
+            compare_at_cancellable(&trace, &mut file, SEA, "fixture", "fixture-pass", || {
+                let stop_now = match stop {
+                    Stop::Never => false,
+                    Stop::AfterReads(count) => trace.reads.get() >= count,
+                    Stop::Response => trace.sent_at.get().is_some(),
+                };
+                // Model a single button event rather than a persistent flag.
+                stop_now && !fired.replace(true)
+            });
+        assert_eq!(result, expected);
+        assert_eq!(file.0.position(), 42);
+        (trace.reads.get(), trace.sent_at.get())
+    };
+    // Find the request boundary independently of the ZIP reader's metadata
+    // access pattern. The last pre-GET reads are sparse digest samples.
+    let (total, sent) = run(Stop::Never, Ok(Comparison::Same));
+    let boundary = sent.unwrap();
+    assert!(total > boundary + 1 && boundary > 2);
+    let cancelled = || Err(Error::Transport(TransportError::Cancelled));
+    for count in [0, 1, boundary - 1, boundary] {
+        assert_eq!(run(Stop::AfterReads(count), cancelled()), (count, None));
+    }
+    assert_eq!(run(Stop::Response, cancelled()), (boundary, sent));
+    assert_eq!(
+        run(Stop::AfterReads(boundary + 1), cancelled()),
+        (boundary + 1, sent)
+    );
+}
