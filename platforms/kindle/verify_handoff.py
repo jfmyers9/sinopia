@@ -1,0 +1,143 @@
+"""Replay offline position handoff on disposable X4 and Paperwhite cards.
+
+cargo build --locked --offline -p sinopia --no-default-features --features window --bin sinopia --example simulator
+python3 -B platforms/kindle/verify_handoff.py -v
+"""
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from verify import ROOT, build_library, records
+
+sys.path.insert(0, str(ROOT / "tests/conformance"))
+from simulator import BOOK, ID, passage
+from touch import replay
+from x4_resume import PARAGRAPH, desktop, records as reader_records
+
+
+POSITION = Path(f"{ID}.position")
+SIZE = Path("sizes") / f"{ID}.txt"
+X4 = "x4-pro"
+
+
+class Handoff(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = build_library()
+
+    def check_save(self, state, anchor, size, turns):
+        self.assertEqual((state / POSITION).read_bytes(), anchor.encode())
+        self.assertEqual((state / SIZE).read_text(), str(size))
+        settings = (state / "typography" / f"{ID}.txt").read_text().split()
+        self.assertEqual(settings[:4], ["1", ID, "serif", str(size)])
+        history = state / "statistics" / f"{ID}.txt"
+        count = int(history.read_text().split()[3], 16) if history.exists() else 0
+        self.assertEqual(count, turns)
+
+    def kindle(self, card, profile, keys, expected):
+        # The stdin host reports the acknowledged byte, even for a passage
+        # inside a page that would look identical at several other offsets.
+        state = card / "Sinopia"
+        output = subprocess.check_output(
+            [self.library, profile, card / "Books", state],
+            input="\n".join(keys.split()), text=True, timeout=20, env={},
+        )
+        events = [line for line in output.splitlines() if line.startswith(f"{ID} ")]
+        self.assertEqual(events, [
+            f"{ID} {cause} ReadingPosition {{ chapter: Some(1), byte_offset: {offset} }}"
+            for cause, offset in expected
+        ])
+        return (state / "screen.pgm").read_bytes()
+
+    def test_round_trip(self):
+        # Hand-checked first words after turning at 60 px on each panel.
+        for profile, page, offset, words in [
+            ("pw5", 3, 504, "taken charge of the town clock"),
+            ("pw6", 2, 510, "charge of the town clock"),
+        ]:
+            with self.subTest(profile=profile), TemporaryDirectory() as folder:
+                self.exercise(Path(folder), profile, page, offset, words)
+
+    def exercise(self, root, profile, page, offset, words):
+        x4, pw = root / X4, root / profile
+        sd, state = x4 / "Sinopia", pw / "Sinopia"
+        # Start with real turns on X4. The third reaches the paragraph
+        # beginning on page four at 28 px, with an older FAT backup.
+        replay(x4, X4, "select down down down down select right right right".split(), book=BOOK)
+        self.check_save(sd, PARAGRAPH, 28, 3)
+        self.assertTrue(passage(PARAGRAPH).startswith("“I see,” he said. “We’ll need"))
+        self.assertEqual((sd / POSITION).with_suffix(".bak").read_text(), "2:1:0")
+        donor = records(sd)
+
+        # Both processes are closed. Only copy the primary position. Give
+        # the Paperwhite its own legacy type size near a page boundary.
+        replay(pw, profile, [], book=BOOK)
+        (state / SIZE).parent.mkdir(exist_ok=True)
+        (state / SIZE).write_text("59")
+        self.assertEqual((x4 / "Books" / BOOK.name).read_bytes(), (pw / "Books" / BOOK.name).read_bytes())
+        local = records(state)
+        (state / POSITION).write_bytes(donor[POSITION])
+        self.assertEqual(records(state), {**local, POSITION: donor[POSITION]})
+        before = (state / POSITION).stat().st_mtime_ns
+        _, opened, _, _, applied = replay(
+            pw, profile, "select menu right select swipe:left right".split(),
+            frames=root / "pw-turn-failed", fail=6,
+        )
+        self.assertTrue(opened.read_bytes() == desktop(profile, 59, page))
+        self.assertTrue(applied.read_bytes() == desktop(profile, 60, 3))
+        self.check_save(state, PARAGRAPH, 60, 0)
+        resumed = self.kindle(pw, profile, "select", [("Open", 406), ("Close", 406)])
+        self.assertTrue(resumed == applied.read_bytes())
+        self.assertEqual((state / POSITION).stat().st_mtime_ns, before)
+
+        # Retry the turn, then reject a reverse reflow with a queued turn.
+        turned = self.kindle(pw, profile, "select right",
+                             [("Open", 406), ("Turn", offset), ("Close", offset)])
+        returned = f"2:1:{offset}"
+        self.assertTrue(turned == desktop(profile, 60, 4))
+        self.assertTrue(passage(returned).startswith(words))
+        self.check_save(state, returned, 60, 1)
+        saved = reader_records(state)
+        _, cold, _, _ = replay(pw, profile, "select menu left select right".split(),
+                               frames=root / "pw-reflow-failed", fail=5)
+        self.assertTrue(cold.read_bytes() == turned)
+        self.assertEqual(reader_records(state), saved)
+        self.check_save(state, returned, 60, 1)
+        self.assertEqual(records(sd), donor)
+        pw_records = records(state)
+
+        # An interrupted copy on the virtual SD card must remain invisible.
+        # Publish between runs and leave X4's local settings and history alone.
+        staged = (sd / POSITION).with_suffix(".new")
+        staged.write_bytes((state / POSITION).read_bytes())
+        pending = reader_records(sd)
+        replay(x4, X4, [])
+        self.assertEqual(reader_records(sd), pending)
+        self.check_save(sd, PARAGRAPH, 28, 3)
+        local = records(sd)
+        local[POSITION] = local.pop(staged.relative_to(sd))
+        staged.replace(sd / POSITION)
+        self.assertEqual(records(sd), local)
+        before = (sd / POSITION).stat().st_mtime_ns
+
+        # At 28 px all three offsets share a page. Shrinking to 27 px
+        # sends 406 to page three but keeps the returned word on page four.
+        opening, _, _, moved = replay(x4, X4, "select up select right right".split(),
+                                      frames=root / "x4-turn-failed", fail=5)
+        self.assertTrue(opening.read_bytes() == desktop(X4, 28, 4))
+        self.assertTrue(moved.read_bytes() == desktop(X4, 27, 4))
+        self.check_save(sd, returned, 27, 3)
+        reboot, = replay(x4, "x4-daily", [], frames=root / "x4-restart")
+        self.assertTrue(reboot.read_bytes() == moved.read_bytes())
+        self.check_save(sd, returned, 27, 3)
+        self.assertEqual((sd / POSITION).stat().st_mtime_ns, before)
+        replay(x4, X4, ["right"])
+        self.check_save(sd, "2:2:0", 27, 4)
+        self.assertEqual((sd / POSITION).with_suffix(".bak").read_text(), returned)
+        self.assertEqual(records(state), pw_records)
+
+
+if __name__ == "__main__":
+    unittest.main()
