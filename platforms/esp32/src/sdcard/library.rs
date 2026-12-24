@@ -1,5 +1,7 @@
 //! Five file slots per window, including duplicate copies and damaged EPUBs.
+mod find;
 mod portrait;
+mod recent;
 
 use super::{Card, Result, Session, book_dirs, card_tools, open_epub};
 use crate::{
@@ -60,6 +62,7 @@ pub(super) struct Browser {
     folders: Vec<PathBuf>,
     folder: usize,
     actions: Actions,
+    finder: find::Finder,
     rows: [Row; WINDOW],
     message: Option<&'static str>,
 }
@@ -329,9 +332,11 @@ impl Session<'_> {
         self.browser.is_some()
     }
 
-    /// Modal book actions own all input, including the daily Home area.
+    /// Modal book actions and Find own all input, including the daily Home area.
     pub fn shelf_actions_open(&self) -> bool {
-        self.browser.as_ref().is_some_and(|b| b.actions.active())
+        self.browser
+            .as_ref()
+            .is_some_and(|b| b.actions.active() || b.finder.active())
     }
 
     pub fn shelf(&self) -> Option<&Shelf> {
@@ -364,6 +369,12 @@ impl Session<'_> {
             // controls move only their focus, never the underlying shelf.
             Gesture::Swipe(Direction::Left | Direction::Up) => Button::Page(Input::Next),
             Gesture::Swipe(Direction::Right | Direction::Down) => Button::Page(Input::Previous),
+            _ if browser.finder.active() => {
+                let Some(button) = browser.finder.touch(gesture, frame) else {
+                    return Ok(Change::None);
+                };
+                button
+            }
             _ if browser.actions.active() => {
                 let page = shelf.page_number();
                 let changed = browser.actions.touch(gesture, frame, shelf) != Change::None;
@@ -382,6 +393,9 @@ impl Session<'_> {
                 let tap = matches!(gesture, Gesture::Tap(..));
                 let row = if labels.portrait(frame) {
                     match portrait_shelf(x, y) {
+                        None if tap && portrait::find_target(x, y) => {
+                            return self.browse(frame, display, Button::Tools, labels);
+                        }
                         Some(ShelfTarget::Row(i)) if i < shelf.books().len() => i,
                         Some(ShelfTarget::Page(input)) if tap => {
                             let current = Current {
@@ -409,7 +423,11 @@ impl Session<'_> {
                     shelf.focus_row(row);
                     browser.message = None;
                 }
-                Button::Tools
+                // A held row always goes straight to its book actions.
+                browser.actions.open(shelf);
+                browser.render(frame, labels, None)?;
+                display.present(frame)?;
+                return Ok(Change::Redraw);
             }
         };
         self.browse(frame, display, button, labels)
@@ -421,6 +439,7 @@ impl Session<'_> {
     pub(crate) fn dismiss_hidden_modal(&mut self, frame: &Frame) -> Result<()> {
         let back = Button::HoldMiddle.menu_command();
         if let Some(browser) = &mut self.browser {
+            browser.finder = Default::default();
             if let Some(shelf) = &mut browser.shelf {
                 browser.actions.command(back, shelf);
             }
@@ -446,7 +465,7 @@ impl Session<'_> {
             return self.show_library(frame, display, Intent::Back, labels);
         };
         // Resolve book actions before Back or Select can reach the reader.
-        if !browser.actions.active() {
+        if !browser.actions.active() && !browser.finder.active() {
             match button {
                 Button::Middle => {
                     let Some(shelf) = &browser.shelf else {
@@ -465,7 +484,17 @@ impl Session<'_> {
             path: self.path.as_deref(),
             id: self.screen.reader().book_id(),
         };
-        if !browser.controls(button, self.card.as_ref(), current, labels) {
+        let changed = if browser.finder.active()
+            || (labels.portrait(frame) && button == Button::Tools && !browser.actions.active())
+        {
+            let Some(card) = self.card.as_ref() else {
+                return Ok(Change::None);
+            };
+            browser.find(button, card, current, labels)
+        } else {
+            browser.controls(button, self.card.as_ref(), current, labels)
+        };
+        if !changed {
             return Ok(Change::None);
         }
         browser.render(frame, labels, None)?;
@@ -565,6 +594,7 @@ impl Session<'_> {
                         render_screen(&screen, frame)?;
                         display.present(frame)?;
                         let root = card.root;
+                        let previous = self.path.as_ref().map(|_| self.screen.reader().book_id());
                         self.path = Some(path.clone());
                         self.browser = None;
                         self.close_book();
@@ -575,6 +605,12 @@ impl Session<'_> {
                         self.policy = Default::default();
                         self.tools = card_tools(root);
                         self.presented();
+                        if labels.portrait(frame)
+                            && let Err(error) =
+                                recent::remember(root, previous, self.reader().book_id())
+                        {
+                            println!("SD recent list unavailable {:?}", error.kind());
+                        }
                         return Ok(Change::Closed);
                     }
                     Ok(None) => println!("SD book changed"),
