@@ -328,3 +328,6 @@ fn capture_validation_uses_sector_reads_and_honours_chapter_limits() {
     assert!(read(EpubLimits::embedded(), 512).is_err());
     assert_eq!(card.read.get(), 512);
 }
+
+#[path = "seekable/x4.rs"]
+mod x4;
