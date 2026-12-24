@@ -15,6 +15,8 @@ mod card;
 #[cfg(feature = "x4-daily")]
 mod daily;
 #[cfg(feature = "x4-daily")]
+mod differential;
+#[cfg(feature = "x4-daily")]
 mod idle;
 #[cfg(not(test))]
 #[allow(unsafe_code)]
@@ -48,7 +50,7 @@ trait Bus {
     }
 }
 
-struct Panel<B>(B);
+struct Panel<B>(B, #[cfg(feature = "x4-daily")] differential::History);
 
 impl<B: Bus> Panel<B> {
     fn open(mut bus: B, enable_profile: bool) -> io::Result<Option<Self>> {
@@ -70,7 +72,11 @@ impl<B: Bus> Panel<B> {
             return Ok(None);
         }
         bus.reset(10, 10, 60)?;
-        let mut panel = Self(bus);
+        let mut panel = Self(
+            bus,
+            #[cfg(feature = "x4-daily")]
+            differential::History::default(),
+        );
         panel.wait(false, 100, "reset")?;
         // FreeInk UC8179 S3 profile: 600 addressed gates, 480 visible.
         panel.0.command(0x00, &[0x3f, 0x48])?;
@@ -106,20 +112,126 @@ impl<B: Bus> Panel<B> {
     }
 
     fn power(&mut self, on: bool) -> io::Result<()> {
+        #[cfg(feature = "x4-daily")]
+        if on && self.1.enabled() {
+            self.1.power_pending = true;
+        }
         self.0.command(if on { 0x04 } else { 0x02 }, &[])?;
         self.0.delay(10);
-        self.wait(false, 30_000, if on { "power on" } else { "power off" })
+        self.wait(false, 30_000, if on { "power on" } else { "power off" })?;
+        #[cfg(feature = "x4-daily")]
+        if !on {
+            self.1.power_pending = false;
+        }
+        Ok(())
     }
 
-    fn refresh(&mut self) -> io::Result<()> {
+    fn plane(&mut self, command: u8, frame: &Frame) -> io::Result<()> {
+        self.0.command(command, &[])?;
+        scan_qy(frame, |_, bytes| self.0.write(true, bytes))?;
+        self.white_rows(120)
+    }
+
+    fn white_rows(&mut self, count: usize) -> io::Result<()> {
+        const WHITE: [u8; 100] = [0xff; 100];
+        for _ in 0..count {
+            self.0.write(true, &WHITE)?;
+        }
+        Ok(())
+    }
+
+    fn refresh(&mut self, partial: bool) -> io::Result<()> {
         self.power(true)?;
-        // Only the S3 stock 26120701 profile. Never derive a drive
-        // value from user data, or write an external waveform table.
+        // Keep the existing QY S3 VCOM setting for both OTP waveforms.
         self.0.command(0x82, &[0x14])?;
-        self.0.command(0x12, &[])?;
+        if partial {
+            #[cfg(feature = "x4-daily")]
+            {
+                self.1.partial_pending = true;
+            }
+            self.0.command(0x91, &[])?;
+        }
+        let trigger = self.0.command(0x12, &[]);
+        // A failed SPI acknowledgement can still have started a waveform.
+        // Give BUSY time to assert before attempting PTOUT or power-off.
+        #[cfg(feature = "x4-daily")]
+        if self.1.enabled() {
+            return trigger.and(self.waveform());
+        }
+        trigger?;
+        self.waveform()
+    }
+
+    fn waveform(&mut self) -> io::Result<()> {
         self.wait(true, 50, "refresh assertion")?;
-        self.wait(false, 30_000, "refresh completion")?;
-        self.0.command(0x50, &[0xa9, 0x07])
+        self.wait(false, 30_000, "refresh completion")
+    }
+
+    fn draw(&mut self, frame: &Frame, partial: bool) -> io::Result<()> {
+        if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        #[cfg(feature = "x4-daily")]
+        let start = self.0.now_ms();
+        self.wait(false, 100, "before write")?;
+        #[cfg(feature = "x4-daily")]
+        self.recover()?;
+
+        // DTM2 is always the complete new image. Only a seeded partial
+        // can use the retained DTM1 instead of clearing it to white.
+        self.plane(0x13, frame)?;
+        if !partial {
+            self.0.command(0x10, &[])?;
+            self.white_rows(600)?;
+        }
+        self.0.command(0x50, &[0x29, 0x07])?;
+        self.0.command(0xe0, &[0x02])?;
+        self.0.command(0xe5, &[if partial { 0x5a } else { 0x1e }])?;
+        self.0.command(0x00, &[0x1f, 0x48])?; // factory B/W waveform
+        if partial {
+            // UC8179 S3 whole-panel OTP differential. Reassert the
+            // existing PFS and gate scan. No window or custom LUT.
+            self.0.command(0x03, &[0])?;
+            self.0.command(0xe1, &[0x02])?;
+        }
+
+        #[cfg(feature = "x4-daily")]
+        let transferred = self.0.now_ms();
+        let result = self.refresh(partial);
+        // Never interrupt a waveform. On any idle error, attempt
+        // cleanup but preserve the first failure for the reader.
+        if self.0.busy() {
+            println!("X4 still BUSY, power-off unconfirmed");
+            return result.and(Err(io::ErrorKind::TimedOut.into()));
+        }
+        #[cfg(feature = "x4-daily")]
+        let result = result.and(self.exit_partial());
+        #[cfg(feature = "x4-daily")]
+        let sync_start = self.0.now_ms();
+        let result = result.and_then(|()| {
+            self.0.command(0x50, &[0xa9, 0x07])?;
+            #[cfg(feature = "x4-daily")]
+            if self.1.enabled() {
+                self.plane(0x10, frame)?;
+            }
+            Ok(())
+        });
+        if self.0.busy() {
+            return result.and(Err(io::ErrorKind::TimedOut.into()));
+        }
+        #[cfg(feature = "x4-daily")]
+        let sync_ms = self.0.now_ms().saturating_sub(sync_start);
+        result.and(self.power(false))?;
+        #[cfg(feature = "x4-daily")]
+        {
+            let total = self.0.now_ms().saturating_sub(start);
+            let transfer = transferred.saturating_sub(start) + sync_ms;
+            println!(
+                "X4 refresh ms={total} transfer_ms={transfer} panel_ms={} partial={partial} sync_ms={sync_ms}",
+                total.saturating_sub(transfer)
+            );
+        }
+        Ok(())
     }
 }
 
@@ -127,50 +239,10 @@ impl<B: Bus> Display for Panel<B> {
     type Error = io::Error;
 
     fn present(&mut self, frame: &Frame) -> io::Result<()> {
-        if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
         #[cfg(feature = "x4-daily")]
-        let start = self.0.now_ms();
-        self.wait(false, 100, "before write")?;
-        // Full refresh only. DTM2 uses portrait columns, followed by 120 white
-        // padding rows. DTM1 is all white, even on subsequent page turns.
-        self.0.command(0x13, &[])?;
-        scan_qy(frame, |_, bytes| self.0.write(true, bytes))?;
-        const WHITE: [u8; 100] = [0xff; 100];
-        for _ in 480..600 {
-            self.0.write(true, &WHITE)?;
-        }
-        self.0.command(0x10, &[])?;
-        for _ in 0..600 {
-            self.0.write(true, &WHITE)?;
-        }
-        self.0.command(0x50, &[0x29, 0x07])?;
-        self.0.command(0xe0, &[0x02])?;
-        self.0.command(0xe5, &[0x1e])?;
-        self.0.command(0x00, &[0x1f, 0x48])?; // factory B/W waveform
-
-        // Never interrupt an active waveform with a command. On an idle
-        // error, try power-off once but keep the original failure.
-        #[cfg(feature = "x4-daily")]
-        let transferred = self.0.now_ms();
-        let result = self.refresh();
-        if self.0.busy() {
-            println!("X4 still BUSY, power-off unconfirmed");
-            return result.and(Err(io::ErrorKind::TimedOut.into()));
-        }
-        result.and(self.power(false))?;
-        #[cfg(feature = "x4-daily")]
-        {
-            let end = self.0.now_ms();
-            println!(
-                "X4 refresh ms={} transfer_ms={} panel_ms={}",
-                end.saturating_sub(start),
-                transferred.saturating_sub(start),
-                end.saturating_sub(transferred)
-            );
-        }
-        Ok(())
+        return self.update(frame, false);
+        #[cfg(not(feature = "x4-daily"))]
+        self.draw(frame, false)
     }
 }
 
