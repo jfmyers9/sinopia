@@ -60,9 +60,12 @@ active slot, bootloader, partition table and selector verified afterward.
 Both panel probes passed and the card mounted. The initial refresh took
 2,043 ms. Reopening the serial monitor coincided with a second USB reset.
 Both starts reported `power_wake=false` and restored the same passage.
-To confirm Power wake, keep USB connected throughout a wired test and
-check for `power_wake=true`. Repeat on battery with USB disconnected
-throughout and check the passage before reconnecting.
+
+**Battery sleep and resume · `124e1be`.** The owner confirmed one
+successful cycle on the X4 Pro with USB disconnected throughout. A tap
+on top-right Power showed Sleeping. A second tap returned to the same
+page. The battery test had no serial log, so the hardware wake cause
+remains unverified. Repeated cycles and overnight drain are still open.
 
 **Round 24 · `e727b6e`.** The [timed host test](../platforms/esp32/firmware/src/x4_board/daily/input/tests.rs)
 places the second key press during, across or immediately after a 2.08 s
@@ -94,8 +97,8 @@ once. These two refreshes took about 46% less time than round 23 full
 refreshes, still above the 500 ms target. The step timer excludes time
 waiting for debounce or a queued press. A subsequent overlay and the
 sleep screen used full refreshes. The firmware reported the card closed.
-A longer physical button sequence, sixth-turn cleanup, ghosting, Power
-wake, frontlight output and overnight drain remain unconfirmed.
+That trial left a longer button sequence, sixth-turn cleanup, ghosting,
+Power wake, frontlight output and overnight drain unconfirmed.
 
 **Round 23 daily build · `a1c1310`.** The original recovery files and previous
 slot were checked before writing only the 3,812,544-byte application.
@@ -151,7 +154,7 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | --- | --- | --- | --- |
 | Touch, page keys and panel transfer | [Simulator frames](../tests/conformance/x4_power.py) independently repacked into portrait and rotated panel bytes | [Seven steps](../platforms/esp32/README.md#x4-pro-virtual-reader) matched the host on one bundled EPUB, including a rejected transfer | QY UC8179 and GT911 identified. Round 23 opened a book by touch. Round 24 recorded two differential button turns. |
 | Panel failures | [Transport tests](../platforms/esp32/src/x4/panel/transactions.rs) stop on failed writes, abort once and allow a subsequent transfer | Injected a row failure at index 240 and a timeout after eight BUSY samples. Neither probe accepted a frame. | Virtual polls give no physical timing or recovery guarantee |
-| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | [Quick settings](../platforms/esp32/src/x4/daily/settings.rs), Power wake and 15-minute timeout built. Card closure logged on sleep. Wake, battery reading and frontlight output unconfirmed. |
+| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | One Power sleep and same-page resume confirmed on battery with `124e1be`. Card closure logged on an earlier build. The 15-minute timeout, battery reading and frontlight output remain unconfirmed. |
 | Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. A saved passage reopened. Sudden power loss unverified. |
 | Board and recovery | [Seven board profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests and Xtensa release builds | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
 | Manual BookOrbit sync | [Ordinary reading made zero connections](../tests/conformance/x4_offline.py) to the configured test server. [Seekable restore](../platforms/desktop/tests/connected_statistics.rs) survived a rejected turn. | No network or sync | Wi-Fi, TLS, account storage and live service unverified |
@@ -228,6 +231,7 @@ for the subset exercised specifically at portrait size.
 
 Keep [hardware checks](architecture.md#next-hardware-tests) separate.
 Record the model, build and observation before claiming a physical pass.
-The open questions include board input, e-ink refresh and ghosting, sleep
-and wake, battery use, actual heap and stack headroom and card durability.
+The open questions include board input, e-ink refresh and ghosting,
+repeated sleep and wake, battery use, actual heap and stack headroom
+and card durability.
 Update this page when a workflow or its supporting evidence changes.
