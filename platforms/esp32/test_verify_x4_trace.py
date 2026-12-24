@@ -35,7 +35,94 @@ def resume(turn):
     return [FULL, "X4 sleep card=closed", POWER, FULL, report("start", turn)]
 
 
+def sample(phase, seq, percent, charging="false"):
+    gauge = "None" if percent is None else f"Some(({percent}, {charging}))"
+    return f"X4 sample phase={phase} seq={seq} battery={gauge} lamp=true light=(30, 50)"
+
+
+def sequence(n):
+    yield BOOT
+    yield FULL
+    yield sample("start", 0, 91)
+    yield report("start", 0)
+    for turn in range(1, n + 1):
+        refresh, timing, page = step(turn, full=turn % 6 == 0)
+        yield refresh
+        yield f"{timing} seq={turn} turn=true"
+        yield page
+
+
+def cycle(turn, seq, percent=90):
+    return [sample("checkpoint", seq, percent), FULL, "X4 sleep card=closed",
+            POWER, FULL, sample("start", 0, percent), report("start", turn)]
+
+
 class VerifyTrace(unittest.TestCase):
+    def test_sequenced_run_and_battery_pairs_include_charging_state(self):
+        records = [*sequence(50), *cycle(50, 51)]
+        for i in range(9):
+            records.extend(cycle(50, 1, 90 - i))
+        records[-2] = sample("start", 0, 83, "true")
+        result = analyze(records, presses=50, min_streak=50, wakes=10, require_battery=True)
+        self.assertTrue(result["sequenced_steps"])
+        self.assertEqual(result["cleanup"]["count"], 8)
+        self.assertEqual(result["battery_resume_pairs"], 10)
+        self.assertEqual(result["pairs_with_charging_indicated"], 1)
+        self.assertEqual(result["battery"]["start"]["first_pct"], 91)
+        self.assertEqual(result["battery"]["start"]["last_pct"], 83)
+        self.assertEqual(result["battery"]["checkpoint"]["samples"], 10)
+        self.assertEqual(result["light"]["lit_resumes"], 10)
+
+    def test_missing_gauge_is_unknown_and_settings_reads_are_separate(self):
+        records = [*sequence(2), "X4 settings battery=Some((64, true))", *cycle(2, 3, None)]
+        result = analyze(records, wakes=1)
+        self.assertEqual(result["battery_resume_pairs"], 0)
+        self.assertEqual(result["battery"]["settings"]["charging_samples"], 1)
+        self.assertIsNone(result["battery"]["checkpoint"]["last_pct"])
+        for run in (records, turns(2), sequence(1)):
+            with self.assertRaisesRegex(TraceError, "battery evidence"):
+                analyze(run, require_battery=True)
+        with self.assertRaisesRegex(TraceError, "percentage"):
+            analyze([*sequence(2), *cycle(2, 3, 101)])
+
+    def test_gaps_duplicates_missing_cleanup_and_failed_turns(self):
+        for old, new in (("seq=6", "seq=7"), ("seq=6", "seq=5"),
+                         ("turn=true", "turn=false"), (" seq=6 turn=true", "")):
+            records = list(sequence(6))
+            records[-2] = records[-2].replace(old, new)
+            with self.assertRaises(TraceError):
+                analyze(records)
+        skipped = list(sequence(6))
+        skipped[-3] = FAST
+        with self.assertRaisesRegex(TraceError, "sixth turn"):
+            analyze(skipped)
+        for tail in (cycle(5, 7), cycle(5, 6)[1:], cycle(5, 6)[:1], cycle(5, 6)[:3]):
+            with self.assertRaises(TraceError):
+                analyze([*sequence(5), *tail], wakes=0)
+
+    def test_usb_boot_is_separate_from_a_verified_power_cycle(self):
+        usb = "X4 power_wake=false reset=11 wake=0 ext1=0x0"
+        records = list(sequence(2))
+        records[0] = usb
+        result = analyze(records, wakes=0)
+        self.assertEqual(result["initial_reset"], "usb")
+        self.assertEqual(result["power_resumes"], 0)
+        with self.assertRaisesRegex(TraceError, "USB reset"):
+            analyze([*records, *cycle(2, 3)[:3], usb])
+
+    def test_save_and_light_errors_never_pass_or_echo_payload(self):
+        for error in ("SD position save failed after", "SD typography save failed after",
+                      "SD cannot remember selection", "SD stale position",
+                      "X4 sleep-blocked", "X4 frontlight apply failed"):
+            with self.assertRaises(TraceError) as caught:
+                analyze([*sequence(2), error + " private-text", *cycle(2, 3)])
+            self.assertNotIn("private-text", str(caught.exception))
+        for old, new in (("lamp=true", "lamp=false"), ("30, 50", "30, 51")):
+            records = cycle(2, 3)
+            records[-2] = records[-2].replace(old, new)
+            with self.assertRaises(TraceError):
+                analyze([*sequence(2), *records])
+
     def test_fifty_turns_with_ten_sleep_cycles(self):
         result = analyze([*turns(50), *resume(50) * 10], presses=50, min_streak=50, wakes=10)
         self.assertEqual(result["power_resumes"], 10)

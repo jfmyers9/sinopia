@@ -4,10 +4,13 @@ Example: python3 platforms/esp32/verify_x4_trace.py trial.log --presses 50 --min
 
 Start with the boot refresh and X4 start. Count physical page-key presses
 independently, excluding menu actions and attempts past a book boundary.
-The firmware logs acknowledged turns, not raw keys. Counts can expose a
-shortfall but cannot distinguish a dropped key from a gap in the capture.
-The step clock excludes debounce and queue wait. No raw log lines, book
-locations or other personal fields are included in the output.
+Compare the number of key turns against the external count. Newer firmware
+numbers redraws to flag missing records. Older traces lack that evidence.
+The step clock excludes debounce and queue wait. Use --require-battery
+to require start and checkpoint samples on every cycle. Charger status alone cannot
+establish whether USB is connected. A source label describes the supplied
+capture and cannot authenticate hardware. The output omits raw log lines
+and book locations.
 """
 import argparse
 from collections import Counter
@@ -20,7 +23,20 @@ import sys
 REFRESH = re.compile(
     r"refresh ms=(\d+) transfer_ms=(\d+) panel_ms=(\d+) partial=(true|false) sync_ms=(\d+)"
 )
-STEP = re.compile(r"step before_ms=(\d+) after_ms=(\d+) total_ms=(\d+)")
+STEP = re.compile(
+    r"step before_ms=(\d+) after_ms=(\d+) total_ms=(\d+)(?: seq=(\d+) turn=(true|false))?"
+)
+GAUGE = r"(?:None|Some\(\((\d+), (true|false)\)\))"
+SETTINGS = re.compile(r"settings battery=" + GAUGE)
+SAMPLE = re.compile(
+    r"sample phase=(start|checkpoint) seq=(\d+) battery=" + GAUGE
+    + r" lamp=(true|false) light=\((\d+), (\d+)\)"
+)
+SAVE_FAILURES = (
+    "SD position save failed", "SD typography save failed", "SD cannot remember selection",
+    "SD selection load failed", "SD progress load failed", "SD stale position",
+    "SD size load failed",
+)
 REPORT = re.compile(
     r"(start|button|touch|home|settings|poll|sleep-blocked) shelf=(true|false) "
     r"overlay=(true|false) turns=(\d+) size=(\d+) light=\((\d+), (\d+)\) "
@@ -30,7 +46,7 @@ WAKE = re.compile(r"power_wake=(true|false) reset=(\d+) wake=(\d+) ext1=(0x[0-9a
 FAILURES = (
     "BUSY timeout", "still BUSY", "SPI ", "sleep cancelled", "card unavailable",
     "SD cleanup failed", "frontlight cleanup failed", "frontlight restore failed",
-    "using foreground key polling",
+    "using foreground key polling", "frontlight apply failed", "sleep-blocked ",
 )
 # Interruptible keys expire after 3 s in daily/input.rs. Wall time in a
 # single step that long can lose a queued press, even with the worker.
@@ -94,14 +110,64 @@ class Page:
     anchor: str
 
 
+class Gauge:
+    def __init__(self):
+        self.first = self.last = None
+        self.readings = self.missing = self.charging = 0
+
+    def observe(self, percent, charging):
+        if percent is None:
+            self.missing += 1
+            return
+        value = int(percent)
+        require(value <= 100, "invalid battery percentage")
+        if self.first is None:
+            self.first = value
+        self.last = value
+        self.readings += 1
+        self.charging += charging == "true"
+
+    def summary(self):
+        return {"samples": self.readings, "missing": self.missing,
+                "charging_samples": self.charging, "first_pct": self.first, "last_pct": self.last}
+
+
 class Run:
     def __init__(self):
         self.page = self.refresh = self.step = None
         self.boot = self.asleep = self.partial = False
         self.buttons = self.touches = self.wakes = self.starts = 0
         self.streak = self.longest = self.since_full = 0
+        self.initial_reset = "unknown"
+        self.sequenced = None
+        self.seq = self.lamp_missing = self.lit_resumes = 0
+        self.checkpoint_charging = self.start_charging = None
+        self.paired = self.charging_pairs = 0
+        self.start_light = self.checkpoint_light = self.turn = None
+        self.battery = {phase: Gauge() for phase in ("start", "checkpoint", "settings")}
         self.fast = Timings()
         self.cleanup = Timings()
+
+    def sample(self, phase, seq, percent, charging, lamp, brightness, warmth):
+        light = (brightness, warmth)
+        require(int(brightness) <= 100 and int(warmth) <= 100, "invalid light level")
+        if phase == "start":
+            require(self.boot and self.refresh is not None and self.start_light is None
+                    and int(seq) == 0, "missing boot or duplicate start sample")
+            self.start_light = light
+        else:
+            require(self.page and self.sequenced and not self.asleep and self.refresh is None
+                    and self.checkpoint_light is None, "unexpected checkpoint")
+            require(int(seq) == self.seq + 1, "gap before checkpoint")
+            require(light == self.page.light, "checkpoint light differs from last report")
+            self.checkpoint_light = light
+        self.battery[phase].observe(percent, charging)
+        if phase == "start":
+            self.start_charging = charging
+        else:
+            self.checkpoint_charging = charging
+        self.lamp_missing += lamp == "false"
+        require(lamp == "true" or int(brightness) == 0, "requested light unavailable")
 
     def record(self, action, shelf, overlay, turns, size, brightness, warmth, anchor):
         require(self.refresh is not None, "missing refresh before state report")
@@ -110,10 +176,27 @@ class Run:
         previous = self.page
         if action == "start":
             require(not self.partial and self.step is None, "startup needs a full refresh")
+            sampled = self.start_light is not None
+            if self.sequenced is None:
+                self.sequenced = sampled
+            require(sampled == self.sequenced, "missing or inconsistent start sample")
+            if sampled:
+                require(current.light == self.start_light, "start sample light mismatch")
             if previous is not None:
                 require(self.asleep and self.boot, "unexpected restart or missing wake cause")
-                require(current == previous, "wake changed passage, turns, size or light")
+                require(current.reading and current.anchor == previous.anchor
+                        and current.turns == previous.turns and current.size == previous.size
+                        and current.light == previous.light, "wake changed passage, turns, size or light")
                 self.wakes += 1
+                self.lit_resumes += sampled and int(brightness) > 0
+                # Only count matched endpoints of a verified Power resume.
+                # This is not a measurement of current or elapsed sleep.
+                if self.start_charging is not None and self.checkpoint_charging is not None:
+                    self.paired += 1
+                    self.charging_pairs += "true" in (self.start_charging, self.checkpoint_charging)
+            self.start_light = self.checkpoint_light = None
+            self.start_charging = self.checkpoint_charging = None
+            self.seq = 0
             self.starts += 1
             self.asleep = self.boot = False
             self.since_full = self.streak = 0
@@ -121,6 +204,8 @@ class Run:
             require(previous is not None and not self.asleep and self.step is not None,
                     "missing start or step before input")
             delta = current.turns - previous.turns
+            require(self.turn is None or self.turn == (delta == 1),
+                    "intended page turn and acknowledged turn disagree")
             if delta == 0:
                 require(not self.partial, "partial refresh without a counted turn")
                 self.since_full = self.streak = 0
@@ -138,10 +223,12 @@ class Run:
                 self.streak = self.streak + 1 if action == "button" else 0
                 self.longest = max(self.longest, self.streak)
                 (self.fast if self.partial else self.cleanup).add(self.refresh, self.step)
+        require(int(brightness) <= 100 and int(warmth) <= 100, "invalid light level")
         self.page, self.refresh, self.step = current, None, None
 
     def feed(self, line):
         require("SINOPIA FAIL" not in line, "firmware reported failure")
+        require(not any(error in line for error in SAVE_FAILURES), "SD save or restore failure")
         _, marker, text = line.partition("X4 ")
         if not marker:
             return
@@ -154,9 +241,19 @@ class Run:
             # IDF 5.5.5 ESP_RST_DEEPSLEEP and ESP_SLEEP_WAKEUP_EXT1 on GPIO3.
             verified = (int(reset), int(cause), int(mask, 16)) == (8, 3, 8)
             require((power == "true") == verified, "inconsistent GPIO3 wake indication")
+            # ESP_RST_USB is 11. Other reset reasons do not prove a USB event.
             if self.page is not None:
+                require(int(reset) != 11, "USB reset interrupted the run")
                 require(self.asleep and verified, "unexpected reset or non-Power wake")
+            elif verified:
+                self.initial_reset = "power"
+            else:
+                self.initial_reset = "usb" if int(reset) == 11 else "other"
             self.boot = True
+        elif m := SAMPLE.fullmatch(text):
+            self.sample(*m.groups())
+        elif m := SETTINGS.fullmatch(text):
+            self.battery["settings"].observe(*m.groups())
         elif m := REFRESH.fullmatch(text):
             require(self.refresh is None, "unpaired refresh or missing input report")
             total, transfer, panel, partial, sync = m.groups()
@@ -167,7 +264,14 @@ class Run:
             self.partial = partial == "true"
         elif m := STEP.fullmatch(text):
             require(self.refresh is not None and self.step is None, "unpaired or duplicate step")
-            before, after, total = map(int, m.groups())
+            require(self.checkpoint_light is None, "input after sleep checkpoint")
+            before, after, total = map(int, m.groups()[:3])
+            seq, turn = m.groups()[3:]
+            require((seq is not None) == self.sequenced, "missing or unexpected sequence number")
+            if seq is not None:
+                self.seq += 1
+                require(int(seq) == self.seq, "gap or duplicate step number")
+                self.turn = turn == "true"
             # Timed::present encloses the panel timer and the diagnostic print.
             require(total >= before + after + self.refresh[3], "step shorter than its phases")
             self.step = before, after, total
@@ -176,13 +280,20 @@ class Run:
         elif text == "sleep card=closed":
             require(self.page is not None and not self.asleep and self.refresh is not None
                     and not self.partial and self.step is None, "missing full sleep screen")
+            require(not self.sequenced or self.checkpoint_light is not None,
+                    "missing successful checkpoint before sleep")
             self.asleep, self.refresh = True, None
-        elif text.startswith(("refresh ", "step ", "power_wake=", "sleep ", "start ",
+        elif text.startswith(("sample ", "refresh ", "step ", "power_wake=", "sleep ", "start ",
                               "button ", "touch ", "settings ", "poll ", "home ", "sleep-blocked ")):
             raise TraceError("malformed firmware record")
 
-    def summary(self, presses, wakes, min_streak, max_p95_ms):
-        require(not self.boot and self.refresh is None, "incomplete boot, refresh or step")
+    def summary(self, presses, wakes, min_streak, max_p95_ms, require_battery):
+        require(not self.boot and self.refresh is None and
+                (self.asleep or self.checkpoint_light is None), "incomplete boot, refresh or sleep")
+        if require_battery:
+            require(self.sequenced and self.battery["checkpoint"].readings
+                    and not self.battery["start"].missing
+                    and not self.battery["checkpoint"].missing, "missing battery evidence")
         require(self.starts and (self.buttons or self.touches or self.wakes), "no verified run")
         if presses is not None:
             require(self.buttons == presses, f"expected {presses} key turns, observed {self.buttons}")
@@ -190,6 +301,7 @@ class Run:
             require(self.longest >= min_streak,
                     f"expected {min_streak} consecutive key turns, longest was {self.longest}")
         if wakes is not None:
+            require(not self.asleep, "missing Power resume after final sleep")
             require(self.wakes == wakes, f"expected {wakes} Power resumes, observed {self.wakes}")
         partial = self.fast.summary()
         if max_p95_ms is not None:
@@ -197,6 +309,14 @@ class Run:
             value = partial["ms"]["step"]["p95"]
             require(value <= max_p95_ms, f"differential step p95 {value} ms exceeds {max_p95_ms} ms")
         return {
+            "initial_reset": self.initial_reset, "sequenced_steps": self.sequenced,
+            "battery": {k: v.summary() for k, v in self.battery.items()},
+            "battery_resume_pairs": self.paired,
+            "pairs_with_charging_indicated": self.charging_pairs,
+            "light": {"unavailable_samples": self.lamp_missing,
+                      "lit_resumes": self.lit_resumes,
+                      "last_brightness": int(self.page.light[0]),
+                      "last_warmth": int(self.page.light[1])},
             "button_turns": self.buttons, "touch_turns": self.touches,
             "consecutive_button_turns": self.longest, "power_resumes": self.wakes,
             "ended_asleep": self.asleep, "differential": partial,
@@ -204,7 +324,7 @@ class Run:
         }
 
 
-def analyze(lines, *, presses=None, wakes=None, min_streak=None, max_p95_ms=None):
+def analyze(lines, *, presses=None, wakes=None, min_streak=None, max_p95_ms=None, require_battery=False):
     run = Run()
     for number, line in enumerate(lines, 1):
         try:
@@ -212,7 +332,7 @@ def analyze(lines, *, presses=None, wakes=None, min_streak=None, max_p95_ms=None
             run.feed(line)
         except TraceError as error:
             raise TraceError(f"line {number}: {error}") from None
-    return run.summary(presses, wakes, min_streak, max_p95_ms)
+    return run.summary(presses, wakes, min_streak, max_p95_ms, require_battery)
 
 
 def main():
@@ -222,12 +342,17 @@ def main():
     parser.add_argument("--min-streak", type=int, help="minimum uninterrupted page-key turns")
     parser.add_argument("--wakes", type=int, help="expected completed Power sleep/wake pairs")
     parser.add_argument("--max-p95-ms", type=int, help="reject slower differential step p95")
+    parser.add_argument("--require-battery", action="store_true", help="require sampled run boundaries")
+    parser.add_argument("--source", choices=("device", "synthetic"), default="unverified",
+                        help="caller-declared origin of the saved trace")
     args = parser.parse_args()
     try:
         require(args.log.is_file(), "expected a saved regular file")
         with args.log.open(encoding="utf-8", errors="replace") as log:
             result = analyze(iter(lambda: log.readline(MAX_LINE + 1), ""), presses=args.presses,
-                             wakes=args.wakes, min_streak=args.min_streak, max_p95_ms=args.max_p95_ms)
+                             wakes=args.wakes, min_streak=args.min_streak, max_p95_ms=args.max_p95_ms,
+                             require_battery=args.require_battery)
+        result["declared_source"] = args.source
         print(json.dumps(result, indent=2))
     except OSError:
         sys.exit("Cannot read saved trace")
