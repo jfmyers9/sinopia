@@ -82,12 +82,12 @@ def build_library():
     raise SystemExit("Cargo did not build kindle_library")
 
 
-def long_book(path):
+def long_book(path, paragraph_count=40):
     # Extend the first chapter so one turn leaves an interior byte anchor on both profiles.
     paragraphs = "".join(
         f"<p>The lighthouse keeper recorded bell {n}. The log marked the tide, "
         "the wind, and the lanterns still burning along the harbour wall.</p>"
-        for n in range(1, 41)
+        for n in range(1, paragraph_count + 1)
     ).encode()
     with zipfile.ZipFile(EPUB) as source, zipfile.ZipFile(path, "w") as target:
         for entry in source.infolist():

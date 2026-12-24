@@ -6,33 +6,12 @@ use sinopia_core::touch::{
 use sinopia_kindle::{Event, PW5, PW6};
 use sinopia_storage::library::marks;
 
-// Reuse the verifier's multi-page chapter so returning to the beginning
-// of the same chapter cannot satisfy an interior passage check.
-fn lighthouse_log() -> Vec<u8> {
-    let fixture = Directory::new();
-    let book = fixture.0.join("log.epub");
-    assert!(
-        Command::new("python3")
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args([
-                "-B",
-                "-c",
-                "import sys, verify; verify.long_book(sys.argv[1])"
-            ])
-            .arg(&book)
-            .status()
-            .unwrap()
-            .success()
-    );
-    fs::read(book).unwrap()
-}
-
 #[test]
 fn touch_wake_and_cold_resume_keep_only_the_acknowledged_page() {
     use Cause::{Close, Hidden, Open, Reflow, Resume, Shown, Suspend, Turn};
     use Event::{Sleep, Touch, Wake};
 
-    let source = lighthouse_log();
+    let source = lighthouse_log(40);
     let rows = [Touch(Tap(600, 250)), Touch(Tap(600, 430))];
     let apply = Touch(Tap(600, 1070));
     let shelf = Touch(Tap(600, 1600));
