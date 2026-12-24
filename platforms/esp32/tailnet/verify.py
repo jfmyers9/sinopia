@@ -47,7 +47,7 @@ def fixture(build):
         f"static const unsigned char {key}[] = {json.dumps(data.decode('ascii'))};\n"
         for key, data in pem.items()
     ))
-    (build / "sdkconfig").write_text("CONFIG_ESP_TLS_SERVER_CERT_SELECT_HOOK=y\n")
+    (build / "sdkconfig").write_text("CONFIG_ESP_TLS_SERVER_CERT_SELECT_HOOK=y\nCONFIG_LOG_DEFAULT_LEVEL_NONE=y\nCONFIG_ML_OTA_ROLLBACK=n\n")
 
 
 def main():
@@ -101,7 +101,7 @@ def verify(build):
     )
     defined = {line.split()[-1] for line in symbols.splitlines() if line.strip()}
     for symbol in ("microlink_init", "microlink_start", "microlink_stop",
-                   "microlink_destroy", "ml_wg_mgr_post_request", "sinopia_peer_step",
+                   "microlink_destroy", "ml_wg_mgr_post_request", "sinopia_ml_connect", "sinopia_ml_open", "sinopia_ml_close",
                    "ml_wg_mgr_peer_is_up", "esp_tls_conn_new_async",
                    "esp_tls_server_session_init", "mbedtls_ssl_get_hs_sni"):
         if symbol not in defined:

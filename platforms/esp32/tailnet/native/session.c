@@ -21,6 +21,8 @@
 #error "Unexpected network services, logging or OTA"
 #endif
 
+#include "route.h"
+
 typedef struct {
     microlink_t *ml;
     uint32_t peer;
@@ -48,7 +50,7 @@ int sinopia_ml_close(void *ctx) {
 }
 
 void *sinopia_ml_open(uint32_t peer) {
-    if (quarantine || peer >> 22 != 0x191) return NULL;
+    if (quarantine || (peer >> 22) != (0x64400000u >> 22)) return NULL;
     session_t *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
     s->peer = peer;
@@ -68,15 +70,7 @@ void *sinopia_ml_open(uint32_t peer) {
 int sinopia_ml_poll(void *ctx, char *url, size_t cap) {
     session_t *s = ctx;
     if (!s || !url || !cap) return -1;
-    *url = 0;
-    switch (microlink_get_state(s->ml)) {
-        case ML_STATE_CONNECTED: return 2;
-        case ML_STATE_NEEDS_LOGIN:
-            return microlink_get_auth_url(s->ml, url, cap) == ESP_OK ? 1 : -1;
-        case ML_STATE_ERROR:
-        case ML_STATE_AUTH_FAILED: return -1;
-        default: return 0;
-    }
+    return login_step(s->ml, url, cap);
 }
 
 // Called synchronously on the TCP/IP task. Reject ambiguous indices and
@@ -85,20 +79,12 @@ static void snapshot(void *ctx) {
     session_t *s = ctx;
     s->bound = false;
     struct netif *vpn = s->ml->wg_netif;
-    struct netif *n = netif_list;
-    while (n && n != vpn) n = n->next;
     uint32_t local = microlink_get_vpn_ip(s->ml);
-    if (!n || !netif_get_index(n) || local >> 22 != 0x191 || local == s->peer
-        || memcmp(n->name, "wg", 2) || !netif_is_up(n) || !netif_is_link_up(n)
-        || lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(n))) != local) return;
-    for (n = netif_list; n; n = n->next)
-        if (n != vpn && netif_get_index(n) == netif_get_index(vpn)) return;
-    char name[sizeof(s->iface.ifr_name)];
-    int len = snprintf(name, sizeof(name), "wg%u", (unsigned)vpn->num);
-    if (len <= 0 || len >= sizeof(name)) return;
-    if (s->vpn && (s->vpn != vpn || strcmp(s->iface.ifr_name, name))) return;
+    struct ifreq iface;
+    if (local == s->peer || !select_route(netif_list, vpn, local, &iface)) return;
+    if (s->vpn && (s->vpn != vpn || strcmp(s->iface.ifr_name, iface.ifr_name))) return;
     s->vpn = vpn;
-    memcpy(s->iface.ifr_name, name, len + 1);
+    s->iface = iface;
     s->bound = true;
 }
 
@@ -112,19 +98,16 @@ int sinopia_ml_connect(void *ctx, uint32_t peer, uint16_t port, const char *name
     if (!s || peer != s->peer || !port || !name || !*name || s->verified
         || !microlink_is_connected(s->ml)) return -1;
     if (!s->requested) {
-        if (ml_wg_mgr_post_request(s->ml, ML_PEER_REQ_HANDSHAKE, peer) != ESP_OK) return -1;
+        esp_err_t rc = ml_wg_mgr_post_request(s->ml, ML_PEER_REQ_HANDSHAKE, peer);
+        if (rc == ESP_ERR_TIMEOUT) return 0; // Peer map is still filling the queue.
+        if (rc != ESP_OK) return -1;
         s->requested = true;
     }
     if (!s->tls && !ml_wg_mgr_peer_is_up(s->ml, peer)) return 0;
     if (!route(s)) return -1;
     if (!s->tls && !(s->tls = esp_tls_init())) return -1;
-    char address[16];
-    microlink_ip_to_str(peer, address);
-    esp_tls_cfg_t cfg = {
-        .if_name = &s->iface, .common_name = name, .crt_bundle_attach = esp_crt_bundle_attach,
-        .addr_family = ESP_TLS_AF_INET, .non_block = true, .timeout_ms = 250,
-    };
-    int result = esp_tls_conn_new_async(address, strlen(address), port, &cfg, s->tls);
+    esp_tls_cfg_t cfg = tls_config(&s->iface, name);
+    int result = connect_step(peer, port, &cfg, s->tls);
     s->verified = result == 1;
     return result;
 }
