@@ -427,6 +427,32 @@ mod tests {
     }
 
     #[test]
+    fn settings_timeout_and_visible_idle_sleep_credit_different_intervals() {
+        use Cause::*;
+        let card = Card::new();
+        let id = book("Daily reading");
+        let mut reader = card.open(id, 0);
+        send(&mut reader, id, Turn, 4_000, 42);
+        send(&mut reader, id, Suspend, 6_000, 42); // Settings
+        send(&mut reader, id, Resume, 66_000, 42);
+        send(&mut reader, id, Suspend, 69_000, 42); // Settings again
+        check(&reader, 1, 1, 9_000);
+        let saved = fs::read(card.path(id)).unwrap();
+        // Fifteen minutes pass in settings. Close directly for deep sleep.
+        send(&mut reader, id, Close, 969_000, 42);
+        drop(reader);
+        assert_eq!(fs::read(card.path(id)).unwrap(), saved);
+
+        let mut reader = card.open(id, 42);
+        check(&reader, 1, 1, 9_000);
+        // With the page visible the same timeout earns the five-minute cap.
+        send(&mut reader, id, Suspend, 900_000, 42);
+        send(&mut reader, id, Close, 900_100, 42);
+        drop(reader);
+        check(&card.open(id, 42), 2, 1, 309_000);
+    }
+
+    #[test]
     fn recovered_history_distinguishes_a_presented_turn_from_a_rejected_frame() {
         use crate::{Tools, overview::OverviewScan};
         use sinopia_core::{
