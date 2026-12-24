@@ -89,20 +89,21 @@ fn advance(f: &mut Form, event: Event) {
 fn buttons_reach_every_field_and_both_checks_without_touch() {
     let mut f = Form::default();
     assert_eq!(f.input(PREV), Action::None);
-    for value in ["1", "11111111", "a", "a", "1", "202612241530"] {
+    for value in ["1", "11111111", "a.test", "a", "1", "202612241530"] {
         advance(&mut f, SELECT);
         for c in value.bytes() {
-            if c == b'a' {
-                advance(&mut f, NEXT);
+            let rows = ["1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.-_"];
+            let (row, column) = rows
+                .iter()
+                .enumerate()
+                .find_map(|(i, keys)| keys.find(c as char).map(|j| (i, j)))
+                .unwrap();
+            for _ in 0..row {
                 advance(&mut f, NEXT);
             }
             advance(&mut f, SELECT);
-            if c == b'0' {
-                advance(&mut f, PREV);
-            } else if c.is_ascii_digit() {
-                for _ in b'1'..c {
-                    advance(&mut f, NEXT);
-                }
+            for _ in 0..column {
+                advance(&mut f, NEXT);
             }
             advance(&mut f, SELECT);
         }
@@ -111,7 +112,7 @@ fn buttons_reach_every_field_and_both_checks_without_touch() {
             advance(&mut f, event);
         }
     }
-    assert_eq!(f.fields(), ("1", "11111111", "https://a", "a", "1"));
+    assert_eq!(f.fields(), ("1", "11111111", "https://a.test", "a", "1"));
     assert_eq!(f.utc(), "202612241530");
     advance(&mut f, NEXT);
     advance(&mut f, NEXT);
@@ -126,17 +127,17 @@ fn buttons_reach_every_field_and_both_checks_without_touch() {
 #[test]
 fn clear_delete_and_cancel_are_local_to_the_draft_and_sleep_discards_all() {
     let mut f = Form::default();
-    type_text(&mut f, 2, "ab");
+    type_text(&mut f, 2, "a.testb");
     advance(&mut f, tap(410, 570));
     advance(&mut f, DONE);
-    assert_eq!(f.fields().2, "https://a");
+    assert_eq!(f.fields().2, "https://a.test");
     type_text(&mut f, 2, "c");
     for event in [tap(240, 640), tap(410, 570), DONE] {
         advance(&mut f, event);
     }
     assert_eq!(f.edit.as_ref().unwrap().draft.text(), PREFIX);
     advance(&mut f, tap(86, 640));
-    assert_eq!(f.fields().2, "https://a");
+    assert_eq!(f.fields().2, "https://a.test");
     type_text(&mut f, 4, "modified");
     for event in [SELECT, BACK, BACK] {
         advance(&mut f, event);
@@ -171,26 +172,40 @@ fn neither_password_affects_pixels_except_length_in_editor() {
 #[test]
 fn reject_unusable_values_and_non_origins() {
     for invalid in [
-        "http://host",
+        "http://a.test",
         "https://",
-        "https://user@host",
-        "https://a/b",
-        "https://a?x",
-        "https://a#b",
+        "https://a",
+        "https://user@a.test",
+        "https://a.test/b",
+        "https://a.test//",
+        "https://a.test?x",
+        "https://a.test#b",
         "https://.test",
-        "https://a.-b",
-        "https://x:0",
-        "https://x:65536",
-        "https://x:+1",
-        "https://x:1:2",
-        "https://999.0.0.1",
-        "https://x\r\n",
+        "https://a.-b.test",
+        "https://a.test:0",
+        "https://a.test:0443",
+        "https://a.test:65536",
+        "https://a.test:+1",
+        "https://a.test:1:2",
+        "https://192.0.2.1",
+        "https://a.2x",
+        "https://a.test\r\n",
     ] {
-        assert!(!valid_origin(invalid));
+        assert_eq!(parse_origin(invalid), None);
     }
-    for valid in ["https://host-1.test:443", "https://192.0.2.1"] {
-        assert!(valid_origin(valid));
-    }
+    assert_eq!(
+        parse_origin("https://a.test"),
+        Some(("a.test", "a.test", 443))
+    );
+    assert_eq!(
+        parse_origin("https://host-1.test:65535/"),
+        Some(("host-1.test:65535", "host-1.test", 65535))
+    );
+    let label = "x".repeat(63);
+    let longest = alloc::format!("{label}.{label}.{label}.{}", "t".repeat(61));
+    assert!(parse_origin(&alloc::format!("https://{longest}:65535/")).is_some());
+    assert!(parse_origin(&alloc::format!("https://{longest}t")).is_none());
+    assert!(parse_origin(&alloc::format!("https://{label}x.test")).is_none());
     for (i, value) in [
         (0, "   "),
         (1, "short"),
@@ -226,7 +241,7 @@ fn full_fields_render_and_overflow_cannot_silently_submit() {
         assert_eq!(f.edit.as_ref().unwrap().draft.0.len(), limit);
         f.draw(&mut screen).unwrap();
         f.edit_key(Key::Delete);
-        f.edit_key(Key::Add(b'1'));
+        f.edit_key(Key::Add(if i == ORIGIN { b't' } else { b'1' }));
         f.edit_key(Key::Done);
         assert_eq!(f.values[i].0.len(), limit);
         f.draw(&mut screen).unwrap();
