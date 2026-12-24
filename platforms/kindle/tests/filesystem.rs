@@ -581,5 +581,8 @@ mod navigation;
 #[path = "filesystem/overview.rs"]
 mod overview;
 
+#[path = "filesystem/recovery.rs"]
+mod recovery;
+
 #[path = "filesystem/touch.rs"]
 mod touch;

@@ -209,11 +209,19 @@ The shelf skips hidden files and subdirectories, groups
 copies within a window and checks identity again on open. A window change
 reads metadata for up to five EPUBs under embedded limits. A backward step
 can revisit names from the start, and filtering can walk the whole directory.
-Opening tries up to five copies under the caller's EPUB limits. Cancellation
-is between commands. The reader and shelf share one frame.
+Opening tries up to five copies under the caller's EPUB limits, one at a
+time. A saved passage opens its chapter directly, so damage to an earlier
+chapter need not block resume. If decoding the target fails, the shelf
+tries another copy with the same publication ID or reports the error on
+the same row. A direct `open_book` request only tries the requested file.
+Cancellation is between commands. The reader and shelf share one frame.
 
 Unmarked books with existing positions show Saved. Positions use
-`FileProgressStore`. After a changed layout reaches the display, the reader
+`FileProgressStore`. Stale or malformed positions open at the beginning
+and stay untouched until a real turn. Only the primary `.position` file
+is authoritative. Size and typography can use their last committed
+`.bak` records if interrupted, and ignore staged `.new` files.
+After a changed layout reaches the display, the reader
 writes the legacy per-book size in `sizes/`, then passes the full settings to
 `sinopia_device::typography` under the same publication ID. When no supplementary
 settings are available, the legacy size still applies. An unusable layout
