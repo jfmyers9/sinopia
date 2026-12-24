@@ -367,6 +367,22 @@ impl Session<'_> {
         if navigate(Surface::Reading { library: true }, intent) != Route::Library {
             return Ok(Change::None);
         }
+        self.present_library(frame, display, labels)?;
+        let effects = self.policy.changed(Change::Opened);
+        self.acknowledge(self.screen.anchor(), effects);
+        Ok(Change::Opened)
+    }
+
+    /// A root shelf has no previous page to acknowledge or hide.
+    pub(crate) fn present_library<D: Display>(
+        &mut self,
+        frame: &mut Frame,
+        display: &mut D,
+        labels: &ShelfLabels,
+    ) -> Result<()>
+    where
+        D::Error: core::error::Error + 'static,
+    {
         let current = Current {
             path: self.path(),
             id: self.reader().book_id(),
@@ -375,13 +391,11 @@ impl Session<'_> {
         browser.render(frame, labels, None)?;
         display.present(frame)?;
         self.browser = Some(browser);
-        let effects = self.policy.changed(Change::Opened);
-        self.acknowledge(self.screen.anchor(), effects);
-        Ok(Change::Opened)
+        Ok(())
     }
 
-    // A row is an explicit selection (possibly unavailable). Back always
-    // targets the retained reader, independent of focus and card presence.
+    // A row is an explicit selection (possibly unavailable). Back targets
+    // the retained reader only if a page was actually presented.
     fn leave_library<D: Display>(
         &mut self,
         frame: &mut Frame,
@@ -407,7 +421,12 @@ impl Session<'_> {
                 Intent::Open(current.selection(selected))
             }
         };
-        let route = navigate(Surface::Library(Return::Resume), intent);
+        let back = if self.displayed.is_some() {
+            Return::Resume
+        } else {
+            Return::Stay
+        };
+        let route = navigate(Surface::Library(back), intent);
         if route == Route::Resume {
             render_screen(&self.screen, frame)?;
             display.present(frame)?;

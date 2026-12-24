@@ -1,4 +1,4 @@
-//! X4 Pro reading loop shared by the simulator and the pin-free S3 diagnostic.
+//! X4 Pro reading loop shared by mounted readers, the simulator and the S3 diagnostic.
 //! Hosts supply mounted storage, input and a synchronous display. Sleep here
 //! retains RAM. A cold boot instead reopens the last acknowledged card save.
 pub mod input;
@@ -8,10 +8,19 @@ use crate::{
     waveshare::{Button, render_screen},
 };
 use alloc::boxed::Box;
-use sinopia_core::{Display, Frame, PixelFormat, touch::Gesture};
-use std::io;
+use sinopia_core::{Display, Frame, PixelFormat, controls::TypeLabels, touch::Gesture};
+use std::{io, path::Path};
 
 type Result<T> = core::result::Result<T, Box<dyn core::error::Error>>;
+
+/// Hints for the two page keys and portrait touch input.
+pub const SHELF_LABELS: ShelfLabels = ShelfLabels {
+    browse: "Tap book or hold Next · Hold both for actions",
+    actions: "Hold Next to select · Hold Previous to go back",
+    empty: "Restart after adding books",
+    scan_error: "Cannot read this page. Check the card.",
+    open_error: "Cannot open this book. Choose another.",
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -25,7 +34,8 @@ pub enum Event {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
-    Cold,
+    ColdReader,
+    ColdShelf,
     Awake,
     Sleeping,
     Failed,
@@ -38,16 +48,44 @@ pub struct App<'a> {
 }
 
 impl<'a> App<'a> {
-    pub fn new(session: Session<'a>, frame: Frame) -> Result<Self> {
+    fn validate(frame: &Frame) -> Result<()> {
         if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
             return Err(
                 io::Error::new(io::ErrorKind::InvalidInput, "Expected X4 Pro frame").into(),
             );
         }
+        Ok(())
+    }
+
+    /// Start with a host-selected reader (simulator or diagnostic).
+    pub fn new(session: Session<'a>, frame: Frame) -> Result<Self> {
+        Self::validate(&frame)?;
         Ok(Self {
             session,
             frame,
-            state: State::Cold,
+            state: State::ColdReader,
+        })
+    }
+
+    /// Prepare a mounted card. Call start to present the remembered passage
+    /// or the root shelf, then step with SHELF_LABELS for native input.
+    pub fn open(root: &'a Path, frame: Frame) -> Result<Self> {
+        Self::validate(&frame)?;
+        let session = Session::mounted(root, &frame, || TypeLabels {
+            smaller: "← −",
+            larger: "+ →",
+            apply: "Apply · hold Next",
+            cancel: "Cancel · hold Prev",
+        })?;
+        let state = if session.path().is_some() {
+            State::ColdReader
+        } else {
+            State::ColdShelf
+        };
+        Ok(Self {
+            session,
+            frame,
+            state,
         })
     }
 
@@ -69,13 +107,20 @@ impl<'a> App<'a> {
     where
         D::Error: core::error::Error + 'static,
     {
-        if self.state != State::Cold {
-            return Err(io::Error::other("X4 Pro session already started").into());
+        match self.state {
+            State::ColdShelf => {
+                self.state = State::Failed;
+                self.session
+                    .present_library(&mut self.frame, display, &SHELF_LABELS)?;
+            }
+            State::ColdReader => {
+                self.state = State::Failed;
+                render_screen(self.session.screen(), &mut self.frame)?;
+                display.present(&self.frame)?;
+                self.session.presented();
+            }
+            _ => return Err(io::Error::other("X4 Pro session already started").into()),
         }
-        self.state = State::Failed;
-        render_screen(self.session.screen(), &mut self.frame)?;
-        display.present(&self.frame)?;
-        self.session.presented();
         self.state = State::Awake;
         Ok(())
     }
@@ -93,7 +138,7 @@ impl<'a> App<'a> {
         D::Error: core::error::Error + 'static,
     {
         match self.state {
-            State::Cold | State::Failed => {
+            State::ColdReader | State::ColdShelf | State::Failed => {
                 return Err(io::Error::other("X4 Pro session unavailable").into());
             }
             State::Sleeping => {

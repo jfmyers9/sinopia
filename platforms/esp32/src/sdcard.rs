@@ -49,6 +49,16 @@ pub struct Session<'a> {
     path: Option<PathBuf>,
     card: Option<Card<'a>>,
     browser: Option<Browser>,
+    button_labels: fn() -> TypeLabels<'static>,
+}
+
+fn three_button_labels() -> TypeLabels<'static> {
+    TypeLabels {
+        smaller: "↑−",
+        larger: "↓+",
+        apply: "Hold Up+Down for row",
+        cancel: "Mid · tap set / hold cancel",
+    }
 }
 
 struct Card<'a> {
@@ -102,7 +112,7 @@ impl<'a> Session<'a> {
     ) -> Result<Self> {
         let card = if let Some(root) = root {
             let storage = Card::new(root);
-            match discover(&storage, frame) {
+            match discover(&storage, frame, Fallback::FirstReadable) {
                 Ok(Some((screen, path))) => {
                     checkpoint("restored");
                     return Ok(Self::reading(storage, path, screen));
@@ -115,15 +125,44 @@ impl<'a> Session<'a> {
             None
         };
         println!("BOOK bundled sample");
-        Ok(Self {
+        Ok(Self::unselected(card, sample_screen(frame, checkpoint)?))
+    }
+
+    fn unselected(card: Option<Card<'a>>, screen: ReaderScreen<'static>) -> Self {
+        Self {
             policy: ReaderSession::default(),
             tools: Tools::new(None),
             displayed: None,
-            screen: sample_screen(frame, checkpoint)?,
+            screen,
             path: None,
             card,
             browser: None,
-        })
+            button_labels: three_button_labels,
+        }
+    }
+
+    /// Resume a remembered selection only. A root shelf needs no open EPUB
+    /// or reading history until the user selects a book and presentation succeeds.
+    pub(crate) fn mounted(
+        root: &'a Path,
+        frame: &Frame,
+        button_labels: fn() -> TypeLabels<'static>,
+    ) -> Result<Self> {
+        let card = Card::new(root);
+        let mut session = match discover(&card, frame, Fallback::Shelf) {
+            Ok(Some((screen, path))) => Self::reading(card, path, screen),
+            missing => {
+                if let Err(error) = missing {
+                    println!("SD scan failed {error}");
+                }
+                // Session always owns a screen. Keep it empty and unreachable
+                // from Back on the root shelf, even on a card without books.
+                let reader = TextReader::new("", FONT, frame, TextStyle::new(DEFAULT_SIZE))?;
+                Self::unselected(Some(card), ReaderScreen::new(reader, FONT, DEFAULT_SIZE))
+            }
+        };
+        session.button_labels = button_labels;
+        Ok(session)
     }
 
     fn reading(card: Card<'a>, path: PathBuf, screen: ReaderScreen<'static>) -> Self {
@@ -135,6 +174,7 @@ impl<'a> Session<'a> {
             path: Some(path),
             card: Some(card),
             browser: None,
+            button_labels: three_button_labels,
         }
     }
 
@@ -260,12 +300,7 @@ impl<'a> Session<'a> {
         if change == Change::Exit {
             return self.browse(frame, display, button, labels);
         }
-        let labels = TypeLabels {
-            smaller: "↑−",
-            larger: "↓+",
-            apply: "Hold Up+Down for row",
-            cancel: "Mid · tap set / hold cancel",
-        };
+        let labels = (self.button_labels)();
         self.show_reader(frame, display, previous, change, effects, labels)
     }
 
@@ -318,10 +353,16 @@ fn book_dir(root: &Path) -> PathBuf {
     }
 }
 
+enum Fallback {
+    FirstReadable,
+    Shelf,
+}
+
 // Resume without constructing a catalog or trusting the saved name as a path.
 fn discover(
     card: &Card<'_>,
     frame: &Frame,
+    fallback: Fallback,
 ) -> io::Result<Option<(ReaderScreen<'static>, PathBuf)>> {
     let directory = book_dir(card.root);
     let candidate =
@@ -370,9 +411,11 @@ fn discover(
             }
         }
     }
-    for entry in EpubFiles::open(&directory)? {
-        if let Some(book) = candidate(entry?, None) {
-            return Ok(Some(book));
+    if matches!(fallback, Fallback::FirstReadable) {
+        for entry in EpubFiles::open(&directory)? {
+            if let Some(book) = candidate(entry?, None) {
+                return Ok(Some(book));
+            }
         }
     }
     Ok(None)
