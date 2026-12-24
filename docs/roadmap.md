@@ -24,31 +24,36 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round twenty-one · Physical offline reading on X4 Pro · in progress
+## Round twenty-one · Physical offline reading on X4 Pro · software integrated
 
-Baseline `0b2ace0`. Start on the shelf, choose the second of two EPUBs,
-turn pages, change type size, return to the shelf and restart at the
-acknowledged passage. Keep the radio off. Test discovery without writing
-first, then exercise saves only on a designated test card.
+Baseline `0b2ace0`. Session base `3c78580`. Integrated implementation
+`8f29d55`. The [board builds](../platforms/esp32/README.md#physical-x4-pro)
+now connect the Rust reader to SDMMC, the QY display, page buttons and
+optional touch. The first physical trial displayed the bundled EPUB
+upside down. Integration rotated the physical scan and adjusted the
+touch coordinates. The corrected build completed a panel refresh. The
+original CrossPoint app was restored and verified. See the
+[device observations](parity.md#x4-pro-evidence).
 
-The main session owns physical access, board entry point and firmware
-manifest, feature gates, two-key fallback, integration tests and docs.
-The board modules below are relative to `platforms/esp32/firmware/src/`.
-Specialists use local fixtures and builds only. The main session first
-checks CrossPoint responsiveness with the owner. Device writes require
-separate approval and a recovery plan.
-
-| Owner | Scope and acceptance |
+| Owner | Delivered and checked |
 | --- | --- |
-| Hardware | Firmware x4_board/card.rs and its submodules. Implement X4-specific one-bit SDMMC mount, bounded full retry with power sequencing and sector verification, no format, cleanup and mock tests. Export pub(super) struct Card with Card::mount() -> io::Result<Self> and card.root() -> &Path. Use cfg(not(test)) on IDF code. No display or entry point edits. |
-| Kindle | Kindle only. Compare PW5 and PW6 cold restarts after offline two-book navigation, reflow and a failed display. Check acknowledged anchor and saved settings with temporary cards. Focus on parity regression and fixes for evidenced failures. |
-| Reader Experience | Firmware x4_board/touch.rs and submodules plus ESP32 src/x4/input.rs. Implement opt-in GT911 polling and Home using the shared Contact and Event types, bounded reads, release, axis mapping, acknowledge and mock tests. Export pub(super) struct Touch with Touch::open() -> io::Result<Self>, touch.poll(&mut self) -> io::Result<Option<Event>>. cfg(not(test)) on IDF code. No edits to parent modules. |
-| Library | ESP32 src/sdcard.rs and sdcard/library.rs, new tests. Implement read-only startup inspection of mounted /Books without creating files or writing any state. Expose sinopia_esp32::sdcard::inspect_books(root: &Path) -> std::io::Result<usize> counting usable EPUBs with strict bounded work. Handle missing, mixed corrupt and good books, preserve unrelated and CrossPoint files. Check subsequent App::open and restart. |
-| Reading Statistics | Device history and new platforms/esp32/tests/x4_offline_history.rs. Prove a real multi-book App::open session with reflow, shelf return, failed draw, suspension and cold resume counts acknowledged turns once, excludes hidden time. Fix evidenced defects in history only. |
-| KOReader Compatibility | tools/koreader/ and new focused tests there. Prove an offline FAT saved passage created by App::open after reflow and restart remains compatible with seekable manual review, including changed-file refusal. Use local fixtures, no network or new runtime dependencies. Keep focus on offline interoperability. |
-| Web | Web only. Exercise the same offline reading journey across cold browser restarts with two local EPUBs, reflow, return to shelf, correct book and passage, no remote requests. Focus on parity regression and fixes for evidenced failures. |
-| Networking | Desktop simulator networking tests and a new platforms/desktop/tests/offline_reader.py if useful. Strengthen offline regression with configured BookOrbit and unreachable service through shelf navigation, type change, restart and save. Prove zero requests including on errors. Fix evidenced networking regressions only. No new radio functionality. |
-| Dictionaries | Device lexicon, dictionary tools and new platforms/esp32/tests/x4_offline_dictionary.rs. Verify lookup from a mounted App on a realistic constrained SD fixture, bounded polling, interruption, reboot and no passage or history drift. Fix demonstrated dictionary issues. |
+| Hardware | One-bit SDMMC with power sequencing, a sector read, four bounded attempts and cleanup without formatting. |
+| Reader Experience | GT911 polling, Home on release, cancelled contacts and mock corner tests. |
+| Library | Bounded discovery on a mounted card. Both EPUBs were found on virtual FAT before any reader state existed. |
+| Reading Statistics | Two books, four sessions and five acknowledged turns. Hidden time and a failed refresh were excluded. |
+| Dictionaries | Interrupted validation, cold restart, lookup and return to the original passage with a large local dictionary. |
+| KOReader | The saved interior passage survived reflow and manual review. A changed EPUB blocked the proposed restore. |
+| Networking | Configured BookOrbit made zero connections during ordinary reading, save failures, retries and restart. |
+| Web | Two same-title editions resumed independently across offline Chromium restarts. |
+| Kindle | PW5 and PW6 recovered the correct passages, sizes and pixels after a rejected turn. |
+| Integration | Board profiles, test-card guard, two-key controls, power pause, touch fallback, controller data tests, builds and exclusive physical trial. |
+
+**Remaining acceptance test.** Use a separate FAT card. Inspect the books
+without creating saves, then enable writes on the designated card. Choose
+the second EPUB, turn twice, enlarge type, revisit the shelf, restart and
+confirm the same passage, type and turn count. Check physical touch and Home
+against the button results. Measure refresh time and power before adding
+deep sleep, frontlight and battery controls. Ordinary reading stays offline.
 
 ## Round twenty · X4 Pro bring-up and persistent firmware · integrated
 

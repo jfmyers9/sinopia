@@ -674,11 +674,20 @@ a fixture marker and never formats the volume. This tests the filesystem
 boundary without modeling an SD controller or a power cut during a write.
 
 The [physical adapter](../platforms/esp32/README.md#physical-x4-pro)
-has separate probe and display builds. Only the latter can issue a refresh,
-after two matching panel reads. It uses a bundled book, page keys and a
-reversed row scan with controller padding. A completed refresh and power-off
-acknowledge the page. Persistent media and the physical display have yet to
-run together on this board.
+keeps the controller probe, card inspection, bundled book and marked-card
+builds separate. Only two matching controller reads allow the QY display
+profile. It streams portrait columns top first with controller padding.
+A completed refresh and power-off acknowledge the page. The virtual panel
+CRC still uses its original clockwise order. Compare physical wire bytes
+after accounting for the orientation and extra gates.
+
+The [card reader](../platforms/esp32/firmware/src/offline.rs) and QEMU
+share the test marker check, startup and button decoder. Inspection uses
+one frame, one publication at a time and at most 8 MiB of charged reads.
+The physical driver owns a single SDMMC mount. It never formats media.
+The touchscreen build drains reports while suspended and falls back to
+the two page keys on a bus failure. Power pauses the application in RAM.
+Neither a suspended UI nor a retained e-ink image establishes deep sleep.
 
 ### Connect on a virtual card
 

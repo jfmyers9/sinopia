@@ -198,7 +198,7 @@ The last step rejects acknowledgement after transfer.
 The release run used one 48,000-byte PSRAM frame. Peak heap deltas
 from the post-boot baseline were 14,728 bytes internal and 92,168 bytes
 external. Both pools returned to baseline. The 32 KiB main task stack
-had 11,928 bytes minimum unused. These numbers exclude boot allocations,
+had 11,976 bytes minimum unused. These numbers exclude boot allocations,
 physical peripheral drivers, card I/O and networking. They cover this
 sample only. This flash-only replay has no persistent save.
 
@@ -227,9 +227,11 @@ python3 -B tests/conformance/x4_power.py --persistent-log platforms/esp32/firmwa
 ```
 
 The guard check corrupts the fixture marker and requires the entire FAT
-partition to remain unchanged. The first boot starts with two books and
-zero sessions. It selects the second book, turns by key and tap, enlarges
-the type, visits the shelf and suspends. A fresh process opens the same
+partition to remain unchanged. On a fresh boot, the inspection used by
+the board build finds two books without creating reader state. The shelf
+starts with zero sessions. Simulated key levels select the second book.
+The reader turns by key and tap, enlarges the type, visits the shelf,
+suspends, wakes and suspends again. A fresh process opens the same
 volume without reformatting. Its first page must match the one saved.
 The last command independently repacks the desktop simulator's pixels
 and compares both boot records with the host. For *The Tide Clock* the
@@ -238,7 +240,7 @@ saved chapter index is 1, byte 628, size 25, turns 2 and panel CRC
 
 For this sample, peak increases from the post-boot baseline were 66,176
 bytes of internal heap and 126,640 bytes of PSRAM. The dedicated 48 KiB
-reader stack had at least 15,856 bytes free. The runner rejects less
+reader stack had at least 15,760 bytes free. The runner rejects less
 than 4 KiB free on either boot. This measures an orderly restart on
 emulated flash. Physical SD, power loss during a write, drivers and
 networking remain outside the measurement.
@@ -269,44 +271,83 @@ A match leaves SD data (including hidden `.crosspoint/`), automatic rollback
 and physical restoration unverified. See the [hardware test plan](../../docs/architecture.md#next-hardware-tests)
 before considering a separately authorized device write.
 
+After USB access, close the port and confirm CrossPoint responds to
+input. A reset message or a retained e-ink page cannot confirm startup.
+If the reader is unresponsive, stop further trials and use the owner's
+CrossPoint power and reset procedure before proceeding.
+
 ## Physical X4 Pro
 
-The [board adapter](firmware/src/x4_board.rs) is a **build and host-test
-target**. Physical operation remains unverified. The X4 Pro has multiple
-display variants. Neither the model name nor an NVS record can authorize
-the display sequence.
+The [board adapter](firmware/src/x4_board.rs) displayed the bundled book
+on one physical X4 Pro. Card and touch builds have only been exercised
+on mocks and virtual media. The X4 Pro has multiple display variants.
+Neither the model name nor an NVS record can authorize the display sequence.
 
 | Firmware feature | Behavior |
 | --- | --- |
 | `x4-pro` | Pin-free reader replay in QEMU. |
 | `x4-persistent` | Separate virtual-media boot experiment with the persistence module. |
 | `x4-board` | Physical reset and identity reads only. Returns after reporting the result. |
-| `x4-uc8179` | Includes `x4-board` and opts into the QY UC8179 stock full-refresh profile after identification. |
+| `x4-uc8179` | QY UC8179 full refresh after identification. Bundled book and page turns only, no card. |
+| `x4-inspect` | Probe, mount and check the first page of books in `/Books`. Report the count over serial without opening reader state or refreshing the panel. |
+| `x4-offline` | QY display, marked test card, two-key navigation and retained pause. |
+| `x4-touch` | Offline build with GT911 touch and Home. A failed touch bus leaves button controls available. |
 
 Keep the physical build separate from the virtual features, Waveshare and
-`dump-frame`. Neither physical mode mounts SD. The reader uses the bundled
-EPUB with no persistent save, network, touch, frontlight or external rail
-control. The probe drives display GPIO and **is a physical operation** if
+`dump-frame`. The compiler rejects inspection combined with either writable
+mode. These builds provide no radio, frontlight, battery monitor or hardware
+deep sleep. The probe drives display GPIO and **is a physical operation** if
 executed on a board. Follow the recovery checks above before considering
 deployment. The QEMU partition layout and Waveshare packaging commands
 do not apply here.
 
+### Offline reading on designated test media
+
+Use a separate, disposable FAT card with two distinct EPUBs directly in
+`/Books`. Keep personal and CrossPoint data off it. The [inspection](src/sdcard.rs)
+visits at most 256 entries plus an overflow check, opens up to 32 candidate
+EPUBs and budgets 8 MiB of positioned reads, charging at least 512 bytes
+per request. It holds one publication and frame at a time. Invalid books
+are skipped. A scan limit is an error. This path performs no application
+writes. The driver does not enforce hardware write protection.
+
+For a writable trial only, the root file `SINOPIA.TST` must contain exactly
+`sinopia-x4-test` followed by one LF. The firmware never creates this
+marker or formats a card. [Startup](firmware/src/offline.rs) checks the
+marker before opening the reader. Saves live under `/Sinopia`. The marker
+prevents accidental selection of an ordinary card. It cannot protect
+against a card swap during operation.
+
+1. On a fresh card, use short Previous/Next presses to move focus. Hold
+   Next for about a second and release to open the second book.
+2. Turn twice. Hold Next to open typography, tap Next to enlarge the
+   type and hold Next to apply. Hold Previous for Back and the shelf.
+   Hold both page buttons for actions. The touch build also accepts a
+   tap or swipe and Home for Back.
+3. Power pauses and resumes the reader in RAM. The board still draws
+   power. Confirm input is ignored while paused and the page returns.
+4. After an orderly restart check the book, passage, size and turn count.
+   Record the physical observations separately from the virtual replay.
+
 ### Build and test without a device
 
 From the repository root, run the mock bus tests. They use the actual
-reader, button decoder and reversed scan with synthetic register responses.
+reader, button decoder and QY wire order with synthetic register responses.
 
 ```sh
-cargo test --locked --offline --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-board --bin sinopia-s3
+cargo test --locked --offline --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-touch --bin sinopia-s3
 ```
 
 With the ESP environment from the virtual reader section loaded, run
-these build-only commands from `platforms/esp32/firmware`. Both builds
+these build-only commands from `platforms/esp32/firmware`. All builds
 write the same ELF path, so check the selected feature on every build.
 
 ```sh
 cargo +esp build --locked --offline --release --features x4-board
 cargo +esp build --locked --offline --release --features x4-uc8179
+cargo +esp build --locked --offline --release --features x4-inspect
+cargo +esp build --locked --offline --release --features x4-offline
+cargo +esp build --locked --offline --release --features x4-touch
 ```
 
 ### Hardware reference and limits
@@ -329,8 +370,9 @@ or binary is linked.
   with no measurement, calibration lookup, custom waveform or NVS write.
   Do not select it for a panel requiring different calibration.
 - One 48,000-byte PSRAM framebuffer feeds the 100-byte row encoder.
-  The controller addresses 800 × 600. New pixels run from visible row
-  479 to 0, followed by 120 white rows. The old plane is 600 white rows.
+  The controller addresses 800 × 600. DTM2 receives portrait columns
+  0 to 479, top pixel first, followed by 120 white rows. The old plane
+  is 600 white rows. This rotates the initial upside-down trial by 180°.
   Each refresh sends 120,000 pixel bytes. There is no partial update.
 - BUSY_N must go low within 50 ms of the refresh and return high within
   30 seconds. Power-on and power-off also have bounded idle waits.
@@ -338,15 +380,23 @@ or binary is linked.
   the adapter requests power-off once if the controller is idle. If it
   remains busy, power-off is unconfirmed and no further commands are sent.
   Only a completed refresh and power-off acknowledge a page.
+- The [card driver](firmware/src/x4_board/card/idf.rs) uses one-bit
+  SDMMC on GPIO41/42/40. Up to four attempts cycle the active-low GPIO5
+  gate, mount FAT without formatting and read sector zero into 512 bytes
+  of internal DMA memory. A failed unmount stops retries.
+- The [touch driver](firmware/src/x4_board/touch.rs) checks the GT911 ID
+  before polling. Each poll reads status, at most one point and clears
+  the ready report before dispatch. Mixed contacts cancel. Physical keys
+  take priority and a contact begun during pause is discarded.
 - Active-low page keys use pull-ups on GPIO0 (previous) and GPIO7 (next).
   GPIO0 is a boot strap. Keep it released during reset. The loop samples
-  every 10 ms while idle, ignores chords and accepts debounced releases.
+  every 10 ms while idle. Only the bundled-book trial suppresses chords.
   Taps entirely within the synchronous refresh can be missed.
 
 The host tests cover signature mismatches, row orientation, padding,
-timeouts with a stalled clock, cleanup and rejected turns. They cannot
-confirm electrical timing, actual glass orientation, contrast, power use,
-key response or the recovery path on a particular device.
+timeouts with a stalled clock, cleanup and rejected turns. See the
+[physical observations](../../docs/parity.md#x4-pro-evidence) for the
+limits of current device testing.
 
 <a name="waveshare-full-refresh"></a>
 
