@@ -1,6 +1,7 @@
 //! X4 Pro reading loop shared by mounted readers, the simulator and the S3 diagnostic.
 //! Hosts supply mounted storage, input and a synchronous display. Sleep here
 //! retains RAM. A cold boot instead reopens the last acknowledged card save.
+pub mod connect;
 pub mod daily;
 pub mod input;
 pub mod light;
