@@ -265,6 +265,28 @@ with zipfile.ZipFile(sys.stdout.buffer, "w") as z:
         whole_book_fraction: 0.0,
         modified: 100,
     };
+    let comparison_peak = allocation_counter::measure(|| {
+        let mut fake = Fake::default();
+        fake.replies.push_back(response(
+            200,
+            json!({
+                "document": local.document.digest(), "progress": pointer, "percentage": 1.0
+            }),
+        ));
+        assert_eq!(
+            sinopia_kosync::compare_at(
+                &mut fake,
+                &mut *card.file.borrow_mut(),
+                position,
+                "fixture",
+                "fixture-pass"
+            ),
+            Ok(sinopia_kosync::Comparison::Same)
+        );
+    })
+    .bytes_max;
+    println!("peak additional Rust heap for comparison: {comparison_peak} bytes");
+    assert!(comparison_peak < 192 * 1024);
     let review_peak = allocation_counter::measure(|| {
         let mut fake = Fake::default();
         let mut client = fake.client(Service::BookOrbit, [response(200, json!({}))]);

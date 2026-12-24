@@ -32,6 +32,45 @@ Using remote returns a review warning because the mapping is synthetic.
 Pushing sends a second GET, then one PUT to the in-memory BookOrbit fixture.
 A final pull shows the same position. No invocation persists any state.
 
+## Read-only BookOrbit check
+
+On explicit request, call
+`sinopia_kosync::compare_at_cancellable(sender, &mut file, displayed, username, password, cancelled)`.
+Supply the acknowledged position and a stable, seekable EPUB. The check
+restores the cursor on return. It takes no progress store. The shorter
+`compare_at` wrapper omits the last argument and disables local polling.
+
+The sender receives one empty-body GET for
+`http://127.0.0.1:1/api/v1/koreader/syncs/progress/<32 lowercase hex digits>`.
+Treat this as a placeholder. Only remap that exact route to the trusted
+HTTPS origin. Preserve `accept: application/json`, `x-auth-user` and
+`x-auth-key`. Never log credentials or follow redirects. The sender owns
+timeouts, cancellation, response limits and connection teardown.
+
+- `Comparison::Missing` means the service returned an empty object.
+- `Unmapped` means the record lacks a unique supported text XPointer.
+- `Same`, `Ahead` and `Behind` compare the remote position to the displayed
+  linear chapter and normalized UTF-8 byte, ignoring percentages and times.
+- Authentication, transport, malformed replies and mismatched document
+  IDs remain errors. No result authorizes a write.
+
+The synchronous check uses 512-byte reads, embedded limits and zero
+chapter collection. Before the GET it validates a visible local passage
+through the end of its chapter and samples up to 12 KiB for the digest.
+An exact lookup then reads package metadata and the remote chapter.
+Each chapter is limited to 8 MiB expanded. Pass a `Fn() -> bool` that
+returns true to cancel. The check remembers cancellation through cleanup
+and returns `Error::Transport(TransportError::Cancelled)`. It polls before
+each bounded storage read, immediately before and after the sender call
+and during XPointer resolution. Share a cancellation flag with the sender
+to stop blocked network I/O. A pending file read must return before the
+next poll.
+
+Run `cargo test --locked --offline --test protocol -- compare:: seekable::large_file --nocapture`.
+The [comparison tests](tests/protocol/compare.rs) replay recorded crengine
+positions through a synthetic sender. The large fixture below also checks
+that the comparison stays under 192 KiB of additional Rust heap.
+
 ## Seekable SD review
 
 Enable the core `sync` feature. Borrow an immutable `sinopia_core::ReadAt`

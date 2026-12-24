@@ -1,5 +1,7 @@
 //! Explicit, one-shot KOSync reviews for the host compatibility probe.
 //! No network implementation, automatic writes or live reader mutation.
+mod compare;
+pub use compare::{Comparison, compare_at, compare_at_cancellable};
 mod epub;
 mod progress;
 pub use progress::{ProgressError, whole_book_fraction};
