@@ -11,6 +11,8 @@
     )
 ))]
 compile_error!("x4-board must be built alone");
+#[cfg(all(feature = "x4-inspect", feature = "x4-offline"))]
+compile_error!("Select inspection or writable test media, never both");
 
 #[cfg(any(
     feature = "x4-offline",

@@ -1,12 +1,17 @@
 //! Physical X4 Pro. Only the QY UC8179 signature documented by FreeInk
 //! 564922d is supported. See the board notes for hardware references.
 use sinopia_core::{Display, Frame, PixelFormat};
+use sinopia_esp32::x4::panel::scan_reversed;
+#[cfg(any(test, not(any(feature = "x4-inspect", feature = "x4-offline"))))]
 use sinopia_esp32::{
     waveshare::Button,
-    x4::{Event, input::PageKeys, panel::scan_reversed},
+    x4::{Event, input::PageKeys},
 };
 use std::io;
 
+#[cfg(any(feature = "x4-inspect", feature = "x4-offline"))]
+#[allow(unsafe_code)]
+mod card;
 #[cfg(not(test))]
 #[allow(unsafe_code)]
 mod pins;
@@ -141,13 +146,14 @@ impl<B: Bus> Display for Panel<B> {
     }
 }
 
-// A two-key chord must not open a menu that would require a third key.
+// Keep the original bundled-book display trial limited to page turns.
+#[cfg(any(test, not(any(feature = "x4-inspect", feature = "x4-offline"))))]
 fn page_key(keys: &mut PageKeys, left: bool, right: bool) -> Option<Event> {
     keys.sample(left, right)
         .filter(|event| matches!(event, Event::Button(Button::Page(_))))
 }
 
-#[cfg(not(test))]
+#[cfg(all(not(test), not(any(feature = "x4-inspect", feature = "x4-offline"))))]
 pub(super) fn run() -> crate::Result<()> {
     use crate::memory;
     use sinopia_esp32::{
@@ -177,6 +183,68 @@ pub(super) fn run() -> crate::Result<()> {
         if let Some(event) = page_key(&mut keys, left, right) {
             app.step(&mut panel, event, &ShelfLabels::BUTTONS)?;
             println!("X4 displayed {:?}", app.session().displayed());
+        }
+    }
+}
+
+#[cfg(all(not(test), any(feature = "x4-inspect", feature = "x4-offline")))]
+pub(super) fn run() -> crate::Result<()> {
+    // Cold chapter restore can exhaust app_main. Use the same stack budget
+    // as the persistent QEMU replay. IDF handles stay on this one task.
+    std::thread::Builder::new()
+        .stack_size(48 * 1024)
+        .spawn(|| mounted().map_err(|e| e.to_string()))?
+        .join()
+        .map_err(|_| "X4 SD task panicked")?
+        .map_err(Into::into)
+}
+
+#[cfg(all(not(test), feature = "x4-inspect"))]
+fn mounted() -> crate::Result<()> {
+    // Probe only. Do not initialize the display or enter a writable session.
+    Panel::open(pins::Pins::open()?, false)?;
+    let card = card::Card::mount()?;
+    let books = sinopia_esp32::sdcard::inspect_books(card.root())?;
+    crate::memory::checkpoint("inspected");
+    println!("X4 inspection PASS books={books}");
+    Ok(())
+}
+
+#[cfg(all(not(test), feature = "x4-offline"))]
+fn mounted() -> crate::Result<()> {
+    use crate::{memory, offline};
+    use sinopia_esp32::{
+        waveshare::Buttons,
+        x4::{Event, SHELF_LABELS},
+    };
+    let mut panel = Panel::open(pins::Pins::open()?, true)?.ok_or("X4 display unavailable")?;
+    let card = card::Card::mount()?;
+    let frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000)?;
+    if !memory::in_psram(frame.pixels()) {
+        return Err("X4 frame outside PSRAM".into());
+    }
+    let mut app = offline::open(card.root(), frame)?;
+    panel.0.enable_keys()?;
+    let mut controls = offline::Controls::default();
+    app.start(&mut panel)?;
+    memory::checkpoint("offline-ready");
+    println!("X4 offline ready");
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(Buttons::POLL_MS));
+        let (left, right) = panel.0.levels();
+        let key = controls.sample((left, right, panel.0.power_high()), app.sleeping());
+        let event = key.or_else(|| {
+            (!app.sleeping() && app.session().tools().loading()).then_some(Event::Poll)
+        });
+        if let Some(event) = event {
+            app.step(&mut panel, event, &SHELF_LABELS)?;
+            if event != Event::Poll {
+                memory::checkpoint(if app.sleeping() {
+                    "paused"
+                } else {
+                    "presented"
+                });
+            }
         }
     }
 }

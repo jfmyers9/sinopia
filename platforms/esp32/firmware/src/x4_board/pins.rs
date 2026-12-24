@@ -12,6 +12,8 @@ const RESET: i32 = 14;
 const BUSY_N: i32 = 6;
 const LEFT: i32 = 0;
 const RIGHT: i32 = 7;
+#[cfg(feature = "x4-offline")]
+const POWER: i32 = 3;
 
 fn configure(mask: u64, output: bool, pull_up: bool) -> io::Result<()> {
     let config = sys::gpio_config_t {
@@ -72,12 +74,21 @@ impl Pins {
         Ok(pins)
     }
 
+    #[cfg(not(feature = "x4-inspect"))]
     pub(super) fn enable_keys(&self) -> io::Result<()> {
+        #[cfg(feature = "x4-offline")]
+        configure(1 << POWER, false, true)?;
         configure((1 << LEFT) | (1 << RIGHT), false, true)
     }
 
+    #[cfg(not(feature = "x4-inspect"))]
     pub(super) fn levels(&self) -> (bool, bool) {
         (high(LEFT), high(RIGHT))
+    }
+
+    #[cfg(feature = "x4-offline")]
+    pub(super) fn power_high(&self) -> bool {
+        high(POWER)
     }
 
     fn send(&self, byte: u8) -> io::Result<()> {

@@ -41,5 +41,5 @@ x4-board = ["sinopia-esp32/sdcard"]
 x4-uc8179 = ["x4-board"]
 # Separate opt-ins for card inspection, disposable media and touch.
 x4-inspect = ["x4-uc8179"]
-x4-offline = ["x4-inspect"]
+x4-offline = ["x4-uc8179"]
 x4-touch = ["x4-offline"]
