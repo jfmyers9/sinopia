@@ -2,7 +2,10 @@
 //! See the ESP32 guide for the board and Goodix report assumptions.
 use super::Event;
 use crate::waveshare::{Button, Buttons};
-use sinopia_core::touch::{self, Gesture};
+use sinopia_core::{
+    Input,
+    touch::{self, Gesture},
+};
 
 const WIDTH: u16 = 480;
 const HEIGHT: u16 = 800;
@@ -87,26 +90,68 @@ impl Contact {
     }
 }
 
-/// Sample the two active-low page contacts every 10 ms. Reuse the reader's
-/// stable release rule. Power and capacitive Home are not page contacts.
-pub struct PageKeys(Buttons);
+/// Sample the two active-low page contacts every 10 ms. A short press turns
+/// or moves focus. Hold Previous for Back or Next for Select (Aa in a book).
+/// The two-key tools chord and stable release are handled by Buttons.
+pub struct PageKeys {
+    buttons: Buttons,
+    pressed: Option<Input>,
+    samples: u8,
+    released: u8,
+}
 
 impl Default for PageKeys {
     fn default() -> Self {
-        Self(Buttons::for_reader())
+        Self {
+            buttons: Buttons::for_reader(),
+            pressed: None,
+            samples: 0,
+            released: 0,
+        }
     }
 }
 
 impl PageKeys {
     pub fn sample(&mut self, left_high: bool, right_high: bool) -> Option<Event> {
-        self.0.sample(!left_high, false, !right_high).map(button)
+        const HOLD: u8 = (800 / Buttons::POLL_MS) as u8 + 1;
+        // Convert only a debounced page event. A chord, boot hold or
+        // cancelled press must never synthesize Select or Back.
+        let key = match self.buttons.sample(!left_high, false, !right_high) {
+            Some(Button::Page(input)) if self.pressed == Some(input) && self.samples >= HOLD => {
+                Some(match input {
+                    Input::Previous => Button::HoldMiddle,
+                    Input::Next => Button::Middle,
+                })
+            }
+            key => key,
+        };
+        if left_high && right_high {
+            self.released = self.released.saturating_add(1);
+            if self.released == 4 {
+                self.pressed = None;
+                self.samples = 0;
+            }
+        } else {
+            self.released = 0;
+            let pressed = match (left_high, right_high) {
+                (false, true) => Some(Input::Previous),
+                (true, false) => Some(Input::Next),
+                _ => None,
+            };
+            if self.pressed != pressed {
+                self.pressed = pressed;
+                self.samples = 0;
+            }
+            self.samples = self.samples.saturating_add(1);
+        }
+        key.map(button)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sinopia_core::{Input, touch::Direction};
+    use sinopia_core::touch::Direction;
 
     const DOWN: [u8; 9] = [0x81, 2, 0xdf, 1, 0x1f, 3, 1, 0, 0];
 
