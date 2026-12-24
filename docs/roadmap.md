@@ -54,6 +54,12 @@ images within the CrossPoint recovery limit. The offline reader can find
 marked and recent books across folders. Tests cover failed cleanup refreshes,
 statistics retries, interrupted lookups, Web cancellation and Kindle resume.
 
+**Library UX review.** The on-device Find and resume check passed, but
+the purpose of Find was unclear. Consider removing the next-match menu
+from the daily Library. It jumps to one matching book in shelf order,
+even for recent books. Preserve direct access to book actions by holding
+a row or both page keys if the menu is removed.
+
 **Next.** BookOrbit here requires Tailscale. Keep physical tests offline
 until native Tailscale is ready. First demonstrate a bounded tunnel with
 verified HTTPS, cancellation and teardown on a test setup. Measure memory

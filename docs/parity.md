@@ -57,8 +57,10 @@ book reopened on USB reset. First full refresh took 2,050 ms (354 ms
 transfer and 1,696 ms panel). This gives no new differential turn timing.
 Library → Find searches across folders for favourites, finished,
 unfinished or recently opened books. Saves stay under `/Sinopia`.
-Physical Find navigation and battery sleep and resume on this build
-await an owner check.
+The owner confirmed that Find opened, Back returned to the shelf, and
+the book reopened. After a page turn on battery, Power sleep and wake
+returned to the same passage. Individual Find results remain untested
+on the device. The owner found the purpose of Find unclear.
 
 **Round 25 · connected experiment.** The 2,674,400-byte `x4-connected`
 image was built and kept off the device. Both images passed an offline
@@ -182,7 +184,7 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | --- | --- | --- | --- |
 | Touch, page keys and panel transfer | [Simulator frames](../tests/conformance/x4_power.py) independently repacked into portrait and rotated panel bytes | [Seven steps](../platforms/esp32/README.md#x4-pro-virtual-reader) matched the host on one bundled EPUB, including a rejected transfer | QY UC8179 and GT911 identified. Touch opened a book. Two differential turns logged. Six consecutive turns confirmed on battery with `124e1be`. |
 | Panel failures | [Transport tests](../platforms/esp32/src/x4/panel/transactions.rs) stop on failed writes, abort once and allow a subsequent transfer | Injected a row failure at index 240 and a timeout after eight BUSY samples. Neither probe accepted a frame. | Virtual polls give no physical timing or recovery guarantee |
-| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | Two separate Power sleep and same-page resumes confirmed on battery with `124e1be`. The 15-minute timeout, battery reading and frontlight output remain unconfirmed. |
+| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | Same-page Power sleep and resume confirmed on battery twice with `124e1be` and once with `7d7fb87`. The 15-minute timeout, battery reading and frontlight output remain unconfirmed. |
 | Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. A saved passage reopened. Sudden power loss unverified. |
 | Board and recovery | [Seven profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests. Fast and connected release images passed the recovery rehearsal. | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
 | Manual BookOrbit sync | [Ordinary reading made zero connections](../tests/conformance/x4_offline.py) to the configured test server. [Seekable restore](../platforms/desktop/tests/connected_statistics.rs) survived a rejected turn. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) compared simulated progress and cancelled safely. | No network or sync | Offline build installed. No native Tailscale or live BookOrbit test. |
