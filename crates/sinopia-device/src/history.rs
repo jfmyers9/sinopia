@@ -504,6 +504,76 @@ mod tests {
     }
 
     #[test]
+    fn repeated_reviews_and_power_sleep_publish_each_visible_interval_once() {
+        use Cause::*;
+        let card = Card::new();
+        let id = book("Offline comparison");
+        let path = card.path(id);
+        let stage = path.with_extension("new");
+        let backup = path.with_extension("bak");
+
+        for boot in 0..10 {
+            let mut reader = card.open(id, boot * 10 * 42);
+            check(&reader, boot, boot * 10, boot * 12_500);
+            for review in 0..10 {
+                let turn = boot * 10 + review + 1;
+                let page = turn * 42;
+                let start = review * 1_000_000;
+                let block_turn = turn % 5 == 0;
+                let block_time = turn % 5 == 2;
+                if block_turn {
+                    fs::create_dir(&stage).unwrap();
+                }
+                send(&mut reader, id, Turn, start + 1_000, page);
+                assert_eq!(reader.saved(), !block_turn);
+                let preceding = fs::read(&path).unwrap();
+                if block_time {
+                    fs::create_dir(&stage).unwrap();
+                }
+
+                // Alternate a menu directly over the page and a menu
+                // covering an already hidden page. A review never moves
+                // the local anchor. Its network wait exceeds the idle cap.
+                let covered = review % 2 == 0;
+                if covered {
+                    send(&mut reader, id, Hidden, start + 1_250, page);
+                }
+                send(&mut reader, id, Suspend, start + 1_250, page);
+                check(&reader, boot + 1, turn, turn * 1_250);
+                if block_turn || block_time {
+                    assert!(!reader.saved());
+                    assert_eq!(fs::read(&path).unwrap(), preceding);
+                    fs::remove_dir(&stage).unwrap();
+                }
+
+                let end = start + 1_000_000;
+                if review == 9 {
+                    // Power from review closes while suspended. Only
+                    // Close can retry the last blocked turn before boot.
+                    send(&mut reader, id, Close, end, page);
+                } else {
+                    if covered {
+                        send(&mut reader, id, Resume, end - 60_000, page);
+                        send(&mut reader, id, Shown, end, page);
+                    } else {
+                        send(&mut reader, id, Resume, end, page);
+                    }
+                    send(&mut reader, id, Turn, end, page); // Replayed acknowledgement.
+                }
+                assert!(reader.saved());
+                check(&reader, boot + 1, turn, turn * 1_250);
+                assert_eq!(saved_totals(&card.0, id).unwrap(), Some(reader.totals()));
+                // Exactly one rotation since the turn attempt, including
+                // any retry. A duplicate write would replace this backup.
+                assert_eq!(fs::read(&backup).unwrap(), preceding);
+                assert!(!stage.exists());
+            }
+        }
+        check(&card.open(id, 4_200), 10, 100, 125_000);
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 2);
+    }
+
+    #[test]
     fn settings_timeout_and_visible_idle_sleep_credit_different_intervals() {
         use Cause::*;
         let card = Card::new();
