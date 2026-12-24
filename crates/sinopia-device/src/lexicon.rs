@@ -54,16 +54,15 @@ const MAX_DATA: u64 = i32::MAX as u64;
 
 const INSTALL: &str = "Add matching .ifo, .idx and .dict files to the state folder. \
     Use dictionary, dictionary2, dictionary3 or dictionary4 as the name.";
+const CARD_INSTALL: &str = "Copy matching .ifo, .idx and .dict files to the Sinopia folder. \
+    Choose a free name from dictionary, dictionary2, dictionary3 or dictionary4.";
+const NO_INDEX: &str =
+    "Missing .idx file. Add the matching uncompressed index next to the .ifo file.";
+const NO_DATA: &str =
+    "Missing .dict file. Add the matching uncompressed definitions next to the .ifo file.";
 const UNREADABLE: &str = "Cannot read the dictionary. Check storage and try again.";
 const DAMAGED: &str = "Invalid dictionary. Replace the three files with a matching StarDict set.";
 const TOO_LARGE: &str = "Dictionary exceeds device limits. Try a smaller dictionary.";
-
-fn file_error(error: io::Error) -> &'static str {
-    match error.kind() {
-        io::ErrorKind::NotFound => INSTALL,
-        _ => UNREADABLE,
-    }
-}
 
 fn guidance(error: LookupError) -> &'static str {
     match error {
@@ -97,8 +96,11 @@ struct Stamp {
     identity: (u64, u64),
 }
 
-fn stamp(path: &Path, limit: u64) -> Result<Stamp, &'static str> {
-    let info = metadata(path).map_err(file_error)?;
+fn stamp(path: &Path, limit: u64, missing: &'static str) -> Result<Stamp, &'static str> {
+    let info = metadata(path).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => missing,
+        _ => UNREADABLE,
+    })?;
     if !info.is_file() || info.len() == 0 {
         return Err(DAMAGED);
     }
@@ -118,9 +120,11 @@ fn stamp(path: &Path, limit: u64) -> Result<Stamp, &'static str> {
 
 fn snapshot(path: &Path) -> Result<[Stamp; 3], &'static str> {
     Ok([
-        stamp(path, MAX_METADATA)?,
-        stamp(&path.with_extension("idx"), MAX_INDEX)?,
-        stamp(&path.with_extension("dict"), MAX_DATA)?,
+        // This slot was already selected by its .ifo. If it disappeared
+        // after discovery, ask for a retry rather than a fresh install.
+        stamp(path, MAX_METADATA, UNREADABLE)?,
+        stamp(&path.with_extension("idx"), MAX_INDEX, NO_INDEX)?,
+        stamp(&path.with_extension("dict"), MAX_DATA, NO_DATA)?,
     ])
 }
 
@@ -133,12 +137,14 @@ fn begin(root: &Path, slot: u8) -> Result<Box<Validation>, &'static str> {
     let mut metadata = Vec::new();
     metadata.try_reserve_exact(len).map_err(|_| TOO_LARGE)?;
     metadata.resize(len, 0);
+    // Once all three files have been seen, a failed open can indicate a
+    // card change. Do not suggest installing over a previously visible set.
     File::open(&path)
         .and_then(|mut file| file.read_exact(&mut metadata))
-        .map_err(file_error)?;
+        .map_err(|_| UNREADABLE)?;
 
     let open = |ext, file: Stamp| -> Result<Source, &'static str> {
-        let handle = File::open(path.with_extension(ext)).map_err(file_error)?;
+        let handle = File::open(path.with_extension(ext)).map_err(|_| UNREADABLE)?;
         Ok(Source {
             reader: ReadSeekReader::new(handle),
             len: file.len,
@@ -212,6 +218,9 @@ impl Lexicon {
             .ok_or("Dictionary storage is unavailable.")?;
         let slot = match load {
             Load::Slot(slot) => slot,
+            // Mounted cards have a known, user-visible directory. Other
+            // hosts can provide arbitrary state paths, which stay private.
+            Load::Missing if root.ends_with("Sinopia") => return Err(CARD_INSTALL),
             Load::Missing => return Err(INSTALL),
             Load::Unreadable => return Err(UNREADABLE),
         };
@@ -323,12 +332,12 @@ mod tests {
         assert!(Lexicon::new(None).step(Load::Slot(0)).is_err());
         let files = Fixture::new();
         let mut lexicon = Lexicon::new(Some(&files.0));
-        assert_eq!(lexicon.step(Load::Slot(0)), Err(INSTALL));
+        assert_eq!(lexicon.step(Load::Missing), Err(INSTALL));
         let install = || files.install(&[("sea", b"Ocean")]);
-        for ext in ["ifo", "idx", "dict"] {
+        for (ext, missing) in [("ifo", UNREADABLE), ("idx", NO_INDEX), ("dict", NO_DATA)] {
             install();
             fs::remove_file(files.path(ext)).unwrap();
-            assert_eq!(lexicon.step(Load::Slot(0)), Err(INSTALL));
+            assert_eq!(lexicon.step(Load::Slot(0)), Err(missing));
             File::create(files.path(ext)).unwrap();
             assert_eq!(lexicon.step(Load::Slot(0)), Err(DAMAGED));
         }

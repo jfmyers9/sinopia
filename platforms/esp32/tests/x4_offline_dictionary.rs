@@ -18,24 +18,88 @@ use sinopia_fonts::SERIF;
 use sinopia_reader::Limits;
 use sinopia_storage::record;
 use std::{
+    collections::BTreeMap,
     env, fs,
-    io::{self, BufWriter, Write},
-    path::Path,
+    io::{self, BufWriter, Read, Write},
+    path::{Path, PathBuf},
     process,
+    time::SystemTime,
 };
 
 const INTERRUPT: &str = "SINOPIA_TEST_X4_INTERRUPT_LOOKUP";
 const NEXT: Event = Event::Button(Button::Page(Input::Next));
 const SELECT: Event = Event::Button(Button::Middle);
 const BACK: Event = Event::Button(Button::HoldMiddle);
+const GREEN: Event = Event::Touch(Gesture::Hold(110, 50));
 const WORDS: usize = 65_537;
 const DEFINITION: &str = "Green — the colour of the buoy in the harbour.";
+const SINGLE_INFO: &str = "StarDict's dict ifo file\nversion=3.0.0\nbookname=Other\n\
+    wordcount=1\nidxfilesize=14\nsametypesequence=m\n";
+
+// Both CrossPoint search roots contain valid but unrelated definitions for
+// the same word. Neither should become a Sinopia slot or a repair source.
+fn crosspoint(root: &Path) -> io::Result<()> {
+    fs::create_dir(root.join(".crosspoint"))?;
+    fs::write(
+        root.join(".crosspoint/settings.json"),
+        br#"{"dictionary":"Marine","fontSize":2}"#,
+    )?;
+    for folder in [".dictionaries/Marine", "dictionaries/Garden"] {
+        let dir = root.join(folder);
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("dictionary.dict"), b"Other")?;
+        fs::write(dir.join("dictionary.idx"), b"green\0\0\0\0\0\0\0\0\x05")?;
+        fs::write(dir.join("dictionary.ifo"), SINGLE_INFO)?;
+    }
+    Ok(())
+}
+
+// Include names, timestamps and contents outside /Sinopia, plus the dictionary
+// files inside it. Stream the large assets instead of retaining their bytes.
+fn protected(root: &Path) -> io::Result<BTreeMap<PathBuf, (SystemTime, u64, u32)>> {
+    let state = root.join("Sinopia");
+    let mut paths = vec![root.to_owned()];
+    let mut snapshot = BTreeMap::new();
+    let mut buf = [0; 2048];
+    while let Some(dir) = paths.pop() {
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if dir == state && !name.to_string_lossy().starts_with("dictionary") {
+                continue;
+            }
+            let path = entry.path();
+            if path == state {
+                paths.push(path);
+                continue;
+            }
+            let info = entry.metadata()?;
+            let mut hash = crc32fast::Hasher::new();
+            if info.is_dir() {
+                paths.push(path.clone());
+            } else {
+                assert!(info.is_file());
+                let mut file = fs::File::open(&path)?;
+                loop {
+                    let n = file.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hash.update(&buf[..n]);
+                }
+            }
+            snapshot.insert(path, (info.modified()?, info.len(), hash.finalize()));
+        }
+    }
+    Ok(snapshot)
+}
 
 // Stream unique records into slot 4. The target lies after 1,024 full
 // batches, beyond 1 MiB in both files. Slot 1 is an incomplete installation.
 fn install(state: &Path) -> io::Result<()> {
     fs::create_dir(state)?;
-    fs::write(state.join("dictionary.ifo"), b"incomplete")?;
+    fs::write(state.join("dictionary.ifo"), SINGLE_INFO)?;
+    fs::write(state.join("dictionary.dict"), b"Local")?;
     let path = state.join("dictionary4");
     let mut index = BufWriter::new(fs::File::create(path.with_extension("idx"))?);
     let mut data = BufWriter::new(fs::File::create(path.with_extension("dict"))?);
@@ -98,7 +162,7 @@ fn step(app: &mut App<'_>, panel: &mut Panel, event: Event) {
 }
 
 fn choose(app: &mut App<'_>, panel: &mut Panel) {
-    step(app, panel, Event::Touch(Gesture::Hold(110, 50)));
+    step(app, panel, GREEN);
     assert!(app.session().tools().active());
     assert!(!app.session().tools().loading());
     step(app, panel, NEXT);
@@ -188,6 +252,8 @@ fn mounted_lookup_across_interruption_and_reboot() {
     card::another_epub(&first, &books.join("b.epub"));
     let state = card.0.join("Sinopia");
     install(&state).unwrap();
+    crosspoint(&card.0).unwrap();
+    let original = protected(&card.0).unwrap();
     let output = process::Command::new(env::current_exe().unwrap())
         .args([
             "--exact",
@@ -204,6 +270,7 @@ fn mounted_lookup_across_interruption_and_reboot() {
         String::from_utf8_lossy(&output.stderr)
     );
 
+    assert_eq!(protected(&card.0).unwrap(), original);
     let (mut app, mut panel) = boot(&card.0);
     let page = panel.crc;
     let pixels = app.frame().pixels().as_ptr();
@@ -239,6 +306,39 @@ fn mounted_lookup_across_interruption_and_reboot() {
     };
     let progress = copies(&position);
     let turns = app.session().tools().totals().turns;
+    // Slot 1 lacks its own index, even though both other directories have
+    // one with the same name. Check the actual recovery advice on the panel.
+    for event in [GREEN, SELECT, Event::Poll] {
+        step(&mut app, &mut panel, event);
+    }
+    let mut reference = Limits::embedded().frame(480, 800).unwrap();
+    let mut message = DictionaryOverlay::default();
+    message
+        .message("Missing .idx file. Add the matching uncompressed index next to the .ifo file.");
+    assert!(
+        message
+            .draw(app.session().reader(), &mut reference, SERIF)
+            .unwrap()
+    );
+    assert!(app.frame().pixels() == reference.pixels());
+    step(&mut app, &mut panel, BACK);
+    assert_eq!(panel.crc, page);
+
+    // Cancel a live job, then require a whole new validation on the next visit.
+    choose(&mut app, &mut panel);
+    let before_cancel = app.session().tools().totals();
+    let saved_history = copies(&history);
+    pending(&mut app, &mut panel, 17);
+    step(&mut app, &mut panel, BACK);
+    step(&mut app, &mut panel, Event::Poll);
+    assert!(!app.session().tools().active());
+    assert_eq!(panel.crc, page);
+    assert_eq!(app.session().displayed(), Some(anchor));
+    assert_eq!(app.session().tools().totals(), before_cancel);
+    assert_eq!(copies(&history), saved_history);
+    assert_eq!(copies(&position), progress);
+    assert_eq!(protected(&card.0).unwrap(), original);
+
     choose(&mut app, &mut panel);
     let hidden = app.session().tools().totals();
     let statistics = copies(&history);
@@ -263,7 +363,6 @@ fn mounted_lookup_across_interruption_and_reboot() {
     // Independent button selection and known text verify the held word,
     // selected slot and final record without reusing filesystem lookup.
     let reader = app.session().reader();
-    let mut reference = Limits::embedded().frame(480, 800).unwrap();
     let mut overlay = DictionaryOverlay::default();
     overlay.open(reader);
     overlay.command(Command::Down, reader, &reference, SERIF, |_| unreachable!());
@@ -292,4 +391,5 @@ fn mounted_lookup_across_interruption_and_reboot() {
     let (app, panel) = boot(&card.0);
     assert_eq!(checkpoint(&app, panel.crc), settled);
     assert_eq!(copies(&position), progress);
+    assert_eq!(protected(&card.0).unwrap(), original);
 }
