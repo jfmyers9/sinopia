@@ -1,6 +1,6 @@
 # Feature parity by platform
 
-Round twenty-four · Installed X4 Pro build `e727b6e` · `x4-fast` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-four · Installed X4 Pro build `124e1be` · `x4-fast` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
@@ -48,14 +48,21 @@ release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
-**Controls follow-up, host and build only.** The installed round 24
-reader appeared to wake on USB connection but failed to respond to
-Power. The new firmware asserts the battery latch early and holds it
-through sleep. [Daily replay](../tests/conformance/x4_daily.py) checks
-the Home pad from menus and the shelf, a new process without sleep,
-and Power sleep and resume. Confirm on battery with USB disconnected
-throughout. On a separate wired run, check for `power_wake=true` and
-the saved page. A startup after connecting the cable is inconclusive.
+**Controls follow-up · `124e1be`.** The original fast build appeared
+to wake on USB connection but failed to respond to Power. The updated
+firmware asserts the battery latch early and holds it through sleep.
+[Daily replay](../tests/conformance/x4_daily.py) checks the Home pad,
+restart without sleep and Power sleep and resume.
+
+**Physical installation.** Both recovery copies, the previous slot and
+boot metadata matched before writing the 4,231,968-byte app. The whole
+active slot, bootloader, partition table and selector verified afterward.
+Both panel probes passed and the card mounted. The initial refresh took
+2,043 ms. Reopening the serial monitor coincided with a second USB reset.
+Both starts reported `power_wake=false` and restored the same passage.
+To confirm Power wake, keep USB connected throughout a wired test and
+check for `power_wake=true`. Repeat on battery with USB disconnected
+throughout and check the passage before reconnecting.
 
 **Round 24 · `e727b6e`.** The [timed host test](../platforms/esp32/firmware/src/x4_board/daily/input/tests.rs)
 places the second key press during, across or immediately after a 2.08 s
