@@ -1,6 +1,6 @@
 # Feature parity by platform
 
-Round twenty-four · Installed X4 Pro build `124e1be` · `x4-fast` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-five · Installed X4 Pro build `124e1be` · `x4-fast` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
@@ -47,6 +47,13 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+**Round 25 in progress.** The target is an explicit, read-only BookOrbit
+progress check followed by offline reading. The installed build stays
+offline. Track native Wi-Fi, certificate verification, memory under load,
+radio shutdown and cancellation separately from desktop fixtures. Pending
+device checks include 50 turns, ten Power cycles, frontlight persistence,
+ghosting and overnight drain.
 
 **Controls follow-up · `124e1be`.** The original fast build appeared
 to wake on USB connection but failed to respond to Power. The updated

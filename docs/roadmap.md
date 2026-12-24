@@ -24,6 +24,34 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round twenty-five · Connected reading foundations and X4 Pro reliability
+
+Base `966817d`. The first connected operation is **Check BookOrbit progress**
+for the open EPUB. Show a read-only comparison, return to the same page
+and shut down the radio. Ordinary reading, wake and book selection stay
+offline. Keep the installed fast build available for comparison. Remote
+writes, automatic sync, OPDS downloads and a native tunnel come later.
+
+| Owner | Round 25 scope and acceptance |
+| --- | --- |
+| Networking | Firmware `x4_board/network.rs`, its children, module declaration in `x4_board.rs` and SDK defaults. On-demand Wi-Fi and verified HTTPS GET with bounded reads, cancellation, teardown and resource measurements. No persistent credentials. |
+| KOReader | `tools/koreader/kosync`. Read-only seekable BookOrbit comparison via the existing sender. Test exact, unsupported, missing, wrong-document and interrupted responses without writes. |
+| Reader Experience | X4 `connect.rs` and its children plus module export in `x4.rs`. Session-only connection form and review controls for touch and page keys. Mask secrets and test cancel and submit. |
+| Hardware | Firmware `x4_board/differential.rs`, `pins/` and new host checks. Profile refresh costs and reduce safe transfer overhead. Verify every sixth cleanup, error recovery and repeated turns. Keep stock panel voltages. |
+| Library | ESP32 `sdcard/library.rs` and children plus shelf tests. Improve finding marked and recent books across folders and paging, preserve selection and avoid rescans on redraw. |
+| Reading Statistics | Device history and statistics. Test sustained reading with repeated review interruptions, failed saves, sleep and cold restart. Never count hidden time or phantom turns. |
+| Dictionaries | Device lookup and X4 lookup tests. Keep slow or damaged dictionary operations cancellable and verify immediate navigation after dismissal and resume. |
+| Web | Accessible manual sync review and offline recovery. Exercise cancellation and failed requests without losing the visible passage. |
+| Kindle | Host adapter and tests. Check repeated review, navigation, suspend and resume on both Paperwhite profiles using local fixtures. |
+| Integration | Firmware manifest and lock, architecture policy, daily reader and board loop, menu, simulator, cross-host tests and device access. Wire the sender and review UI after their contracts land. |
+
+Verify host behavior and build offline and connected profiles separately.
+The physical targets are 50 consecutive page presses, cleanup and ghosting
+checks, ten sleep cycles, light persistence and an overnight battery baseline.
+Measure turn latency against 500 ms. With a separately approved install and
+test account, check Wi-Fi, TLS, comparison, interruption and offline recovery
+on the reader. Record each result in [the tracker](parity.md#x4-pro-evidence).
+
 ## Round twenty-four · X4 Pro daily reading · integrated
 
 Base `200cc08`. All nine sessions started from `3c4d5a2`. Integration

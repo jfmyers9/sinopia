@@ -11,6 +11,7 @@ license = "MIT"
 [dependencies]
 sinopia-core = { path = "../../../crates/sinopia-core" }
 sinopia-esp32 = { path = ".." }
+sinopia-kosync = { path = "../../../tools/koreader/kosync", optional = true }
 # Let native tests exercise the board protocol without an ESP-IDF installation.
 [target.'cfg(target_os = "espidf")'.dependencies]
 esp-idf-sys = "0.39"
@@ -48,3 +49,5 @@ x4-daily = ["x4-touch"]
 # Trial cadence on the identified QY panel. The original full-refresh
 # profile remains available without this opt-in.
 x4-fast = ["x4-daily"]
+# Explicit manual progress review only. Keep the offline profiles independent.
+x4-connected = ["x4-fast", "dep:sinopia-kosync"]

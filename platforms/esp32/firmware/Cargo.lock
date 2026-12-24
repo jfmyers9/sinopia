@@ -648,6 +648,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "md5"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ae960838283323069879657ca3de837e9f7bbb4c7bf6ea7f1b290d5e9476d2e0"
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -973,6 +979,17 @@ name = "sinopia-fonts"
 version = "0.1.0"
 
 [[package]]
+name = "sinopia-kosync"
+version = "0.1.0"
+dependencies = [
+ "md5",
+ "serde",
+ "serde_json",
+ "sinopia-core",
+ "sinopia-reader",
+]
+
+[[package]]
 name = "sinopia-reader"
 version = "0.1.0"
 dependencies = [
@@ -987,6 +1004,7 @@ dependencies = [
  "esp-idf-sys",
  "sinopia-core",
  "sinopia-esp32",
+ "sinopia-kosync",
 ]
 
 [[package]]

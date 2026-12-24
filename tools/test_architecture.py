@@ -33,7 +33,10 @@ class ArchitectureTests(unittest.TestCase):
         self.assertTrue(list(check_package(reader, self.paths)))
         self.assertTrue(self.check("sinopia-esp32", "sinopia-reader", features=["opds"]))
 
-    def test_firmware_can_depend_on_its_adapter_only(self):
+    def test_firmware_keeps_the_network_adapter_optional(self):
+        self.assertFalse(self.check("sinopia-s3", "sinopia-kosync", optional=True))
+        self.assertTrue(self.check("sinopia-s3", "sinopia-kosync", optional=False))
+        self.assertTrue(self.check("sinopia-esp32", "sinopia-kosync", optional=True))
         self.assertFalse(self.check("sinopia-s3", "sinopia-esp32"))
         self.assertTrue(self.check("sinopia-s3", "sinopia-kindle"))
 

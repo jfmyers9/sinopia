@@ -724,6 +724,11 @@ no physical rail, battery or timing model.
 
 ### Connect on a virtual card
 
+The opt-in `x4-connected` board profile may depend directly on
+`sinopia-kosync` for seekable EPUB matching and bounded request handling.
+This keeps the protocol out of the base adapter and the desktop HTTP
+runtime out of firmware. Only the ESP-IDF host owns the radio and TLS.
+
 The desktop package enables `window` and `networking` by default so the
 simulator can offer BookOrbit at first launch. The host owns HTTP,
 credentials and the per-card address. Launching the app never initiates
