@@ -502,6 +502,9 @@ function openBook(book, filename, { title = '', file = null, sample = false, sel
 function navigate(action) {
   finishDialog();
   if (!reader || restoring || tools.open || !$('settings').hidden) return;
+  // A queued input can arrive after the visibility checkpoint. Reset any
+  // native slider or chapter selection without advancing the saved passage.
+  if (away || document.hidden) return controls();
   try {
     action(reader);
   } catch (error) {
