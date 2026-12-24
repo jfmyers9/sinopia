@@ -116,6 +116,14 @@ impl Default for PageKeys {
 }
 
 impl PageKeys {
+    /// On a change of controls, cancel any press that began on the old
+    /// screen. Four observed release samples already arm the next press.
+    pub fn cancel_unreleased(&mut self) {
+        if self.released < 4 {
+            *self = Self::default();
+        }
+    }
+
     pub fn sample(&mut self, left_high: bool, right_high: bool) -> Option<Event> {
         const HOLD: u8 = (800 / Buttons::POLL_MS) as u8 + 1;
         // Convert only a debounced page event. A chord, boot hold or
