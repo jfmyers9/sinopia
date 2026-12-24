@@ -65,6 +65,24 @@ each resumed page to a desktop export at that reader's settings. It also
 rejects displays and interrupts a staged copy before restarting. This tests
 host file interoperability without a network connection or physical reader.
 
+## Manual BookOrbit recovery on the host
+
+Build the default simulator for the [manual review test](verify_bookorbit.py).
+It uses a disposable [loopback peer](../../tests/conformance/bookorbit.py)
+on `127.0.0.1` and synthetic credentials.
+
+```sh
+cargo build --locked --offline -p sinopia --bin sinopia --example simulator
+python3 -B platforms/kindle/verify_bookorbit.py -v
+```
+
+On PW5 and PW6 the peer accepts the preview, then returns HTTP 401 on
+confirmation. The test checks the original save and displayed page before
+retrying. The retry must resolve the KOReader pointer to “need the other
+key” despite an incorrect percentage. Enlarging the type by one pixel
+moves the word to the next page. The offline host must reopen at the
+same source byte with no extra turn. Each review uses only GET requests.
+
 ## Paperwhite simulator gestures
 
 The [desktop simulator](../../docs/simulator.md) sends logical framebuffer

@@ -22,7 +22,7 @@ SIZE = Path("sizes") / f"{ID}.txt"
 X4 = "x4-pro"
 
 
-class Handoff(unittest.TestCase):
+class PaperwhiteCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.library = build_library()
@@ -51,6 +51,8 @@ class Handoff(unittest.TestCase):
         ])
         return (state / "screen.pgm").read_bytes()
 
+
+class Handoff(PaperwhiteCase):
     def test_round_trip(self):
         # Hand-checked first words after turning at 60 px on each panel.
         for profile, page, offset, words in [
