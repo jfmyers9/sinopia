@@ -1050,7 +1050,7 @@ fn generic_exchange_preserves_status_headers_and_body_without_replaying() {
 }
 
 #[test]
-fn rejects_denial_bad_feeds_oversize_and_unavailable_routes() {
+fn rejects_denial_bad_feeds_oversize_and_redirect_cycles() {
     let server = Server::fixture(|request, stream| match request.path.as_str() {
         ROOT => respond(stream, "401 Unauthorized", "", b"denied"),
         "/forbidden" => respond(stream, "403 Forbidden", "", b"denied"),
@@ -1102,12 +1102,19 @@ fn rejects_denial_bad_feeds_oversize_and_unavailable_routes() {
     assert!(matches!(get("/large"), Err(Error::TooLarge)));
     assert!(matches!(get("/chunked"), Err(Error::TooLarge)));
     assert!(matches!(get("/cycle"), Err(Error::Redirect)));
-    let url = server.url(ROOT);
-    drop(server);
-    assert!(matches!(
-        catalog.page(&url, &cancel),
-        Err(Error::Unavailable)
-    ));
+}
+
+#[test]
+fn reports_an_unavailable_catalog_route() {
+    // Binding port zero assigns an ephemeral port. No fixture can listen
+    // on zero itself, even while other tests open loopback listeners.
+    let url = Url::parse(&format!("http://127.0.0.1:0{ROOT}")).unwrap();
+    let catalog = Catalog::new(Client::default(), url, None, CatalogLimits::default()).unwrap();
+    let error = catalog.start(&Cancellation::default()).err();
+    assert!(
+        matches!(error, Some(Error::Unavailable)),
+        "expected an unavailable route, got {error:?}"
+    );
 }
 
 #[test]
