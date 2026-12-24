@@ -60,10 +60,12 @@ export function createLibrary({ root, store, openFile, notify, matches, navigate
 
   root.classList.add('web-library');
   const now = element('div', 'library-now');
+  const resume = button('library-continue', 'Continue reading', () => reopen(continuation(), resume));
   const title = element('bdi', 'library-title');
+  resume.append(title);
   const add = button('library-add', 'Add current book', () => change());
   add.disabled = true;
-  now.append(title, add);
+  now.append(resume, add);
   const hint = element('p', 'library-hint');
   const controls = element('div', 'library-controls');
   const search = element('input', 'library-search');
@@ -98,18 +100,34 @@ export function createLibrary({ root, store, openFile, notify, matches, navigate
   const list = element('ol', 'library-list');
   list.setAttribute('role', 'list');
   list.setAttribute('aria-label', 'Saved books');
-  root.append(now, hint, controls, status, retry, list);
+  root.prepend(now, hint);
+  root.append(controls, status, retry, list);
+
+  // A bundled text preview must not displace the last saved book. Use the
+  // catalog's recent order, independent of any search, filter or display sort.
+  function continuation() {
+    return book?.file ? book : books?.[0];
+  }
 
   function updateCurrent() {
+    const target = continuation();
     const saved = books?.some(item => item.id === book?.id);
-    now.hidden = !book?.file && Boolean(books?.length);
-    title.textContent = book?.title || book?.name || 'No book open';
+    now.hidden = !target;
+    resume.disabled = !target;
+    title.textContent = target?.title || target?.name || '';
+    const detail = target && target.name !== title.textContent ? ' (' + target.name + ')' : '';
+    resume.setAttribute('aria-label', 'Continue reading ' + title.textContent + detail);
+    add.hidden = !book?.file;
     add.disabled = !books || saved || !book?.file;
     add.textContent = saved ? 'In library' : 'Add current book';
-    hint.textContent = !book?.file && !saved
-      ? 'Open a local EPUB or text file to add it here.'
-      : saved ? 'Removing a copy keeps your progress and marks.'
+    hint.hidden = !books;
+    if (book?.file) {
+      hint.textContent = saved ? 'Removing a copy keeps your progress and marks.'
         : 'Add a copy in this browser for offline reading.';
+    } else {
+      hint.textContent = target ? 'Choose a saved book to read offline.'
+        : 'Close Library, choose Open file, then Library → Add current book.';
+    }
   }
 
   // Serialize metadata touches with explicit writes. A new view waits for
@@ -154,6 +172,8 @@ export function createLibrary({ root, store, openFile, notify, matches, navigate
     retry.hidden = true;
     controls.hidden = !books?.length;
     search.disabled = filter.disabled = sort.disabled = true;
+    // Returning to the open book doesn't depend on the catalog read.
+    resume.disabled = !loading || !book?.file;
     add.disabled = true;
     for (const node of list.querySelectorAll('button')) node.disabled = true;
   }
@@ -319,8 +339,9 @@ export function createLibrary({ root, store, openFile, notify, matches, navigate
   async function reopen(item, trigger) {
     // A stale search row is not a selection. A startup preview is not the
     // saved book's reading session, even if the EPUB has the same identity.
-    const selection = !list.contains(trigger) || trigger.disabled ? 'unavailable'
-      : book?.id === item.id && !book.sample ? 'retained' : 'book';
+    const retained = trigger === resume ? item === book : book && book.id === item.id && !book.sample;
+    const selection = !item || !root.contains(trigger) || trigger.disabled ? 'unavailable'
+      : retained ? 'retained' : 'book';
     const next = route(selection);
     if (next === 'resume') return dialog.close();
     if (next !== 'open') return;
@@ -358,6 +379,8 @@ export function createLibrary({ root, store, openFile, notify, matches, navigate
   // Tab and Enter/Space retain their native button behavior. Vertical
   // movement stays in the same column, including on Remove.
   root.onkeydown = event => {
+    // Focus can still be in the shelf until the queued close event fires.
+    if (!dialog.open || root.hidden) return;
     // Let Page Up/Down scroll the dialog without turning the page behind it.
     if (!['PageUp', 'PageDown', 'Home', 'End', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']
       .includes(event.key)) return;

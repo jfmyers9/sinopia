@@ -23,6 +23,7 @@ class Node {
     if (this.tag === 'select' && !this.children.length) this.value = nodes[0].value;
     this.children.push(...nodes);
   }
+  prepend(...nodes) { this.children.unshift(...nodes); }
   replaceChildren(...nodes) {
     const doc = this.ownerDocument;
     if (this.contains(doc.activeElement)) doc.activeElement = doc.body;
@@ -128,9 +129,10 @@ test('saving is explicit, disabled without a file and deduplicated by identity',
   await ui.show();
   assert.match(ui.get('status').textContent, /No saved books/);
   assert.ok(ui.get('add').disabled);
+  assert.ok(ui.get('now').hidden);
   await ui.current({ ...a, file: null });
   assert.ok(ui.get('add').disabled);
-  assert.match(ui.get('hint').textContent, /Open a local/);
+  assert.match(ui.get('hint').textContent, /Close Library.*Open file.*Add current book/);
   await ui.current(a);
   assert.deepEqual(ui.calls, []);
   const pending = ui.get('add').click();
@@ -149,6 +151,30 @@ test('saving is explicit, disabled without a file and deduplicated by identity',
   assert.equal(ui.rows.length, 0);
   assert.equal(ui.doc.activeElement, ui.get('add'));
   assert.ok(ui.dialog.open);
+});
+
+test('Continue reading uses recent order on startup and retains the live book without I/O', async () => {
+  const ui = setup(b, a);
+  await ui.current({ ...c, sample: true, file: null });
+  await ui.show();
+  choose(ui, 'sort', 'title');
+  choose(ui, 'search', 'First');
+  const resume = ui.get('continue');
+  assert.match(resume.getAttribute('aria-label'), /Continue reading Second.*book-2.epub/);
+  assert.ok(ui.get('add').hidden);
+  assert.deepEqual(ui.calls, []);
+  const pending = resume.click();
+  await resume.click();
+  await pending;
+  assert.deepEqual(ui.calls, [['file', b.id], ['open', b.file], ['touch', b.id]]);
+  await ui.current(c);
+  const loading = ui.show();
+  assert.equal(ui.get('title').textContent, c.title);
+  await resume.click();
+  assert.equal(ui.dialog.open, false);
+  ui.root.onkeydown({ key: 'ArrowRight', target: resume, stopPropagation: () => assert.fail('stale shelf') });
+  await loading;
+  assert.equal(ui.calls.length, 3);
 });
 
 test('safe titles and named native buttons support keyboard navigation and removal', async () => {

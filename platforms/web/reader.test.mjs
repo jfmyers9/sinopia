@@ -732,6 +732,7 @@ test('browser cancels stale restore and chapter work, paints before saving and t
       classList: { add() {} },
       closest: () => element('tools'),
       append() {},
+      prepend() {},
       style: { setProperty() {} },
       setAttribute(name, value) { this[name] = value; },
     });
