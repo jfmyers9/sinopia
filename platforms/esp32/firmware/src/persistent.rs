@@ -121,6 +121,15 @@ fn check_shelf(app: &App<'_>, focus: usize) -> Result<()> {
 
 fn replay(root: &Path) -> Result<u32> {
     let fresh = !root.join("Sinopia/last.id").try_exists()?;
+    if fresh {
+        // Run the physical inspection path on the actual IDF FAT backend
+        // before opening the writable reader. Keep the two frames disjoint.
+        let count = sinopia_esp32::sdcard::inspect_books(root)?;
+        if count != 2 || root.join("Sinopia").try_exists()? {
+            return Err("inspection changed state or missed a book".into());
+        }
+        println!("INSPECT books={count} state=absent");
+    }
     let frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000)?;
     if !memory::in_psram(frame.pixels()) {
         return Err("framebuffer fell back to internal RAM".into());

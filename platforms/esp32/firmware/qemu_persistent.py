@@ -115,8 +115,11 @@ def check_guard(work):
 def boot(work, number):
     lines = run_qemu(work, number)
     for line in lines:
-        if line.startswith(("SINOPIA ", "PERSIST ", "MEM ", "SD ", "BOOK ", "SHELF ")):
+        if line.startswith(("SINOPIA ", "PERSIST ", "MEM ", "SD ", "BOOK ", "SHELF ", "INSPECT ")):
             print(line, flush=True)
+    inspections = [line for line in lines if line.startswith("INSPECT ")]
+    if inspections != (["INSPECT books=2 state=absent"] if number == 1 else []):
+        raise SystemExit(f"Unexpected inspection on boot {number}\n" + "\n".join(lines[-50:]))
     shelves = [line for line in lines if line.startswith("SHELF ")]
     if len(shelves) != (1 if number == 1 else 0) or (shelves and not re.fullmatch(
         r"SHELF books=2 focus=0 sessions=0 turns=0 crc32=[a-f0-9]{8}", shelves[0]
