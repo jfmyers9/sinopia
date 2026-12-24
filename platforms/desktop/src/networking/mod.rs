@@ -294,6 +294,7 @@ fn http_error(error: ureq::Error, tls: bool) -> Error {
             if matches!(
                 e.kind(),
                 io::ErrorKind::ConnectionRefused
+                    | io::ErrorKind::AddrNotAvailable
                     | io::ErrorKind::NetworkUnreachable
                     | io::ErrorKind::HostUnreachable
                     | io::ErrorKind::NotConnected
