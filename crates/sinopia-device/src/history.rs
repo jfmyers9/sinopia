@@ -7,8 +7,9 @@
 //! after five idle minutes. Visible turns and returns to reading renew it.
 //! If writing fails we keep the current book in memory and retry at the
 //! next checkpoint. A pending turn also retries on a repeated acknowledgement
-//! or return from a shelf or settings panel. A failed suspend checkpoint
-//! gets one retry on resume even if only elapsed time changed.
+//! or return from a shelf or settings panel. Failed Hidden and Suspend
+//! checkpoints each get one retry on the matching return to reading,
+//! even if only elapsed time changed.
 //! Unsaved data cannot follow a switch to another book.
 //! On suspend or close after activity, recheck the last known publication.
 //! Repair a lost publication while the cumulative counters are still in RAM.
@@ -128,6 +129,7 @@ pub(super) struct Tracker {
     session: Option<Session>,
     before: Counts,
     checkpoint: Checkpoint,
+    retry_hidden: bool,
     retry_suspend: bool,
 }
 
@@ -157,6 +159,7 @@ impl Tracker {
             session: None,
             before: Counts::default(),
             checkpoint: Checkpoint::Unread,
+            retry_hidden: false,
             retry_suspend: false,
         }
     }
@@ -175,6 +178,7 @@ impl Tracker {
             // A switch without Close can still save time already settled by
             // a jump or reflow. The new clock cannot measure the old tail.
             self.flush(Cause::Open);
+            self.retry_hidden = false;
             self.retry_suspend = false;
             if reopen {
                 self.before = self.counts();
@@ -208,8 +212,10 @@ impl Tracker {
         };
         if checkpoint {
             self.flush(reading.cause);
-            if reading.cause == Cause::Suspend {
-                self.retry_suspend = !self.saved();
+            match reading.cause {
+                Cause::Hidden => self.retry_hidden = !self.saved(),
+                Cause::Suspend => self.retry_suspend = !self.saved(),
+                _ => {}
             }
         }
     }
@@ -249,10 +255,14 @@ impl Tracker {
         };
         let counts = self.counts();
         let returning = matches!(cause, Cause::Shown | Cause::Resume);
-        // Storage may have recovered during a menu visit. Retry the
-        // failed suspension once, without turning repeated wake notices
-        // into checkpoints for newly accrued time.
-        let retry = cause == Cause::Resume && std::mem::take(&mut self.retry_suspend);
+        // The page may still be hidden when waking. A failed wake retry
+        // must not consume the retry for dismissing the overlay, or vice
+        // versa. Duplicate notices never checkpoint newly accrued time.
+        let retry = match cause {
+            Cause::Shown => std::mem::take(&mut self.retry_hidden),
+            Cause::Resume => std::mem::take(&mut self.retry_suspend),
+            _ => false,
+        };
         let turn_only = returning && !retry;
         if counts.sessions == 0 && !returning {
             return;
@@ -680,6 +690,13 @@ mod tests {
             screen.render(&mut frame, SERIF).unwrap();
             panel.present(&frame).unwrap();
             tools.tracker.event(event(displayed, Cause::Shown, 654_500));
+            // Cancellation is the first chance to publish the time
+            // earned before the overlay. A restart now must recover it.
+            assert!(tools.tracker.saved());
+            assert_eq!(saved_totals(&card.0, id).unwrap(), Some(tools.totals()));
+            assert_eq!(fs::read(&backup).unwrap(), committed);
+            let recovered = fs::read(&path).unwrap();
+            assert!(!staged.exists());
             assert_eq!(screen.handle(turn, &frame).unwrap(), Change::Turned);
             assert_ne!(screen.anchor(), displayed);
             screen.render(&mut frame, SERIF).unwrap();
@@ -690,7 +707,7 @@ mod tests {
             }
             tools.tracker.event(event(displayed, Cause::Close, 656_750));
             assert!(tools.tracker.saved());
-            assert_eq!(fs::read(&backup).unwrap(), committed);
+            assert_eq!(fs::read(&backup).unwrap(), recovered);
             assert!(!staged.exists());
             drop(tools);
 
