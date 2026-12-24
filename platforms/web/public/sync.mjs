@@ -6,6 +6,7 @@ import { seekPassage } from './position.mjs';
 const limit = 16 * 1024;
 const denied = Symbol('sync credentials rejected');
 const stale = Symbol('review changed');
+const remoteChanged = Symbol('BookOrbit record changed');
 const storage = Symbol('save unavailable');
 
 export function syncServer(href) {
@@ -134,6 +135,7 @@ export function createSync({ get, current, layout, apply }) {
   function clearReview() {
     review?.mapping.free();
     review = pending = undefined;
+    if (compare.nextElementSibling === confirm) field('session').after(compare);
     field('review').hidden = confirm.hidden = true;
     field('use').hidden = field('push').hidden = true;
     field('remote').textContent = field('passage').textContent = '';
@@ -276,7 +278,10 @@ export function createSync({ get, current, layout, apply }) {
       check(original, signal);
       const fresh = await exchange(account, original.document, signal);
       const local = check(original, signal);
-      if (!mapping.confirm(push, local, remote.wire, fresh.wire)) throw stale;
+      if (!mapping.confirm(push, local, remote.wire, fresh.wire)) {
+        if (!automatic && remote.wire !== fresh.wire) throw remoteChanged;
+        throw stale;
+      }
     };
     if (push) {
       valid(!estimated && mapping.outgoing);
@@ -401,10 +406,16 @@ export function createSync({ get, current, layout, apply }) {
       if (login || error === denied) signOut();
       baseline = undefined;
       clearReview();
+      // A manual confirmation is single-use, even on a failed recheck.
+      // Offer only a new comparison here, never a retry of the write.
+      const transfer = mode === 'use' || mode === 'push';
+      if (transfer && account && error !== storage) confirm.before(compare);
       status.textContent = uncertain ? 'Push outcome unknown. Compare again before deciding whether to retry.'
         : error === denied ? 'Sync sign-in rejected. Check your KOReader credentials.'
+        : error === remoteChanged ? 'BookOrbit progress changed. Your place is unchanged. Compare again to review the latest position.'
         : error === stale ? 'The book, save or server record changed. Compare again before choosing.'
         : error === storage ? 'Browser storage unavailable. Check your local save before syncing.'
+        : transfer ? 'Could not recheck BookOrbit. Your place is unchanged. Compare again before choosing.'
         : 'Could not verify BookOrbit progress. Keep reading offline or ' +
           (account ? 'choose Compare again when connected.' : 'sign in again when connected.');
       // A rejected login clears the active request during signOut().
@@ -451,6 +462,7 @@ export function createSync({ get, current, layout, apply }) {
   };
   auto.onchange = buttons;
   for (const action of ['push', 'use']) field(action).onclick = () => {
+    if (!dialog.open || !review || request || pending || field(action).hidden) return;
     pending = action;
     status.textContent = action === 'push'
       ? 'Set the server position to this passage as a new event now? A push has no remote undo.'
@@ -460,7 +472,12 @@ export function createSync({ get, current, layout, apply }) {
     buttons();
     confirm.focus();
   };
-  confirm.onclick = () => { if (pending) run(pending); };
+  confirm.onclick = () => {
+    if (!pending || !review || request || !dialog.open) return;
+    const action = pending;
+    pending = undefined;
+    run(action);
+  };
   field('undo').onclick = () => run('undo');
   cancel.onclick = () => {
     // Stop the request now, before the browser queues the close event.
