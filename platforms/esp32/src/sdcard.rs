@@ -1,5 +1,7 @@
 //! Reading session on a mounted card. The board owns the mount and the display.
 //! Keep the active book while browsing a bounded window of EPUB metadata.
+#[cfg(test)]
+mod checkpoint_tests;
 mod library;
 mod tools;
 mod touch;
@@ -43,7 +45,16 @@ const SIZE_DIR: &str = "Sinopia/sizes";
 const LAST_ID: &str = "Sinopia/last.id";
 static FONTS: Fonts<'static> = Fonts(FONT);
 
+// Only failed, already displayed changes need another write. The current
+// screen may have advanced past them if the next refresh was rejected.
+#[derive(Default)]
+struct Pending {
+    position: Option<ReadingPosition>,
+    settings: Option<TypeSettings>,
+}
+
 pub struct Session<'a> {
+    pending: Pending,
     policy: ReaderSession,
     tools: Tools,
     displayed: Option<ReadingPosition>,
@@ -90,7 +101,7 @@ impl<'a> Card<'a> {
         let load = |path: PathBuf| match fat::load(&path, decode_size) {
             Ok(size) => size,
             Err(error) => {
-                println!("SD size load failed {} {error}", path.display());
+                println!("SD size load failed {:?}", error.kind());
                 None
             }
         };
@@ -101,8 +112,13 @@ impl<'a> Card<'a> {
 
     fn save_settings(&self, book: BookId, settings: TypeSettings) -> io::Result<()> {
         let path = self.size_path(book);
-        fs::create_dir_all(self.root.join(SIZE_DIR))?;
-        fat::save(&path, &settings.style.font_size.to_string(), decode_size)?;
+        // A failed supplementary record may leave the size committed.
+        // Retrying must not rotate its previous good backup away.
+        let size = settings.style.font_size;
+        if fat::load(&path, decode_size)? != Some(size) {
+            fs::create_dir_all(self.root.join(SIZE_DIR))?;
+            fat::save(&path, &size.to_string(), decode_size)?;
+        }
         typography::save(&self.root.join("Sinopia"), book, settings)
     }
 }
@@ -122,7 +138,7 @@ impl<'a> Session<'a> {
                     return Ok(Self::reading(storage, path, screen));
                 }
                 Ok(None) => println!("SD no readable EPUB"),
-                Err(error) => println!("SD scan failed {error}"),
+                Err(error) => println!("SD scan failed {:?}", error.kind()),
             }
             Some(storage)
         } else {
@@ -134,6 +150,7 @@ impl<'a> Session<'a> {
 
     fn unselected(card: Option<Card<'a>>, screen: ReaderScreen<'static>) -> Self {
         Self {
+            pending: Pending::default(),
             policy: ReaderSession::default(),
             tools: Tools::new(None),
             displayed: None,
@@ -160,7 +177,7 @@ impl<'a> Session<'a> {
             Ok(Some((screen, path))) => Self::reading(card, path, screen),
             missing => {
                 if let Err(error) = missing {
-                    println!("SD scan failed {error}");
+                    println!("SD scan failed {:?}", error.kind());
                 }
                 // Session always owns a screen. Keep it empty and unreachable
                 // from Back on the root shelf, even on a card without books.
@@ -174,6 +191,7 @@ impl<'a> Session<'a> {
 
     fn reading(card: Card<'a>, path: PathBuf, screen: ReaderScreen<'static>) -> Self {
         Self {
+            pending: Pending::default(),
             policy: ReaderSession::default(),
             tools: card_tools(card.root),
             displayed: None,
@@ -239,29 +257,69 @@ impl<'a> Session<'a> {
     /// Remember only a successfully displayed selection. A read-only card
     /// can still be used for the entire session.
     pub fn remember_book(&self) {
-        let (Some(card), Some(path)) = (&self.card, &self.path) else {
-            return;
-        };
-        let name = path.file_name().unwrap().to_string_lossy();
-        let write = || -> io::Result<()> {
-            let id = self.reader().book_id().to_string();
-            let path = card.root.join(LAST_ID);
-            // Publish identity first. A reset before the filename update
-            // leaves a stale hint, which discovery verifies against the ID.
-            if fat::load(&path, decode_id)?.as_ref() != Some(&id) {
-                fs::create_dir_all(card.root.join("Sinopia"))?;
-                fat::save(&path, &id, decode_id)?;
-            }
-            if last_name(card.root).is_ok_and(|last| last == name) {
-                return Ok(());
-            }
-            let mut file = File::create(card.root.join("Sinopia/last.txt"))?;
-            file.write_all(name.as_bytes())?;
-            file.sync_all()
-        };
-        if let Err(error) = write() {
-            println!("SD cannot remember selection {error}");
+        if let Err(error) = self.save_selection() {
+            println!("SD cannot remember selection {:?}", error.kind());
         }
+    }
+
+    fn save_selection(&self) -> io::Result<()> {
+        let (Some(card), Some(path)) = (&self.card, &self.path) else {
+            return Ok(());
+        };
+        #[cfg(not(target_os = "espidf"))]
+        check_state_paths(card.root)?;
+        let name = path.file_name().unwrap().to_string_lossy();
+        let id = self.reader().book_id().to_string();
+        let path = card.root.join(LAST_ID);
+        // Publish identity first. A reset before the filename update leaves
+        // a stale hint, which discovery verifies against the ID.
+        if fat::load(&path, decode_id)?.as_ref() != Some(&id) {
+            fs::create_dir_all(card.root.join("Sinopia"))?;
+            fat::save(&path, &id, decode_id)?;
+        }
+        if last_name(card.root).is_ok_and(|last| last == name) {
+            return Ok(());
+        }
+        let mut file = File::create(card.root.join("Sinopia/last.txt"))?;
+        file.write_all(name.as_bytes())?;
+        file.sync_all()
+    }
+
+    /// After suspension, retry acknowledged changes once and verify the
+    /// selected book. A root shelf, bundled sample or unpresented book has
+    /// nothing to checkpoint. Never manufacture a position from a reflow,
+    /// an overlay or a rejected frame. Independent failures remain retryable.
+    pub fn checkpoint(&mut self) -> io::Result<()> {
+        if self.displayed.is_none() || self.path.is_none() {
+            return Ok(());
+        }
+        let book = self.reader().book_id();
+        let Some(card) = &mut self.card else {
+            return Ok(());
+        };
+        #[cfg(not(target_os = "espidf"))]
+        {
+            // A removed virtual card must not be recreated by create_dir_all.
+            if !card.root.symlink_metadata()?.is_dir() {
+                return Err(io::ErrorKind::NotADirectory.into());
+            }
+            check_state_paths(card.root)?;
+        }
+        let mut result = Ok(());
+        if let Some(position) = self.pending.position {
+            result = card.progress.save(book, position);
+            if result.is_ok() {
+                self.pending.position = None;
+            }
+        }
+        if let Some(settings) = self.pending.settings {
+            let saved = card.save_settings(book, settings);
+            if saved.is_ok() {
+                self.pending.settings = None;
+            }
+            result = result.and(saved);
+        }
+        result.and(self.save_selection())
     }
 
     /// Only persist changes after the panel has acknowledged the new frame.
@@ -337,15 +395,27 @@ impl<'a> Session<'a> {
             return Ok(change);
         };
         let book = self.screen.reader().book_id();
-        if effects.save_position
-            && let Err(error) = card.progress.save(book, self.screen.anchor())
-        {
-            println!("SD position save failed after {change:?}: {error}");
+        if effects.save_position {
+            let position = self.screen.anchor();
+            let result = card.progress.save(book, position);
+            self.pending.position = result.is_err().then_some(position);
+            if let Err(error) = result {
+                println!(
+                    "SD position save failed after {change:?}: {:?}",
+                    error.kind()
+                );
+            }
         }
-        if effects.save_settings
-            && let Err(error) = card.save_settings(book, self.screen.settings())
-        {
-            println!("SD typography save failed after {change:?}: {error}");
+        if effects.save_settings {
+            let settings = self.screen.settings();
+            let result = card.save_settings(book, settings);
+            self.pending.settings = result.is_err().then_some(settings);
+            if let Err(error) = result {
+                println!(
+                    "SD typography save failed after {change:?}: {:?}",
+                    error.kind()
+                );
+            }
         }
         Ok(change)
     }
@@ -589,17 +659,17 @@ fn discover(
             expected.is_none_or(|saved| id.to_string() == saved)
         }) {
             Ok(Some(screen)) => {
-                println!("BOOK {} id={}", path.display(), screen.reader().book_id());
+                println!("BOOK id={}", screen.reader().book_id());
                 Some((screen, path))
             }
             Ok(None) => None,
-            Err(error) => {
-                println!("SD skipping {} {error}", path.display());
+            Err(_) => {
+                println!("SD skipping unreadable EPUB");
                 None
             }
         };
     let id = fat::load(&card.root.join(LAST_ID), decode_id).unwrap_or_else(|error| {
-        println!("SD selection load failed {error}");
+        println!("SD selection load failed {:?}", error.kind());
         None
     });
     let hint = last_name(card.root).ok();
@@ -684,7 +754,7 @@ fn open_epub(
             }
             println!("SD stale position, opening first page");
         }
-        Err(error) => println!("SD progress load failed {error}"),
+        Err(error) => println!("SD progress load failed {:?}", error.kind()),
         Ok(None) => {}
     }
     Ok(Some(open(0)?))

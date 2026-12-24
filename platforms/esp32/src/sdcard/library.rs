@@ -119,7 +119,7 @@ impl Browser {
                 browser
             }
             Err(error) => {
-                println!("SD library unavailable {error}");
+                println!("SD library unavailable {:?}", error.kind());
                 Self {
                     message: Some(if error.kind() == io::ErrorKind::InvalidData {
                         "Card scan limit reached"
@@ -274,7 +274,7 @@ impl Browser {
             }) {
                 Ok(moved) => moved,
                 Err(error) => {
-                    println!("SD library scan failed {error}");
+                    println!("SD library scan failed {:?}", error.kind());
                     self.message = Some(labels.scan_error);
                     return true;
                 }
@@ -508,14 +508,17 @@ impl Session<'_> {
                         self.path = Some(path.clone());
                         self.browser = None;
                         self.close_book();
+                        // The new book is now visible. Never replay a failed
+                        // save from the old selection against its successor.
+                        self.pending = Default::default();
                         self.screen = screen;
                         self.policy = Default::default();
                         self.tools = card_tools(root);
                         self.presented();
                         return Ok(Change::Closed);
                     }
-                    Ok(None) => println!("SD book changed {}", path.display()),
-                    Err(error) => println!("SD cannot open {} {error}", path.display()),
+                    Ok(None) => println!("SD book changed"),
+                    Err(_) => println!("SD cannot open EPUB"),
                 }
             }
         }
