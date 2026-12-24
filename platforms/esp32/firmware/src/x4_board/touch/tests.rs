@@ -15,6 +15,16 @@ pub(super) struct Mock {
     ms: u64,
     fail: Option<u16>,
     fail_clear: bool,
+    #[cfg(feature = "x4-daily")]
+    gauge: Gauge,
+}
+
+#[cfg(feature = "x4-daily")]
+#[derive(Default)]
+struct Gauge {
+    registers: [u8; 12],
+    level: Option<i32>,
+    reads: Vec<u8>,
 }
 
 impl Mock {
@@ -75,6 +85,91 @@ impl Mock {
     pub(super) fn now_ms(&self) -> u64 {
         self.ms
     }
+
+    #[cfg(feature = "x4-daily")]
+    pub(super) fn gauge_read(&mut self, reg: u8) -> io::Result<u8> {
+        self.gauge.reads.push(reg);
+        if self.fail == Some(reg.into()) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(self.gauge.registers[reg as usize])
+    }
+
+    #[cfg(feature = "x4-daily")]
+    pub(super) fn input_level(&self, pin: i32) -> io::Result<i32> {
+        assert_eq!(pin, 21);
+        self.gauge.level.ok_or(io::ErrorKind::Other.into())
+    }
+}
+
+#[cfg(feature = "x4-daily")]
+#[test]
+fn battery_checks_running_profile_and_live_active_high_stat() {
+    let mut touch = Touch::open().unwrap();
+    assert!(touch.bus.gauge.reads.is_empty());
+    for (version, percent, level) in [(0x0d, 0, 1), (0x0f, 100, 0), (0x0d, 37, 0), (0x0f, 37, 1)] {
+        touch.bus.gauge.registers[0] = version;
+        touch.bus.gauge.registers[4] = percent;
+        touch.bus.gauge.registers[0x0b] = 0x85;
+        touch.bus.gauge.level = Some(level);
+        touch.bus.gauge.reads.clear();
+        assert_eq!(touch.battery(), Some((percent, level == 1)));
+        assert_eq!(touch.bus.gauge.reads, [0, 8, 0x0b, 4]);
+    }
+    for (reg, bad) in [
+        (0, 0xa0),
+        (0, 0xff),
+        (0, 0x0e),
+        (8, 0x30),
+        (8, 0xf0),
+        (0x0b, 0x7f),
+        (4, 101),
+        (4, 255),
+    ] {
+        let good = touch.bus.gauge.registers[reg];
+        touch.bus.gauge.registers[reg] = bad;
+        assert_eq!(touch.battery(), None);
+        touch.bus.gauge.registers[reg] = good;
+    }
+    assert_eq!(touch.bus.reads, [PRODUCT]);
+    assert_eq!(touch.bus.clears, 0);
+}
+
+#[cfg(feature = "x4-daily")]
+#[test]
+fn gauge_errors_preserve_the_attached_touch_and_pending_gesture() {
+    let mut touch = Touch::identify(Mock {
+        responds: Some((false, 0x14)),
+        ..Mock::default()
+    })
+    .unwrap();
+    touch.bus.gauge.registers[0] = 0x0d;
+    touch.bus.gauge.registers[0x0b] = 0x80;
+    touch.bus.gauge.registers[4] = 64;
+    for (fail, level, count) in [
+        (Some(0), Some(1), 1),
+        (Some(8), Some(1), 2),
+        (Some(0x0b), Some(1), 3),
+        (Some(4), Some(1), 4),
+        (None, None, 4),
+        (None, Some(-1), 4),
+    ] {
+        point(&mut touch, 120, 320);
+        touch.bus.fail = fail;
+        touch.bus.gauge.level = level;
+        touch.bus.gauge.reads.clear();
+        assert_eq!(touch.battery(), None);
+        assert_eq!(touch.bus.gauge.reads.len(), count);
+        assert_eq!(touch.bus.attached, Some(0x14));
+        assert_eq!(
+            status(&mut touch, 0x80),
+            Some(Event::Touch(Gesture::Tap(120, 320)))
+        );
+        touch.bus.fail = None;
+        touch.bus.gauge.level = Some(1);
+        assert_eq!(touch.battery(), Some((64, true)));
+    }
+    assert_eq!(touch.bus.probes, [(false, 0x5d), (false, 0x14)]);
 }
 
 fn point(touch: &mut Touch, x: u16, y: u16) {

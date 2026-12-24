@@ -37,6 +37,8 @@ fn float(pin: i32) -> io::Result<()> {
 pub(super) struct Hardware {
     bus: sys::i2c_master_bus_handle_t,
     device: sys::i2c_master_dev_handle_t,
+    #[cfg(feature = "x4-daily")]
+    gauge: sys::i2c_master_dev_handle_t,
 }
 
 impl Hardware {
@@ -45,6 +47,8 @@ impl Hardware {
         let mut hardware = Self {
             bus: ptr::null_mut(),
             device: ptr::null_mut(),
+            #[cfg(feature = "x4-daily")]
+            gauge: ptr::null_mut(),
         };
         output(POWER_N, false)?;
         thread::sleep(Duration::from_millis(50));
@@ -80,6 +84,11 @@ impl Hardware {
     }
 
     pub(super) fn attach(&mut self, address: u16) -> io::Result<()> {
+        self.device = self.add_device(address)?;
+        Ok(())
+    }
+
+    fn add_device(&mut self, address: u16) -> io::Result<sys::i2c_master_dev_handle_t> {
         let config = sys::i2c_device_config_t {
             dev_addr_length: sys::i2c_addr_bit_len_t_I2C_ADDR_BIT_LEN_7,
             device_address: address,
@@ -87,7 +96,7 @@ impl Hardware {
             ..Default::default()
         };
         let mut device = ptr::null_mut();
-        // SAFETY: One candidate at a time, on the owned live master bus.
+        // SAFETY: Synchronous device on the owned live master bus.
         unsafe {
             esp!(sys::i2c_master_bus_add_device(
                 self.bus,
@@ -96,8 +105,7 @@ impl Hardware {
             ))
         }
         .map_err(io::Error::other)?;
-        self.device = device;
-        Ok(())
+        Ok(device)
     }
 
     pub(super) fn detach(&mut self) -> io::Result<()> {
@@ -111,12 +119,38 @@ impl Hardware {
     }
 
     pub(super) fn read(&mut self, register: u16, bytes: &mut [u8]) -> io::Result<()> {
-        let reg = register.to_be_bytes();
+        Self::read_register(self.device, &register.to_be_bytes(), bytes)
+    }
+
+    #[cfg(feature = "x4-daily")]
+    pub(super) fn gauge_read(&mut self, register: u8) -> io::Result<u8> {
+        // Attach lazily and keep the GT911 handle intact even on a NACK.
+        // CW2017 takes a single register index, unlike the GT911.
+        if self.gauge.is_null() {
+            self.gauge = self.add_device(0x63)?;
+        }
+        let mut byte = [0];
+        Self::read_register(self.gauge, &[register], &mut byte)?;
+        Ok(byte[0])
+    }
+
+    #[cfg(feature = "x4-daily")]
+    pub(super) fn input_level(&self, pin: i32) -> io::Result<i32> {
+        float(pin)?;
+        // SAFETY: The STAT pin is now configured as a floating input.
+        Ok(unsafe { sys::gpio_get_level(pin) })
+    }
+
+    fn read_register(
+        device: sys::i2c_master_dev_handle_t,
+        reg: &[u8],
+        bytes: &mut [u8],
+    ) -> io::Result<()> {
         // SAFETY: Called only while attached. Both slices live through the
         // synchronous repeated-start transaction and specify their lengths.
         unsafe {
             esp!(sys::i2c_master_transmit_receive(
-                self.device,
+                device,
                 reg.as_ptr(),
                 reg.len(),
                 bytes.as_mut_ptr(),
@@ -148,6 +182,11 @@ impl Hardware {
 
 impl Drop for Hardware {
     fn drop(&mut self) {
+        #[cfg(feature = "x4-daily")]
+        if !self.gauge.is_null() {
+            // SAFETY: Only synchronous reads, and the bus is still live.
+            unsafe { sys::i2c_master_bus_rm_device(self.gauge) };
+        }
         let _ = self.detach();
         if !self.bus.is_null() {
             // SAFETY: This instance exclusively owns this bus, with synchronous I/O.

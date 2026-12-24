@@ -1,4 +1,5 @@
-//! Polled X4 Pro GT911. See FreeInk 564922d, XTEINK_X4_PRO and beginGt911.
+//! Polled X4 Pro GT911 and optional read-only CW2017 on the same bus.
+//! See FreeInk 564922d, XTEINK_X4_PRO, beginGt911 and BatteryMonitor.
 //! No interrupt handler, config upload, event queue or shared-bus scan.
 use sinopia_esp32::x4::{Event, input::Contact};
 use std::io;
@@ -42,6 +43,35 @@ pub(super) fn sample(touch: &mut Option<Touch>, suppress: bool) -> Option<Event>
 }
 
 impl Touch {
+    /// Sample on panel open. A gauge without a loaded profile can report a
+    /// spurious 0%. Require its loaded flag and a running chip, without ever
+    /// uploading BATINFO, waking the gauge or changing the current contact.
+    #[cfg(feature = "x4-daily")]
+    pub(super) fn battery(&mut self) -> Option<(u8, bool)> {
+        const VERSION: u8 = 0x00;
+        const MODE: u8 = 0x08;
+        const SOC_ALERT: u8 = 0x0b;
+        const PROFILE_LOADED: u8 = 0x80;
+        const SOC: u8 = 0x04;
+
+        if !matches!(self.bus.gauge_read(VERSION).ok()?, 0x0d | 0x0f)
+            || self.bus.gauge_read(MODE).ok()? != 0
+            || self.bus.gauge_read(SOC_ALERT).ok()? & PROFILE_LOADED == 0
+        {
+            return None;
+        }
+        let percent = self.bus.gauge_read(SOC).ok()?;
+        if percent > 100 {
+            return None;
+        }
+        // GPIO21 is active-high charger STAT, input without pulls.
+        match self.bus.input_level(21).ok()? {
+            0 => Some((percent, false)),
+            1 => Some((percent, true)),
+            _ => None,
+        }
+    }
+
     pub(super) fn open() -> io::Result<Self> {
         Self::identify(Hardware::open()?)
     }
