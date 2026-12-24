@@ -27,6 +27,7 @@ jobs:
           python3 -B platforms/esp32/firmware/test_recovery.py -v
           python3 -B tests/conformance/x4_power.py -v
           python3 -B tests/conformance/x4_resume.py -v
+          python3 -B platforms/kindle/verify_handoff.py -v
           python3 -B tests/conformance/x4_offline.py -v
           python3 -B tests/conformance/x4_daily.py -v
           python3 -B platforms/desktop/tests/offline_reader.py -v

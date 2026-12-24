@@ -404,6 +404,20 @@ against a card swap during operation.
 
 ### Build and test without a device
 
+The [native Tailscale experiment](tailnet/README.md) is isolated from
+all board profiles. The [offline trace checker](verify_x4_trace.py)
+accepts a private, saved single-book log. Compare it with independently
+counted turns. A missing sequence, failed save or USB restart invalidates
+a continuous run. Use `--source synthetic` for generated traces.
+
+```sh
+python3 -B platforms/esp32/verify_x4_trace.py "$TRACE" --source device --presses 50 --min-streak 50
+```
+
+Only add `--wakes 10 --require-battery` for a capture spanning ten
+verified Power resumes with gauge samples. Charging and USB-powered
+measurements cannot establish overnight battery drain.
+
 From the repository root, run the mock bus tests. They use the actual
 reader, button decoder and QY wire order with synthetic register responses.
 

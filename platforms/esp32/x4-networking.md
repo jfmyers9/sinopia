@@ -6,6 +6,12 @@ It has been built for Xtensa and exercised with host fixtures. It has no
 native Tailscale client and cannot use a computer's Tailscale connection.
 Keep this device offline until native Tailscale is ready.
 
+The ordinary transport rejects `ts.net` before association. A separate
+[native experiment](tailnet/README.md) checks MicroLink startup, shutdown
+and interface selection in offline QEMU. Host tests supply synthetic
+direct and relay peers to a [pinned HTTPS adapter](firmware/src/x4_board/network/tunnel.rs).
+Those tests do not enroll a device or make the reader a Tailscale node.
+
 ## Controls in the experimental build
 
 Open an EPUB, tap the center of the page and choose **BookOrbit**.

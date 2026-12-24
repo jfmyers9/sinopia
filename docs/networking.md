@@ -316,6 +316,11 @@ and native board behavior remain to be measured in the trial.
 
 ## Native ESP32-S3 feasibility
 
+The [round 26 probe](../platforms/esp32/tailnet/README.md) runs
+the pinned client lifecycle and socket binding checks in offline QEMU.
+It has no enrolled peer. The [reader transport](../platforms/esp32/x4-networking.md)
+remains a separate build. Keep this X4 Pro offline pending native support.
+
 Test ordinary Wi-Fi and HTTPS first. ESP-IDF's HTTP client supports
 streaming and certificate verification with a supplied root or the
 ESP x509 bundle. The existing board workspace uses ESP-IDF 5.5.5 and
