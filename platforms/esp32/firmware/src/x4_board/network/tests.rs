@@ -3,6 +3,9 @@
 use super::*;
 use std::cell::Cell;
 
+#[cfg(feature = "x4-tailnet")]
+#[allow(unsafe_code)]
+mod native;
 mod tailnet;
 
 const ORIGIN: &str = "https://reader.example:8443";
@@ -62,6 +65,14 @@ pub(super) fn run<T>(
     with_station(&mut Mock::default(), ssid, password, budget, operation)
 }
 
+fn tide_reply() -> String {
+    let body = r#"{"document":"cb7cb42d05988b4a87504f2163a6af36","percentage":0.0,"progress":"/body[1]/DocFragment[3]/body[1]/h1[1]/text()[1].0"}"#;
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 pub(super) fn get(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> {
     let (a, b, c) = TRACE.get();
     TRACE.set((a, b + 1, c));
@@ -71,11 +82,7 @@ pub(super) fn get(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> 
         assert_eq!(target.document, "cb7cb42d05988b4a87504f2163a6af36");
         assert_eq!(target.user, "fixture");
         assert_eq!(target.key, "ca65c9472573cc381b190e5764039326");
-        let body = r#"{"document":"cb7cb42d05988b4a87504f2163a6af36","percentage":0.0,"progress":"/body[1]/DocFragment[3]/body[1]/h1[1]/text()[1].0"}"#;
-        let message = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
-            body.len()
-        );
+        let message = tide_reply();
         let mut stream = Fixture::new(message.as_bytes());
         let reply = http::exchange(&mut stream, target, budget)?;
         assert!(stream.sent.starts_with(b"GET /api/v1/koreader/syncs/progress/cb7cb42d05988b4a87504f2163a6af36 HTTP/1.1\r\nHost: reader.example\r\n"));
@@ -120,10 +127,7 @@ fn exchange(bytes: &[u8]) -> Result<Response> {
     http::exchange(
         &mut Fixture::new(bytes),
         &target(ORIGIN, &request()).unwrap(),
-        &Budget {
-            start: Instant::now(),
-            cancelled: &|| false,
-        },
+        &Budget::new(&|| false),
     )
 }
 
@@ -156,10 +160,7 @@ fn station_only_check_never_opens_transport() {
 #[test]
 fn station_stops_after_partial_start_failed_get_and_cancel() {
     TRACE.set((0, 0, 0));
-    let budget = Budget {
-        start: Instant::now(),
-        cancelled: &|| false,
-    };
+    let budget = Budget::new(&|| false);
     for (fail_start, fail_stop, expected) in [
         (true, false, Error::Timeout),
         (false, false, Error::TooLarge),
@@ -181,10 +182,8 @@ fn station_stops_after_partial_start_failed_get_and_cancel() {
         assert_eq!(result, Err(expected));
     }
     let cancel = Cell::new(false);
-    let budget = Budget {
-        start: Instant::now(),
-        cancelled: &|| cancel.get(),
-    };
+    let cancelled = || cancel.get();
+    let budget = Budget::new(&cancelled);
     let result = run("test", "password", &budget, || {
         cancel.set(true);
         Ok(())
@@ -282,23 +281,19 @@ fn deadline_and_cancellation_stop_the_stream() {
     let req = request();
     let target = target(ORIGIN, &req).unwrap();
     let mut stream = Fixture::new(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
-    let old = Budget {
-        start: Instant::now() - Duration::from_secs(41),
-        cancelled: &|| false,
-    };
+    let old = Budget::new(&|| false);
+    old.deadline.set(Instant::now());
     assert_eq!(
         http::exchange(&mut stream, &target, &old).err(),
         Some(Error::Timeout)
     );
     assert!(stream.sent.is_empty());
     let checks = Cell::new(0);
-    let budget = Budget {
-        start: Instant::now(),
-        cancelled: &|| {
-            checks.set(checks.get() + 1);
-            checks.get() > 22
-        },
+    let cancelled = || {
+        checks.set(checks.get() + 1);
+        checks.get() > 22
     };
+    let budget = Budget::new(&cancelled);
     assert_eq!(
         http::exchange(&mut stream, &target, &budget).err(),
         Some(Error::Cancelled)

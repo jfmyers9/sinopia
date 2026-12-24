@@ -1,4 +1,4 @@
-//! One HTTPS exchange through an already authorized tailnet peer. The
+//! One HTTPS exchange through a single pinned tailnet peer. The
 //! provider owns the tunnel, TCP and TLS. No system resolver or TCP dialer
 //! belongs here, even if direct and relay setup both fail.
 use super::{
@@ -7,8 +7,8 @@ use super::{
 };
 use std::net::{Ipv4Addr, SocketAddrV4};
 
-/// Supplied independently of the HTTP request, from the authorized peer
-/// record. The hostname, port and address must all refer to the same peer.
+/// Supplied independently of the HTTP request, from the review form.
+/// The hostname, port and address must all refer to the same peer.
 pub(super) struct Pin<'a> {
     pub origin: &'a str,
     pub address: Ipv4Addr,
@@ -71,13 +71,9 @@ impl Pin<'_> {
         password: &str,
         origin: &str,
         request: Request,
-        cancelled: &dyn Fn() -> bool,
+        budget: &Budget<'_>,
     ) -> Result<Response> {
-        let budget = Budget {
-            start: std::time::Instant::now(),
-            cancelled,
-        };
-        let target = preflight(origin, &request, &budget)?;
+        let target = preflight(origin, &request, budget)?;
         let (_, host, port) =
             sinopia_esp32::x4::connect::parse_origin(self.origin).ok_or(Error::Offline)?;
         // parse_origin already enforces ASCII DNS label syntax and bounds.
@@ -96,12 +92,12 @@ impl Pin<'_> {
             return Err(Error::Offline);
         }
         let peer = SocketAddrV4::new(self.address, port);
-        backend::run(ssid, password, &budget, || {
+        backend::run(ssid, password, budget, || {
             if SystemTime::now() >= self.expires {
                 return Err(Error::Offline);
             }
             let result = (|| {
-                provider.connect(peer, target.host, &budget)?;
+                provider.connect(peer, target.host, budget)?;
                 budget.check()?;
                 let mut stream = Pinned {
                     provider,
@@ -109,7 +105,7 @@ impl Pin<'_> {
                     name: target.host,
                     expires: self.expires,
                 };
-                let response = http::exchange(&mut stream, &target, &budget)?;
+                let response = http::exchange(&mut stream, &target, budget)?;
                 stream.check()?;
                 Ok(response)
             })();
