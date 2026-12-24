@@ -6,8 +6,9 @@
 //! An opening counts once it earns a turn or a millisecond. Credit stops
 //! after five idle minutes. Visible turns and returns to reading renew it.
 //! If writing fails we keep the current book in memory and retry at the
-//! next checkpoint. A pending turn also retries on return from a shelf
-//! or settings panel. Time-only deltas wait for a normal checkpoint.
+//! next checkpoint. A pending turn also retries on a repeated acknowledgement
+//! or return from a shelf or settings panel. Time-only deltas wait for a
+//! normal checkpoint.
 //! Unsaved data cannot follow a switch to another book.
 //! On suspend or close after activity, recheck the last known publication.
 //! Repair a lost publication while the cumulative counters are still in RAM.
@@ -193,13 +194,28 @@ impl Tracker {
         };
         let turns = session.record().turns();
         let update = session.apply(event);
-        if update == Update::Flush
-            || (update == Update::Updated
-                && matches!(reading.cause, Cause::Hidden | Cause::Shown | Cause::Resume))
-            || session.record().turns() != turns
-        {
+        let checkpoint = match update {
+            Update::Ignored => false,
+            Update::Flush => true,
+            Update::Updated => match reading.cause {
+                Cause::Hidden | Cause::Shown | Cause::Resume => true,
+                Cause::Turn => session.record().turns() != turns || self.pending_turn(),
+                _ => false,
+            },
+        };
+        if checkpoint {
             self.flush(reading.cause);
         }
+    }
+
+    // An acknowledgement replay can repair a failed save even though
+    // Session correctly declines to count the same page a second time.
+    fn pending_turn(&self) -> bool {
+        let published = match self.checkpoint {
+            Checkpoint::Unread => 0,
+            Checkpoint::Known(last) | Checkpoint::Verify(last) => last.turns,
+        };
+        self.counts().turns > published
     }
 
     pub(super) fn activity(&self) -> Activity {
@@ -730,6 +746,111 @@ mod tests {
     }
 
     #[test]
+    fn home_totals_survive_fifty_turns_and_ten_cold_wakes() {
+        use crate::Tools;
+        use sinopia_core::{
+            Input, PixelFormat, ProgressStore,
+            controls::{Change, Command, ReaderScreen},
+        };
+        use sinopia_fonts::SERIF;
+        use sinopia_storage::FileProgressStore;
+
+        let card = Card::new();
+        let text = "A lantern on the shore marked the way home.\n\n".repeat(2000);
+        let frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let open = || {
+            let reader = TextReader::new(&text, SERIF, &frame, TextStyle::new(24)).unwrap();
+            ReaderScreen::new(reader, SERIF, 24)
+        };
+        let mut screen = open();
+        let id = screen.reader().book_id();
+        let staged = card.path(id).with_extension("new");
+        let mut progress = FileProgressStore::on_fat(&card.0);
+        let event = |position, cause, ms| ReadingEvent {
+            book: id,
+            position,
+            cause,
+            elapsed: Duration::from_millis(ms),
+        };
+        let expected = |sessions, turns, active_ms| Totals {
+            sessions,
+            turns,
+            active_ms,
+            undated_ms: active_ms,
+            today_ms: None,
+        };
+        let mut tools = Tools::new(Some(&card.0));
+        tools.tracker.event(event(screen.anchor(), Cause::Open, 0));
+        for turn in 1..=50 {
+            let before = screen.anchor();
+            let next = Command::Turn(Input::Next);
+            assert_eq!(screen.handle(next, &frame).unwrap(), Change::Turned);
+            let page = screen.anchor();
+            assert!(page.byte_offset > before.byte_offset);
+            progress.save(id, page).unwrap();
+            let ack = event(page, Cause::Turn, turn * 1000);
+            if turn % 5 == 0 {
+                fs::create_dir(&staged).unwrap();
+                tools.tracker.event(ack);
+                assert!(!tools.tracker.saved());
+                fs::remove_dir(&staged).unwrap();
+            }
+            tools.tracker.event(ack);
+            tools.tracker.event(ack);
+            assert_eq!(tools.totals(), expected(1, turn, turn * 1000));
+            assert_eq!(saved_totals(&card.0, id).unwrap(), Some(tools.totals()));
+        }
+
+        let page = screen.anchor();
+        let mut now = 50_000;
+        for cycle in 1..=10 {
+            // Home and settings share a suspension. A second suspend
+            // while changing panels must not credit the hidden interval.
+            let active = 50_000 + (cycle - 1) * 1000;
+            tools.tracker.event(event(page, Cause::Suspend, now + 250));
+            let home = expected(cycle, 50, active + 250);
+            assert_eq!(tools.totals(), home);
+            tools
+                .tracker
+                .event(event(page, Cause::Suspend, now + 60_250));
+            assert_eq!(tools.totals(), home);
+            assert_eq!(saved_totals(&card.0, id).unwrap(), Some(home));
+
+            // Resume after the page repaint, read 750 ms, then sleep.
+            tools
+                .tracker
+                .event(event(page, Cause::Resume, now + 900_250));
+            tools
+                .tracker
+                .event(event(page, Cause::Suspend, now + 901_000));
+            tools
+                .tracker
+                .event(event(page, Cause::Close, now + 999_000));
+            assert_eq!(tools.totals(), expected(cycle, 50, active + 1000));
+            drop(tools);
+            drop(screen);
+
+            // Fresh RAM and monotonic origin. The wake itself earns
+            // neither a turn nor a session, even on the final boot.
+            now = 0;
+            screen = open();
+            let saved = FileProgressStore::on_fat(&card.0)
+                .load(id)
+                .unwrap()
+                .unwrap();
+            assert!(screen.restore(saved).unwrap());
+            assert_eq!(screen.anchor(), page);
+            tools = Tools::new(Some(&card.0));
+            tools
+                .tracker
+                .event(event(screen.anchor(), Cause::Open, now));
+            assert_eq!(tools.totals(), expected(cycle, 50, active + 1000));
+        }
+        assert_eq!(tools.totals(), expected(10, 50, 60_000));
+        assert_eq!(fs::read_dir(card.0.join(DIRECTORY)).unwrap().count(), 2);
+    }
+
+    #[test]
     fn repeated_restarts_keep_only_two_snapshots_and_one_idle_budget_per_open() {
         let card = Card::new();
         let a = book("A");
@@ -911,6 +1032,36 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), shelf);
         assert_eq!(fs::read(path.with_extension("bak")).unwrap(), original);
         check(&card.open(id, 42), 2, 1, 251);
+    }
+
+    #[test]
+    fn retrying_an_acknowledged_turn_repairs_only_an_unpublished_turn() {
+        let card = Card::new();
+        let id = book("Retry");
+        let path = card.path(id);
+        let staged = path.with_extension("new");
+        let backup = path.with_extension("bak");
+        let mut reader = card.open(id, 0);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for turn in 1..=2 {
+            // Retry the same acknowledged page once the card can write.
+            // Power could be lost before any other checkpoint.
+            fs::create_dir(&staged).unwrap();
+            send(&mut reader, id, Cause::Turn, turn * 1000, turn);
+            assert!(!reader.saved());
+            fs::remove_dir(&staged).unwrap();
+            send(&mut reader, id, Cause::Turn, turn * 1000, turn);
+            assert!(reader.saved());
+            check(&card.open(id, turn), 1, turn, turn * 1000);
+
+            // Later duplicates can settle time in RAM but may not rotate
+            // a healthy checkpoint or displace its preceding backup.
+            let prior = fs::read(&backup).ok();
+            send(&mut reader, id, Cause::Turn, turn * 1000 + 100, turn);
+            check(&reader, 1, turn, turn * 1000 + 100);
+            check(&card.open(id, turn), 1, turn, turn * 1000);
+            assert_eq!(fs::read(&backup).ok(), prior);
+        }
     }
 
     #[test]
