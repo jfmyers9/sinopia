@@ -279,6 +279,9 @@ are blocked for progress, even where anonymous catalog browsing works.
    from OPDS. Choose **Sign in and compare** to read the saved position.
    Sign-in keeps the username and reusable password digest in memory
    for this tab. **Sign out**, a reload or leaving the page clears them.
+   A delayed reply applies only to the login and HTTPS origin that
+   requested it. If access expires, sign in again and review a fresh
+   comparison. Your local passage remains available offline.
 2. Review the chapter, byte and excerpt on each side. **Back to reading**
    dismisses the review. **Compare again** reads the current record.
    A percentage by itself cannot identify a word. An **Approximate**
