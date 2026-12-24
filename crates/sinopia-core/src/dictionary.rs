@@ -62,6 +62,46 @@ impl DictionaryOverlay {
         self.state.is_some()
     }
 
+    /// Reconcile page-relative word offsets after the underlying reader reflows.
+    /// Pass `reader.page_range().start` captured before reflow.
+    pub fn remap_after_reflow(&mut self, old_page_start: usize, reader: &TextReader<'_>) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        let new_range = reader.page_range();
+        let page = reader.page_text();
+        let remap = |range: &Range<usize>| -> Option<Range<usize>> {
+            let abs_start = old_page_start.checked_add(range.start)?;
+            let abs_end = old_page_start.checked_add(range.end)?;
+            if abs_start < new_range.start || abs_end > new_range.end {
+                return None;
+            }
+            let rel = (abs_start - new_range.start)..(abs_end - new_range.start);
+            page.get(rel.clone()).map(|_| rel)
+        };
+        match state {
+            State::Select(range) => {
+                if let Some(mapped) = remap(range) {
+                    *range = mapped;
+                } else if let Some((start, word)) = page.unicode_word_indices().next() {
+                    *range = start..start + word.len();
+                } else {
+                    *state = State::Definition {
+                        word: None,
+                        body: "There are no words on this page.".into(),
+                        first_line: 0,
+                    };
+                }
+            }
+            State::Definition {
+                word, first_line, ..
+            } => {
+                *word = word.as_ref().and_then(remap);
+                *first_line = 0;
+            }
+        }
+    }
+
     /// Show setup guidance when the host has no dictionary configured.
     pub fn message(&mut self, body: &'static str) -> Change {
         if self.is_open() {
@@ -605,5 +645,55 @@ mod tests {
             Panel::new(&small, FONT, 1),
             Err(TextError::PageTooSmall)
         ));
+    }
+
+    #[test]
+    fn remap_after_reflow_preserves_or_clears_page_relative_word() {
+        let wide = Frame::new(480, 800, 480 * 800).unwrap();
+        let source = "Alpha beta gamma delta epsilon zeta eta theta iota kappa.";
+        let mut reader = TextReader::new(source, FONT, &wide, TextStyle::new(24)).unwrap();
+        let mut overlay = DictionaryOverlay::default();
+        assert_eq!(overlay.open(&reader), Change::Opened);
+        assert_eq!(
+            overlay.command(Command::Right, &reader, &wide, FONT, |_| Ok(None)),
+            Some(Change::Redraw)
+        );
+        assert_eq!(overlay.selected_word(&reader), Some("beta"));
+
+        // Reflow wider: "beta" stays on the visible page and keeps its selection.
+        let wider = Frame::new(640, 800, 640 * 800).unwrap();
+        let old_start = reader.page_range().start;
+        assert!(
+            reader
+                .try_reflow(FONT, &wider, TextStyle::new(24), reader.position())
+                .unwrap()
+        );
+        overlay.remap_after_reflow(old_start, &reader);
+        assert_eq!(overlay.selected_word(&reader), Some("beta"));
+
+        // Open a definition for a late word, then shrink so it moves off page.
+        for _ in 0..8 {
+            overlay.command(Command::Right, &reader, &wider, FONT, |_| Ok(None));
+        }
+        assert_eq!(overlay.selected_word(&reader), Some("kappa"));
+        assert_eq!(
+            overlay.command(Command::Select, &reader, &wider, FONT, |_| Ok(Some(
+                "Tenth letter".into()
+            ))),
+            Some(Change::Redraw)
+        );
+        let narrow = Frame::new(160, 160, 160 * 160).unwrap();
+        let old_start = reader.page_range().start;
+        assert!(
+            reader
+                .try_reflow(FONT, &narrow, TextStyle::new(24), reader.position())
+                .unwrap()
+        );
+        overlay.remap_after_reflow(old_start, &reader);
+        // Definition remains readable without panicking; word is cleared if off-page.
+        assert!(overlay.is_open());
+        let mut canvas = Frame::new(160, 160, 160 * 160).unwrap();
+        assert!(overlay.draw(&reader, &mut canvas, FONT).unwrap());
+        assert_eq!(overlay.selected_word(&reader), None);
     }
 }

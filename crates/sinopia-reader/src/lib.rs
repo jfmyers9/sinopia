@@ -164,6 +164,20 @@ impl Session {
         Self::navigation(Cause::Jump)
     }
 
+    /// Viewport or display-scale change reflowed the book without changing
+    /// saved settings or dismissing an open overlay.
+    pub fn resized(&self) -> Effects {
+        if !self.accepts_input() {
+            return Effects::default();
+        }
+        Effects {
+            refresh: Refresh::Layout,
+            save_position: false,
+            save_settings: false,
+            events: [Some(Cause::Reflow), None],
+        }
+    }
+
     fn navigation(cause: Cause) -> Effects {
         Effects {
             refresh: Refresh::Page,
@@ -278,5 +292,26 @@ mod tests {
         assert!(!session.visible());
         assert_eq!(session.changed(Change::Closed).events[0], Some(Shown));
         assert!(session.visible());
+    }
+
+    #[test]
+    fn resized_preserves_overlay_and_skips_persistence() {
+        let mut session = Session::default();
+        assert_eq!(session.lifecycle(Open), Some(Open));
+        assert_eq!(session.changed(Change::Opened).events[0], Some(Hidden));
+        assert!(!session.visible());
+
+        let effects = session.resized();
+        assert_eq!(effects.refresh, super::Refresh::Layout);
+        assert!(!effects.save_position);
+        assert!(!effects.save_settings);
+        assert_eq!(effects.events, [Some(Reflow), None]);
+        // Overlay remains active until explicitly dismissed.
+        assert!(!session.visible());
+
+        assert_eq!(session.lifecycle(Suspend), Some(Suspend));
+        assert_eq!(session.resized(), Effects::default());
+        assert_eq!(session.lifecycle(Close), Some(Close));
+        assert_eq!(session.resized(), Effects::default());
     }
 }
