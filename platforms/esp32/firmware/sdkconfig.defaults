@@ -15,3 +15,7 @@ CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
 CONFIG_FATFS_API_ENCODING_UTF_8=y
+# Verify certificate dates against the user-confirmed clock. The optional
+# station uses RAM storage and performs PHY calibration without NVS.
+CONFIG_MBEDTLS_HAVE_TIME_DATE=y
+CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n

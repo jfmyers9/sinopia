@@ -1,0 +1,290 @@
+//! No radio or sockets. Exercise the same preflight, lifetime and HTTP code
+//! with a station trace and a deliberately fragmented byte stream.
+use super::*;
+use std::cell::Cell;
+
+const ORIGIN: &str = "https://reader.example:8443";
+const DOC: &str = "0123456789abcdef0123456789abcdef";
+const KEY: &str = "11111111111111111111111111111111";
+
+fn request() -> Request {
+    Request {
+        method: "GET",
+        url: format!("http://127.0.0.1:1/api/v1/koreader/syncs/progress/{DOC}"),
+        headers: vec![
+            ("accept".into(), "application/json".into()),
+            ("x-auth-user".into(), "fixture".into()),
+            ("x-auth-key".into(), KEY.into()),
+        ],
+        body: vec![],
+    }
+}
+
+thread_local! {
+    static TRACE: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
+}
+
+#[derive(Default)]
+struct Mock {
+    fail_start: bool,
+    fail_stop: bool,
+}
+
+impl Station for Mock {
+    fn start(&mut self, _: &str, _: &str, _: &Budget<'_>) -> Result<()> {
+        let (a, b, c) = TRACE.get();
+        TRACE.set((a + 1, b, c));
+        if self.fail_start {
+            Err(Error::Timeout)
+        } else {
+            Ok(())
+        }
+    }
+    fn close(&mut self) -> Result<()> {
+        let (a, b, c) = TRACE.get();
+        TRACE.set((a, b, c + 1));
+        if self.fail_stop {
+            Err(Error::Offline)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+pub(super) fn run<T>(
+    ssid: &str,
+    password: &str,
+    budget: &Budget<'_>,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    with_station(&mut Mock::default(), ssid, password, budget, operation)
+}
+
+pub(super) fn get(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> {
+    let (a, b, c) = TRACE.get();
+    TRACE.set((a, b + 1, c));
+    assert_eq!((target.host, target.port), ("reader.example", 8443));
+    let mut stream = Fixture::new(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+    let response = http::exchange(&mut stream, target, budget)?;
+    assert_eq!(stream.sent, format!("GET /api/v1/koreader/syncs/progress/{DOC} HTTP/1.1\r\nHost: reader.example:8443\r\nAccept: application/json\r\nX-Auth-User: fixture\r\nX-Auth-Key: {KEY}\r\nConnection: close\r\n\r\n").as_bytes());
+    Ok(response)
+}
+
+struct Fixture<'a> {
+    sent: Vec<u8>,
+    reply: &'a [u8],
+}
+
+impl<'a> Fixture<'a> {
+    fn new(reply: &'a [u8]) -> Self {
+        Self {
+            sent: Vec::new(),
+            reply,
+        }
+    }
+}
+
+impl http::Stream for Fixture<'_> {
+    fn write(&mut self, bytes: &[u8]) -> Result<usize> {
+        let n = bytes.len().min(11);
+        self.sent.extend_from_slice(&bytes[..n]);
+        Ok(n)
+    }
+    fn read(&mut self, bytes: &mut [u8]) -> Result<usize> {
+        let n = self.reply.len().min(7).min(bytes.len());
+        bytes[..n].copy_from_slice(&self.reply[..n]);
+        self.reply = &self.reply[n..];
+        Ok(n)
+    }
+}
+
+fn exchange(bytes: &[u8]) -> Result<Response> {
+    http::exchange(
+        &mut Fixture::new(bytes),
+        &target(ORIGIN, &request()).unwrap(),
+        &Budget {
+            start: Instant::now(),
+            cancelled: &|| false,
+        },
+    )
+}
+
+#[test]
+fn station_only_check_never_opens_transport() {
+    TRACE.set((0, 0, 0));
+    for (ssid, password) in [
+        ("", "password"),
+        ("a\0b", "password"),
+        ("test", "short"),
+        ("test", "password\0"),
+    ] {
+        assert_eq!(check_wifi(ssid, password, &|| false), Err(Error::Offline));
+    }
+    assert_eq!(
+        check_wifi("test", "password", &|| true),
+        Err(Error::Cancelled)
+    );
+    assert_eq!(TRACE.get(), (0, 0, 0));
+    check_wifi("test", "password", &|| false).unwrap();
+    assert_eq!(TRACE.get(), (1, 0, 1));
+    let cancelled = || TRACE.get().0 == 2;
+    assert_eq!(
+        check_wifi("test", "password", &cancelled),
+        Err(Error::Cancelled)
+    );
+    assert_eq!(TRACE.get(), (2, 0, 2));
+}
+
+#[test]
+fn station_stops_after_partial_start_failed_get_and_cancel() {
+    TRACE.set((0, 0, 0));
+    let budget = Budget {
+        start: Instant::now(),
+        cancelled: &|| false,
+    };
+    for (fail_start, fail_stop, expected) in [
+        (true, false, Error::Timeout),
+        (false, false, Error::TooLarge),
+        (false, true, Error::Offline),
+    ] {
+        let result: Result<()> = with_station(
+            &mut Mock {
+                fail_start,
+                fail_stop,
+            },
+            "test",
+            "password",
+            &budget,
+            || {
+                assert!(!fail_start);
+                Err(Error::TooLarge)
+            },
+        );
+        assert_eq!(result, Err(expected));
+    }
+    let cancel = Cell::new(false);
+    let budget = Budget {
+        start: Instant::now(),
+        cancelled: &|| cancel.get(),
+    };
+    let result = run("test", "password", &budget, || {
+        cancel.set(true);
+        Ok(())
+    });
+    assert_eq!(result, Err(Error::Cancelled));
+    assert_eq!(TRACE.get(), (4, 0, 4));
+}
+
+#[test]
+fn only_exact_bookorbit_get_can_start_station() {
+    TRACE.set((0, 0, 0));
+    for bad in [
+        "http://reader.example",
+        "https://a@reader.example",
+        "https://reader.example/api",
+        "https://reader.example#",
+        "https://reader.example?",
+        "https://reader.example:0",
+        "https://a.b:65536",
+        "https://127.0.0.1",
+        "https://a.b//",
+        "https://a..b",
+        "https://a.b\r\nHost: evil.example",
+        "https://-a.b",
+        "https://a%2eb.example",
+    ] {
+        assert!(fetch("test", "password", bad, request(), &|| false).is_err());
+    }
+    for n in 0..10 {
+        let mut req = request();
+        match n {
+            0 => req.method = "PUT",
+            1 => req.url.push_str("?x"),
+            2 => req.url = req.url.replace(":1/", ":2/"),
+            3 => req.url = req.url.replace(DOC, &DOC.to_uppercase()),
+            4 => req.body.push(0),
+            5 => req.headers[1].1.push_str("\r\nInjected: value"),
+            6 => req.headers.push(("host".into(), "other".into())),
+            7 => req.headers[2].1.clear(),
+            8 => req.url = req.url.replace("127.0.0.1", "localhost"),
+            _ => req.url = req.url.replace("progress", "progress/.."),
+        }
+        assert!(fetch("test", "password", ORIGIN, req, &|| false).is_err());
+    }
+    assert!(!valid_clock(UNIX_EPOCH));
+    assert!(valid_clock(UNIX_EPOCH + Duration::from_secs(1_800_000_000)));
+    assert_eq!(TRACE.get(), (0, 0, 0));
+    let response = fetch("test", "password", ORIGIN, request(), &|| false).unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(response.body, b"{}");
+    assert_eq!(TRACE.get(), (1, 1, 1));
+}
+
+#[test]
+fn strict_framing_and_wire_limits() {
+    let response = exchange(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n{\r\n1\r\n}\r\n0\r\n\r\n",
+    )
+    .unwrap();
+    assert_eq!(response.body, b"{}");
+    for bad in [
+        "302 Found\r\nLocation: https://evil.example\r\nContent-Length: 0\r\n\r\n",
+        "200 OK\r\nContent-Length: 3\r\n\r\n{}",
+        "200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+        "200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n{}",
+        "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n",
+        "200 OK\r\n\r\n{}",
+        "200 OK\r\nContent-Length: 2\r\nContent-Encoding: gzip\r\n\r\n{}",
+    ] {
+        assert_eq!(
+            exchange(format!("HTTP/1.1 {bad}").as_bytes()).err(),
+            Some(Error::Offline)
+        );
+    }
+    for large in [
+        "Content-Length: 16385\r\n\r\n".to_owned(),
+        "Transfer-Encoding: chunked\r\n\r\n4001\r\n".to_owned(),
+        "X: a\r\n".repeat(65),
+        format!("X: {}", "a".repeat(8192)),
+    ] {
+        assert_eq!(
+            exchange(format!("HTTP/1.1 200 OK\r\n{large}").as_bytes()).err(),
+            Some(Error::TooLarge)
+        );
+    }
+    let exact = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: 16384\r\n\r\n{}",
+        "a".repeat(16384)
+    );
+    assert_eq!(exchange(exact.as_bytes()).unwrap().body.len(), 16384);
+}
+
+#[test]
+fn deadline_and_cancellation_stop_the_stream() {
+    let req = request();
+    let target = target(ORIGIN, &req).unwrap();
+    let mut stream = Fixture::new(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+    let old = Budget {
+        start: Instant::now() - Duration::from_secs(41),
+        cancelled: &|| false,
+    };
+    assert_eq!(
+        http::exchange(&mut stream, &target, &old).err(),
+        Some(Error::Timeout)
+    );
+    assert!(stream.sent.is_empty());
+    let checks = Cell::new(0);
+    let budget = Budget {
+        start: Instant::now(),
+        cancelled: &|| {
+            checks.set(checks.get() + 1);
+            checks.get() > 22
+        },
+    };
+    assert_eq!(
+        http::exchange(&mut stream, &target, &budget).err(),
+        Some(Error::Cancelled)
+    );
+    assert!(!stream.sent.is_empty());
+    assert!(!stream.reply.is_empty());
+}
