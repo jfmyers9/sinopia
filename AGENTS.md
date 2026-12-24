@@ -1,5 +1,13 @@
 # Working on Sinopia
 
+## Physical device access
+
+Only the main orchestrator session may flash the user's X4 Pro. Keep
+serial access, resets, recovery and backups in that session, one operation
+at a time. All specialists, including Hardware, use builds, host fixtures
+and virtual devices. Keep private images and logs outside Git. A request
+to build or test firmware does not authorize a device write.
+
 Use the [roadmap](docs/roadmap.md) for milestones and the
 [architecture guide](docs/architecture.md) for platform constraints.
 The assignments below apply to parallel development rounds.

@@ -36,14 +36,14 @@ Keep the pin-free diagnostic and Waveshare builds separate.
 | --- | --- |
 | Hardware | Firmware entry point, manifest, physical X4 Pro board modules and board notes. Compile an opt-in display and page-key loop using verified board data, with bounded failures. |
 | Library | Firmware `src/persistent.rs` and submodules, virtual partition and QEMU persistence runner. Mount a disposable filesystem, read a local EPUB, persist changes and prove a second boot. |
-| Reader Experience | ESP32 `src/x4.rs` and `src/x4/` application startup and interactive controls. Exercise local shelf discovery, input and restart using existing SD policy. |
+| Reader Experience | ESP32 `src/x4.rs` and startup hooks in `sdcard.rs` and `sdcard/library.rs`. Exercise local shelf discovery, input and restart without recording a hidden book open. |
 | Reading Statistics | Device history, SD accounting and statistics tests. Check cold restart, interrupted saves and failed presentation without double counting. |
 | Dictionaries | Device lexicon and dictionary tools. Verify constrained lookup and recovery across restarts. |
 | KOReader | Desktop manual review and KOSync. Use seekable input with bounded memory and check interrupted or changed files. |
 | Networking | Shared OPDS and embedded transport boundaries. Test constrained responses and cancellation without a live service. |
 | Web | Browser startup and persistence. Verify the same offline passage after restart with failed storage operations. |
 | Kindle | Filesystem startup and recovery. Check offline reopen and damaged or replaced files. |
-| Integration | Physical device and backup access, recovery checks, cross-host evidence, final firmware integration, workspace, CI and docs. |
+| Integration | Exclusive device and backup access, recovery checks, `x4/panel.rs` reverse scan for Hardware, cross-host evidence, final firmware integration, workspace, CI and docs. |
 
 Hardware supplies the firmware build switches. Library supplies
 `persistent::run() -> crate::Result<u32>` under `x4-persistent`.
