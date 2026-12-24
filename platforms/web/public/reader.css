@@ -149,8 +149,11 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
 #sync-confirm { background: var(--ink); color: var(--paper) }
 #sync-status { font-weight: 600 }
 #import-position-panel h3 { margin: 14px 0 4px; font-size: 1rem }
-.reading-tools { display: flex; gap: 8px; margin-top: 12px }
-.reading-tools button { flex: auto; border: 1px solid var(--line) }
+.reading-tools { display: flex; gap: 8px; margin-block: 12px }
+.reading-tools button {
+  flex: 1; flex-direction: column; gap: 4px; padding: 8px 2px;
+  border: 1px solid var(--line); background: var(--paper); font-weight: 500;
+}
 .touch-help { color: var(--muted); margin: 10px 0 0 }
 #settings { overscroll-behavior: contain }
 #import-position-panel p { margin: 4px 0 12px }

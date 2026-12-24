@@ -3,10 +3,11 @@
 ## Read by touch
 
 Tap the left or right third of the text to turn one page. Swipe left to
-advance or right to go back. In the middle third, tap the center for type
-settings, the top quarter for reading tools or the bottom quarter for
-**Library**. Tap outside settings to dismiss them. Scroll shelves and
-dialogs vertically to reach more items.
+advance or right to go back. Tap the center or **Aa** to see type settings
+and shortcuts to **Library**, **Dictionary** and **Statistics**. Tap the
+bottom center to go straight to **Library** or the top center to bring the
+shortcuts into view. Tap outside settings to dismiss them. Scroll shelves
+and dialogs vertically to reach more items.
 
 Hold a word still for at least half a second and release. **Dictionary**
 opens on that word and looks it up in the active local dictionary. If

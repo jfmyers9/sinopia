@@ -611,19 +611,20 @@ viewport.onpointerup = event => {
   }
 };
 
-function settings(open, shortcuts = false) {
+const shortcuts = ['library', 'dictionary', 'statistics'];
+function settings(open, showTools = false) {
   if (open) cancelContact();
   $('settings').hidden = !open;
   $('type').setAttribute('aria-expanded', open);
   if (open) {
-    for (const key of ['dictionary', 'statistics']) $('tool-' + key).disabled = $(key).disabled;
-    $('settings').scrollTop = shortcuts ? $('settings').scrollHeight : 0;
+    for (const key of shortcuts) $('tool-' + key).disabled = $(key).disabled;
+    $('settings').scrollTop = 0;
+    if (showTools) $('tool-library').scrollIntoView({ block: 'nearest' });
   }
   visibility();
 }
 $('type').onclick = () => settings($('settings').hidden);
-$('tool-dictionary').onclick = () => openTool('dictionary');
-$('tool-statistics').onclick = () => openTool('statistics');
+for (const key of shortcuts) $('tool-' + key).onclick = () => openTool(key);
 document.addEventListener('click', event => {
   // The click synthesized after pointerup must not dismiss the new panel.
   if (!event.target.closest('#type, #settings, #viewport')) settings(false);
