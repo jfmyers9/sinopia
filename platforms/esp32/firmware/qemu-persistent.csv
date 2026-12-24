@@ -1,0 +1,7 @@
+# Disposable QEMU image only. Never install this table on a board.
+# Name,  Type, SubType, Offset,   Size
+nvs,     data, nvs,     0x9000,   0x6000
+phy_init,data, phy,     0xf000,   0x1000
+factory, app,  factory, 0x10000,  3M
+x4-qemu, data, fat,     0x310000, 1M
+x4-test-only, 0x40, 0,  0x410000, 4K, readonly
