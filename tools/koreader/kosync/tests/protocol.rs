@@ -560,3 +560,6 @@ mod epub;
 
 #[path = "protocol/seekable.rs"]
 mod seekable;
+
+#[path = "protocol/bounded.rs"]
+mod bounded;

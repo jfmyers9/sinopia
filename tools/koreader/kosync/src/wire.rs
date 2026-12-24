@@ -2,6 +2,7 @@
 use crate::{Document, Error, Local};
 use serde::Deserialize;
 use serde_json::json;
+use std::io::{ErrorKind, Read};
 
 pub const BODY_LIMIT: usize = 16 * 1024;
 pub const HEADER_LIMIT: usize = 8 * 1024;
@@ -20,6 +21,71 @@ pub struct Response {
     pub status: u16,
     pub headers: Headers,
     pub body: Vec<u8>,
+}
+
+fn headers_fit(headers: &Headers) -> bool {
+    headers.len() <= MAX_HEADERS
+        && headers
+            .iter()
+            .try_fold(HEADER_LIMIT, |left, (name, value)| {
+                left.checked_sub(name.len())?.checked_sub(value.len())
+            })
+            .is_some()
+}
+
+impl Response {
+    /// Collect one framed response body for a synchronous, on-demand sender.
+    /// The host must bound headers during parsing, enforce deadlines, and
+    /// supply a decoded reader ending at this message boundary (never a raw
+    /// connection). Pass the expected decoded length when known. Any error
+    /// discards partial data, including a syntactically valid JSON prefix.
+    pub fn read_bounded(
+        status: u16,
+        headers: Headers,
+        mut source: impl Read,
+        length: Option<u64>,
+        limit: usize,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self, TransportError> {
+        if cancelled() {
+            return Err(TransportError::Cancelled);
+        }
+        let limit = limit.min(BODY_LIMIT);
+        if !headers_fit(&headers) || length.is_some_and(|n| n > limit as u64) {
+            return Err(TransportError::TooLarge);
+        }
+        let capacity = length.unwrap_or(limit as u64) as usize;
+        let mut body = Vec::new();
+        body.try_reserve_exact(capacity)
+            .map_err(|_| TransportError::TooLarge)?;
+        let mut block = [0u8; 512];
+        loop {
+            // One extra byte distinguishes EOF at the cap from truncation.
+            let take = block.len().min(capacity - body.len() + 1);
+            let read = source.read(&mut block[..take]);
+            if cancelled() {
+                return Err(TransportError::Cancelled);
+            }
+            let n = read.map_err(|error| match error.kind() {
+                ErrorKind::TimedOut | ErrorKind::WouldBlock => TransportError::Timeout,
+                _ => TransportError::Offline,
+            })?;
+            if n == 0 {
+                if length.is_some() && body.len() != capacity {
+                    return Err(TransportError::Offline);
+                }
+                return Ok(Self {
+                    status,
+                    headers,
+                    body,
+                });
+            }
+            if n > take || n > capacity - body.len() {
+                return Err(TransportError::TooLarge);
+            }
+            body.extend_from_slice(&block[..n]);
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -132,15 +198,7 @@ impl<S: Sender> Client<S> {
             202 => return Err(Error::Pending),
             code => return Err(Error::Http(code)),
         }
-        if response.body.len() > BODY_LIMIT
-            || response.headers.len() > MAX_HEADERS
-            || response
-                .headers
-                .iter()
-                .map(|(k, v)| k.len() + v.len())
-                .sum::<usize>()
-                > HEADER_LIMIT
-        {
+        if response.body.len() > BODY_LIMIT || !headers_fit(&response.headers) {
             return Err(Error::TooLarge);
         }
         // Serde can deserialize positional arrays into named structs. These
@@ -168,12 +226,19 @@ impl<S: Sender> Client<S> {
         let body = self.request(&format!("/syncs/progress/{}", document.0), None)?;
         // Only an empty object denotes an empty record. A 404 or malformed
         // success must never unlock a first write.
-        let value: serde_json::Value =
-            serde_json::from_slice(&body).map_err(|_| Error::InvalidResponse)?;
-        if value.as_object().is_some_and(|obj| obj.is_empty()) {
+        // Recognize exactly {} with JSON whitespace. Building a Value tree
+        // first can amplify a small array of ignored fields into hundreds of KiB.
+        if body
+            .iter()
+            .copied()
+            .filter(|b| !matches!(b, b' ' | b'\n' | b'\r' | b'\t'))
+            .eq(*b"{}")
+        {
             return Ok(None);
         }
-        let remote: Remote = serde_json::from_slice(&body).map_err(|_| Error::InvalidResponse)?;
+        // Validate UTF-8 even for extension fields skipped by the typed decoder.
+        let text = std::str::from_utf8(&body).map_err(|_| Error::InvalidResponse)?;
+        let remote: Remote = serde_json::from_str(text).map_err(|_| Error::InvalidResponse)?;
         if remote.document != document.0 {
             return Err(Error::WrongDocument);
         }

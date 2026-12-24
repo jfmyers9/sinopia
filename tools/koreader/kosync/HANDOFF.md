@@ -93,6 +93,36 @@ The host measurement excludes fixture generation, existing inputs, stack,
 allocator overhead and filesystem caches. It is fixture-specific and does
 not establish a worst-case heap budget or a physical device measurement.
 
+### On-demand response collection
+
+A synchronous `Sender::send` can return
+`Response::read_bounded(status, headers, body, decoded_length, byte_limit, cancelled)`.
+Supply a framed, decoded `std::io::Read` that reports EOF at the end of
+one complete message. Use `Some(n)` for a known decoded length. With
+`None`, the host decoder must report premature termination as an error.
+The host owns HTTP framing, bounded header parsing, TLS, timeouts and
+interrupting blocked I/O. Share the same sticky cancellation flag with
+the seekable review. Ordinary reading needs no sender or connection.
+
+The helper checks at most 64 header pairs and 8 KiB of names and values.
+It requests one fallible body allocation for the known size or the caller
+limit, capped at 16 KiB. Reads use a 512-byte stack buffer with at most
+one extra byte to detect overflow. Cancellation is checked before
+collection and after every read, including EOF. Partial data is discarded.
+
+Run `cargo test --locked --offline --test protocol -- bounded seekable::x4 --nocapture`.
+The [X4 transfer fixture](tests/protocol/seekable/x4/transfer.rs) uses a
+768-byte limit for both profiles. A short confirmation, timeout, overflow
+or cancellation leaves all three FAT slots intact through sleep and cold
+restart. Only a fresh explicit review restores the remote passage.
+
+The [heap regression](tests/protocol/bounded.rs) sends a progress record
+with an unused 8,000-element array. Direct decoding cut additional peak
+Rust heap from 394,560 to 737 bytes on the development host. This measures
+GET and review with a prebuilt reply and map. It excludes the input buffer,
+fixture setup, stack, allocator overhead and network transport. Other
+payloads and device builds can have different costs.
+
 ### Desktop and simulator manual review
 
 Both manual hosts hold an open file for the review. FAT mode, including
