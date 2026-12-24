@@ -46,7 +46,18 @@ def image(path, limit):
     return data
 
 
-def compare(first, second, build):
+def rehearse(raw, app, candidate):
+    """Model app-only, sector-erasing replacements on a private memory copy."""
+    simulated = bytearray(raw[APP:APP + SLOT])
+    for payload in (candidate, app):
+        end = (len(payload) + 4095) & ~4095
+        require(end <= SLOT, "App would exceed the active slot")
+        simulated[:end] = payload.ljust(end, b'\xff')
+    require(simulated == raw[APP:APP + SLOT],
+            "App-only restore would leave changed bytes in the active slot")
+
+
+def compare(first, second, build, candidate=None):
     require(not first.samefile(second), "Provide two separate reads")
     raw = read(first, FLASH)
     require(len(raw) == FLASH and raw == read(second, FLASH), "Full flash reads differ or are incomplete")
@@ -71,6 +82,8 @@ def compare(first, second, build):
     app = image(build / "firmware.bin", SLOT)
     require(raw[:len(boot)] == boot, "Bootloader differs")
     require(raw[APP:APP + len(app)] == app, "CrossPoint application differs")
+    if candidate is not None:
+        rehearse(raw, app, image(candidate, len(app)))
     return len(app)
 
 
@@ -79,10 +92,14 @@ if __name__ == "__main__":
     parser.add_argument("first", type=Path)
     parser.add_argument("second", type=Path)
     parser.add_argument("build", type=Path, help="CrossPoint .pio/build/x4pro directory")
+    parser.add_argument("--candidate", type=Path,
+                        help="simulate replacing app0 then restoring CrossPoint in memory")
     args = parser.parse_args()
     try:
-        length = compare(args.first, args.second, args.build)
+        length = compare(args.first, args.second, args.build, args.candidate)
     except (OSError, ValueError) as exc:
         raise SystemExit(f"Review required. {exc}") from exc
     print(f"Matching reads, table, initial app0 selector, bootloader and {length}-byte application.")
+    if args.candidate is not None:
+        print("Simulated app-only replacement and restore reproduced the entire slot.")
     print("Offline comparison only. SD data and physical recovery remain separate.")

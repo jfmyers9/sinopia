@@ -37,6 +37,26 @@ class Recovery(unittest.TestCase):
             (root / 'bootloader.bin').write_bytes(data[:96])
             (root / 'firmware.bin').write_bytes(data[APP:APP+96])
             self.assertEqual(compare(a, b, root), 96)
+            candidate = root / 'candidate.bin'
+            candidate.write_bytes(data[APP:APP+48] + hashlib.sha256(data[APP:APP+48]).digest())
+            self.assertEqual(compare(a, b, root, candidate), 96)
+            candidate.write_bytes(candidate.read_bytes() + bytes(17))
+            with self.assertRaisesRegex(ValueError, "size"):
+                compare(a, b, root, candidate)
+            candidate.write_bytes(bytes(96))
+            with self.assertRaisesRegex(ValueError, "digest"):
+                compare(a, b, root, candidate)
+            # An app-only restore erases the final partial sector. A matching
+            # app prefix alone cannot establish that the tail is recoverable.
+            candidate.write_bytes(data[APP:APP+96])
+            for path in (a, b):
+                with path.open('r+b') as stream:
+                    stream.seek(APP + 4095)
+                    stream.write(b'\x00')
+            with self.assertRaisesRegex(ValueError, "changed bytes"):
+                compare(a, b, root, candidate)
+            a.write_bytes(data)
+            b.write_bytes(data)
             with self.assertRaisesRegex(ValueError, "separate"):
                 compare(a, a, root)
             b.write_bytes(data[:-1])
