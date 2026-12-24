@@ -28,6 +28,7 @@ jobs:
           python3 -B tests/conformance/x4_power.py -v
           python3 -B tests/conformance/x4_resume.py -v
           python3 -B platforms/kindle/verify_handoff.py -v
+          python3 -B platforms/kindle/verify_bookorbit.py -v
           python3 -B tests/conformance/x4_offline.py -v
           python3 -B tests/conformance/x4_daily.py -v
           python3 -B platforms/desktop/tests/offline_reader.py -v
@@ -51,10 +52,11 @@ jobs:
       - run: cargo test --locked -p sinopia-esp32 --features sdcard
       - name: Test physical X4 Pro protocol on a mock display
         run: |
-          for profile in x4-board x4-inspect x4-offline x4-touch x4-daily x4-fast x4-connected; do
+          for profile in x4-board x4-inspect x4-offline x4-touch x4-daily x4-fast x4-connected x4-tailnet; do
             cargo test --locked --manifest-path platforms/esp32/firmware/Cargo.toml --features "$profile" --bin sinopia-s3
           done
           cargo test --locked --release --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-connected --bin sinopia-s3 -- daily::review
+          cargo test --locked --release --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-tailnet --bin sinopia-s3 -- daily::review
           python3 -B -m unittest discover -s platforms/esp32 -p 'test_verify_x4_trace.py'
       - run: cargo test --locked -p sinopia-kindle --features filesystem
       - run: python3 platforms/esp32/verify.py

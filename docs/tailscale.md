@@ -5,6 +5,8 @@ computer can import them with Sinopia, and a browser on the tailnet
 can open the same books. An offline Kindle simulator or ESP32 reader
 can use a checked copy. For an existing private OPDS or sync service,
 skip straight to [desktop access](#desktop-access).
+For a one-time, read-only progress comparison on the experimental X4 Pro
+firmware, see [native enrollment](../platforms/esp32/x4-networking.md).
 
 ## Share selected books
 

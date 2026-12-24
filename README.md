@@ -23,10 +23,12 @@ Keyboard controls still work. Use **Down** to advance, **Enter** for
 typography, **M** for tools, **Esc** for the library and **Q** to quit.
 On X4 Pro, press **S** to sleep and **W** to wake.
 [Compare the simulator and firmware](docs/simulator.md#try-sleep-and-wake)
-without connecting a device. Other profiles are `waveshare`, `pw5` and `pw6`. Physical Kindle and
-X4 Pro support still need device bring-up.
+without connecting a device. Other profiles are `waveshare`, `pw5` and `pw6`.
+Physical Kindle support still needs device bring-up. For the X4 Pro,
+see the [offline reader](platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
+and the [experimental native Tailscale check](platforms/esp32/x4-networking.md).
 
-Click **BookOrbit** or press **C** → **Set up BookOrbit**. Enter the
+In the simulator, click **BookOrbit** or press **C** → **Set up BookOrbit**. Enter the
 server address, then sign in to OPDS for books or KOReader for progress.
 Choose [**Review KOReader sync**](docs/bookorbit.md#manual-sync) to
 receive or send progress manually. **Read with sync** is optional for
