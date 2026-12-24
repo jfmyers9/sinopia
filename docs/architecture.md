@@ -698,6 +698,16 @@ writes only after both probes and initialization succeed. It records
 transfer and panel time separately. It discards a pending touch report
 after a successful repaint.
 
+[Home](../platforms/esp32/src/x4/daily/home.rs) shows the current book’s
+cached title and active totals. With no saved book the reader draws Home
+before opening the shelf. The [portrait shelf](../platforms/esp32/src/sdcard/library/portrait.rs)
+uses five cached rows and the core’s hit targets. Home, menus and quick
+settings share the retained overlay. Only a turn from an unobscured
+reading page is eligible for differential refresh on `x4-fast`.
+[Key sampling](../platforms/esp32/firmware/src/x4_board/daily/input.rs)
+runs independently of panel I/O with one pending event and a requested
+6 KiB worker stack. Only the reader task owns SPI, touch and files.
+
 A menu retains the acknowledged page and pauses reading time. Settings
 and navigation reuse a single extra 48,000-byte frame with a 3,024-byte
 text surface. Jumping to another menu avoids a full page repaint in

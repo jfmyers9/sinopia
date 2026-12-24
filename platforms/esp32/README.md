@@ -293,11 +293,12 @@ Neither the model name nor an NVS record can authorize the display sequence.
 | `x4-inspect` | Probe, mount and check the first page of books in `/Books`. Report the count over serial without opening reader state or refreshing the panel. |
 | `x4-offline` | QY display, marked test card, two-key navigation and retained pause. |
 | `x4-touch` | Offline build with GT911 touch and Home. A failed touch bus leaves button controls available. |
-| `x4-daily` | Ordinary FAT card, touch and page keys, light, battery and Power wake. Requires explicit selection. |
+| `x4-daily` | Ordinary FAT card, Home, touch and page keys, frontlight, battery and Power wake. Full refreshes. |
+| `x4-fast` | Daily reader with experimental differential page turns on an identified QY panel. |
 
 Keep the physical build separate from the virtual features, Waveshare and
 `dump-frame`. The compiler rejects inspection combined with a writable
-mode. All physical profiles leave Wi-Fi off. Only `x4-daily` enables the
+mode. All physical profiles leave Wi-Fi off. Both daily profiles enable the
 frontlight, battery checks and hardware sleep. The probe drives display GPIO
 and **is a physical operation** if executed on a board. Follow the recovery checks above before considering
 deployment. The QEMU partition layout and Waveshare packaging commands
@@ -310,39 +311,35 @@ card without the test marker. It never formats the card. Sinopia reads
 EPUBs in place and saves only under `/Sinopia`. Flash recovery does not
 restore SD contents. Leave the card in place while the reader is running.
 
-**Start with touch.** Tap a book to open it. Tap the center of the page
-for the [reading menu](src/x4/menu.rs). Choose Library, Text & layout,
-Reading tools, Light & battery, Sleep or Resume. The × also closes it.
-[Try the same controls on your desktop](../../docs/simulator.md#try-the-x4-pro-daily-firmware-controls).
+**Home.** On first use, tap **Library** to browse the card. Tap a row
+to read or hold it for actions. Previous and Next below the list change
+pages. Tap Home at the top left to leave the shelf. The current book’s
+jacket uses its title and a monochrome illustration. Reading time and
+page turns refer to that book. Tap the jacket or **Continue reading**
+to go back. On startup, an available saved book reopens directly.
 
-Hold a shelf row for actions.
-While reading, tap the left or right third to turn, or swipe horizontally.
-The middle third has three targets.
+**While reading**, tap the left or right third to turn or swipe horizontally.
+Tap the center for the [reading menu](src/x4/menu.rs). Choose Home,
+Library, Text & layout, Reading tools, Frontlight & battery, Sleep or
+Resume. The × closes the menu. Top center opens tools and bottom center
+opens Library. [Try the same controls on your desktop](../../docs/simulator.md#try-the-x4-pro-daily-firmware-controls).
 
-| Where to tap | What opens |
-| --- | --- |
-| Top center | Tools |
-| Center | Reading menu |
-| Bottom center | Library |
+**Frontlight and battery.** The frontlight illuminates the page in dim
+rooms. Tap Settings on Home, Frontlight & battery in the menu or briefly
+press Power. Tap halfway along Brightness for 50%. Warmth shifts the
+light from cool white to amber. Tap Power again or choose Close to
+return. Battery appears only after a valid gauge reading. The frontlight
+starts off. Close or sleep to save changes.
 
-A page button also turns a page. A full refresh on the tested QY panel took
-about two seconds. Wait for it to finish before the next touch.
-
-**Frontlight and battery.** The frontlight illuminates the e-ink page in
-dim rooms. Choose **Light & battery** or tap Power. Tap halfway along
-Brightness for 50%. Warmth shifts the light from cool white to amber.
-Tap Power again or choose Close to resume. Battery appears
-only after a valid gauge reading. Light starts off and changed levels are
-saved on close or sleep.
-
-**Sleep.** Choose Sleep now or hold Power for at least 0.8 seconds and
+**Sleep.** Choose Sleep or hold Power for at least 0.8 seconds and
 release. Inactivity requests sleep after 15 minutes. Wait for Sleeping,
-then press Power. Keep both page keys released during wake. A saved book
-should reopen at startup. Check the passage, type and light.
+then press Power. Keep both page keys released during wake. Check the
+passage, type and light.
 
-**Button shortcuts.** Previous and Next move focus. Hold Next for about
-one second and release to select, edit or open the reading menu. Hold Previous
-or use Home to go back. Hold both page buttons for actions.
+**Button shortcuts.** Tap Previous or Next to turn a page or move focus.
+Hold Next for about a second and release to select, edit or open the
+reading menu. Hold Previous or use the Home sensor to leave a book or
+the shelf for Home, or go back within a menu. Hold both keys for actions.
 
 The shelf checks `/Books` first, then the card root and conventional
 folders such as `/eBooks`, `/EPUB`, `/EPUBs`, `/Library` and `/Documents`.
@@ -400,6 +397,7 @@ cargo +esp build --locked --offline --release --features x4-inspect
 cargo +esp build --locked --offline --release --features x4-offline
 cargo +esp build --locked --offline --release --features x4-touch
 cargo +esp build --locked --offline --release --features x4-daily
+cargo +esp build --locked --offline --release --features x4-fast
 ```
 
 ### Hardware reference and limits
@@ -421,8 +419,8 @@ or binary is linked.
   clock and data pins to [SPI2](firmware/src/x4_board/pins/spi.rs) at
   16 MHz. The 100-byte row travels in two FIFO transfers of 64 and 36
   bytes under one chip select. Only one transaction can be pending.
-  A timeout stops the write. The panel profile and waveform are unchanged.
-  Other physical profiles keep the software bus.
+  A timeout stops the write. Both daily profiles use SPI2. The other
+  physical profiles keep the software bus.
 - The drive profile uses S3 stock 26120701 settings, including the SDK's
   documented `0x14` VCOM fallback after power-on. This is a fixed profile,
   with no measurement, calibration lookup, custom waveform or NVS write.
@@ -430,8 +428,15 @@ or binary is linked.
 - One 48,000-byte PSRAM framebuffer feeds the 100-byte row encoder.
   The controller addresses 800 × 600. DTM2 receives portrait columns
   0 to 479, top pixel first, followed by 120 white rows. The old plane
-  is 600 white rows. This rotates the initial upside-down trial by 180°.
-  Each refresh sends 120,000 pixel bytes. There is no partial update.
+  is 600 white rows for a full refresh. This rotates the initial
+  upside-down trial by 180°. The full-only path sends 120,000 pixel bytes.
+- [Differential turns](firmware/src/x4_board/differential.rs) are opt-in
+  with `x4-fast`. Full refreshes seed controller RAM. Each successful
+  refresh copies the 60,000-byte new plane into the controller’s old
+  plane. Only ordinary page turns use a whole-panel partial cycle. The
+  next refresh after five partials is full. Startup, wake, menus and
+  uncertain controller state require a full cycle. No extra framebuffer
+  or custom waveform table is needed. Check for ghosting on real glass.
 - BUSY_N must go low within 50 ms of the refresh and return high within
   30 seconds. Power-on and power-off also have bounded idle waits.
   A failed transfer stops the reading loop. After a power-on attempt,
@@ -456,9 +461,13 @@ or binary is linked.
   the active-low EXT1 wake source. The shared touch bus reads the CW2017
   gauge and checks charge status on GPIO21 when settings open.
 - Active-low page keys use pull-ups on GPIO0 (previous) and GPIO7 (next).
-  GPIO0 is a boot strap. Keep it released during reset. The loop samples
-  every 10 ms while idle. Only the bundled-book trial suppresses chords.
-  Taps entirely within the synchronous refresh can be missed.
+  GPIO0 is a boot strap. Keep it released during reset. The daily
+  [key worker](firmware/src/x4_board/daily/input.rs) samples every 10 ms,
+  including during a redraw, and retains one pending action for up to
+  three seconds. Further presses can be dropped. Changing screens cancels
+  pending page keys. If the worker cannot start, foreground sampling
+  can still miss presses during refresh. Wait for refresh before tapping
+  the screen. Touch contacts during redraw are discarded.
 
 The host tests cover signature mismatches, row orientation, padding,
 timeouts with a stalled clock, cleanup and rejected turns. See the

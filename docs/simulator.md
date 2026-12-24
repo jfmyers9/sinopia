@@ -8,18 +8,21 @@ From the repository root run
 cargo run --locked -p sinopia --example simulator -- --device x4-daily
 ```
 
-On first launch tap *The Tide Clock*. Turn with a swipe, a tap on the
-left or right side, or the arrow keys. Tap the center for the reading
-menu. Choose **Light & battery** and tap halfway along Brightness for
-50% frontlight. Adjust Warmth and choose **Close**.
-Tap the center again, choose **Sleep**, then click **Wake**. The reader
-is dropped and recreated from the saved files. The settings are real,
-but the screen emits no simulated light and the battery is unavailable.
+On first launch tap **Library** on Home, then *The Tide Clock*. Turn
+with a swipe, a tap on either side, or the arrow keys. Tap the center
+of the page and choose **Home** to see the current book, reading time
+and page turns. Tap the jacket or **Continue reading** to resume.
 
-Use **M** for light, **S** for sleep and **W** for wake. To run the
-[offline replay](../tests/conformance/x4_daily.py) after building, run
-`python3 -B tests/conformance/x4_daily.py -v`. It checks a cold reopen,
-failed saves, a rejected turn and matching touch and button frames.
+Choose **Settings** on Home or **Frontlight & battery** in the reading
+menu. Try 50% brightness, change Warmth and choose **Close**. Select
+**Sleep**, then **Wake**. The simulator creates a fresh reader and
+reopens the saved passage. It stores light settings, but cannot model
+physical light output, battery use or panel timing.
+
+Use **M** for settings, **S** for sleep and **W** for wake. After building,
+run `python3 -B tests/conformance/x4_daily.py -v` for the [offline replay](../tests/conformance/x4_daily.py).
+It compares the page on every turn and wake, checks Home and shelf
+navigation, and injects failed saves and a rejected turn.
 
 ## Try connected reading
 
@@ -141,7 +144,7 @@ is `connect`. For a build without the host HTTP client, run
 
 | `--device` | Panel | Start | Turn | Typography | Reading tools |
 | --- | --- | --- | --- | --- | --- |
-| `x4-daily` (offline) | 480 × 800 Mono1 | Shelf or saved book | ↑ / ↓ | Center → Text & layout | Center → Reading tools |
+| `x4-daily` (offline) | 480 × 800 Mono1 | Home or saved book | ↑ / ↓ | Center → Text & layout | Center → Reading tools |
 | `x4-pro` (default) | 480 × 800 Mono1 | Page | ↑ / ↓ | Enter | M |
 | `waveshare` | 800 × 480 Mono1 | Page | ↑ / ↓ | Enter | M |
 | `pw5` | 1236 × 1648 Gray8 | Shelf, Enter opens | ← / → | M | ↑ |
