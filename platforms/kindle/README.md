@@ -48,6 +48,23 @@ damaged index. All fixtures are generated locally.
 | pw5 | 1236 × 1648 | 42 px | 2,036,928 | 255,440 |
 | pw6 | 1264 × 1680 | 44 px | 2,123,520 | 265,440 |
 
+## Offline X4 Pro and Paperwhite handoff
+
+Run the [round-trip test](verify_handoff.py) from the repository root.
+The simulator requires the `window` feature. These scripts run headlessly.
+
+```sh
+cargo build --locked --offline -p sinopia --no-default-features --features window --bin sinopia --example simulator
+python3 -B platforms/kindle/verify_handoff.py -v
+```
+
+Each profile gets two disposable virtual cards with the same *Tide Clock*
+EPUB. The test transfers only the matching `.position` between runs. It
+checks the source words, local type settings and turn counts, then compares
+each resumed page to a desktop export at that reader's settings. It also
+rejects displays and interrupts a staged copy before restarting. This tests
+host file interoperability without a network connection or physical reader.
+
 ## Paperwhite simulator gestures
 
 The [desktop simulator](../../docs/simulator.md) sends logical framebuffer
