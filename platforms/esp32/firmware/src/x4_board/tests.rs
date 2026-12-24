@@ -1,4 +1,7 @@
 use super::*;
+#[path = "../../../tests/support/card.rs"]
+#[allow(dead_code)]
+mod fixture;
 use sinopia_core::Input;
 use sinopia_esp32::{
     sdcard::{Session, ShelfLabels},
@@ -225,7 +228,93 @@ fn page_keys_use_real_session_and_failed_power_off_never_commits_a_turn() {
     app.step(&mut panel, events[0], labels).unwrap();
     let previous = app.session().displayed().unwrap();
     assert_eq!(previous.chapter, Some(1));
-    panel.0.stuck_on = Some(0x02);
+    panel.0.fail_on = Some(0x02);
     assert!(app.step(&mut panel, events[1], labels).is_err());
     assert_eq!(app.session().displayed(), Some(previous));
+}
+
+#[test]
+fn marked_card_two_key_reading_restores_the_acknowledged_wire_image() {
+    use crate::offline::{self, Controls};
+    use sinopia_esp32::x4::{SHELF_LABELS, panel_crc};
+    use std::fs;
+
+    let card = fixture::Card::new();
+    let root = &card.0;
+    fs::create_dir(root.join("Books")).unwrap();
+    fs::write(root.join("SINOPIA.TST"), b"sinopia-x4-test\n").unwrap();
+    fs::write(root.join("Books/B.epub"), fixture::EPUB).unwrap();
+    fixture::another_epub(&root.join("Books/B.epub"), &root.join("Books/A.epub"));
+    fs::create_dir(root.join(".crosspoint")).unwrap();
+    let state = root.join(".crosspoint/state.json");
+    fs::write(&state, b"unchanged").unwrap();
+    let mut bus = Mock::default();
+    let mut panel = Panel::open(&mut bus, true).unwrap().unwrap();
+    let mut app = offline::open(root, frame()).unwrap();
+    app.start(&mut panel).unwrap();
+    assert!(app.session().library_open());
+    assert!(!root.join("Sinopia").exists());
+    let mut controls = Controls::default();
+    let idle = (true, true, true);
+    let next = (true, false, true);
+    let prev = (false, true, true);
+    let power = (true, true, false);
+    // Select B, turn twice, enlarge type, visit the shelf and suspend.
+    for (pins, samples) in [
+        (next, 8),
+        (next, 90),
+        (next, 8),
+        (next, 8),
+        (next, 90),
+        (next, 8),
+        (next, 90),
+        (prev, 90),
+        (prev, 90),
+        (power, 8),
+        (next, 8),
+        (power, 8),
+    ] {
+        for levels in [idle; 4]
+            .into_iter()
+            .chain(std::iter::repeat_n(pins, samples))
+            .chain([idle; 4])
+        {
+            if let Some(event) = controls.sample(levels, app.sleeping()) {
+                app.step(&mut panel, event, &SHELF_LABELS).unwrap();
+            }
+        }
+    }
+    assert_eq!(app.session().screen().size(), 25);
+    assert_eq!(app.session().tools().totals().turns, 2);
+    assert_eq!(panel_crc(app.frame()), 0x4cd460d0);
+    let visible = app.session().displayed().unwrap();
+    let plane = |b: &Mock| {
+        b.writes
+            .iter()
+            .rev()
+            .find(|w| w.0 == 0x13)
+            .unwrap()
+            .1
+            .clone()
+    };
+    let accepted = plane(panel.0);
+    panel.0.fail_on = Some(0x02);
+    assert!(
+        app.step(
+            &mut panel,
+            Event::Button(Button::Page(Input::Next)),
+            &SHELF_LABELS
+        )
+        .is_err()
+    );
+    assert!(plane(panel.0) != accepted);
+    drop(app);
+    let mut reboot = Mock::default();
+    let mut panel = Panel::open(&mut reboot, true).unwrap().unwrap();
+    let mut app = offline::open(root, frame()).unwrap();
+    app.start(&mut panel).unwrap();
+    assert_eq!(app.session().displayed(), Some(visible));
+    assert_eq!(app.session().tools().totals().turns, 2);
+    assert!(plane(panel.0) == accepted);
+    assert_eq!(fs::read(&state).unwrap(), b"unchanged");
 }
