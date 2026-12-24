@@ -185,6 +185,109 @@ fn status(touch: &mut Touch, status: u8) -> Option<Event> {
     touch.poll().unwrap()
 }
 
+fn fresh_tap(touch: &mut Touch) {
+    point(touch, 240, 400);
+    assert_eq!(
+        status(touch, 0x80),
+        Some(Event::Touch(Gesture::Tap(240, 400)))
+    );
+}
+
+#[test]
+fn boot_refresh_drains_only_the_pending_report_and_waits_for_lift() {
+    for pending in [0x81, 0x90, 0x82, 0x91, 0xff] {
+        let mut touch = Some(Touch::open().unwrap());
+        let bus = &mut touch.as_mut().unwrap().bus;
+        bus.status = pending;
+        bus.reads.clear();
+        after_refresh(&mut touch);
+        let device = touch.as_mut().unwrap();
+        assert_eq!(device.bus.reads, [STATUS]);
+        assert_eq!(device.bus.clears, 1);
+        assert_eq!(device.bus.status, 0);
+        // A held finger or Home can produce more reports on the new frame.
+        if pending == 0x90 {
+            assert_eq!(status(device, 0x90), None);
+        } else {
+            point(device, 32, 400);
+        }
+        assert_eq!(status(device, 0x80), None);
+        fresh_tap(device);
+    }
+}
+
+#[test]
+fn quiet_refresh_keeps_idle_ready_but_cancels_partial_gestures() {
+    for quiet in [0, 1, 0x10] {
+        let mut touch = Some(Touch::open().unwrap());
+        touch.as_mut().unwrap().bus.status = quiet;
+        after_refresh(&mut touch);
+        let device = touch.as_mut().unwrap();
+        assert_eq!(device.bus.reads, [PRODUCT, STATUS]);
+        assert_eq!(device.bus.clears, 0);
+        fresh_tap(device);
+    }
+
+    for (home, moved, elapsed) in [
+        (false, false, 50),   // tap
+        (false, true, 50),    // swipe
+        (false, false, 6000), // hold
+        (true, false, 6000),
+    ] {
+        let mut touch = Some(Touch::open().unwrap());
+        let device = touch.as_mut().unwrap();
+        if home {
+            assert_eq!(status(device, 0x90), None);
+        } else {
+            point(device, 32, 400);
+        }
+        device.bus.ms = elapsed;
+        let before = device.bus.clears;
+        after_refresh(&mut touch);
+        after_refresh(&mut touch); // another redraw before release
+        let device = touch.as_mut().unwrap();
+        assert_eq!(device.bus.clears, before);
+        // A continuing swipe must not restart as a tap on the new screen.
+        if moved {
+            point(device, 420, 400);
+        }
+        assert_eq!(status(device, 0x80), None);
+        fresh_tap(device);
+    }
+}
+
+#[test]
+fn release_during_settings_transition_rearms_immediately() {
+    let mut touch = Some(Touch::open().unwrap());
+    let device = touch.as_mut().unwrap();
+    point(device, 30, 400);
+    device.bus.status = 0x80;
+    after_refresh(&mut touch);
+    let device = touch.as_mut().unwrap();
+    assert_eq!(device.bus.clears, 2);
+    fresh_tap(device);
+    assert_eq!(status(device, 0x90), None);
+    assert_eq!(
+        status(device, 0x80),
+        Some(Event::Button(Button::HoldMiddle))
+    );
+}
+
+#[test]
+fn refresh_io_failure_keeps_button_fallback() {
+    for fail in [Some(STATUS), None] {
+        let mut touch = Some(Touch::open().unwrap());
+        let bus = &mut touch.as_mut().unwrap().bus;
+        bus.status = 0x81;
+        bus.fail = fail;
+        bus.fail_clear = fail.is_none();
+        after_refresh(&mut touch);
+        assert!(touch.is_none());
+        after_refresh(&mut touch);
+        assert_eq!(sample(&mut touch, false), None);
+    }
+}
+
 #[test]
 fn suppressed_contacts_cannot_survive_wake_and_bus_failure_leaves_keys_available() {
     let mut touch = Some(Touch::open().unwrap());
