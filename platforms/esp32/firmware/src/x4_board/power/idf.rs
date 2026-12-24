@@ -133,6 +133,15 @@ fn park_lights() -> io::Result<()> {
     low(PINS[0]).and(low(PINS[1]))
 }
 
+pub(crate) fn woke_by_power() -> bool {
+    // SAFETY: Read the latched cause of the last boot. Only the Power
+    // pad is selected by this firmware's EXT1 configuration.
+    unsafe {
+        sys::esp_sleep_get_wakeup_cause() == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_EXT1
+            && sys::esp_sleep_get_ext1_wakeup_status() == 1 << POWER
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Wake {}
 

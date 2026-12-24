@@ -26,6 +26,7 @@ pub(super) struct Touch {
 /// Call once after a synchronous presentation, including boot and wake.
 /// Discard just the pending report. Polling until quiet could consume the
 /// first deliberate touch on the new screen.
+#[cfg(any(test, feature = "x4-daily"))]
 pub(super) fn after_refresh(touch: &mut Option<Touch>) {
     let _ = sample(touch, true);
 }

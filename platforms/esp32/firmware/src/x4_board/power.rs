@@ -4,6 +4,8 @@ use std::io;
 #[cfg(not(test))]
 mod idf;
 #[cfg(not(test))]
+pub(crate) use idf::woke_by_power;
+#[cfg(not(test))]
 use idf::{Pwm, Wake};
 #[cfg(test)]
 mod tests;

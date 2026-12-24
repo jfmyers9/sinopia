@@ -1,10 +1,24 @@
 use super::{ROWS, Rect, SLEEP, Settings, THUMB, TRACK_START, TRACK_WIDTH, stepper};
+use crate::x4::UI_FONT;
+use alloc::format;
 use sinopia_core::{Frame, PixelFormat, TextReader, TextStyle, View};
-use sinopia_esp32::x4::UI_FONT;
 use std::io;
 
 const INK: u8 = 0;
 const PAPER: u8 = 255;
+
+pub(crate) fn sleeping(frame: &mut Frame) -> io::Result<()> {
+    let mut page = Page {
+        frame,
+        line: Frame::with_format(432, 56, PixelFormat::Mono1, 3024).map_err(io::Error::other)?,
+    };
+    page.frame.clear();
+    page.disk(240, 328, 49, INK);
+    page.disk(261, 312, 44, PAPER);
+    page.text(166, 435, 40, "Sleeping", false)?;
+    page.text(124, 493, 25, "Press Power to wake", false)?;
+    page.text(196, 733, 27, "Sinopia", false)
+}
 
 impl Settings {
     pub(super) fn render(&self, frame: &mut Frame, battery: Option<(u8, bool)>) -> io::Result<()> {
@@ -48,11 +62,12 @@ impl Settings {
         }
         page.outline(ROWS[self.focus], 2);
         page.fill(Rect(24, 634, 432, 2), INK);
-        let actions = if self.adjusting {
-            ["Adjust by 5%", "Done", "Back"]
-        } else {
-            ["Move focus", "Select", "Close"]
-        };
+        if !self.adjusting {
+            page.text(28, 674, 25, "Tap a bar or use + and − to adjust", false)?;
+            page.text(28, 726, 23, "Page keys move · Hold Next to select", false)?;
+            return Ok(());
+        }
+        let actions = ["Adjust by 5%", "Done", "Back"];
         for (i, key) in ["Page keys", "Hold Next", "Hold Previous"]
             .into_iter()
             .enumerate()

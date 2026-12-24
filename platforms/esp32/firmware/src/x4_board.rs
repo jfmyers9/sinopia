@@ -22,8 +22,9 @@ mod pins;
 #[cfg(feature = "x4-daily")]
 #[allow(unsafe_code)]
 mod power;
-#[cfg(feature = "x4-daily")]
-mod settings;
+#[cfg(all(test, feature = "x4-daily"))]
+#[path = "x4_board/pins/transfer.rs"]
+mod spi_transfer;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "x4-touch")]
@@ -151,6 +152,8 @@ impl<B: Bus> Display for Panel<B> {
 
         // Never interrupt an active waveform with a command. On an idle
         // error, try power-off once but keep the original failure.
+        #[cfg(feature = "x4-daily")]
+        let transferred = self.0.now_ms();
         let result = self.refresh();
         if self.0.busy() {
             println!("X4 still BUSY, power-off unconfirmed");
@@ -158,7 +161,15 @@ impl<B: Bus> Display for Panel<B> {
         }
         result.and(self.power(false))?;
         #[cfg(feature = "x4-daily")]
-        println!("X4 refresh ms={}", self.0.now_ms().saturating_sub(start));
+        {
+            let end = self.0.now_ms();
+            println!(
+                "X4 refresh ms={} transfer_ms={} panel_ms={}",
+                end.saturating_sub(start),
+                transferred.saturating_sub(start),
+                end.saturating_sub(transferred)
+            );
+        }
         Ok(())
     }
 }

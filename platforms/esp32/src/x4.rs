@@ -1,8 +1,10 @@
 //! X4 Pro reading loop shared by mounted readers, the simulator and the S3 diagnostic.
 //! Hosts supply mounted storage, input and a synchronous display. Sleep here
 //! retains RAM. A cold boot instead reopens the last acknowledged card save.
+pub mod daily;
 pub mod input;
 pub mod light;
+pub mod menu;
 
 /// Share the bundled reader font with device overlays.
 pub const UI_FONT: &[u8] = crate::FONT;
@@ -75,12 +77,16 @@ impl<'a> App<'a> {
     /// or the root shelf, then step with SHELF_LABELS for native input.
     pub fn open(root: &'a Path, frame: Frame) -> Result<Self> {
         Self::validate(&frame)?;
-        let session = Session::mounted(root, &frame, || TypeLabels {
+        Self::mounted(root, frame, || TypeLabels {
             smaller: "← −",
             larger: "+ →",
             apply: "Apply · hold Next",
             cancel: "Cancel · hold Prev",
-        })?;
+        })
+    }
+
+    fn mounted(root: &'a Path, frame: Frame, labels: fn() -> TypeLabels<'static>) -> Result<Self> {
+        let session = Session::mounted(root, &frame, labels)?;
         let state = if session.path().is_some() {
             State::ColdReader
         } else {
@@ -111,11 +117,18 @@ impl<'a> App<'a> {
     where
         D::Error: core::error::Error + 'static,
     {
+        self.start_with_labels(display, &SHELF_LABELS)
+    }
+
+    fn start_with_labels<D: Display>(&mut self, display: &mut D, labels: &ShelfLabels) -> Result<()>
+    where
+        D::Error: core::error::Error + 'static,
+    {
         match self.state {
             State::ColdShelf => {
                 self.state = State::Failed;
                 self.session
-                    .present_library(&mut self.frame, display, &SHELF_LABELS)?;
+                    .present_library(&mut self.frame, display, labels)?;
             }
             State::ColdReader => {
                 self.state = State::Failed;

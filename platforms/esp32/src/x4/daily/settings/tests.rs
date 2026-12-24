@@ -46,7 +46,7 @@ fn actions_require_select_and_home_backs_out() {
     assert_eq!(panel.input(PREV), Action::Redraw);
     assert_eq!(panel.input(SELECT), Action::Sleep);
 
-    let mut contact = sinopia_esp32::x4::input::Contact::default();
+    let mut contact = crate::x4::input::Contact::default();
     assert_eq!(contact.report(&[0x90], 100), None);
     assert_eq!(
         panel.input(contact.report(&[0x80], 120).unwrap()),

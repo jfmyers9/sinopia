@@ -1,13 +1,14 @@
 //! X4 Pro quick settings. Light changes take effect immediately. The board
 //! owns the light, battery, sleep sequence and the retained reading frame.
+use crate::{waveshare::Button, x4::Event};
 use sinopia_core::{
     Frame, Input,
     touch::{Direction, Gesture},
 };
-use sinopia_esp32::{waveshare::Button, x4::Event};
 use std::io;
 
 mod draw;
+pub(super) use draw::sleeping;
 #[cfg(test)]
 mod tests;
 
