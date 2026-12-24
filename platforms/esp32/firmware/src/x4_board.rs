@@ -18,6 +18,8 @@ mod daily;
 mod differential;
 #[cfg(feature = "x4-daily")]
 mod idle;
+#[cfg(feature = "x4-connected")]
+mod network;
 #[cfg(not(test))]
 #[allow(unsafe_code)]
 mod pins;
