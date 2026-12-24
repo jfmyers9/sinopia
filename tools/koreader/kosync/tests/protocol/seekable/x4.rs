@@ -33,6 +33,9 @@ const TARGET: ReadingPosition = ReadingPosition {
 #[path = "x4/recovery.rs"]
 mod recovery;
 
+#[path = "x4/transfer.rs"]
+mod transfer;
+
 struct Mount(PathBuf);
 
 impl Mount {
