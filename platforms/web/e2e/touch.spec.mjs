@@ -73,6 +73,49 @@ test('primary taps and swipes turn once, center controls preserve progress and t
   expect(await saved()).toEqual(progress);
 });
 
+test('one center tap reveals type and tools offline after resume without an extra turn', async ({ page }) => {
+  const { send, at, tap } = await reader(page);
+  await page.context().setOffline(true);
+  const requests = [];
+  page.on('request', request => requests.push(request.url()));
+  await tap(.85);
+  await expect(page.locator('#number')).toHaveText(/^Page 2\b/);
+  const passage = await page.locator('#content').textContent();
+
+  // A contact interrupted by hiding the reader must not turn on release.
+  await send('touchStart', at(.85));
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await send('touchEnd');
+  await tap(.5);
+  const settings = page.getByRole('region', { name: 'Reading settings' });
+  const shortcut = name => settings.getByRole('button', { name });
+  await expect(settings.getByLabel('Font')).toBeInViewport({ ratio: 1 });
+  await expect(shortcut('Larger text')).toBeInViewport({ ratio: 1 });
+  for (const name of ['Library', 'Dictionary', 'Reading statistics']) {
+    await expect(shortcut(name)).toBeInViewport({ ratio: 1 });
+    const { width, height } = await shortcut(name).boundingBox();
+    expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+  }
+  await shortcut('Library').tap();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toHaveAccessibleName('Library');
+  await dialog.getByRole('button', { name: 'Close' }).tap();
+  await expect(page.getByRole('button', { name: 'Library', exact: true })).toBeFocused();
+
+  await page.getByRole('button', { name: 'Reading settings' }).press('Enter');
+  await shortcut('Reading statistics').press('Enter');
+  await expect(dialog.locator('div:has(> dt:text-is("Page turns")) > dd')).toHaveText('1');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#content')).toHaveText(passage);
+  expect(requests).toEqual([]);
+});
+
 test('cancelled, off-page, stale, multi-contact and out-and-back drags have no page action', async ({ page }) => {
   const { send, at, swipe, hold } = await reader(page);
   const start = at(.85);

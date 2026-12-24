@@ -21,14 +21,14 @@
     </div>
     <nav aria-label="Reader controls">
       <button id="library" aria-label="Library" aria-haspopup="dialog" title="Library (L)" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h4v16H3zM10 4h3v16h-3zM15 5l3-1 4 15-3 1zM3 8h4"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="library-icon" d="M3 4h4v16H3zM10 4h3v16h-3zM15 5l3-1 4 15-3 1zM3 8h4"/></svg>
         <span>Library</span>
       </button>
       <button id="statistics" aria-label="Reading statistics" aria-haspopup="dialog" title="Reading statistics (S)" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10h3v10zm6 0V4h3v16zm6 0v-7h3v7z"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="statistics-icon" d="M4 20V10h3v10zm6 0V4h3v16zm6 0v-7h3v7z"/></svg>
       </button>
       <button id="dictionary" aria-label="Dictionary" aria-haspopup="dialog" title="Dictionary (D)" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M5 14l2-5 2 5m-3-2h2m7-3h4m-4 4h4"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="dictionary-icon" d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M5 14l2-5 2 5m-3-2h2m7-3h4m-4 4h4"/></svg>
       </button>
       <label id="contents" title="Go to chapter" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/></svg>
@@ -70,6 +70,20 @@
             <option value="0.64">Relaxed</option>
           </select>
         </div>
+        <div class="reading-tools">
+          <button type="button" id="tool-library" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#library-icon"/></svg>
+            Library
+          </button>
+          <button type="button" id="tool-dictionary" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#dictionary-icon"/></svg>
+            Dictionary
+          </button>
+          <button type="button" id="tool-statistics" aria-label="Reading statistics" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#statistics-icon"/></svg>
+            Statistics
+          </button>
+        </div>
         <fieldset>
           <legend>Page color</legend>
           <label><input type="radio" name="theme" value="light">White</label>
@@ -95,11 +109,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M4 16v4h16v-4"/></svg>
           Import reading position
         </button>
-        <div class="reading-tools">
-          <button type="button" id="tool-dictionary" aria-haspopup="dialog">Dictionary</button>
-          <button type="button" id="tool-statistics" aria-haspopup="dialog">Reading statistics</button>
-        </div>
-        <p class="touch-help">Tap either side or swipe to turn. Tap the center for settings, above for tools or below for Library. Hold a word and release to look it up.</p>
+        <p class="touch-help">Tap the center for settings and tools, or bottom center for Library. Tap either side or swipe to turn. Hold a word and release to look it up.</p>
       </section>
       <button id="expand" aria-label="Enter full screen" title="Enter full screen">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg>
