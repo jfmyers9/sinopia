@@ -303,10 +303,11 @@ Neither the model name nor an NVS record can authorize the display sequence.
 | `x4-daily` | Ordinary FAT card, Home, touch and page keys, frontlight, battery and Power wake. Full refreshes. |
 | `x4-fast` | Daily reader with experimental differential page turns on an identified QY panel. |
 | `x4-connected` | Experimental fast build with [one-shot Wi-Fi and BookOrbit comparison](x4-networking.md). No native Tailscale. |
+| `x4-tailnet` | Experimental [native enrollment build](tailnet/README.md) for a private, read-only BookOrbit check. |
 
 Keep the physical build separate from the virtual features, Waveshare and
 `dump-frame`. The compiler rejects inspection combined with a writable
-mode. Only an explicit check in `x4-connected` starts Wi-Fi. Daily builds enable the
+mode. Only explicit checks in the two connected profiles start Wi-Fi. Daily builds enable the
 frontlight, battery checks and hardware sleep. The probe drives display GPIO
 and **is a physical operation** if executed on a board. Follow the recovery checks above before considering
 deployment. The QEMU partition layout and Waveshare packaging commands
@@ -404,8 +405,8 @@ against a card swap during operation.
 
 ### Build and test without a device
 
-The [native Tailscale experiment](tailnet/README.md) is isolated from
-all board profiles. The [offline trace checker](verify_x4_trace.py)
+The [native Tailscale experiment](tailnet/README.md) has separate
+build steps and an offline QEMU check. The [offline trace checker](verify_x4_trace.py)
 accepts a private, saved single-book log. Compare it with independently
 counted turns. A missing sequence, failed save or USB restart invalidates
 a continuous run. Use `--source synthetic` for generated traces.

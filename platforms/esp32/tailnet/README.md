@@ -1,10 +1,10 @@
-# Native tunnel feasibility on ESP32-S3
+# X4 Pro native Tailscale experiment
 
-This standalone ESP-IDF 5.5.5 experiment links a pinned
-[MicroLink revision](https://github.com/CamM2325/microlink/tree/ebfd26ac770422f84492756efc298a11363d0f30)
-and runs **only in QEMU with networking disabled**. Never flash the
-standalone image. It has its own partition layout. The reader firmware
-does not build or include this component.
+The `x4-tailnet` reader and the isolated QEMU probe use ESP-IDF 5.5.5
+and the same pinned [MicroLink revision](https://github.com/CamM2325/microlink/tree/ebfd26ac770422f84492756efc298a11363d0f30).
+The reader offers [one manual BookOrbit check](../x4-networking.md).
+The standalone probe has its own partition layout. **Never install the
+probe on hardware.**
 
 ## Reproduce offline
 
@@ -19,13 +19,27 @@ git -C "$ML_SOURCE" checkout --detach "$(cat platforms/esp32/tailnet/revision)"
 python3 -B platforms/esp32/tailnet/verify.py
 ```
 
-The verifier checks the revision and component tree, disables the IDF
-component manager, builds in a temporary directory and checks the ELF
-for the actual tunnel lifecycle and ESP-TLS symbols. Ignore generic
-deployment suggestions printed by the SDK. Only disposable virtual
-flash is created. No NVS initialization, Wi-Fi driver, login or service
-credentials are supplied. The provider attempts discovery while offline.
-QEMU has no network interface to reach the outside world.
+The verifier requires the Python `cryptography` package in the IDF
+environment. It generates a short-lived test CA and server identity in
+temporary storage and runs QEMU with its network adapter disabled.
+
+From the same environment with the Rust ESP toolchain and cached
+firmware dependencies, build the reader separately from the repository root.
+
+```sh
+python3 -B platforms/esp32/tailnet/build.py
+cargo test --locked --offline --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-tailnet --bin sinopia-s3
+```
+
+[build.py](build.py) checks the pin, copies the component to a temporary
+directory and assigns a free lwIP interface index before publication on
+the TCP/IP task. The original checkout stays unchanged. The ELF goes
+under `platforms/esp32/firmware/target/tailnet/xtensa-esp32s3-espidf/release/`.
+No enrollment key, Wi-Fi configuration or service credential belongs
+in the build. The firmware uses RAM for the station and leaves NVS
+uninitialized. The default SDK logs and provider management services
+are disabled. The Rust worker owns one client and releases it before
+shutting down Wi-Fi. A stop timeout blocks new clients until reboot.
 
 ## What passes
 
@@ -37,36 +51,25 @@ QEMU has no network interface to reach the outside world.
   without connectivity. Each polls after 200 ms and samples released
   heap after another 100 ms. The verifier rejects a drop over 1 KiB from
   the first released sample in any later released sample.
-* Round 26 produced a 651,920-byte **standalone** app. The largest
-  sampled decreases from baseline were 52,980 bytes of internal heap
-  and 21,824 bytes of PSRAM. The largest contiguous free internal block
-  fell to 192,512 bytes. The final released sample had 12 fewer internal
-  bytes and the same free PSRAM as the first released sample. These
-  measurements exclude a book, panel, Wi-Fi, enrollment, online peer
-  map, TLS handshake and live traffic. They cannot predict peak usage
-  in the reader or the incremental size of a combined image.
+* The probe checks the [same route, approval transition and TLS setup](native/route.h)
+  used by the firmware. A synthetic pair of lwIP interfaces carries a real
+  TLS handshake and BookOrbit GET. The server observes the original name
+  in SNI. A mismatched hostname must fail certificate verification.
+  Only this fixture substitutes a disposable test root.
+* The [host workflow](../firmware/src/x4_board/daily/workflow.rs) enters
+  the form by touch, presents the approval address, compares an EPUB
+  through a simulated native boundary and returns to the saved page.
+  The [failure tests](../firmware/src/x4_board/network/tests/native.rs)
+  exercise cancellation, timeout, untrusted URLs, loss of authorization
+  and teardown failures.
 
-## Before connecting a reader
+## Limits
 
-The upstream [TCP helper](https://github.com/CamM2325/microlink/blob/ebfd26ac770422f84492756efc298a11363d0f30/components/microlink/src/ml_tcp.c)
-can continue on bind failure. The probe instead links a connection step
-that requires a live peer, binds to the WireGuard interface and uses a
-numeric destination with the original certificate name. This step is
-**link-tested only**. No TLS handshake runs in the probe. It relies on
-private provider APIs. Review them and [ESP-TLS binding](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp-tls/esp_tls.c)
-before changing either pin. The provider manually inserts its interface
-into lwIP. Check actual index uniqueness with a station attached and
-keep the interface stable through shutdown. Fail closed on ambiguity.
-
-The [Rust host fixtures](../firmware/src/x4_board/network/tests/tailnet.rs)
-check an authorized peer pin, expiry, certificate identity, cancellation
-and teardown using synthetic direct and relay streams. The normal
-experimental firmware rejects ts.net destinations before Wi-Fi starts.
-It does not use the synthetic provider.
-
-Before enabling a real provider, isolate enrollment and revocation from
-CrossPoint storage, enforce bounded shutdown while connected, and join
-these two paths. Use a separately authorized test tailnet and synthetic
-service to verify direct and relay traffic, certificate rejection, peer
-expiry and loss of the route without a LAN retry. Measure combined
-reader memory, power and same-page return before any daily deployment.
+The [provider bridge](native/session.c) depends on private MicroLink
+interfaces. Review those and [ESP-TLS binding](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp-tls/esp_tls.c)
+before changing either pin. It reserves one of four peer slots for the
+chosen IPv4 address and checks the WireGuard interface before each I/O.
+The standalone probe never joins a tailnet. Its offline lifecycle samples
+exclude the reader, live peer map, Wi-Fi and TLS exchange. Measure actual
+direct and relay paths, cancellation, power, free memory and same-page
+return separately before relying on this for daily reading.

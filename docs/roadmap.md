@@ -24,30 +24,34 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round twenty-seven · Native Tailscale enrollment and BookOrbit · in progress
+## Round twenty-seven · Native Tailscale enrollment and BookOrbit · integrated
 
-Base `50a13f2`. Keep the installed offline reader unchanged. In a separate
-experimental build, enter a BookOrbit HTTPS name and tailnet IPv4 address,
-approve the reader interactively, then compare one saved passage. Never
-fall back to the LAN. Cancel, expiry or rejection must return to the
-local book with its save intact. No automatic sync or remote writes.
+Base `50a13f2`. All nine sessions started at `22a98f5`. The [experimental
+reader](../platforms/esp32/x4-networking.md) at `d86a102` requests interactive
+approval and compares one saved passage over verified HTTPS. The user
+supplies a full `ts.net` hostname for TLS and the peer IPv4 address for
+routing. There is no ordinary BookOrbit dialer in this profile. The
+daily `x4-fast` profile remains offline.
 
-Integration owns the firmware feature, manifests, native C bridge, daily
-review wiring and cross-platform verification. The form and transport
-land before the firmware check. Independent checks use synthetic data.
+| Workstream | Delivered and checked |
+| --- | --- |
+| Reader Experience | A separate peer field, private approval screen and touch or button cancellation. |
+| Networking | A bounded, one-use native client. Host tests rejected bad approval links, expired peers and failed shutdown. |
+| Hardware | An isolated ESP32-S3 TLS exchange with the original server name, a synthetic progress GET and a rejected hostname mismatch. |
+| KOReader Compatibility | Recheck the EPUB and anchor after enrollment before reporting even a missing or unmapped record. |
+| Library | Desktop OPDS search and acquisition into a disposable X4 card. A short download and cross-origin redirects leave the shelf intact. |
+| Reading Statistics | Delayed approval, dismissal and sleep preserve the passage, reading time and turn count. |
+| Dictionaries | Offline lookup and page turns still work after cancellation under a constrained file limit. |
+| Web | Discard delayed results after a change of account or origin. Require fresh sign-in after expiry. |
+| Kindle | Both simulated Paperwhites recover from expired confirmation and keep the source passage through reflow and offline reopen. |
+| Integration | Pinned native build, reader worker, shared route and TLS checks, full touch-to-result host replay and CrossPoint restore rehearsal. |
 
-- **reading-statistics**. Own new platforms/esp32/tests/x4_review_time.rs and shared history tests. Exercise delayed enrollment and cancelled review with the daily reader and scripted Reviewer. Check no hidden reading time or turns, unchanged passage and return through sleep.
-- **web**. Own platforms/web/ only. Harden BookOrbit manual requests against stale account or origin changes during a delayed response. Test refusal after sign-out or expiry, retained local position and successful retry using synthetic browser fixtures.
-- **networking**. Implement the Rust native enrollment provider and verified, bounded read-only transport in platforms/esp32/firmware/src/x4_board/network.rs and network/ only. Test pending login, cancellation, failure, expiry and teardown with synthetic provider.
-- **reader-experience**. Own platforms/esp32/src/x4/connect.rs and connect/ only. Add opt-in tailnet form with explicit peer IPv4 and a legible private approval screen with working cancel target. Test validation, touch and unchanged ordinary forms.
-- **hardware**. Own platforms/esp32/tailnet/main/ and tailnet/verify.py only. Extend the isolated QEMU route probe to exercise real local TLS with synthetic cert, original hostname success, wrong name rejection and a synthetic BookOrbit GET. Verify on QEMU without external traffic.
-- **koreader-compatibility**. Own tools/koreader/kosync only. Harden the seekable read-only BookOrbit comparison across a delayed enrollment, cancellation, unauthorized and wrong-document responses. Exercise real request serialization and exact passage handling end to end in local tests. Preserve existing API.
-- **library**. Own platforms/esp32/src/sdcard/import.rs and import/ only. Connect real portable OPDS parsing and origin checks to bounded virtual-card staging with a local synthetic BookOrbit catalog. Test offline shelf reopen, cross-origin rejection and interrupted acquisition.
-- **dictionaries**. Own new platforms/esp32/tests/x4_review_lookup.rs and device lookup tests. Check lookup resource release around delayed or cancelled BookOrbit review, immediate offline definition and turn with constrained resources.
-- **kindle**. Own platforms/kindle/ only. Extend end-to-end BookOrbit handoff verification to both Paperwhites. Exercise a failed or expired manual request, recovery and accurate passage after reflow via isolated local fixtures.
-
-Record host, virtual board, firmware build and live evidence separately.
-Real enrollment and hardware installation require separate approval.
+**Next acceptance check.** On a separately authorized reader, approve a
+temporary node, compare an existing EPUB, return to the unchanged page
+and remove the node. Record real route, memory, timing and radio shutdown
+evidence [in the parity tracker](parity.md#x4-pro-evidence). Reusable
+enrollment, OPDS acquisition and applying or publishing a position on
+hardware remain open. Automatic sync remains deferred.
 
 ## Round twenty-six · Native Tailscale foundations and offline daily reading · integrated
 

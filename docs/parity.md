@@ -2,9 +2,9 @@
 
 Round twenty-seven · Installed X4 Pro build `6192e41` · `x4-fast` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
-**Round 27 is in progress.** Native approval and a read-only BookOrbit
-comparison are experimental. The installed offline profile has no network
-access. A simulated response cannot verify a live Tailscale route.
+**Round 27 added an experimental [native Tailscale build](../platforms/esp32/x4-networking.md).**
+It can request approval and compare a BookOrbit position. Live enrollment
+and server access remain unverified. The installed reader is offline.
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
@@ -29,7 +29,7 @@ simulation with virtual touch, page keys and desktop shortcuts**. No column
 certifies a physical device.
 
 **[Manual sync is the X4 Pro MVP](roadmap.md#x4-pro-sync-priorities).**
-Open books from the shelf to read offline. Choose
+Open books from the shelf to read offline. In the simulator, choose
 [BookOrbit → Review KOReader sync](bookorbit.md#manual-sync) to compare
 and transfer progress. **Read with sync** is optional for one opening.
 Automatic sync on ordinary shelf opens and closes is future work. Supported
@@ -42,7 +42,7 @@ record before a write and reads it back afterwards. Another client can
 still write between requests. If interrupted, compare again. Simulator
 networking uses the computer’s connection. The installed X4 Pro stays
 offline. The separate [experimental firmware](../platforms/esp32/x4-networking.md)
-only compares progress and cannot reach a Tailscale-only server.
+offers a read-only check using ordinary HTTPS or a private tunnel, depending on the profile.
 
 **Touch navigation.** Tap a side or swipe horizontally to turn.
 On the physical daily build and `x4-daily` simulator, tap the center for
@@ -52,6 +52,23 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+**Round 27 · firmware and isolated tests · `d86a102`.** The native
+`x4-tailnet` app is 2,711,008 bytes. The ordinary HTTPS build is 2,672,992
+bytes and `x4-fast` is 1,892,144 bytes. All three passed image checks
+and simulated app replacement and CrossPoint restoration. The native
+host suite passed 75 tests, including form entry, private approval,
+one read-only comparison and return to the original frame. The host
+supplied a simulated peer and server.
+
+**Virtual board.** The [624,560-byte probe](../platforms/esp32/tailnet/README.md)
+passed ten offline MicroLink lifecycles. Internal free heap fell by up
+to 53,144 bytes and PSRAM by 21,824 bytes during those samples, before
+the TLS test. The smallest sampled largest free internal block was
+196,608 bytes. The probe also verified the approval-to-peer-map wait,
+completed a local TLS BookOrbit GET with the original SNI name and rejected
+the wrong hostname. QEMU had no external interface. No live tunnel,
+Wi-Fi, enrolled reader, power or combined reader peak was measured.
 
 **Round 26 · offline device · `6192e41`.** Both flash backups, the installed
 slot and boot metadata matched before writing only the 1,889,760-byte
@@ -65,7 +82,7 @@ open on this build include both Book actions shortcuts, 50 deliberate
 turns, cleanup clarity, ten battery-only Power cycles, frontlight
 persistence and overnight drain.
 
-**Network experiments.** The 2,670,208-byte `x4-connected` image stayed
+**Round 26 network experiments.** The 2,670,208-byte `x4-connected` image stayed
 off the device. Both builds passed the offline CrossPoint restore rehearsal.
 The [standalone MicroLink probe](../platforms/esp32/tailnet/README.md)
 passed ten offline startup and shutdown cycles in QEMU. A real lwIP socket
@@ -223,8 +240,8 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | Same-page Power sleep and resume confirmed on battery twice with `124e1be` and once with `7d7fb87`. The 15-minute timeout, battery reading and frontlight output remain unconfirmed. |
 | Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. A saved passage reopened. Sudden power loss unverified. |
 | Board and recovery | [Seven profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests. Fast and connected release images passed the recovery rehearsal. | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
-| Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown | Standalone client lifecycle and socket binding on a temporary interface. No enrolled peer. | Offline build only |
-| Manual BookOrbit sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) compared simulated progress and cancelled safely. | No sync | No live BookOrbit test or progress changes |
+| Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown | Client lifecycle, private route guards, approval transition and TLS hostname rejection. No enrolled peer. | Offline build only |
+| Manual BookOrbit sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) compared simulated progress and cancelled safely. | Synthetic GET over local TLS | No live BookOrbit test or progress changes |
 | OPDS acquisition | [Staging tests](../platforms/esp32/src/sdcard/import/tests.rs) on marked disposable cards with bounded reads, cancellation and collision checks | No download | No import. Saves remain under `/Sinopia`. |
 | Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,280 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,752 B main stack free. | At round 25 offline startup, the minimum free heap fell by 78,944 B internally and 140,068 B in PSRAM from baseline. Reader stack had 12,088 B free at the ready checkpoint. This excludes networking and sustained use. Energy unmeasured. |
 

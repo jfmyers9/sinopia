@@ -1,16 +1,32 @@
 # X4 Pro on-demand BookOrbit check
 
-The installed `x4-fast` reader is offline. Only the experimental
-`x4-connected` profile includes the [ESP-IDF transport](firmware/src/x4_board/network.rs).
-It has been built for Xtensa and exercised with host fixtures. It has no
-native Tailscale client and cannot use a computer's Tailscale connection.
-Keep this device offline until native Tailscale is ready.
+The daily `x4-fast` build stays offline. Two experimental profiles
+offer a manual, read-only check. `x4-connected` uses ordinary HTTPS
+and rejects `ts.net` before starting the radio. [Build `x4-tailnet`](tailnet/README.md)
+for native, interactive Tailscale enrollment. It has no ordinary BookOrbit
+dialer. Both profiles leave the radio off during normal reading.
 
-The ordinary transport rejects `ts.net` before association. A separate
-[native experiment](tailnet/README.md) checks MicroLink startup, shutdown
-and interface selection in offline QEMU. Host tests supply synthetic
-direct and relay peers to a [pinned HTTPS adapter](firmware/src/x4_board/network/tunnel.rs).
-Those tests do not enroll a device or make the reader a Tailscale node.
+## One private comparison
+
+1. Open a local EPUB and tap **page center → BookOrbit**. Use the same
+   edition as your other reader. Enter Wi-Fi and sync credentials only
+   on the device.
+2. Use the full HTTPS origin of the BookOrbit machine, for example
+   `https://reader.example.ts.net`, and its Tailscale IPv4 address in
+   the separate peer field. A non-default port belongs in the origin.
+   The name identifies the certificate. The address selects the tunnel
+   peer. There is no MagicDNS lookup or LAN fallback.
+3. Enter current UTC and tap **Check progress**. Open the private
+   approval address on a trusted phone or computer. Only approve the
+   expected **sinopia-x4** node on the intended tailnet. Never share a
+   screenshot of that screen. Cancel if the address or device looks wrong.
+4. Wait for **BookOrbit** and the comparison. Choose **Resume reading**.
+   Check that your page is unchanged. A sign-in failure is separate from
+   an unreachable peer or a failed certificate check.
+5. Remove the temporary reader from your Tailscale administration console
+   after the trial, including after a failed check if enrollment succeeded.
+   The client keeps no reusable identity across checks. Ending the local
+   session does not remove the server-side device entry.
 
 ## Controls in the experimental build
 
@@ -31,8 +47,11 @@ Passwords are masked. The reader uses RAM-only station settings and
 discards the form when the job ends or the reader leaves setup. Each
 action needs a fresh form. **Cancel** or Back stops the check. Home and
 Power also cancel and wait for the worker to exit before moving on.
-The network budget is 40 seconds, with up to 8 KiB of headers and 16 KiB
-of body. The adapter verifies the TLS hostname and chain using the ESP
+Ordinary HTTPS has a 40-second budget. The native profile allows up to
+40 seconds to start, 180 seconds from the first approval prompt, then
+40 seconds to establish the peer connection and read the response.
+Shutdown can add time. Both cap headers at 8 KiB and the body at 16 KiB.
+The adapter verifies the TLS hostname and chain using the ESP
 certificate bundle. It rejects redirects and never retries automatically.
 
 An exact comparison reports whether the remote passage is ahead, behind
