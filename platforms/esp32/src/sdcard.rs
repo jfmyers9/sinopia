@@ -13,11 +13,12 @@ use alloc::{
     rc::Rc,
     string::{String, ToString},
 };
+use core::cell::Cell;
 use library::Browser;
 pub use library::{Shelf, ShelfLabels};
 use sinopia_core::{
-    BookId, Display, EpubError, Frame, ProgressStore, Publication, ReadingPosition, TextReader,
-    TextStyle,
+    BookId, Display, EpubError, Frame, ProgressStore, Publication, ReadAt, ReadingPosition,
+    TextReader, TextStyle,
     controls::{Change, ReaderScreen, TypeLabels, TypeSettings},
 };
 use sinopia_device::{
@@ -342,6 +343,107 @@ impl<'a> Session<'a> {
         }
         Ok(change)
     }
+}
+
+// Account for seeks and tiny ZIP reads as well as payload bytes. Keep the
+// exhausted state sticky, since optional navigation may ignore a read error.
+struct Probe<'a> {
+    file: ReadSeekReader<File>,
+    remaining: &'a Cell<Option<usize>>,
+}
+
+impl ReadAt for Probe<'_> {
+    type Error = io::Error;
+
+    fn size(&self) -> io::Result<u64> {
+        self.file.size()
+    }
+
+    fn read_exact_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        let left = self
+            .remaining
+            .get()
+            .and_then(|n| n.checked_sub(buf.len().max(512)));
+        self.remaining.set(left);
+        if left.is_none() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.file.read_exact_at(offset, buf)
+    }
+}
+
+/// Read-only startup check of a mounted card's Books directory. Count direct,
+/// visible, regular EPUB files (including copies) that can open a first page
+/// at X4 defaults. Never consult saved state or fall back to the card root.
+/// Missing directories and filesystem errors propagate. Invalid books are
+/// skipped. Later pages and saved passages are outside this check.
+///
+/// At most 256 directory entries (+ one overflow check), 32 EPUB candidates,
+/// and 8 MiB of positioned reads, charging at least one 512-byte sector per
+/// call. Exceeding a scan limit returns InvalidData instead of a partial count.
+/// One frame and one embedded-limit publication are live at a time.
+pub fn inspect_books(root: &Path) -> io::Result<usize> {
+    let books = root.join("Books");
+    // ESP-IDF FAT has no links and may not support lstat.
+    #[cfg(not(target_os = "espidf"))]
+    if !root.symlink_metadata()?.is_dir() || !books.symlink_metadata()?.is_dir() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    let entries = fs::read_dir(books)?;
+    let limits = Limits::embedded();
+    let frame = limits.frame(480, 800).map_err(io::Error::other)?;
+    let remaining = Cell::new(Some(8 << 20));
+    let mut candidates = 0;
+    let mut usable = 0;
+    let exceeded = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Books inspection budget exceeded",
+        )
+    };
+    // EpubFiles filters internally. Count raw entries here to bound the
+    // cost even when the directory consists entirely of unrelated files.
+    for (index, entry) in entries.enumerate() {
+        let entry = entry?;
+        if index >= 256 {
+            return Err(exceeded());
+        }
+        let name = entry.file_name();
+        if name.as_encoded_bytes().starts_with(b".")
+            || !Path::new(&name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
+            || !entry.file_type()?.is_file()
+        {
+            continue;
+        }
+        if candidates >= 32 {
+            return Err(exceeded());
+        }
+        candidates += 1;
+        let source = Probe {
+            file: ReadSeekReader::new(File::open(entry.path())?),
+            remaining: &remaining,
+        };
+        let page = Publication::with_limits(source, limits.epub).and_then(|book| {
+            TextReader::from_publication(
+                Rc::new(book),
+                0,
+                FONT,
+                &frame,
+                TextStyle::new(DEFAULT_SIZE),
+            )
+        });
+        if remaining.get().is_none() {
+            return Err(exceeded());
+        }
+        match page {
+            Ok(_) => usable += 1,
+            Err(error @ EpubError::Storage(_)) => return Err(io::Error::other(error)),
+            Err(_) => {}
+        }
+    }
+    Ok(usable)
 }
 
 fn book_dir(root: &Path) -> PathBuf {
