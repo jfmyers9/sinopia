@@ -7,7 +7,7 @@ use sinopia_esp32::{
     waveshare::Button,
     x4::{App, Event, SHELF_LABELS},
 };
-use sinopia_kosync::{Document, Error, Evidence, Local, RestoreError, Service};
+use sinopia_kosync::{Document, Error, Evidence, Local, Preview, RestoreError, Sender, Service};
 use sinopia_reader::{
     Limits,
     sync::manual::{Choice, Request, Review, Upload},
@@ -30,7 +30,21 @@ const TARGET: ReadingPosition = ReadingPosition {
     byte_offset: 54,
 };
 
+#[path = "x4/recovery.rs"]
+mod recovery;
+
 struct Mount(PathBuf);
+
+impl Mount {
+    fn new(case: &str) -> Self {
+        let root =
+            std::env::temp_dir().join(format!("sinopia-sync-x4-{case}-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let mount = Self(root);
+        prepare_books(&mount.0);
+        mount
+    }
+}
 
 impl Drop for Mount {
     fn drop(&mut self) {
@@ -56,9 +70,10 @@ fn boot(root: &Path) -> App<'_> {
     app
 }
 
-fn save_second_book(root: &Path, path: &Path) {
+fn prepare_books(root: &Path) {
+    let path = root.join("Books/B.epub");
     fs::create_dir(root.join("Books")).unwrap();
-    fs::write(path, BOOK).unwrap();
+    fs::write(&path, BOOK).unwrap();
     // A different book sorts before the unchanged, fingerprinted sample.
     assert!(
         Command::new("python3")
@@ -77,7 +92,9 @@ with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "x") as d
             .unwrap()
             .success()
     );
+}
 
+fn save_second_book(root: &Path) {
     let mut app = boot(root);
     let next = Button::Page(Input::Next);
     let select = Button::Middle;
@@ -110,42 +127,31 @@ fn check_restart(root: &Path, id: BookId) {
     let start = session.reader().position();
     assert_eq!(start.chapter, SAVED.chapter);
     assert!(start.byte_offset < SAVED.byte_offset);
-    assert!(session.reader().page_text().contains(EXCERPT));
+    let offset = (SAVED.byte_offset - start.byte_offset) as usize;
+    assert!(session.reader().page_text()[offset..].starts_with(EXCERPT));
 }
 
-fn review(service: Service) {
-    let root = std::env::temp_dir().join(format!("sinopia-sync-x4-{}", std::process::id()));
-    fs::create_dir(&root).unwrap();
-    let mount = Mount(root);
-    let root = &mount.0;
-    let path = root.join("Books/B.epub");
-    save_second_book(root, &path);
-
-    let source = || Card::new(File::open(&path).unwrap());
-    let card = source();
-    let book = Publication::with_limits(xpointer::bounded(&card, &|| false), limits()).unwrap();
+fn snapshot(card: &Card, store: &FileProgressStore) -> (BookId, Local) {
+    let book = Publication::with_limits(xpointer::bounded(card, &|| false), limits()).unwrap();
     let id = book.book_id();
-    check_restart(root, id);
-    let state = root.join("Sinopia");
-    let saved = state.join(format!("{id}.position"));
-    let original = fs::read(&saved).unwrap();
-    let mut store = FileProgressStore::on_fat(state);
     let position = store.load(id).unwrap().unwrap();
     assert_eq!(position, SAVED);
     let local = Local {
-        document: Document::fingerprint_at(&card, || false).unwrap(),
+        document: Document::fingerprint_at(card, || false).unwrap(),
         position,
         whole_book_fraction: location::fraction(&book, position).unwrap(),
         modified: 0, // The FAT position record carries no event time.
     };
     assert_eq!(local.whole_book_fraction, 1242.0 / 1880.0);
-    drop(book);
+    (id, local)
+}
 
-    let mut fake = Fake::default();
-    let mut client = fake.client(service, (0..4).map(|_| record(REMOTE, 110)));
-    let preview = client
-        .pull_epub_at(&local, &card, limits(), || false)
-        .unwrap();
+fn confirm(
+    preview: &Preview<'_, impl Sender>,
+    local: &Local,
+    id: BookId,
+    store: &FileProgressStore,
+) {
     let outgoing = preview.outgoing().unwrap();
     assert_eq!(outgoing.position, SAVED);
     assert_eq!(outgoing.evidence, Evidence::EpubDerived);
@@ -166,15 +172,38 @@ fn review(service: Service) {
         Upload::NoDevice,
     );
     assert_eq!(menu.choices(), &[Choice::KeepLocal, Choice::UseRemote]);
-    assert_eq!(fs::read(&saved).unwrap(), original);
     assert_eq!(
         menu.confirm(
             Choice::UseRemote,
             || false,
-            || store.load(id).unwrap() == Some(position)
+            || store.load(id).unwrap() == Some(local.position)
         ),
         Ok(Some(Request::Restore))
     );
+}
+
+fn review(service: Service) {
+    let mount = Mount::new("replacement");
+    let root = &mount.0;
+    save_second_book(root);
+
+    let path = root.join("Books/B.epub");
+    let source = || Card::new(File::open(&path).unwrap());
+    let card = source();
+    let state = root.join("Sinopia");
+    let mut store = FileProgressStore::on_fat(&state);
+    let (id, local) = snapshot(&card, &store);
+    check_restart(root, id);
+    let saved = state.join(format!("{id}.position"));
+    let original = fs::read(&saved).unwrap();
+
+    let mut fake = Fake::default();
+    let mut client = fake.client(service, (0..4).map(|_| record(REMOTE, 110)));
+    let preview = client
+        .pull_epub_at(&local, &card, limits(), || false)
+        .unwrap();
+    confirm(&preview, &local, id, &store);
+    assert_eq!(fs::read(&saved).unwrap(), original);
     let undo = preview
         .apply_remote_at(&local, id, &card, limits(), || false, &mut store)
         .unwrap()
