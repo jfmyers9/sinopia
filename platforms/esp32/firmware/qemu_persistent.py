@@ -40,6 +40,7 @@ def make_image(work):
     media = work / "media"
     books = media / "Books"
     books.mkdir(parents=True)
+    (media / "SINOPIA.TST").write_bytes(b"sinopia-x4-test\n")
     (work / "stamp.bin").write_bytes(b"x4-qemu\n")
     # Distinct metadata and text, with the canonical test book second in
     # FAT directory order. Restart must find the saved ID, not the first row.

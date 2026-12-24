@@ -2,11 +2,8 @@
 //! media provisioning or formatting. See qemu_persistent.py for the fixture.
 use crate::{Result, memory};
 use esp_idf_sys as sys;
-use sinopia_core::{Display, Frame, Input, PixelFormat, touch::Gesture};
-use sinopia_esp32::{
-    waveshare::Button::{HoldMiddle, Middle, Page},
-    x4::{App, Event, SHELF_LABELS, panel_crc},
-};
+use sinopia_core::{Display, Frame, PixelFormat, touch::Gesture};
+use sinopia_esp32::x4::{App, Event, SHELF_LABELS, panel_crc};
 use std::{ffi::CStr, io, path::Path};
 
 fn partition(
@@ -128,9 +125,25 @@ fn replay(root: &Path) -> Result<u32> {
     if !memory::in_psram(frame.pixels()) {
         return Err("framebuffer fell back to internal RAM".into());
     }
-    let mut app = App::open(root, frame)?;
+    let mut app = crate::offline::open(root, frame)?;
     memory::checkpoint("opened");
     exercise(&mut app, root, fresh)
+}
+
+/// Exercise the same debounced contacts used by the card build.
+fn press(levels: (bool, bool, bool), samples: usize, sleeping: bool) -> Result<Event> {
+    let mut controls = crate::offline::Controls::default();
+    let released = [(true, true, true); 4];
+    let mut events = released
+        .into_iter()
+        .chain(std::iter::repeat_n(levels, samples))
+        .chain(released)
+        .filter_map(|pins| controls.sample(pins, sleeping));
+    let event = events.next().ok_or("missed X4 key")?;
+    if events.next().is_some() {
+        return Err("duplicate X4 key".into());
+    }
+    Ok(event)
 }
 
 // Keep the replay off the stack during EPUB discovery and chapter restore.
@@ -158,8 +171,8 @@ fn exercise(app: &mut App<'_>, root: &Path, fresh: bool) -> Result<u32> {
             "SHELF books=2 focus=0 sessions=0 turns=0 crc32={:08x}",
             panel.crc
         );
-        let next = Event::Button(Page(Input::Next));
-        let middle = Event::Button(Middle);
+        let next = press((true, false, true), 10, false)?;
+        let middle = press((true, false, true), 90, false)?;
         // Open the second EPUB, turn by key and touch, then enlarge type.
         for event in [
             next,
@@ -201,13 +214,23 @@ fn exercise(app: &mut App<'_>, root: &Path, fresh: bool) -> Result<u32> {
     {
         return Err("unexpected card passage or history".into());
     }
-    app.step(&mut panel, Event::Button(HoldMiddle), labels)?;
+    let back = press((false, true, true), 90, false)?;
+    app.step(&mut panel, back, labels)?;
     check_shelf(app, 1)?;
-    app.step(&mut panel, Event::Button(HoldMiddle), labels)?;
+    app.step(&mut panel, back, labels)?;
     if panel.crc != crc || app.session().shelf().is_some() {
         return Err("shelf return changed the page".into());
     }
-    app.step(&mut panel, Event::Sleep, labels)?;
+    let power = (true, true, false);
+    app.step(&mut panel, press(power, 8, false)?, labels)?;
+    if !app.sleeping() {
+        return Err("power did not suspend".into());
+    }
+    app.step(&mut panel, press(power, 8, true)?, labels)?;
+    if app.sleeping() || panel.crc != crc {
+        return Err("wake changed the page".into());
+    }
+    app.step(&mut panel, press(power, 8, false)?, labels)?;
     memory::checkpoint("sleep");
     Ok(crc)
 }

@@ -12,6 +12,12 @@
 ))]
 compile_error!("x4-board must be built alone");
 
+#[cfg(any(
+    feature = "x4-offline",
+    feature = "x4-persistent",
+    all(test, feature = "x4-board")
+))]
+mod offline;
 #[cfg(feature = "x4-board")]
 mod x4_board;
 #[cfg(all(feature = "x4-board", not(test)))]
