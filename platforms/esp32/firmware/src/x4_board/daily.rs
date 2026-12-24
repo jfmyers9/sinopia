@@ -25,6 +25,17 @@ impl Board {
             touch: touch::Touch::open().ok(),
         }
     }
+
+    // Sample only at the boundaries of a run. The shared gauge driver
+    // validates the reading and returns None when it is unavailable.
+    #[cfg(not(test))]
+    fn sample(&mut self, phase: &str, seq: u64, light: (u8, u8)) {
+        let battery = self.touch.as_mut().and_then(touch::Touch::battery);
+        println!(
+            "X4 sample phase={phase} seq={seq} battery={battery:?} lamp={} light={light:?}",
+            self.lamp.is_some()
+        );
+    }
 }
 
 impl Host for Board {
@@ -36,8 +47,9 @@ impl Host for Board {
     fn light(&mut self, brightness: u8, warmth: u8) -> io::Result<()> {
         self.lamp
             .as_mut()
-            .ok_or(io::ErrorKind::NotConnected)?
-            .set(brightness, warmth)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotConnected))
+            .and_then(|lamp| lamp.set(brightness, warmth))
+            .inspect_err(|_| println!("X4 frontlight apply failed"))
     }
 
     fn battery(&mut self) -> Option<(u8, bool)> {
@@ -110,6 +122,10 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
     let opened = panel.0.now_ms();
     let mut reader = Reader::open(card.root(), board)?;
     reader.start(panel)?;
+    // One number per acknowledged redraw. Missing complete triples of
+    // refresh/step/report are otherwise invisible to an offline checker.
+    let mut seq = 0_u64;
+    board.sample("start", seq, reader.levels());
     touch::after_refresh(&mut board.touch);
     let keys = input::Poller::start(Pins::daily_levels);
     println!(
@@ -145,13 +161,17 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
             turn,
         };
         if reader.step(&mut timed, action, board)? {
+            // Reader returns true only after checkpoint and light save.
+            // Card close and the sleep display still have to succeed.
+            board.sample("checkpoint", seq + 1, reader.levels());
             return Ok(());
         }
         if let Some((start, end)) = timed.presented {
             let done = panel.0.now_ms();
             keys.after_refresh(turn && reader.reading());
+            seq += 1;
             println!(
-                "X4 step before_ms={} after_ms={} total_ms={}",
+                "X4 step before_ms={} after_ms={} total_ms={} seq={seq} turn={turn}",
                 start.saturating_sub(now),
                 done.saturating_sub(end),
                 done.saturating_sub(now)
