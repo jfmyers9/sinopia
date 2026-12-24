@@ -24,9 +24,9 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round twenty-six · Native Tailscale foundations and offline daily reading
+## Round twenty-six · Native Tailscale foundations and offline daily reading · integrated
 
-Base `f23b663`. Keep the daily reader offline. The connected experiment
+Base `f23b663`. All nine sessions started at `85a5b33`. Keep the daily reader offline. The connected experiment
 must preserve the BookOrbit HTTPS name over a private route and stop on
 failure. A successful host fixture or Xtensa build alone cannot establish
 tailnet reachability. No live service, account, enrollment or physical
@@ -45,10 +45,31 @@ network trial this round. Manual sync remains the goal.
 | Kindle | PW5 and PW6 filesystem adapters. Check cross-device passage handoff, reflow, rejected display and restart. |
 | Integration | Manifests, SDK and native component feasibility, cross-host checks, CI, docs and all device access. Keep third-party code isolated from offline firmware. |
 
-Build the native dependency separately before selecting an enrollment
-or storage design. Keep protocol and card experiments on fixtures until
-transport and resource checks pass. The [device tracker](parity.md#x4-pro-evidence)
-records the installed build separately from proposed offline trials.
+**Installed offline.** The [daily build](parity.md#x4-pro-evidence)
+at `6192e41` includes the simplified shelf, a retry for time-only saves
+after an overlay, forward-only dictionary validation and numbered redraw
+and battery diagnostics. The physical board reopened a saved book.
+
+**Connected foundations.** The isolated [ESP32-S3 probe](../platforms/esp32/tailnet/README.md)
+linked MicroLink and ESP-TLS. QEMU exercised ten disconnected client
+lifecycles and real socket binding on a synthetic interface. The separate
+Rust host fixtures tested pinned direct and relay streams, expiry,
+cancellation and cleanup. The radio build rejects ordinary station
+connections to `ts.net`. No reader build includes a tunnel client.
+
+The [manual transfer API](../tools/koreader/kosync/HANDOFF.md) checks
+exact passages, consumes an explicit confirmation, rechecks the remote
+and verifies a publication. Simulated cards exercised [bounded EPUB staging](../platforms/esp32/src/sdcard/import.rs)
+and [X4 to Paperwhite round trips](../platforms/kindle/verify_handoff.py).
+Web requires a fresh comparison after competing or interrupted transfers.
+Manual changes and OPDS import are still unavailable on the physical X4.
+
+**Next decision.** Establish a safe, revocable identity independent of
+CrossPoint storage. Connect the native provider to the Rust adapter on
+a separately approved, isolated test tailnet. Verify the same HTTPS
+identity over direct and relay connections, an interrupted request,
+memory headroom and complete shutdown before considering a trial on
+the daily reader. Keep physical validation offline until then.
 
 ## Round twenty-five · Connected reading foundations and X4 Pro reliability · integrated
 
