@@ -5,6 +5,9 @@
 #[path = "support/card.rs"]
 mod card;
 
+#[path = "x4_dictionary/home.rs"]
+mod home;
+
 use card::{Card, EPUB};
 use sinopia_core::{
     Display, Frame, Input, PixelFormat,
