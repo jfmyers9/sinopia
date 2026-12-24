@@ -1,5 +1,5 @@
 //! Virtual X4 Pro panel assumption: clockwise rotation maps portrait (x, y)
-//! to native (799 - y, x). Physical controller orientation is unverified.
+//! to native (799 - y, x). The QY board uses a separate wire order.
 use sinopia_core::{Display, Frame, PixelFormat};
 use std::io;
 
@@ -86,7 +86,7 @@ impl<T: Transport> Display for Driver<T> {
 /// One 100-byte scratch row, no heap allocation. Each callback follows 800
 /// bit samples and can stop the transfer immediately by returning an error.
 pub fn scan<E>(frame: &Frame, write: impl FnMut(usize, &[u8]) -> Result<(), E>) -> Result<(), E> {
-    rows(frame, 0..WIDTH, write)
+    rows(frame, 0..WIDTH, false, write)
 }
 
 /// Send native rows 479 through 0 for bottom-up controllers. Each row
@@ -95,31 +95,44 @@ pub fn scan_reversed<E>(
     frame: &Frame,
     write: impl FnMut(usize, &[u8]) -> Result<(), E>,
 ) -> Result<(), E> {
-    rows(frame, (0..WIDTH).rev(), write)
+    rows(frame, (0..WIDTH).rev(), false, write)
+}
+
+/// QY UC8179 DTM2 on the X4 Pro. The gate order is already reversed by
+/// the controller. Wire row x runs from portrait y=0 to 799, MSB first.
+pub fn scan_qy<E>(
+    frame: &Frame,
+    write: impl FnMut(usize, &[u8]) -> Result<(), E>,
+) -> Result<(), E> {
+    rows(frame, 0..WIDTH, true, write)
 }
 
 fn rows<E>(
     frame: &Frame,
     order: impl Iterator<Item = usize>,
+    top_first: bool,
     mut write: impl FnMut(usize, &[u8]) -> Result<(), E>,
 ) -> Result<(), E> {
     debug_assert_eq!((frame.width(), frame.height()), (WIDTH, HEIGHT));
     debug_assert_eq!(frame.format(), PixelFormat::Mono1);
 
-    // Eight consecutive portrait rows supply one native byte. Visit groups
-    // bottom to top. Within a group the top pixel becomes the low bit, so
-    // native pixels still run MSB first with white encoded as one.
+    // Eight portrait rows supply one native byte. Pack the top pixel into
+    // the low bit, then choose the wire's byte and bit direction together.
     let (groups, _) = frame.pixels().as_chunks::<{ 8 * STRIDE }>();
     let mut row = [0u8; HEIGHT / 8];
     for x in order {
         let column = x / 8;
         let shift = 7 - x % 8;
-        for (out, group) in row.iter_mut().zip(groups.iter().rev()) {
+        for (i, group) in groups.iter().enumerate() {
             let mut packed = 0;
             for bit in 0..8 {
                 packed |= ((group[bit * STRIDE + column] >> shift) & 1) << bit;
             }
-            *out = packed;
+            if top_first {
+                row[i] = packed.reverse_bits();
+            } else {
+                row[HEIGHT / 8 - 1 - i] = packed;
+            }
         }
         write(x, &row)?;
     }

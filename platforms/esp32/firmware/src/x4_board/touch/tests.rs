@@ -134,12 +134,12 @@ fn probe_only_known_addresses_and_require_gt911_identity() {
 #[test]
 fn raw_corners_use_portrait_pixels_and_taps_need_an_acknowledged_release() {
     let mut touch = Touch::open().unwrap();
-    for (x, y, u, v) in [
-        (0, 0, 479, 799),
-        (0, 799, 479, 0),
-        (479, 0, 0, 799),
-        (479, 799, 0, 0),
-        (239, 637, 240, 162), // second shelf row
+    for (x, y) in [
+        (0, 0),
+        (0, 799),
+        (479, 0),
+        (479, 799),
+        (240, 162), // second shelf row
     ] {
         touch.bus.reads.clear();
         let before = touch.bus.clears;
@@ -147,7 +147,7 @@ fn raw_corners_use_portrait_pixels_and_taps_need_an_acknowledged_release() {
         assert_eq!(status(&mut touch, 1), None);
         assert_eq!(
             status(&mut touch, 0x80),
-            Some(Event::Touch(Gesture::Tap(u, v)))
+            Some(Event::Touch(Gesture::Tap(x, y)))
         );
         assert_eq!(touch.bus.reads, [STATUS, POINT, STATUS, STATUS]);
         assert_eq!(touch.bus.clears, before + 2);
@@ -163,13 +163,13 @@ fn hold_and_swipe_use_shared_classifier_and_elapsed_time() {
     assert_eq!(status(&mut touch, 0), None);
     assert_eq!(
         status(&mut touch, 0x80),
-        Some(Event::Touch(Gesture::Hold(179, 399)))
+        Some(Event::Touch(Gesture::Hold(300, 400)))
     );
     point(&mut touch, 30, 400);
     point(&mut touch, 300, 400);
     assert_eq!(
         status(&mut touch, 0x80),
-        Some(Event::Touch(Gesture::Swipe(Direction::Left)))
+        Some(Event::Touch(Gesture::Swipe(Direction::Right)))
     );
 }
 

@@ -117,12 +117,13 @@ fn probe_only_and_unknown_or_inconsistent_controller_never_initialize() {
 }
 
 #[test]
-fn full_update_uses_reversed_visible_rows_and_white_gate_padding() {
+fn full_update_uses_upright_portrait_columns_and_white_gate_padding() {
     let mut bus = Mock::default();
     let mut page = frame();
     page.clear();
     page.set_gray(479, 799, 0);
     page.set_gray(0, 0, 0);
+    page.set_gray(3, 18, 0);
     Panel::open(&mut bus, true)
         .unwrap()
         .unwrap()
@@ -141,12 +142,14 @@ fn full_update_uses_reversed_visible_rows_and_white_gate_padding() {
     assert_eq!(new.len(), 60_000);
     assert_eq!(new[0], 0x7f);
     assert_eq!(new[47_999], 0xfe);
-    assert!(
-        new[1..47_999]
-            .iter()
-            .chain(&new[48_000..])
-            .all(|&v| v == 0xff)
-    );
+    assert_eq!(new[302], 0xdf);
+    assert!(new[48_000..].iter().all(|&v| v == 0xff));
+    for (index, byte) in new[..48_000].iter().enumerate() {
+        for bit in 0..8 {
+            let (x, y) = (index / 100, index % 100 * 8 + bit);
+            assert_eq!(byte & (128 >> bit) != 0, page.gray_at(x, y) == 255);
+        }
+    }
     assert_eq!(bus.writes[9].1, vec![0xff; 60_000]);
     assert_eq!(bus.writes[13].1, [0x1f, 0x48]);
     assert_eq!(bus.writes[15].1, [0x14]);

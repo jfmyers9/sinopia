@@ -96,19 +96,8 @@ impl Touch {
         let clear = self.bus.write(&[0x81, 0x4e, 0]);
         read?;
         clear?;
-        if point {
-            let x = u16::from_le_bytes([report[2], report[3]]);
-            let y = u16::from_le_bytes([report[4], report[5]]);
-            // FreeInk swapXY + flipY yields native (y, 479-x). Invert
-            // Sinopia's clockwise scan (799-v, u). Reversed transmission
-            // order is a controller detail, not another coordinate flip.
-            let (Some(u), Some(v)) = (479u16.checked_sub(x), 799u16.checked_sub(y)) else {
-                self.contact = Contact::Blocked;
-                return Ok(None);
-            };
-            report[2..4].copy_from_slice(&u.to_le_bytes());
-            report[4..6].copy_from_slice(&v.to_le_bytes());
-        }
+        // QY DTM2 wire order already matches portrait (x, y). Contact
+        // checks the raw coordinates before classifying the release.
         Ok(self.contact.report(&report, now))
     }
 }

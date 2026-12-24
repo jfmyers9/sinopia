@@ -1,7 +1,7 @@
 //! Physical X4 Pro. Only the QY UC8179 signature documented by FreeInk
 //! 564922d is supported. See the board notes for hardware references.
 use sinopia_core::{Display, Frame, PixelFormat};
-use sinopia_esp32::x4::panel::scan_reversed;
+use sinopia_esp32::x4::panel::scan_qy;
 #[cfg(any(test, not(any(feature = "x4-inspect", feature = "x4-offline"))))]
 use sinopia_esp32::{
     waveshare::Button,
@@ -121,10 +121,10 @@ impl<B: Bus> Display for Panel<B> {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         self.wait(false, 100, "before write")?;
-        // Full refresh only. DTM2 is bottom-up, followed by 120 white
+        // Full refresh only. DTM2 uses portrait columns, followed by 120 white
         // padding rows. DTM1 is all white, even on subsequent page turns.
         self.0.command(0x13, &[])?;
-        scan_reversed(frame, |_, bytes| self.0.write(true, bytes))?;
+        scan_qy(frame, |_, bytes| self.0.write(true, bytes))?;
         const WHITE: [u8; 100] = [0xff; 100];
         for _ in 480..600 {
             self.0.write(true, &WHITE)?;
