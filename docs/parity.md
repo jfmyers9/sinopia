@@ -1,6 +1,10 @@
 # Feature parity by platform
 
-Round twenty-six · Installed X4 Pro build `6192e41` · `x4-fast` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-seven · Installed X4 Pro build `6192e41` · `x4-fast` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+
+**Round 27 is in progress.** Native approval and a read-only BookOrbit
+comparison are experimental. The installed offline profile has no network
+access. A simulated response cannot verify a live Tailscale route.
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
