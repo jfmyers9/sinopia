@@ -3,11 +3,13 @@
 In platforms/esp32/firmware with qemu-system-xtensa on PATH, run
     cargo +esp build --locked --release --features x4-persistent
     python3 -B qemu_persistent.py
+    python3 -B qemu_persistent.py --check-guard
 
 Uses the build's private ESP-IDF 5.5.5 tools. No external image or device
 arguments. Only the host prepares FAT, once, before starting either process.
 """
 
+import argparse
 from pathlib import Path
 import re
 import subprocess
@@ -59,7 +61,7 @@ def make_image(work):
         hex(OFFSET), "media.bin", hex(OFFSET + SIZE), "stamp.bin")
 
 
-def boot(work, number):
+def run_qemu(work, number):
     log = work / f"boot-{number}.log"
     log.touch()
     command = [
@@ -82,10 +84,43 @@ def boot(work, number):
                 process.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 process.kill()
-    lines = log.read_text(errors="replace").splitlines()
+    return log.read_text(errors="replace").splitlines()
+
+
+def check_guard(work):
+    # Start from a pristine slot. Even mounting wear levelling before the
+    # marker check may change the initial metadata on first access.
+    image = work / "flash.bin"
+    with image.open("r+b") as flash:
+        flash.seek(OFFSET)
+        before = flash.read(SIZE)
+        if flash.read(8) != b"x4-qemu\n":
+            raise SystemExit("Missing fixture stamp")
+        flash.seek(OFFSET + SIZE)
+        flash.write(b"bad-tag\n")
+    lines = run_qemu(work, "guard")
+    if [line for line in lines if line.startswith("SINOPIA ")] != [
+        "SINOPIA esp32s3 psram_bytes=8388608",
+        "SINOPIA FAIL missing virtual media marker",
+    ]:
+        raise SystemExit("Expected marker rejection\n" + "\n".join(lines[-50:]))
+    with image.open("rb") as flash:
+        flash.seek(OFFSET)
+        if flash.read(SIZE) != before:
+            raise SystemExit("Rejected virtual media was modified")
+    print("X4 guard PASS, rejected bad stamp and preserved the entire FAT partition")
+
+
+def boot(work, number):
+    lines = run_qemu(work, number)
     for line in lines:
-        if line.startswith(("SINOPIA ", "PERSIST ", "MEM ", "SD ", "BOOK ")):
+        if line.startswith(("SINOPIA ", "PERSIST ", "MEM ", "SD ", "BOOK ", "SHELF ")):
             print(line, flush=True)
+    shelves = [line for line in lines if line.startswith("SHELF ")]
+    if len(shelves) != (1 if number == 1 else 0) or (shelves and not re.fullmatch(
+        r"SHELF books=2 focus=0 sessions=0 turns=0 crc32=[a-f0-9]{8}", shelves[0]
+    )):
+        raise SystemExit(f"Unexpected initial shelf on boot {number}\n" + "\n".join(lines[-50:]))
     traces = [line for line in lines if line.startswith("PERSIST ")]
     expected = (f"PERSIST boot={number} id=9ad7e5a436520384 chapter=1 "
                 r"byte=628 size=25 turns=2 crc32=([a-f0-9]{8})")
@@ -95,15 +130,29 @@ def boot(work, number):
         "SINOPIA esp32s3 psram_bytes=8388608", f"SINOPIA PASS crc32={match[1]}"
     ] or any(line.startswith("SD ") for line in lines):
         raise SystemExit(f"Boot {number} did not complete as expected\n" + "\n".join(lines[-50:]))
+    # Sleep is the final probe on the reader task. The outer baseline and
+    # released samples belong to app_main and cannot catch a reader overflow.
+    stack = [int(value) for value in re.findall(
+        r"^MEM stage=sleep pool=internal .*stack_min_free=([0-9]+)$",
+        "\n".join(lines), re.MULTILINE
+    )]
+    if len(stack) != 1 or stack[0] < 4096:
+        raise SystemExit(f"Boot {number} lacks 4 KiB of measured reader stack headroom")
     return match[1]
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-guard", action="store_true",
+                        help="test a damaged fixture marker instead of the two reader boots")
+    args = parser.parse_args()
     if not BUILD.is_dir():
         raise SystemExit("Build the x4-persistent release first")
     with tempfile.TemporaryDirectory(prefix="x4-persistent-", dir=BUILD) as scratch:
         work = Path(scratch)
         make_image(work)
+        if args.check_guard:
+            return check_guard(work)
         first = boot(work, 1)
         with (work / "flash.bin").open("rb") as flash:
             flash.seek(OFFSET)
