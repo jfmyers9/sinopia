@@ -195,6 +195,36 @@ fn fifty_turns_and_ten_wakes_use_one_frame_and_bounded_cleanup() {
 }
 
 #[test]
+fn failed_sixth_turn_retries_full_then_resumes_the_fifty_turn_cadence() {
+    let mut panel = open();
+    panel.enable_differential();
+    let mut page = frame();
+    panel.present(&page).unwrap();
+    for turn in 1..=50 {
+        page.set_gray(turn, turn, 0);
+        if turn == 6 {
+            // The clean waveform and DTM1 copy finished but power-off
+            // failed. Neither that attempt nor a failed cleanup retry
+            // authorizes a differential transition.
+            panel.0.fault = Fault::Command(0x02);
+            panel.0.writes.clear();
+            assert!(panel.present_turn(&page).is_err());
+            panel.0.check_planes(false);
+            panel.0.writes.clear();
+            assert!(panel.present_turn(&page).is_err());
+            assert_eq!(panel.0.commands(), [0x02]);
+            panel.0.fault = Fault::None;
+        }
+        panel.0.writes.clear();
+        panel.present_turn(&page).unwrap();
+        if turn == 6 {
+            assert!(panel.0.commands().starts_with(&[0x02, 0x13, 0x10]));
+        }
+        panel.0.check_planes(turn % 6 != 0);
+    }
+}
+
+#[test]
 fn failed_turn_never_reuses_uncertain_ram_or_interrupts_busy() {
     let page = frame();
     for fault in [
