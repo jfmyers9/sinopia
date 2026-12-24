@@ -87,6 +87,23 @@ impl<T: Transport> Display for Driver<T> {
 /// bit samples and can stop the transfer immediately by returning an error.
 pub fn scan<E>(
     frame: &Frame,
+    write: impl FnMut(usize, &[u8]) -> Result<(), E>,
+) -> Result<(), E> {
+    rows(frame, 0..WIDTH, write)
+}
+
+/// Send native rows 479 through 0 for bottom-up controllers. Each row
+/// retains the same index and bit order as in [`scan`].
+pub fn scan_reversed<E>(
+    frame: &Frame,
+    write: impl FnMut(usize, &[u8]) -> Result<(), E>,
+) -> Result<(), E> {
+    rows(frame, (0..WIDTH).rev(), write)
+}
+
+fn rows<E>(
+    frame: &Frame,
+    order: impl Iterator<Item = usize>,
     mut write: impl FnMut(usize, &[u8]) -> Result<(), E>,
 ) -> Result<(), E> {
     debug_assert_eq!((frame.width(), frame.height()), (WIDTH, HEIGHT));
@@ -97,7 +114,7 @@ pub fn scan<E>(
     // native pixels still run MSB first with white encoded as one.
     let (groups, _) = frame.pixels().as_chunks::<{ 8 * STRIDE }>();
     let mut row = [0u8; HEIGHT / 8];
-    for x in 0..WIDTH {
+    for x in order {
         let column = x / 8;
         let shift = 7 - x % 8;
         for (out, group) in row.iter_mut().zip(groups.iter().rev()) {
@@ -168,6 +185,31 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn bottom_up_preserves_every_native_pixel_and_stops_on_error() {
+        let frame = crate::render_sample(|_| {}).unwrap();
+        let mut remaining = WIDTH;
+        scan_reversed::<()>(&frame, |y, row| {
+            remaining -= 1;
+            assert_eq!(y, remaining);
+            assert_eq!(row.len(), HEIGHT / 8);
+            for x in 0..HEIGHT {
+                let white = row[x / 8] & (0x80 >> (x % 8)) != 0;
+                assert_eq!(white, frame.gray_at(y, HEIGHT - 1 - x) == 255);
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(remaining, 0);
+        let mut count = 0;
+        let result = scan_reversed(&frame, |y, _| {
+            count += 1;
+            if y == 240 { Err(y) } else { Ok(()) }
+        });
+        assert_eq!(result, Err(240));
+        assert_eq!(count, 240);
     }
 
     #[test]
