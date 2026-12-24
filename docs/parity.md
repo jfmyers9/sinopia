@@ -1,6 +1,6 @@
 # Feature parity by platform
 
-Round twenty-five · Installed X4 Pro build `7d7fb87` · `x4-fast` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-six · Installed X4 Pro build `7d7fb87` · `x4-fast` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
@@ -48,6 +48,12 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+**Round 26 in progress.** Evaluate native Tailscale separately from
+simulated HTTPS and host-provided networking. The physical reader stays
+offline. Outstanding checks include the simplified shelf, 50 deliberate
+turns, cleanup clarity, ten Power cycles, frontlight persistence and
+overnight battery drain.
 
 **Library follow-up.** The updated daily reader replaces Find with the
 page number. A long press on a row or holding both page keys opens

@@ -24,6 +24,32 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round twenty-six · Native Tailscale foundations and offline daily reading
+
+Base `f23b663`. Keep the daily reader offline. The connected experiment
+must preserve the BookOrbit HTTPS name over a private route and stop on
+failure. A successful host fixture or Xtensa build alone cannot establish
+tailnet reachability. No live service, account, enrollment or physical
+network trial this round. Manual sync remains the goal.
+
+| Owner | Scope and acceptance |
+| --- | --- |
+| Networking | Firmware `x4_board/network.rs` and children. One pinned tunnel peer, verified hostname, no LAN fallback. Test direct and relay fixtures, cancellation and teardown. |
+| Hardware | Board `daily.rs`, input, display and offline trace checker. Separate measured timing, cleanup, battery and Power cycles from USB restarts and simulated results. |
+| Reader Experience | X4 `connect.rs` and children. Make reachability, one-use setup and cancellation clear on touch and keys. |
+| Library | ESP32 `sdcard.rs` and new import module. Stage bounded EPUB downloads on disposable cards. Check cancellation, validation, collisions and shelf visibility. |
+| KOReader | `tools/koreader/kosync`. Test confirmed manual transfer in both directions with synthetic senders, exact matches, stale checks and read-back. |
+| Reading Statistics | Device history, statistics and tests. Check 50 turns and ten cold sleeps with interruptions, retries and book changes. |
+| Dictionaries | Device lookup and dictionary tests. Bound repeated lookup work, cancellation and resume with large or damaged inputs. |
+| Web | Browser review and local fixtures. Recover from a competing reader or failed transfer without losing the passage. |
+| Kindle | PW5 and PW6 filesystem adapters. Check cross-device passage handoff, reflow, rejected display and restart. |
+| Integration | Manifests, SDK and native component feasibility, cross-host checks, CI, docs and all device access. Keep third-party code isolated from offline firmware. |
+
+Build the native dependency separately before selecting an enrollment
+or storage design. Keep protocol and card experiments on fixtures until
+transport and resource checks pass. The [device tracker](parity.md#x4-pro-evidence)
+records the installed build separately from proposed offline trials.
+
 ## Round twenty-five · Connected reading foundations and X4 Pro reliability · integrated
 
 Base `966817d`. All nine sessions started from `3e73e59`.
