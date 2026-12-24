@@ -3,6 +3,7 @@
 mod compare;
 pub use compare::{Comparison, compare_at, compare_at_cancellable};
 mod epub;
+pub mod manual;
 mod progress;
 pub use progress::{ProgressError, whole_book_fraction};
 mod restore;
@@ -73,7 +74,7 @@ pub struct Local {
 
 /// Supply only paired anchors for the exact file. A synthetic pair can be
 /// previewed and sent to the loopback fixture, never accepted into the reader.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Passage {
     pub position: ReadingPosition,
     pub pointer: String,

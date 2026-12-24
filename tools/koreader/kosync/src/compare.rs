@@ -73,6 +73,15 @@ impl<S: Sender, C: Fn() -> bool> Sender for Cancellable<S, C> {
     }
 }
 
+// Keep one-shot input events asserted across parser errors and cleanup.
+pub(super) fn latch(cancelled: impl Fn() -> bool) -> impl Fn() -> bool {
+    let latched = Cell::new(false);
+    move || {
+        latched.set(latched.get() || cancelled());
+        latched.get()
+    }
+}
+
 /// Like [compare_at], with cooperative cancellation before each sector,
 /// on both sides of the GET and during XPointer resolution. Share the
 /// cancellation signal with the sender to interrupt in-flight operations.
@@ -84,13 +93,7 @@ pub fn compare_at_cancellable<S: Sender>(
     password: &str,
     cancelled: impl Fn() -> bool,
 ) -> Result<Comparison, Error> {
-    // Keep even a one-shot input event asserted across parser error handling
-    // and the final cursor restore.
-    let latched = Cell::new(false);
-    let cancelled = || {
-        latched.set(latched.get() || cancelled());
-        latched.get()
-    };
+    let cancelled = latch(cancelled);
     if cancelled() {
         return Err(Error::Transport(TransportError::Cancelled));
     }

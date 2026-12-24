@@ -109,11 +109,11 @@ pub enum Service {
 
 pub struct Client<S> {
     sender: S,
-    service: Service,
+    pub(super) service: Service,
     base: String,
     headers: Headers,
     device: String,
-    device_id: String,
+    pub(super) device_id: String,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
