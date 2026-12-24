@@ -1,0 +1,183 @@
+//! X4 Pro only. Mode 0, MSB first. Use the same bounded GPIO clock for
+//! identification and data, avoiding a half-duplex bus handoff or DMA.
+use super::Bus;
+use esp_idf_sys::{self as sys, esp};
+use std::{io, thread, time::Duration};
+
+const SELECT: i32 = 13;
+const CLOCK: i32 = 12;
+const SDA: i32 = 11;
+const DC: i32 = 18;
+const RESET: i32 = 14;
+const BUSY_N: i32 = 6;
+const LEFT: i32 = 0;
+const RIGHT: i32 = 7;
+
+fn configure(mask: u64, output: bool, pull_up: bool) -> io::Result<()> {
+    let config = sys::gpio_config_t {
+        pin_bit_mask: mask,
+        mode: if output {
+            sys::gpio_mode_t_GPIO_MODE_OUTPUT
+        } else {
+            sys::gpio_mode_t_GPIO_MODE_INPUT
+        },
+        pull_up_en: if pull_up {
+            sys::gpio_pullup_t_GPIO_PULLUP_ENABLE
+        } else {
+            sys::gpio_pullup_t_GPIO_PULLUP_DISABLE
+        },
+        ..Default::default()
+    };
+    // SAFETY: IDF consumes config synchronously. Only the X4 display and
+    // two page contacts appear in these masks. GPIO0 remains an input.
+    unsafe { esp!(sys::gpio_config(&config)) }.map_err(io::Error::other)
+}
+
+fn write(pin: i32, high: bool) -> io::Result<()> {
+    // SAFETY: Valid output-capable GPIO. Also used to preload the output
+    // latch before enabling its driver (in particular active-low CS).
+    unsafe { esp!(sys::gpio_set_level(pin, high.into())) }.map_err(io::Error::other)
+}
+
+fn high(pin: i32) -> bool {
+    // SAFETY: Caller supplies a configured input.
+    unsafe { sys::gpio_get_level(pin) != 0 }
+}
+
+fn tick() {
+    // SAFETY: The ROM delay takes a fixed microsecond count, no pointers.
+    unsafe { sys::esp_rom_delay_us(1) }
+}
+
+pub(super) struct Pins {
+    rows: u8,
+}
+
+impl Pins {
+    pub(super) fn open() -> io::Result<Self> {
+        write(SELECT, true)?;
+        configure(1 << SELECT, true, false)?;
+        let pins = Self { rows: 0 };
+        // SAFETY: Release only the display reset latch retained across sleep.
+        unsafe { esp!(sys::gpio_hold_dis(RESET)) }.map_err(io::Error::other)?;
+        write(RESET, true)?;
+        write(CLOCK, false)?;
+        write(DC, false)?;
+        configure(
+            (1 << CLOCK) | (1 << DC) | (1 << RESET) | (1 << SDA),
+            true,
+            false,
+        )?;
+        configure(1 << BUSY_N, false, false)?;
+        Ok(pins)
+    }
+
+    pub(super) fn enable_keys(&self) -> io::Result<()> {
+        configure((1 << LEFT) | (1 << RIGHT), false, true)
+    }
+
+    pub(super) fn levels(&self) -> (bool, bool) {
+        (high(LEFT), high(RIGHT))
+    }
+
+    fn send(&self, byte: u8) -> io::Result<()> {
+        for bit in (0..8).rev() {
+            write(SDA, byte & (1 << bit) != 0)?;
+            tick();
+            write(CLOCK, true)?;
+            tick();
+            write(CLOCK, false)?;
+        }
+        Ok(())
+    }
+
+    fn transfer(&self, data: bool, bytes: &[u8], response: &mut [u8]) -> io::Result<()> {
+        write(DC, data)?;
+        write(SELECT, false)?;
+        let result: io::Result<()> = (|| {
+            tick();
+            for &byte in bytes {
+                self.send(byte)?;
+            }
+            if !response.is_empty() {
+                write(DC, true)?;
+                configure(1 << SDA, false, true)?;
+                for byte in response.iter_mut() {
+                    let mut value = 0;
+                    for _ in 0..8 {
+                        tick();
+                        value = (value << 1) | u8::from(high(SDA));
+                        write(CLOCK, true)?;
+                        tick();
+                        write(CLOCK, false)?;
+                    }
+                    *byte = value;
+                }
+            }
+            Ok(())
+        })();
+        let deselect = write(SELECT, true);
+        result?;
+        deselect?;
+        if !response.is_empty() {
+            configure(1 << SDA, true, false)?;
+        }
+        Ok(())
+    }
+}
+
+impl Bus for Pins {
+    fn reset(&mut self, high_ms: u32, low_ms: u32, settle_ms: u32) -> io::Result<()> {
+        for (high, ms) in [(true, high_ms), (false, low_ms), (true, settle_ms)] {
+            write(RESET, high)?;
+            self.delay(ms);
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, command: u8, bytes: &mut [u8]) -> io::Result<()> {
+        self.transfer(false, &[command], bytes)
+    }
+
+    fn write(&mut self, data: bool, bytes: &[u8]) -> io::Result<()> {
+        self.transfer(data, bytes, &mut [])?;
+        if bytes.len() == 100 {
+            self.rows += 1;
+            if self.rows == 32 {
+                self.rows = 0;
+                self.delay(10); // yield between bursts while the panel is idle
+            }
+        }
+        Ok(())
+    }
+
+    fn busy(&self) -> bool {
+        !high(BUSY_N)
+    }
+
+    fn delay(&mut self, ms: u32) {
+        if ms < 10 {
+            // SAFETY: Sub-tick delays for probe pulses and refresh assertion.
+            unsafe { sys::esp_rom_delay_us(ms * 1000) }
+        } else {
+            thread::sleep(Duration::from_millis(ms.into()));
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        // SAFETY: The ESP monotonic timer is available after app_main.
+        unsafe { sys::esp_timer_get_time() as u64 / 1000 }
+    }
+}
+
+impl Drop for Pins {
+    fn drop(&mut self) {
+        let _ = write(SELECT, true);
+        let _ = configure(1 << SELECT, false, true);
+        let _ = configure(
+            (1 << CLOCK) | (1 << SDA) | (1 << DC) | (1 << RESET),
+            false,
+            false,
+        );
+    }
+}
