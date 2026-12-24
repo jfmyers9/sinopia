@@ -7,8 +7,8 @@
 //! after five idle minutes. Visible turns and returns to reading renew it.
 //! If writing fails we keep the current book in memory and retry at the
 //! next checkpoint. A pending turn also retries on a repeated acknowledgement
-//! or return from a shelf or settings panel. Time-only deltas wait for a
-//! normal checkpoint.
+//! or return from a shelf or settings panel. A failed suspend checkpoint
+//! gets one retry on resume even if only elapsed time changed.
 //! Unsaved data cannot follow a switch to another book.
 //! On suspend or close after activity, recheck the last known publication.
 //! Repair a lost publication while the cumulative counters are still in RAM.
@@ -128,6 +128,7 @@ pub(super) struct Tracker {
     session: Option<Session>,
     before: Counts,
     checkpoint: Checkpoint,
+    retry_suspend: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -156,6 +157,7 @@ impl Tracker {
             session: None,
             before: Counts::default(),
             checkpoint: Checkpoint::Unread,
+            retry_suspend: false,
         }
     }
 
@@ -173,6 +175,7 @@ impl Tracker {
             // A switch without Close can still save time already settled by
             // a jump or reflow. The new clock cannot measure the old tail.
             self.flush(Cause::Open);
+            self.retry_suspend = false;
             if reopen {
                 self.before = self.counts();
             } else {
@@ -205,6 +208,9 @@ impl Tracker {
         };
         if checkpoint {
             self.flush(reading.cause);
+            if reading.cause == Cause::Suspend {
+                self.retry_suspend = !self.saved();
+            }
         }
     }
 
@@ -243,6 +249,11 @@ impl Tracker {
         };
         let counts = self.counts();
         let returning = matches!(cause, Cause::Shown | Cause::Resume);
+        // Storage may have recovered during a menu visit. Retry the
+        // failed suspension once, without turning repeated wake notices
+        // into checkpoints for newly accrued time.
+        let retry = cause == Cause::Resume && std::mem::take(&mut self.retry_suspend);
+        let turn_only = returning && !retry;
         if counts.sessions == 0 && !returning {
             return;
         }
@@ -251,7 +262,7 @@ impl Tracker {
             // repair even if the counters have not advanced.
             if counts != self.before && matches!(cause, Cause::Suspend | Cause::Close) {
                 self.checkpoint = Checkpoint::Verify(last);
-            } else if counts == last || (returning && counts.turns == last.turns) {
+            } else if counts == last || (turn_only && counts.turns == last.turns) {
                 return;
             }
         }
@@ -265,9 +276,9 @@ impl Tracker {
                 self.checkpoint = Checkpoint::Known(disk);
                 return;
             }
-            // No extra rotation for time alone on wake. Never overwrite
-            // a newer publication when retrying a failed verification.
-            if (returning && counts.turns == disk.turns)
+            // Never overwrite a newer publication when retrying a
+            // failed verification.
+            if (turn_only && counts.turns == disk.turns)
                 || disk.sessions > last.sessions
                 || disk.turns > last.turns
                 || disk.active_ms > last.active_ms
@@ -285,7 +296,7 @@ impl Tracker {
             }
             // A quick wake may recover saved history before this opening
             // earns any time. Leave that publication and its backup intact.
-            if counts.sessions == 0 || (returning && counts.turns == 0) {
+            if counts.sessions == 0 || (turn_only && counts.turns == 0) {
                 return;
             }
             // Create storage only for the initial publication. Subsequent
@@ -455,6 +466,111 @@ mod tests {
         check(&tracker, 1, 1, 6_750);
         assert_eq!(fs::read(&backup).unwrap(), prior);
         check(&card.open(id, 628), 1, 1, 6_750);
+    }
+
+    #[test]
+    fn review_return_retries_a_failed_time_checkpoint_once_before_power_loss() {
+        use Cause::*;
+        for prior_turn in [false, true] {
+            let card = Card::new();
+            let id = book("Checking progress");
+            let path = card.path(id);
+            let stage = path.with_extension("new");
+            let mut reader = card.open(id, 0);
+            let page = u64::from(prior_turn);
+            if prior_turn {
+                send(&mut reader, id, Turn, 500, page);
+            }
+            fs::create_dir_all(&stage).unwrap();
+            send(&mut reader, id, Suspend, 2_000, page);
+            assert!(!reader.saved());
+            fs::remove_dir(&stage).unwrap();
+            send(&mut reader, id, Resume, 902_000, page);
+            assert!(reader.saved());
+            check(&reader, 1, page, 2_000);
+
+            // A duplicate notification while visible may settle time in
+            // RAM, but must not schedule another write on every redraw.
+            let backup = path.with_extension("bak");
+            let previous = fs::read(&backup).ok();
+            for retry in 1..=100 {
+                send(&mut reader, id, Resume, 902_000 + retry, page);
+            }
+            check(&reader, 1, page, 2_100);
+            drop(reader); // Abrupt loss of RAM before another checkpoint.
+            check(&card.open(id, page), 1, page, 2_000);
+            assert_eq!(fs::read(backup).ok(), previous);
+        }
+    }
+
+    #[test]
+    fn repeated_reviews_and_power_sleep_publish_each_visible_interval_once() {
+        use Cause::*;
+        let card = Card::new();
+        let id = book("Offline comparison");
+        let path = card.path(id);
+        let stage = path.with_extension("new");
+        let backup = path.with_extension("bak");
+
+        for boot in 0..10 {
+            let mut reader = card.open(id, boot * 10 * 42);
+            check(&reader, boot, boot * 10, boot * 12_500);
+            for review in 0..10 {
+                let turn = boot * 10 + review + 1;
+                let page = turn * 42;
+                let start = review * 1_000_000;
+                let block_turn = turn % 5 == 0;
+                let block_time = turn % 5 == 2;
+                if block_turn {
+                    fs::create_dir(&stage).unwrap();
+                }
+                send(&mut reader, id, Turn, start + 1_000, page);
+                assert_eq!(reader.saved(), !block_turn);
+                let preceding = fs::read(&path).unwrap();
+                if block_time {
+                    fs::create_dir(&stage).unwrap();
+                }
+
+                // Alternate a menu directly over the page and a menu
+                // covering an already hidden page. A review never moves
+                // the local anchor. Its network wait exceeds the idle cap.
+                let covered = review % 2 == 0;
+                if covered {
+                    send(&mut reader, id, Hidden, start + 1_250, page);
+                }
+                send(&mut reader, id, Suspend, start + 1_250, page);
+                check(&reader, boot + 1, turn, turn * 1_250);
+                if block_turn || block_time {
+                    assert!(!reader.saved());
+                    assert_eq!(fs::read(&path).unwrap(), preceding);
+                    fs::remove_dir(&stage).unwrap();
+                }
+
+                let end = start + 1_000_000;
+                if review == 9 {
+                    // Power from review closes while suspended. Only
+                    // Close can retry the last blocked turn before boot.
+                    send(&mut reader, id, Close, end, page);
+                } else {
+                    if covered {
+                        send(&mut reader, id, Resume, end - 60_000, page);
+                        send(&mut reader, id, Shown, end, page);
+                    } else {
+                        send(&mut reader, id, Resume, end, page);
+                    }
+                    send(&mut reader, id, Turn, end, page); // Replayed acknowledgement.
+                }
+                assert!(reader.saved());
+                check(&reader, boot + 1, turn, turn * 1_250);
+                assert_eq!(saved_totals(&card.0, id).unwrap(), Some(reader.totals()));
+                // Exactly one rotation since the turn attempt, including
+                // any retry. A duplicate write would replace this backup.
+                assert_eq!(fs::read(&backup).unwrap(), preceding);
+                assert!(!stage.exists());
+            }
+        }
+        check(&card.open(id, 4_200), 10, 100, 125_000);
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 2);
     }
 
     #[test]
@@ -978,9 +1094,13 @@ mod tests {
 
         fs::rename(&offline, directory).unwrap();
         send(&mut tracker, id, Resume, 60_500, 10);
+        assert!(tracker.saved());
+        check(&card.open(id, 10), 1, 1, 800);
+        assert_eq!(fs::read(path.with_extension("bak")).unwrap(), committed);
+        let recovered = fs::read(&path).unwrap();
         send(&mut tracker, id, Turn, 61_250, 20);
         assert!(tracker.saved());
-        assert_eq!(fs::read(path.with_extension("bak")).unwrap(), committed);
+        assert_eq!(fs::read(path.with_extension("bak")).unwrap(), recovered);
         check(&card.open(id, 20), 1, 2, 1_550);
     }
 
