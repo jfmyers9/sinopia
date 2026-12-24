@@ -414,8 +414,22 @@ impl IndexCursor {
         let needed = (self.length - self.at).min(MAX_RECORD_BYTES as u32);
         if self.at < self.start || self.at + needed > self.end {
             let len = (self.length - self.at).min(READ_BUFFER as u32);
+            // Keep a partial record in the existing buffer. During validation
+            // this avoids seeking backwards on FAT at every refill. A sparse
+            // lookup can jump outside the window and must then start fresh.
+            let retained = if (self.start..self.end).contains(&self.at) {
+                let begin = (self.at - self.start) as usize;
+                let end = (self.end - self.start) as usize;
+                self.bytes.copy_within(begin..end, 0);
+                self.end - self.at
+            } else {
+                0
+            };
             source
-                .read_exact_at(u64::from(self.at), &mut self.bytes[..len as usize])
+                .read_exact_at(
+                    u64::from(self.at + retained),
+                    &mut self.bytes[retained as usize..len as usize],
+                )
                 .map_err(|_| LookupError::Io)?;
             self.start = self.at;
             self.end = self.at + len;
@@ -466,6 +480,8 @@ mod tests {
     struct Counted<'a> {
         bytes: &'a [u8],
         reads: Cell<usize>,
+        requested: Cell<usize>,
+        nonsequential: Cell<bool>,
         fail_on: Option<usize>,
     }
 
@@ -474,6 +490,8 @@ mod tests {
             Self {
                 bytes,
                 reads: Cell::new(0),
+                requested: Cell::new(0),
+                nonsequential: Cell::new(false),
                 fail_on: None,
             }
         }
@@ -488,6 +506,10 @@ mod tests {
 
         fn read_exact_at(&self, pos: u64, buf: &mut [u8]) -> Result<(), Self::Error> {
             self.reads.set(self.reads.get() + 1);
+            if pos != self.requested.get() as u64 {
+                self.nonsequential.set(true);
+            }
+            self.requested.set(self.requested.get() + buf.len());
             assert!(buf.len() <= READ_BUFFER);
             if self.fail_on == Some(self.reads.get()) {
                 return Err(LookupError::Io);
@@ -616,6 +638,36 @@ mod tests {
         assert_eq!(dict.lookup("Reader’s"), Err(LookupError::Definition));
         assert_eq!(dict.lookup("reader’s"), Err(LookupError::Definition));
         assert_eq!(dict.lookup("Reader's").unwrap().as_deref(), Some("A"));
+    }
+
+    #[test]
+    fn device_batches_validate_in_one_forward_pass() {
+        // Match the mounted X4 fixture's key width, then force maximum
+        // length records across the buffer and checkpoint boundaries.
+        for (width, count) in [(10, 65_537), (MAX_WORD_BYTES, 8193)] {
+            let word = "w".repeat(width);
+            let mut entry = Vec::new();
+            record(&mut entry, word.as_bytes(), 0, 1);
+            let index = entry.repeat(count);
+            let meta = ifo(count, index.len());
+            let mut job =
+                StarDict::begin_open(meta.as_bytes(), Counted::new(&index), &b"A"[..], 16 * 1024)
+                    .unwrap();
+            let mut peak = 0;
+            while job.remaining() > 0 {
+                let before = job.index.requested.get();
+                let remaining = job.remaining();
+                assert_eq!(job.step(64), Ok(remaining <= 64));
+                assert_eq!(job.remaining(), remaining.saturating_sub(64));
+                peak = peak.max(job.index.requested.get() - before);
+            }
+            // Each poll can consume at most 64 records plus one read ahead.
+            assert!(peak <= 64 * entry.len() + READ_BUFFER);
+            assert_eq!(job.index.requested.get(), index.len());
+            assert!(!job.index.nonsequential.get());
+            let dict = job.finish().unwrap();
+            assert_eq!(dict.lookup(&word).unwrap().as_deref(), Some("A"));
+        }
     }
 
     #[test]
