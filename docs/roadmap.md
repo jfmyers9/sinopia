@@ -24,6 +24,32 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round twenty · X4 Pro bring-up and persistent firmware · in progress
+
+Baseline `01e0da7`. Prove that an offline reading session survives
+two separate S3 boots. Exercise an EPUB, page turn, type change, library
+and saved passage on writable virtual media. In parallel, prepare a
+separate physical board adapter and establish a CrossPoint recovery path.
+Keep the pin-free diagnostic and Waveshare builds separate.
+
+| Owner | Assignment and acceptance |
+| --- | --- |
+| Hardware | Firmware entry point, manifest, physical X4 Pro board modules and board notes. Compile an opt-in display and page-key loop using verified board data, with bounded failures. |
+| Library | Firmware `src/persistent.rs` and submodules, virtual partition and QEMU persistence runner. Mount a disposable filesystem, read a local EPUB, persist changes and prove a second boot. |
+| Reader Experience | ESP32 `src/x4.rs` and `src/x4/` application startup and interactive controls. Exercise local shelf discovery, input and restart using existing SD policy. |
+| Reading Statistics | Device history, SD accounting and statistics tests. Check cold restart, interrupted saves and failed presentation without double counting. |
+| Dictionaries | Device lexicon and dictionary tools. Verify constrained lookup and recovery across restarts. |
+| KOReader | Desktop manual review and KOSync. Use seekable input with bounded memory and check interrupted or changed files. |
+| Networking | Shared OPDS and embedded transport boundaries. Test constrained responses and cancellation without a live service. |
+| Web | Browser startup and persistence. Verify the same offline passage after restart with failed storage operations. |
+| Kindle | Filesystem startup and recovery. Check offline reopen and damaged or replaced files. |
+| Integration | Physical device and backup access, recovery checks, cross-host evidence, final firmware integration, workspace, CI and docs. |
+
+Hardware supplies the firmware build switches. Library supplies
+`persistent::run() -> crate::Result<u32>` under `x4-persistent`.
+Specialists use host, build and emulated targets only. Physical writes
+require a separate decision after review of the actual recovery options.
+
 ## Round nineteen · Shared application architecture and X4 Pro foundations · integrated
 
 Baseline `0f0d53c`. Shared interface `98b34bc`. Integrated implementation

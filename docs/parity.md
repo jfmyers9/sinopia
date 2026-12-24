@@ -1,6 +1,10 @@
 # Feature parity by platform
 
-Round nineteen · implementation `1edc0da` · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty in progress · baseline `01e0da7` · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+
+Round twenty tracks persistent S3 restart, board build, recovery and
+physical testing separately. The results below describe round nineteen
+until the new checks complete.
 
 **Web, Desktop folders and all four device profiles share Rust decisions
 for opening books and returning to the shelf.** The [application guide](architecture.md#application-navigation)
