@@ -131,12 +131,11 @@ uses WASM for location decisions and a same-origin transport. Its extra
 MD5 dependency implements the KOReader wire format. It stays out of
 the portable crates. Neither the device adapters nor firmware gain HTTP.
 
-Host sync can retain up to 64 MiB of EPUB bytes. Computing the local
-fraction and validating a preview each require a whole-book pass. Review
-can decode individual chapters for restore and undo. File comparisons
-use an 8 KiB buffer. These figures exclude decoding, fonts, frames, HTTP
-and OS buffers. The host can cancel between requests. Local parsing is
-synchronous. Keep one writer per book across manual and automatic tools.
+Automatic host sessions can retain up to 64 MiB of EPUB bytes. Manual
+review keeps an open file and checks it in 512-byte reads. Both modes can
+require several whole-book passes. These limits exclude decoding, fonts,
+frames, HTTP and OS buffers. Keep one writer per book across manual and
+automatic tools.
 
 `View::render` writes into one reusable frame. `Frame::new` defaults to
 Gray8, one byte per pixel with black at 0 and white at 255. For the X4 Pro,
@@ -666,6 +665,21 @@ the card's committed state. The [comparison procedure](simulator.md#try-sleep-an
 separates these cases. The S3 diagnostic exercises no SD bus, actual
 power transitions or GPIO.
 
+The [two-boot replay](../platforms/esp32/README.md#persistent-virtual-reader)
+uses `App::open` on a mounted FAT volume. A new card starts on the shelf
+without recording a reading session. With a valid saved book, startup
+opens that book and presents the saved passage first. Two independent
+Xtensa processes share only the disposable flash image. The mount requires
+a fixture marker and never formats the volume. This tests the filesystem
+boundary without modeling an SD controller or a power cut during a write.
+
+The [physical adapter](../platforms/esp32/README.md#physical-x4-pro)
+has separate probe and display builds. Only the latter can issue a refresh,
+after two matching panel reads. It uses a bundled book, page keys and a
+reversed row scan with controller padding. A completed refresh and power-off
+acknowledge the page. Persistent media and the physical display have yet to
+run together on this board.
+
 ### Connect on a virtual card
 
 The desktop package enables `window` and `networking` by default so the
@@ -692,19 +706,17 @@ one package at a time. The field editor limits search to 32 bytes,
 server addresses to 160, usernames to 256 and passwords to 512. The host
 forwards text only while editing and masks password fields.
 The [review session](../platforms/desktop/examples/sync/session.rs)
-is shared by the CLI and simulator. It can retain the entire EPUB
-(up to 64 MiB) and map on the computer. The host rechecks the input
-files and server record before a change. A closing window signals
-transport cancellation. Filesystem scans and blocking requests can delay
-shutdown. The review still assumes one writer per card.
+is shared by the CLI and simulator. [Manual review](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review)
+checks file identity and a full checksum before changes. It polls for
+cancellation between reads. FAT uses embedded EPUB limits, including
+64 KiB per collected chapter for optional TSV maps. Blocking I/O and
+repeated scans can delay shutdown. A file handle and checksum detect
+ordinary edits but cannot prevent concurrent writes.
 
-The [seekable review API](../tools/koreader/kosync/HANDOFF.md#seekable-sd-review)
-can instead use immutable storage with 512-byte reads, embedded EPUB
-limits and cancellation checks. The [integration test](../platforms/desktop/tests/connected_statistics.rs)
+The [integration test](../platforms/desktop/tests/connected_statistics.rs)
 restores a passage to a virtual card, opens the shared X4 application,
-rejects a wake and a turn, and checks undo after shutdown. The interactive
-BookOrbit review still uses a host snapshot. Native networking and a
-stable on-device file snapshot remain future work.
+rejects a wake and a turn, and checks undo after shutdown. The host still
+provides transport. Firmware has no native networking.
 
 ## Kindle simulator
 
@@ -822,17 +834,18 @@ implementations.
    [FBInk](https://github.com/NiLuJe/FBInk) for presentation, including its
    licensing and packaging requirements before distribution. Verify screen
    dimensions, an explicit refresh, clean exit and normal KOReader launch.
-3. **Daily-use X4 Pro last.** Confirm the actual panel and board revision.
+3. **X4 Pro recovery and display.** Confirm the actual panel and board revision.
    [X4 Pro hardware notes](https://github.com/tuya/TuyaOpen/blob/master/boards/ESP32/XTEINK_X4_PRO/board_config.h)
    describe multiple controllers. [Rustmix X4](https://github.com/aimindseye/rustmix-x4-firmware)
    targets the C3. Do not assume its pins or partition layout apply to the Pro.
-   Before writing anything, document bootloader access and security state,
-   save the original flash and SD contents, verify repeat reads, and prove
-   recovery on equivalent spare hardware. Inspect the actual partition table
-   for two adequately sized app slots, OTA metadata and bootloader rollback
-   support. [ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)
-   describes those prerequisites. Until recovery is verified, keep testing
-   on the ESP32-S3 reader.
+   Only the main session handles the physical reader, one operation at
+   a time. Before any write, check bootloader access, security state,
+   [matching backups](../platforms/esp32/README.md#crosspoint-recovery-check),
+   the separate SD backup and explicit permission. Rehearse recovery on
+   equivalent spare hardware when available. If only a virtual rehearsal
+   is possible, record that physical recovery is unproven. Two slots and
+   an OTA selector alone do not establish automatic rollback. Review the
+   actual bootloader against the [ESP-IDF OTA prerequisites](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html).
 
 The desktop profiles use the published [Waveshare ESP32-S3-ePaper-3.97 dimensions](https://www.waveshare.com/product/esp32-s3-epaper-3.97.htm)
 and reference [Paperwhite dimensions](https://github.com/dmellok/eink-screens).

@@ -24,13 +24,15 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round twenty · X4 Pro bring-up and persistent firmware · in progress
+## Round twenty · X4 Pro bring-up and persistent firmware · integrated
 
-Baseline `01e0da7`. Prove that an offline reading session survives
-two separate S3 boots. Exercise an EPUB, page turn, type change, library
-and saved passage on writable virtual media. In parallel, prepare a
-separate physical board adapter and establish a CrossPoint recovery path.
-Keep the pin-free diagnostic and Waveshare builds separate.
+Baseline `01e0da7`. Session base `b72c022`. Integrated implementation
+`2604463`. Two independent S3 boots and the desktop simulator showed
+the same page after a key turn, tap and type change. The first boot
+started on a clean shelf and selected the second EPUB. The second
+restored the book from virtual FAT. A cold open left only 96 bytes on
+the original stack, so the reader now runs on a dedicated 48 KiB stack
+with a test for at least 4 KiB of headroom.
 
 | Owner | Assignment and acceptance |
 | --- | --- |
@@ -45,10 +47,24 @@ Keep the pin-free diagnostic and Waveshare builds separate.
 | Kindle | Filesystem startup and recovery. Check offline reopen and damaged or replaced files. |
 | Integration | Exclusive device and backup access, recovery checks, `x4/panel.rs` reverse scan for Hardware, cross-host evidence, final firmware integration, workspace, CI and docs. |
 
-Hardware supplies the firmware build switches. Library supplies
-`persistent::run() -> crate::Result<u32>` under `x4-persistent`.
-Specialists use host, build and emulated targets only. Physical writes
-require a separate decision after review of the actual recovery options.
+**Integrated checks.** The host tests also cover history repair across
+five processes, interrupted dictionary installation, bounded OPDS reads
+and manual sync against an open EPUB. Web can save the reader for offline
+startup. Kindle checks the saved passage before showing a book. The
+Waveshare build and pin-free seven-step diagnostic remain separate.
+
+**Physical boundary.** The [probe and display builds](../platforms/esp32/README.md#physical-x4-pro)
+both rejected the missing panel under emulation. The [recovery check](../platforms/esp32/README.md#crosspoint-recovery-check)
+matched two full device reads and the installed CrossPoint build.
+The app swap and restore ran on a disposable image. Only the main
+session can access the device, with separate approval before writing.
+See the [evidence tracker](parity.md#x4-pro-evidence).
+
+**Next on the X4 Pro.** Protect the SD data and confirm the recovery
+plan. Verify the actual controller, first page, physical page keys and
+return to CrossPoint. Then connect the mounted-card reader to the board,
+starting with read-only discovery and a disposable card for save tests.
+Retain offline startup and manual BookOrbit sync as the MVP policy.
 
 ## Round nineteen · Shared application architecture and X4 Pro foundations · integrated
 

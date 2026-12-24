@@ -198,17 +198,76 @@ The last step rejects acknowledgement after transfer.
 The release run used one 48,000-byte PSRAM frame. Peak heap deltas
 from the post-boot baseline were 14,728 bytes internal and 92,168 bytes
 external. Both pools returned to baseline. The 32 KiB main task stack
-had 12,520 bytes minimum unused. These numbers exclude boot allocations,
+had 11,928 bytes minimum unused. These numbers exclude boot allocations,
 physical peripheral drivers, card I/O and networking. They cover this
 sample only. This flash-only replay has no persistent save.
 
 **Do not flash this image to an X4 Pro.** Verify the board revision,
 panel controller and orientation, touch axes, rail sequencing, boot
 straps, security state and actual partitions first. Follow the
-[recovery plan](../../docs/architecture.md#next-hardware-tests) to
-confirm bootloader access, compare repeat backups of original flash and
-SD data, and demonstrate restoration on a matching spare before any
-device write. The QEMU partition layout provides no OTA rollback.
+[recovery plan](../../docs/architecture.md#next-hardware-tests) and
+the [offline checks](#crosspoint-recovery-check). The QEMU partition
+layout provides no OTA rollback.
+
+### Persistent virtual reader
+
+From the firmware directory with the same environment, use a separate
+build for the [two-boot test](firmware/qemu_persistent.py). The runner
+creates a disposable 16 MiB virtual flash, including a 1 MiB wear-levelled
+FAT volume. It accepts no device or external image path. **Never flash
+this build or its partition table.**
+
+```sh
+cargo +esp build --locked --offline --release --features x4-persistent
+python3 -B qemu_persistent.py --check-guard
+python3 -B qemu_persistent.py > target/persistent.log
+cd ../../..
+cargo build --locked -p sinopia --example simulator
+python3 -B tests/conformance/x4_power.py --persistent-log platforms/esp32/firmware/target/persistent.log
+```
+
+The guard check corrupts the fixture marker and requires the entire FAT
+partition to remain unchanged. The first boot starts with two books and
+zero sessions. It selects the second book, turns by key and tap, enlarges
+the type, visits the shelf and suspends. A fresh process opens the same
+volume without reformatting. Its first page must match the one saved.
+The last command independently repacks the desktop simulator's pixels
+and compares both boot records with the host. For *The Tide Clock* the
+saved chapter index is 1, byte 628, size 25, turns 2 and panel CRC
+`4cd460d0`.
+
+For this sample, peak increases from the post-boot baseline were 66,176
+bytes of internal heap and 126,640 bytes of PSRAM. The dedicated 48 KiB
+reader stack had at least 15,856 bytes free. The runner rejects less
+than 4 KiB free on either boot. This measures an orderly restart on
+emulated flash. Physical SD, power loss during a write, drivers and
+networking remain outside the measurement.
+
+### CrossPoint recovery check
+
+Only the main session may access the reader. Keep flash images, settings,
+credentials and the SD backup outside the repository in private storage.
+After two independent reads, compare them with the exact installed
+CrossPoint build. Run from the repository root with the two backup paths
+and the directory holding `bootloader.bin`, `partitions.bin` and
+`firmware.bin`.
+
+```sh
+python3 -B platforms/esp32/firmware/check_recovery.py "$FIRST" "$SECOND" "$CROSSPOINT_BUILD"
+```
+
+The [checker](firmware/check_recovery.py) reads files only. It recognizes
+one 16 MiB layout with two 0x640000-byte app slots and an initial app0
+selector. It checks both complete reads, the partition table, selector,
+bootloader and installed application. Add `--candidate "$APP_BIN"` to
+simulate an app-only replacement and restore in memory, with 4 KiB sector
+erases. It rejects a candidate larger than the installed app and compares
+every byte of the restored slot, including the final sector's unused tail.
+This checks byte preservation only. It cannot establish that a candidate
+is appropriate for the board. Investigate any discrepancy before continuing.
+A match leaves SD data (including hidden `.crosspoint/`), automatic rollback
+and physical restoration unverified. See the [hardware test plan](../../docs/architecture.md#next-hardware-tests)
+before considering a separately authorized device write.
 
 ## Physical X4 Pro
 

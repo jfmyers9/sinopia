@@ -57,6 +57,11 @@ python3 -B tests/conformance/x4_power.py -v --uart \
 For a window replay, add `--demo 'swipe:left sleep right wake left'`
 to the simulator command and use a fresh `--root` for the sample.
 
+For a cold restart, the same test turns two pages, enlarges the type
+and reopens the card in a new process. The [persistent firmware replay](../platforms/esp32/README.md#persistent-virtual-reader)
+compares the restored page and history with two independent Xtensa boots.
+It uses a disposable virtual filesystem and requires no physical reader.
+
 ## Touch controls
 
 Use a finger or the primary mouse button. A gesture takes effect on
