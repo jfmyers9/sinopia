@@ -145,13 +145,25 @@ impl Profile {
             .frame(self.width, self.height)
             .map_err(Error::Frame)?;
         let book = Publication::with_limits(source, limits.epub).map_err(Error::Book)?;
+        let id = book.book_id();
+        let saved = host.load(id).map_err(Error::Store)?;
+        let size = host
+            .load_size(id)
+            .map_err(Error::Store)?
+            .unwrap_or(self.font_size);
+        let mut screen = self
+            .size_only(&Rc::new(book), font, &frame, size)
+            .map_err(Error::Book)?;
+        if let Some(position) = saved {
+            screen.restore(position).map_err(Error::Book)?;
+        }
         let context = Context {
             host,
             #[cfg(feature = "filesystem")]
             library: None,
         };
-        self.read(
-            book,
+        Self::read(
+            screen,
             font,
             &mut frame,
             display,
@@ -182,43 +194,17 @@ impl Profile {
         }
     }
 
-    // The filesystem shelf hands over its frame and the publication whose
-    // identity it just checked. Leave subsequent commands for the shelf.
-    fn read<'a, D: Display, H: Host>(
-        self,
-        book: Publication<'a>,
-        font: &'a [u8],
+    // Startup has validated the selected copy and restored its screen.
+    // Never retry another copy after presenting or consuming input.
+    fn read<D: Display, H: Host>(
+        mut screen: ReaderScreen<'_>,
+        font: &[u8],
         frame: &mut Frame,
         display: &mut D,
         mut context: Context<'_, H>,
         mut inputs: impl Iterator<Item = Event>,
     ) -> Result<(ReadingPosition, End), Error<D::Error, H::Error>> {
-        let id = book.book_id();
-        let saved = context.host.load(id).map_err(Error::Store)?;
-        let size = context
-            .host
-            .load_size(id)
-            .map_err(Error::Store)?
-            .unwrap_or(self.font_size);
-        let book = Rc::new(book);
-        #[cfg(feature = "filesystem")]
-        let fonts = sinopia_device::typography::Fonts(font);
-        #[cfg(feature = "filesystem")]
-        let screen = match &context.library {
-            Some(library) => {
-                let settings = sinopia_device::typography::load(library.tools.root(), id, size);
-                fonts.open(&book, 0, frame, settings, self.font_size)
-            }
-            None => self.size_only(&book, font, frame, size),
-        };
-        #[cfg(not(feature = "filesystem"))]
-        let screen = self.size_only(&book, font, frame, size);
-        let mut screen = screen.map_err(Error::Book)?;
-        if let Some(position) = saved {
-            // A stale position leaves the first readable page in place.
-            screen.restore(position).map_err(Error::Book)?;
-        }
-
+        let id = screen.reader().book_id();
         let mut present =
             |context: &mut Context<'_, H>, screen: &ReaderScreen<'_>, frame: &mut Frame| {
                 context

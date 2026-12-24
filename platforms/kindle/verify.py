@@ -331,7 +331,43 @@ def verify_typography(executable, profile, width, height, size):
                        text=True, stdout=subprocess.PIPE, timeout=10, check=True)
         if (state / "screen.pgm").read_bytes() != expected:
             raise AssertionError(f"{profile}: custom layout lost after restart")
-    print(f"{profile} filesystem: Sans, margins and line gap match desktop after cancel and restart")
+
+        # Simulate an offline handoff to an interior word on that page.
+        # Damage the *preceding* stored chapter without changing ZIP metadata.
+        position, = state.glob("*.position")
+        if position.read_bytes() != b"2:1:0":
+            raise AssertionError("Expected the genuine turn into The Green Buoy")
+        position.write_bytes(b"2:1:439")  # “need the other key”
+        book = books / "book.epub"
+        with zipfile.ZipFile(book) as src:
+            first = src.read("OPS/text/part 1.xhtml")
+        data = book.read_bytes()
+        if data.count(first) != 1:
+            raise AssertionError("Expected a single uncompressed first chapter")
+        book.write_bytes(data.replace(first, b"\xff" + first[1:]))
+
+        # Interrupt both settings rotations after moving the last committed
+        # records aside. Uncommitted data must never supersede the backups.
+        for folder, staged in [("sizes", b"19"), ("typography", b"incomplete")]:
+            path = state / folder / f"{position.stem}.txt"
+            path.replace(path.with_suffix(".bak"))
+            path.with_suffix(".new").write_bytes(staged)
+
+        def durable():
+            return {p: data for p, data in records(state).items() if p.parts[0] != "statistics"}
+
+        saved = durable()
+        output = subprocess.check_output([executable, profile, books, state],
+                                         input="select\n", text=True, timeout=10)
+        anchor = "ReadingPosition { chapter: Some(1), byte_offset: 439 }"
+        events = [line for line in output.splitlines() if " ReadingPosition " in line]
+        history = state / "statistics" / f"{position.stem}.txt"
+        if (events != [f"{position.stem} Open {anchor}", f"{position.stem} Close {anchor}",
+                       f"Last passage {anchor}"] or durable() != saved
+                or (state / "screen.pgm").read_bytes() != expected
+                or int(history.read_text().split()[3], 16) != 1):
+            raise AssertionError(f"{profile}: interrupted restart lost passage or settings\n{output}")
+    print(f"{profile} filesystem: Sans, spacing and exact passage survived interrupted restart")
 
 
 def install_dictionary(state, slot, definitions, *, exact=False):

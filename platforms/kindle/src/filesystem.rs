@@ -1,21 +1,21 @@
 //! Optional host filesystem adapter. No device paths or platform services.
+mod startup;
+
 use super::{Context, End, Error, Event, Host, Profile, tools::ReadingTools};
 use alloc::{boxed::Box, format, string::ToString};
 use sinopia_core::{
-    BookId, Display, EpubError, Frame, Input, ProgressStore, Publication, ReadingPosition,
-    TextError,
+    BookId, Display, EpubError, Frame, Input, ProgressStore, ReadingPosition, TextError,
     controls::{Cause, Change, Command, LibraryRow, TypeSettings, draw_library},
     touch::{self, Direction, Gesture},
 };
 use sinopia_device::{shelf::Actions, typography};
 use sinopia_reader::{
     Limits,
-    app::{Intent, Return, Route, Selection, Surface, navigate},
+    app::{Intent, Return, Route, Surface, navigate},
 };
-use sinopia_storage::{FileProgressStore, FileReader, fat, library::EpubShelf};
+use sinopia_storage::{FileProgressStore, fat, library::EpubShelf};
 use std::{
-    fs::{self, File},
-    io,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -237,32 +237,6 @@ impl Library {
         Ok(())
     }
 
-    // Recheck identity after discovery. Ordinary shelf selections can try
-    // another copy, but a direct open must use the supplied file.
-    fn selected(&self, limits: &Limits, exact: Option<&Path>) -> Option<Publication<'static>> {
-        let row = self.shelf.selected();
-        let id = row.and_then(|book| book.id);
-        let selection = if id.is_some() {
-            Selection::Book
-        } else {
-            Selection::Unavailable
-        };
-        if navigate(SHELF, Intent::Open(selection)) != Route::Open {
-            return None;
-        }
-        let id = id?;
-        row?.locations.iter().find_map(|path| {
-            if exact.is_some_and(|target| path != target)
-                || !path.symlink_metadata().ok()?.is_file()
-            {
-                return None;
-            }
-            let file = FileReader::from(File::open(path).ok()?);
-            let book = Publication::with_limits(file, limits.epub).ok()?;
-            (book.book_id() == id).then_some(book)
-        })
-    }
-
     /// Start at the shelf or the book requested by `open_book`.
     /// Return the last displayed reading anchor, if any.
     /// Back from reading returns to the selected row. EOF keeps the last frame.
@@ -326,13 +300,23 @@ impl Library {
         let mut frame = limits
             .frame(profile.width, profile.height)
             .map_err(Error::Frame)?;
+        let startup = startup::Startup {
+            fonts: typography::Fonts(font),
+            default_size: profile.font_size,
+            limits,
+        };
         let mut pending = match self.initial.take() {
-            Some(path) => Some(self.selected(limits, Some(&path)).ok_or_else(|| {
-                Error::Store(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "Cannot open the selected EPUB",
-                ))
-            })?),
+            Some(path) => Some(
+                startup
+                    .selected(self, &frame, Some(&path))
+                    .map_err(Error::Store)?
+                    .ok_or_else(|| {
+                        Error::Store(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "Cannot open the selected EPUB",
+                        ))
+                    })?,
+            ),
             None => None,
         };
         let mut actions = Actions::new(self.tools.root());
@@ -342,9 +326,9 @@ impl Library {
         let mut message = None;
         let mut redraw = true;
         loop {
-            if let Some(book) = pending.take() {
-                let (anchor, end) = profile.read(
-                    book,
+            if let Some(screen) = pending.take() {
+                let (anchor, end) = Profile::read(
+                    screen,
                     font,
                     &mut frame,
                     display,
@@ -389,7 +373,7 @@ impl Library {
                         false
                     }
                     Command::Select => {
-                        pending = self.selected(limits, None);
+                        pending = startup.selected(self, &frame, None).map_err(Error::Store)?;
                         if pending.is_none() && self.shelf.selected().is_some() {
                             message = Some("Cannot open book. Check files and restart.");
                         }
