@@ -47,7 +47,7 @@ fn sd_error(error: Box<dyn std::error::Error>) -> io::Error {
 
 fn framebuffer(device: Device) -> io::Result<Frame> {
     let (width, height) = match device {
-        Device::X4Pro => (480, 800),
+        Device::X4Pro | Device::X4Daily => (480, 800),
         Device::Waveshare => (800, 480),
         Device::Pw5 | Device::Pw6 => return Err(io::ErrorKind::InvalidInput.into()),
     };

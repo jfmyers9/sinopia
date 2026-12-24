@@ -164,7 +164,9 @@ pub fn drive(
     keys: Vec<Key>,
 ) -> io::Result<()> {
     let (width, height) = device.dimensions();
-    if device != Device::X4Pro && keys.iter().any(|k| matches!(k, Key::Sleep | Key::Wake)) {
+    if !matches!(device, Device::X4Pro | Device::X4Daily)
+        && keys.iter().any(|k| matches!(k, Key::Sleep | Key::Wake))
+    {
         return Err(invalid("Sleep and wake require the X4 Pro profile"));
     }
     if keys.iter().any(|key| {

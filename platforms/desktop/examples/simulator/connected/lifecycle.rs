@@ -116,7 +116,7 @@ fn connect_from_tools_closes_one_session_and_the_next_turn_starts_another() {
         let hidden = hidden.unwrap();
         assert_eq!((hidden.sessions, hidden.turns), (1, 1));
         let (first, next) = match device {
-            Device::X4Pro => ("2:1:0", "2:1:628"),
+            Device::X4Pro | Device::X4Daily => ("2:1:0", "2:1:628"),
             Device::Waveshare => ("2:0:519", "2:1:0"),
             Device::Pw5 | Device::Pw6 => ("2:1:0", "2:2:0"),
         };

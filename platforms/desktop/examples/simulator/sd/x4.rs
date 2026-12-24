@@ -119,3 +119,69 @@ pub(super) fn read<D: Display<Error = io::Error>>(
     }
     Ok(())
 }
+
+/// Mirror the device's unmarked-card startup and deep sleep. No live
+/// light, battery or network is attached to this host.
+pub(crate) fn daily(
+    root: &std::path::Path,
+    display: &mut impl Display<Error = io::Error>,
+    keys: impl Iterator<Item = Key>,
+) -> io::Result<()> {
+    use sinopia_esp32::x4::daily::{Host, Input, Reader, sleep_screen};
+    struct Virtual;
+    impl Host for Virtual {
+        fn light(&mut self, _: u8, _: u8) -> io::Result<()> {
+            Ok(())
+        }
+        fn battery(&mut self) -> Option<(u8, bool)> {
+            None
+        }
+    }
+    let mut panel = panel::Driver::new(Panel {
+        staged: framebuffer(Device::X4Daily)?,
+        display,
+        refreshing: false,
+    });
+    let mut host = Virtual;
+    let boot = |host: &mut Virtual, panel: &mut panel::Driver<_>| -> io::Result<_> {
+        let mut reader = Reader::open(root, host).map_err(sd_error)?;
+        reader.start(panel).map_err(sd_error)?;
+        Ok(reader)
+    };
+    let mut awake = Some(boot(&mut host, &mut panel)?);
+    for key in keys {
+        let Some(reader) = &mut awake else {
+            if key == Key::Wake {
+                awake = Some(boot(&mut host, &mut panel)?);
+            }
+            continue;
+        };
+        let action = match key {
+            Key::Wake => continue,
+            Key::Sleep => Input::Sleep,
+            Key::Menu => Input::Settings,
+            Key::Touch(g) => Input::Reader(Event::Touch(g)),
+            Key::Connect | Key::Text(_) | Key::Erase => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "x4-daily is offline",
+                ));
+            }
+            other => Input::Reader(Event::Button(button(other))),
+        };
+        if reader
+            .step(&mut panel, action, &mut host)
+            .map_err(sd_error)?
+        {
+            awake = None;
+            panel.present(&sleep_screen(&host).map_err(sd_error)?)?;
+            continue;
+        }
+        while reader.loading() {
+            reader
+                .step(&mut panel, Input::Reader(Event::Poll), &mut host)
+                .map_err(sd_error)?;
+        }
+    }
+    Ok(())
+}

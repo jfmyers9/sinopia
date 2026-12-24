@@ -13,6 +13,7 @@ use std::{io, path::Path};
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Device {
     X4Pro,
+    X4Daily,
     Waveshare,
     Pw5,
     Pw6,
@@ -22,6 +23,7 @@ impl Device {
     pub fn name(self) -> &'static str {
         match self {
             Self::X4Pro => "x4-pro",
+            Self::X4Daily => "x4-daily",
             Self::Waveshare => "waveshare",
             Self::Pw5 => "pw5",
             Self::Pw6 => "pw6",
@@ -30,7 +32,7 @@ impl Device {
 
     pub fn dimensions(self) -> (u16, u16) {
         match self {
-            Self::X4Pro => (480, 800),
+            Self::X4Pro | Self::X4Daily => (480, 800),
             Self::Waveshare => (800, 480),
             Self::Pw5 => (1236, 1648),
             Self::Pw6 => (1264, 1680),
@@ -89,6 +91,9 @@ pub fn run(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
+    if device == Device::X4Daily {
+        return sd::x4::daily(root, display, keys);
+    }
     #[cfg(feature = "networking")]
     return connected::run(device, root, display, keys);
 
@@ -104,7 +109,9 @@ const HELP: &str = "Sinopia device simulator
 
 cargo run --locked -p sinopia --example simulator -- [OPTIONS]
 
-  --device x4-pro|waveshare|pw5|pw6    Default x4-pro (portrait SD simulation)
+  --device x4-pro|x4-daily|waveshare|pw5|pw6    Default x4-pro
+  x4-daily starts on the offline firmware shelf. Tap center for the menu.
+  M opens light settings. S sleeps and W reopens the card from disk.
   --root DIR                           Virtual card, default target/simulator/<device>
   --book FILE.epub                     Import a copy of a local book
   --delay-ms N                         Simulate refresh latency in the window (0–5000)
@@ -158,6 +165,7 @@ fn main() -> io::Result<()> {
             "--device" => {
                 device = match string()? {
                     "x4-pro" => Device::X4Pro,
+                    "x4-daily" => Device::X4Daily,
                     "waveshare" => Device::Waveshare,
                     "pw5" => Device::Pw5,
                     "pw6" => Device::Pw6,
@@ -190,7 +198,13 @@ fn main() -> io::Result<()> {
         return Err(invalid(HELP));
     }
     #[cfg(feature = "networking")]
-    connected::configure(endpoint, passages)?;
+    if device == Device::X4Daily {
+        if endpoint.is_some() || passages.is_some() {
+            return Err(invalid("x4-daily is offline. Use x4-pro for BookOrbit."));
+        }
+    } else {
+        connected::configure(endpoint, passages)?;
+    }
     let root = root.unwrap_or_else(|| PathBuf::from("target/simulator").join(device.name()));
     card::prepare(&root, book.as_deref())?;
     eprintln!("Sinopia {} · {}", device.name(), root.display());

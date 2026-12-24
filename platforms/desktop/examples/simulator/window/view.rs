@@ -8,6 +8,15 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 // Relative widths leave the SD Next target over the midpoint and reserve
 // room for the full service name even at the smallest window size.
 type Button = (Key, &'static str, usize);
+const DAILY: &[Button] = &[
+    (Key::Up, "Prev", 5),
+    (Key::Select, "Select", 6),
+    (Key::Down, "Next", 5),
+    (Key::Back, "Back", 5),
+    (Key::Menu, "Light", 5),
+    (Key::Sleep, "Sleep", 5),
+    (Key::Wake, "Wake", 5),
+];
 const SD: &[Button] = &[
     (Key::Up, "Prev", 6),
     (Key::Select, "Select", 6),
@@ -73,7 +82,13 @@ impl Layout {
             width: size.width as usize,
             height,
             bar: ((56.0 * scale).round() as usize).min(height / 3),
-            buttons: if device.is_kindle() { KINDLE } else { SD },
+            buttons: if device == Device::X4Daily {
+                DAILY
+            } else if device.is_kindle() {
+                KINDLE
+            } else {
+                SD
+            },
         }
     }
 

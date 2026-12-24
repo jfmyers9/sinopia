@@ -23,7 +23,7 @@ impl<'a, D: Display<Error = io::Error>> Menu<'a, D> {
         keys: &'a mut dyn Iterator<Item = Key>,
     ) -> io::Result<Self> {
         let (w, h, format) = match device {
-            Device::X4Pro => (480, 800, PixelFormat::Mono1),
+            Device::X4Pro | Device::X4Daily => (480, 800, PixelFormat::Mono1),
             Device::Waveshare => (800, 480, PixelFormat::Mono1),
             Device::Pw5 => (1236, 1648, PixelFormat::Gray8),
             Device::Pw6 => (1264, 1680, PixelFormat::Gray8),
