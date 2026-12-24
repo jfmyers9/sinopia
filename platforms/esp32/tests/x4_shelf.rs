@@ -21,6 +21,7 @@ use sinopia_reader::Limits;
 use std::{fs, io};
 
 const DAILY: ShelfLabels = ShelfLabels {
+    daily: true,
     browse: ShelfLabels::DAILY_BROWSE,
     actions: "Tap an action or go back",
     empty: "Add EPUBs to Books and restart",

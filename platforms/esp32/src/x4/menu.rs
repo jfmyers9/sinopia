@@ -14,6 +14,7 @@ pub enum Action {
     None,
     Redraw,
     Close,
+    Home,
     Library,
     Typography,
     Tools,
@@ -63,13 +64,20 @@ impl Target {
 
 // Each target starts and ends on a byte boundary for Mono1 inversion.
 // The header X duplicates Resume for touch and needs no extra key stop.
-const TARGETS: [Target; 6] = [
+const TARGETS: [Target; 7] = [
     Target::row(108, Action::Library),
     Target::row(224, Action::Typography),
     Target::row(340, Action::Tools),
     Target::row(456, Action::Light),
     Target::button(24, Action::Sleep),
     Target::button(248, Action::Close),
+    Target {
+        x: 24,
+        y: 688,
+        width: 432,
+        height: 66,
+        action: Action::Home,
+    },
 ];
 const DISMISS: Target = Target {
     x: 384,

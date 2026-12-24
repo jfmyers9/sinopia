@@ -26,6 +26,8 @@ pub type Shelf = EpubShelf<WINDOW>;
 /// The host supplies the shortcuts it actually handles. The board defaults
 /// use the same three physical buttons throughout the shelf.
 pub struct ShelfLabels {
+    /// Use full-height rows, Home and paging controls on 480 × 800 screens.
+    pub daily: bool,
     pub browse: &'static str,
     pub actions: &'static str,
     pub empty: &'static str,
@@ -38,11 +40,12 @@ impl ShelfLabels {
     pub const DAILY_BROWSE: &str = "Tap to read · Hold for actions";
 
     fn portrait(&self, frame: &Frame) -> bool {
-        (frame.width(), frame.height()) == (480, 800) && self.browse == Self::DAILY_BROWSE
+        (frame.width(), frame.height()) == (480, 800) && self.daily
     }
 
     const HINT: &str = "Tap Mid to open     Hold Mid to return     Hold Up+Down for actions";
     pub const BUTTONS: Self = Self {
+        daily: false,
         browse: Self::HINT,
         actions: Self::HINT,
         empty: "Hold Middle to return",

@@ -1,6 +1,7 @@
 //! Offline X4 Pro controls shared by the desktop device simulator and ESP-IDF.
 //! A menu suspends reading while retaining the acknowledged frame. Deep
 //! sleep is a host effect. The next boot opens a new reader from the card.
+mod home;
 mod settings;
 use super::{App, Event, Result, ShelfLabels, State, UI_FONT, light, menu};
 use crate::waveshare::Button;
@@ -12,7 +13,8 @@ use sinopia_core::{
 use std::{io, path::Path};
 
 const LABELS: ShelfLabels = ShelfLabels {
-    browse: "Tap a book · Tap page center for menu",
+    daily: true,
+    browse: ShelfLabels::DAILY_BROWSE,
     actions: "Tap an action or go back",
     empty: "Add EPUBs to Books and restart",
     scan_error: "Check the card and restart",
@@ -41,12 +43,15 @@ pub fn sleep_screen(host: &impl Host) -> Result<Frame> {
 }
 
 enum View {
+    Home(home::Home),
     Menu(menu::Menu),
     Light(settings::Settings, Option<(u8, bool)>),
     Warning(&'static str),
 }
 
 struct Overlay {
+    // Keep the Home destination while settings or a save warning is visible.
+    from_home: bool,
     view: View,
     frame: Frame,
 }
@@ -78,17 +83,49 @@ impl<'a> Reader<'a> {
         if levels != light::DEFAULT && host.light(levels.0, levels.1).is_err() {
             std::println!("X4 frontlight restore failed");
         }
+        // No book has ever reached the panel. Defer the shelf scan and
+        // first shelf refresh until the reader explicitly chooses Library.
+        let overlay = if app.state == State::ColdShelf {
+            Some(Overlay {
+                view: View::Home(home::Home::new(false)),
+                frame: frame(host)?,
+                from_home: true,
+            })
+        } else {
+            None
+        };
         Ok(Self {
             root,
             app,
-            overlay: None,
+            overlay,
             levels,
             saved: levels,
         })
     }
 
     pub fn start(&mut self, panel: &mut impl Display<Error = io::Error>) -> Result<()> {
+        if self.app.state == State::ColdShelf {
+            self.redraw(panel)?;
+            return Ok(());
+        }
         self.app.start_with_labels(panel, &LABELS)
+    }
+
+    pub fn reading(&self) -> bool {
+        self.app.state == State::Awake && self.overlay.is_none() && self.plain_page()
+    }
+
+    /// The panel may only use a differential transition between reading
+    /// pages. Menu presses, held words and shelf taps always need a full draw.
+    pub fn is_page_turn(&self, input: Input) -> bool {
+        self.reading()
+            && match input {
+                Input::Reader(Event::Button(Button::Page(_))) => true,
+                Input::Reader(Event::Touch(g)) => {
+                    matches!(touch::page(self.app.frame(), g), Some(PageAction::Turn(_)))
+                }
+                _ => false,
+            }
     }
 
     pub fn app(&self) -> &App<'a> {
@@ -117,11 +154,16 @@ impl<'a> Reader<'a> {
         view: View,
     ) -> Result<bool> {
         if let Some(current) = &mut self.overlay {
+            current.from_home |= matches!(view, View::Home(_));
             current.view = view;
         } else {
             let frame = frame(host)?;
             self.app.step(panel, Event::Sleep, &LABELS)?;
-            self.overlay = Some(Overlay { view, frame });
+            self.overlay = Some(Overlay {
+                from_home: matches!(view, View::Home(_)),
+                view,
+                frame,
+            });
         }
         self.redraw(panel)
     }
@@ -129,6 +171,18 @@ impl<'a> Reader<'a> {
     fn redraw(&mut self, panel: &mut impl Display<Error = io::Error>) -> Result<bool> {
         let overlay = self.overlay.as_mut().ok_or("missing overlay")?;
         match &overlay.view {
+            View::Home(home) => {
+                let session = self.app.session();
+                let title = session.path().map(|path| {
+                    session
+                        .reader()
+                        .title()
+                        .or_else(|| path.file_stem()?.to_str())
+                        .unwrap_or("Current book")
+                });
+                let totals = session.tools().totals();
+                home.draw(&mut overlay.frame, title, totals.active_ms, totals.turns)?;
+            }
             View::Menu(menu) => menu.draw(&mut overlay.frame)?,
             View::Light(settings, battery) => settings.draw(&mut overlay.frame, *battery)?,
             View::Warning(title) => draw_list(
@@ -141,6 +195,44 @@ impl<'a> Reader<'a> {
         }
         panel.present(&overlay.frame)?;
         Ok(false)
+    }
+
+    fn home(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+    ) -> Result<bool> {
+        let has_book = self.app.session().displayed().is_some();
+        self.show(panel, host, View::Home(home::Home::new(has_book)))
+    }
+
+    // Home retains either the shelf or a book. Return to that exact frame
+    // when possible, otherwise swap surfaces without a redundant repaint.
+    fn leave_home(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        library: bool,
+    ) -> Result<bool> {
+        self.overlay = None;
+        if self.app.state == State::ColdShelf {
+            self.app.start_with_labels(panel, &LABELS)?;
+        } else if self.app.session().library_open() == library {
+            self.app.step(panel, Event::Wake, &LABELS)?;
+        } else {
+            self.replace(panel, Button::HoldMiddle)?;
+        }
+        Ok(false)
+    }
+
+    fn replace(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        button: Button,
+    ) -> Result<()> {
+        self.overlay = None;
+        self.app.session.resume_reading();
+        self.app.state = State::Awake;
+        self.app.step(panel, Event::Button(button), &LABELS)
     }
 
     fn light_panel(
@@ -167,6 +259,9 @@ impl<'a> Reader<'a> {
         {
             return self.show(panel, host, View::Warning("Light not saved"));
         }
+        if self.overlay.as_ref().is_some_and(|o| o.from_home) {
+            return self.home(panel, host);
+        }
         self.app.step(panel, Event::Wake, &LABELS)?;
         self.overlay = None;
         Ok(false)
@@ -177,7 +272,7 @@ impl<'a> Reader<'a> {
         panel: &mut impl Display<Error = io::Error>,
         host: &impl Host,
     ) -> Result<bool> {
-        if !self.app.sleeping() {
+        if self.app.state == State::Awake {
             self.app.step(panel, Event::Sleep, &LABELS)?;
         }
         if self.app.session.checkpoint().is_err() || self.save_light().is_err() {
@@ -198,13 +293,18 @@ impl<'a> Reader<'a> {
         input: Input,
         host: &mut impl Host,
     ) -> Result<bool> {
+        use home::Action as H;
         use menu::Action as M;
         use settings::Action as L;
         let event = match input {
             Input::Sleep | Input::Reader(Event::Sleep) => return self.sleep(panel, host),
             Input::Reader(Event::Wake) => return Ok(false),
             Input::Settings => {
-                return if self.overlay.is_some() {
+                return if self
+                    .overlay
+                    .as_ref()
+                    .is_some_and(|o| !matches!(o.view, View::Home(_)))
+                {
                     self.close(panel, host)
                 } else {
                     self.light_panel(panel, host)
@@ -214,6 +314,15 @@ impl<'a> Reader<'a> {
         };
         let event = match self.overlay.as_mut().map(|o| &mut o.view) {
             None => {
+                let session = self.app.session();
+                let shelf = session.library_open() && !session.shelf_actions_open();
+                let tap_home = matches!(event, Event::Touch(Gesture::Tap(x, y))
+                    if touch::portrait_shelf(x, y) == Some(touch::ShelfTarget::Home));
+                if (shelf && tap_home)
+                    || ((shelf || self.plain_page()) && event == Event::Button(Button::HoldMiddle))
+                {
+                    return self.home(panel, host);
+                }
                 let open = match event {
                     Event::Touch(g) => {
                         touch::page(self.app.frame(), g) == Some(PageAction::Typography)
@@ -225,6 +334,16 @@ impl<'a> Reader<'a> {
                     return self.show(panel, host, View::Menu(menu::Menu::default()));
                 }
                 event
+            }
+            Some(View::Home(home)) => {
+                return match home.input(event) {
+                    H::None => Ok(false),
+                    H::Redraw => self.redraw(panel),
+                    H::Continue => self.leave_home(panel, false),
+                    H::Library => self.leave_home(panel, true),
+                    H::Settings => self.light_panel(panel, host),
+                    H::Sleep => self.sleep(panel, host),
+                };
             }
             Some(View::Warning(_)) => {
                 return if matches!(event, Event::Touch(Gesture::Tap(..)) | Event::Button(_)) {
@@ -254,18 +373,15 @@ impl<'a> Reader<'a> {
                     M::None => return Ok(false),
                     M::Redraw => return self.redraw(panel),
                     M::Close => return self.close(panel, host),
+                    M::Home => return self.home(panel, host),
                     M::Light => return self.light_panel(panel, host),
                     M::Sleep => return self.sleep(panel, host),
                     M::Library => Button::HoldMiddle,
                     M::Typography => Button::Middle,
                     M::Tools => Button::Tools,
                 };
-                // These commands replace the menu with another surface. Avoid
-                // a full refresh of the page in between the two overlays.
-                self.overlay = None;
-                self.app.session.resume_reading();
-                self.app.state = State::Awake;
-                Event::Button(next)
+                self.replace(panel, next)?;
+                return Ok(false);
             }
         };
         self.app.step(panel, event, &LABELS)?;

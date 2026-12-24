@@ -21,6 +21,7 @@ type Result<T> = core::result::Result<T, Box<dyn core::error::Error>>;
 
 /// Hints for the two page keys and portrait touch input.
 pub const SHELF_LABELS: ShelfLabels = ShelfLabels {
+    daily: false,
     browse: "Tap book or hold Next · Hold both for actions",
     actions: "Hold Next to select · Hold Previous to go back",
     empty: "Restart after adding books",

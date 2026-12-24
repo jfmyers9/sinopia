@@ -11,6 +11,7 @@ use std::{io, path::Path};
 
 #[cfg(feature = "networking")]
 const SHELF: ShelfLabels = ShelfLabels {
+    daily: false,
     browse: "C BookOrbit · Tap to open · Hold for actions",
     // In landscape the actions panel overlaps the middle of the footer.
     actions: "Esc back",

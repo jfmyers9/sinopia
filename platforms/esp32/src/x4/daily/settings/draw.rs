@@ -87,7 +87,7 @@ struct Page<'a> {
 
 impl Page<'_> {
     fn header(&mut self, battery: Option<(u8, bool)>) -> io::Result<()> {
-        self.text(28, 48, 44, "Quick settings", false)?;
+        self.text(28, 48, 44, "Frontlight", false)?;
         // A pair of miniature faders echoes the two light controls.
         for (y, x) in [(40, 414), (60, 438)] {
             self.fill(Rect(392, y - 2, 60, 4), INK);

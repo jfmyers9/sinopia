@@ -345,7 +345,11 @@ fn personal_card_settings_suspend_then_resume_and_cold_start_on_the_same_page() 
     reader.start(&mut panel).unwrap();
     assert!(!root.join("Sinopia").exists());
     let next = Event::Button(Button::Page(Input::Next));
-    for event in [Event::Button(Button::Middle), next] {
+    for event in [
+        Event::Button(Button::Middle),
+        Event::Button(Button::Middle),
+        next,
+    ] {
         assert!(!reader.step(&mut panel, Press(event), &mut host).unwrap());
     }
     let anchor = reader.app().session().displayed().unwrap();

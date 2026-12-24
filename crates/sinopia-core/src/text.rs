@@ -281,6 +281,17 @@ impl<'a> TextReader<'a> {
         Ok(self.restore_local(anchor))
     }
 
+    /// Borrow the title already decoded at open time. No additional file I/O.
+    pub fn title(&self) -> Option<&str> {
+        let title = match &self.source {
+            Source::Plain(_) => return None,
+            Source::Stream(book, _) => book.title(),
+            Source::Epub(book) => book.title(),
+        }
+        .trim();
+        (!title.is_empty()).then_some(title)
+    }
+
     /// Compute the local content key at most once per layout, on demand.
     pub fn book_id(&self) -> BookId {
         *self.id.get_or_init(|| match &self.source {

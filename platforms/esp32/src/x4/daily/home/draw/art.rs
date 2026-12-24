@@ -37,7 +37,7 @@ impl Page<'_> {
         self.text(128, 665, 28, "Library")?;
         self.text(128, 693, 20, "Browse books")?;
         self.text(352, 665, 28, "Settings")?;
-        self.text(352, 693, 20, "Light & battery")
+        self.text(352, 693, 19, "Frontlight & battery")
     }
 
     pub(super) fn arrow(&mut self, x: usize, y: usize) {

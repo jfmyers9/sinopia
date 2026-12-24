@@ -28,10 +28,7 @@ pub(super) fn paint(frame: &mut Frame, focus: Target) -> io::Result<()> {
             *byte = !*byte;
         }
     }
-    page.arrow(46, 719, false);
-    page.text(127, 719, 24, "Tap a page edge to turn")?;
-    page.arrow(434, 719, true);
-    page.text(49, 763, 22, "Page keys move focus · Hold Next to select")?;
+    page.text(49, 775, 22, "Page keys move focus · Hold Next to select")?;
     Ok(())
 }
 
@@ -52,6 +49,11 @@ impl Page<'_> {
         let cy = y + height / 2;
         let cx = x + 46;
         let (title, detail) = match action {
+            Action::Home => {
+                self.chevron(x + 26, cy, false);
+                self.text(x + 49, cy, 30, "Home")?;
+                return self.text(x + 193, cy, 23, "Book · Stats · Settings");
+            }
             Action::Library => {
                 self.books(cx, cy);
                 ("Library", "Browse your books")
@@ -66,7 +68,7 @@ impl Page<'_> {
             }
             Action::Light => {
                 self.sun(cx, cy);
-                ("Light & battery", "Brightness and warmth")
+                ("Frontlight & battery", "Page brightness and warmth")
             }
             Action::Sleep | Action::Close => {
                 for top in [y, y + height - 2] {

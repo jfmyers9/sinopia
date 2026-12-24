@@ -110,7 +110,7 @@ const HELP: &str = "Sinopia device simulator
 cargo run --locked -p sinopia --example simulator -- [OPTIONS]
 
   --device x4-pro|x4-daily|waveshare|pw5|pw6    Default x4-pro
-  x4-daily starts on the offline firmware shelf. Tap center for the menu.
+  x4-daily opens Home or the saved book. Tap page center for the menu.
   M opens light settings. S sleeps and W reopens the card from disk.
   --root DIR                           Virtual card, default target/simulator/<device>
   --book FILE.epub                     Import a copy of a local book

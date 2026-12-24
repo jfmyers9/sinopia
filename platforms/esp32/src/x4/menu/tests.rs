@@ -8,13 +8,14 @@ const SELECT: Event = Event::Button(Button::Middle);
 const BACK: Event = Event::Button(Button::HoldMiddle);
 
 // Independent of layout constants so board and simulator replay points stay valid.
-const CENTERS: [(u16, u16, Action); 6] = [
+const CENTERS: [(u16, u16, Action); 7] = [
     (240, 160, Action::Library),
     (240, 276, Action::Typography),
     (240, 392, Action::Tools),
     (240, 508, Action::Light),
     (128, 628, Action::Sleep),
     (352, 628, Action::Close),
+    (240, 720, Action::Home),
 ];
 
 fn frame() -> Frame {
@@ -83,8 +84,8 @@ fn hints_and_unrelated_events_never_activate_the_focused_sleep_control() {
     for event in [
         tap(0, 0),
         tap(240, 628),
-        tap(46, 719),
-        tap(434, 719),
+        tap(20, 719),
+        tap(462, 719),
         tap(240, 763),
         tap(480, 400),
         tap(240, 800),
@@ -140,6 +141,8 @@ fn every_destination_has_visible_ink_and_the_labels_clear_the_chevrons() {
             assert!(visible(118, 400, row.y + 56, row.y + 96));
             assert!(!visible(400, 418, row.y, row.y + 104));
             assert!(visible(420, 440, row.y, row.y + 104));
+        } else if i == 6 {
+            assert!(visible(64, 168, 698, 742));
         } else {
             assert!(visible(row.x + 56, row.x + 152, row.y + 20, row.y + 68));
         }

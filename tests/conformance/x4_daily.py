@@ -8,7 +8,12 @@ from simulator import ID
 from touch import replay, tap
 
 
-OPEN = tap(240, 96)
+LIBRARY = tap(128, 646)
+HOME = tap(56, 32)
+CONTINUE = tap(240, 526)
+SETTINGS = tap(352, 646)
+CLOSE = tap(350, 560)
+OPEN = tap(240, 130)
 MENU = tap(240, 400)
 TYPE = tap(240, 276)
 LIGHT = tap(240, 508)
@@ -29,13 +34,14 @@ class Daily(unittest.TestCase):
 
     def test_touch_menu_and_cold_wake(self):
         frames = self.capture("touch", [
-            OPEN, "swipe:left", MENU, TYPE, tap(350, 304), tap(240, 496),
+            LIBRARY, OPEN, "swipe:left", MENU, TYPE, tap(350, 304), tap(240, 496),
             MENU, LIGHT, tap(240, 250), tap(360, 430), tap(350, 560),
             MENU, SLEEP, "right", OPEN, "wake",
         ])
         # Each transition exactly once. No intermediate reader repaint
         # when going straight from the reading menu to another overlay.
-        self.assertEqual(len(frames), 15)
+        self.assertEqual(len(frames), 16)
+        frames = frames[1:]
         self.assertTrue(frames[3] == frames[7] == frames[12])
         self.assertTrue(frames[6] == frames[11] == frames[14])
         self.assertTrue(frames[6] != frames[2] and frames[13] != frames[6])
@@ -48,17 +54,67 @@ class Daily(unittest.TestCase):
         self.assertEqual(counts[3], "1")
 
     def test_buttons_match_touch_and_failed_turn_keeps_position(self):
-        keys = self.capture("buttons", ["select", "right", "select", "select", "back"])
+        keys = self.capture("buttons", ["select", "select", "right", "select", "select", "back", "select"])
         touch = self.capture("taps", [MENU, tap(240, 160), OPEN])
-        self.assertEqual(len(keys), 6)
+        self.assertEqual(len(keys), 8)
         self.assertEqual(len(touch), 4)
-        self.assertTrue(keys[2:] == touch)
-        self.assertTrue(keys[2] == keys[-1])
+        self.assertTrue([keys[3], keys[4], keys[5], keys[7]] == touch)
+        self.assertTrue(keys[3] == keys[-1])
         replay(self.card, "x4-daily", ["right"], fail=2)
         self.assertTrue(self.capture("after-rejection", [])[0] == keys[-1])
 
+    def test_home_shelf_and_settings_do_not_open_a_book(self):
+        home, settings, closed, shelf, back = self.capture("empty", [
+            SETTINGS, CLOSE, LIBRARY, HOME,
+        ])
+        self.assertEqual(home, closed)
+        self.assertEqual(home, back)
+        self.assertNotEqual(settings, shelf)
+        self.assertNotEqual(home, shelf)
+        self.assertFalse((self.state / "last.id").exists())
+        self.assertFalse((self.state / "statistics").exists())
+
+    def test_home_returns_to_the_current_book_from_reader_or_shelf(self):
+        frames = self.capture("home", [
+            LIBRARY, OPEN, "right", MENU, tap(240, 720),
+            SETTINGS, CLOSE, CONTINUE, MENU, tap(240, 720),
+            LIBRARY, HOME, tap(240, 240),
+        ])
+        self.assertEqual(len(frames), 14)
+        self.assertEqual(frames[3], frames[8])
+        self.assertEqual(frames[3], frames[-1])
+        self.assertEqual(frames[5], frames[7])
+        self.assertNotEqual(frames[5], frames[0])
+        self.assertEqual((self.state / f"{ID}.position").read_text(), "2:1:0")
+        self.assertEqual((self.state / f"statistics/{ID}.txt").read_text().split()[3], "1")
+
+    def test_fifty_consecutive_turns_and_ten_cold_wakes(self):
+        # Use only two known pages. Compare every acknowledged frame to an
+        # independent reference pair, so a dropped or doubled input is visible.
+        actions = [LIBRARY, OPEN]
+        for i in range(50):
+            actions.append("right" if i % 2 == 0 else "left")
+            if i % 5 == 4:
+                actions.extend(["sleep", "right", "wake"])
+        frames = self.capture("cycles", actions)
+        self.assertEqual(len(frames), 3 + 50 + 20)
+        pages = frames[2:4]
+        self.assertNotEqual(*pages)
+        cursor = 3
+        for i in range(50):
+            page = pages[(i + 1) % 2]
+            self.assertEqual(frames[cursor], page, f"turn {i + 1}")
+            cursor += 1
+            if i % 5 == 4:
+                self.assertNotEqual(frames[cursor], page)
+                self.assertEqual(frames[cursor + 1], page, f"wake after {i + 1}")
+                cursor += 2
+        counts = (self.state / f"statistics/{ID}.txt").read_text().split()
+        self.assertEqual(int(counts[3], 16), 50)
+        self.assertEqual((self.state / f"{ID}.position").read_text(), "2:0:0")
+
     def test_sleep_after_rejected_light_save_keeps_reader_available(self):
-        visible = self.capture("reader", [OPEN])[-1]
+        visible = self.capture("reader", [LIBRARY, OPEN])[-1]
         blocked = self.state / "frontlight.new"
         blocked.mkdir()
         frames = self.capture("save-error", [MENU, LIGHT, tap(240, 250), "sleep", OPEN])
@@ -68,7 +124,7 @@ class Daily(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("SINOPIA_TEST_WINDOW") == "1", "native display required")
     def test_window(self):
-        replay(self.card, "x4-daily", [OPEN, "right", MENU, SLEEP, "right", "wake"], window=True)
+        replay(self.card, "x4-daily", [LIBRARY, OPEN, "right", MENU, SLEEP, "right", "wake"], window=True)
         self.assertEqual((self.state / f"{ID}.position").read_text(), "2:1:0")
 
 
