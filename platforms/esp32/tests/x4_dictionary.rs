@@ -8,7 +8,7 @@ mod card;
 use card::{Card, EPUB};
 use sinopia_core::{
     Display, Frame, Input, PixelFormat,
-    controls::{Change, Command},
+    controls::{Change, Command, draw_list},
     dictionary::DictionaryOverlay,
     touch::Gesture::{self, Hold, Tap},
 };
@@ -16,6 +16,7 @@ use sinopia_esp32::{
     checksum,
     sdcard::{Session, ShelfLabels},
     waveshare::{Button, render_screen},
+    x4::{Event, daily, input::Contact},
 };
 use sinopia_fonts::SERIF;
 use sinopia_reader::Limits;
@@ -287,6 +288,176 @@ fn single_batch_touch_needs_only_the_definition_and_return_frames() {
             if words <= 64 { 2 } else { 3 }
         );
     }
+}
+
+struct Host;
+
+impl daily::Host for Host {
+    fn light(&mut self, _: u8, _: u8) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn battery(&mut self) -> Option<(u8, bool)> {
+        None
+    }
+}
+
+fn daily_step(reader: &mut daily::Reader<'_>, panel: &mut Panel, event: Event, redraws: usize) {
+    let before = panel.accepted;
+    assert!(
+        !reader
+            .step(panel, daily::Input::Reader(event), &mut Host)
+            .unwrap()
+    );
+    assert_eq!(panel.accepted, before + redraws, "{event:?}");
+    assert_eq!(panel.last, checksum(reader.app().frame()));
+}
+
+#[test]
+fn daily_cancel_then_turn_immediately_and_resume_the_acknowledged_page() {
+    use Event::{Button as Key, Poll, Touch};
+    let card = Card::new();
+    // Seed an acknowledged passage without depending on the startup menu.
+    let books = card.0.join("Books");
+    fs::create_dir(&books).unwrap();
+    let book = books.join("clock.epub");
+    fs::write(&book, EPUB).unwrap();
+    install(&card, 129, BODY);
+    let mut panel = Panel::default();
+    let next = Button::Page(Input::Next);
+    let (id, green) = {
+        let mut frame = Limits::embedded().frame(480, 800).unwrap();
+        let mut session = Session::open_book(&card.0, &book, &frame).unwrap();
+        render_screen(session.screen(), &mut frame).unwrap();
+        panel.present(&frame).unwrap();
+        session.presented();
+        assert_eq!(
+            session.press(&mut frame, &mut panel, next).unwrap(),
+            Change::Turned
+        );
+        assert!(session.reader().page_text().starts_with("The Green Buoy"));
+        (session.reader().book_id(), session.displayed().unwrap())
+    };
+    let page = panel.last;
+    let state = card.0.join("Sinopia");
+    let progress = state.join(format!("{id}.position"));
+    let stats = state.join(format!("statistics/{id}.txt"));
+    let boot = |panel: &mut Panel| {
+        let mut reader = daily::Reader::open(&card.0, &mut Host).unwrap();
+        reader.start(panel).unwrap();
+        assert_eq!(reader.app().session().path(), Some(book.as_path()));
+        assert!(!reader.app().session().tools().active());
+        reader
+    };
+    let mut reader = boot(&mut panel);
+    assert_eq!(panel.last, page);
+    let mut contact = Contact::default();
+    let mut ms = 0;
+    let mut point = |x: u16, y: u16, duration| {
+        let [xl, xh] = x.to_le_bytes();
+        let [yl, yh] = y.to_le_bytes();
+        ms += 10;
+        assert_eq!(
+            contact.report(&[0x81, 0, xl, xh, yl, yh, 1, 0, 0], ms),
+            None
+        );
+        ms += duration;
+        contact.report(&[0x80], ms).unwrap()
+    };
+    // A hold in the previous-page zone must select the second word.
+    let held = point(110, 50, 500);
+    assert_eq!(held, Touch(GREEN));
+    let saved = copies(&progress);
+    let turns = reader.app().session().tools().totals().turns;
+    daily_step(&mut reader, &mut panel, held, 1);
+    assert!(reader.loading());
+    let history = copies(&stats);
+    let hidden = reader.app().session().tools().totals();
+    assert_eq!(hidden.turns, turns);
+    let mut reference = Limits::embedded().frame(480, 800).unwrap();
+    let mut overlay = DictionaryOverlay::default();
+    let text = reader.app().session().reader();
+    overlay.open(text);
+    overlay.command(Command::Down, text, &reference, SERIF, |_| unreachable!());
+    assert_eq!(overlay.selected_word(text), Some("Green"));
+    overlay.draw(text, &mut reference, SERIF).unwrap();
+    draw_list(
+        &mut reference,
+        SERIF,
+        "Green",
+        &["Checking word index…", "Cancel lookup (Back)"],
+        1,
+    )
+    .unwrap();
+    assert!(reader.app().frame().pixels() == reference.pixels());
+    daily_step(&mut reader, &mut panel, Poll, 0);
+    daily_step(&mut reader, &mut panel, point(240, 448, 80), 1);
+    assert!(!reader.loading());
+    assert_eq!(panel.last, page);
+    assert_eq!(reader.app().session().displayed(), Some(green));
+    assert_eq!(reader.app().session().tools().totals(), hidden);
+    assert_eq!(copies(&progress), saved);
+    assert_eq!(copies(&stats), history);
+
+    // No idle poll between cancel and the first fresh page press.
+    daily_step(&mut reader, &mut panel, Key(next), 1);
+    let following = reader.app().session().displayed().unwrap();
+    assert_ne!(following, green);
+    assert_eq!(reader.app().session().tools().totals().turns, turns + 1);
+    let following_page = panel.last;
+    daily_step(&mut reader, &mut panel, Poll, 0);
+    assert!(
+        reader
+            .step(&mut panel, daily::Input::Sleep, &mut Host)
+            .unwrap()
+    );
+    drop(reader);
+    let mut reader = boot(&mut panel);
+    assert_eq!(panel.last, following_page);
+    assert_eq!(reader.app().session().displayed(), Some(following));
+    assert_eq!(reader.app().session().tools().totals().turns, turns + 1);
+
+    // A fresh hold validates all three batches. The center tap belongs
+    // to the definition, even though it normally opens the daily menu.
+    daily_step(&mut reader, &mut panel, point(10, 400, 70), 1);
+    assert_eq!(panel.last, page);
+    daily_step(&mut reader, &mut panel, point(110, 50, 620), 1);
+    for updates in [0, 0, 1] {
+        daily_step(&mut reader, &mut panel, Poll, updates);
+    }
+    let text = reader.app().session().reader();
+    overlay.lookup_selected(text, |word| {
+        assert_eq!(word, "Green");
+        Ok(Some(BODY.into()))
+    });
+    overlay.draw(text, &mut reference, SERIF).unwrap();
+    assert!(reader.app().frame().pixels() == reference.pixels());
+    daily_step(&mut reader, &mut panel, point(240, 400, 80), 1);
+    assert_eq!(panel.last, page);
+    daily_step(&mut reader, &mut panel, point(470, 400, 80), 1);
+    assert_eq!(panel.last, following_page);
+    assert_eq!(reader.app().session().displayed(), Some(following));
+    assert_eq!(reader.app().session().tools().totals().turns, turns + 3);
+
+    // Deep sleep during a later lookup drops the job. Reopening must
+    // restore the passage directly, with no stale definition on a poll.
+    daily_step(&mut reader, &mut panel, point(10, 400, 70), 1);
+    daily_step(&mut reader, &mut panel, point(110, 50, 600), 1);
+    daily_step(&mut reader, &mut panel, Poll, 0);
+    assert!(reader.loading());
+    let saved = copies(&progress);
+    assert!(
+        reader
+            .step(&mut panel, daily::Input::Sleep, &mut Host)
+            .unwrap()
+    );
+    drop(reader);
+    let mut reader = boot(&mut panel);
+    daily_step(&mut reader, &mut panel, Poll, 0);
+    assert_eq!(panel.last, page);
+    assert_eq!(reader.app().session().displayed(), Some(green));
+    assert_eq!(reader.app().session().tools().totals().turns, turns + 4);
+    assert_eq!(copies(&progress), saved);
 }
 
 #[test]
