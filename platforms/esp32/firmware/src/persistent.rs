@@ -4,9 +4,8 @@ use crate::{Result, memory};
 use esp_idf_sys as sys;
 use sinopia_core::{Display, Frame, Input, PixelFormat, touch::Gesture};
 use sinopia_esp32::{
-    sdcard::{Session, ShelfLabels},
     waveshare::Button::{HoldMiddle, Middle, Page},
-    x4::{App, Event, panel_crc},
+    x4::{App, Event, SHELF_LABELS, panel_crc},
 };
 use std::{ffi::CStr, io, path::Path};
 
@@ -25,6 +24,17 @@ fn partition(
 }
 
 pub(crate) fn run() -> Result<u32> {
+    // With the 32 KiB main task, a cold saved-chapter open left only 96 B
+    // free in QEMU. Use one dedicated reader task, joined before reporting.
+    std::thread::Builder::new()
+        .stack_size(48 * 1024)
+        .spawn(|| mounted().map_err(|error| error.to_string()))?
+        .join()
+        .map_err(|_| "X4 reader task panicked")?
+        .map_err(Into::into)
+}
+
+fn mounted() -> Result<u32> {
     let label = c"x4-qemu";
     let mount = c"/virtual";
     let root = Path::new(mount.to_str()?);
@@ -80,19 +90,23 @@ pub(crate) fn run() -> Result<u32> {
     result
 }
 
-struct Panel(u32);
+#[derive(Default)]
+struct Panel {
+    crc: u32,
+    frames: usize,
+}
 
 impl Display for Panel {
     type Error = io::Error;
 
     fn present(&mut self, frame: &Frame) -> io::Result<()> {
-        self.0 = panel_crc(frame);
+        self.crc = panel_crc(frame);
+        self.frames += 1;
         Ok(())
     }
 }
 
-fn shelf(app: &mut App<'_>, panel: &mut Panel, focus: usize) -> Result<()> {
-    app.step(panel, Event::Button(HoldMiddle), &ShelfLabels::BUTTONS)?;
+fn check_shelf(app: &App<'_>, focus: usize) -> Result<()> {
     let shelf = app.session().shelf().ok_or("shelf unavailable")?;
     let [first, second] = shelf.books() else {
         return Err("expected two card books".into());
@@ -101,7 +115,7 @@ fn shelf(app: &mut App<'_>, panel: &mut Panel, focus: usize) -> Result<()> {
         || second.id.is_none()
         || first.id == second.id
         || shelf.focus() != focus
-        || shelf.selected().and_then(|book| book.id) != Some(app.session().reader().book_id())
+        || (app.session().path().is_some() && second.id != Some(app.session().reader().book_id()))
     {
         return Err("unexpected shelf selection".into());
     }
@@ -114,25 +128,38 @@ fn replay(root: &Path) -> Result<u32> {
     if !memory::in_psram(frame.pixels()) {
         return Err("framebuffer fell back to internal RAM".into());
     }
-    let session = Session::open(Some(root), &frame, memory::checkpoint)?;
-    if session.path().is_none() {
-        return Err("virtual book discovery failed".into());
-    }
-    exercise(session, frame, fresh)
+    let mut app = App::open(root, frame)?;
+    memory::checkpoint("opened");
+    exercise(&mut app, root, fresh)
 }
 
-// Keep App construction and the replay off the stack during EPUB discovery
-// and chapter restore on the 32 KiB ESP-IDF main task.
+// Keep the replay off the stack during EPUB discovery and chapter restore.
 #[inline(never)]
-fn exercise(session: Session<'_>, frame: Frame, fresh: bool) -> Result<u32> {
-    let mut app = App::new(session, frame)?;
-    let mut panel = Panel(0);
+fn exercise(app: &mut App<'_>, root: &Path, fresh: bool) -> Result<u32> {
+    let mut panel = Panel::default();
     app.start(&mut panel)?;
-    let next = Event::Button(Page(Input::Next));
-    let middle = Event::Button(Middle);
-    let labels = &ShelfLabels::BUTTONS;
+    if panel.frames != 1 || app.session().library_open() != fresh {
+        return Err("expected one initial shelf or reader frame".into());
+    }
+    let labels = &SHELF_LABELS;
     if fresh {
-        shelf(&mut app, &mut panel, 0)?;
+        check_shelf(app, 0)?;
+        let session = app.session();
+        let totals = session.tools().totals();
+        if session.path().is_some()
+            || session.displayed().is_some()
+            || totals.sessions != 0
+            || totals.turns != 0
+            || root.join("Sinopia").try_exists()?
+        {
+            return Err("root shelf created phantom progress".into());
+        }
+        println!(
+            "SHELF books=2 focus=0 sessions=0 turns=0 crc32={:08x}",
+            panel.crc
+        );
+        let next = Event::Button(Page(Input::Next));
+        let middle = Event::Button(Middle);
         // Open the second EPUB, turn by key and touch, then enlarge type.
         for event in [
             next,
@@ -154,7 +181,7 @@ fn exercise(session: Session<'_>, frame: Frame, fresh: bool) -> Result<u32> {
     let pos = session.displayed().ok_or("no displayed passage")?;
     let size = session.screen().size();
     let turns = session.tools().totals().turns;
-    let crc = panel.0;
+    let crc = panel.crc;
     let boot = if fresh { 1 } else { 2 };
     println!(
         "PERSIST boot={boot} id={id} chapter={} byte={} size={size} turns={turns} crc32={crc:08x}",
@@ -174,9 +201,10 @@ fn exercise(session: Session<'_>, frame: Frame, fresh: bool) -> Result<u32> {
     {
         return Err("unexpected card passage or history".into());
     }
-    shelf(&mut app, &mut panel, 1)?;
     app.step(&mut panel, Event::Button(HoldMiddle), labels)?;
-    if panel.0 != crc || app.session().shelf().is_some() {
+    check_shelf(app, 1)?;
+    app.step(&mut panel, Event::Button(HoldMiddle), labels)?;
+    if panel.crc != crc || app.session().shelf().is_some() {
         return Err("shelf return changed the page".into());
     }
     app.step(&mut panel, Event::Sleep, labels)?;
