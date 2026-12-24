@@ -1,6 +1,6 @@
 # Feature parity by platform
 
-Round twenty-two · X4 Pro build `674745b` · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-three in progress · Last installed X4 Pro build `674745b` · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sleep and wake](simulator.md#try-sleep-and-wake) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **The physical X4 Pro opened a personal EPUB and turned a page.**
 The [daily build](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
@@ -41,6 +41,12 @@ and release to look it up with an installed dictionary. The simulator
 also has an on-screen keyboard for BookOrbit setup and search.
 
 ## X4 Pro evidence
+
+Round twenty-three will compare transfer and panel time against the
+6,211–6,232 ms full refresh baseline. Check touch navigation and button
+fallback separately. A successful cold restart requires the saved book,
+passage, type, turn count and light after a real Power wake.
+
 
 The [shared reading loop](../platforms/esp32/src/x4.rs) runs on the
 simulator, emulated ESP32-S3 and the physical board. Only the simulator

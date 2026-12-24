@@ -24,7 +24,28 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Next priority · Faster, touch-first X4 Pro reading
+## Round twenty-three · Faster, touch-first X4 Pro reading · in progress
+
+Baseline `344bd36`. The target is one tap to find the reading controls,
+faster page turns and the same acknowledged page on Power wake.
+
+| Session | Round ownership and acceptance |
+| --- | --- |
+| Hardware | Board `pins.rs` and its modules. Use hardware SPI for daily writes only after two QY probes. Keep control bytes, waveform and failure handling. |
+| Reader Experience | `platforms/esp32/src/x4/menu.rs`. Shared 480 × 800 touch menu with labeled targets, accessible by key too. Test pixels and hit areas. |
+| Library | `platforms/esp32/src/sdcard.rs` and `sdcard/library.rs`. Retry interrupted acknowledged saves before sleep. Check failed writes and unchanged files. |
+| Reading Statistics | `sinopia-device` history. Recover turn counts across repeated suspension and restart, avoid duplicate writes and hidden time. |
+| Networking | Board `touch.rs` and its modules. Reject stale contacts across refresh and wake without dropping the next fresh tap. No radio. |
+| Dictionaries | Device dictionary lookup and X4 tests. Bound unnecessary redraws during lookup, cancel and return to the original passage. |
+| KOReader | Seekable sync tests. Ensure offline sleep and cold restart preserve a manually restored passage without network activity. |
+| Kindle | Kindle adapter and tests. Exercise touch navigation, failed refresh and cold resume on both host profiles. |
+| Web | Web client and browser tests. Make reading controls easy to find by touch and preserve offline resume and keyboard access. |
+| Integration | Board parent, timing, `daily.rs`, power, shared X4 exports, simulator, fixtures, cross-host tests and exclusive physical trial. |
+
+The board enables SPI after identification. The daily host owns light
+and sleep effects. Shared code supplies touch targets and the SD
+checkpoint. Verify all three together before installation. Track timing
+and restart evidence in [platform parity](parity.md#x4-pro-evidence).
 
 The first personal-card trial exposed two problems. Each refresh took
 about 6.2 seconds and users had to guess when to tap or hold a key.
