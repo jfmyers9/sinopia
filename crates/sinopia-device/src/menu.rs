@@ -12,7 +12,7 @@ use sinopia_core::{
 use sinopia_statistics::Totals;
 
 const TOOLS: [&str; 3] = ["Statistics", "Dictionary", "Back"];
-const LOADING: [&str; 2] = ["Checking word index…", "Press Back to cancel"];
+const LOADING: [&str; 2] = ["Checking word index…", "Cancel lookup (Back)"];
 
 #[derive(Default, PartialEq, Eq, Clone, Copy, Debug)]
 pub(super) enum Panel {
@@ -37,8 +37,8 @@ impl Panel {
         match selection {
             SlotSelection::Choose(picker) => Self::Choose(picker),
             SlotSelection::Open(index) => Self::Loading(Load::Slot(index)),
-            // Keep the usual cancellable transition to setup guidance,
-            // without opening a file that wasn't in the snapshot.
+            // Resolve to setup guidance without opening a file that wasn't
+            // in the snapshot. Touch can show it in the opening frame.
             SlotSelection::Missing => Self::Loading(Load::Missing),
         }
     }
