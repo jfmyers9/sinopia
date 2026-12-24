@@ -135,6 +135,19 @@ Page gestures are ignored while tools are open. Use `back` to dismiss a
 tool or Aa, then `back` again to return to the shelf. EOF keeps the last
 frame. Restart to rescan after renames.
 
+In the stdin example, enter `sleep` to checkpoint reading time and pause.
+Enter `wake` to present the retained frame again. During sleep the adapter
+ignores commands and gestures. A failed wake ends the run without resuming
+the clock. Waking on the shelf or under a menu keeps reading time paused
+until the page is visible. EOF during sleep closes the book at its last
+displayed passage. On a fresh launch, `select` opens the most recent book.
+
+These commands exercise `Event::Sleep` and `Event::Wake` in
+`Library::run_inputs`. They simulate host notifications without controlling
+device power. The verifier uses a multi-page EPUB, interrupts a history
+rotation, and checks the passage, typography, pixels and turn count in
+fresh processes on both profiles.
+
 While reading, `menu` or `select` opens Aa. Use `up` and `down`
 to move between Size, Font, Margins, Line gap, Apply and Cancel. Use
 `left` and `right` to adjust a field. `select` on a field or Apply commits

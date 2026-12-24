@@ -304,6 +304,63 @@ def verify_library(executable, profile, width, height, size):
     print(f"{profile} filesystem: resume, marks, All books, Sync info and offline transfer passed")
 
 
+def verify_suspend(executable, profile, size):
+    with tempfile.TemporaryDirectory(prefix="sinopia-kindle-sleep-") as temp:
+        root = Path(temp)
+        books, state = root / "Books", root / "Sinopia"
+        books.mkdir()
+        state.mkdir()
+        long_book(books / "log.epub")
+        (books / "notes.txt").write_bytes(b"margin notes")
+        (state / "other.new").write_bytes(b"unrelated staging")
+        originals = records(root)
+        screen = state / "screen.pgm"
+
+        def run(keys, expected):
+            output = subprocess.check_output(
+                [executable, profile, books, state], input="\n".join(keys.split()),
+                text=True, timeout=10,
+            )
+            events = re.findall(r"^[0-9a-f]+ (\w+) ReadingPosition ", output, re.MULTILINE)
+            if events != expected.split():
+                raise AssertionError(f"{profile}: unexpected sleep events\n{output}")
+            return last_passage(output)
+
+        # Choose Sans and enlarge it. Ignore a turn while asleep, then turn
+        # once more after waking. EOF during the second sleep is a cold stop.
+        anchor = run("select right menu right down right select sleep right wake right sleep left",
+                     "Open Turn Hidden Reflow Shown Suspend Resume Turn Suspend Close")
+        page = screen.read_bytes()
+        position, = state.glob("*.position")
+        name = f"{position.stem}.txt"
+        history = state / "statistics" / name
+        if (position.read_text() != f"2:0:{anchor}"
+                or (state / "sizes" / name).read_text() != str(size + 1)
+                or (state / "typography" / name).read_text().split()[2] != "sans"
+                or int(history.read_text().split()[3], 16) != 2):
+            raise AssertionError(f"{profile}: unexpected checkpoint before cold restart")
+
+        # Host progress has a pending rename. History is between FAT renames.
+        position.with_suffix(".123.0.tmp").write_bytes(b"2:0:0")
+        history.replace(history.with_suffix(".bak"))
+        history.with_suffix(".new").write_bytes(b"1 torn")
+        saved = records(state)
+        resumed = run("select sleep", "Open Suspend Close")
+        if resumed != anchor or screen.read_bytes() != page:
+            raise AssertionError(f"{profile}: cold resume lost the acknowledged page")
+        for path, data in saved.items():
+            if path.parts[0] != "statistics" and (state / path).read_bytes() != data:
+                raise AssertionError(f"{profile}: resume changed {path}")
+
+        # Force a checkpoint even if the reopened page earned no visible time.
+        if (run("select left sleep", "Open Turn Suspend Close") >= anchor
+                or int(history.read_text().split()[3], 16) != 3):
+            raise AssertionError(f"{profile}: cold restart lost or duplicated a turn")
+        if any((root / p).read_bytes() != data for p, data in originals.items()):
+            raise AssertionError(f"{profile}: changed a book or unrelated file")
+    print(f"{profile} filesystem: sleep, interrupted history and cold resume at byte {anchor} passed")
+
+
 def verify_typography(executable, profile, width, height, size):
     with tempfile.TemporaryDirectory(prefix="sinopia-kindle-font-") as temp:
         root = Path(temp)
@@ -485,5 +542,6 @@ if __name__ == "__main__":
     library = build_library()
     for panel in PANELS:
         verify_library(library, *panel)
+        verify_suspend(library, panel[0], panel[3])
         verify_typography(library, *panel)
         verify_dictionary(library, panel[0])
