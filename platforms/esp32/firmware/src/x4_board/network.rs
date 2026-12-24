@@ -7,25 +7,35 @@ mod http;
 #[cfg(not(test))]
 #[allow(unsafe_code)]
 mod idf;
+#[cfg(feature = "x4-tailnet")]
+#[allow(unsafe_code)]
+mod native;
 #[cfg(test)]
 mod tests;
-// Keep the provider adapter out of the image until a native tunnel can
-// supply an authenticated peer stream. Never substitute a station socket.
-#[cfg(test)]
+#[cfg(any(test, feature = "x4-tailnet"))]
 mod tunnel;
 
 type Result<T> = std::result::Result<T, Error>;
 
 struct Budget<'a> {
-    start: Instant,
+    deadline: std::cell::Cell<Instant>,
     cancelled: &'a dyn Fn() -> bool,
 }
 
-impl Budget<'_> {
+impl<'a> Budget<'a> {
+    const OPERATION: Duration = Duration::from_secs(40);
+
+    fn new(cancelled: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            deadline: std::cell::Cell::new(Instant::now() + Self::OPERATION),
+            cancelled,
+        }
+    }
+
     fn check(&self) -> Result<()> {
         if (self.cancelled)() {
             Err(Error::Cancelled)
-        } else if self.start.elapsed() >= Duration::from_secs(40) {
+        } else if Instant::now() >= self.deadline.get() {
             Err(Error::Timeout)
         } else {
             Ok(())
@@ -120,10 +130,7 @@ fn with_station<T>(
 
 /// Associate and wait for an address only. No DNS, time, TLS or account use.
 pub(super) fn check_wifi(ssid: &str, password: &str, cancelled: &dyn Fn() -> bool) -> Result<()> {
-    let budget = Budget {
-        start: Instant::now(),
-        cancelled,
-    };
+    let budget = Budget::new(cancelled);
     backend::run(ssid, password, &budget, || Ok(()))
 }
 
@@ -154,10 +161,7 @@ pub(super) fn fetch(
     request: Request,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Response> {
-    let budget = Budget {
-        start: Instant::now(),
-        cancelled,
-    };
+    let budget = Budget::new(cancelled);
     let target = preflight(origin, &request, &budget)?;
     // Neither a DNS answer nor a valid public certificate establishes
     // tailnet membership. Reject these destinations before association.
@@ -165,4 +169,31 @@ pub(super) fn fetch(
         return Err(Error::Offline);
     }
     backend::run(ssid, password, &budget, || backend::get(&target, &budget))
+}
+
+/// One manual comparison. The form pins both the original TLS name and
+/// the address inside the tunnel. Never retry via the ordinary transport.
+#[cfg(feature = "x4-tailnet")]
+pub(super) fn fetch_tailnet(
+    ssid: &str,
+    password: &str,
+    origin: &str,
+    peer: std::net::Ipv4Addr,
+    request: Request,
+    cancelled: &dyn Fn() -> bool,
+    login: &dyn Fn(&str),
+) -> Result<Response> {
+    let budget = Budget::new(cancelled);
+    let mut provider = native::Native::new(&budget, login);
+    // One-use upper bound. The provider also checks live authorization
+    // throughout the exchange, including each pending stream operation.
+    let expires = SystemTime::now()
+        .checked_add(Budget::OPERATION * 2 + native::APPROVAL)
+        .ok_or(Error::Offline)?;
+    let pin = tunnel::Pin {
+        origin,
+        address: peer,
+        expires,
+    };
+    pin.fetch(&mut provider, ssid, password, origin, request, &budget)
 }

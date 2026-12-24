@@ -55,9 +55,14 @@ impl Tunnel {
 
     fn get(&mut self, pin: Pin<'_>, origin: &str, req: Request) -> Result<Response> {
         let cancel = self.cancel.clone();
-        pin.fetch(self, "private-network", "wifi-only", origin, req, &|| {
-            cancel.get()
-        })
+        pin.fetch(
+            self,
+            "private-network",
+            "wifi-only",
+            origin,
+            req,
+            &Budget::new(&|| cancel.get()),
+        )
     }
 
     fn finished(&self) {
