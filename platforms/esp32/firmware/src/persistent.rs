@@ -1,0 +1,185 @@
+//! Two cold boots of the same disposable QEMU flash image. No board pins,
+//! media provisioning or formatting. See qemu_persistent.py for the fixture.
+use crate::{Result, memory};
+use esp_idf_sys as sys;
+use sinopia_core::{Display, Frame, Input, PixelFormat, touch::Gesture};
+use sinopia_esp32::{
+    sdcard::{Session, ShelfLabels},
+    waveshare::Button::{HoldMiddle, Middle, Page},
+    x4::{App, Event, panel_crc},
+};
+use std::{ffi::CStr, io, path::Path};
+
+fn partition(
+    label: &CStr,
+    kind: sys::esp_partition_type_t,
+    subtype: sys::esp_partition_subtype_t,
+    offset: u32,
+    size: u32,
+) -> Result<&'static sys::esp_partition_t> {
+    // SAFETY: The NUL-terminated label lives through the call. IDF owns
+    // the descriptor for the application lifetime. Reject a missing slot.
+    let slot = unsafe { sys::esp_partition_find_first(kind, subtype, label.as_ptr()).as_ref() };
+    slot.filter(|p| p.address == offset && p.size == size)
+        .ok_or_else(|| "expected the disposable X4 QEMU partition table".into())
+}
+
+pub(crate) fn run() -> Result<u32> {
+    let label = c"x4-qemu";
+    let mount = c"/virtual";
+    let root = Path::new(mount.to_str()?);
+    partition(
+        label,
+        sys::esp_partition_type_t_ESP_PARTITION_TYPE_DATA,
+        sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_DATA_FAT,
+        0x310000,
+        1024 * 1024,
+    )?;
+    // Wear levelling can update metadata even before FAT is mounted. Check
+    // a separate, read-only fixture stamp before enabling any such writes.
+    let stamp = partition(c"x4-test-only", 0x40, 0, 0x410000, 4096)?;
+    let mut marker = [0u8; 8];
+    // SAFETY: The validated partition holds at least marker.len() bytes.
+    // This synchronous read has exclusive access to the output array.
+    unsafe {
+        sys::esp!(sys::esp_partition_read(
+            stamp,
+            0,
+            marker.as_mut_ptr().cast(),
+            marker.len()
+        ))?;
+    }
+    if marker != *b"x4-qemu\n" {
+        return Err("missing virtual media marker".into());
+    }
+    let config = sys::esp_vfs_fat_mount_config_t {
+        format_if_mount_failed: false,
+        max_files: 6,
+        ..Default::default()
+    };
+    let mut handle = -1;
+    // SAFETY: Both C strings are static. Configuration and exclusive handle
+    // output live for this synchronous call. Only this task mounts the VFS.
+    unsafe {
+        sys::esp!(sys::esp_vfs_fat_spiflash_mount_rw_wl(
+            mount.as_ptr(),
+            label.as_ptr(),
+            &config,
+            &mut handle
+        ))?;
+    }
+    let result = replay(root);
+    // SAFETY: The matching mount succeeded and replay dropped all file
+    // handles and the session (including history) even on error.
+    unsafe {
+        sys::esp!(sys::esp_vfs_fat_spiflash_unmount_rw_wl(
+            mount.as_ptr(),
+            handle
+        ))?;
+    }
+    result
+}
+
+struct Panel(u32);
+
+impl Display for Panel {
+    type Error = io::Error;
+
+    fn present(&mut self, frame: &Frame) -> io::Result<()> {
+        self.0 = panel_crc(frame);
+        Ok(())
+    }
+}
+
+fn shelf(app: &mut App<'_>, panel: &mut Panel, focus: usize) -> Result<()> {
+    app.step(panel, Event::Button(HoldMiddle), &ShelfLabels::BUTTONS)?;
+    let shelf = app.session().shelf().ok_or("shelf unavailable")?;
+    let [first, second] = shelf.books() else {
+        return Err("expected two card books".into());
+    };
+    if first.id.is_none()
+        || second.id.is_none()
+        || first.id == second.id
+        || shelf.focus() != focus
+        || shelf.selected().and_then(|book| book.id) != Some(app.session().reader().book_id())
+    {
+        return Err("unexpected shelf selection".into());
+    }
+    Ok(())
+}
+
+fn replay(root: &Path) -> Result<u32> {
+    let fresh = !root.join("Sinopia/last.id").try_exists()?;
+    let frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000)?;
+    if !memory::in_psram(frame.pixels()) {
+        return Err("framebuffer fell back to internal RAM".into());
+    }
+    let session = Session::open(Some(root), &frame, memory::checkpoint)?;
+    if session.path().is_none() {
+        return Err("virtual book discovery failed".into());
+    }
+    exercise(session, frame, fresh)
+}
+
+// Keep App construction and the replay off the stack during EPUB discovery
+// and chapter restore on the 32 KiB ESP-IDF main task.
+#[inline(never)]
+fn exercise(session: Session<'_>, frame: Frame, fresh: bool) -> Result<u32> {
+    let mut app = App::new(session, frame)?;
+    let mut panel = Panel(0);
+    app.start(&mut panel)?;
+    let next = Event::Button(Page(Input::Next));
+    let middle = Event::Button(Middle);
+    let labels = &ShelfLabels::BUTTONS;
+    if fresh {
+        shelf(&mut app, &mut panel, 0)?;
+        // Open the second EPUB, turn by key and touch, then enlarge type.
+        for event in [
+            next,
+            middle,
+            next,
+            Event::Touch(Gesture::Tap(450, 300)),
+            middle,
+            next,
+            middle,
+        ] {
+            app.step(&mut panel, event, labels)?;
+        }
+    }
+
+    // On the second boot inspect the very first presentation, before input.
+    let session = app.session();
+    let reader = session.reader();
+    let id = reader.book_id();
+    let pos = session.displayed().ok_or("no displayed passage")?;
+    let size = session.screen().size();
+    let turns = session.tools().totals().turns;
+    let crc = panel.0;
+    let boot = if fresh { 1 } else { 2 };
+    println!(
+        "PERSIST boot={boot} id={id} chapter={} byte={} size={size} turns={turns} crc32={crc:08x}",
+        pos.chapter.ok_or("expected an EPUB chapter")?,
+        pos.byte_offset
+    );
+    if session.path().is_none()
+        || id.to_string() != "9ad7e5a436520384"
+        || pos.chapter != Some(1)
+        || pos.byte_offset != 628
+        || size != 25
+        || turns != 2
+        || !(pos.byte_offset as usize)
+            .checked_sub(reader.page_range().start)
+            .and_then(|offset| reader.page_text().get(offset..))
+            .is_some_and(|text| text.starts_with("which the swifts"))
+    {
+        return Err("unexpected card passage or history".into());
+    }
+    shelf(&mut app, &mut panel, 1)?;
+    app.step(&mut panel, Event::Button(HoldMiddle), labels)?;
+    if panel.0 != crc || app.session().shelf().is_some() {
+        return Err("shelf return changed the page".into());
+    }
+    app.step(&mut panel, Event::Sleep, labels)?;
+    memory::checkpoint("sleep");
+    Ok(crc)
+}
