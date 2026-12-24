@@ -204,7 +204,7 @@ the top for statistics or the bottom to return to the folder. Hold a word
 to look it up. In a folder, tap a row to open it, hold for book actions,
 swipe vertically to change pages or tap the heading or footer for options.
 Search accepts keyboard text. **Esc** closes a panel, returns to the
-library or quits. Resizing scales the preview while keeping the panel fixed. The window title shows the page within the current EPUB chapter.
+library or quits. Resizing reflows the page at native display scale while preserving your passage; pass `--profile` or `--frame-budget` to lock a fixed e-ink panel preview instead. The window title shows the page within the current EPUB chapter.
 Use `--chapter N` to jump directly to a linear XHTML spine item. Use
 `--page N` for a page across the whole book. Sinopia reuses available
 chapter indexes and paginates the remaining text as needed. Both start at 1. Pagination depends on the font, size and profile.

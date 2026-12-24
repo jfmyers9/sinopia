@@ -15,10 +15,23 @@ pub struct Options<'a> {
 }
 
 impl<'a> Options<'a> {
+    #[cfg(test)]
     pub fn open<S: ProgressStore<Error: Display> + 'a>(
         &self,
         path: &Path,
         frame: &Frame,
+        store: Option<S>,
+        cache: impl FnOnce() -> Option<FileCache>,
+        statistics: progress::statistics::Statistics,
+    ) -> Result<Opened<'a>> {
+        self.open_scaled(path, frame, 100, store, cache, statistics)
+    }
+
+    pub fn open_scaled<S: ProgressStore<Error: Display> + 'a>(
+        &self,
+        path: &Path,
+        frame: &Frame,
+        scale_percent: u16,
         mut store: Option<S>,
         cache: impl FnOnce() -> Option<FileCache>,
         statistics: progress::statistics::Statistics,
@@ -26,7 +39,7 @@ impl<'a> Options<'a> {
         if !fs::symlink_metadata(path)?.is_file() {
             return Err("expected a regular file".into());
         }
-        let (font, style) = self.typography.layout();
+        let (font, style) = self.typography.layout_scaled(scale_percent);
         let mut resume = None;
         let reader = if path
             .extension()
@@ -47,7 +60,7 @@ impl<'a> Options<'a> {
             TextReader::new(fs::read_to_string(path)?, font, frame, style)?
         };
         let id = reader.book_id();
-        let screen = self.typography.screen(reader);
+        let screen = self.typography.screen_scaled(reader, scale_percent);
         let view = ReadingView::new(screen, store, false, resume, statistics)?;
         Ok((id, Box::new(view)))
     }

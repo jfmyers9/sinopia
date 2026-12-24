@@ -556,6 +556,29 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
         }
     }
 
+    fn resize(&mut self, frame: &Frame, scale_percent: u16) -> bool {
+        let old_page_start = self.screen.reader().page_range().start;
+        match self.screen.resize(frame, scale_percent) {
+            Ok(true) => {
+                self.overlay
+                    .remap_after_reflow(old_page_start, self.screen.reader());
+                let effects = self.session.resized();
+                self.apply(Change::Redraw, effects);
+                true
+            }
+            Ok(false) => false,
+            Err(error) => {
+                if !matches!(
+                    error,
+                    sinopia_core::EpubError::Layout(sinopia_core::TextError::PageTooSmall)
+                ) {
+                    eprintln!("sinopia: could not resize page: {error}");
+                }
+                false
+            }
+        }
+    }
+
     fn draw(&self, frame: &mut Frame) {
         match self.overlay.draw(self.screen.reader(), frame, DEFAULT_FONT) {
             Ok(true) => return,
@@ -1337,7 +1360,7 @@ mod tests {
             fixture.root().to_owned(),
             None,
             statistics::Statistics::new(None),
-            move |_, _| Ok((book, Box::new(pending.take().unwrap()))),
+            move |_, _, _| Ok((book, Box::new(pending.take().unwrap()))),
         );
         let d = Key::Character("d".into());
         let enter = Key::Named(NamedKey::Enter);
@@ -1501,5 +1524,101 @@ mod tests {
         assert_eq!(totals.sessions, 1);
         assert_eq!(totals.turns, 0);
         assert_eq!(totals.active_ms, 7_000);
+    }
+
+    #[test]
+    fn fluid_resize_preserves_anchor_overlays_statistics_and_logical_settings() {
+        use sinopia_statistics::FileStore;
+        use std::{cell::Cell, time::Duration};
+        let fixture = DictionaryFixture::new();
+        let dict = fixture.write("Coast", &[("tide", b"Rising water")]);
+        let list = env::join_paths([&dict]).unwrap();
+
+        let frame_1x = Frame::new(640, 860, 640 * 860).unwrap();
+        let types = crate::typography::Typography::load(
+            &frame_1x,
+            24,
+            Default::default(),
+            Some(fixture.root().join("settings")),
+        )
+        .unwrap();
+        let (font, style) = types.layout();
+        let book_data: &'static [u8] = include_bytes!("../tests/fixtures/the-tide-clock.epub");
+        let publication = Publication::open(book_data).unwrap();
+        let book = publication.book_id();
+        let reader =
+            TextReader::from_publication(publication.into(), 0, font, &frame_1x, style).unwrap();
+        let screen = types.screen(reader);
+
+        let stats_dir = fixture.root().join("statistics");
+        let stats = statistics::Statistics::new(Some(stats_dir.clone()));
+        let seconds = Cell::new(0);
+        let start = Instant::now();
+        let mut view =
+            ReadingView::new(screen, Some(Writes::default()), false, None, stats).unwrap();
+        view.now = Box::new(|| start + Duration::from_secs(seconds.get()));
+        view.dictionary = DictionaryChain::from_settings(Some(&list), None);
+
+        view.lifecycle(Cause::Open);
+        seconds.set(4);
+        assert_eq!(view.command(Command::Right, &frame_1x), Change::Turned);
+        let anchor = view.screen.anchor();
+        assert_eq!(view.store.as_ref().unwrap().0.len(), 1);
+
+        // Resize to a 2x Retina viewport: physical size doubles, logical stays 24,
+        // anchor stays on screen, no extra save or turn is recorded.
+        let mut frame_2x = Frame::new(1280, 1720, 1280 * 1720).unwrap();
+        seconds.set(7);
+        assert!(view.resize(&frame_2x, 200));
+        assert_eq!(view.screen.scale_percent(), 200);
+        assert_eq!(view.screen.size(), 24);
+        assert_eq!(view.screen.reader().font_size(), 48);
+        assert_eq!(view.screen.anchor(), anchor);
+        assert!(
+            view.screen
+                .reader()
+                .page_range()
+                .contains(&(anchor.byte_offset as usize))
+        );
+        assert_eq!(view.store.as_ref().unwrap().0.len(), 1);
+        assert!(!fixture.root().join("settings/typography-v1").exists());
+        view.draw(&mut frame_2x);
+
+        // Resize while Dictionary is open: selection stays valid and hidden time stays excluded.
+        assert_eq!(
+            view.shortcut(Shortcut::Dictionary, &frame_2x),
+            Change::Opened
+        );
+        let selected = view
+            .overlay
+            .selected_word(view.screen.reader())
+            .map(str::to_owned);
+        assert!(selected.is_some());
+        seconds.set(25);
+        let mut frame_150 = Frame::new(1200, 900, 1200 * 900).unwrap();
+        assert!(view.resize(&frame_150, 150));
+        assert!(view.menu_open());
+        assert_eq!(view.screen.reader().font_size(), 36);
+        assert!(view.overlay.selected_word(view.screen.reader()).is_some());
+        view.draw(&mut frame_150);
+
+        // Dismiss dictionary, then reject a tiny viewport without losing layout or scale.
+        seconds.set(40);
+        assert_eq!(view.command(Command::Back, &frame_150), Change::Closed);
+        let tiny = Frame::new(60, 60, 60 * 60).unwrap();
+        assert!(!view.resize(&tiny, 150));
+        assert_eq!(view.screen.scale_percent(), 150);
+        assert_eq!(view.screen.reader().font_size(), 36);
+        assert_eq!(view.screen.anchor(), anchor);
+
+        seconds.set(43);
+        view.lifecycle(Cause::Close);
+        let (history, skipped) = FileStore::new(stats_dir).load(book).unwrap();
+        assert_eq!(skipped, 0);
+        let totals = history.totals(None);
+        assert_eq!(totals.sessions, 1);
+        assert_eq!(totals.turns, 1);
+        // 7s visible before opening Dictionary + 3s after closing = 10s (33s hidden excluded).
+        assert_eq!(totals.active_ms, 10_000);
     }
 }
