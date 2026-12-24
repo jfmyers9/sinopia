@@ -4,11 +4,12 @@ use super::Event;
 use crate::waveshare::Button;
 use alloc::vec::Vec;
 use sinopia_core::{Frame, Input, PixelFormat, touch::Gesture};
-use std::io;
+use std::{io, net::Ipv4Addr};
 
 mod draw;
 mod keyboard;
-use keyboard::{Key, Keyboard};
+pub use draw::draw_login;
+use keyboard::{Key, Keyboard, Layout};
 #[cfg(test)]
 mod tests;
 
@@ -23,21 +24,23 @@ pub enum Action {
     Check,
 }
 
-const LABELS: [&str; 6] = [
+const LABELS: [&str; 7] = [
     "Wi-Fi name (SSID)",
     "Wi-Fi password",
     "HTTPS origin",
     "Sync username",
     "Sync password",
     "Current UTC",
+    "Tailnet peer IPv4",
 ];
-const LIMIT: [usize; 6] = [32, 63, 160, 256, 512, 12];
+const LIMIT: [usize; 7] = [32, 63, 160, 256, 512, 12, 15];
 const ORIGIN: usize = 2;
 const UTC: usize = 5;
 const PREFIX: &str = "https://";
-const CANCEL: usize = 6;
-const WIFI: usize = 7;
-const CHECK: usize = 8;
+const PEER: usize = 6;
+const CANCEL: usize = 7;
+const WIFI: usize = 8;
+const CHECK: usize = 9;
 const MEMORY_ERROR: &str = "Low memory. Cancel and try again.";
 
 fn secret(index: usize) -> bool {
@@ -66,12 +69,13 @@ impl Drop for Value {
     }
 }
 
-/// One local editing session. The six committed ASCII fields total at most
-/// 1,035 bytes plus one draft of at most 512 bytes. Each event handles at
+/// One local editing session. The committed ASCII fields total at most
+/// 1,050 bytes plus one draft of at most 512 bytes. Each event handles at
 /// most one key or validates one bounded form. Back cancels a draft first.
 #[derive(Default)]
 pub struct Form {
-    values: [Value; 6],
+    values: [Value; 7],
+    tailnet: bool,
     focus: usize,
     edit: Option<Editor>,
     message: Option<&'static str>,
@@ -93,20 +97,41 @@ impl Rect {
     }
 }
 
-fn target(index: usize) -> Rect {
+fn target(index: usize, tailnet: bool) -> Rect {
     match index {
         CANCEL => Rect(20, 672, 104, 64),
         WIFI => Rect(132, 672, 132, 64),
         CHECK => Rect(272, 672, 188, 64),
+        _ if tailnet => Rect(20, 107 + index * 76, 440, 70),
         _ => Rect(20, 107 + index * 90, 440, 78),
     }
 }
 
 impl Form {
+    /// Explicitly require a Tailscale peer for this progress check.
+    pub fn tailnet() -> Self {
+        Self {
+            tailnet: true,
+            ..Self::default()
+        }
+    }
+
+    /// Only a committed tailnet address is visible to the host.
+    pub fn peer(&self) -> Option<Ipv4Addr> {
+        if !self.tailnet {
+            return None;
+        }
+        peer_address(self.values[PEER].text())
+    }
+
+    fn field_count(&self) -> usize {
+        if self.tailnet { CANCEL } else { PEER }
+    }
+
     /// Committed SSID, Wi-Fi password, bare HTTPS origin, sync username
     /// and sync password. Drop the form after the one-shot check.
     pub fn fields(&self) -> (&str, &str, &str, &str, &str) {
-        let [ssid, wifi, origin, username, password, _] = &self.values;
+        let [ssid, wifi, origin, username, password, ..] = &self.values;
         (
             ssid.text(),
             wifi.text(),
@@ -133,7 +158,7 @@ impl Form {
             return self.close();
         }
         if let Some(editor) = &mut self.edit {
-            let key = editor.keyboard.input(event, self.focus == UTC);
+            let key = editor.keyboard.input(event, Layout::for_field(self.focus));
             return self.edit_key(key);
         }
         match event {
@@ -141,6 +166,8 @@ impl Form {
             Event::Button(Button::Middle) => self.activate(self.focus),
             Event::Button(Button::Page(key)) => {
                 let next = match key {
+                    Input::Next if self.focus + 1 == self.field_count() => CANCEL,
+                    Input::Previous if self.focus == CANCEL => self.field_count() - 1,
                     Input::Next => (self.focus + 1).min(CHECK),
                     Input::Previous => self.focus.saturating_sub(1),
                 };
@@ -151,15 +178,19 @@ impl Form {
                 self.message = None;
                 Action::Redraw
             }
-            Event::Touch(Gesture::Tap(x, y)) => (0..=CHECK)
-                .find(|&i| target(i).hit(x, y))
+            Event::Touch(Gesture::Tap(x, y)) => (0..self.field_count())
+                .chain(CANCEL..=CHECK)
+                .find(|&i| target(i, self.tailnet).hit(x, y))
                 .map_or(Action::None, |i| self.activate(i)),
             _ => Action::None,
         }
     }
 
     fn close(&mut self) -> Action {
-        *self = Self::default();
+        *self = Self {
+            tailnet: self.tailnet,
+            ..Self::default()
+        };
         Action::Close
     }
 
@@ -168,9 +199,9 @@ impl Form {
         match index {
             CANCEL => self.close(),
             WIFI | CHECK => {
-                let required = if index == WIFI { 2 } else { self.values.len() };
+                let required = if index == WIFI { 2 } else { self.field_count() };
                 for (i, value) in self.values[..required].iter().enumerate() {
-                    if let Some(error) = invalid(i, value.text()) {
+                    if let Some(error) = invalid(i, value.text(), self.tailnet) {
                         self.focus = i;
                         self.message = Some(error);
                         return Action::Redraw;
@@ -204,6 +235,7 @@ impl Form {
     }
 
     fn edit_key(&mut self, key: Key) -> Action {
+        let count = self.field_count();
         let editor = self.edit.as_mut().expect("active field");
         let value = &mut editor.draft;
         let min = if self.focus == ORIGIN {
@@ -217,13 +249,13 @@ impl Form {
             Key::Cancel => self.edit = None,
             Key::Done if editor.overflow => return Action::Redraw,
             Key::Done => {
-                if let Some(message) = invalid(self.focus, value.text()) {
+                if let Some(message) = invalid(self.focus, value.text(), self.tailnet) {
                     self.message = Some(message);
                     return Action::Redraw;
                 }
                 self.values[self.focus] = core::mem::take(value);
                 self.edit = None;
-                if self.focus < UTC {
+                if self.focus + 1 < count {
                     self.focus += 1;
                 }
             }
@@ -250,16 +282,40 @@ impl Form {
     }
 }
 
-fn invalid(index: usize, field: &str) -> Option<&'static str> {
+fn peer_address(field: &str) -> Option<Ipv4Addr> {
+    let ip = field.parse::<Ipv4Addr>().ok()?;
+    matches!(ip.octets(), [100, 64..=127, _, _]).then_some(ip)
+}
+
+// Match the transport's pinned device.tailnet.ts.net name. The address
+// selects the route only and must never replace this HTTPS identity.
+fn tailnet_origin(field: &str) -> bool {
+    let Some((_, host, _)) = parse_origin(field) else {
+        return false;
+    };
+    let mut labels = host.rsplit('.');
+    labels.next().is_some_and(|s| s.eq_ignore_ascii_case("net"))
+        && labels.next().is_some_and(|s| s.eq_ignore_ascii_case("ts"))
+        && labels.clone().count() == 2
+        && !labels.any(|s| s.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("xn--")))
+}
+
+fn invalid(index: usize, field: &str, tailnet: bool) -> Option<&'static str> {
     match index {
         0 if field.trim().is_empty() => Some("Enter a Wi-Fi name."),
         1 if field.len() < 8 => Some("Wi-Fi password needs 8–63 characters."),
-        ORIGIN if parse_origin(field).is_none() => Some("Use a name like reader.test. No path."),
+        ORIGIN if tailnet && !tailnet_origin(field) => {
+            Some("Use the full device.tailnet.ts.net name.")
+        }
+        ORIGIN if !tailnet && parse_origin(field).is_none() => {
+            Some("Use a name like reader.test. No path.")
+        }
         3 if field.is_empty() || field != field.trim() => {
             Some("Enter a username without outer spaces.")
         }
         4 if field.is_empty() => Some("Enter the sync password."),
         UTC => utc_error(field),
+        PEER if peer_address(field).is_none() => Some("Use 100.64.0.0 to 100.127.255.255."),
         _ => None,
     }
 }
