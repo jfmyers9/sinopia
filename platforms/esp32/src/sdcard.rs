@@ -12,6 +12,7 @@ use alloc::{
     format,
     rc::Rc,
     string::{String, ToString},
+    vec::Vec,
 };
 use core::cell::Cell;
 use library::Browser;
@@ -65,6 +66,7 @@ fn three_button_labels() -> TypeLabels<'static> {
 struct Card<'a> {
     root: &'a Path,
     progress: FileProgressStore,
+    mounted_shelf: bool,
 }
 
 fn card_tools(root: &Path) -> Tools {
@@ -76,6 +78,7 @@ impl<'a> Card<'a> {
         Self {
             root,
             progress: FileProgressStore::on_fat(root.join("Sinopia")),
+            mounted_shelf: false,
         }
     }
 
@@ -149,7 +152,10 @@ impl<'a> Session<'a> {
         frame: &Frame,
         button_labels: fn() -> TypeLabels<'static>,
     ) -> Result<Self> {
-        let card = Card::new(root);
+        #[cfg(not(target_os = "espidf"))]
+        check_state_paths(root)?;
+        let mut card = Card::new(root);
+        card.mounted_shelf = true;
         let mut session = match discover(&card, frame, Fallback::Shelf) {
             Ok(Some((screen, path))) => Self::reading(card, path, screen),
             missing => {
@@ -446,13 +452,125 @@ pub fn inspect_books(root: &Path) -> io::Result<usize> {
     Ok(usable)
 }
 
-fn book_dir(root: &Path) -> PathBuf {
-    let books = root.join("Books");
-    if books.is_dir() {
-        books
-    } else {
-        root.to_path_buf()
+// Virtual cards can have links, unlike FAT. Refuse redirected state trees
+// and aliased hints before activating the single-writer mounted session.
+#[cfg(not(target_os = "espidf"))]
+fn check_state_paths(root: &Path) -> io::Result<()> {
+    let state = root.join("Sinopia");
+    for path in [
+        root,
+        &state,
+        &state.join("sizes"),
+        &state.join("statistics"),
+        &state.join("library"),
+        &state.join("typography"),
+        &state.join("last.txt"),
+    ] {
+        match path.symlink_metadata() {
+            Ok(m) if m.is_symlink() => return Err(io::ErrorKind::InvalidData.into()),
+            #[cfg(unix)]
+            Ok(m) if m.is_file() && std::os::unix::fs::MetadataExt::nlink(&m) > 1 => {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            // A conflicting regular file makes state unavailable, but
+            // ordinary reading can still continue without persistence.
+            Err(e) => match e.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => continue,
+                _ => return Err(e),
+            },
+            _ => (),
+        }
     }
+    Ok(())
+}
+
+// Both mounted startup and the shelf use this same bounded list. Keep
+// Waveshare and explicit simulator opens on their original flat directory.
+fn book_dirs(card: &Card<'_>) -> io::Result<Vec<PathBuf>> {
+    let root = card.root;
+    if !card.mounted_shelf {
+        let books = root.join("Books");
+        return Ok(alloc::vec![if books.is_dir() {
+            books
+        } else {
+            root.to_path_buf()
+        }]);
+    }
+
+    // Queue names only, never books or open directory handles. One level of
+    // author or collection folders beneath a conventional book directory.
+    const MAX_DIRS: usize = 64;
+    const MAX_ENTRIES: usize = 4096;
+    let mut queue = Vec::new();
+    queue
+        .try_reserve_exact(MAX_DIRS)
+        .map_err(io::Error::other)?;
+    queue.push(root.to_path_buf());
+    let mut folders = Vec::new();
+    folders
+        .try_reserve_exact(MAX_DIRS)
+        .map_err(io::Error::other)?;
+    let mut left = MAX_ENTRIES;
+    let mut index = 0;
+    let limit = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Card directory scan limit reached",
+        )
+    };
+    while index < queue.len() {
+        let dir = core::mem::take(&mut queue[index]);
+        let top = dir == root;
+        let collection = dir.parent() == Some(root);
+        let mut found = false;
+        for entry in fs::read_dir(&dir)? {
+            left = left.checked_sub(1).ok_or_else(limit)?;
+            let entry = entry?;
+            let name = entry.file_name();
+            if name.as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            let kind = entry.file_type()?;
+            if kind.is_file()
+                && Path::new(&name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
+            {
+                found = true;
+            } else if kind.is_dir()
+                && ((top
+                    && ["Books", "eBooks", "EPUB", "EPUBs", "Library", "Documents"]
+                        .iter()
+                        .any(|n| name.eq_ignore_ascii_case(n)))
+                    || (collection
+                        && !["Sinopia", "CrossPoint"]
+                            .iter()
+                            .any(|n| name.eq_ignore_ascii_case(n))))
+            {
+                if queue.len() >= MAX_DIRS {
+                    return Err(limit());
+                }
+                queue.push(entry.path());
+            }
+        }
+        if found {
+            folders.push(dir);
+        }
+        index += 1;
+    }
+    // Preserve the primary shelf and its native file order. No fallback
+    // sample or state creation on an empty mounted card.
+    if folders.is_empty() {
+        folders.push(root.to_path_buf());
+    }
+    if let Some(i) = folders.iter().position(|p| {
+        p.parent() == Some(root)
+            && p.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("Books"))
+    }) {
+        folders[..=i].rotate_right(1);
+    }
+    Ok(folders)
 }
 
 enum Fallback {
@@ -466,7 +584,6 @@ fn discover(
     frame: &Frame,
     fallback: Fallback,
 ) -> io::Result<Option<(ReaderScreen<'static>, PathBuf)>> {
-    let directory = book_dir(card.root);
     let candidate =
         |path: PathBuf, expected: Option<&str>| match open_epub(&path, frame, card, |id| {
             expected.is_none_or(|saved| id.to_string() == saved)
@@ -490,31 +607,29 @@ fn discover(
         hint.as_deref()
             .is_some_and(|name| path.file_name().is_some_and(|file| file == name))
     };
-    if hint.is_some() {
-        for entry in EpubFiles::open(&directory)? {
-            let path = entry?;
-            if hinted(&path) {
-                if let Some(book) = candidate(path, id.as_deref()) {
+    if hint.is_none() && id.is_none() && matches!(fallback, Fallback::Shelf) {
+        return Ok(None);
+    }
+    let folders = book_dirs(card)?;
+    // A basename can occur in several folders. Check all matching hints
+    // against the saved ID before trying renamed files. Never join a hint.
+    for hinted_pass in [true, false] {
+        if (hinted_pass && hint.is_none()) || (!hinted_pass && id.is_none()) {
+            continue;
+        }
+        for dir in &folders {
+            for entry in EpubFiles::open(dir)? {
+                let path = entry?;
+                if hinted(&path) == hinted_pass
+                    && let Some(book) = candidate(path, id.as_deref())
+                {
                     return Ok(Some(book));
                 }
-                break;
-            }
-        }
-    }
-    // A different publication may now occupy the old name. Check other
-    // packages one at a time before falling back to directory order.
-    if let Some(id) = id {
-        for entry in EpubFiles::open(&directory)? {
-            let path = entry?;
-            if !hinted(&path)
-                && let Some(book) = candidate(path, Some(&id))
-            {
-                return Ok(Some(book));
             }
         }
     }
     if matches!(fallback, Fallback::FirstReadable) {
-        for entry in EpubFiles::open(&directory)? {
+        for entry in EpubFiles::open(&folders[0])? {
             if let Some(book) = candidate(entry?, None) {
                 return Ok(Some(book));
             }
