@@ -85,10 +85,7 @@ impl<T: Transport> Display for Driver<T> {
 /// Scan a caller-validated 480 × 800 Mono1 frame in native row order.
 /// One 100-byte scratch row, no heap allocation. Each callback follows 800
 /// bit samples and can stop the transfer immediately by returning an error.
-pub fn scan<E>(
-    frame: &Frame,
-    write: impl FnMut(usize, &[u8]) -> Result<(), E>,
-) -> Result<(), E> {
+pub fn scan<E>(frame: &Frame, write: impl FnMut(usize, &[u8]) -> Result<(), E>) -> Result<(), E> {
     rows(frame, 0..WIDTH, write)
 }
 
