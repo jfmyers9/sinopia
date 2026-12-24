@@ -563,3 +563,6 @@ mod seekable;
 
 #[path = "protocol/bounded.rs"]
 mod bounded;
+
+#[path = "protocol/compare.rs"]
+mod compare;

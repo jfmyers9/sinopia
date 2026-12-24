@@ -1,0 +1,219 @@
+//! Real crengine positions, fixture credentials and a scripted sender only.
+use super::{BOOK, DIGEST, Fake, REMOTE, Reply, json, record, response};
+use sinopia_core::ReadingPosition;
+use sinopia_kosync::{Comparison, Error, TransportError, compare_at};
+use std::cell::Cell;
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
+
+const SEA: ReadingPosition = ReadingPosition {
+    chapter: Some(0),
+    byte_offset: 54,
+};
+
+// No Write implementation. Reject whole-file or oversized reads, and start
+// away from offset zero to exercise restoration even on failed transfers.
+struct SectorFile<'a>(Cursor<&'static [u8]>, &'a Cell<bool>);
+
+impl Read for SectorFile<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        assert!(buffer.len() <= 512);
+        if self.1.get() {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        self.0.read(buffer)
+    }
+}
+
+impl Seek for SectorFile<'_> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.0.seek(to)
+    }
+}
+
+fn check(position: ReadingPosition, reply: Reply) -> Result<Comparison, Error> {
+    let removed = Cell::new(false);
+    let mut file = SectorFile(Cursor::new(BOOK), &removed);
+    file.0.set_position(37);
+    let mut fake = Fake::default();
+    fake.replies.push_back(reply);
+    let result = compare_at(&mut fake, &mut file, position, "fixture", "fixture-pass");
+    assert_eq!(file.0.position(), 37);
+    assert_eq!(fake.methods(), ["GET"]);
+    let request = &fake.sent[0];
+    assert_eq!(
+        request.url,
+        format!("http://127.0.0.1:1/api/v1/koreader/syncs/progress/{DIGEST}")
+    );
+    assert!(request.body.is_empty());
+    for (name, value) in [
+        ("accept", "application/json"),
+        ("x-auth-user", "fixture"),
+        ("x-auth-key", "ca65c9472573cc381b190e5764039326"),
+    ] {
+        assert!(request.headers.contains(&(name.into(), value.into())));
+    }
+    result
+}
+
+#[test]
+fn recorded_pointers_compare_by_linear_chapter_and_normalized_byte() {
+    // All responses report the same percentage, independent of their passage.
+    let mut exact = 0;
+    for row in include_str!("../../../interop/crengine.tsv")
+        .lines()
+        .skip(1)
+    {
+        let fields: Vec<_> = row.split('\t').collect();
+        let expected = if fields[4] == "-" {
+            Comparison::Unmapped
+        } else {
+            let chapter = fields[4].parse::<u32>().unwrap();
+            let byte_offset = fields[5].parse::<u64>().unwrap();
+            let local = ReadingPosition {
+                chapter: Some(chapter),
+                byte_offset,
+            };
+            assert_eq!(
+                check(local, record(fields[6], 0)),
+                Ok(Comparison::Same),
+                "{row}"
+            );
+            exact += 1;
+            if chapter > 0 || byte_offset > 54 {
+                Comparison::Ahead
+            } else if byte_offset < 54 {
+                Comparison::Behind
+            } else {
+                Comparison::Same
+            }
+        };
+        assert_eq!(check(SEA, record(fields[6], 1)), Ok(expected), "{row}");
+    }
+    assert_eq!(exact, 49);
+    // An older timestamp can still point to a later chapter.
+    assert_eq!(
+        check(SEA, record("/body/DocFragment[4]/body/h1/text().0", 0)),
+        Ok(Comparison::Ahead)
+    );
+    assert_eq!(
+        check(
+            ReadingPosition {
+                chapter: Some(1),
+                byte_offset: 0
+            },
+            record(REMOTE, u64::MAX)
+        ),
+        Ok(Comparison::Behind)
+    );
+}
+
+#[test]
+fn missing_is_distinct_from_unsupported_ambiguous_or_percentage_only() {
+    assert_eq!(
+        check(SEA, response(200, json!({}))),
+        Ok(Comparison::Missing)
+    );
+    for pointer in [
+        None,
+        Some("unsupported"),
+        Some("/body/DocFragment[2]/body/p/text().0"),
+        Some("/body/DocFragment[2]/body/p[1]/em/text().999"),
+    ] {
+        let reply = response(
+            200,
+            json!({"document":DIGEST,"percentage":54.0/1880.0,"progress":pointer}),
+        );
+        assert_eq!(check(SEA, reply), Ok(Comparison::Unmapped));
+    }
+}
+
+#[test]
+fn failed_or_mismatched_lookup_never_becomes_a_comparison() {
+    for (reply, expected) in [
+        (
+            response(
+                200,
+                json!({"document":"other","progress":REMOTE,"percentage":0.0}),
+            ),
+            Error::WrongDocument,
+        ),
+        (response(401, json!({})), Error::Credentials),
+        (response(404, json!({})), Error::Http(404)),
+        (
+            response(200, json!({"progress":REMOTE})),
+            Error::InvalidResponse,
+        ),
+        (
+            Err(TransportError::Cancelled),
+            Error::Transport(TransportError::Cancelled),
+        ),
+        (
+            Err(TransportError::Offline),
+            Error::Transport(TransportError::Offline),
+        ),
+        (
+            Err(TransportError::Timeout),
+            Error::Transport(TransportError::Timeout),
+        ),
+    ] {
+        assert_eq!(check(SEA, reply), Err(expected));
+    }
+}
+
+#[test]
+fn invalid_local_input_fails_before_get() {
+    let mut fake = Fake::default();
+    for (book, chapter, byte_offset) in [
+        (BOOK, None, 0),
+        (BOOK, Some(3), 0),
+        (BOOK, Some(0), u64::MAX),
+        (BOOK, Some(1), 17), // Inside a Unicode quotation mark.
+        (b"broken".as_slice(), Some(0), 0),
+    ] {
+        let mut file = Cursor::new(book);
+        let position = ReadingPosition {
+            chapter,
+            byte_offset,
+        };
+        assert_eq!(
+            compare_at(&mut fake, &mut file, position, "fixture", "fixture-pass"),
+            Err(Error::InvalidLocal)
+        );
+        assert_eq!(file.position(), 0);
+    }
+    assert_eq!(
+        compare_at(&mut fake, &mut Cursor::new(BOOK), SEA, "", "fixture-pass"),
+        Err(Error::Credentials)
+    );
+    assert!(fake.sent.is_empty());
+}
+
+#[test]
+fn storage_loss_after_get_is_an_error_even_if_percentage_matches() {
+    struct RemoveCard<'a>(&'a Cell<bool>);
+    impl sinopia_kosync::Sender for RemoveCard<'_> {
+        fn send(&mut self, request: sinopia_kosync::Request) -> Reply {
+            assert_eq!(request.method, "GET");
+            assert!(!self.0.replace(true));
+            response(
+                200,
+                json!({"document":DIGEST,"percentage":54.0/1880.0,"progress":REMOTE}),
+            )
+        }
+    }
+    let removed = Cell::new(false);
+    let mut file = SectorFile(Cursor::new(BOOK), &removed);
+    file.0.set_position(42);
+    assert_eq!(
+        compare_at(
+            RemoveCard(&removed),
+            &mut file,
+            SEA,
+            "fixture",
+            "fixture-pass"
+        ),
+        Err(Error::InvalidLocal)
+    );
+    assert!(removed.get());
+    assert_eq!(file.0.position(), 42);
+}

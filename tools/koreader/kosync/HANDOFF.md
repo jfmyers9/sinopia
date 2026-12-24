@@ -32,6 +32,39 @@ Using remote returns a review warning because the mapping is synthetic.
 Pushing sends a second GET, then one PUT to the in-memory BookOrbit fixture.
 A final pull shows the same position. No invocation persists any state.
 
+## Read-only BookOrbit check
+
+Call `sinopia_kosync::compare_at(sender, &mut file, displayed, username, password)`
+only on request. Supply the acknowledged position and a stable, seekable
+EPUB. The function restores the cursor on return and reports a failed
+seek as `Error::InvalidLocal`. It takes no progress store.
+
+The sender receives one empty-body GET for
+`http://127.0.0.1:1/api/v1/koreader/syncs/progress/<32 lowercase hex digits>`.
+Treat this as a placeholder. Only remap that exact route to the trusted
+HTTPS origin. Preserve `accept: application/json`, `x-auth-user` and
+`x-auth-key`. Never log credentials or follow redirects. The sender owns
+timeouts, cancellation, response limits and connection teardown.
+
+- `Comparison::Missing` means the service returned an empty object.
+- `Unmapped` means the record lacks a unique supported text XPointer.
+- `Same`, `Ahead` and `Behind` compare the remote position to the displayed
+  linear chapter and normalized UTF-8 byte, ignoring percentages and times.
+- Authentication, transport, malformed replies and mismatched document
+  IDs remain errors. No result authorizes a write.
+
+The synchronous check uses 512-byte reads, embedded limits and zero
+chapter collection. Before the GET it validates a visible local passage
+through the end of its chapter and samples up to 12 KiB for the digest.
+An exact lookup then reads package metadata and the remote chapter.
+Each chapter is limited to 8 MiB expanded. Local work has no cancellation
+callback in this API. A host may abort via a failed file read or seek.
+
+Run `cargo test --locked --offline --test protocol -- compare:: seekable::large_file --nocapture`.
+The [comparison tests](tests/protocol/compare.rs) replay recorded crengine
+positions through a synthetic sender. The large fixture below also checks
+that the comparison stays under 192 KiB of additional Rust heap.
+
 ## Seekable SD review
 
 Enable the core `sync` feature. Borrow an immutable `sinopia_core::ReadAt`
