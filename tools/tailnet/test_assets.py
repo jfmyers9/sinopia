@@ -51,6 +51,8 @@ class WebAssets(unittest.TestCase):
     @unittest.skipUnless(WEB.is_dir(), "run platforms/web/build.sh to exercise the real Web build")
     def test_ordinary_web_build(self):
         optional = {name for name in ("shelf.mjs", "shelf.css") if (WEB / name).exists()}
+        if b"offline.js" in (WEB / "library.mjs").read_bytes():
+            optional.add("offline.js")
         files = self.check_snapshot(WEB, RUNTIME | optional)
         with files["/sinopia_web_bg.wasm"].open("rb") as wasm:
             self.assertEqual(wasm.read(4), b"\0asm")
@@ -62,7 +64,7 @@ class WebAssets(unittest.TestCase):
         for name in (
             ".env", "credentials.json", "books.db", "book.position", "book.statistics",
             "private.epub", "debug.mjs", "index.html.bak", "reader.js.map", "shelf.json",
-            "opds.xml", "other.css", "unused.wasm",
+            "opds.xml", "other.css", "unused.wasm", "offline.js",
         ):
             (self.web / name).write_bytes(b"private")
         (self.web / "books").mkdir()
@@ -85,6 +87,16 @@ class WebAssets(unittest.TestCase):
         (self.web / "reader.js").write_text("import './shelf.mjs';")
         (self.web / "shelf.mjs").write_text("export const shelf = true;")
         self.check_snapshot(self.web, RUNTIME | {"shelf.mjs"})
+
+    def test_worker_must_be_present_and_have_all_dependencies_when_referenced(self):
+        (self.web / "library.mjs").write_text("new URL('offline.js', import.meta.url)")
+        with TemporaryDirectory() as dest, self.assertRaises(FileNotFoundError):
+            assets.stage(self.web, Path(dest))
+        (self.web / "offline.js").write_text("const assets = ['shelf.mjs'];")
+        with TemporaryDirectory() as dest, self.assertRaisesRegex(ValueError, "shelf.mjs"):
+            assets.stage(self.web, Path(dest))
+        (self.web / "shelf.mjs").write_text("export const shelf = true;")
+        self.check_snapshot(self.web, RUNTIME | {"shelf.mjs", "offline.js"})
 
     def test_present_shelf_files_are_included_even_before_integration(self):
         for name in ("shelf.mjs", "shelf.css"):

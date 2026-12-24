@@ -31,7 +31,9 @@ _REQUIRED = (
     "the-tide-clock.txt",
 )
 _SHELF = ("shelf.mjs", "shelf.css")
-_OVERLAP = max(map(len, _SHELF)) - 1
+_WORKER = "offline.js"
+_REFERENCED = _SHELF + (_WORKER,)
+_OVERLAP = max(map(len, _REFERENCED)) - 1
 _CHUNK = 64 * 1024
 
 
@@ -71,7 +73,7 @@ def _copy(source: Path, info: os.stat_result, target: Path) -> set[str]:
                 if scan:
                     # Look for literal references even across block boundaries.
                     window = tail + block
-                    for name in _SHELF:
+                    for name in _REFERENCED:
                         if name.encode() in window:
                             references.add(name)
                     tail = window[-_OVERLAP:]
@@ -87,7 +89,10 @@ def stage(web: Path, dest: Path) -> dict[str, Path]:
     dest = dest.resolve(strict=True)
     files = {}
     references = set()
-    for name in _REQUIRED + _SHELF:
+    for name in _REQUIRED + _REFERENCED:
+        # Never publish a stale service worker alongside an older reader.
+        if name == _WORKER and name not in references:
+            continue
         source = web / name
         try:
             info = source.lstat()
