@@ -51,3 +51,5 @@ x4-daily = ["x4-touch"]
 x4-fast = ["x4-daily"]
 # Explicit manual progress review only. Keep the offline profiles independent.
 x4-connected = ["x4-fast", "dep:sinopia-kosync"]
+# Build the pinned native component with ../tailnet/build.py.
+x4-tailnet = ["x4-connected"]
