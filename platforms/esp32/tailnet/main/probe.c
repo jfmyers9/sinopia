@@ -48,6 +48,12 @@ static esp_tls_cfg_t tls_config(struct ifreq *iface, const char *name) {
     };
 }
 
+static int connect_step(uint32_t peer, uint16_t port, const esp_tls_cfg_t *config, esp_tls_t *tls) {
+    char address[16];
+    microlink_ip_to_str(peer, address);
+    return esp_tls_conn_new_async(address, strlen(address), port, config, tls);
+}
+
 // Link-test the actual asynchronous connection boundary. Caller owns
 // the live provider and TLS context, checks the pin, budget and expiry,
 // and must keep the selected interface stable for the whole exchange.
@@ -70,10 +76,8 @@ int sinopia_peer_step(microlink_t *ml, uint32_t peer, uint16_t port,
         || !ml_wg_mgr_peer_is_up(ml, peer)) return -1;
     struct snapshot state = {.ml = ml};
     if (tcpip_callback_wait(snapshot_route, &state) != ERR_OK || !state.valid) return -1;
-    char address[16];
-    microlink_ip_to_str(peer, address);
     esp_tls_cfg_t config = tls_config(&state.iface, name);
-    return esp_tls_conn_new_async(address, strlen(address), port, &config, tls);
+    return connect_step(peer, port, &config, tls);
 }
 
 static bool check(void) {
@@ -144,6 +148,8 @@ static bool bind_check(void) {
     return rc != 0;
 }
 
+#include "local_tls.h"
+
 static void sample(const char *phase) {
     unsigned internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
     printf("PROBE %s internal=%u largest=%u psram=%u\n", phase,
@@ -174,5 +180,6 @@ static bool offline_cycle(void) {
 void app_main(void) {
     bool ok = check() && bind_check() && esp_event_loop_create_default() == ESP_OK;
     for (int i = 0; ok && i < 10; ++i) ok = offline_cycle();
+    if (ok) ok = tls_check();
     puts(ok ? "SINOPIA ROUTE PASS" : "SINOPIA ROUTE FAIL");
 }

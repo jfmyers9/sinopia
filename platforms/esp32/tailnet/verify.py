@@ -1,4 +1,6 @@
-"""Build the isolated ESP32-S3 link probe and exercise synthetic routes in QEMU."""
+"""Run the isolated route and BookOrbit TLS probe in NIC-less QEMU."""
+from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import re
@@ -8,6 +10,44 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
+
+
+def fixture(build):
+    """Issue a throwaway server identity. Neither private key leaves this run."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    name = "reader.example.ts.net"
+    ca = ec.generate_private_key(ec.SECP256R1())
+    server = ec.generate_private_key(ec.SECP256R1())
+    issuer = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Sinopia QEMU CA")])
+
+    def issue(subject, key, root):
+        cert = (x509.CertificateBuilder().issuer_name(issuer).subject_name(subject)
+                .serial_number(x509.random_serial_number()).public_key(key.public_key())
+                .not_valid_before(datetime(2025, 1, 1, tzinfo=timezone.utc))
+                .not_valid_after(datetime(2025, 1, 3, tzinfo=timezone.utc))
+                .add_extension(x509.BasicConstraints(ca=root, path_length=None), critical=True))
+        if not root:
+            cert = cert.add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), False)
+        return cert.sign(ca, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+
+    leaf = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "QEMU fixture")])
+    pem = {
+        "test_ca": issue(issuer, ca, True),
+        "test_cert": issue(leaf, server, False),
+        "test_key": server.private_bytes(serialization.Encoding.PEM,
+                                         serialization.PrivateFormat.TraditionalOpenSSL,
+                                         serialization.NoEncryption()),
+    }
+    config = build / "config"
+    config.mkdir(exist_ok=True)
+    (config / "sinopia_fixture.h").write_text("".join(
+        f"static const unsigned char {key}[] = {json.dumps(data.decode('ascii'))};\n"
+        for key, data in pem.items()
+    ))
+    (build / "sdkconfig").write_text("CONFIG_ESP_TLS_SERVER_CERT_SELECT_HOOK=y\n")
 
 
 def main():
@@ -23,6 +63,7 @@ def main():
     idf = Path(env["IDF_PATH"]) / "tools/idf.py"
     with tempfile.TemporaryDirectory(prefix="sinopia-link-") as tmp:
         build = Path(tmp)
+        fixture(build)
         subprocess.run([sys.executable, idf, "-C", HERE, "-B", build, "-D",
                         f"SDKCONFIG={build}/sdkconfig", "build"], env=env, check=True)
         verify(build)
@@ -41,6 +82,18 @@ def memory(data):
               f"first released={warm} last released={values[-1]}")
 
 
+def check_tls(data):
+    expected = [
+        b"PROBE TLS original SNI verified, BookOrbit GET 200",
+        b"PROBE TLS wrong name rejected: CN mismatch",
+    ]
+    lines = data.split(b"SINOPIA ROUTE PASS", 1)[0].splitlines()
+    if [line for line in lines if line.startswith(b"PROBE TLS ")] != expected:
+        raise SystemExit("Missing or unexpected local TLS result")
+    for line in expected:
+        print(line.decode("ascii"))
+
+
 def verify(build):
     symbols = subprocess.check_output(
         ["xtensa-esp32s3-elf-nm", "--defined-only", "sinopia_tailnet_link.elf"],
@@ -49,7 +102,8 @@ def verify(build):
     defined = {line.split()[-1] for line in symbols.splitlines() if line.strip()}
     for symbol in ("microlink_init", "microlink_start", "microlink_stop",
                    "microlink_destroy", "ml_wg_mgr_post_request", "sinopia_peer_step",
-                   "ml_wg_mgr_peer_is_up", "esp_tls_conn_new_async"):
+                   "ml_wg_mgr_peer_is_up", "esp_tls_conn_new_async",
+                   "esp_tls_server_session_init", "mbedtls_ssl_get_hs_sni"):
         if symbol not in defined:
             raise SystemExit(f"Missing native symbol {symbol}")
     app = "sinopia_tailnet_link.bin"
@@ -75,6 +129,7 @@ def verify(build):
                     break
                 if b"SINOPIA ROUTE PASS" in data:
                     memory(data)
+                    check_tls(data)
                     print(f"QEMU route guards passed, standalone image {(build / app).stat().st_size} bytes")
                     return
                 time.sleep(0.1)
