@@ -41,10 +41,11 @@ pub struct Browser<'a, F> {
     overview: Option<AllBooks>,
     actions: Option<Actions>,
     reader: Option<Box<dyn WindowView + 'a>>,
+    scale_percent: u16,
     open: F,
 }
 
-impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> Browser<'a, F> {
+impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     pub fn new(root: PathBuf, open: F) -> Self {
         Self::with_state(root, state::directory(), Statistics::local(), open)
     }
@@ -61,6 +62,7 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> Browser<'a, F> {
             overview: None,
             actions: None,
             reader: None,
+            scale_percent: 100,
             open,
         }
     }
@@ -121,7 +123,7 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> Browser<'a, F> {
         // A stale path or damaged chapter in one copy needn't prevent
         // reading another. Re-check the key before accepting a replacement.
         for path in &book.locations {
-            match (self.open)(path, frame) {
+            match (self.open)(path, frame, self.scale_percent) {
                 Ok((id, mut view)) if book.id.is_none_or(|expected| expected == id) => {
                     let path = path.clone();
                     self.catalog.opened(&path, id);
@@ -147,12 +149,28 @@ impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> Browser<'a, F> {
     }
 }
 
-impl<'a, F: FnMut(&Path, &Frame) -> Result<Opened<'a>>> WindowView for Browser<'a, F> {
+impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Browser<'a, F> {
     fn content(&self) -> &dyn View {
         match &self.reader {
             Some(view) => view.content(),
             None => &self.catalog,
         }
+    }
+
+    fn resize(&mut self, frame: &Frame, scale_percent: u16) -> bool {
+        if let Some(view) = &mut self.reader {
+            let ok = view.resize(frame, scale_percent);
+            if ok {
+                self.scale_percent = scale_percent;
+            }
+            return ok;
+        }
+        // Library drawing requires unit = min(w, h) / 20 >= 8 to fit five rows.
+        if frame.width().min(frame.height()) < 160 {
+            return false;
+        }
+        self.scale_percent = scale_percent;
+        true
     }
 
     fn draw(&self, frame: &mut Frame) {
