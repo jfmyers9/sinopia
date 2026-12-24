@@ -214,8 +214,10 @@ reuse one frame. Tool state and validation buffers are additional memory.
 
 The optional `filesystem` feature uses the shared five-file EPUB shelf.
 The simulator refreshes marks and progress labels for up to five rows when
-entering the shelf or changing pages. It reuses the current frame to draw
-the actions menu. Moving menu focus does no progress or mark file I/O.
+entering the shelf or changing pages. Moving focus with `up` or `down`
+redraws only the actions menu in the existing frame, without rereading
+marks or progress. Opening Sync info or dismissing a panel redraws the
+shelf too. The host acknowledges the full frame after each visible change.
 After a successful first frame, the simulator remembers up to four book
 IDs in `recent.ids`. The current shelf keeps its focus. On the next launch
 the most recently displayed books come first, even after a rename, followed
