@@ -263,6 +263,86 @@ test('a receipt without a matching read-back never counts as a successful finish
   expect(peer.puts).toHaveLength(1);
 });
 
+test('cancelling a delayed restore recheck releases the reader before the reply arrives', async ({ page }) => {
+  const { peer, dialog, status, button, saved, signIn, settings } = await fixture(page, exact);
+  const content = page.locator('#content');
+  await page.keyboard.press('PageDown');
+  const passage = await content.textContent();
+  const local = await saved();
+  expect(local).toMatch(/^2:0:[1-9]/);
+  await signIn();
+  await button('Use remote').click();
+  const reply = Promise.withResolvers();
+  peer.intercept = async route => {
+    await reply.promise;
+    await route.fulfill({ json: exact });
+  };
+  try {
+    await button('Confirm local restore').press('Enter');
+    await expect.poll(() => peer.calls.length).toBe(2);
+    const cancel = button('Cancel and read offline');
+    await expect(status).toBeFocused();
+    await expect(cancel).toHaveAccessibleDescription(/Rechecking BookOrbit/);
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Tab');
+    await expect(cancel).toBeFocused();
+    const aborted = page.waitForEvent('requestfailed', req => req.url() === origin + pull);
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeHidden();
+    await expect(button('Reading settings')).toBeFocused();
+    await expect(content).toHaveText(passage);
+    expect(await saved()).toBe(local);
+    await page.keyboard.press('PageDown');
+    await expect(content).not.toHaveText(passage);
+    await aborted;
+  } finally {
+    reply.resolve();
+  }
+  const next = await saved();
+  expect(next).not.toBe(local);
+  await settings();
+  await expect(button('Compare again')).toBeFocused();
+  await expect(button('Confirm local restore')).toHaveCount(0);
+  await expect(dialog.locator('#sync-review')).toBeHidden();
+  await page.keyboard.press('Escape');
+  expect(await saved()).toBe(next);
+  await page.keyboard.press('PageUp');
+  await expect(content).toHaveText(passage);
+  expect(await saved()).toBe(local);
+  expect(peer.calls).toEqual(['GET ' + pull, 'GET ' + pull]);
+});
+
+test('stopping a manual push leaves the outcome unknown until a fresh comparison', async ({ page }) => {
+  const { peer, status, button, saved, signIn, settings } = await fixture(page, exact);
+  await signIn();
+  await button('Push local').click();
+  const receipt = Promise.withResolvers();
+  peer.intercept = async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: exact });
+    peer.record = route.request().postDataJSON();
+    await receipt.promise;
+    await route.fulfill({ json: { document: documentID, timestamp: 42 } });
+  };
+  try {
+    await button('Confirm push').click();
+    await expect.poll(() => peer.record.progress).toBe(start);
+    const stop = button('Stop waiting and read offline');
+    await expect(stop).toHaveAccessibleDescription(/cannot undo a push/);
+    await expect(stop).toBeInViewport({ ratio: 1 });
+    await stop.click();
+  } finally {
+    receipt.resolve();
+  }
+  peer.intercept = undefined;
+  await settings();
+  await expect(status).toContainText('may have reached BookOrbit');
+  await expect(button('Push local')).toHaveCount(0);
+  await button('Compare again').click();
+  await expect(status).toContainText('positions match');
+  expect(peer.calls).toEqual(['GET ' + pull, 'GET ' + pull, 'PUT ' + push, 'GET ' + pull]);
+  expect(await saved()).toBeNull();
+});
+
 test('no sync credentials on HTTP and rejected sync login never redirects or reveals the response', async ({ page }) => {
   const { peer, dialog, status, button, signIn, saved } = await fixture(page, exact);
   peer.intercept = route => route.fulfill({ status: 401, body: 'private error detail' });
@@ -276,6 +356,9 @@ test('no sync credentials on HTTP and rejected sync login never redirects or rev
   await dialog.getByLabel('Sync password').fill('sync-password');
   await button('Sign in and compare').click();
   await expect(status).toContainText('Could not verify');
+  await expect(status).toBeFocused();
+  await expect(status).toContainText('sign in again when connected');
+  await expect(button('Back to reading')).toBeInViewport({ ratio: 1 });
   expect(peer.calls).toEqual(['GET ' + pull, 'GET ' + pull]);
   expect(await saved()).toBeNull();
   await page.unrouteAll({ behavior: 'wait' });
@@ -290,6 +373,46 @@ test('no sync credentials on HTTP and rejected sync login never redirects or rev
 
 test.describe('touch review', () => {
   test.use({ isMobile: true, hasTouch: true });
+  test('a dropped comparison clears the old review and allows offline reading and explicit retry', async ({ page }) => {
+    const { peer, status, button, saved, signIn, settings } = await fixture(page, exact);
+    const content = page.locator('#content');
+    await button('Next page').tap();
+    const local = await saved();
+    const passage = await content.textContent();
+    await signIn();
+    await expect(button('Use remote')).toBeVisible();
+    const reply = Promise.withResolvers();
+    peer.intercept = async route => {
+      await reply.promise;
+      await route.abort('internetdisconnected');
+    };
+    try {
+      await button('Compare again').tap();
+      await expect.poll(() => peer.calls.length).toBe(2);
+      await expect(button('Cancel and read offline')).toBeInViewport({ ratio: 1 });
+      await expect(button('Use remote')).toHaveCount(0);
+    } finally {
+      reply.resolve();
+    }
+    await expect(status).toContainText('Keep reading offline');
+    await expect(status).toBeInViewport({ ratio: 1 });
+    await expect(button('Back to reading')).toBeInViewport({ ratio: 1 });
+    await expect(button('Use remote')).toHaveCount(0);
+    await button('Back to reading').tap();
+    await expect(content).toHaveText(passage);
+    expect(await saved()).toBe(local);
+    await button('Previous page').tap();
+    await expect(content).toContainText('The Harbour Bell');
+    await settings();
+    expect(peer.calls).toEqual(['GET ' + pull, 'GET ' + pull]);
+    peer.intercept = undefined;
+    await button('Compare again').tap();
+    await expect(status).toContainText('positions differ');
+    await expect(button('Use remote')).toBeVisible();
+    expect(await saved()).toBe('2:0:0');
+    expect(peer.calls).toEqual(Array(3).fill('GET ' + pull));
+  });
+
   test('all decisions remain reachable by touch and storage failure leaves the passage intact', async ({ page }) => {
     const { dialog, status, button, peer, saved } = await fixture(page, exact);
     const content = page.locator('#content');

@@ -115,6 +115,7 @@ export function createSync({ get, current, layout, apply }) {
   const status = field('status');
   const compare = field('compare');
   const confirm = field('confirm');
+  const cancel = field('cancel');
   const finish = field('finish');
   let account, request, review, baseline, undo, pending;
   let modified = 0, onOpen = false, uncertain = false, estimated = false;
@@ -159,6 +160,14 @@ export function createSync({ get, current, layout, apply }) {
     field('undo').hidden = !undo || busy;
     field('actions').hidden = busy || !!pending;
     confirm.hidden = busy || !pending;
+    if (!busy) cancel.textContent = 'Back to reading';
+  }
+
+  function focusStatus() {
+    // A hidden submit button otherwise leaves focus on the document, with
+    // the status and the way back below the fold on short touch screens.
+    status.focus();
+    cancel.scrollIntoView({ block: 'nearest' });
   }
 
   function signOut() {
@@ -277,6 +286,11 @@ export function createSync({ get, current, layout, apply }) {
       valid(timestamp > 0);
       baseline = undefined;
       uncertain = true;
+      if (!automatic) {
+        status.textContent = 'Sending to BookOrbit… Stopping now cannot undo a push.';
+        cancel.textContent = 'Stop waiting and read offline';
+        focusStatus();
+      }
       await exchange(account, original.document, signal, {
         pointer: mapping.outgoing, fraction: mapping.fraction, timestamp,
       });
@@ -354,8 +368,14 @@ export function createSync({ get, current, layout, apply }) {
     const job = request = new AbortController();
     const { signal } = job;
     const login = !account;
-    status.textContent = 'Checking BookOrbit…';
+    status.textContent = mode === 'use' ? 'Rechecking BookOrbit before replacing your local position…'
+      : mode === 'push' ? 'Rechecking BookOrbit before sending…'
+      : mode === 'undo' ? 'Restoring the previous local position…' : 'Checking BookOrbit…';
     buttons();
+    if (mode === 'compare' || mode === 'use' || mode === 'push') {
+      cancel.textContent = 'Cancel and read offline';
+      focusStatus();
+    }
     try {
       if (mode === 'undo') {
         const prior = undo;
@@ -377,7 +397,7 @@ export function createSync({ get, current, layout, apply }) {
         await pull(mode, signal);
       }
     } catch (error) {
-      if (job !== request) return;
+      if (job !== request || !dialog.open) return;
       if (login || error === denied) signOut();
       baseline = undefined;
       clearReview();
@@ -385,12 +405,15 @@ export function createSync({ get, current, layout, apply }) {
         : error === denied ? 'Sync sign-in rejected. Check your KOReader credentials.'
         : error === stale ? 'The book, save or server record changed. Compare again before choosing.'
         : error === storage ? 'Browser storage unavailable. Check your local save before syncing.'
-        : 'Could not verify BookOrbit progress. Check the connection and try again.';
+        : 'Could not verify BookOrbit progress. Keep reading offline or ' +
+          (account ? 'choose Compare again when connected.' : 'sign in again when connected.');
+      // A rejected login clears the active request during signOut().
+      if (login || error === denied) focusStatus();
     } finally {
       if (job === request) {
         request = undefined;
         buttons();
-        if (dialog.open) status.focus();
+        if (dialog.open) focusStatus();
       }
     }
   }
@@ -439,7 +462,11 @@ export function createSync({ get, current, layout, apply }) {
   };
   confirm.onclick = () => { if (pending) run(pending); };
   field('undo').onclick = () => run('undo');
-  field('cancel').onclick = () => dialog.close();
+  cancel.onclick = () => {
+    // Stop the request now, before the browser queues the close event.
+    dismiss();
+    dialog.close();
+  };
   return {
     show, dismiss, signOut, opened, moved, buttons,
     shouldOpen() {

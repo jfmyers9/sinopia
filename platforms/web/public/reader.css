@@ -148,6 +148,7 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
 #sync-logout { border: 1px solid var(--line) }
 #sync-confirm { background: var(--ink); color: var(--paper) }
 #sync-status { font-weight: 600 }
+#sync-cancel { scroll-margin-bottom: 8px }
 #import-position-panel h3 { margin: 14px 0 4px; font-size: 1rem }
 .reading-tools { display: flex; gap: 8px; margin-block: 12px }
 .reading-tools button {
