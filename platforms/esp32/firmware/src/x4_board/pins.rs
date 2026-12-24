@@ -1,8 +1,13 @@
-//! X4 Pro only. Mode 0, MSB first. Use the same bounded GPIO clock for
-//! identification and data, avoiding a half-duplex bus handoff or DMA.
+//! X4 Pro only. Always identify over GPIO with bidirectional SDA. The
+//! daily reader switches to write-only SPI2 after panel confirmation.
 use super::Bus;
 use esp_idf_sys::{self as sys, esp};
 use std::{io, thread, time::Duration};
+
+#[cfg(feature = "x4-daily")]
+mod spi;
+#[cfg(feature = "x4-daily")]
+mod transfer;
 
 const SELECT: i32 = 13;
 const CLOCK: i32 = 12;
@@ -55,13 +60,19 @@ fn tick() {
 
 pub(super) struct Pins {
     rows: u8,
+    #[cfg(feature = "x4-daily")]
+    spi: Option<spi::Spi>,
 }
 
 impl Pins {
     pub(super) fn open() -> io::Result<Self> {
         write(SELECT, true)?;
         configure(1 << SELECT, true, false)?;
-        let pins = Self { rows: 0 };
+        let pins = Self {
+            rows: 0,
+            #[cfg(feature = "x4-daily")]
+            spi: None,
+        };
         // SAFETY: Release only the display reset latch retained across sleep.
         unsafe { esp!(sys::gpio_hold_dis(RESET)) }.map_err(io::Error::other)?;
         write(RESET, true)?;
@@ -74,6 +85,17 @@ impl Pins {
         )?;
         configure(1 << BUSY_N, false, false)?;
         Ok(pins)
+    }
+
+    /// Called only after Panel::open has verified both probes and
+    /// initialized the panel. Keep CS inactive across the pin mux change.
+    #[cfg(feature = "x4-daily")]
+    pub(super) fn enable_spi(&mut self) -> io::Result<()> {
+        if self.spi.is_none() {
+            write(SELECT, true)?;
+            self.spi = Some(spi::Spi::open()?);
+        }
+        Ok(())
     }
 
     #[cfg(not(feature = "x4-inspect"))]
@@ -155,10 +177,18 @@ impl Bus for Pins {
     }
 
     fn read(&mut self, command: u8, bytes: &mut [u8]) -> io::Result<()> {
+        #[cfg(feature = "x4-daily")]
+        if self.spi.is_some() {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         self.transfer(false, &[command], bytes)
     }
 
     fn write(&mut self, data: bool, bytes: &[u8]) -> io::Result<()> {
+        #[cfg(feature = "x4-daily")]
+        if let Some(spi) = &mut self.spi {
+            return spi.write(data, bytes);
+        }
         self.transfer(data, bytes, &mut [])?;
         if bytes.len() == 100 {
             self.rows += 1;
@@ -192,6 +222,8 @@ impl Bus for Pins {
 impl Drop for Pins {
     fn drop(&mut self) {
         let _ = write(SELECT, true);
+        #[cfg(feature = "x4-daily")]
+        drop(self.spi.take());
         let _ = configure(1 << SELECT, false, true);
         let _ = configure(
             (1 << CLOCK) | (1 << SDA) | (1 << DC) | (1 << RESET),
