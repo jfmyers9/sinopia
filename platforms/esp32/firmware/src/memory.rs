@@ -6,6 +6,7 @@ pub fn psram_size() -> usize {
     unsafe { sys::esp_psram_get_size() }
 }
 
+#[cfg(not(feature = "x4-inspect"))]
 pub fn in_psram(bytes: &[u8]) -> bool {
     // SAFETY: The slice stays live for this synchronous address classification.
     unsafe { sys::esp_ptr_external_ram(bytes.as_ptr().cast()) }
