@@ -5,7 +5,7 @@ use sinopia_kindle::{PW5, PW6};
 
 const ALL_BOOKS: [Key; 8] = [Menu, Down, Down, Down, Down, Down, Down, Select];
 
-fn counts(dir: &Directory) -> (u64, u64, u64, u64) {
+pub(super) fn counts(dir: &Directory) -> (u64, u64, u64, u64) {
     let mut scan = OverviewScan::open(&dir.state()).unwrap();
     // These fixtures fit in at most two batches.
     assert!(scan.advance(16).unwrap() || scan.advance(16).unwrap());

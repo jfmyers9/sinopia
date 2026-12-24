@@ -52,8 +52,11 @@ damaged index. All fixtures are generated locally.
 
 The [desktop simulator](../../docs/simulator.md) sends logical framebuffer
 gestures and buttons to `Library::run_inputs` on PW5 and PW6. Hosts classify
-contacts before sending `Event::Touch`. The stdin example and command-only
-`Library::run` remain available.
+contacts before sending `Event::Touch`. Cancel contacts that span a refresh
+or sleep before forwarding gestures. The adapter discards gestures received
+during sleep and accepts the first fresh tap after a successful wake, even
+at the same coordinates. The stdin example and command-only `Library::run`
+remain available.
 
 * Tap a visible book to open it or hold its row for actions. Tap an action
   to choose it. Swipe up or left to move to the next book, down or right
