@@ -253,7 +253,7 @@ fn invalid(index: usize, field: &str) -> Option<&'static str> {
     match index {
         0 if field.trim().is_empty() => Some("Enter a Wi-Fi name."),
         1 if field.len() < 8 => Some("Wi-Fi password needs 8–63 characters."),
-        ORIGIN if !valid_origin(field) => Some("Use a host and optional port only."),
+        ORIGIN if parse_origin(field).is_none() => Some("Use a DNS name like reader.test."),
         3 if field.is_empty() || field != field.trim() => {
             Some("Enter a username without outer spaces.")
         }
@@ -265,32 +265,45 @@ fn invalid(index: usize, field: &str) -> Option<&'static str> {
     }
 }
 
-// Accept a bare DNS name or IPv4 address with an optional nonzero port.
-// No userinfo, query, fragment, path, escapes or alternate URL schemes.
-fn valid_origin(value: &str) -> bool {
-    let Some(authority) = value.strip_prefix(PREFIX) else {
-        return false;
-    };
-    let host = if let Some((host, port)) = authority.split_once(':') {
-        if port.len() > 5
-            || !port.bytes().all(|b| b.is_ascii_digit())
-            || !port.parse::<u16>().is_ok_and(|n| n != 0)
-        {
-            return false;
-        }
-        host
-    } else {
-        authority
-    };
-    if host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        return host.parse::<core::net::Ipv4Addr>().is_ok();
+/// Parse the HTTPS destination for both the editor and transport. Returns
+/// (authority, DNS host, port) without a trailing slash. The transport
+/// permits a full 253-byte DNS name even though the editor caps input at 160.
+pub fn parse_origin(value: &str) -> Option<(&str, &str, u16)> {
+    if value.len() > 268 {
+        return None;
     }
-    host.split('.').all(|label| {
-        (1..=63).contains(&label.len())
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    })
+    let authority = value.strip_prefix(PREFIX)?;
+    let authority = authority.strip_suffix('/').unwrap_or(authority);
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port))
+            if !port.starts_with('0')
+                && port.len() <= 5
+                && port.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            (host, port.parse().ok()?)
+        }
+        Some(_) => return None,
+        None => (authority, 443),
+    };
+    // DNS names only. Reject userinfo, paths, escaped separators, numeric
+    // hosts, empty labels and ambiguous alternate address spellings.
+    if host.len() > 253
+        || !host.contains('.')
+        || !host
+            .rsplit('.')
+            .next()?
+            .bytes()
+            .all(|b| b.is_ascii_alphabetic())
+        || host.split('.').any(|label| {
+            !(1..=63).contains(&label.len())
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    {
+        return None;
+    }
+    Some((authority, host, port))
 }
