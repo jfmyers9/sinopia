@@ -12,7 +12,7 @@ use sinopia_reader::opds::{
     transfer::{Destination, Refused, Resource, Transfer},
 };
 
-use super::{Cancellation, Client, Error, Operation, Url, check_url, copy_body, http};
+use super::{Cancellation, Client, Error, Operation, Url, check_url, collect_body, http};
 use http::{
     Request, Response, StatusCode,
     header::{self, HeaderValue},
@@ -193,13 +193,7 @@ impl Catalog {
         operation: &Operation<'_>,
     ) -> Result<(Url, Vec<u8>), Error> {
         let (effective_url, mut response) = self.get(url, resource, operation)?;
-        let mut bytes = Vec::new();
-        copy_body(
-            response.body_mut(),
-            &mut bytes,
-            self.limits.feed_bytes,
-            operation,
-        )?;
+        let bytes = collect_body(response.body_mut(), self.limits.feed_bytes, operation)?;
         Ok((effective_url, bytes))
     }
 

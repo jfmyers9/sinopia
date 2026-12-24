@@ -1111,6 +1111,41 @@ fn rejects_denial_bad_feeds_oversize_and_unavailable_routes() {
 }
 
 #[test]
+fn chunked_feed_requires_a_complete_transfer_even_when_the_xml_is_valid() {
+    const XML: &str = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Tide 🌊</title></feed>"#;
+    let server = Server::fixture(|request, stream| {
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let split = XML.find('🌊').unwrap() + 1;
+        for chunk in [&XML.as_bytes()[..split], &XML.as_bytes()[split..]] {
+            write!(stream, "{:x}\r\n", chunk.len()).unwrap();
+            stream.write_all(chunk).unwrap();
+            stream.write_all(b"\r\n").unwrap();
+        }
+        match request.path.as_str() {
+            "/interrupted" => (), // Peer closes before the terminating chunk.
+            "/extra" => {
+                let _ = stream.write_all(b"1\r\n \r\n0\r\n\r\n");
+            }
+            "/complete" => stream.write_all(b"0\r\n\r\n").unwrap(),
+            _ => panic!("unexpected fixture path"),
+        }
+    });
+    let catalog = server.catalog(CatalogLimits {
+        feed_bytes: XML.len(),
+        ..CatalogLimits::default()
+    });
+    let cancel = Cancellation::default();
+    let page = |path| catalog.page(&server.url(path), &cancel);
+    assert!(matches!(page("/interrupted"), Err(Error::Http)));
+    assert!(matches!(page("/extra"), Err(Error::TooLarge)));
+    assert_eq!(page("/complete").unwrap().title, "Tide 🌊");
+}
+
+#[test]
 fn successful_connection_with_stalled_body_times_out_and_cleans_up() {
     let server = Server::fixture(|_, stream| {
         write!(

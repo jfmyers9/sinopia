@@ -8,7 +8,7 @@ mod terminal;
 
 use std::{
     fmt,
-    io::{self, Read, Write},
+    io::{self, Read},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -21,6 +21,7 @@ pub use ureq::http;
 pub use url::Url;
 
 use http::{Request, Response, StatusCode, header};
+use sinopia_reader::opds::response::{Body as ResponseBody, BodyError, Step};
 use ureq::{
     Agent, Body,
     config::Config,
@@ -202,8 +203,7 @@ impl Client {
             .open(request, limits.request_bytes, &operation)?
             .into_parts();
         check(parts.status, &parts.headers)?;
-        let mut bytes = Vec::new();
-        copy_body(&mut body, &mut bytes, limits.response_bytes, &operation)?;
+        let bytes = collect_body(&mut body, limits.response_bytes, &operation)?;
         Ok(Response::from_parts(parts, bytes))
     }
 
@@ -347,37 +347,50 @@ impl<'a> Operation<'a> {
     }
 }
 
-fn copy_body(
+impl From<BodyError> for Error {
+    fn from(error: BodyError) -> Self {
+        match error {
+            BodyError::TooLarge => Self::TooLarge,
+            BodyError::LengthMismatch | BodyError::InvalidRead => Self::Http,
+            BodyError::EmptyBuffer => Self::InvalidRequest,
+        }
+    }
+}
+
+fn collect_body(
     body: &mut Body,
-    destination: &mut impl Write,
     limit: usize,
     operation: &Operation<'_>,
+) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    copy_body(body, limit, operation, |chunk| {
+        bytes
+            .try_reserve(chunk.len())
+            .map_err(|_| Error::TooLarge)?;
+        bytes.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    Ok(bytes)
+}
+
+fn copy_body(
+    body: &mut Body,
+    limit: usize,
+    operation: &Operation<'_>,
+    mut write: impl FnMut(&[u8]) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let expected = body.content_length();
-    if expected.is_some_and(|length| length > limit as u64) {
-        return Err(Error::TooLarge);
-    }
+    let mut response = ResponseBody::new(limit, body.content_length())?;
     let mut reader = body.as_reader();
     let mut buffer = [0; 16 * 1024];
-    let mut written = 0;
     loop {
-        operation.remaining()?;
-        // Read at most one byte past the cap to distinguish EOF from overflow.
-        let allowance = buffer.len().min((limit - written).saturating_add(1));
-        let read = reader.read(&mut buffer[..allowance]);
-        operation.remaining()?;
-        let n = read.map_err(|e| http_error(e.into(), false))?;
-        if n == 0 {
-            return if expected.is_some_and(|length| length != written as u64) {
-                Err(Error::Http)
-            } else {
-                Ok(())
-            };
+        match response.step(
+            &mut buffer,
+            || operation.remaining().map(|_| ()),
+            |buf| reader.read(buf).map_err(|e| http_error(e.into(), false)),
+            &mut write,
+        )? {
+            Step::More(next) => response = next,
+            Step::Complete => return Ok(()),
         }
-        if n > limit - written {
-            return Err(Error::TooLarge);
-        }
-        destination.write_all(&buffer[..n])?;
-        written += n;
     }
 }
