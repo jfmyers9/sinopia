@@ -19,6 +19,31 @@ Use **Reading settings (Aa)**, **Library** (L), **Reading statistics** (S)
 or **Dictionary** (D) for the same controls. Choose **Word on this page**
 and **Look up** for a keyboard or button-only lookup.
 
+## Start the reader offline
+
+1. While connected, open **Library** (L) and choose **Save reader offline**.
+   Wait for **Reader saved**. If the download fails, retry while connected.
+2. To keep a book in this browser, open it and choose **Library** →
+   **Add current book**. Saving the reader alone only caches the application
+   and its bundled samples.
+3. Revisit the same reader address in the same browser profile. Choose
+   **Library** and open the saved copy. The reader restores your saved
+   passage and type settings without contacting a catalog or sync service.
+
+If a position write fails, the tab keeps up to 64 unsaved positions in
+memory. The next turn or jump tries to save again. Restarting restores
+the last successful save. Changes to type settings can also last only
+for the current visit if browser storage fails.
+
+Offline startup requires HTTPS or localhost, service workers, browser
+storage and the complete static build including `offline.js`. Use the
+reader directory URL or `index.html` without extra query parameters.
+The worker installs a fixed set of public files together. It ignores
+catalogs, downloads and sync requests. The browser may check for worker
+updates when online or evict cached files under storage pressure. Keep
+your original books. A host that omits the worker can still serve the
+reader for local reading while the host is reachable.
+
 ## Find and manage saved books
 
 Open a local EPUB or text file, choose **Library** (L), then **Add current

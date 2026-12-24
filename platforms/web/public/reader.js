@@ -1,6 +1,6 @@
 import { EpubCache } from './cache.mjs';
 import { BookStore } from './books.mjs';
-import { createLibrary } from './library.mjs';
+import { createLibrary, offlineSetup } from './library.mjs';
 import { createShelf } from './shelf.mjs';
 import { createStatistics } from './statistics.mjs';
 import { createDictionary } from './dictionary.mjs';
@@ -34,6 +34,7 @@ const library = createLibrary({
   shared: [$('shared-shelf'), $('bookorbit')],
   openFile: (file, selection) => openFile(file, { selection }),
 });
+offlineSetup($('offline'), $('offline-status'));
 const shelf = createShelf({
   get: $,
   openFile: (file, bytes, signal) => openFile(file, { bytes, signal }),
@@ -62,6 +63,7 @@ const passage = {
   layout: target => makeLayout(canvas.width, canvas.height, typeSettings(), target),
   apply(next, byte) {
     // A reviewed restore is silent, just like resuming the same EPUB.
+    unsaved.delete(progressKey(next.book_id));
     cancelIndex();
     reader.free();
     reader = next;
@@ -181,9 +183,39 @@ function withProgress(action) {
         return action(window.localStorage);
       } catch { /* The progress store may still be unavailable. */ }
     }
-    if (!storageWarned) showError('Local progress storage is unavailable. You can still read.');
+    if (!storageWarned) showError('Local progress storage is unavailable. New positions may last only in this tab.');
     storageWarned = true;
   }
+}
+
+// Keep only the small WASM records for failed writes. An ordinary reopen
+// in this tab can still resume, while restart sees the last committed turn.
+const unsaved = new Map();
+const progressKey = id => 'sinopia:progress:' + id;
+window.addEventListener('storage', event => {
+  if (event.key === null) unsaved.clear();
+  else unsaved.delete(event.key);
+});
+
+function readPosition(id, load) {
+  const key = progressKey(id);
+  if (!unsaved.has(key)) return withProgress(load);
+  showError('Resuming an unsaved position. Your next turn will try to save again.');
+  return load({ getItem: name => name === key ? unsaved.get(key) : null });
+}
+
+function savePosition() {
+  const saved = withProgress(store => {
+    reader.save_progress(store);
+    return true;
+  });
+  unsaved.delete(progressKey(reader.book_id));
+  if (saved) {
+    storageWarned = false;
+    return;
+  }
+  reader.save_progress({ setItem: (key, value) => unsaved.set(key, value) });
+  if (unsaved.size > 64) unsaved.delete(unsaved.keys().next().value);
 }
 
 const exportPosition = $('export-position');
@@ -367,7 +399,7 @@ function layout(opening = false, expectedId) {
   // even when a new layout puts it halfway down the visible page.
   if (chapter !== reader.chapter) anchor = 0;
   chapter = reader.chapter;
-  anchor ??= withProgress(store => reader.saved_start(store)) ?? 0;
+  anchor ??= readPosition(reader.book_id, store => reader.saved_start(store)) ?? 0;
   if (!opening) updatePages(true);
   return true;
 }
@@ -428,7 +460,7 @@ function openBook(book, filename, { title = '', file = null, sample = false, sel
   const epub = book instanceof EpubBook;
   storageWarned = false;
   $('error').hidden = true;
-  const saved = epub ? withProgress(store => book.saved_position(store)) : undefined;
+  const saved = epub ? readPosition(book.book_id, store => book.saved_position(store)) : undefined;
   chapter = epub ? saved?.[0] ?? 0 : undefined;
   anchor = epub ? saved?.[1] ?? 0 : undefined;
   const front = $('frontispiece');
@@ -494,7 +526,7 @@ function navigate(action) {
     preview = false;
     statistics.event(reader, reader.event);
   }
-  if (reader.should_save_position) withProgress(store => reader.save_progress(store));
+  if (reader.should_save_position) savePosition();
 }
 function turn(forward) {
   navigate(book => book.turn(forward));
@@ -729,10 +761,7 @@ new ResizeObserver(() => {
   }
 }).observe(viewport);
 
-const ready = init();
-try {
-  await ready;
-  $('library').disabled = false;
+async function openSample() {
   const epub = new URLSearchParams(location.search).get('sample') === 'epub';
   const filename = epub ? 'the-tide-clock.epub' : 'the-tide-clock.txt';
   const response = await fetch(filename);
@@ -746,6 +775,19 @@ try {
     if (!loadId && source === undefined) {
       openBook(body.join('\n').trimStart(), filename, { title, sample: true });
     }
+  }
+}
+
+const ready = init();
+try {
+  await ready;
+  $('library').disabled = false;
+  try {
+    await openSample();
+  } catch { /* The optional sample can be missing even when WASM is ready. */ }
+  if (!reader) {
+    $('filename').textContent = 'No book open';
+    $('status').textContent = 'Sample unavailable. Choose Library for saved books or Open file to read a local copy.';
   }
 } catch {
   $('status').textContent = 'Could not load the reader. Check the web build and reload.';
