@@ -1,6 +1,7 @@
 """Compare the X4 simulator's virtual card and pixels with the pin-free S3 replay.
 
-Run with --uart PATH for a fresh firmware log, or omit it for host-only CI.
+Supply --uart for the diagnostic and --persistent-log for the two-boot
+runner output. Omit both for host-only CI.
 """
 import os
 import subprocess
@@ -14,6 +15,7 @@ from simulator import ID, ROOT, passage
 from touch import replay
 
 UART = None
+PERSISTENT_LOG = None
 TRACE = ["swipe:left", "sleep", "right", "wake", "left", "right"]
 
 
@@ -35,6 +37,31 @@ def checksums(pgm):
 
 
 class Power(unittest.TestCase):
+    def test_cold_restart_after_reflow(self):
+        # The firmware fixture selects this book from a two-book shelf.
+        # Compare from the opened page, where both profiles have the same input.
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            card = folder / "card"
+            keys = ["right", "tap:450,300", "select", "down", "select"]
+            frames = replay(card, "x4-pro", keys, frames=folder / "frames")
+            saved = frames[-1].read_bytes()
+            resumed, = replay(card, "x4-pro", [], frames=folder / "restart")
+            self.assertTrue(saved == resumed.read_bytes())
+            state = card / "Sinopia"
+            self.assertEqual((state / "last.id").read_text(), ID)
+            self.assertEqual((state / f"{ID}.position").read_text(), "2:1:628")
+            self.assertEqual((state / f"sizes/{ID}.txt").read_text(), "25")
+            self.assertEqual((state / f"statistics/{ID}.txt").read_text().split()[3], "2")
+            _, panel = checksums(saved)
+            if PERSISTENT_LOG is not None:
+                lines = PERSISTENT_LOG.read_text().splitlines()
+                self.assertEqual([line for line in lines if line.startswith("PERSIST ")], [
+                    f"PERSIST boot={boot} id={ID} chapter=1 byte=628 size=25 turns=2 crc32={panel}"
+                    for boot in (1, 2)
+                ])
+                self.assertIn(f"X4 persistence PASS across two QEMU boots, panel crc32={panel}", lines)
+
     def compare_trace(self, pages):
         # CI runs the firmware diagnostic natively. A QEMU log substitutes
         # actual Xtensa output without requiring an SDK on the CI worker.
@@ -107,6 +134,10 @@ class Power(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if "--persistent-log" in sys.argv:
+        index = sys.argv.index("--persistent-log")
+        PERSISTENT_LOG = Path(sys.argv.pop(index + 1))
+        sys.argv.pop(index)
     if "--uart" in sys.argv:
         index = sys.argv.index("--uart")
         UART = Path(sys.argv.pop(index + 1))
