@@ -28,6 +28,7 @@ jobs:
           python3 -B tests/conformance/x4_power.py -v
           python3 -B tests/conformance/x4_resume.py -v
           python3 -B tests/conformance/x4_offline.py -v
+          python3 -B platforms/desktop/tests/offline_reader.py -v
       - run: python3 -B tests/conformance/simulator.py -v
       - run: python3 -B tests/conformance/navigation.py -v
       - run: python3 -B tests/conformance/bookorbit.py -v
@@ -47,7 +48,10 @@ jobs:
       - run: cargo test --locked --manifest-path tools/koreader/kosync/Cargo.toml
       - run: cargo test --locked -p sinopia-esp32 --features sdcard
       - name: Test physical X4 Pro protocol on a mock display
-        run: cargo test --locked --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-board --bin sinopia-s3
+        run: |
+          for profile in x4-board x4-inspect x4-offline x4-touch; do
+            cargo test --locked --manifest-path platforms/esp32/firmware/Cargo.toml --features "$profile" --bin sinopia-s3
+          done
       - run: cargo test --locked -p sinopia-kindle --features filesystem
       - run: python3 platforms/esp32/verify.py
       - run: python3 platforms/kindle/verify.py

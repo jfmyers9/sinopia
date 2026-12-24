@@ -21,6 +21,26 @@ pub(super) struct Touch {
     contact: Contact,
 }
 
+/// Drain reports even when a physical button takes priority. A contact
+/// begun during suspension must not turn a page on release after wake.
+pub(super) fn sample(touch: &mut Option<Touch>, suppress: bool) -> Option<Event> {
+    let device = touch.as_mut()?;
+    match device.poll() {
+        Ok(_) if suppress => {
+            if !matches!(device.contact, Contact::Idle) {
+                device.contact = Contact::Blocked;
+            }
+            None
+        }
+        Ok(event) => event,
+        Err(error) => {
+            println!("X4 touch disabled, using keys: {error}");
+            *touch = None;
+            None
+        }
+    }
+}
+
 impl Touch {
     pub(super) fn open() -> io::Result<Self> {
         Self::identify(Hardware::open()?)

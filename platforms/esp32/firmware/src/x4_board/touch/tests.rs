@@ -91,6 +91,22 @@ fn status(touch: &mut Touch, status: u8) -> Option<Event> {
 }
 
 #[test]
+fn suppressed_contacts_cannot_survive_wake_and_bus_failure_leaves_keys_available() {
+    let mut touch = Some(Touch::open().unwrap());
+    for contact in [0x81, 0x90] {
+        touch.as_mut().unwrap().bus.status = contact;
+        assert_eq!(sample(&mut touch, true), None);
+        touch.as_mut().unwrap().bus.status = 0x80;
+        assert_eq!(sample(&mut touch, false), None);
+    }
+    assert_eq!(touch.as_ref().unwrap().bus.clears, 4);
+    touch.as_mut().unwrap().bus.fail = Some(STATUS);
+    assert_eq!(sample(&mut touch, false), None);
+    assert!(touch.is_none());
+    assert_eq!(sample(&mut touch, false), None);
+}
+
+#[test]
 fn probe_only_known_addresses_and_require_gt911_identity() {
     let touch = Touch::open().unwrap();
     assert_eq!(touch.bus.probes, [(false, 0x5d)]);

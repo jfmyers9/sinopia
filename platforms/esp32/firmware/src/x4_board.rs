@@ -17,6 +17,9 @@ mod card;
 mod pins;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "x4-touch")]
+#[allow(unsafe_code)]
+mod touch;
 
 trait Bus {
     fn reset(&mut self, high_ms: u32, low_ms: u32, settle_ms: u32) -> io::Result<()>;
@@ -226,13 +229,23 @@ fn mounted() -> crate::Result<()> {
     let mut app = offline::open(card.root(), frame)?;
     panel.0.enable_keys()?;
     let mut controls = offline::Controls::default();
+    #[cfg(feature = "x4-touch")]
+    let mut touch = touch::Touch::open()
+        .inspect_err(|e| println!("X4 touch unavailable, using keys: {e}"))
+        .ok();
     app.start(&mut panel)?;
     memory::checkpoint("offline-ready");
     println!("X4 offline ready");
     loop {
         std::thread::sleep(std::time::Duration::from_millis(Buttons::POLL_MS));
         let (left, right) = panel.0.levels();
-        let key = controls.sample((left, right, panel.0.power_high()), app.sleeping());
+        let power = panel.0.power_high();
+        let key = controls.sample((left, right, power), app.sleeping());
+        #[cfg(feature = "x4-touch")]
+        let key = {
+            let suppress = app.sleeping() || !left || !right || !power || key.is_some();
+            key.or(touch::sample(&mut touch, suppress))
+        };
         let event = key.or_else(|| {
             (!app.sleeping() && app.session().tools().loading()).then_some(Event::Poll)
         });

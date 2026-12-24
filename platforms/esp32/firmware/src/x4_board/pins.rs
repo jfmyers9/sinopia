@@ -10,7 +10,9 @@ const SDA: i32 = 11;
 const DC: i32 = 18;
 const RESET: i32 = 14;
 const BUSY_N: i32 = 6;
+#[cfg(not(feature = "x4-inspect"))]
 const LEFT: i32 = 0;
+#[cfg(not(feature = "x4-inspect"))]
 const RIGHT: i32 = 7;
 #[cfg(feature = "x4-offline")]
 const POWER: i32 = 3;
@@ -31,7 +33,7 @@ fn configure(mask: u64, output: bool, pull_up: bool) -> io::Result<()> {
         ..Default::default()
     };
     // SAFETY: IDF consumes config synchronously. Only the X4 display and
-    // two page contacts appear in these masks. GPIO0 remains an input.
+    // button contacts appear in these masks. GPIO0 and GPIO3 remain inputs.
     unsafe { esp!(sys::gpio_config(&config)) }.map_err(io::Error::other)
 }
 
