@@ -24,9 +24,10 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round twenty-five · Connected reading foundations and X4 Pro reliability
+## Round twenty-five · Connected reading foundations and X4 Pro reliability · integrated
 
-Base `966817d`. The first connected operation is **Check BookOrbit progress**
+Base `966817d`. All nine sessions started from `3e73e59`.
+The first connected operation is **Check BookOrbit progress**
 for the open EPUB. Show a read-only comparison, return to the same page
 and shut down the radio. Ordinary reading, wake and book selection stay
 offline. Keep the installed fast build available for comparison. Remote
@@ -45,12 +46,22 @@ writes, automatic sync, OPDS downloads and a native tunnel come later.
 | Kindle | Host adapter and tests. Check repeated review, navigation, suspend and resume on both Paperwhite profiles using local fixtures. |
 | Integration | Firmware manifest and lock, architecture policy, daily reader and board loop, menu, simulator, cross-host tests and device access. Wire the sender and review UI after their contracts land. |
 
-Verify host behavior and build offline and connected profiles separately.
-The physical targets are 50 consecutive page presses, cleanup and ghosting
-checks, ten sleep cycles, light persistence and an overnight battery baseline.
-Measure turn latency against 500 ms. With a separately approved install and
-test account, check Wi-Fi, TLS, comparison, interruption and offline recovery
-on the reader. Record each result in [the tracker](parity.md#x4-pro-evidence).
+**Delivered.** The [experimental profile](../platforms/esp32/x4-networking.md)
+connects the form, one-shot transport and exact passage comparison
+(`1a0f760`). Host fixtures exercise cancellation and returning to the page.
+Sharing one copy of each bundled font (`7d7fb87`) brought both release
+images within the CrossPoint recovery limit. The offline reader can find
+marked and recent books across folders. Tests cover failed cleanup refreshes,
+statistics retries, interrupted lookups, Web cancellation and Kindle resume.
+
+**Next.** BookOrbit here requires Tailscale. Keep physical tests offline
+until native Tailscale is ready. First demonstrate a bounded tunnel with
+verified HTTPS, cancellation and teardown on a test setup. Measure memory
+and energy before enabling it for readers. Keep manual progress changes
+and OPDS imports separate from read-only comparison. The [device tracker](parity.md#x4-pro-evidence)
+separates the six-turn battery check from the remaining 50-press test,
+ten sleep cycles, light persistence, ghosting and overnight drain.
+The 500 ms turn target remains open.
 
 ## Round twenty-four · X4 Pro daily reading · integrated
 

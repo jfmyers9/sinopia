@@ -722,12 +722,20 @@ touch and key input. Wake and rejected sleep
 both reopen the card. The simulator recreates the reader on Wake, with
 no physical rail, battery or timing model.
 
-### Connect on a virtual card
+### Check progress on the X4 Pro
 
 The opt-in `x4-connected` board profile may depend directly on
 `sinopia-kosync` for seekable EPUB matching and bounded request handling.
 This keeps the protocol out of the base adapter and the desktop HTTP
 runtime out of firmware. Only the ESP-IDF host owns the radio and TLS.
+The [review worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs)
+accepts one explicit request at a time. It owns the one-use form and
+compares the open file against the returned passage without applying it.
+The board keeps polling input and cancels and joins outstanding work
+before leaving the review or unmounting the card. Ordinary opens, turns
+and wakes never start the radio. The offline build omits the transport.
+
+### Connect on a virtual card
 
 The desktop package enables `window` and `networking` by default so the
 simulator can offer BookOrbit at first launch. The host owns HTTP,
@@ -763,7 +771,7 @@ ordinary edits but cannot prevent concurrent writes.
 The [integration test](../platforms/desktop/tests/connected_statistics.rs)
 restores a passage to a virtual card, opens the shared X4 application,
 rejects a wake and a turn, and checks undo after shutdown. The host still
-provides transport. Firmware has no native networking.
+provides transport. This test cannot exercise the board radio or TLS.
 
 ## Kindle simulator
 

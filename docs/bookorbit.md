@@ -1,5 +1,10 @@
 # Connected reading with BookOrbit
 
+The X4 Pro simulator uses your computer's network. The installed
+`x4-fast` build stays offline. A separate [experimental firmware profile](../platforms/esp32/x4-networking.md)
+can compare progress over ordinary HTTPS in its test setup. Native
+Tailscale, progress changes and OPDS imports remain pending on hardware.
+
 ## Connect a simulator to your own server
 
 From the repository root, start any simulator profile. The standard build

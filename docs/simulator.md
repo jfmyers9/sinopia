@@ -13,6 +13,10 @@ with a swipe, a tap on either side, or the arrow keys. Tap the center
 of the page and choose **Home** to see the current book, reading time
 and page turns. Tap the jacket or **Continue reading** to resume.
 
+In **Library**, tap **Find** at the bottom to highlight the next favourite,
+finished, unfinished or recently opened book across folders. Tap a row
+to open it or hold it for book actions. **Back** exits Find.
+
 Choose **Settings** on Home or **Frontlight & battery** in the reading
 menu. Try 50% brightness, change Warmth and choose **Close**. Click
 **Power** once to sleep and again to wake. The simulator creates a fresh reader and

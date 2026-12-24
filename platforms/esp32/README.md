@@ -240,12 +240,19 @@ saved chapter index is 1, byte 628, size 25, turns 2 and panel CRC
 
 For this sample, peak increases from the post-boot baseline were 66,176
 bytes of internal heap and 126,640 bytes of PSRAM. The dedicated 48 KiB
-reader stack had at least 15,760 bytes free. The runner rejects less
+reader stack had at least 15,280 bytes free in round 25. The runner rejects less
 than 4 KiB free on either boot. This measures an orderly restart on
 emulated flash. Physical SD, power loss during a write, drivers and
 networking remain outside the measurement.
 
 ### CrossPoint recovery check
+
+Before rehearsing a daily, fast or connected build, check the uncompressed
+application image for duplicate font arrays. This requires no backup files.
+
+```sh
+python3 -B platforms/esp32/firmware/check_x4_fonts.py "$APP_BIN"
+```
 
 Only the main session may access the reader. Keep flash images, settings,
 credentials and the SD backup outside the repository in private storage.
@@ -295,10 +302,11 @@ Neither the model name nor an NVS record can authorize the display sequence.
 | `x4-touch` | Offline build with GT911 touch and Home. A failed touch bus leaves button controls available. |
 | `x4-daily` | Ordinary FAT card, Home, touch and page keys, frontlight, battery and Power wake. Full refreshes. |
 | `x4-fast` | Daily reader with experimental differential page turns on an identified QY panel. |
+| `x4-connected` | Experimental fast build with [one-shot Wi-Fi and BookOrbit comparison](x4-networking.md). No native Tailscale. |
 
 Keep the physical build separate from the virtual features, Waveshare and
 `dump-frame`. The compiler rejects inspection combined with a writable
-mode. All physical profiles leave Wi-Fi off. Both daily profiles enable the
+mode. Only an explicit check in `x4-connected` starts Wi-Fi. Daily builds enable the
 frontlight, battery checks and hardware sleep. The probe drives display GPIO
 and **is a physical operation** if executed on a board. Follow the recovery checks above before considering
 deployment. The QEMU partition layout and Waveshare packaging commands
@@ -352,7 +360,16 @@ can start the board and cannot establish whether Power woke it.
 **Button shortcuts.** Hold Next for about a second and release to select,
 edit or open the reading menu. Hold Previous to go back one level, return
 Home from the shelf or page, or continue the book from Home. Hold both
-keys for book actions on the shelf or reading tools on the page.
+keys for Find on the shelf or reading tools on the page.
+
+**Find in all folders.** Tap **Find** between Previous and Next or hold
+both keys. Choose **Next favourite**, **Next finished**, **Next unfinished**
+or **Next recent (last 4)**. Find highlights a match in shelf order.
+Tap the row to open it. Each step checks up to five entries. Choose
+**Continue** to check more or go back to keep the original selection.
+Redrawing the menu does not advance the search. Recent IDs are saved in
+`/Sinopia/recent.ids` after a book is displayed. For marks, hold a row
+or choose **Book actions** in Find.
 
 The shelf checks `/Books` first, then the card root and conventional
 folders such as `/eBooks`, `/EPUB`, `/EPUBs`, `/Library` and `/Documents`.
@@ -397,6 +414,8 @@ reader, button decoder and QY wire order with synthetic register responses.
 ```sh
 cargo test --locked --offline --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-touch --bin sinopia-s3
 cargo test --locked --offline --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-daily --bin sinopia-s3
+cargo test --locked --offline --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-fast --bin sinopia-s3
+cargo test --locked --offline --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-connected --bin sinopia-s3
 ```
 
 With the ESP environment from the virtual reader section loaded, run
@@ -411,6 +430,7 @@ cargo +esp build --locked --offline --release --features x4-offline
 cargo +esp build --locked --offline --release --features x4-touch
 cargo +esp build --locked --offline --release --features x4-daily
 cargo +esp build --locked --offline --release --features x4-fast
+cargo +esp build --locked --offline --release --features x4-connected
 ```
 
 ### Hardware reference and limits

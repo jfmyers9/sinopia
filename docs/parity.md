@@ -1,6 +1,6 @@
 # Feature parity by platform
 
-Round twenty-five · Installed X4 Pro build `124e1be` · `x4-fast` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-five · Installed X4 Pro build `7d7fb87` · `x4-fast` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
@@ -36,8 +36,9 @@ Estimates never trigger automatic restores or authorize uploads.
 **Keep one reader active per book.** Automatic sync checks the remote
 record before a write and reads it back afterwards. Another client can
 still write between requests. If interrupted, compare again. Simulator
-networking uses the computer’s connection. The physical X4 Pro firmware
-does not connect to BookOrbit.
+networking uses the computer’s connection. The installed X4 Pro stays
+offline. The separate [experimental firmware](../platforms/esp32/x4-networking.md)
+only compares progress and cannot reach a Tailscale-only server.
 
 **Touch navigation.** Tap a side or swipe horizontally to turn.
 On the physical daily build and `x4-daily` simulator, tap the center for
@@ -48,12 +49,32 @@ release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
-**Round 25 in progress.** The target is an explicit, read-only BookOrbit
-progress check followed by offline reading. The installed build stays
-offline. Track native Wi-Fi, certificate verification, memory under load,
-radio shutdown and cancellation separately from desktop fixtures. Pending
-device checks include 50 turns, ten Power cycles, frontlight persistence,
-ghosting and overnight drain.
+**Round 25 · offline device · `7d7fb87`.** The previous app slot and boot
+metadata matched the recovery records. Only the 1,894,848-byte `x4-fast`
+app was written. The full 6.25 MiB slot, bootloader, partition table and
+selector verified afterward. Both QY probes passed, SD mounted and a saved
+book reopened on USB reset. First full refresh took 2,050 ms (354 ms
+transfer and 1,696 ms panel). This gives no new differential turn timing.
+Library → Find searches across folders for favourites, finished,
+unfinished or recently opened books. Saves stay under `/Sinopia`.
+Physical Find navigation and battery sleep and resume on this build
+await an owner check.
+
+**Round 25 · connected experiment.** The 2,674,400-byte `x4-connected`
+image was built and kept off the device. Both images passed an offline
+CrossPoint restore rehearsal. Host tests exercised form entry, simulated
+Wi-Fi and an exact, read-only progress comparison, including cancellation
+on sleep. The optimized host worker passed with a 48 KiB stack. Real
+Wi-Fi, TLS, peak memory and radio shutdown are unmeasured. Physical
+testing stays offline until native Tailscale can reach this BookOrbit
+deployment. The firmware cannot yet apply or publish a position.
+
+**Battery check on the previous build · `124e1be`.** The owner reported
+six consecutive turns, a clear page and the same passage after Power sleep
+and wake with USB disconnected. This covered the expected sixth-turn
+cleanup interval without a serial trace to identify the waveform. Longer
+physical checks remain open (50 presses, ten sleep cycles, ghosting,
+frontlight persistence and overnight drain).
 
 **Controls follow-up · `124e1be`.** The original fast build appeared
 to wake on USB connection but failed to respond to Power. The updated
@@ -68,11 +89,11 @@ Both panel probes passed and the card mounted. The initial refresh took
 2,043 ms. Reopening the serial monitor coincided with a second USB reset.
 Both starts reported `power_wake=false` and restored the same passage.
 
-**Battery sleep and resume · `124e1be`.** The owner confirmed one
+**Battery sleep and resume · `124e1be`.** Before round 25 the owner confirmed one
 successful cycle on the X4 Pro with USB disconnected throughout. A tap
 on top-right Power showed Sleeping. A second tap returned to the same
 page. The battery test had no serial log, so the hardware wake cause
-remains unverified. Repeated cycles and overnight drain are still open.
+remains unverified. A second battery check is recorded above.
 
 **Round 24 · `e727b6e`.** The [timed host test](../platforms/esp32/firmware/src/x4_board/daily/input/tests.rs)
 places the second key press during, across or immediately after a 2.08 s
@@ -159,13 +180,13 @@ does not verify a full-chip replacement or automatic OTA rollback.
 
 | Workflow | Host evidence | ESP32-S3 in QEMU | Physical X4 Pro |
 | --- | --- | --- | --- |
-| Touch, page keys and panel transfer | [Simulator frames](../tests/conformance/x4_power.py) independently repacked into portrait and rotated panel bytes | [Seven steps](../platforms/esp32/README.md#x4-pro-virtual-reader) matched the host on one bundled EPUB, including a rejected transfer | QY UC8179 and GT911 identified. Round 23 opened a book by touch. Round 24 recorded two differential button turns. |
+| Touch, page keys and panel transfer | [Simulator frames](../tests/conformance/x4_power.py) independently repacked into portrait and rotated panel bytes | [Seven steps](../platforms/esp32/README.md#x4-pro-virtual-reader) matched the host on one bundled EPUB, including a rejected transfer | QY UC8179 and GT911 identified. Touch opened a book. Two differential turns logged. Six consecutive turns confirmed on battery with `124e1be`. |
 | Panel failures | [Transport tests](../platforms/esp32/src/x4/panel/transactions.rs) stop on failed writes, abort once and allow a subsequent transfer | Injected a row failure at index 240 and a timeout after eight BUSY samples. Neither probe accepted a frame. | Virtual polls give no physical timing or recovery guarantee |
-| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | One Power sleep and same-page resume confirmed on battery with `124e1be`. Card closure logged on an earlier build. The 15-minute timeout, battery reading and frontlight output remain unconfirmed. |
+| Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | Two separate Power sleep and same-page resumes confirmed on battery with `124e1be`. The 15-minute timeout, battery reading and frontlight output remain unconfirmed. |
 | Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. A saved passage reopened. Sudden power loss unverified. |
-| Board and recovery | [Seven board profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests and Xtensa release builds | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
-| Manual BookOrbit sync | [Ordinary reading made zero connections](../tests/conformance/x4_offline.py) to the configured test server. [Seekable restore](../platforms/desktop/tests/connected_statistics.rs) survived a rejected turn. | No network or sync | Wi-Fi, TLS, account storage and live service unverified |
-| Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,328 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,752 B main stack free. | First six round 23 daily refreshes used 100,336 B additional internal heap and 181,892 B PSRAM, with at least 12,312 B reader task stack free at sampled checkpoints. Energy unmeasured. |
+| Board and recovery | [Seven profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests. Fast and connected release images passed the recovery rehearsal. | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
+| Manual BookOrbit sync | [Ordinary reading made zero connections](../tests/conformance/x4_offline.py) to the configured test server. [Seekable restore](../platforms/desktop/tests/connected_statistics.rs) survived a rejected turn. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) compared simulated progress and cancelled safely. | No network or sync | Offline build installed. No native Tailscale or live BookOrbit test. |
+| Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,280 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,752 B main stack free. | At round 25 offline startup, the minimum free heap fell by 78,944 B internally and 140,068 B in PSRAM from baseline. Reader stack had 12,088 B free at the ready checkpoint. This excludes networking and sustained use. Energy unmeasured. |
 
 These measurements exclude startup allocations and radio. Only the physical
 measurement includes SDMMC and the panel driver. It excludes quick settings. **Keep both virtual images off the device.** See the
@@ -187,7 +208,7 @@ for the subset exercised specifically at portrait size.
 | Return from the shelf to the same book | Resume in memory | Reopen from disk | Reopen from disk | Resume in memory | Resume in memory |
 | Daily Home with book jacket, time, turns and Settings | Continue reading in Library | No | No | No | Offline `x4-daily` only |
 | [Library](roadmap.md#parity-after-round-eight) · favourite and finished marks | Yes | Yes | Yes | Yes | Yes |
-| Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | SD |
+| Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | SD and [daily Find](../platforms/esp32/tests/x4_shelf.rs) across folders by mark or recent ID |
 | [Statistics](roadmap.md#parity-after-round-nine) · book, session and all books | Yes | Yes | Yes | Yes | SD |
 | Seven-day history | Yes | Yes | No | No | No |
 | [BookOrbit setup](bookorbit.md) | Same-origin HTTPS for sync | CLI | In app | In app | In app |
