@@ -31,3 +31,5 @@ dump-frame = []
 waveshare = ["sinopia-esp32/sdcard"]
 # Virtual reports and display only. Does not configure board pins.
 x4-pro = ["sinopia-esp32/sdcard"]
+# Two-boot, pin-free virtual media diagnostic.
+x4-persistent = ["sinopia-esp32/sdcard"]
