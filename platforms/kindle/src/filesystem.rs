@@ -94,6 +94,11 @@ pub struct Library {
 // Even reopening the same row must recheck the EPUB and load its current save.
 const SHELF: Surface = Surface::Library(Return::Exit);
 
+enum Repaint {
+    Shelf,
+    MenuFocus,
+}
+
 impl Library {
     /// Promote recent publications at startup, then browse in directory order.
     pub fn open(books: &Path, state: &Path) -> io::Result<Self> {
@@ -325,7 +330,7 @@ impl Library {
         let mut statuses = self.statuses();
         let mut last = None;
         let mut message = None;
-        let mut redraw = true;
+        let mut redraw = Some(Repaint::Shelf);
         loop {
             if let Some(screen) = pending.take() {
                 let (anchor, end) = Profile::read(
@@ -349,9 +354,14 @@ impl Library {
                 }
                 statuses = self.statuses();
             }
-            if redraw {
-                self.draw(&mut frame, font, message.take(), &actions, &statuses)
-                    .map_err(|e| Error::Book(EpubError::Layout(e)))?;
+            if let Some(paint) = redraw.take() {
+                match paint {
+                    Repaint::Shelf => {
+                        self.draw(&mut frame, font, message.take(), &actions, &statuses)
+                    }
+                    Repaint::MenuFocus => actions.draw(&mut frame, font),
+                }
+                .map_err(|e| Error::Book(EpubError::Layout(e)))?;
                 display.present(&frame).map_err(Error::Display)?;
                 self.tools.visibility(true);
             }
@@ -364,15 +374,24 @@ impl Library {
             };
             let page = self.shelf.page_number();
             // Shelf actions never enter the reading session or consume a book turn.
-            redraw = if actions.active() {
+            if actions.active() {
                 let change = match event {
                     Event::Command(key) => actions.command(key, &mut self.shelf),
                     Event::Touch(gesture) => actions.touch(gesture, &frame, &mut self.shelf),
                     Event::Sleep | Event::Wake => Change::None,
                 };
-                matches!(change, Change::Opened | Change::Closed | Change::Redraw)
+                redraw = match (event, change) {
+                    // Only Up/Down can move focus within the same action list.
+                    // Its draw clears the entire panel. Rebuild the underlying
+                    // shelf when switching panels, as their sizes can differ.
+                    (Event::Command(Command::Up | Command::Down), Change::Redraw) => {
+                        Some(Repaint::MenuFocus)
+                    }
+                    (_, Change::Opened | Change::Closed | Change::Redraw) => Some(Repaint::Shelf),
+                    _ => None,
+                };
             } else if let Some(key) = self.shelf_command(&frame, event) {
-                match key {
+                let changed = match key {
                     Command::Menu => actions.open(&self.shelf) == Change::Opened,
                     Command::Back => {
                         if navigate(SHELF, Intent::Back) == Route::Exit {
@@ -394,10 +413,9 @@ impl Library {
                         self.shelf.step(Input::Next).map_err(Error::Store)?
                     }
                     Command::Turn(input) => self.shelf.step(input).map_err(Error::Store)?,
-                }
-            } else {
-                false
-            };
+                };
+                redraw = changed.then_some(Repaint::Shelf);
+            }
             // Both ordinary navigation and an action can move the shelf cursor.
             if self.shelf.page_number() != page {
                 actions.refresh(&self.shelf);
