@@ -3,6 +3,8 @@
 use super::*;
 use std::cell::Cell;
 
+mod tailnet;
+
 const ORIGIN: &str = "https://reader.example:8443";
 const DOC: &str = "0123456789abcdef0123456789abcdef";
 const KEY: &str = "11111111111111111111111111111111";

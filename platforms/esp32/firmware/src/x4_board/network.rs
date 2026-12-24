@@ -9,6 +9,10 @@ mod http;
 mod idf;
 #[cfg(test)]
 mod tests;
+// Keep the provider adapter out of the image until a native tunnel can
+// supply an authenticated peer stream. Never substitute a station socket.
+#[cfg(test)]
+mod tunnel;
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -128,6 +132,21 @@ use idf as backend;
 #[cfg(test)]
 use tests as backend;
 
+fn preflight<'a>(origin: &'a str, request: &'a Request, budget: &Budget<'_>) -> Result<Target<'a>> {
+    budget.check()?;
+    let target = target(origin, request).ok_or(Error::Offline)?;
+    if !valid_clock(SystemTime::now()) {
+        return Err(Error::Offline);
+    }
+    Ok(target)
+}
+
+fn tailnet_host(host: &str) -> bool {
+    let mut labels = host.rsplit('.');
+    matches!((labels.next(), labels.next()), (Some(net), Some(ts))
+        if net.eq_ignore_ascii_case("net") && ts.eq_ignore_ascii_case("ts"))
+}
+
 pub(super) fn fetch(
     ssid: &str,
     password: &str,
@@ -139,9 +158,10 @@ pub(super) fn fetch(
         start: Instant::now(),
         cancelled,
     };
-    budget.check()?;
-    let target = target(origin, &request).ok_or(Error::Offline)?;
-    if !valid_clock(SystemTime::now()) {
+    let target = preflight(origin, &request, &budget)?;
+    // Neither a DNS answer nor a valid public certificate establishes
+    // tailnet membership. Reject these destinations before association.
+    if tailnet_host(target.host) {
         return Err(Error::Offline);
     }
     backend::run(ssid, password, &budget, || backend::get(&target, &budget))
