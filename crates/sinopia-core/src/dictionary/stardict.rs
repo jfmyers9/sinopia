@@ -80,13 +80,45 @@ impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
         max_heap_bytes: usize,
     ) -> Result<StarDictOpen<I, D>, LookupError> {
         let ifo_len = ifo.size().map_err(|_| LookupError::Io)?;
+        Self::prepare(
+            ifo_len,
+            || {
+                let mut bytes = buffer(ifo_len as usize)?;
+                ifo.read_exact_at(0, &mut bytes)
+                    .map_err(|_| LookupError::Io)?;
+                Ok(bytes)
+            },
+            index,
+            data,
+            max_heap_bytes,
+        )
+    }
+
+    /// Start validation with an already loaded .ifo. A host with a small
+    /// descriptor budget can close the metadata file before opening the
+    /// index and definitions. Consume its buffer without copying it, and
+    /// release it before reserving checkpoints. The same input limits apply.
+    pub fn begin_open_with_metadata(
+        ifo: Vec<u8>,
+        index: I,
+        data: D,
+        max_heap_bytes: usize,
+    ) -> Result<StarDictOpen<I, D>, LookupError> {
+        Self::prepare(ifo.len() as u64, || Ok(ifo), index, data, max_heap_bytes)
+    }
+
+    fn prepare(
+        ifo_len: u64,
+        read: impl FnOnce() -> Result<Vec<u8>, LookupError>,
+        index: I,
+        data: D,
+        max_heap_bytes: usize,
+    ) -> Result<StarDictOpen<I, D>, LookupError> {
         let index_len = index.size().map_err(|_| LookupError::Io)?;
         if ifo_len > MAX_IFO_BYTES.min(max_heap_bytes) as u64 || index_len > MAX_INDEX_BYTES {
             return Err(LookupError::Limit);
         }
-        let mut bytes = buffer(ifo_len as usize)?;
-        ifo.read_exact_at(0, &mut bytes)
-            .map_err(|_| LookupError::Io)?;
+        let bytes = read()?;
         let words = parse_ifo(&bytes, index_len)?;
         drop(bytes);
 
@@ -598,7 +630,8 @@ mod tests {
         let counted = || Counted::new(&index);
         let direct = StarDict::open(meta.as_bytes(), counted(), data.as_slice()).unwrap();
         let mut job =
-            StarDict::begin_open(meta.as_bytes(), counted(), data.as_slice(), 1024).unwrap();
+            StarDict::begin_open_with_metadata(meta.into_bytes(), counted(), data.as_slice(), 1024)
+                .unwrap();
         assert_eq!(job.remaining(), 200);
         assert_eq!(job.step(0), Ok(false));
         assert_eq!(job.index.reads.get(), 0);
@@ -623,6 +656,32 @@ mod tests {
         }
         assert_eq!(resumed.lookup("Café063").unwrap().as_deref(), Some("L"));
         assert_eq!(resumed.lookup("CAFÉ063").unwrap().as_deref(), Some("L"));
+    }
+
+    #[test]
+    fn transferred_metadata_respects_both_allocation_limits_before_index_reads() {
+        let index = b"w\0\0\0\0\0\0\0\0\x01".repeat(4096);
+        let meta = ifo(4096, index.len()).into_bytes();
+        let open = |bytes, limit| {
+            StarDict::begin_open_with_metadata(bytes, Counted::new(&index), &b"x"[..], limit)
+        };
+        let offsets = 4096 / STRIDE * size_of::<u32>();
+        assert!(meta.len() < offsets);
+        assert_eq!(
+            open(meta.clone(), offsets - 1).err(),
+            Some(LookupError::Limit)
+        );
+        let mut padded = meta;
+        padded.resize(MAX_IFO_BYTES, b'\n');
+        assert_eq!(
+            open(padded.clone(), MAX_IFO_BYTES - 1).err(),
+            Some(LookupError::Limit)
+        );
+        let job = open(padded.clone(), MAX_IFO_BYTES).unwrap();
+        assert_eq!(job.index.reads.get(), 0);
+        assert_eq!(job.remaining(), 4096);
+        padded.push(b'\n');
+        assert_eq!(open(padded, usize::MAX).err(), Some(LookupError::Limit));
     }
 
     #[test]
