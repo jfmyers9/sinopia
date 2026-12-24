@@ -11,6 +11,8 @@ license = "MIT"
 [dependencies]
 sinopia-core = { path = "../../../crates/sinopia-core" }
 sinopia-esp32 = { path = ".." }
+# Let native tests exercise the board protocol without an ESP-IDF installation.
+[target.'cfg(target_os = "espidf")'.dependencies]
 esp-idf-sys = "0.39"
 
 [build-dependencies]
@@ -33,3 +35,7 @@ waveshare = ["sinopia-esp32/sdcard"]
 x4-pro = ["sinopia-esp32/sdcard"]
 # Two-boot, pin-free virtual media diagnostic.
 x4-persistent = ["sinopia-esp32/sdcard"]
+# Physical X4 Pro, limited to the positively identified QY UC8179.
+x4-board = ["sinopia-esp32/sdcard"]
+# Confirmed QY UC8179 only. Requires the same runtime probe as x4-board.
+x4-uc8179 = ["x4-board"]
