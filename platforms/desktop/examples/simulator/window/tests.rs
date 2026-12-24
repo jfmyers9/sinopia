@@ -276,7 +276,7 @@ fn delayed_frame_waits_for_presentation_and_exposes_never_ack_twice() {
         frames.pending = Some(copy);
         frames.due = Some(due);
         assert_eq!(
-            frames.schedule(now, || panic!("too soon")),
+            frames.schedule(now, true, || panic!("too soon")),
             ControlFlow::WaitUntil(due)
         );
         frames
@@ -286,7 +286,22 @@ fn delayed_frame_waits_for_presentation_and_exposes_never_ack_twice() {
             })
             .unwrap();
         let mut redraw = false;
-        assert_eq!(frames.schedule(due, || redraw = true), ControlFlow::Wait);
+        let retry = due + Duration::from_millis(250);
+        assert_eq!(
+            frames.schedule(due, true, || redraw = true),
+            ControlFlow::WaitUntil(retry)
+        );
+        assert!(redraw);
+        assert_eq!(
+            frames.schedule(due, true, || panic!("busy loop")),
+            ControlFlow::WaitUntil(retry)
+        );
+        assert_eq!(
+            frames.schedule(retry, false, || panic!("hidden")),
+            ControlFlow::Wait
+        );
+        redraw = false;
+        frames.schedule(retry, true, || redraw = true);
         assert!(redraw);
         frames
             .redraw(PhysicalSize::new(0, 1), &controls, |_, _| {
@@ -301,6 +316,10 @@ fn delayed_frame_waits_for_presentation_and_exposes_never_ack_twice() {
             })
             .unwrap();
         assert!(frames.pending.is_none());
+        assert_eq!(
+            frames.schedule(retry, true, || panic!("already shown")),
+            ControlFlow::Wait
+        );
         // A repeated native expose should only show the same pixels.
         frames
             .redraw(size, &controls, |shown, _| {

@@ -240,18 +240,28 @@ struct Frames {
     visible: Option<Frame>,
     pending: Option<Frame>,
     due: Option<Instant>,
+    retry: Option<Instant>,
 }
 
 impl Frames {
-    fn schedule(&mut self, now: Instant, redraw: impl FnOnce()) -> ControlFlow {
-        if let Some(due) = self.due {
-            if due > now {
-                return ControlFlow::WaitUntil(due);
-            }
-            self.due = None;
-            redraw();
+    fn schedule(&mut self, now: Instant, visible: bool, redraw: impl FnOnce()) -> ControlFlow {
+        if !visible || self.pending.is_none() {
+            return ControlFlow::Wait;
         }
-        ControlFlow::Wait
+        if let Some(deadline) = self.due.or(self.retry)
+            && deadline > now
+        {
+            return ControlFlow::WaitUntil(deadline);
+        }
+        // AppKit can coalesce a request during a burst of consecutive frames.
+        // Retry only while a visible window owes the worker a presentation.
+        // Only redraw() can acknowledge it. Keep this separate from the
+        // simulated delay so a real expose can present immediately.
+        self.due = None;
+        let retry = now + Duration::from_millis(250);
+        self.retry = Some(retry);
+        redraw();
+        ControlFlow::WaitUntil(retry)
     }
 
     // Native exposes before the deadline repaint the last successful frame.
@@ -268,6 +278,7 @@ impl Frames {
         if self.due.is_none() && self.pending.is_some() {
             draw(self.pending.as_ref(), (w, h))?;
             self.visible = self.pending.take();
+            self.retry = None;
             controls.presented()
         } else {
             draw(self.visible.as_ref(), (w, h))
@@ -330,8 +341,12 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        let flow = self.frames.schedule(Instant::now(), || {
-            if let Some(screen) = &self.screen {
+        let visible = self.screen.as_ref().filter(|screen| {
+            let size = screen.window.inner_size();
+            !screen.hidden && size.width != 0 && size.height != 0
+        });
+        let flow = self.frames.schedule(Instant::now(), visible.is_some(), || {
+            if let Some(screen) = visible {
                 screen.window.request_redraw();
             }
         });
