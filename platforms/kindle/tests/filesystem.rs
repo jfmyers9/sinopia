@@ -76,6 +76,28 @@ impl Drop for Directory {
     }
 }
 
+// Reuse the verifier's multi-page chapter so returning to the beginning
+// of the same chapter cannot satisfy an interior passage check.
+fn lighthouse_log(paragraphs: usize) -> Vec<u8> {
+    let fixture = Directory::new();
+    let book = fixture.0.join("log.epub");
+    assert!(
+        Command::new("python3")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args([
+                "-B",
+                "-c",
+                "import sys, verify; verify.long_book(sys.argv[1], int(sys.argv[2]))"
+            ])
+            .arg(&book)
+            .arg(paragraphs.to_string())
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::read(book).unwrap()
+}
+
 #[derive(Default)]
 struct Panel {
     frames: Vec<Vec<u8>>,
@@ -586,3 +608,6 @@ mod recovery;
 
 #[path = "filesystem/touch.rs"]
 mod touch;
+
+#[path = "filesystem/turns.rs"]
+mod turns;
