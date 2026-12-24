@@ -7,7 +7,8 @@ are in PSRAM and prints memory readings and a checksum to UART0 at 115200 baud.
 The sample and bundled fonts live in read-only flash. The default headless build runs
 once and needs no SD card, display driver or network. The
 [X4 Pro diagnostic](#x4-pro-virtual-reader) exercises the shared reading
-application in QEMU. Enable
+application in QEMU. The [physical X4 Pro adapter](#physical-x4-pro)
+has a separate identity check and opt-in drive profile. Enable
 [`waveshare`](#full-refresh-on-the-waveshare-esp32-s3-epaper-397) only on the
 Waveshare ESP32-S3-ePaper-3.97.
 
@@ -208,6 +209,85 @@ straps, security state and actual partitions first. Follow the
 confirm bootloader access, compare repeat backups of original flash and
 SD data, and demonstrate restoration on a matching spare before any
 device write. The QEMU partition layout provides no OTA rollback.
+
+## Physical X4 Pro
+
+The [board adapter](firmware/src/x4_board.rs) is a **build and host-test
+target**. Physical operation remains unverified. The X4 Pro has multiple
+display variants. Neither the model name nor an NVS record can authorize
+the display sequence.
+
+| Firmware feature | Behavior |
+| --- | --- |
+| `x4-pro` | Pin-free reader replay in QEMU. |
+| `x4-persistent` | Separate virtual-media boot experiment with the persistence module. |
+| `x4-board` | Physical reset and identity reads only. Returns after reporting the result. |
+| `x4-uc8179` | Includes `x4-board` and opts into the QY UC8179 stock full-refresh profile after identification. |
+
+Keep the physical build separate from the virtual features, Waveshare and
+`dump-frame`. Neither physical mode mounts SD. The reader uses the bundled
+EPUB with no persistent save, network, touch, frontlight or external rail
+control. The probe drives display GPIO and **is a physical operation** if
+executed on a board. Follow the recovery checks above before considering
+deployment. The QEMU partition layout and Waveshare packaging commands
+do not apply here.
+
+### Build and test without a device
+
+From the repository root, run the mock bus tests. They use the actual
+reader, button decoder and reversed scan with synthetic register responses.
+
+```sh
+cargo test --locked --offline --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-board --bin sinopia-s3
+```
+
+With the ESP environment from the virtual reader section loaded, run
+these build-only commands from `platforms/esp32/firmware`. Both builds
+write the same ELF path, so check the selected feature on every build.
+
+```sh
+cargo +esp build --locked --offline --release --features x4-board
+cargo +esp build --locked --offline --release --features x4-uc8179
+```
+
+### Hardware reference and limits
+
+The hardware reference is FreeInk SDK revision
+`564922d1cf4d66f6df3829c3ffb94c171f7d143e`. Its
+`docs/xteink-x4pro-support.md`, `BoardConfig.h` XTEINK_X4_PRO profile,
+`XteinkDetect.cpp`, `Uc8179Driver.{cpp,h}` and `UcVcom.cpp` supply
+the pin mapping, probe timing and full monochrome profile. No SDK source
+or binary is linked.
+
+- The [GPIO bus](firmware/src/x4_board/pins.rs) uses SCLK 12, bidirectional
+  data 11, CS 13, DC 18, reset 14 and BUSY_N 6. Software SPI is mode 0,
+  MSB first. Identification reads FLG at `0x71` and VER at `0x70` with the
+  data pin released to input. Both reset passes (1 ms then 50 ms low)
+  must yield FLG `13` and VER `00 00 01 ff ff`. Other IDs, floating data
+  or disagreement stop before controller initialization.
+- The drive profile uses S3 stock 26120701 settings, including the SDK's
+  documented `0x14` VCOM fallback after power-on. This is a fixed profile,
+  with no measurement, calibration lookup, custom waveform or NVS write.
+  Do not select it for a panel requiring different calibration.
+- One 48,000-byte PSRAM framebuffer feeds the 100-byte row encoder.
+  The controller addresses 800 × 600. New pixels run from visible row
+  479 to 0, followed by 120 white rows. The old plane is 600 white rows.
+  Each refresh sends 120,000 pixel bytes. There is no partial update.
+- BUSY_N must go low within 50 ms of the refresh and return high within
+  30 seconds. Power-on and power-off also have bounded idle waits.
+  A failed transfer stops the reading loop. After a power-on attempt,
+  the adapter requests power-off once if the controller is idle. If it
+  remains busy, power-off is unconfirmed and no further commands are sent.
+  Only a completed refresh and power-off acknowledge a page.
+- Active-low page keys use pull-ups on GPIO0 (previous) and GPIO7 (next).
+  GPIO0 is a boot strap. Keep it released during reset. The loop samples
+  every 10 ms while idle, ignores chords and accepts debounced releases.
+  Taps entirely within the synchronous refresh can be missed.
+
+The host tests cover signature mismatches, row orientation, padding,
+timeouts with a stalled clock, cleanup and rejected turns. They cannot
+confirm electrical timing, actual glass orientation, contrast, power use,
+key response or the recovery path on a particular device.
 
 <a name="waveshare-full-refresh"></a>
 
