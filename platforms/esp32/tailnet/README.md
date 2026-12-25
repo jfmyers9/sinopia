@@ -2,7 +2,7 @@
 
 The `x4-tailnet` reader and the isolated QEMU probe use ESP-IDF 5.5.5
 and the same pinned [MicroLink revision](https://github.com/CamM2325/microlink/tree/ebfd26ac770422f84492756efc298a11363d0f30).
-The reader offers [one manual KOReader Sync comparison](../x4-networking.md).
+The reader offers [manual KOReader Sync and confirmed transfers](../x4-networking.md).
 The standalone probe has its own partition layout. **Never install the
 probe on hardware.**
 
@@ -86,6 +86,9 @@ authorization links, credentials or responses.
 * The [host workflow](../firmware/src/x4_board/daily/workflow.rs) enters
   the form by touch, presents the approval address, compares an EPUB
   through a simulated native boundary and returns to the saved page.
+  The [restore](../firmware/src/x4_board/daily/workflow/restore.rs) and
+  [send](../firmware/src/x4_board/daily/workflow/publish.rs) scenarios
+  also test restart, confirmed replacement and stale read-back.
   The [failure tests](../firmware/src/x4_board/network/tests/native.rs)
   exercise cancellation, timeout, untrusted URLs, loss of authorization
   and teardown failures.

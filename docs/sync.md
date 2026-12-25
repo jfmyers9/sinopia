@@ -9,7 +9,7 @@ matches. Statistics, credentials and bookmarks stay local.
 | X4 Pro and other simulators, manual | [BookOrbit → Review KOReader sync](bookorbit.md#manual-sync) to compare or restore | Review again and confirm the upload when you want to send progress |
 | Any simulator, optional synced session | [BookOrbit → Read with sync](bookorbit.md#read-with-sync) | Return to the library or BookOrbit to see the result |
 | Desktop | [Launch the reader with sync](#read-on-desktop) | Close the window normally |
-| [X4 Pro experimental firmware](../platforms/esp32/x4-networking.md) | Page center → KOReader Sync → Check progress | Read-only comparison. Resume reading leaves both saves intact. |
+| [X4 Pro experimental firmware](../platforms/esp32/x4-networking.md) | Page center → KOReader Sync → Check progress | [Choose the server save or send the reader position](../platforms/esp32/x4-networking.md#choose-which-passage-to-keep) and confirm. Resume reading leaves both saves intact. |
 | Web on the BookOrbit HTTPS origin | Reading settings → KOReader Sync → Sign in and compare | With automatic sync enabled, choose Finish reading and sync |
 
 **Supported locations need no map.** Sinopia translates KOReader text

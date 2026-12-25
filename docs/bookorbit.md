@@ -2,9 +2,9 @@
 
 The X4 Pro simulator uses your computer's network. The `x4-fast` build
 stays offline. Separate [experimental profiles](../platforms/esp32/x4-networking.md)
-offer read-only progress comparison over ordinary HTTPS or a native
-Tailscale session. OPDS acquisition and progress transfer still require
-another host.
+offer manual comparison and confirmed transfers over ordinary HTTPS
+or native Tailscale. The round 28 firmware only compares positions.
+OPDS acquisition still requires another host.
 
 ## Connect a simulator to your own server
 

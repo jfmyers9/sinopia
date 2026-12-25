@@ -24,10 +24,14 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round twenty-nine · Bidirectional KOReader sync on X4 Pro · in progress
+## Round twenty-nine · Bidirectional KOReader sync on X4 Pro · integrated
 
-Base `c216f77` on local main. The installed round 28 build compares only.
-**Check progress** stays read-only. Keep reading is the safe default.
+All nine sessions started at `76437f0` from local main `c216f77`.
+Integration `1a2be90` passed the [offline checks](parity.md#x4-pro-evidence).
+The [firmware guide](../platforms/esp32/x4-networking.md#choose-which-passage-to-keep)
+covers both directions. The installed round 28 build compares only.
+
+**Check progress** stays read-only. **Resume reading** is the safe default.
 For the same EPUB and an exact mapping, offer to continue from the
 server or send this device's position. Explain which position changes
 and require separate confirmation. An empty server can receive a first
@@ -53,8 +57,17 @@ and never retry a write automatically. Leave ordinary reading offline.
 | Web | Independent cross-host protocol fixtures under tests/conformance. Compare representative X4 and Web wire behavior for both directions. |
 | Integration | X4 daily router and public review interface, combined worker and SD tests, build profiles, documentation and merges. |
 
-Only integration can install a separately authorized build. Use fixtures
-for all writes. A real account update requires its own explicit approval.
+**Next device trial.** With separate installation approval, verify that
+the saved Tailscale identity survives the update. First compare a known
+EPUB, choose **Use server position**, confirm the passage visually and
+reopen it after sleep. Test the other direction on a disposable server
+record only with explicit authorization. Confirm from a second client.
+Record elapsed time and minimum free memory across the full sequence.
+Each request currently reconnects. Keep automatic sync out of this milestone.
+
+**Still open.** Measure live transfer cost and failure recovery. Validate
+identity expiry, revocation and sign-out, and network time bootstrap on a
+blank clock. OPDS import on the physical reader remains separate work.
 
 ## Round twenty-eight · X4 Pro connected setup · integrated
 
@@ -110,8 +123,8 @@ The earlier connection failure did not recur with the new TLS allocator.
 3. Verify network clock setup on a blank reader independently of reading
    a running calendar.
 
-**Still open.** The firmware compares positions only. Confirmed restore,
-upload and OPDS import remain separate work. No automatic sync on ordinary
+**Round 28 scope.** The installed firmware compares positions only. Round
+29 adds confirmed restore and upload. Neither build syncs on ordinary
 opens or closes.
 
 ## Round twenty-seven · Native Tailscale enrollment and BookOrbit · integrated

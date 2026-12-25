@@ -1,10 +1,12 @@
 # Feature parity by platform
 
-Round twenty-nine in progress · Installed X4 Pro build `48f5b8a` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-nine integrated · Installed X4 Pro build `48f5b8a` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
-**Round 29 target.** Compare, confirm, then restore or publish an exact
-passage on X4 Pro. Track host fixtures, firmware builds and physical
-evidence separately. The installed build has no transfer controls yet.
+**Round 29 adds manual transfer in both directions.** After a comparison,
+[choose a passage](../platforms/esp32/x4-networking.md#choose-which-passage-to-keep)
+and confirm the change. The X4 Pro host tests passed for BookOrbit and
+standard KOSync over simulated Wi-Fi and Tailscale. The new firmware
+has not been installed or tested against a live service.
 
 **Round 28 is installed on the X4 Pro.** The [X4 setup guide](../platforms/esp32/x4-networking.md)
 covers **KOReader Sync**, password correction, optional saved passwords,
@@ -14,7 +16,7 @@ one manual, read-only comparison in the experimental firmware.
 The reader recalled both passwords, used the hardware clock and found
 the server through MagicDNS. It kept its authorization across a second
 check and a Power sleep and wake cycle. **Resume reading** keeps the
-local position. The firmware cannot yet apply or upload progress.
+local position. This older build cannot apply or upload progress.
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
@@ -61,6 +63,38 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+**Round 29 · manual restore and send · `1a2be90` · unflashed.**
+The [portrait workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow.rs)
+ran the real reader, worker, EPUB mapper and HTTP encoder with mock
+peripherals and transport. Both connected profiles and both providers
+restored a passage after confirmation and reopened it after restart.
+A rejected prompt refresh could not authorize a change. A failed display
+or SD save retained the previous position. The next real page turn counted
+once and offline lookup worked after the transfer.
+
+The [send tests](../platforms/esp32/firmware/src/x4_board/daily/workflow/publish.rs)
+verified a fresh comparison, one PUT and a matching GET. A stale read-back
+produced **Send uncertain**. A changed server record before confirmation
+blocked the write. A [Chromium and Rust fixture](../tests/conformance/x4_sync.test.mjs)
+exchanged exact positions through one synthetic peer. No live accounts,
+physical restore or physical upload were exercised.
+
+All eight board host profiles passed, including 96 tests for Wi-Fi and
+108 for native Tailscale. Both connected profiles passed 12 release review
+tests with a 48 KiB worker stack. The Xtensa images passed the offline
+CrossPoint app-slot recovery rehearsal.
+
+| Image | Bytes | Device trial |
+| --- | ---: | --- |
+| `x4-fast` | 1,937,280 | Offline only, unflashed |
+| `x4-connected` | 2,911,408 | Direct HTTPS, unflashed |
+| `x4-tailnet` | 2,961,808 | Native Tailscale, unflashed |
+
+Restore reuses the book frame but temporarily needs another reader and
+EPUB handle. Each HTTPS exchange releases the radio. Publishing therefore
+requires three connections after the initial check. The host measurements
+exclude the real panel, SD, Wi-Fi, native peer map and TLS buffers.
 
 **Round 28 · persistent sign-in and live BookOrbit · `48f5b8a`.**
 The private 20 KiB settings backup matched the device before the app
@@ -373,7 +407,7 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | Board and recovery | [Eight profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests. Fast, connected and tailnet release images passed the recovery rehearsal. | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
 | [Connected setup](../platforms/esp32/x4-networking.md) | Buffered keyboard bursts, sensitive full refreshes, scan and manual entry, forgotten and damaged profiles, cancelled approval and two-source time fixtures | Loopback DNS and two synthetic time samples. No public time service. | Saved passwords survived reboot. Hardware UTC accepted. Network time bootstrap still unverified. |
 | Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown. Recalled identity still requires a live map. | Identity across restart, local sign-out, storage failure, synthetic MagicDNS, private route guards and TLS hostname rejection. | One approval covered three independent connections, including a check after deep sleep on `48f5b8a`. |
-| Manual KOReader Sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) compared simulated standard KOSync and BookOrbit progress and cancelled safely. | Synthetic GET over local TLS | Three live BookOrbit GETs returned HTTP 200 and showed **Server is ahead**. Comparison only. No restore or upload. |
+| Manual KOReader Sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) restored and published exact progress for both providers, with confirmation and cancellation. | Synthetic GET over local TLS | Three live BookOrbit GETs returned HTTP 200 and showed **Server is ahead**. Comparison only. No restore or upload. |
 | OPDS acquisition | [Staging tests](../platforms/esp32/src/sdcard/import/tests.rs) on marked disposable cards with bounded reads, cancellation and collision checks | No download | No import. Saves remain under `/Sinopia`. |
 | Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,280 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,752 B main stack free. | At round 25 offline startup, the minimum free heap fell by 78,944 B internally and 140,068 B in PSRAM from baseline. Reader stack had 12,088 B free at the ready checkpoint. This excludes networking and sustained use. Energy unmeasured. |
 

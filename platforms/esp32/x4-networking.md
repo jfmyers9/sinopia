@@ -1,8 +1,8 @@
 # KOReader Sync on the X4 Pro
 
 Open a local EPUB and tap **page center → KOReader Sync**. This guide
-covers the round 28 experimental firmware. Seeing **Current time** or
-**Tailnet peer IPv4** means the reader still has an earlier version.
+covers the round 29 experimental firmware. Round 28 can compare positions
+but cannot transfer them. Use the same EPUB file on both readers.
 
 * Use [x4-tailnet](tailnet/README.md) for a private Tailscale server.
   The reader uses its own connection, independent of a computer.
@@ -31,9 +31,41 @@ covers the round 28 experimental firmware. Seeing **Current time** or
    Tap **Check progress** to save and start a single comparison. If a Tailscale approval link appears, open it on a
    trusted phone or computer. Only approve the expected **sinopia-x4**
    on your intended tailnet. Keep the link and credentials private.
-6. Choose **Resume reading** after the comparison. If a check fails,
-   correct the setup details and retry or cancel to read
-   offline. Use the same EPUB edition on both readers.
+6. Read the result. **Check progress** never changes either reading
+   position. If the check fails, correct the setup or return to the book.
+
+## Choose which passage to keep
+
+| Choice | Effect after confirmation |
+| --- | --- |
+| **Resume reading** | Return to the current page with both saves intact. This is the default and needs no confirmation. |
+| **Use server position** | Choose **Replace reader save** to move this reader to the exact passage. The server stays unchanged. |
+| **Send to BookOrbit** | Choose **Set BookOrbit now** to publish this reader's position with the current time. The device has no reliable timestamp for the original page turn. |
+| **Send reader position** | On standard KOSync, choose **Replace server save** or **Create server save**. The server supplies the timestamp. |
+
+If **Server is ahead** and you want to catch up here, choose **Use server
+position**. Sending instead can move the server backward. There is no
+remote undo. The confirmation screen starts on **Cancel**. Tap a row or
+move with the page keys and hold Next to select. Hold Previous to leave.
+
+The reader offers only a send for an empty server. If the passages match,
+or if either passage cannot be mapped exactly, keep reading. A percentage
+alone never authorizes a change. No transfer runs when opening or closing
+a book.
+
+Before applying a choice the reader reopens the EPUB and checks the
+server again. A changed review requires a new comparison. The reader
+displays a restored passage before saving it to the card. For a send,
+it submits one update, then reads it back. **Progress sent** means that
+the passage, timestamp and device ID matched the receipt and request.
+**Send uncertain** means the server may have changed. Check progress again
+before deciding whether to send. Cancellation cannot recall an update
+that has already reached the server.
+
+Use one reader at a time. Another client can write between the final
+comparison and the upload. Each request starts and releases its own
+connection. A restore adds one request after confirmation and a send
+adds three, so a transfer can take longer than the initial comparison.
 
 ## Tailscale sign-in
 
@@ -113,7 +145,7 @@ Scanning alone does not join a network. Two buttons submit the form.
   retries a private request through ordinary DNS or a LAN connection.
 
 **Cancel** stops a pending check. Home and Power wait for worker cleanup.
-Ordinary HTTPS has a 40-second budget. The native profile allows up to
+Each ordinary HTTPS request has a 40-second budget. The native profile allows up to
 40 seconds to start, 180 seconds from the first approval prompt, then
 40 seconds to establish the peer connection and read the response.
 Shutdown can add time. Both cap headers at 8 KiB and the body at 16 KiB.
@@ -122,8 +154,8 @@ certificate bundle. It rejects redirects and never retries automatically.
 
 An exact comparison reports whether the remote passage is ahead, behind
 or the same. Missing records and unmapped positions are separate results.
-Closing the result returns to the local passage. There is no progress
-upload, restore, automatic check or OPDS download in this firmware.
+Only the selected service’s progress endpoint can receive a confirmed
+update. The PUT body is capped at 4 KiB. OPDS downloads remain unavailable.
 
 ## How Sinopia keeps time
 
