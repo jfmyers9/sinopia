@@ -277,6 +277,11 @@ impl<'a> ReaderScreen<'a> {
         &self.reader
     }
 
+    /// Apply paragraph alignment on the next redraw without changing the anchor.
+    pub fn set_justified(&mut self, enabled: bool) {
+        self.reader.set_justified(enabled);
+    }
+
     /// Index at most the first `limit` pages of a streamed chapter for
     /// this layout. Redrawing a page must not extend that budget.
     pub fn index_chapter(&mut self, limit: usize) -> Option<usize> {
