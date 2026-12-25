@@ -60,32 +60,23 @@ reversibly masked and must be treated as sensitive.
 On Web, Reading settings → KOReader Sync identifies BookOrbit as the
 same-origin provider.
 
-**Device trial.** The [X4 Pro evidence](parity.md#x4-pro-evidence)
-covers saved credentials across restarts, the independent Sinopia clock,
-Tailscale approval and peer selection. BookOrbit comparison failed after
-peer selection. The device stayed associated with Wi-Fi.
-
-**Ready for a later device trial · `48f5b8a`.** The native build keeps
-its [Tailscale identity](../platforms/esp32/x4-networking.md#tailscale-sign-in)
-separate from other firmware and the SD password setting. Local sign-out
-has a confirmation step. The build allows large TLS buffers in PSRAM
-and distinguishes route, TLS, transfer and shutdown failures. The
-emulator passed reboot, full storage, damaged record and sign-out checks.
-The physical X4 Pro still runs the earlier temporary-identity build.
+**Device trial · `48f5b8a`.** The X4 Pro completed three live BookOrbit
+comparisons over verified HTTPS with one Tailscale approval. The second
+check took about 18 seconds and the check after Power wake took about
+19 seconds, excluding display refresh. All three showed **Server is ahead**.
+See the [physical evidence](parity.md#x4-pro-evidence) and
+[Tailscale sign-out instructions](../platforms/esp32/x4-networking.md#tailscale-sign-in).
+The earlier connection failure did not recur with the new TLS allocator.
 
 **Next connected-reading checks**
 
-1. Get approval for private settings backup and installation. With the
-   saved setup, run **Check progress** twice on the same EPUB. Approve the
-   new device once. Check for a second prompt and record the last tunnel
-   stage, internal heap and any numeric error or HTTP status. Keep names,
-   credentials, approval links and raw logs out of Git.
-2. Check one device identity across sleep, cold boot and an app update.
-   Verify local sign-out, expiry and external revocation. Confirm that
-   Wi-Fi stops and the acknowledged passage survives every failure.
-3. Verify first-time network clock setup on a blank reader independently
-   of reading a running calendar. Verify a known EPUB comparison and
-   return to the same offline passage.
+1. Exercise a confirmed restore to a known server passage and verify the
+   local save after restart. Keep comparison read-only until confirmation.
+2. Verify identity reuse across a cold boot and an app update. Test local
+   sign-out, expiry and remote revocation. Check memory over repeated
+   connections and preserve the acknowledged passage on failure.
+3. Verify network clock setup on a blank reader independently of reading
+   a running calendar.
 
 **Still open.** The firmware compares positions only. Confirmed restore,
 upload and OPDS import remain separate work. No automatic sync on ordinary
