@@ -85,6 +85,21 @@ def memory(data):
               f"first released={warm} last released={values[-1]}")
 
 
+def reconnect_memory(data):
+    samples = re.findall(rb"PROBE reconnect=(\d+) internal=(\d+) largest=(\d+) psram=(\d+)", data)
+    if [s[0] for s in samples] != [b"1", b"2", b"3"]:
+        raise SystemExit("Expected three independently released TLS sessions")
+    # lwIP may retain short-lived TCP state after the sockets close. Bound
+    # pool loss separately from changes to the largest contiguous block.
+    for index, (pool, allowance) in enumerate(
+        (("internal", 4096), ("largest block", 32768), ("PSRAM", 4096)), start=1
+    ):
+        values = [int(s[index]) for s in samples]
+        if not min(values) or values[0] - min(values) > allowance:
+            raise SystemExit(f"TLS reconnect {pool} fell outside its release budget")
+        print(f"TLS released {pool} bytes: {values}")
+
+
 def check_tls(data):
     expected = [
         b"PROBE TLS original SNI verified, BookOrbit GET 200",
@@ -105,7 +120,7 @@ def verify(build):
     defined = {line.split()[-1] for line in symbols.splitlines() if line.strip()}
     for symbol in ("microlink_init", "microlink_start", "microlink_stop",
                    "microlink_destroy", "ml_wg_mgr_post_request", "sinopia_ml_connect", "sinopia_ml_open", "sinopia_ml_close",
-                   "ml_wg_mgr_peer_is_up", "esp_tls_conn_new_async",
+                   "sinopia_ml_disconnect", "ml_wg_mgr_peer_is_up", "esp_tls_conn_new_async",
                    "esp_tls_server_session_init", "mbedtls_ssl_get_hs_sni"):
         if symbol not in defined:
             raise SystemExit(f"Missing native symbol {symbol}")
@@ -125,7 +140,7 @@ def verify(build):
         "-serial", "file:uart.log",
     ], cwd=build) as qemu:
         try:
-            end = time.monotonic() + 45
+            end = time.monotonic() + 90
             while qemu.poll() is None and time.monotonic() < end:
                 data = log.read_bytes()
                 if b"SINOPIA ROUTE FAIL" in data or b"Guru Meditation" in data:
@@ -138,6 +153,7 @@ def verify(build):
                         raise SystemExit("Missing NVS reboot check")
                     print("QEMU identity reboot, isolation, corruption and forget passed")
                     memory(data)
+                    reconnect_memory(data)
                     check_tls(data)
                     print(f"QEMU route guards passed, standalone image {(build / app).stat().st_size} bytes")
                     return
