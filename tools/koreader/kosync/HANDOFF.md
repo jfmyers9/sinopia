@@ -125,6 +125,22 @@ transfer here. It installs no UI, transport or device writer.
    it automatically. A fresh manual review can detect an already applied
    upload. No service guarantees atomicity between GET and PUT.
 
+Use `client.manual_at_detailed(&source, anchor, cancelled)` for a
+reason to show when an exact review cannot start. Existing `manual_at`
+callers continue to receive `Error::ReviewOnly` for mapping failures.
+
+| Result | Meaning |
+| --- | --- |
+| `ReviewError::LocalUnmapped` | The displayed position failed its round trip. No GET was sent. |
+| `ReviewError::MissingPointer` | A record exists with absent, null or blank progress. |
+| `ReviewError::RemoteUnmapped` | The pointer failed to identify one supported passage. |
+| `ReviewError::Other(error)` | The original error, including cancellation, storage or protocol failure. |
+| Successful review with `Comparison::Missing` after detaching | An empty JSON object. An explicit first upload may be offered. |
+
+Each error ends review without a transfer. Log only a fixed reason code.
+The [repeat check](tests/protocol/seekable/manual/memory.rs) measures three
+identical read-only checks per case on the same EPUB with a synthetic sender.
+
 For separate jobs, wrap a dedicated file in
 `sinopia_kosync::FileSource(RefCell::new(file))`. Reads move its cursor.
 Call `let pending = review.detach();` to release the borrow before dropping
