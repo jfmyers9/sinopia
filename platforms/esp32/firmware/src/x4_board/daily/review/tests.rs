@@ -27,17 +27,28 @@ fn path() -> &'static Path {
     ))
 }
 
+const ROUTES: &[bool] = &[
+    false,
+    #[cfg(feature = "x4-tailnet")]
+    true,
+];
+
 fn form(orbit: bool) -> Box<Form> {
-    account(orbit, if orbit { "fixture" } else { "standard" })
+    account(
+        orbit,
+        if orbit { "fixture" } else { "standard" },
+        cfg!(feature = "x4-tailnet"),
+    )
 }
 
-fn account(orbit: bool, user: &str) -> Box<Form> {
-    let (mut form, origin) = if cfg!(feature = "x4-tailnet") {
+fn account(orbit: bool, user: &str, tailnet: bool) -> Box<Form> {
+    let (mut form, origin) = if tailnet {
         (Form::tailnet(), "https://reader")
     } else {
         (Form::default(), "https://reader.example")
     };
     assert!(form.restore("demo", origin, user, orbit));
+    assert_eq!(form.uses_tailnet(), tailnet);
     let tap = |x, y| Event::Touch(Gesture::Tap(x, y));
     for (y, value) in [(228, "password"), (498, "fixture-pass")] {
         form.input(tap(190, y));
@@ -66,10 +77,17 @@ fn wait(worker: &mut Worker) -> Outcome {
 // including the native provider in the tailnet profile.
 #[test]
 fn restore_reopens_and_rechecks_the_same_service_without_replaying() {
+    for &tailnet in ROUTES {
+        restore_on_route(tailnet);
+    }
+}
+
+fn restore_on_route(tailnet: bool) {
     for orbit in [true, false] {
+        let form = account(orbit, if orbit { "fixture" } else { "standard" }, tailnet);
         let mut worker = Worker::default();
         worker
-            .begin_at(Check::Progress, form(orbit), path(), book(), LOCAL)
+            .begin_at(Check::Progress, form, path(), book(), LOCAL)
             .unwrap();
         assert_eq!(wait(&mut worker), Outcome::Ahead);
         assert!(worker.take_form().is_none());
@@ -377,14 +395,20 @@ fn behind_can_restore_but_a_missing_record_cannot() {
 
 #[test]
 fn detached_review_and_confirmation_release_before_reporting() {
+    for &tailnet in ROUTES {
+        publish_on_route(tailnet);
+    }
+}
+
+fn publish_on_route(tailnet: bool) {
     for (orbit, failure) in [(false, false), (true, false), (true, true)] {
         let mut worker = Worker::default();
-        let form = account(orbit, if orbit { "publish" } else { "send" });
+        let form = account(orbit, if orbit { "publish" } else { "send" }, tailnet);
         worker
             .spawn(move |channel| {
                 let result =
                     channel.review(form, path().to_owned(), book(), LOCAL, [2, 4, 6, 8, 10, 12]);
-                network::assert_released(1);
+                network::assert_released(1, tailnet);
                 result
             })
             .unwrap();
@@ -399,7 +423,7 @@ fn detached_review_and_confirmation_release_before_reporting() {
                     network::fail_release();
                 }
                 let result = offer.confirm(channel, action);
-                network::assert_released(3);
+                network::assert_released(3, tailnet);
                 Report::Confirmed(result)
             })
             .unwrap();
