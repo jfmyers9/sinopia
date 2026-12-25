@@ -1,0 +1,265 @@
+use super::*;
+use std::{
+    format,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Card(PathBuf);
+
+impl Card {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sinopia-profile-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn file(&self) -> PathBuf {
+        self.0.join("Sinopia").join(FILE)
+    }
+
+    fn save(&self) {
+        save(
+            &self.0,
+            " Reading room ",
+            "https://books-2:8443",
+            "reader@example.test",
+            true,
+        )
+        .unwrap();
+    }
+
+    fn check(&self) {
+        let p = load(&self.0).unwrap().unwrap();
+        assert_eq!(p.ssid, " Reading room ");
+        assert_eq!(p.origin, "https://books-2:8443");
+        assert_eq!(p.user, "reader@example.test");
+        assert!(p.bookorbit);
+    }
+}
+
+impl Drop for Card {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn only_explicit_save_creates_state_and_only_four_fields_survive() {
+    let card = Card::new();
+    assert!(load(&card.0).unwrap().is_none());
+    forget(&card.0).unwrap();
+    assert_eq!(fs::read_dir(&card.0).unwrap().count(), 0);
+    card.save();
+    card.check();
+    let fields = "x4sync1\n1\n Reading room \nhttps://books-2:8443\nreader@example.test";
+    assert_eq!(
+        fs::read_to_string(card.file()).unwrap(),
+        format!("{fields}\n{:08x}\n", crc32fast::hash(fields.as_bytes()))
+    );
+    let dir = card.0.join("Sinopia");
+    assert_eq!(fs::read_dir(&card.0).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    let name = "s".repeat(32);
+    let user = "u".repeat(256);
+    let host = format!(
+        "https://{}.{}.{}",
+        "a".repeat(63),
+        "b".repeat(63),
+        "c".repeat(24)
+    );
+    assert_eq!(host.len(), 160);
+    save(&card.0, &name, &host, &user, false).unwrap();
+    let p = load(&card.0).unwrap().unwrap();
+    assert_eq!(
+        (p.ssid, p.origin, p.user, p.bookorbit),
+        (name, host, user, false)
+    );
+    assert!(card.file().metadata().unwrap().len() <= MAX as u64);
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+}
+
+#[test]
+fn reset_before_each_fat_rename_never_publishes_the_draft() {
+    let card = Card::new();
+    card.save();
+    let path = card.file();
+    let backup = path.with_extension("bak");
+    let draft = path.with_extension("new");
+    let old = fs::read(&path).unwrap();
+    save(
+        &card.0,
+        "Other",
+        "https://Books.example.ts.net:65535/",
+        "other",
+        false,
+    )
+    .unwrap();
+    let new = fs::read(&path).unwrap();
+    fs::rename(&path, &draft).unwrap();
+    assert!(load(&card.0).unwrap().is_none());
+    fs::write(&path, &old).unwrap();
+    card.check();
+    fs::rename(&path, &backup).unwrap();
+    card.check();
+    assert!(!path.exists());
+    assert_eq!(fs::read(&draft).unwrap(), new);
+    fs::write(&path, &new[..new.len() / 2]).unwrap();
+    card.check();
+    // Retry after a torn primary. The valid backup survives until publish.
+    save(
+        &card.0,
+        "Other",
+        "https://Books.example.ts.net:65535/",
+        "other",
+        false,
+    )
+    .unwrap();
+    assert_eq!(fs::read(&path).unwrap(), new);
+    assert!(!backup.exists() && !draft.exists());
+    fs::write(&backup, &old).unwrap();
+    let p = load(&card.0).unwrap().unwrap();
+    assert_eq!(p.ssid, "Other");
+    assert!(!p.bookorbit);
+}
+
+#[test]
+fn corrupted_records_and_invalid_fields_never_prefill_the_form() {
+    let card = Card::new();
+    card.save();
+    let path = card.file();
+    let original = fs::read(&path).unwrap();
+    for end in 0..original.len() {
+        assert!(decode(&original[..end]).is_none());
+    }
+    let mut damaged = original.clone();
+    damaged[12] ^= 1;
+    for bytes in [damaged, std::vec![0xff; 64], std::vec![b'x'; MAX+1]] {
+        fs::write(&path, &bytes).unwrap();
+        assert!(load(&card.0).unwrap().is_none());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    for fields in [
+        "x4sync2\n1\nRoom\nhttps://reader\nu",
+        "x4sync1\n2\nRoom\nhttps://reader\nu",
+        "x4sync1\n0\nRoom\nhttps://reader\nu\nextra",
+        "x4sync1\n1\nRoom\nhttps://user@reader.test\nu",
+        "x4sync1\n0\nRoom\nhttps://reader.test/path\nu",
+        "x4sync1\n0\nRoom\nhttps://reader\n user",
+        "x4sync1\n0\nRoom\0\nhttps://reader\nu",
+    ] {
+        fs::write(
+            &path,
+            format!("{fields}\n{:08x}\n", crc32fast::hash(fields.as_bytes())),
+        )
+        .unwrap();
+        assert!(load(&card.0).unwrap().is_none());
+    }
+}
+
+#[test]
+fn validation_precedes_rotation() {
+    let card = Card::new();
+    card.save();
+    for bad in [
+        "books",
+        "http://books",
+        "https://",
+        "https://books:0",
+        "https://books:01",
+        "https://books:65536",
+        "https://books:443:8443",
+        "https://books?token=bad",
+        "https://books/#fragment",
+        "https://name:secret@books",
+        "https://bad-.host",
+        "https://-bad",
+        "https://127.0.0.1",
+        "https://123",
+        "https://0x7f000001",
+        "https://bad\nname",
+        &format!("https://{}", "x".repeat(64)),
+        &format!(
+            "https://{}.{}.{}",
+            "x".repeat(63),
+            "y".repeat(63),
+            "z".repeat(25)
+        ),
+    ] {
+        assert_eq!(
+            save(&card.0, "Test", bad, "reader", false)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidInput
+        );
+    }
+    for (ssid, user) in [
+        ("", "u"),
+        ("   ", "u"),
+        ("Café", "u"),
+        ("room\r", "u"),
+        (&"a".repeat(33), "u"),
+        ("room", ""),
+        ("room", " a"),
+        ("room", "a "),
+        ("room", "a\nb"),
+        ("room", &"b".repeat(257)),
+    ] {
+        assert!(save(&card.0, ssid, "https://books", user, false).is_err());
+    }
+    card.check();
+}
+
+#[test]
+fn forget_clears_all_slots_preserving_unrelated_state() {
+    let card = Card::new();
+    card.save();
+    let path = card.file();
+    let position = card.0.join("Sinopia/123.position");
+    let unrelated = card.0.join("other.txt");
+    fs::write(&position, b"2:1:0").unwrap();
+    fs::write(&unrelated, b"other").unwrap();
+    fs::copy(&path, path.with_extension("bak")).unwrap();
+    fs::write(path.with_extension("new"), b"partial").unwrap();
+    forget(&card.0).unwrap();
+    forget(&card.0).unwrap();
+    assert!(load(&card.0).unwrap().is_none());
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    assert_eq!(fs::read(position).unwrap(), b"2:1:0");
+    assert_eq!(fs::read(unrelated).unwrap(), b"other");
+}
+
+#[cfg(unix)]
+#[test]
+fn redirected_records_and_staging_aliases_cannot_damage_other_files() {
+    use std::os::unix::fs::symlink;
+    let card = Card::new();
+    let outside = Card::new();
+    let dir = card.0.join("Sinopia");
+    symlink(&outside.0, &dir).unwrap();
+    assert!(load(&card.0).is_err());
+    assert!(save(&card.0, "room", "https://books", "reader", true).is_err());
+    assert!(forget(&card.0).is_err());
+    assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 0);
+    fs::remove_file(&dir).unwrap();
+    card.save();
+    let other = outside.0.join("original");
+    fs::write(&other, b"untouched").unwrap();
+    let staged = card.file().with_extension("new");
+    for link in [false, true] {
+        if link {
+            symlink(&other, &staged).unwrap();
+        } else {
+            fs::hard_link(&other, &staged).unwrap();
+        }
+        assert!(save(&card.0, "room", "https://books", "reader", false).is_err());
+        assert!(forget(&card.0).is_err());
+        assert_eq!(fs::read(&other).unwrap(), b"untouched");
+        card.check();
+        fs::remove_file(&staged).unwrap();
+    }
+}
