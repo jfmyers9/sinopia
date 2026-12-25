@@ -1,4 +1,4 @@
-use super::{Pending, publish};
+use super::{Acquisition, Pending, publish};
 use crate::sdcard::download_dir;
 use std::{
     io::{self, ErrorKind, Write},
@@ -47,6 +47,16 @@ impl Download {
     /// between archive reads, pages and shelf entries, then once more before
     /// publishing under the book's content ID. No progress or selection writes.
     pub fn finish(self, cancelled: impl Fn() -> bool) -> io::Result<PathBuf> {
+        self.finish_catalog(None, cancelled)
+    }
+
+    /// Only a committed book or a verified existing copy can supply a hint.
+    /// Index failure must not turn a successful publication into a retry.
+    pub fn finish_catalog(
+        self,
+        key: Option<Acquisition>,
+        cancelled: impl Fn() -> bool,
+    ) -> io::Result<PathBuf> {
         let pending = self.pending.ok_or(ErrorKind::InvalidData)?;
         let check = || {
             if cancelled() {
@@ -55,11 +65,24 @@ impl Download {
                 Ok(())
             }
         };
-        publish(&self.root, &self.books, pending, &check, || {
-            if download_dir(&self.root, false)?.is_none() {
-                return Err(ErrorKind::NotADirectory.into());
-            }
-            Ok(())
-        })
+        publish(
+            &self.root,
+            &self.books,
+            pending,
+            &check,
+            || {
+                if download_dir(&self.root, false)?.is_none() {
+                    return Err(ErrorKind::NotADirectory.into());
+                }
+                Ok(())
+            },
+            |id, duplicate| {
+                if let Some(key) = key
+                    && !cancelled()
+                {
+                    let _ = key.record(&self.root, id, duplicate);
+                }
+            },
+        )
     }
 }
