@@ -100,6 +100,10 @@ jobs:
           npm ci
           npx playwright install --with-deps --only-shell chromium
           npm test
+      - name: Exchange exact progress between the X4 manual client and Web
+        run: |
+          cargo fetch --locked --manifest-path tools/koreader/kosync/Cargo.toml
+          node --test tests/conformance/x4_sync.test.mjs
       - name: Verify private shelf downloads and offline device restarts
         run: |
           cargo build --locked -p sinopia --no-default-features --features networking

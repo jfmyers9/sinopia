@@ -100,8 +100,9 @@ fn main() {
         ),
         _ => unreachable!(),
     };
+    let pending = review.detach();
     assert_eq!(
-        review.confirm(decision, &epub, || Some(local), || false),
+        pending.confirm(&mut client, decision, &epub, || Some(local), || false),
         expected
     );
 }

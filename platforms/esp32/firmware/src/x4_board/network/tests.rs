@@ -9,6 +9,7 @@ mod clock;
 #[allow(unsafe_code)]
 mod native;
 mod put;
+mod server;
 mod tailnet;
 
 thread_local! {
@@ -173,11 +174,7 @@ pub(super) fn send(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response>
     if target.host == "reader.example" && target.port == 443 {
         assert_eq!(target.progress.document, "cb7cb42d05988b4a87504f2163a6af36");
         assert_eq!(target.progress.key, "ca65c9472573cc381b190e5764039326");
-        let message = tide_reply();
-        let mut stream = Fixture::new(message.as_bytes());
-        let reply = http::exchange(&mut stream, target, budget)?;
-        assert!(demo_get(&stream.sent, "reader.example"));
-        return Ok(reply);
+        return http::exchange(&mut server::Local::default(), target, budget);
     }
     assert_eq!((target.host, target.port), ("reader.example", 8443));
     let mut stream = Fixture::new(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");

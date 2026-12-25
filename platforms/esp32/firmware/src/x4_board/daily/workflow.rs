@@ -271,3 +271,6 @@ fn check_epub(standard: bool, finish: Finish) {
     assert!(resumed.step(&mut panel, Input::Sleep, &mut board).unwrap());
     assert!(board.review.scan.is_none());
 }
+
+#[path = "workflow/publish.rs"]
+mod publish;

@@ -75,7 +75,6 @@ unsafe extern "C" fn sinopia_ml_open(name: *const c_char) -> *mut c_void {
         if peer == u32::from(DEMO) {
             // Daily review uses a fresh worker thread and the bundled EPUB.
             *s = Script {
-                reply: tide_reply().into_bytes(),
                 ..Script::default()
             };
         } else if peer == u32::from(PEER) {
@@ -205,9 +204,7 @@ unsafe extern "C" fn sinopia_ml_read(_: *mut c_void, bytes: *mut u8, len: usize)
             if s.opened != [u32::from(DEMO)] {
                 return 0;
             }
-            if !demo_get(&s.sent, "reader.fixture.ts.net") {
-                return -1;
-            }
+            s.reply = server::serve(&s.sent, "reader.fixture.ts.net").into_bytes();
         }
         let remaining = &s.reply[s.received..];
         let n = len.min(remaining.len()).min(7);
