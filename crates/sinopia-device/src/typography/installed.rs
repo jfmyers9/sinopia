@@ -2,6 +2,7 @@
 //! neither reopens the card nor copies the active font.
 use super::{Fonts, Frame, TextReader, TextStyle, TypeCatalog, TypeSettings};
 use sinopia_core::{FrameError, PixelFormat};
+use sinopia_storage::font_file::{MAX_FILE, true_type};
 use std::{
     fs::{self, File},
     io::Read,
@@ -11,10 +12,9 @@ use std::{
 };
 
 mod install;
-pub use install::{InstallError, install, valid_filename};
+pub use install::{InstallError, install};
 
 const MAX_FACES: usize = 4;
-const MAX_FILE: usize = 1536 * 1024;
 const MAX_TOTAL: usize = 2 * 1024 * 1024;
 // Allow some damaged or duplicate files without a long boot-time scan.
 const MAX_READ: usize = 2 * MAX_TOTAL;
@@ -228,51 +228,6 @@ fn validate(bytes: &[u8]) -> Result<(), InstallError> {
         })?;
     TextReader::new("Aa", bytes, &frame, TextStyle::new(16)).map_err(|_| InstallError::Invalid)?;
     Ok(())
-}
-
-// The metrics parser alone accepts fonts whose outlines were truncated.
-// Require a standalone TrueType directory and complete outline tables.
-fn true_type(bytes: &[u8]) -> bool {
-    if bytes.len() < 12 || !matches!(&bytes[..4], b"\0\x01\0\0" | b"true") {
-        return false;
-    }
-    let count = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
-    let end = 12 + 16 * count;
-    let Some(directory) = bytes.get(12..end) else {
-        return false;
-    };
-    let tables = directory.as_chunks::<16>().0;
-    for table in tables {
-        let offset = u32::from_be_bytes(table[8..12].try_into().unwrap()) as usize;
-        let len = u32::from_be_bytes(table[12..16].try_into().unwrap()) as usize;
-        if offset < end || offset > bytes.len() || len > bytes.len() - offset {
-            return false;
-        }
-        // The renderer collects these two subtable lists into memory.
-        // Reject inflated counts before asking it to parse the file.
-        let data = &bytes[offset..offset + len];
-        match &table[..4] {
-            b"cmap" | b"kern" if data.len() < 4 => return false,
-            b"kern" if data[..2] != [0, 0] => {
-                // Apple kern uses a 32-bit count after its fixed-point version.
-                if len < 8 || u32::from_be_bytes(data[4..8].try_into().unwrap()) > 32 {
-                    return false;
-                }
-            }
-            b"cmap" | b"kern" => {
-                let count = usize::from(u16::from_be_bytes([data[2], data[3]]));
-                if count > 32 || (&table[..4] == b"cmap" && (count == 0 || len < 4 + 8 * count)) {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-    }
-    [b"cmap", b"glyf", b"hmtx", b"loca"].iter().all(|tag| {
-        tables
-            .iter()
-            .any(|table| table[..4] == **tag && table[12..] != [0; 4])
-    })
 }
 
 #[cfg(test)]

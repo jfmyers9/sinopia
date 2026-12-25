@@ -5,7 +5,7 @@ impl Reader<'_> {
     pub(super) fn appearance(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
-        host: &impl Host,
+        host: &mut impl Host,
         book: bool,
     ) -> Result<bool> {
         let prefs = if book {
@@ -17,11 +17,8 @@ impl Reader<'_> {
         } else {
             appearance::defaults(self.root)
         };
-        self.show(
-            panel,
-            host,
-            View::Appearance(Editor::new(prefs, book), book),
-        )
+        let editor = Editor::new(prefs, book).with_usb(!book && host.usb().is_some());
+        self.show(panel, host, View::Appearance(editor, book))
     }
 
     pub(super) fn reading_input(
@@ -46,6 +43,7 @@ impl Reader<'_> {
             Action::Cancel => return self.preferences(panel, host, None),
             Action::Apply(prefs) => prefs,
             Action::Reset => appearance::defaults(root),
+            Action::Install => return self.open_usb(panel, host),
         };
         let session = &mut self.app.session;
         let id = session.reader().book_id();

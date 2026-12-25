@@ -30,6 +30,7 @@ struct Script {
     interrupt: bool,
     fail_at: Option<usize>,
     written: usize,
+    percent: Cell<usize>,
     eof: bool,
     cancel_after: usize,
     cancel_during_final_poll: bool,
@@ -53,6 +54,9 @@ impl Script {
 }
 
 impl Link for Script {
+    fn progress(&self, percent: usize) {
+        assert!(percent > self.percent.replace(percent));
+    }
     fn wait(&mut self, writing: bool, timeout: Duration) -> io::Result<()> {
         assert!(timeout <= Duration::from_millis(100));
         if std::mem::take(&mut self.interrupt) {
@@ -123,6 +127,7 @@ fn exact_wire_crc_offsets_and_fragmentation_amid_console_noise() {
         wire.replies[0] = noise;
         wire.replies[2] = format!("{PREFIX}ACK 512\n").into_bytes();
         protocol::install(&mut wire, TAG, "Test_2.TTF", &font, &|| false).unwrap();
+        assert_eq!(wire.percent.get(), 100);
         assert_eq!(wire.lines.len(), 5);
         assert_eq!(wire.lines[0], "HELLO");
         assert_eq!(wire.lines[1], "BEGIN 514 dd8ed6ce Test_2.TTF");
@@ -165,6 +170,7 @@ fn require_matching_ready_and_ack_before_any_data() {
     }
     let mut wire = Script::new(&["READY", "ACK 0", "ACK 11", "ERR CANCELLED"]);
     assert_eq!(wire.run(), Err(Error::Protocol));
+    assert_eq!(wire.percent.get(), 0);
     assert_eq!(wire.lines[2], "DATA 0 6162636465666768696a6b6c");
     assert_eq!(wire.lines[3], "CANCEL");
     assert_eq!(wire.lines.len(), 4);
@@ -343,6 +349,7 @@ fn validate_only_a_safe_filename_and_a_complete_bounded_face() {
         "prn.ttf",
         "con.TTF",
         "AUX.ttf",
+        "COM0.ttf",
         "COM1.ttf",
         "lpt9.ttf",
         ".ttf",
@@ -365,6 +372,10 @@ fn validate_only_a_safe_filename_and_a_complete_bounded_face() {
         fs::write(&path, bytes).unwrap();
         assert!(font::read(&path).is_err());
     }
+    let mut damaged = face.to_vec();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(&path, damaged).unwrap();
+    assert!(font::read(&path).is_err());
     fs::write(&path, face).unwrap();
     assert_eq!(font::read(&path).unwrap().len(), face.len());
     let file = fs::File::options().write(true).open(&path).unwrap();

@@ -14,6 +14,9 @@ const TOTAL: Duration = Duration::from_secs(15 * 60);
 const SLICE: Duration = Duration::from_millis(100);
 
 pub(super) trait Link: Read + Write {
+    /// Report only acknowledged bytes. Saving still needs the final OK.
+    fn progress(&self, _percent: usize) {}
+
     /// Wait at most one slice. Spurious readiness is fine on nonblocking I/O.
     fn wait(&mut self, writing: bool, timeout: Duration) -> io::Result<()>;
 }
@@ -172,6 +175,7 @@ impl<L: Link> Session<'_, L> {
             STEP,
         )?;
         let mut offset = 0;
+        let mut reported = 0;
         let mut packet = String::with_capacity(LINE);
         for chunk in data.chunks(PACKET) {
             packet.clear();
@@ -181,6 +185,11 @@ impl<L: Link> Session<'_, L> {
             }
             offset += chunk.len();
             self.request(&packet, &format!("ACK {offset}"), STEP)?;
+            let percent = offset * 100 / data.len();
+            if percent / 10 > reported / 10 {
+                self.link.progress(percent);
+                reported = percent;
+            }
         }
         // After END the reader may have committed even if its reply was lost.
         match self.request("END", "OK", FINAL) {

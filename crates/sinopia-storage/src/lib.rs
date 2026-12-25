@@ -12,6 +12,8 @@ use sinopia_core::{BookId, ProgressStore, ReadAt, ReadingPosition};
 #[cfg(feature = "filesystem")]
 mod filesystem;
 #[cfg(feature = "filesystem")]
+pub mod font_file;
+#[cfg(feature = "filesystem")]
 pub use filesystem::{FileCache, FileProgressStore, fat};
 #[cfg(feature = "filesystem")]
 pub use tinyzip::std_io::{FileReader, ReadSeekReader};

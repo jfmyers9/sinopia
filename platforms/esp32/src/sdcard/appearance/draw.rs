@@ -1,6 +1,6 @@
 use super::{
-    APPLY, Alignment, CANCEL, Defaults, Editor, Face, Gap, HALF, LEFT, Margin, RESET, RIGHT, ROWS,
-    STEP, Size, TextStyle, TypeCatalog,
+    APPLY, Alignment, CANCEL, Editor, Face, Gap, HALF, LEFT, Margin, RIGHT, ROWS, SECONDARY, STEP,
+    Secondary, Size, TextStyle, TypeCatalog,
 };
 use crate::x4::UI_FONT;
 use alloc::format;
@@ -42,7 +42,7 @@ impl Editor {
                 Gap => format!("Line gap  {} px", style.line_gap),
                 Alignment if self.draft.justified => "Justified".into(),
                 Alignment => "Left aligned".into(),
-                Defaults => unreachable!(),
+                Secondary => unreachable!(),
             };
             // Leave a gutter between three-digit spacing and both step keys.
             let size = if value.len() >= 14 { 21 } else { 25 };
@@ -60,9 +60,14 @@ impl Editor {
             page.label(240, cy, 28, text)?;
             page.button(LEFT, RIGHT - LEFT, cy, false);
         }
-        if self.book {
-            page.label(240, RESET, 28, "Use reading defaults")?;
-            page.button(LEFT, RIGHT - LEFT, RESET, self.focus == Defaults);
+        if self.book || self.usb {
+            let label = if self.book {
+                "Use reading defaults"
+            } else {
+                "Install via USB"
+            };
+            page.label(240, SECONDARY, 28, label)?;
+            page.button(LEFT, RIGHT - LEFT, SECONDARY, self.focus == Secondary);
         }
         Ok(())
     }

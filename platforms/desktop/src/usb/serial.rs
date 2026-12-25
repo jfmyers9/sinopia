@@ -8,7 +8,7 @@ use nix::{
 };
 use std::{
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, IsTerminal, Read, Write},
     os::{
         fd::AsFd,
         unix::fs::{FileTypeExt, OpenOptionsExt},
@@ -136,6 +136,16 @@ impl Write for Port {
     }
 }
 impl Link for Port {
+    fn progress(&self, percent: usize) {
+        let mut stderr = io::stderr().lock();
+        if stderr.is_terminal() {
+            let _ = write!(stderr, "\rSending font  {percent}%");
+            if percent == 100 {
+                let _ = writeln!(stderr);
+            }
+        }
+    }
+
     fn wait(&mut self, writing: bool, timeout: Duration) -> io::Result<()> {
         let event = if writing {
             PollFlags::POLLOUT

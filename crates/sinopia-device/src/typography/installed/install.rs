@@ -4,6 +4,7 @@ use super::{
     Fonts, MAX_ENTRIES, MAX_FACES, MAX_FILE, MAX_TOTAL, candidate, face_id, identity, update_id,
     validate,
 };
+use sinopia_storage::font_file::{checksum_valid, valid_filename};
 use std::{
     fs::{self, File, Metadata},
     io::{self, ErrorKind, Read, Write},
@@ -35,29 +36,6 @@ impl From<io::Error> for InstallError {
     }
 }
 
-/// USB v1 accepts a single portable ASCII filename, never a path or FAT
-/// short-name alias. Device names are reserved even with an extension.
-pub fn valid_filename(name: &str) -> bool {
-    let Some((stem, ext)) = name.rsplit_once('.') else {
-        return false;
-    };
-    if !ext.eq_ignore_ascii_case("ttf")
-        || !(1..=60).contains(&stem.len())
-        || !stem.as_bytes()[0].is_ascii_alphanumeric()
-        || !stem
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-    {
-        return false;
-    }
-    !["CON", "PRN", "AUX", "NUL"]
-        .iter()
-        .any(|s| stem.eq_ignore_ascii_case(s))
-        && !(stem.len() == 4
-            && stem.as_bytes()[3].is_ascii_digit()
-            && (stem[..3].eq_ignore_ascii_case("COM") || stem[..3].eq_ignore_ascii_case("LPT")))
-}
-
 /// Install a complete, transport-checked TTF into the Sinopia state root.
 /// The caller owns the only upload buffer. Existing catalogs are immutable
 /// until the next boot, so admission always inspects the card itself.
@@ -71,15 +49,7 @@ pub fn install(root: &Path, name: &str, bytes: &[u8]) -> Result<(), InstallError
     if !(12..=MAX_FILE).contains(&bytes.len()) {
         return Err(InstallError::Size);
     }
-    // A correct transport CRC can still carry a damaged source file.
-    // TrueType checkSumAdjustment makes the padded big-endian sum constant.
-    let (words, tail) = bytes.as_chunks::<4>();
-    let mut last = [0; 4];
-    last[..tail.len()].copy_from_slice(tail);
-    let sum = words.iter().fold(u32::from_be_bytes(last), |sum, &word| {
-        sum.wrapping_add(u32::from_be_bytes(word))
-    });
-    if sum != 0xb1b0_afba {
+    if !checksum_valid(bytes) {
         return Err(InstallError::Invalid);
     }
     validate(bytes)?;

@@ -6,6 +6,7 @@ pub mod catalog;
 mod cover;
 mod device;
 mod reading;
+mod usb;
 use crate::sdcard::appearance;
 pub(crate) mod footer;
 mod home;
@@ -79,6 +80,7 @@ pub fn sleep_screen(host: &impl Host) -> Result<Frame> {
 
 enum View {
     Device(device::Panel),
+    Usb(Box<usb::Panel>),
     Appearance(appearance::Editor, bool),
     Finding(Box<connect::Form>),
     Home(home::Home),
@@ -240,7 +242,7 @@ impl<'a> Reader<'a> {
 
     /// Allows the board to poll serial more often than ordinary input.
     pub fn usb_active(&self) -> bool {
-        false
+        matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Usb(panel)) if panel.active())
     }
 
     pub fn loading(&self) -> bool {
@@ -251,7 +253,8 @@ impl<'a> Reader<'a> {
         matches!(
             self.overlay.as_ref().map(|o| &o.view),
             Some(View::Finding(_))
-        ) || self.checking()
+        ) || self.usb_active()
+            || self.checking()
             || self.scanning()
             || (self.overlay.is_none() && self.app.session().tools().loading())
     }
@@ -348,6 +351,7 @@ impl<'a> Reader<'a> {
             View::Appearance(editor, _) => {
                 editor.draw(&mut overlay.frame, appearance::catalog(self.root))?
             }
+            View::Usb(usb) => usb.draw(&mut overlay.frame)?,
             View::Device(menu) => menu.draw(&mut overlay.frame)?,
             View::Finding(_) => {
                 let mut page = review::screen::Screen::new(&mut overlay.frame, "Wi-Fi")?;
@@ -692,6 +696,9 @@ impl<'a> Reader<'a> {
         host: &mut impl Host,
     ) -> Result<bool> {
         let result = self.dispatch(panel, input, host);
+        if result.is_err() && self.usb_active() {
+            self.abort_usb(host);
+        }
         #[cfg(feature = "catalog")]
         if result.is_err()
             && let Some(overlay) = &mut self.overlay
@@ -727,6 +734,13 @@ impl<'a> Reader<'a> {
         use home::Action as H;
         use menu::Action as M;
         use settings::Action as L;
+        if matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Usb(_))) {
+            match input {
+                Input::Home | Input::Sleep | Input::Reader(Event::Sleep) => self.abort_usb(host),
+                Input::Settings => return Ok(false),
+                Input::Reader(event) => return self.usb_input(panel, host, event),
+            }
+        }
         #[cfg(feature = "catalog")]
         if self
             .overlay
@@ -908,7 +922,7 @@ impl<'a> Reader<'a> {
             }
             Some((View::Appearance(_, _), _)) => return self.reading_input(panel, host, event),
             Some((View::Device(_), _)) => return self.device_input(panel, host, event),
-            Some((View::Finding(_), _)) => return Ok(false),
+            Some((View::Finding(_) | View::Usb(_), _)) => return Ok(false),
             Some((View::Setup(form), _)) => {
                 use connect::Action;
                 let mode = form.mode;

@@ -32,6 +32,7 @@ pub(crate) enum Action {
     Cancel,
     Apply(Preferences),
     Reset,
+    Install,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -41,7 +42,7 @@ enum Field {
     Margin,
     Gap,
     Alignment,
-    Defaults,
+    Secondary,
 }
 
 use Field::*;
@@ -57,7 +58,7 @@ const ROWS: [(Field, usize); 5] = [
 ];
 const APPLY: usize = 496;
 const CANCEL: usize = 544;
-const RESET: usize = 628;
+const SECONDARY: usize = 628;
 const LEFT: usize = 56;
 const RIGHT: usize = 424;
 const STEP: usize = 104;
@@ -76,6 +77,7 @@ pub(crate) struct Editor {
     draft: Preferences,
     book: bool,
     focus: Field,
+    usb: bool,
 }
 
 impl Editor {
@@ -84,13 +86,27 @@ impl Editor {
             draft: prefs,
             book,
             focus: Size,
+            usb: false,
+        }
+    }
+
+    pub(crate) fn with_usb(mut self, enabled: bool) -> Self {
+        self.usb = enabled && !self.book;
+        self
+    }
+
+    fn secondary(&self) -> Action {
+        if self.book {
+            Action::Reset
+        } else {
+            Action::Install
         }
     }
 
     pub(crate) fn input(&mut self, event: Event, catalog: &dyn TypeCatalog) -> Action {
         match event {
             Event::Button(Button::HoldMiddle) => Action::Cancel,
-            Event::Button(Button::Middle) if self.focus == Defaults => Action::Reset,
+            Event::Button(Button::Middle) if self.focus == Secondary => self.secondary(),
             Event::Button(Button::Middle) => Action::Apply(self.draft),
             Event::Button(Button::Tools) => {
                 self.focus = match self.focus {
@@ -98,8 +114,8 @@ impl Editor {
                     Face => Margin,
                     Margin => Gap,
                     Gap => Alignment,
-                    Alignment if self.book => Defaults,
-                    Alignment | Defaults => Size,
+                    Alignment if self.book || self.usb => Secondary,
+                    Alignment | Secondary => Size,
                 };
                 Action::Redraw
             }
@@ -118,8 +134,8 @@ impl Editor {
                 if hit(CANCEL) {
                     return Action::Cancel;
                 }
-                if self.book && hit(RESET) {
-                    return Action::Reset;
+                if (self.book || self.usb) && hit(SECONDARY) {
+                    return self.secondary();
                 }
                 if !(LEFT + STEP..RIGHT - STEP).contains(&x)
                     && let Some(&(field, _)) = ROWS.iter().find(|(_, cy)| hit(*cy))
@@ -162,7 +178,7 @@ impl Editor {
             Margin => style.margin = step(style.margin, 0, MAX_MARGIN),
             Gap => style.line_gap = step(style.line_gap, 0, MAX_GAP),
             Alignment => self.draft.justified = !self.draft.justified,
-            Defaults => return Action::None,
+            Secondary => return Action::None,
         }
         if before == (self.focus, self.draft) {
             Action::None
