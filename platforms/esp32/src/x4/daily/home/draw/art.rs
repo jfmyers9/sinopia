@@ -77,7 +77,7 @@ impl Page<'_> {
         }
         // Sun, distant mountains and a band of hatched foothills.
         self.disk(249, 309, 36, WHITE);
-        for (x, y) in [(98, 267), (168, 285), (330, 280), (397, 261)] {
+        for (x, y) in [(98, 274), (168, 285), (330, 280), (397, 274)] {
             self.bar(x - 4, y, 9, 1, WHITE);
             self.bar(x, y - 5, 1, 11, WHITE);
             self.bar(x - 1, y - 1, 3, 3, WHITE);

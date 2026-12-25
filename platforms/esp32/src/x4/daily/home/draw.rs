@@ -18,21 +18,35 @@ pub(super) fn paint(
     title: Option<&str>,
     active_ms: u64,
     turns: u64,
+    author: Option<&str>,
 ) -> io::Result<()> {
     // A single line of Mono1 text, shared by the jacket and all labels.
+    let width = if home.cover.is_some() { 248 } else { 368 };
     let mut page = Page {
         frame,
-        strip: Frame::with_format(368, 64, PixelFormat::Mono1, 2944).map_err(io::Error::other)?,
+        strip: Frame::with_format(width, 64, PixelFormat::Mono1, 2944).map_err(io::Error::other)?,
     };
     page.frame.clear();
     page.masthead()?;
-    page.jacket();
     if home.has_book {
-        page.title(&clean_title(title)?)?;
+        let title = clean_title(title)?;
+        let author = clean_text(author.unwrap_or_default())?;
+        if let Some(cover) = &home.cover {
+            page.cover(cover, &title, &author)?;
+        } else {
+            page.jacket();
+            if author.is_empty() {
+                page.lines(&title, 249, 209, &[46, 38, 30], WHITE)?;
+            } else {
+                page.lines(&title, 249, 194, &[40, 34, 26], WHITE)?;
+                page.lines(&author, 249, 254, &[22], WHITE)?;
+            }
+        }
         page.totals(active_ms, turns)?;
         page.text(216, 528, 32, "Continue reading")?;
         page.arrow(376, 528);
     } else {
+        page.jacket();
         page.label(249, 188, 31, "Welcome to", WHITE)?;
         page.label(249, 236, 48, "Sinopia", WHITE)?;
         page.text(240, 486, 30, "Open Library to begin")?;
@@ -41,12 +55,7 @@ pub(super) fn paint(
     if home.online {
         page.text(240, 766, 26, "Browse OPDS books")?;
     }
-    for (i, &(area, _)) in home
-        .targets()
-        .iter()
-        .enumerate()
-        .skip(usize::from(!home.has_book))
-    {
+    for (i, &(area, _)) in home.targets().iter().enumerate().skip(home.first()) {
         if i == home.focus {
             page.invert(area);
         } else {
@@ -69,13 +78,32 @@ fn duration(ms: u64) -> String {
 // Never scan a whole title from the card. Bound even invisible input,
 // collapse line breaks, and exclude bidirectional control overrides.
 fn clean_title(title: Option<&str>) -> io::Result<String> {
+    let mut title = clean_text(title.unwrap_or_default())?;
+    let key = match title.rsplit_once('.') {
+        Some((base, ext)) if ext.eq_ignore_ascii_case("epub") => base,
+        _ => title.as_str(),
+    };
+    if title.is_empty() || sinopia_core::BookId::from_key(key).is_some() {
+        title.clear();
+        title
+            .try_reserve_exact("Current book".len())
+            .map_err(io::Error::other)?;
+        title.push_str("Current book");
+    }
+    Ok(title)
+}
+
+fn clean_text(text: &str) -> io::Result<String> {
     const LIMIT: usize = 96;
+    if text.is_empty() {
+        return Ok(String::new());
+    }
     let mut result = String::new();
     result
-        .try_reserve_exact(LIMIT * 4 + 3)
+        .try_reserve_exact(text.len().min(LIMIT * 4) + 3)
         .map_err(io::Error::other)?;
     let mut gap = false;
-    let mut chars = title.unwrap_or_default().chars();
+    let mut chars = text.chars();
     for c in chars.by_ref().take(LIMIT) {
         if c.is_whitespace() {
             gap = !result.is_empty();
@@ -90,9 +118,7 @@ fn clean_title(title: Option<&str>) -> io::Result<String> {
             result.push(c);
         }
     }
-    if result.is_empty() {
-        result.push_str("Current book");
-    } else if !chars.as_str().is_empty() {
+    if !result.is_empty() && !chars.as_str().is_empty() {
         result.push('…');
     }
     Ok(result)
@@ -104,20 +130,49 @@ struct Page<'a> {
 }
 
 impl Page<'_> {
+    fn cover(&mut self, cover: &Frame, title: &str, author: &str) -> io::Result<()> {
+        // Preserve every supplied bit, even a white margin around a narrow
+        // cover. Only the border and shadow are drawn outside the image.
+        self.outline(Rect(30, 130, 148, 228));
+        self.bar(178, 136, 4, 226, BLACK);
+        self.bar(36, 358, 142, 4, BLACK);
+        for (dst, src) in self
+            .frame
+            .rows_mut()
+            .skip(132)
+            .zip(cover.pixels().chunks_exact(cover.stride()))
+        {
+            dst[4..22].copy_from_slice(src);
+        }
+        self.text(326, 144, 22, "Now reading")?;
+        self.bar(300, 168, 52, 2, BLACK);
+        let cy = if author.is_empty() { 252 } else { 231 };
+        self.lines(title, 326, cy, &[40, 34, 28], BLACK)?;
+        if !author.is_empty() {
+            self.lines(author, 326, 320, &[24, 22], BLACK)?;
+        }
+        Ok(())
+    }
+
     fn totals(&mut self, active_ms: u64, turns: u64) -> io::Result<()> {
-        self.bar(240, 404, 1, 60, BLACK);
+        for (i, h) in [10, 18, 26].into_iter().enumerate() {
+            self.bar(58 + i * 13, 431 - h, 9, h, BLACK);
+        }
+        self.text(75, 452, 25, "Stats")?;
+        self.bar(124, 406, 2, 56, BLACK);
         for (cx, value, name) in [
-            (132, duration(active_ms), "Reading time"),
-            (348, turns.to_string(), "Page turns"),
+            (208, duration(active_ms), "Reading time"),
+            (372, turns.to_string(), "Page turns"),
         ] {
-            // Preserve every digit, even for saturated counters.
+            // Keep even saturated counters within one 160-pixel column.
             let px = match value.len() {
-                0..=11 => 33,
-                12..=15 => 25,
-                _ => 19,
+                0..=9 => 31,
+                10..=13 => 23,
+                14..=16 => 19,
+                _ => 15,
             };
-            self.text(cx, 417, px, &value)?;
-            self.text(cx, 454, 21, name)?;
+            self.text(cx, 419, px, &value)?;
+            self.text(cx, 452, 21, name)?;
         }
         Ok(())
     }
@@ -133,37 +188,43 @@ impl Page<'_> {
         TextReader::new(text, UI_FONT, &self.strip, style).map_err(io::Error::other)
     }
 
-    fn title(&mut self, title: &str) -> io::Result<()> {
-        for (max, size) in [(1, 46), (2, 38), (3, 30)] {
-            let mut reader = self.line(title, size)?;
-            let mut lines = [""; 3];
-            let mut count = 0;
-            loop {
-                lines[count] = title[reader.page_range()].trim_end();
-                count += 1;
-                if count == max || !reader.handle(Input::Next) {
-                    break;
-                }
-            }
-            let mut end = String::new();
-            if !reader.is_last() {
-                if max < 3 {
-                    continue;
-                }
-                // Measure the last line slightly larger to leave room for
-                // the ellipsis without splitting a multi-byte character.
-                let last = self.line(&title[reader.page_range().start..], 35)?;
-                let prefix = last.page_text().trim_end();
-                end.try_reserve_exact(prefix.len() + '…'.len_utf8())
-                    .map_err(io::Error::other)?;
-                end.push_str(prefix);
-                end.push('…');
-                lines[2] = &end;
-            }
+    // Try one large line, then progressively smaller multi-line settings.
+    // The last size is also the maximum line count's ellipsized fallback.
+    fn lines(
+        &mut self,
+        text: &str,
+        cx: usize,
+        cy: usize,
+        sizes: &[u16],
+        color: u8,
+    ) -> io::Result<()> {
+        for (i, &size) in sizes.iter().enumerate() {
+            let mut reader = self.line(text, size)?;
+            let count = match reader.index_more(i) {
+                Some(n) => n,
+                None if i + 1 == sizes.len() => sizes.len(),
+                None => continue,
+            };
             let gap = usize::from(size) + 5;
-            let top = 209 - gap * (count - 1) / 2;
-            for (i, line) in lines[..count].iter().enumerate() {
-                self.label(249, top + gap * i, size, line, WHITE)?;
+            let top = cy - gap * (count - 1) / 2;
+            for row in 0..count {
+                let y = top + row * gap;
+                if row + 1 == count && !reader.is_last() {
+                    // Leave room for the ellipsis at a grapheme boundary.
+                    let last = self.line(&text[reader.page_range().start..], size + 6)?;
+                    let prefix = last.page_text().trim_end();
+                    let mut end = String::new();
+                    end.try_reserve_exact(prefix.len() + '…'.len_utf8())
+                        .map_err(io::Error::other)?;
+                    end.push_str(prefix);
+                    end.push('…');
+                    self.label(cx, y, size, &end, color)?;
+                } else {
+                    self.label(cx, y, size, reader.page_text().trim_end(), color)?;
+                }
+                if row + 1 < count {
+                    reader.handle(Input::Next);
+                }
             }
             break;
         }
