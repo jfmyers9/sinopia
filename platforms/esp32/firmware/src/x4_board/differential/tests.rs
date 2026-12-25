@@ -316,7 +316,7 @@ fn keyboard_waits_collect_input_without_changing_cleanup_cadence() {
     for edit in 1..=7 {
         panel.0.writes.clear();
         let mut polls = 0;
-        panel.present_key(&page, &mut || polls += 1).unwrap();
+        panel.present_key(&page, true, &mut || polls += 1).unwrap();
         // Four completion waits and two power delays. Never poll during
         // the two one-millisecond assertion waits.
         assert_eq!(polls, 6);
@@ -450,6 +450,36 @@ fn keyboard_dispatch_preserves_turns_and_stops_at_cancel_or_failure() {
         })
         .unwrap();
     panel.0.check_planes(false);
+    // Showing a password never enables partial refresh. A burst is still
+    // accepted during the long full refresh. Hide is a hard input boundary.
+    let reveal = tap(240, 92);
+    for action in [cancel, tap(190, 228), reveal] {
+        keyboard
+            .step(&mut reader, &mut board, &mut panel, action, |_| {
+                panic!("input boundary")
+            })
+            .unwrap();
+    }
+    panel.0.writes.clear();
+    let mut burst = [digits[1], reveal, digits[2]].into_iter();
+    let step = keyboard
+        .step(&mut reader, &mut board, &mut panel, digits[0], |_| {
+            burst.next()
+        })
+        .unwrap();
+    assert!(step.edit);
+    panel.0.check_planes(false);
+    assert_eq!(keyboard.next(None), Some(digits[1]));
+    keyboard
+        .step(&mut reader, &mut board, &mut panel, digits[1], |_| None)
+        .unwrap();
+    assert_eq!(keyboard.next(None), Some(reveal));
+    keyboard
+        .step(&mut reader, &mut board, &mut panel, reveal, |_| {
+            panic!("hide")
+        })
+        .unwrap();
+    assert_eq!(keyboard.next(None), None);
     assert_eq!(reader.app().session().displayed(), Some(position));
     assert_eq!(reader.app().session().tools().totals().turns, turns);
 }

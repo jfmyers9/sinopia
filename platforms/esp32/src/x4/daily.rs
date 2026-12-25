@@ -171,6 +171,13 @@ impl<'a> Reader<'a> {
             (Some(View::Setup(form)), Input::Reader(event)) if form.fast_key(event))
     }
 
+    /// Revealed drafts still accept buffered input while the panel is busy,
+    /// but require full redraws to avoid leaving discarded text on screen.
+    pub fn can_buffer_key(&self, input: Input) -> bool {
+        matches!((self.overlay.as_ref().map(|o| &o.view), input),
+            (Some(View::Setup(form)), Input::Reader(event)) if form.can_buffer(event))
+    }
+
     fn scanning(&self) -> bool {
         matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Setup(form)) if form.scanning())
     }
@@ -524,7 +531,7 @@ impl<'a> Reader<'a> {
                     if super::profile::save(self.root, ssid, origin, user, form.bookorbit())
                         .is_err()
                     {
-                        form.message = Some("Cannot save. Check card or turn off Remember.");
+                        form.message = Some("Check card or turn off Remember.");
                         return self.redraw(panel);
                     }
                     form.saved = true;

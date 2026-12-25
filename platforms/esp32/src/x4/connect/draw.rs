@@ -224,7 +224,7 @@ impl<'a> Page<'a> {
             649,
             20,
             if form.remember() {
-                "Save Wi-Fi name, server, user and provider only."
+                "Save Wi-Fi name, server, user and provider."
             } else {
                 "Remember is off · Passwords are never saved."
             },
@@ -243,7 +243,7 @@ impl<'a> Page<'a> {
             form.message
                 .unwrap_or("Page keys move · Hold Next to select"),
         )?;
-        self.center(240, 782, 21, "Hold Previous to cancel and clear all")
+        self.center(240, 782, 21, "Hold Previous to exit setup")
     }
 
     fn editor(
@@ -450,7 +450,7 @@ impl<'a> Page<'a> {
             281,
             20,
             message.unwrap_or(if i == 1 {
-                "Test Wi-Fi ends setup without comparing."
+                "Test Wi-Fi keeps these fields open."
             } else {
                 "Passwords are never saved."
             }),

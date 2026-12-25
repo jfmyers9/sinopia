@@ -189,10 +189,7 @@ unsafe extern "C" fn sinopia_ml_read(_: *mut c_void, bytes: *mut u8, len: usize)
             if s.opened != [u32::from(DEMO)] {
                 return 0;
             }
-            let prefix = b"GET /api/v1/koreader/syncs/progress/cb7cb42d05988b4a87504f2163a6af36 HTTP/1.1\r\nHost: reader.fixture.ts.net";
-            let suffix = b"\r\nAccept: application/json\r\nX-Auth-User: fixture\r\nX-Auth-Key: ca65c9472573cc381b190e5764039326\r\nConnection: close\r\n\r\n";
-            let port = s.sent.strip_prefix(prefix).and_then(|tail| tail.strip_suffix(suffix));
-            if !matches!(port, Some(b"" | b":443")) {
+            if !demo_get(&s.sent, "reader.fixture.ts.net") {
                 return -1;
             }
         }
@@ -409,4 +406,41 @@ fn demo_worker_compares_the_real_saved_passage() {
         ["https://login.tailscale.com/a/demo", ""]
     );
     assert_eq!(comparison, Ok(sinopia_kosync::Comparison::Ahead));
+}
+
+#[test]
+fn short_label_keeps_port_and_only_the_expanded_name_reaches_tls_and_http() {
+    setup(Fault::None);
+    let budget = Budget::new(&|| false);
+    for bad in [
+        "https://192.168.1.1",
+        "https://0x7f000001",
+        "https://books.lan",
+        "https://books.invalid.ts.net.example",
+        "https://books:0",
+    ] {
+        assert!(fetch_tailnet("test", "password", bad, request(), &budget, &|_| panic!()).is_err());
+    }
+    assert_eq!(TRACE.get(), (0, 0, 0));
+    fetch_tailnet(
+        "test",
+        "password",
+        "https://Books:8443",
+        request(),
+        &budget,
+        &|_| {},
+    )
+    .unwrap();
+    SCRIPT.with_borrow(|s| {
+        assert_eq!(
+            s.connected,
+            vec![(0x64400c22, 8443, b"Books.fixture.ts.net".to_vec()); 2]
+        );
+        assert!(
+            std::str::from_utf8(&s.sent)
+                .unwrap()
+                .contains("\r\nHost: Books.fixture.ts.net:8443\r\n")
+        );
+    });
+    released();
 }

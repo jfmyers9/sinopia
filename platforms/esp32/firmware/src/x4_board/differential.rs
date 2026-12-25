@@ -37,9 +37,14 @@ impl<B: Bus> Panel<B> {
 
     /// Sample the keyboard on the same task, only during long waits. Keep
     /// the actual panel history (including fault recovery) across the loan.
-    pub(super) fn present_key(&mut self, frame: &Frame, poll: &mut dyn FnMut()) -> io::Result<()> {
+    pub(super) fn present_key(
+        &mut self,
+        frame: &Frame,
+        partial: bool,
+        poll: &mut dyn FnMut(),
+    ) -> io::Result<()> {
         let mut panel = Panel(Polling(&mut self.0, poll), std::mem::take(&mut self.1));
-        let result = panel.update(frame, true);
+        let result = panel.update(frame, partial);
         self.1 = panel.1;
         result
     }

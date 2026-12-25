@@ -177,8 +177,12 @@ impl Form {
     /// Query before input. Preview only the keyboard cursor, never credentials.
     /// Sensitive transitions and edits to visible passwords need a full refresh.
     pub fn fast_key(&self, event: Event) -> bool {
+        self.edit.as_ref().is_some_and(|e| !e.revealed) && self.can_buffer(event)
+    }
+
+    pub(super) fn can_buffer(&self, event: Event) -> bool {
         let Some(edit) = &self.edit else { return false };
-        if edit.revealed || matches!(event, Event::Button(Button::HoldMiddle)) {
+        if matches!(event, Event::Button(Button::HoldMiddle)) {
             return false;
         }
         let mut keyboard = edit.keyboard;

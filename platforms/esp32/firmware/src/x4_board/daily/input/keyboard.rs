@@ -70,16 +70,17 @@ impl Keyboard {
         let mut timed = Timed {
             panel,
             step: &mut step,
+            partial: reader.is_fast_key(action),
             poll: None,
         };
-        if !reader.is_fast_key(action) {
+        if !reader.can_buffer_key(action) {
             *self = Self::default();
             timed.step.turn = reader.is_page_turn(action);
             timed.step.sleep = reader.step(&mut timed, action, board)?;
             return Ok(step);
         }
 
-        // Fast keys only edit the active draft. Temporarily lend touch to
+        // Buffered keys only edit the active draft. Temporarily lend touch to
         // the synchronous display, then restore it even on a panel error.
         let mut device = board.touch.take();
         let mut captured = Self::default();
@@ -112,7 +113,7 @@ impl Keyboard {
         // No allocation for a single edit. On a burst, stage only consecutive
         // eligible edits. A no-op at the end must not lose the last redraw.
         let mut stage = self.queue[0]
-            .filter(|&next| reader.is_fast_key(next))
+            .filter(|&next| reader.can_buffer_key(next))
             .and_then(|_| Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).ok())
             .filter(|f| board.check_frame(f.pixels()).is_ok())
             .map(|frame| Stage {
@@ -121,7 +122,7 @@ impl Keyboard {
             });
         if let Some(stage) = &mut stage {
             reader.step(stage, action, board)?;
-            while let Some(next) = self.queue[0].filter(|&next| reader.is_fast_key(next)) {
+            while let Some(next) = self.queue[0].filter(|&next| reader.can_buffer_key(next)) {
                 self.pop();
                 reader.step(stage, next, board)?;
             }
@@ -175,6 +176,7 @@ pub(crate) struct Step {
 struct Timed<'a, B> {
     panel: &'a mut Panel<B>,
     step: &'a mut Step,
+    partial: bool,
     poll: Option<&'a mut dyn FnMut()>,
 }
 
@@ -183,7 +185,7 @@ impl<B: Bus> Display for Timed<'_, B> {
     fn present(&mut self, frame: &Frame) -> io::Result<()> {
         let start = self.panel.0.now_ms();
         if let Some(poll) = self.poll.as_mut() {
-            self.panel.present_key(frame, poll)?;
+            self.panel.present_key(frame, self.partial, poll)?;
         } else if self.step.turn {
             self.panel.present_turn(frame)?;
         } else {

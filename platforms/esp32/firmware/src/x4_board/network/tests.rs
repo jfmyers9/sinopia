@@ -147,6 +147,13 @@ fn tide_reply() -> String {
     )
 }
 
+fn demo_get(sent: &[u8], host: &str) -> bool {
+    [("fixture","/api/v1/koreader","application/json"),
+     ("standard","","application/vnd.koreader.v1+json")].iter().any(|(user,prefix,accept)| {
+        ["",":443"].iter().any(|port|sent==format!("GET {prefix}/syncs/progress/cb7cb42d05988b4a87504f2163a6af36 HTTP/1.1\r\nHost: {host}{port}\r\nAccept: {accept}\r\nX-Auth-User: {user}\r\nX-Auth-Key: ca65c9472573cc381b190e5764039326\r\nConnection: close\r\n\r\n").as_bytes())
+     })
+}
+
 pub(super) fn get(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> {
     let (a, b, c) = TRACE.get();
     TRACE.set((a, b + 1, c));
@@ -154,12 +161,11 @@ pub(super) fn get(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> 
     // the bundled Tide Clock fingerprint through the same HTTP encoder.
     if target.host == "reader.example" && target.port == 443 {
         assert_eq!(target.document, "cb7cb42d05988b4a87504f2163a6af36");
-        assert_eq!(target.user, "fixture");
         assert_eq!(target.key, "ca65c9472573cc381b190e5764039326");
         let message = tide_reply();
         let mut stream = Fixture::new(message.as_bytes());
         let reply = http::exchange(&mut stream, target, budget)?;
-        assert!(stream.sent.starts_with(b"GET /api/v1/koreader/syncs/progress/cb7cb42d05988b4a87504f2163a6af36 HTTP/1.1\r\nHost: reader.example\r\n"));
+        assert!(demo_get(&stream.sent, "reader.example"));
         return Ok(reply);
     }
     assert_eq!((target.host, target.port), ("reader.example", 8443));

@@ -62,6 +62,12 @@ fn enter(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, index: u
 
 #[test]
 fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
+    for standard in [false, true] {
+        check_epub(standard);
+    }
+}
+
+fn check_epub(standard: bool) {
     let card =
         Card(std::env::temp_dir().join(format!("sinopia-board-review-{}", std::process::id())));
     fs::create_dir(&card.0).unwrap();
@@ -89,6 +95,10 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
     reader.step(&mut panel, tap(350, 730), &mut board).unwrap();
     assert!(!reader.loading() && board.review.scan.is_none());
     assert_eq!(panel.0, setup);
+    if standard {
+        reader.step(&mut panel, tap(350, 590), &mut board).unwrap();
+    }
+    let user = if standard { "standard" } else { "fixture" };
     for (i, text) in [
         "demo",
         "password",
@@ -96,7 +106,7 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
         "reader.example",
         #[cfg(feature = "x4-tailnet")]
         "reader",
-        "fixture",
+        user,
         "fixture-pass",
     ]
     .iter()
@@ -165,7 +175,7 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
     }
     let profile = card.0.join("Sinopia/x4sync.txt");
     let saved = fs::read_to_string(&profile).unwrap();
-    assert!(saved.contains("demo") && saved.contains("fixture"));
+    assert!(saved.contains("demo") && saved.contains(user));
     assert!(!saved.contains("password") && !saved.contains("fixture-pass"));
     // A reopened profile needs passwords again. Forget it immediately,
     // keeping the current SSID available for this last Wi-Fi test.
