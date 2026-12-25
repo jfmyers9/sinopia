@@ -217,7 +217,9 @@ fn refuse_invalid_direction_stale_anchor_replaced_file_and_remote_change() {
         assert_eq!(worker.upload(), None);
     }
     assert_eq!(script.lock().unwrap().methods, ["GET"; 2]);
-    let temp = std::env::temp_dir().join(format!("sinopia-review-{}.epub", std::process::id()));
+    let root = std::env::temp_dir().join(format!("sinopia-review-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let temp = root.join("book.epub");
     fs::write(&temp, BOOK).unwrap();
     worker
         .begin_at(Check::Progress, form(true), &temp, original, LOCAL)
@@ -231,6 +233,7 @@ fn refuse_invalid_direction_stale_anchor_replaced_file_and_remote_change() {
         .unwrap();
     assert_eq!(wait(&mut worker), Outcome::Changed);
     fs::remove_file(temp).unwrap();
+    fs::remove_dir(root).unwrap();
     assert_eq!(script.lock().unwrap().methods, ["GET"; 3]);
 
     worker
@@ -311,16 +314,19 @@ fn service_and_direction_guard_allow_only_one_canonical_put() {
         #[cfg(feature = "x4-tailnet")]
         approval: &Approval::default(),
     };
-    let request=Request {
-        method:"PUT",
-        url:"http://127.0.0.1:1/syncs/progress".into(),
-        headers:vec![
-            ("accept".into(),"application/vnd.koreader.v1+json".into()),
-            ("x-auth-user".into(),"standard".into()),
-            ("x-auth-key".into(),"0".repeat(32)),
-            ("content-type".into(),"application/json".into()),
+    let body = format!(
+        r#"{{"document":"{DOC}","percentage":0.0,"progress":"{FIRST}","device":"fixture","device_id":"local"}}"#
+    );
+    let request = Request {
+        method: "PUT",
+        url: "http://127.0.0.1:1/syncs/progress".into(),
+        headers: vec![
+            ("accept".into(), "application/vnd.koreader.v1+json".into()),
+            ("x-auth-user".into(), "standard".into()),
+            ("x-auth-key".into(), "0".repeat(32)),
+            ("content-type".into(), "application/json".into()),
         ],
-        body: format!(r#"{{"document":"{DOC}","percentage":0.0,"progress":"{FIRST}","device":"fixture","device_id":"local"}}"#).into_bytes(),
+        body: body.into_bytes(),
     };
     let standard = form(false);
     assert!(
@@ -336,4 +342,34 @@ fn service_and_direction_guard_allow_only_one_canonical_put() {
     let mut publish = Http::new(&channel, &standard, true);
     publish.authorize(&request).unwrap();
     assert!(publish.authorize(&request).is_err());
+}
+
+#[test]
+fn behind_can_restore_but_a_missing_record_cannot() {
+    let (mut worker, script) = scripted(record(FIRST));
+    let local = ReadingPosition {
+        chapter: Some(1),
+        byte_offset: 0,
+    };
+    worker
+        .begin_at(Check::Progress, form(false), path(), book(), local)
+        .unwrap();
+    assert_eq!(wait(&mut worker), Outcome::Behind);
+    assert_eq!(worker.upload(), Some(Transfer::Publish));
+    worker
+        .confirm(Transfer::Restore, path(), book(), local)
+        .unwrap();
+    assert_eq!(wait(&mut worker), Outcome::Restore(LOCAL));
+
+    script.lock().unwrap().record = "{}".into();
+    worker
+        .begin_at(Check::Progress, form(false), path(), book(), local)
+        .unwrap();
+    assert_eq!(wait(&mut worker), Outcome::Missing);
+    assert_eq!(
+        worker.confirm(Transfer::Restore, path(), book(), local),
+        Err(Outcome::Changed)
+    );
+    assert_eq!(worker.upload(), None);
+    assert_eq!(script.lock().unwrap().methods, ["GET"; 3]);
 }
