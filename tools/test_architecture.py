@@ -40,6 +40,11 @@ class ArchitectureTests(unittest.TestCase):
         self.assertFalse(self.check("sinopia-s3", "sinopia-esp32"))
         self.assertTrue(self.check("sinopia-s3", "sinopia-kindle"))
 
+    def test_desktop_keeps_kosync_optional(self):
+        self.assertFalse(self.check("sinopia", "sinopia-kosync", optional=True))
+        self.assertTrue(self.check("sinopia", "sinopia-kosync", optional=False))
+        self.assertFalse(self.check("sinopia", "sinopia-kosync", "dev", optional=False))
+
     def test_unknown_packages_and_shadow_paths_need_review(self):
         self.assertTrue(self.check("sinopia-new", "sinopia-core"))
         dep = dict(name="sinopia-core", path=ROOT / "elsewhere", kind=None)
