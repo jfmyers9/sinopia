@@ -147,7 +147,7 @@ pub(super) fn address(host: &str, budget: &Budget<'_>) -> Result<Ipv4Addr> {
 }
 
 pub(super) fn send(
-    target: &Target<'_>,
+    target: &mut Target<'_, '_>,
     address: Ipv4Addr,
     budget: &Budget<'_>,
 ) -> Result<Response> {

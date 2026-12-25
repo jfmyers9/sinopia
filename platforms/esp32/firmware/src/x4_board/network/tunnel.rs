@@ -63,7 +63,7 @@ impl<P: Provider> http::Stream for Pinned<'_, P> {
 }
 
 impl Pin<'_> {
-    pub(super) fn validate(&self, target: &Target<'_>) -> Result<SocketAddrV4> {
+    pub(super) fn validate(&self, target: &Target<'_, '_>) -> Result<SocketAddrV4> {
         let (_, host, port) =
             sinopia_esp32::x4::connect::parse_origin(self.origin).ok_or(Error::Offline)?;
         // parse_origin already enforces ASCII DNS label syntax and bounds.
@@ -88,7 +88,7 @@ impl Pin<'_> {
         &self,
         provider: &mut impl Provider,
         peer: SocketAddrV4,
-        target: &Target<'_>,
+        target: &mut Target<'_, '_>,
         budget: &Budget<'_>,
     ) -> Result<Response> {
         if SystemTime::now() >= self.expires {
@@ -118,11 +118,11 @@ impl Pin<'_> {
         request: Request,
         budget: &Budget<'_>,
     ) -> Result<Response> {
-        let target = preflight(&request, budget)?.target(origin)?;
+        let mut target = super::Payload::Progress(preflight(&request, budget)?).target(origin)?;
         let peer = self.validate(&target)?;
         backend::run(ssid, password, budget, || {
             super::clock(budget)?;
-            let result = self.exchange(provider, peer, &target, budget);
+            let result = self.exchange(provider, peer, &mut target, budget);
             // Always finish the tunnel before the station. Never return a
             // response if cleanup failed or cancellation raced the final read.
             provider.close()?;

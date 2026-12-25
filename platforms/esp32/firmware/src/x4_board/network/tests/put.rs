@@ -61,11 +61,17 @@ pub(super) fn check(sent: &[u8], host: &str, service: Service, body: &[u8]) {
     assert!(sent.strip_prefix(header.as_bytes()) == Some(body));
 }
 
-pub(super) fn station(target: &Target<'_>, budget: &Budget<'_>, step: usize) -> Result<Response> {
+pub(super) fn station(
+    target: &mut Target<'_, '_>,
+    budget: &Budget<'_>,
+    step: usize,
+) -> Result<Response> {
     let response = reply(step);
     let mut stream = Fixture::new(response.as_bytes());
     let result = http::exchange(&mut stream, target, budget)?;
-    let req = &target.progress;
+    let Payload::Progress(req) = &target.request else {
+        panic!()
+    };
     let service = if req.path.starts_with("/api/") {
         Service::BookOrbit
     } else {
@@ -202,7 +208,7 @@ fn reject_unscoped_or_malformed_writes_before_association() {
 #[test]
 fn ambiguous_delivery_never_restarts_the_write() {
     let req = put();
-    let target = target(ORIGIN, &req).unwrap();
+    let mut target = target(ORIGIN, &req).unwrap();
     for reply in [
         b"HTTP/1.1 307 Redirect\r\nLocation: https://evil.test\r\nContent-Length: 0\r\n\r\n"
             .as_slice(),
@@ -212,7 +218,7 @@ fn ambiguous_delivery_never_restarts_the_write() {
     ] {
         let mut stream = Fixture::new(reply);
         assert_eq!(
-            http::exchange(&mut stream, &target, &Budget::new(&|| false)).err(),
+            http::exchange(&mut stream, &mut target, &Budget::new(&|| false)).err(),
             Some(Error::Offline)
         );
         assert!(stream.sent.ends_with(&req.body));
@@ -242,12 +248,15 @@ fn bounded_put_uses_borrowed_chunks_and_stops_on_interrupted_tls() {
     }
     let mut req = put();
     req.body.resize(4096, b' ');
-    let target = target(ORIGIN, &req).unwrap();
-    assert_eq!(target.progress.put.unwrap().as_ptr(), req.body.as_ptr());
+    let mut target = target(ORIGIN, &req).unwrap();
+    let Payload::Progress(progress) = &target.request else {
+        panic!()
+    };
+    assert_eq!(progress.put.unwrap().as_ptr(), req.body.as_ptr());
     for fail in [true, false] {
         let mut stream = Partial { sent: vec![], fail };
         assert_eq!(
-            http::exchange(&mut stream, &target, &Budget::new(&|| false)).err(),
+            http::exchange(&mut stream, &mut target, &Budget::new(&|| false)).err(),
             Some(if fail { Error::Timeout } else { Error::Offline })
         );
         let start = stream

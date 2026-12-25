@@ -3,6 +3,7 @@
 use super::*;
 use std::cell::Cell;
 
+mod catalog;
 #[path = "idf/clock.rs"]
 mod clock;
 #[cfg(feature = "x4-tailnet")]
@@ -94,7 +95,7 @@ fn standard_wire_is_separate_from_bookorbit() {
     let mut stream = Fixture::new(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
     http::exchange(
         &mut stream,
-        &target(ORIGIN, &req).unwrap(),
+        &mut target(ORIGIN, &req).unwrap(),
         &Budget::new(&|| false),
     )
     .unwrap();
@@ -105,9 +106,8 @@ const ORIGIN: &str = "https://reader.example:8443";
 const DOC: &str = "0123456789abcdef0123456789abcdef";
 const KEY: &str = "11111111111111111111111111111111";
 
-fn target<'a>(origin: &'a str, req: &'a Request) -> Option<Target<'a>> {
-    preflight(req, &Budget::new(&|| false))
-        .ok()?
+fn target<'a>(origin: &'a str, req: &'a Request) -> Option<Target<'a, 'a>> {
+    Payload::Progress(preflight(req, &Budget::new(&|| false)).ok()?)
         .target(origin)
         .ok()
 }
@@ -205,7 +205,7 @@ fn demo_get(sent: &[u8], host: &str) -> bool {
 }
 
 pub(super) fn send(
-    target: &Target<'_>,
+    target: &mut Target<'_, '_>,
     address: std::net::Ipv4Addr,
     budget: &Budget<'_>,
 ) -> Result<Response> {
@@ -225,8 +225,10 @@ pub(super) fn send(
     // The board workflow test runs the actual comparison worker and sends
     // the bundled Tide Clock fingerprint through the same HTTP encoder.
     if target.host == "reader.example" && target.port == 443 {
-        assert_eq!(target.progress.document, "cb7cb42d05988b4a87504f2163a6af36");
-        assert_eq!(target.progress.key, "ca65c9472573cc381b190e5764039326");
+        if let Payload::Progress(progress) = &target.request {
+            assert_eq!(progress.document, "cb7cb42d05988b4a87504f2163a6af36");
+            assert_eq!(progress.key, "ca65c9472573cc381b190e5764039326");
+        }
         return http::exchange(&mut server::Local::default(), target, budget);
     }
     assert_eq!((target.host, target.port), ("reader.example", 8443));
@@ -267,7 +269,7 @@ impl http::Stream for Fixture<'_> {
 fn exchange(bytes: &[u8]) -> Result<Response> {
     http::exchange(
         &mut Fixture::new(bytes),
-        &target(ORIGIN, &request()).unwrap(),
+        &mut target(ORIGIN, &request()).unwrap(),
         &Budget::new(&|| false),
     )
 }
@@ -427,12 +429,12 @@ fn strict_framing_and_wire_limits() {
 #[test]
 fn deadline_and_cancellation_stop_the_stream() {
     let req = request();
-    let target = target(ORIGIN, &req).unwrap();
+    let mut target = target(ORIGIN, &req).unwrap();
     let mut stream = Fixture::new(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
     let old = Budget::new(&|| false);
     old.deadline.set(Instant::now());
     assert_eq!(
-        http::exchange(&mut stream, &target, &old).err(),
+        http::exchange(&mut stream, &mut target, &old).err(),
         Some(Error::Timeout)
     );
     assert!(stream.sent.is_empty());
@@ -443,7 +445,7 @@ fn deadline_and_cancellation_stop_the_stream() {
     };
     let budget = Budget::new(&cancelled);
     assert_eq!(
-        http::exchange(&mut stream, &target, &budget).err(),
+        http::exchange(&mut stream, &mut target, &budget).err(),
         Some(Error::Cancelled)
     );
     assert!(!stream.sent.is_empty());

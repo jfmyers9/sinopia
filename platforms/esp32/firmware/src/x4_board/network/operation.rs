@@ -93,7 +93,7 @@ impl Sender for Operation<'_> {
             }
             _ => return Err(Error::Offline),
         };
-        let response = self.exchange(progress)?;
+        let response = self.exchange(Payload::Progress(progress))?;
         if response.status == 200 {
             self.next = next;
         }
@@ -103,7 +103,7 @@ impl Sender for Operation<'_> {
 
 impl Operation<'_> {
     pub(super) fn single(&mut self, request: Request) -> Result<Response> {
-        self.exchange(preflight(&request, self.budget)?)
+        self.exchange(Payload::Progress(preflight(&request, self.budget)?))
     }
 
     fn associate(&mut self) -> Result<()> {
@@ -127,14 +127,18 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn exchange(&mut self, progress: Progress<'_>) -> Result<Response> {
+    pub(super) fn catalog(&mut self, request: catalog::Get<'_>) -> Result<()> {
+        self.exchange(Payload::Catalog(request)).map(|_| ())
+    }
+
+    fn exchange(&mut self, request: Payload<'_>) -> Result<Response> {
         #[cfg(feature = "x4-tailnet")]
         if self.native.is_some() {
-            return self.tunnel(progress);
+            return self.tunnel(request);
         }
         // A private lookup failure returns from tunnel above. Never give
         // short names or the reserved tailnet suffix to station DNS.
-        let target = progress.target(self.origin)?;
+        let mut target = request.target(self.origin)?;
         if !target.host.contains('.') || tailnet_host(target.host) {
             return Err(Error::Offline);
         }
@@ -149,13 +153,13 @@ impl Operation<'_> {
         };
         self.budget.check()?;
         println!("X4 sync tls-start");
-        let result = backend::send(&target, address, self.budget);
+        let result = backend::send(&mut target, address, self.budget);
         self.budget.check()?;
         result
     }
 
     #[cfg(feature = "x4-tailnet")]
-    fn tunnel(&mut self, progress: Progress<'_>) -> Result<Response> {
+    fn tunnel(&mut self, request: Payload<'_>) -> Result<Response> {
         let (authority, query, port) =
             sinopia_esp32::x4::connect::parse_tailnet(self.origin).ok_or(Error::Offline)?;
         self.associate()?;
@@ -184,7 +188,7 @@ impl Operation<'_> {
                 .ok_or(Error::Offline)?;
             name
         };
-        let target = progress.target(&self.resolved)?;
+        let mut target = request.target(&self.resolved)?;
         if target.host != name
             || target.port != port
             || !query.eq_ignore_ascii_case(if query.contains('.') {
@@ -203,7 +207,7 @@ impl Operation<'_> {
         let peer = pin.validate(&target)?;
         budget.stage.set(Stage::Tailnet(Outcome::Tunnel));
         println!("X4 sync tls-start");
-        let result = pin.exchange(provider, peer, &target, budget);
+        let result = pin.exchange(provider, peer, &mut target, budget);
         provider.disconnect()?;
         println!("X4 sync tls-released");
         budget.check()?;

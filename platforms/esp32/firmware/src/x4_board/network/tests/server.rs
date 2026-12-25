@@ -22,7 +22,14 @@ fn response(body: &str) -> String {
     )
 }
 
-pub(super) fn serve(sent: &[u8], host: &str) -> String {
+pub(super) fn serve(sent: &[u8], host: &str) -> Vec<u8> {
+    if sent.starts_with(b"GET /api/v1/opds") {
+        return super::catalog::serve(sent, host);
+    }
+    progress(sent, host).into_bytes()
+}
+
+fn progress(sent: &[u8], host: &str) -> String {
     if demo_get(sent, host) {
         return tide_reply();
     }
@@ -84,7 +91,7 @@ pub(super) fn serve(sent: &[u8], host: &str) -> String {
 #[derive(Default)]
 pub(super) struct Local {
     sent: Vec<u8>,
-    reply: Option<std::io::Cursor<String>>,
+    reply: Option<std::io::Cursor<Vec<u8>>>,
 }
 
 impl super::http::Stream for Local {

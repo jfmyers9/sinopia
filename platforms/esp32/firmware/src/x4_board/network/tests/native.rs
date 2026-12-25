@@ -232,7 +232,7 @@ unsafe extern "C" fn sinopia_ml_read(_: *mut c_void, bytes: *mut u8, len: usize)
             if s.opened != [u32::from(DEMO)] {
                 return 0;
             }
-            s.reply = server::serve(&s.sent, "reader.fixture.ts.net").into_bytes();
+            s.reply = server::serve(&s.sent, "reader.fixture.ts.net");
         }
         let remaining = &s.reply[s.received..];
         let n = len.min(remaining.len()).min(7);

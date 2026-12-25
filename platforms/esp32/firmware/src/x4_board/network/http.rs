@@ -1,7 +1,7 @@
-//! Small HTTP/1.1 subset for a single progress request over verified TLS.
+//! Small HTTP/1.1 subset for a single request over verified TLS.
 //! Require explicit framing. A closed or truncated TLS stream is never EOF
 //! for a response until the declared length or final chunk has arrived.
-use super::{Budget, Error, Response, Result, Target};
+use super::{Budget, Error, Payload, Response, Result, Target, catalog::Get};
 use sinopia_kosync::{BODY_LIMIT, HEADER_LIMIT, MAX_HEADERS};
 use std::fmt::Write;
 
@@ -12,21 +12,53 @@ pub(super) trait Stream {
 
 pub(super) fn exchange(
     stream: &mut impl Stream,
-    target: &Target<'_>,
+    target: &mut Target<'_, '_>,
     budget: &Budget<'_>,
 ) -> Result<Response> {
     budget.check()?;
+    let get = match &mut target.request {
+        Payload::Catalog(get) => {
+            get.send(stream, target.authority, budget)?;
+            Some(get)
+        }
+        Payload::Progress(request) => {
+            progress(stream, request, target.authority, budget)?;
+            None
+        }
+    };
+    #[cfg(feature = "x4-tailnet")]
+    if super::tailnet_host(target.host) {
+        println!("X4 tunnel request-sent");
+    }
+    let mut reader = Reader {
+        stream,
+        budget,
+        buffer: [0; 512],
+        start: 0,
+        end: 0,
+        remaining: HEADER_LIMIT,
+    };
+    let response = reader.response(get)?;
+    budget.check()?;
+    Ok(response)
+}
+
+fn progress(
+    stream: &mut impl Stream,
+    request: &super::Progress<'_>,
+    authority: &str,
+    budget: &Budget<'_>,
+) -> Result<()> {
     let mut message = String::new();
     // Fixed fields, 32-byte digest and key, <=259-byte authority, <=256-byte user.
     message
         .try_reserve_exact(1024)
         .map_err(|_| Error::TooLarge)?;
-    let request = &target.progress;
     let method = if request.put.is_some() { "PUT" } else { "GET" };
     write!(
         message,
         "{method} {} HTTP/1.1\r\nHost: {}\r\nAccept: {}\r\nX-Auth-User: {}\r\nX-Auth-Key: {}\r\n",
-        request.path, target.authority, request.accept, request.user, request.key
+        request.path, authority, request.accept, request.user, request.key
     )
     .map_err(|_| Error::TooLarge)?;
     if let Some(body) = request.put {
@@ -43,26 +75,12 @@ pub(super) fn exchange(
     if let Some(body) = request.put {
         send(stream, body, budget)?;
     }
-    #[cfg(feature = "x4-tailnet")]
-    if super::tailnet_host(target.host) {
-        println!("X4 tunnel request-sent");
-    }
-    let mut reader = Reader {
-        stream,
-        budget,
-        buffer: [0; 512],
-        start: 0,
-        end: 0,
-        remaining: HEADER_LIMIT,
-    };
-    let response = reader.response()?;
-    budget.check()?;
-    Ok(response)
+    Ok(())
 }
 
 // Keep each TLS write small and check cancellation even for partial
 // progress. Never restart a request after any error or missing receipt.
-fn send(stream: &mut impl Stream, mut bytes: &[u8], budget: &Budget<'_>) -> Result<()> {
+pub(super) fn send(stream: &mut impl Stream, mut bytes: &[u8], budget: &Budget<'_>) -> Result<()> {
     while !bytes.is_empty() {
         budget.check()?;
         let chunk = &bytes[..bytes.len().min(1024)];
@@ -99,7 +117,7 @@ impl<S: Stream> Reader<'_, S> {
         Ok(())
     }
 
-    // Status, fields and chunk metadata share a single wire budget.
+    // Status and fields share a budget. Chunk metadata is bounded too.
     fn line<'a>(&mut self, line: &'a mut Vec<u8>) -> Result<&'a str> {
         line.clear();
         loop {
@@ -117,25 +135,35 @@ impl<S: Stream> Reader<'_, S> {
                 }
                 return std::str::from_utf8(text).map_err(|_| Error::Offline);
             }
+            if line.len() == HEADER_LIMIT {
+                return Err(Error::TooLarge);
+            }
             line.push(b);
         }
     }
 
-    fn append(&mut self, body: &mut Vec<u8>, mut count: usize) -> Result<()> {
-        if count > BODY_LIMIT - body.len() {
-            return Err(Error::TooLarge);
-        }
+    fn append(
+        &mut self,
+        sink: &mut dyn FnMut(&[u8]) -> bool,
+        remaining: &mut usize,
+        mut count: usize,
+    ) -> Result<()> {
+        *remaining = remaining.checked_sub(count).ok_or(Error::TooLarge)?;
         while count > 0 {
             self.fill()?;
             let take = count.min(self.end - self.start);
-            body.extend_from_slice(&self.buffer[self.start..self.start + take]);
+            self.budget.check()?;
+            if !sink(&self.buffer[self.start..self.start + take]) {
+                return Err(Error::Cancelled);
+            }
+            self.budget.check()?;
             count -= take;
             self.start += take;
         }
         Ok(())
     }
 
-    fn response(&mut self) -> Result<Response> {
+    fn response(&mut self, get: Option<&mut Get<'_>>) -> Result<Response> {
         let mut line = Vec::new();
         line.try_reserve_exact(HEADER_LIMIT)
             .map_err(|_| Error::TooLarge)?;
@@ -149,8 +177,9 @@ impl<S: Stream> Reader<'_, S> {
         {
             return Err(Error::Offline);
         }
+        let http11 = version == Some("HTTP/1.1");
         let status = code.parse::<u16>().map_err(|_| Error::Offline)?;
-        if !matches!(status, 200..=299 | 400..=599) {
+        if !matches!(status, 200..=299 | 400..=599) || (get.is_some() && status != 200) {
             return Err(Error::Offline);
         }
         let mut length = None;
@@ -182,33 +211,52 @@ impl<S: Stream> Reader<'_, S> {
                 }
                 length = Some(value.parse::<usize>().map_err(|_| Error::TooLarge)?);
             } else if name.eq_ignore_ascii_case("transfer-encoding") {
-                if length.is_some() || chunked || !value.eq_ignore_ascii_case("chunked") {
+                if !http11 || length.is_some() || chunked || !value.eq_ignore_ascii_case("chunked")
+                {
                     return Err(Error::Offline);
                 }
                 chunked = true;
-            } else if name.eq_ignore_ascii_case("content-encoding")
-                && !value.eq_ignore_ascii_case("identity")
+            } else if (name.eq_ignore_ascii_case("content-encoding")
+                && !value.eq_ignore_ascii_case("identity"))
+                || (get.is_some() && name.eq_ignore_ascii_case("content-range"))
             {
                 return Err(Error::Offline);
             }
         }
-        let mut body = Vec::new();
-        let capacity = length.unwrap_or(BODY_LIMIT);
-        if capacity > BODY_LIMIT {
+        let limit = get.as_ref().map_or(BODY_LIMIT, |g| g.limit());
+        if length.is_some_and(|n| n > limit) {
             return Err(Error::TooLarge);
         }
-        body.try_reserve_exact(capacity)
-            .map_err(|_| Error::TooLarge)?;
+        let mut remaining = limit;
+        let mut body = Vec::new();
+        let streaming = get.is_some();
+        if !streaming {
+            body.try_reserve_exact(length.unwrap_or(limit))
+                .map_err(|_| Error::TooLarge)?;
+        }
+        let mut collect = |data: &[u8]| {
+            body.extend_from_slice(data);
+            true
+        };
+        let sink: &mut dyn FnMut(&[u8]) -> bool = match get {
+            Some(g) => g.sink,
+            None => &mut collect,
+        };
         if let Some(n) = length {
-            self.append(&mut body, n)?;
+            self.append(sink, &mut remaining, n)?;
         } else if chunked {
+            // Allow ordinary chunking of large EPUBs without allocating
+            // per chunk. Reject a flood of tiny chunks or unbounded padding.
+            if streaming {
+                self.remaining = HEADER_LIMIT.max(limit / 128);
+            }
             loop {
                 let text = self.line(&mut line)?;
                 if text.is_empty() || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return Err(Error::Offline);
                 }
                 let size = usize::from_str_radix(text, 16).map_err(|_| Error::TooLarge)?;
-                self.append(&mut body, size)?;
+                self.append(sink, &mut remaining, size)?;
                 if !self.line(&mut line)?.is_empty() {
                     return Err(Error::Offline);
                 }
@@ -217,6 +265,9 @@ impl<S: Stream> Reader<'_, S> {
                 }
             }
         } else {
+            return Err(Error::Offline);
+        }
+        if streaming && (remaining == limit || self.start != self.end) {
             return Err(Error::Offline);
         }
         // Wire client only consumes the status and body. Never retain cookies.

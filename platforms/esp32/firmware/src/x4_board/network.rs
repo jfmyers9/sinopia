@@ -1,9 +1,11 @@
-//! One explicit KOReader progress request. No arbitrary URLs,
+//! Explicit KOReader progress and BookOrbit catalog requests. No arbitrary URLs,
 //! proxy, redirect, retry or ambient credentials. The worker owns all I/O.
 use sinopia_esp32::x4::connect::Networks;
 use sinopia_kosync::{Request, Response, TransportError as Error};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod catalog;
+pub(super) use catalog::catalog;
 mod http;
 mod operation;
 pub(super) use operation::with_operation;
@@ -60,11 +62,16 @@ impl<'a> Budget<'a> {
     }
 }
 
-struct Target<'a> {
+struct Target<'a, 'r> {
     host: &'a str,
     authority: &'a str,
     port: u16,
-    progress: Progress<'a>,
+    request: Payload<'r>,
+}
+
+enum Payload<'a> {
+    Progress(Progress<'a>),
+    Catalog(catalog::Get<'a>),
 }
 
 /// The worker checks the chosen service and confirmation. Validate once
@@ -79,15 +86,15 @@ struct Progress<'a> {
     put: Option<&'a [u8]>,
 }
 
-impl<'a> Progress<'a> {
-    fn target(self, origin: &'a str) -> Result<Target<'a>> {
+impl<'r> Payload<'r> {
+    fn target(self, origin: &str) -> Result<Target<'_, 'r>> {
         let (authority, host, port) =
             sinopia_esp32::x4::connect::parse_origin(origin).ok_or(Error::Offline)?;
         Ok(Target {
             host,
             authority,
             port,
-            progress: self,
+            request: self,
         })
     }
 }
