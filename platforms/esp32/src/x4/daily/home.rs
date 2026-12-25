@@ -51,7 +51,7 @@ const ONLINE: [(Rect, Action); 6] = [
 pub(super) struct Home {
     pub(super) online: bool,
     has_book: bool,
-    cover: Option<Frame>,
+    cover: Option<alloc::rc::Rc<Frame>>,
     focus: usize,
 }
 
@@ -66,7 +66,7 @@ impl Home {
         }
     }
 
-    pub(super) fn with_cover(mut self, cover: Option<Frame>) -> Self {
+    pub(super) fn with_cover(mut self, cover: Option<alloc::rc::Rc<Frame>>) -> Self {
         self.cover = cover.filter(|image| {
             self.has_book
                 && (image.width(), image.height(), image.format()) == (144, 224, PixelFormat::Mono1)

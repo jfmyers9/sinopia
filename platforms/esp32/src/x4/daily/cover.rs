@@ -1,6 +1,6 @@
 //! Optional, on-demand cover art. Read only the active publication and
 //! retain a single 4,032-byte thumbnail, never an open file or full JPEG.
-use alloc::vec::Vec;
+use alloc::{rc::Rc, vec::Vec};
 use sinopia_core::{BookId, Frame, PixelFormat, TextReader};
 use std::path::Path;
 use zune_jpeg::{
@@ -17,7 +17,7 @@ const MAX_PIXELS: usize = 1_280_000;
 #[derive(Default)]
 pub(super) struct Cache {
     key: Option<(BookId, u32)>,
-    thumbnail: Option<Frame>,
+    thumbnail: Option<Rc<Frame>>,
 }
 
 fn empty() -> Option<Frame> {
@@ -30,7 +30,7 @@ impl Cache {
         reader: &TextReader<'_>,
         path: &Path,
         available: bool,
-    ) -> Option<Frame> {
+    ) -> Option<Rc<Frame>> {
         let key = (
             reader.book_id(),
             crc32fast::hash(path.as_os_str().as_encoded_bytes()),
@@ -41,18 +41,15 @@ impl Cache {
             if !available {
                 return None;
             }
-            self.thumbnail = reader.cover_jpeg(MAX_JPEG).and_then(|bytes| decode(&bytes));
+            self.thumbnail = reader
+                .cover_jpeg(MAX_JPEG)
+                .and_then(|bytes| decode(&bytes))
+                .map(Rc::new);
             self.key = Some(key);
         }
-        let saved = self.thumbnail.as_ref()?;
-        let mut result = empty()?;
-        for (row, data) in result
-            .rows_mut()
-            .zip(saved.pixels().chunks_exact(saved.stride()))
-        {
-            row.copy_from_slice(data);
-        }
-        Some(result)
+        // The overlay borrows the same immutable pixels through a shared
+        // handle. Re-entering Home allocates no second thumbnail.
+        self.thumbnail.clone()
     }
 }
 
@@ -177,8 +174,13 @@ mod tests {
         let mut cache = Cache::default();
         let path = Path::new("test.epub");
         assert!(cache.get(&reader, path, false).is_none());
-        assert!(cache.get(&reader, path, true).is_some());
-        assert!(cache.get(&reader, path, false).is_some());
+        let cover = cache.get(&reader, path, true).unwrap();
+        for _ in 0..50 {
+            let redraw = cache.get(&reader, path, false).unwrap();
+            assert!(Rc::ptr_eq(&cover, &redraw));
+            assert_eq!(Rc::strong_count(&cover), 3);
+        }
+        assert_eq!(Rc::strong_count(&cover), 2);
         let art = decode(&bytes).unwrap();
         assert_eq!(art.pixels().len(), 4032);
         let white = |row: usize| (0..144).filter(|x| art.gray_at(*x, row) > 0).count();

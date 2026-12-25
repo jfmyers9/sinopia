@@ -571,11 +571,17 @@ impl<'a> Reader<'a> {
         let result = self.dispatch(panel, input, host);
         #[cfg(feature = "catalog")]
         if result.is_err()
-            && let Some(View::Catalog(_)) = self.overlay.as_ref().map(|o| &o.view)
-            && let Some(worker) = host.reviewer()
+            && let Some(overlay) = &mut self.overlay
+            && matches!(overlay.view, View::Catalog(_))
         {
-            worker.cancel();
-            self.overlay = None;
+            if let Some(worker) = host.reviewer() {
+                worker.cancel();
+            }
+            // Drop credentials, paths and stale controls even on a rejected
+            // refresh. Keep the overlay until a safe return to Home. The
+            // underlying book is suspended and a cold shelf has no page.
+            overlay.view = View::Warning("Catalog closed");
+            overlay.frame.clear();
         }
         // A rejected approval, wait screen or transfer choice must not
         // strand a job or leave a detached review available for retry.

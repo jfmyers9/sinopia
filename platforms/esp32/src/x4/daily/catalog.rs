@@ -12,6 +12,9 @@ use sinopia_core::Input as Key;
 pub use sinopia_reader::opds::catalog::{Entry, parse};
 use std::io;
 
+#[cfg(all(test, not(target_os = "espidf")))]
+mod tests;
+
 const ROOT: &str = "/api/v1/opds";
 const ROWS: usize = 4;
 const DEPTH: usize = 12;
@@ -228,10 +231,15 @@ impl Reader<'_> {
         let View::Catalog(browser) = &mut overlay.view else {
             unreachable!()
         };
-        if !epub {
-            browser.history.push(path.clone());
-        }
         browser.entries = Vec::new();
+        if !epub {
+            // History preallocates DEPTH entries. Allocate path bytes only
+            // after releasing the old feed and fail before starting I/O.
+            let mut saved = String::new();
+            saved.try_reserve_exact(path.len())?;
+            saved.push_str(&path);
+            browser.history.push(saved);
+        }
         browser.focus = 0;
         browser.top = 0;
         browser.mode = Mode::Waiting(review::Pending::new(None, event), epub);

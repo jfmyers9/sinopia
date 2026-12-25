@@ -266,7 +266,9 @@ fn cover() -> Frame {
 fn cover_is_copied_exactly_and_redraws_keep_title_and_author_outside_it() {
     let cover = cover();
     let data = cover.pixels().as_ptr();
-    let home = Home::new(true).with_cover(Some(cover)).connected(true);
+    let home = Home::new(true)
+        .with_cover(Some(cover.into()))
+        .connected(true);
     assert_eq!(home.cover.as_ref().unwrap().pixels().as_ptr(), data);
     let mut f = frame();
     let long = "À la mer, l’été ".repeat(10_000);
@@ -303,7 +305,7 @@ fn incompatible_art_and_unavailable_metadata_use_jacket_without_generated_filena
     Home::new(true).draw(&mut f, None, 0, 0, None).unwrap();
     let blank = f.pixels().to_vec();
     for art in [frame(), Frame::new(144, 224, 144 * 224).unwrap()] {
-        let home = Home::new(true).with_cover(Some(art));
+        let home = Home::new(true).with_cover(Some(art.into()));
         assert!(home.cover.is_none());
         for title in ["a23456789abcdeff", "a23456789abcdeff.epub"] {
             home.draw(&mut f, Some(title), 0, 0, None).unwrap();
@@ -312,5 +314,10 @@ fn incompatible_art_and_unavailable_metadata_use_jacket_without_generated_filena
         home.draw(&mut f, None, 0, 0, Some("Author")).unwrap();
         assert!(f.pixels() != blank);
     }
-    assert!(Home::new(false).with_cover(Some(cover())).cover.is_none());
+    assert!(
+        Home::new(false)
+            .with_cover(Some(cover().into()))
+            .cover
+            .is_none()
+    );
 }

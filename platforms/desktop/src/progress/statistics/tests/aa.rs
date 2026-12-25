@@ -221,13 +221,19 @@ fn touch_turn_aa_statistics_and_exit_keep_one_saved_passage() {
     assert_eq!(view.touch(Tap(240, 400), &frame), Change::Opened);
     view.draw(&mut frame);
     // The same edge tap and a swipe must never reach the page under Aa.
-    for miss in [Tap(470, 400), Swipe(Left), Hold(100, 200)] {
+    for miss in [
+        Tap(470, 400),
+        Tap(380, 328),
+        Tap(240, 472),
+        Swipe(Left),
+        Hold(100, 200),
+    ] {
         assert_eq!(view.touch(miss, &frame), Change::None);
     }
     // Target the face, then Apply directly, skipping the intervening rows.
-    assert_eq!(view.touch(Tap(380, 328), &frame), Change::Redraw);
+    assert_eq!(view.touch(Tap(380, 352), &frame), Change::Redraw);
     f.seconds.set(66);
-    assert_eq!(view.touch(Tap(240, 472), &frame), Change::Reflow);
+    assert_eq!(view.touch(Tap(240, 496), &frame), Change::Reflow);
     let sans = TypeSettings { font: 1, ..serif };
     assert_eq!(catalog.applied.get(), Some((book, sans)));
     assert_eq!(view.screen.anchor(), anchor);
@@ -257,9 +263,9 @@ fn touch_turn_aa_statistics_and_exit_keep_one_saved_passage() {
 
     f.seconds.set(104);
     assert_eq!(view.touch(Tap(240, 400), &frame), Change::Opened);
-    assert_eq!(view.touch(Tap(380, 280), &frame), Change::Redraw);
+    assert_eq!(view.touch(Tap(380, 304), &frame), Change::Redraw);
     f.seconds.set(120);
-    assert_eq!(view.touch(Tap(240, 520), &frame), Change::Closed);
+    assert_eq!(view.touch(Tap(240, 544), &frame), Change::Closed);
     assert_eq!(view.screen.settings(), sans);
     f.seconds.set(121);
     assert_eq!(view.touch(Tap(240, 790), &frame), Change::Exit);

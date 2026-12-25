@@ -97,10 +97,10 @@ fn turn_cancel_apply_and_restore_the_same_passage() {
             Swipe(Left),
             Tap(2 * x - 1, y),
             Hold(x, y),
-            Tap(x - 80, y - 96), // smaller
+            Tap(x - 96, y - 96), // smaller
             Tap(x, y + 144),     // cancel
             Tap(x, y),
-            Tap(x + 80, y - 96), // larger
+            Tap(x + 96, y - 96), // larger
             Tap(x, y + 96),      // apply
         ];
         run(device, root.path(), &mut panel, keys.into_iter().map(Touch)).unwrap();
@@ -138,7 +138,7 @@ fn rejected_touch_turn_and_reflow_do_not_publish_unseen_changes() {
         let position = state.join(POSITION);
         for (after, keys) in [
             (2, vec![Swipe(Left), Swipe(Left)]),
-            (3, vec![Tap(x, y), Tap(x + 80, y - 96), Tap(x, y + 96)]),
+            (3, vec![Tap(x, y), Tap(x + 96, y - 96), Tap(x, y + 96)]),
         ] {
             let mut panel = Panel::new(device);
             panel.fail_at = Some(after);
