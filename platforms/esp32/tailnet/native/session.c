@@ -1,8 +1,9 @@
 // One owner, the Rust review worker. No station socket, DNS lookup of
-// the BookOrbit name, auth key, NVS initialization or retry on the LAN.
+// the BookOrbit name, auth key or retry on the LAN.
 #include "microlink_internal.h"
 #include "esp_crt_bundle.h"
 #include "esp_idf_version.h"
+#include "esp_heap_caps.h"
 #include "esp_tls.h"
 #include "lwip/netif.h"
 #include "lwip/sockets.h"
@@ -44,6 +45,11 @@ typedef struct {
 // Worker is serialized by the station guard. A timed-out stop can leave
 // tasks exiting. Refuse another client until a clean boot.
 static bool quarantine;
+
+extern esp_err_t sinopia_identity_forget(void);
+int sinopia_ml_forget(void) {
+    return !quarantine && sinopia_identity_forget() == ESP_OK ? 0 : -1;
+}
 
 int sinopia_ml_close(void *ctx) {
     session_t *s = ctx;
@@ -125,11 +131,34 @@ int sinopia_ml_connect(void *ctx, uint32_t peer, uint16_t port, const char *name
         s->requested = true;
     }
     if (!s->tls && !ml_wg_mgr_peer_is_up(s->ml, peer)) return 0;
-    if (!route(s)) return -1;
-    if (!s->tls && !(s->tls = esp_tls_init())) return -1;
+    if (!route(s)) {
+        puts("X4 tunnel route-failed");
+        return -1;
+    }
+    if (!s->tls) {
+        const unsigned caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+        printf("X4 tunnel route-ready free=%u largest=%u\n",
+               (unsigned)heap_caps_get_free_size(caps),
+               (unsigned)heap_caps_get_largest_free_block(caps));
+        if (!(s->tls = esp_tls_init())) {
+            puts("X4 tunnel tls-allocation-failed");
+            return -2;
+        }
+    }
     esp_tls_cfg_t cfg = tls_config(&s->iface, name);
     int result = connect_step(peer, port, &cfg, s->tls);
+    if (result < 0) {
+        // Only numeric SDK codes, never names, addresses or certificates.
+        esp_tls_error_handle_t error = NULL;
+        int detail = 0, flags = 0;
+        esp_err_t code = ESP_FAIL;
+        if (esp_tls_get_error_handle(s->tls, &error) == ESP_OK && error)
+            code = esp_tls_get_and_clear_last_error(error, &detail, &flags);
+        printf("X4 tunnel connect-failed code=%d detail=%d flags=%d\n", code, detail, flags);
+        return flags ? -3 : -2;
+    }
     s->verified = result == 1;
+    if (s->verified) puts("X4 tunnel tls-ready");
     return result;
 }
 

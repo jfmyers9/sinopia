@@ -514,6 +514,15 @@ impl<'a> Reader<'a> {
                     host.reviewer().ok_or("missing Wi-Fi scanner")?.cancel();
                 }
                 let check = match action {
+                    Action::ForgetTailnet => {
+                        form.message =
+                            Some(if host.reviewer().is_some_and(|w| w.forget_tailnet()) {
+                                "Signed out of Tailscale on this reader."
+                            } else {
+                                "Sign-out failed. Restart and retry."
+                            });
+                        return self.redraw(panel);
+                    }
                     Action::Scan => {
                         self.redraw(panel)?;
                         if host.reviewer().is_some_and(|w| w.start_scan().is_ok()) {
@@ -595,6 +604,7 @@ impl<'a> Reader<'a> {
                         } else {
                             connect::Form::default()
                         };
+                        form.persistent_tailnet = worker.persistent_tailnet();
                         super::profile::restore(self.root, &mut form, worker.profile_device());
                         if worker.discovery() {
                             form.enable_discovery();

@@ -167,3 +167,11 @@ pub(super) fn get(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> 
     crate::memory::checkpoint("sync-response");
     response
 }
+
+#[cfg(feature = "x4-tailnet")]
+pub(super) fn forget_tailnet() -> bool {
+    let Ok(_guard) = EXCLUSIVE.try_lock() else {
+        return false;
+    };
+    super::native::forget()
+}

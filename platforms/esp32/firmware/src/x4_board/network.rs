@@ -24,6 +24,8 @@ pub(super) enum Stage {
     Clock,
     #[cfg(feature = "x4-tailnet")]
     Peer,
+    #[cfg(feature = "x4-tailnet")]
+    Tailnet(sinopia_esp32::x4::daily::Outcome),
 }
 
 pub(super) struct Budget<'a> {
@@ -258,11 +260,33 @@ pub(super) fn fetch_tailnet(
                     .ok_or(Error::Offline)?,
             };
             let peer = pin.validate(&target)?;
+            budget
+                .stage
+                .set(Stage::Tailnet(sinopia_esp32::x4::daily::Outcome::Tunnel));
+            let reply = pin.exchange(&mut provider, peer, &target, budget)?;
             budget.stage.set(Stage::Network);
-            pin.exchange(&mut provider, peer, &target, budget)
+            println!("X4 tunnel response status={}", reply.status);
+            Ok(reply)
         })();
         // Always stop the tunnel before releasing the station.
-        provider.close()?;
+        provider.close().inspect_err(|_| {
+            println!("X4 tunnel stop-failed");
+            budget.stage.set(Stage::Tailnet(
+                sinopia_esp32::x4::daily::Outcome::Disconnect,
+            ));
+        })?;
         result
     })
+}
+
+#[cfg(feature = "x4-tailnet")]
+pub(super) fn forget_tailnet() -> bool {
+    #[cfg(not(test))]
+    {
+        idf::forget_tailnet()
+    }
+    #[cfg(test)]
+    {
+        native::forget()
+    }
 }

@@ -2,6 +2,7 @@
 //! Rust buffers and must return promptly on pending I/O. Only close may
 //! block on task termination, with a native timeout.
 use super::{Budget, Duration, Error, Instant, Result, http::Stream, tunnel::Provider};
+use sinopia_esp32::x4::daily::Outcome;
 use std::{
     ffi::{CStr, c_char, c_int, c_void},
     net::SocketAddrV4,
@@ -9,6 +10,8 @@ use std::{
 };
 
 unsafe extern "C" {
+    fn sinopia_ml_forget() -> c_int;
+    fn sinopia_ml_storage_failed() -> c_int;
     fn sinopia_ml_open(name: *const c_char) -> *mut c_void;
     fn sinopia_ml_resolve(ctx: *mut c_void, out: *mut c_char, cap: usize) -> u32;
     fn sinopia_ml_poll(ctx: *mut c_void, url: *mut c_char, cap: usize) -> c_int;
@@ -22,6 +25,12 @@ unsafe extern "C" {
     fn sinopia_ml_write(ctx: *mut c_void, data: *const u8, len: usize) -> c_int;
     fn sinopia_ml_read(ctx: *mut c_void, data: *mut u8, len: usize) -> c_int;
     fn sinopia_ml_close(ctx: *mut c_void) -> c_int;
+}
+
+pub(super) fn forget() -> bool {
+    // SAFETY: Called under the station guard, with no live worker. The C
+    // adapter also refuses after a client stop timeout.
+    unsafe { sinopia_ml_forget() == 0 }
 }
 
 pub(super) const APPROVAL: Duration = Duration::from_secs(180);
@@ -117,12 +126,23 @@ impl<'a> Native<'a> {
         if !self.ctx.is_null() || query.len() >= self.name.len() || query.contains('\0') {
             return Err(Error::Offline);
         }
+        self.budget
+            .stage
+            .set(super::Stage::Tailnet(Outcome::TailnetLogin));
         self.name[..query.len()].copy_from_slice(query.as_bytes());
         self.name[query.len()] = 0;
         // SAFETY: The bridge copies the NUL-terminated query before returning.
         self.ctx = unsafe { sinopia_ml_open(self.name.as_ptr().cast()) };
         if self.ctx.is_null() {
-            println!("X4 tailnet start-failed");
+            // SAFETY: The same exclusive worker made the preceding open.
+            if unsafe { sinopia_ml_storage_failed() } != 0 {
+                self.budget
+                    .stage
+                    .set(super::Stage::Tailnet(Outcome::Identity));
+                println!("X4 tailnet storage-failed");
+            } else {
+                println!("X4 tailnet start-failed");
+            }
             return Err(Error::Offline);
         }
         println!("X4 tailnet started");
@@ -181,7 +201,17 @@ impl Provider for Native<'_> {
                 0 => self.wait()?,
                 1 => {
                     self.peer = Some(peer);
+                    budget.stage.set(super::Stage::Tailnet(Outcome::Transfer));
                     return budget.check();
+                }
+                code @ (-2 | -3) => {
+                    let reason = if code == -3 {
+                        Outcome::Certificate
+                    } else {
+                        Outcome::SecureConnection
+                    };
+                    budget.stage.set(super::Stage::Tailnet(reason));
+                    return Err(Error::Offline);
                 }
                 _ => return Err(Error::Offline),
             }

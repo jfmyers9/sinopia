@@ -9,7 +9,15 @@ use std::io;
 
 pub(super) fn paint(form: &Form, frame: &mut Frame) -> io::Result<()> {
     let mut page = Page::new(frame).map_err(io::Error::other)?;
-    if let Some(picker) = &form.picker {
+    if let Some(confirm) = form.signing_out {
+        page.center(240, 110, 34, "Tailscale")?;
+        page.center(240, 202, 23, "This reader remembers approval.")?;
+        page.center(240, 260, 22, "Sign out to remove its local identity.")?;
+        page.center(240, 300, 22, "The next check needs approval.")?;
+        page.center(240, 357, 22, "Saved passwords stay on the card.")?;
+        page.button(super::KEEP, "Back", 25, !confirm)?;
+        page.button(super::FORGET, "Sign out", 25, confirm)
+    } else if let Some(picker) = &form.picker {
         page.networks(picker)
     } else if let Some(editor) = &form.edit {
         page.editor(form.focus, editor, form.message, form.tailnet)
@@ -148,13 +156,24 @@ impl<'a> Page<'a> {
 
     fn summary(&mut self, form: &Form) -> io::Result<()> {
         self.left(20, 34, 34, "KOReader Sync")?;
-        self.center(374, 34, 22, "Read-only check")?;
-        self.outline(Rect(288, 12, 172, 44));
+        if form.persistent_tailnet {
+            self.button(
+                target(super::TAILNET),
+                "Tailscale",
+                24,
+                form.focus == super::TAILNET,
+            )?;
+        } else {
+            self.center(374, 34, 22, "Read-only check")?;
+            self.outline(Rect(288, 12, 172, 44));
+        }
         self.left(
             21,
             75,
             22,
-            if form.tailnet {
+            if form.persistent_tailnet {
+                "Read-only · Remembers Tailscale login"
+            } else if form.tailnet {
                 "Wi-Fi + Tailscale · Private route only"
             } else {
                 "Wi-Fi only · Tailscale unavailable"

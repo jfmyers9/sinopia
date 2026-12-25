@@ -131,6 +131,12 @@ def verify(build):
                 if b"SINOPIA ROUTE FAIL" in data or b"Guru Meditation" in data:
                     break
                 if b"SINOPIA ROUTE PASS" in data:
+                    if b"PROBE refused enrollment with full storage" not in data:
+                        raise SystemExit("Missing NVS capacity check")
+                    print("QEMU refused enrollment with full storage")
+                    if b"PROBE identity reboot, isolation, corruption and forget passed" not in data:
+                        raise SystemExit("Missing NVS reboot check")
+                    print("QEMU identity reboot, isolation, corruption and forget passed")
                     memory(data)
                     check_tls(data)
                     print(f"QEMU route guards passed, standalone image {(build / app).stat().st_size} bytes")

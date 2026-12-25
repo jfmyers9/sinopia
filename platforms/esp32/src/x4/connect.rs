@@ -21,6 +21,7 @@ pub enum Action {
     Redraw,
     Close,
     Scan,
+    ForgetTailnet,
     /// Test the network using only the first two fields. No sync or time change.
     Wifi,
     /// Request a read-only comparison with the selected provider.
@@ -42,6 +43,9 @@ const PROVIDER: usize = 6;
 const CANCEL: usize = 7;
 const WIFI: usize = 8;
 const CHECK: usize = 9;
+const TAILNET: usize = 10;
+const KEEP: Rect = Rect(30, 440, 420, 74);
+const FORGET: Rect = Rect(30, 542, 420, 74);
 const MEMORY_ERROR: &str = "Low memory. Cancel and try again.";
 
 fn secret(index: usize) -> bool {
@@ -83,6 +87,8 @@ pub struct Form {
     pub(super) save_passwords: bool,
     recalled: [bool; 5],
     tailnet: bool,
+    pub(super) persistent_tailnet: bool,
+    signing_out: Option<bool>,
     discovery: bool,
     picker: Option<scan::Picker>,
     focus: usize,
@@ -114,6 +120,7 @@ fn target(index: usize) -> Rect {
         CANCEL => Rect(20, 672, 104, 64),
         WIFI => Rect(132, 672, 132, 64),
         CHECK => Rect(272, 672, 188, 64),
+        TAILNET => Rect(288, 6, 172, 56),
         _ => Rect(20, 98 + index * 90, 440, 80),
     }
 }
@@ -140,6 +147,7 @@ impl Form {
     pub fn restore(&mut self, ssid: &str, origin: &str, user: &str, bookorbit: bool) -> bool {
         let mut next = Self {
             tailnet: self.tailnet,
+            persistent_tailnet: self.persistent_tailnet,
             discovery: self.discovery,
             can_save_passwords: self.can_save_passwords,
             standard: !bookorbit,
@@ -170,6 +178,7 @@ impl Form {
         let [ssid, wifi, server, user, sync] = fields;
         let mut next = Self {
             tailnet: self.tailnet,
+            persistent_tailnet: self.persistent_tailnet,
             discovery: self.discovery,
             can_save_passwords: self.can_save_passwords,
             ..Self::default()
@@ -236,6 +245,30 @@ impl Form {
         if event == Event::Sleep {
             return self.close();
         }
+        if let Some(confirm) = self.signing_out {
+            let forget = match event {
+                Event::Button(Button::HoldMiddle) => false,
+                Event::Button(Button::Middle) => confirm,
+                Event::Touch(Gesture::Tap(x, y)) if KEEP.hit(x, y) => false,
+                Event::Touch(Gesture::Tap(x, y)) if FORGET.hit(x, y) => true,
+                Event::Button(Button::Page(key)) => {
+                    self.signing_out = Some(key == Input::Next);
+                    return Action::Redraw;
+                }
+                _ => return Action::None,
+            };
+            self.signing_out = None;
+            return if forget {
+                Action::ForgetTailnet
+            } else {
+                Action::Redraw
+            };
+        }
+        let last = if self.persistent_tailnet {
+            TAILNET
+        } else {
+            CHECK
+        };
         if self.picker.is_some() {
             return self.choose(event);
         }
@@ -248,7 +281,7 @@ impl Form {
             Event::Button(Button::Middle) => self.activate(self.focus),
             Event::Button(Button::Page(key)) => {
                 let next = match key {
-                    Input::Next => (self.focus + 1).min(CHECK),
+                    Input::Next => (self.focus + 1).min(last),
                     Input::Previous => self.focus.saturating_sub(1),
                 };
                 if next == self.focus {
@@ -258,7 +291,7 @@ impl Form {
                 self.message = None;
                 Action::Redraw
             }
-            Event::Touch(Gesture::Tap(x, y)) => (0..=CHECK)
+            Event::Touch(Gesture::Tap(x, y)) => (0..=last)
                 .find(|&i| target(i).hit(x, y))
                 .map_or(Action::None, |i| self.activate(i)),
             _ => Action::None,
@@ -268,6 +301,7 @@ impl Form {
     fn close(&mut self) -> Action {
         *self = Self {
             tailnet: self.tailnet,
+            persistent_tailnet: self.persistent_tailnet,
             discovery: self.discovery,
             ..Self::default()
         };
@@ -295,6 +329,11 @@ impl Form {
                         self.message = Some("Provider changed. Enter sync password.");
                     }
                 }
+                Action::Redraw
+            }
+            TAILNET if self.persistent_tailnet => {
+                self.focus = TAILNET;
+                self.signing_out = Some(false);
                 Action::Redraw
             }
             CANCEL => self.close(),

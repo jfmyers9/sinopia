@@ -10,6 +10,32 @@ HERE = Path(__file__).resolve().parent
 FIRMWARE = HERE.parent / "firmware"
 
 
+def isolate_identity(dest):
+    """Only the temporary copy may use the reader's identity adapter."""
+    client = dest / "src/microlink.c"
+    source = client.read_text()
+    start = source.index("static esp_err_t load_or_generate_keys(")
+    end = source.index("static void *cjson_psram_malloc", start)
+    reset = source.index("esp_err_t microlink_factory_reset(void)", end)
+    tasks = source.index("/* ===", reset)
+    cache = "    /* Initialize peer NVS cache */\n    ml_peer_nvs_init();"
+    if source.count(cache) != 1:
+        raise SystemExit("Review upstream peer storage")
+    source = (source[:start] + '#include "sinopia_identity.h"\n\n' + source[end:reset]
+              + "esp_err_t microlink_factory_reset(void) { return ESP_ERR_NOT_SUPPORTED; }\n\n"
+              + source[tasks:]).replace(cache, "    /* Always obtain a fresh authorized map. */")
+    if "nvs_open(" in source or "ml_peer_nvs_init();" in source:
+        raise SystemExit("Unexpected upstream NVS access")
+    shutil.copyfile(HERE / "native/identity.h", client.with_name("sinopia_identity.h"))
+    client.write_text(source)
+    clock = dest / "components/wireguard_lwip/src/wireguard-platform-esp32.c"
+    text = clock.read_text()
+    ns = '#define WG_TS_NVS_NAMESPACE     "ml_wg"'
+    if text.count(ns) != 1:
+        raise SystemExit("Review upstream handshake clock storage")
+    clock.write_text(text.replace(ns, '#define WG_TS_NVS_NAMESPACE     "sinopia_ts"'))
+
+
 def stage(source, tmp):
     git = ["git", "-C", source]
     component = "components/microlink"
@@ -19,6 +45,7 @@ def stage(source, tmp):
         raise SystemExit("Expected a clean pinned MicroLink checkout")
     dest = tmp / "microlink"
     shutil.copytree(source / component, dest)
+    isolate_identity(dest)
     # Upstream inserts the netif manually. Reserve a distinct lwIP index
     # on its TCP/IP thread before publication. Recheck at each TLS step.
     manager = dest / "src/ml_wg_mgr.c"

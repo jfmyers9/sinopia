@@ -677,3 +677,36 @@ fn recalled_passwords_are_replace_only_and_bound_to_the_original_destination() {
     assert_eq!(f.fields().4, "new");
     assert!(!f.recalled[4]);
 }
+
+#[test]
+fn tailnet_sign_out_requires_confirmation_and_keeps_saved_settings() {
+    let menu = tap(370, 34);
+    let forget = tap(240, 580);
+    assert_eq!(Form::tailnet().input(menu), Action::None);
+    let mut f = Form::tailnet();
+    f.persistent_tailnet = true;
+    f.can_save_passwords = true;
+    assert!(f.recall(
+        ["demo", "password", "https://reader", "user", "fixture"],
+        true
+    ));
+    assert_eq!(f.focus, CHECK);
+    advance(&mut f, NEXT);
+    f.draw(&mut frame()).unwrap();
+    advance(&mut f, SELECT);
+    f.draw(&mut frame()).unwrap();
+    advance(&mut f, SELECT);
+    assert!(f.signing_out.is_none());
+    advance(&mut f, SELECT);
+    advance(&mut f, NEXT);
+    assert_eq!(f.input(SELECT), Action::ForgetTailnet);
+    assert!(f.signing_out.is_none());
+    advance(&mut f, menu);
+    assert_eq!(f.input(forget), Action::ForgetTailnet);
+    assert!(f.save_passwords && f.recalled[1] && f.recalled[4]);
+    assert_eq!(f.fields().1, "password");
+    assert_eq!(f.fields().4, "fixture");
+    advance(&mut f, menu);
+    assert_eq!(f.input(Event::Sleep), Action::Close);
+    assert!(f.signing_out.is_none());
+}

@@ -33,6 +33,8 @@ pub(super) fn exchange(
         bytes = &bytes[n..];
     }
     drop(message);
+    #[cfg(feature = "x4-tailnet")]
+    println!("X4 tunnel request-sent");
     let mut reader = Reader {
         stream,
         budget,

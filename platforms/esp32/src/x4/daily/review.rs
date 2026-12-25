@@ -22,6 +22,13 @@ pub enum Outcome {
     Credentials,
     Clock,
     Peer,
+    TailnetLogin,
+    Tunnel,
+    SecureConnection,
+    Certificate,
+    Transfer,
+    Disconnect,
+    Identity,
     Unavailable,
     Timeout,
     InvalidReply,
@@ -35,6 +42,12 @@ pub trait Reviewer {
         None
     }
 
+    fn persistent_tailnet(&self) -> bool {
+        false
+    }
+    fn forget_tailnet(&mut self) -> bool {
+        false
+    }
     /// Discovery never receives a form, credentials or book handle.
     fn discovery(&self) -> bool {
         false
@@ -82,6 +95,13 @@ pub(super) fn correction(result: Outcome) -> Option<&'static str> {
         Credentials => "Sign-in failed. Check your sync login.",
         Clock => "Time sync failed. Retry Check progress.",
         Peer => "No Tailscale match. Check server name.",
+        Identity => "Cannot save Tailscale identity.",
+        TailnetLogin => "Tailscale sign-in failed. Try again.",
+        Tunnel => "Tailscale found server. Route failed.",
+        SecureConnection => "Server found. HTTPS connection failed.",
+        Certificate => "Server certificate not trusted.",
+        Transfer => "HTTPS connected. Progress check failed.",
+        Disconnect => "Tailscale could not stop. Restart.",
         Unavailable => "Connection failed. Check Wi-Fi and server.",
         Timeout => "Timed out. Check the network and retry.",
         InvalidReply => "Unexpected reply. Check the provider.",
@@ -104,6 +124,13 @@ pub(super) fn notice(frame: &mut Frame, result: Option<Outcome>) -> Result<()> {
         Some(Credentials) => ("Sign-in failed", "Check login"),
         Some(Clock) => ("Time sync failed", "Try again later"),
         Some(Peer) => ("No match", "Check server"),
+        Some(Identity) => ("Tailscale", "Storage error"),
+        Some(TailnetLogin) => ("Tailscale", "Sign-in failed"),
+        Some(Tunnel) => ("Tailscale", "Route failed"),
+        Some(SecureConnection) => ("HTTPS failed", "Check server"),
+        Some(Certificate) => ("HTTPS failed", "Untrusted server"),
+        Some(Transfer) => ("Check failed", "Transfer failed"),
+        Some(Disconnect) => ("Tailscale", "Restart reader"),
         Some(Unavailable) => ("No connection", "Check network"),
         Some(Timeout) => ("Timed out", "Try again later"),
         Some(InvalidReply) => ("Check failed", "Invalid response"),

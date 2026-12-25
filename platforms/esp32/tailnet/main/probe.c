@@ -122,7 +122,7 @@ static void sample(const char *phase) {
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
 
-// Disposable QEMU only. No NVS initialization, auth key, Wi-Fi driver or
+// Disposable QEMU NVS only. No auth key, Wi-Fi driver or
 // uplink. Exercise cancellation while waiting for connectivity.
 static bool offline_cycle(void) {
     microlink_config_t cfg = {.device_name = "sinopia-qemu", .max_peers = 4};
@@ -141,8 +141,11 @@ static bool offline_cycle(void) {
     return started && offline;
 }
 
+#include "identity_test.h"
+
 void app_main(void) {
     bool ok = check() && bind_check() && esp_event_loop_create_default() == ESP_OK;
+    if (ok) ok = identity_check();
     for (int i = 0; ok && i < 10; ++i) ok = offline_cycle();
     if (ok) ok = peer_check() && login_check() && tls_check();
     puts(ok ? "SINOPIA ROUTE PASS" : "SINOPIA ROUTE FAIL");

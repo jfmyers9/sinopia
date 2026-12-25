@@ -34,10 +34,25 @@ covers the round 28 experimental firmware. Seeing **Current time** or
 6. Choose **Resume reading** after the comparison. If a check fails,
    correct the setup details and retry or cancel to read
    offline. Use the same EPUB edition on both readers.
-7. Remove the temporary device from the Tailscale administration console
-   after the trial, including after a failed check if approval succeeded.
-   The client releases its identity after each check. Another check can
-   require a fresh approval.
+
+## Tailscale sign-in
+
+On builds with a **Tailscale** button at the top of setup, the reader
+keeps its own device identity across checks and restarts, even if the
+BookOrbit request fails. The earlier trial used a temporary identity.
+Expect to approve the new device once. Leave it authorized for subsequent
+checks. Expiry or removal may require another sign-in. Every comparison
+still needs a live authorized peer map. Wi-Fi shuts down between checks.
+
+**KOReader Sync → Tailscale → Sign out** removes this reader's local
+identity after confirmation. It leaves saved Wi-Fi and sync settings
+alone. Remove the device in the Tailscale admin console to revoke access
+remotely, especially if you lose the reader.
+
+The reader saves its Tailscale keys and handshake timestamp in a separate
+namespace in internal flash. On an unlocked, unencrypted X4 Pro, someone
+with flash access could copy those keys. Replacing the app alone leaves
+the identity in place. **Remember** controls only the SD card settings.
 
 ## What the reader remembers
 

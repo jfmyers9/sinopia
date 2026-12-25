@@ -38,13 +38,33 @@ map on the coordination task, before hostname truncation and queueing.
 The verifier stages the same changes. The original checkout stays unchanged. The ELF goes
 under `platforms/esp32/firmware/target/tailnet/xtensa-esp32s3-espidf/release/`.
 No enrollment key, Wi-Fi configuration or service credential belongs
-in the build. The firmware uses RAM for the station and leaves NVS
-uninitialized. The default SDK logs and provider management services
-are disabled. The Rust worker owns one client and releases it before
+in the build. The firmware uses RAM for the station. The default SDK logs
+and provider management services are disabled. The Rust worker owns one
+client and releases it before
 shutting down Wi-Fi. A stop timeout blocks new clients until reboot.
+
+The [identity adapter](native/identity.h) uses only the `sinopia_ts`
+namespace in the shared NVS partition. Before contacting the coordinator
+it loads or creates a versioned machine, node and discovery key record.
+New keys must commit and read back successfully. Storage errors stop
+enrollment. No partition erase or factory reset is attempted. NVS can
+move pages during maintenance. The WireGuard timestamp floor uses the same
+namespace. The build disables the provider's persistent peer cache.
+Each check still obtains a new map and verifies the selected peer.
+See [local sign-out and storage risks](../x4-networking.md#tailscale-sign-in).
+
+The native profile uses the SDK's default allocator for TLS so allocations
+over 4 KiB can use PSRAM. The serial diagnostics report route readiness,
+free and largest internal blocks, numeric TLS errors, request completion,
+HTTP status and shutdown failure. Keep logs private. Do not log hostnames,
+authorization links, credentials or responses.
 
 ## What passes
 
+* The [NVS fixture](main/identity_test.h) restarts the emulated board,
+  compares all three public keys and checks the handshake timestamp.
+  It exercises full storage, malformed state, sign-out, replacement identity and
+  preservation of a sentinel in a separate namespace.
 * [Synthetic maps](main/peer_test.h) exercise full and short names,
   a peer after the first four entries, ambiguity, removal, expiry and
   non-tailnet addresses. Resolution takes one pass through an already

@@ -22,6 +22,9 @@ const REPLY: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
 enum Fault {
     #[default]
     None,
+    Recalled,
+    Certificate,
+    Secure,
     Open,
     Denied,
     Missing,
@@ -92,6 +95,9 @@ unsafe extern "C" fn sinopia_ml_open(name: *const c_char) -> *mut c_void {
 unsafe extern "C" fn sinopia_ml_poll(_: *mut c_void, url: *mut c_char, cap: usize) -> c_int {
     SCRIPT.with_borrow_mut(|s| {
         s.polls += 1;
+        if s.fault == Fault::Recalled {
+            return 2;
+        }
         let bytes: &[u8] = if s.opened == [u32::from(DEMO)] {
             if s.polls > 6 {
                 return 2;
@@ -151,6 +157,12 @@ unsafe extern "C" fn sinopia_ml_connect(
             };
         }
         s.connected.push((address, port, name));
+        if s.fault == Fault::Certificate {
+            return -3;
+        }
+        if s.fault == Fault::Secure {
+            return -2;
+        }
         if s.fault == Fault::Connect {
             -1
         } else {
@@ -443,4 +455,47 @@ fn short_label_keeps_port_and_only_the_expanded_name_reaches_tls_and_http() {
         );
     });
     released();
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn sinopia_ml_forget() -> c_int {
+    0
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn sinopia_ml_storage_failed() -> c_int {
+    0
+}
+
+#[test]
+fn existing_identity_still_requires_a_live_map_and_verified_get() {
+    setup(Fault::Recalled);
+    let reply = run(&|| false, &|_| panic!("unexpected approval prompt")).unwrap();
+    assert_eq!(reply.body, b"{}");
+    SCRIPT.with_borrow(|s| {
+        assert_eq!(s.polls, 1);
+        assert!(!s.connected.is_empty() && !s.sent.is_empty());
+    });
+    released();
+}
+
+#[test]
+fn distinguish_tunnel_failures_without_sending_unverified_requests() {
+    use sinopia_esp32::x4::daily::Outcome;
+    for (fault, expected) in [
+        (Fault::Denied, Outcome::TailnetLogin),
+        (Fault::Connect, Outcome::Tunnel),
+        (Fault::Certificate, Outcome::Certificate),
+        (Fault::Secure, Outcome::SecureConnection),
+        (Fault::Unverified, Outcome::Transfer),
+        (Fault::Close, Outcome::Disconnect),
+    ] {
+        setup(fault);
+        let budget = Budget::new(&|| false);
+        let response = fetch_tailnet("test", "wifi-only", ORIGIN, request(), &budget, &|_| {});
+        assert!(response.is_err());
+        assert!(budget.stage.get() == Stage::Tailnet(expected));
+        SCRIPT.with_borrow(|s| assert!(fault == Fault::Close || s.sent.is_empty()));
+        released();
+    }
 }

@@ -135,6 +135,16 @@ impl Reviewer for Worker {
         )
     }
 
+    #[cfg(feature = "x4-tailnet")]
+    fn persistent_tailnet(&self) -> bool {
+        true
+    }
+
+    #[cfg(feature = "x4-tailnet")]
+    fn forget_tailnet(&mut self) -> bool {
+        self.ready().is_ok() && network::forget_tailnet()
+    }
+
     fn tailnet(&self) -> bool {
         cfg!(feature = "x4-tailnet")
     }
@@ -187,6 +197,8 @@ impl Reviewer for Worker {
                 network::Stage::Clock => Outcome::Clock,
                 #[cfg(feature = "x4-tailnet")]
                 network::Stage::Peer => Outcome::Peer,
+                #[cfg(feature = "x4-tailnet")]
+                network::Stage::Tailnet(reason) => reason,
                 network::Stage::Network => classify(comparison),
             }
         })
