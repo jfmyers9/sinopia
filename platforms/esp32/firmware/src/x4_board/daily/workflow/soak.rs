@@ -4,11 +4,6 @@ use sinopia_esp32::x4::daily::{Outcome, Transfer};
 use std::{path::Path, time::SystemTime};
 
 const BACK: Input = Input::Reader(Event::Button(Button::HoldMiddle));
-const CATALOG: Input = Input::Reader(Event::Touch(Gesture::Tap(240, 766)));
-const SYNC: [Input; 2] = [
-    Input::Reader(Event::Touch(Gesture::Tap(240, 400))),
-    Input::Reader(Event::Touch(Gesture::Tap(360, 720))),
-];
 
 struct Run<'a> {
     reader: Reader<'a>,
@@ -44,19 +39,13 @@ impl<'a> Run<'a> {
     }
 
     fn remember(&mut self, server: &str, user: &str) {
-        for (i, field) in ["demo", "password", server, user, "fixture-pass"]
-            .iter()
-            .enumerate()
-        {
-            enter(
-                &mut self.reader,
-                &mut self.panel,
-                &mut self.board,
-                i as u16,
-                field,
-            );
-        }
-        self.press([tap(70, 590), tap(364, 708)]);
+        setup_account(
+            &mut self.reader,
+            &mut self.panel,
+            &mut self.board,
+            server,
+            user,
+        );
         self.settle();
     }
 
@@ -118,10 +107,10 @@ impl<'a> Run<'a> {
     }
 
     fn download(&mut self, feed: u32) {
-        self.press([Input::Home, CATALOG, SELECT]);
+        self.press([Input::Home, CATALOG]);
         self.settle();
         assert_eq!(self.panel.0, feed);
-        self.press([SELECT, NEXT, SELECT]);
+        self.press([SELECT, NEXT, SELECT]); // Skip Open and choose Download again.
         assert!(self.reader.loading() && self.board.review.catalog.is_some());
     }
 
@@ -159,6 +148,7 @@ impl Snapshot {
             book.clone(),
             state.join(format!("{id}.position")),
             state.join(format!("{id}.bak")),
+            state.join("x4wifi.txt"),
             state.join("x4sync.txt"),
             state.join("x4opds.txt"),
         ]
@@ -186,16 +176,17 @@ fn exercise(server: &str) {
     fs::create_dir(&root).unwrap();
     let card = Card(root);
     let mut run = Run::open(&card, Board::open());
+    setup_network(&mut run.reader, &mut run.panel, &mut run.board, server);
     run.press([CATALOG]);
     run.remember(server, "fixture");
-    let feed = run.panel.0;
+    let initial_feed = run.panel.0;
     run.press([SELECT, NEXT, SELECT]);
     run.settle();
     let imported = run.panel.0;
     run.press([SELECT, tap(128, 646), tap(240, 130), NEXT, PREVIOUS]);
     assert!(run.reader.reading());
     run.press(SYNC);
-    run.press([tap(350, 590)]); // Distinct standard sync and OPDS accounts.
+    run.press([STANDARD]); // Distinct standard sync and OPDS accounts.
     run.remember(server, "standard");
     run.review();
     let saved = Snapshot::new(&run, &card.0);
@@ -203,17 +194,22 @@ fn exercise(server: &str) {
 
     super::super::tests::failed_catalog_release_then_retry(&card.0, server == "reader");
     run.check_page(&saved);
+    // Reopening the catalog now marks this acquisition as On device.
+    run.press([Input::Home, CATALOG]);
+    run.settle();
+    let feed = run.panel.0;
+    assert_ne!(feed, initial_feed);
+    run.press([BACK, tap(240, 528)]);
+    run.check_page(&saved);
     let mut duplicate = None;
     let cycles = if cfg!(debug_assertions) { 2 } else { 8 };
     for cycle in 0..cycles {
         run.press(SYNC);
-        run.press([SELECT]);
         assert!(run.board.review.review.is_some());
         run.press([BACK]); // Cancel before consuming even a completed job.
         run.check_page(&saved);
 
         run.press(SYNC);
-        run.press([SELECT]);
         run.settle();
         run.review();
         run.check_page(&saved);
@@ -253,7 +249,6 @@ fn exercise(server: &str) {
             run.download(feed);
         } else {
             run.press(SYNC);
-            run.press([SELECT]);
             run.settle();
             assert!(run.board.review.upload().is_some());
         }

@@ -51,33 +51,95 @@ impl Display for Panel {
     }
 }
 
-fn tap(x: u16, y: u16) -> Input {
+const fn tap(x: u16, y: u16) -> Input {
     Input::Reader(Event::Touch(Gesture::Tap(x, y)))
 }
 
+const CATALOG: Input = tap(240, 766);
+const SETTINGS: Input = tap(346, 650);
+const NETWORKS: Input = tap(240, 317);
+const FIRST_ROW: Input = tap(240, 143);
+const BACK_TO_MENU: Input = tap(240, 724);
+const TEST_WIFI: Input = tap(184, 710);
+const SAVE: Input = tap(364, 708);
+const STANDARD: Input = tap(350, 415);
+const REMEMBER: Input = tap(70, 580);
+const SYNC: [Input; 2] = [tap(240, 400), tap(360, 720)];
+
 fn enter(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, index: u16, text: &str) {
     let mut press = |input| assert!(!reader.step(panel, input, board).unwrap());
-    let stride = 90;
-    press(tap(190, 138 + stride * index));
-    if index == 0 {
-        assert!(reader.loading());
-        let start = Instant::now();
-        while reader.loading() {
-            reader
-                .step(panel, Input::Reader(Event::Poll), board)
-                .unwrap();
-            assert!(start.elapsed() < Duration::from_secs(5));
-            std::thread::yield_now();
-        }
-        reader.step(panel, tap(220, 120), board).unwrap();
-        return;
-    }
+    press(tap(190, 138 + 90 * index));
     let keys = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_";
     for c in text.chars() {
         let i = keys.find(c).unwrap() as u16;
         press(tap(32 + 46 * (i % 10), 326 + 60 * (i / 10)));
     }
     press(tap(396, 640));
+}
+
+fn poll_until_idle(
+    reader: &mut Reader<'_>,
+    panel: &mut Panel,
+    board: &mut Board,
+    timeout: Duration,
+) {
+    assert!(reader.loading());
+    let start = Instant::now();
+    while reader.loading() {
+        reader
+            .step(panel, Input::Reader(Event::Poll), board)
+            .unwrap();
+        assert!(start.elapsed() < timeout);
+        std::thread::yield_now();
+    }
+}
+
+// Configure connectivity from Home, including when no book has been downloaded.
+fn setup_network(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, server: &str) {
+    for input in [Input::Home, SETTINGS, NETWORKS, FIRST_ROW] {
+        assert!(!reader.step(panel, input, board).unwrap());
+    }
+    // Cancel before polling, even if the scan has already completed.
+    let setup = panel.0;
+    reader.step(panel, tap(190, 138), board).unwrap();
+    assert!(reader.loading() && board.review.scan.is_some());
+    reader.step(panel, tap(350, 730), board).unwrap();
+    assert!(!reader.loading() && board.review.scan.is_none());
+    assert_eq!(panel.0, setup);
+    reader.step(panel, tap(190, 138), board).unwrap();
+    poll_until_idle(reader, panel, board, Duration::from_secs(5));
+    reader.step(panel, tap(220, 120), board).unwrap(); // Select the fixture SSID.
+    enter(reader, panel, board, 1, "password");
+    assert!(board.review.review.is_none());
+    reader.step(panel, TEST_WIFI, board).unwrap();
+    poll_until_idle(reader, panel, board, Duration::from_secs(5));
+    assert!(board.review.review.is_none());
+    for input in [SAVE, BACK_TO_MENU] {
+        reader.step(panel, input, board).unwrap();
+    }
+    if server == "reader" {
+        for input in [tap(240, 404), FIRST_ROW, BACK_TO_MENU] {
+            reader.step(panel, input, board).unwrap();
+        }
+    }
+    reader.step(panel, BACK_TO_MENU, board).unwrap();
+    assert!(!reader.loading());
+}
+
+fn setup_account(
+    reader: &mut Reader<'_>,
+    panel: &mut Panel,
+    board: &mut Board,
+    server: &str,
+    user: &str,
+) {
+    for (i, field) in [server, user, "fixture-pass"].iter().enumerate() {
+        enter(reader, panel, board, i as u16, field);
+    }
+    reader.step(panel, REMEMBER, board).unwrap();
+    assert!(!reader.loading() && board.review.review.is_none());
+    reader.step(panel, SAVE, board).unwrap();
+    assert!(reader.loading());
 }
 
 #[test]
@@ -127,42 +189,26 @@ fn check_epub(standard: bool, finish: Finish, server: &str) {
     let modified = fs::metadata(&save).unwrap().modified().unwrap();
     let position = reader.app().session().displayed().unwrap();
     let turns = reader.app().session().tools().totals().turns;
-    for input in [tap(240, 400), tap(360, 720)] {
-        reader.step(&mut panel, input, &mut board).unwrap();
-    }
-    // A result already waiting on the worker must not be applied when
-    // the user goes back before polling, even on a fast scan.
-    let setup = panel.0;
-    reader.step(&mut panel, tap(190, 138), &mut board).unwrap();
-    assert!(reader.loading() && board.review.scan.is_some());
-    reader.step(&mut panel, tap(350, 730), &mut board).unwrap();
-    assert!(!reader.loading() && board.review.scan.is_none());
-    assert_eq!(panel.0, setup);
-    if standard {
-        reader.step(&mut panel, tap(350, 590), &mut board).unwrap();
-    }
-    let user = if standard { "standard" } else { "fixture" };
-    for (i, text) in ["demo", "password", server, user, "fixture-pass"]
-        .iter()
-        .enumerate()
-    {
-        enter(&mut reader, &mut panel, &mut board, i as u16, text);
-    }
-    assert!(board.review.review.is_none());
-    // Wi-Fi succeeds without resetting any of the five fields.
-    reader.step(&mut panel, tap(184, 710), &mut board).unwrap();
-    let wifi_start = Instant::now();
-    while reader.loading() {
-        reader
-            .step(&mut panel, Input::Reader(Event::Poll), &mut board)
-            .unwrap();
-        assert!(wifi_start.elapsed() < Duration::from_secs(5));
-        std::thread::yield_now();
+    setup_network(&mut reader, &mut panel, &mut board, server);
+    let wifi = card.0.join("Sinopia/x4wifi.txt");
+    let network = fs::read(&wifi).unwrap();
+    assert!(network.starts_with(b"x4wifi1\0"));
+    for field in ["demo", "password"] {
+        assert!(!network.windows(field.len()).any(|w| w == field.as_bytes()));
     }
     assert!(!card.0.join("Sinopia/x4sync.txt").exists());
-    reader.step(&mut panel, tap(70, 590), &mut board).unwrap();
-    reader.step(&mut panel, tap(364, 708), &mut board).unwrap();
-    assert!(reader.loading());
+    reader.step(&mut panel, tap(240, 528), &mut board).unwrap();
+    assert!(reader.reading());
+    assert_eq!(panel.0, page);
+    for input in SYNC {
+        reader.step(&mut panel, input, &mut board).unwrap();
+    }
+    let setup = panel.0;
+    if standard {
+        reader.step(&mut panel, STANDARD, &mut board).unwrap();
+    }
+    let user = if standard { "standard" } else { "fixture" };
+    setup_account(&mut reader, &mut panel, &mut board, server, user);
     let start = Instant::now();
     #[cfg(feature = "x4-tailnet")]
     let mut login_frames = Vec::new();
@@ -220,43 +266,46 @@ fn check_epub(standard: bool, finish: Finish, server: &str) {
     reader.start(&mut panel).unwrap();
     assert_eq!(panel.0, page);
     assert_eq!(reader.app().session().tools().totals().turns, turns);
-    for input in [tap(240, 400), tap(360, 720)] {
-        reader.step(&mut panel, input, &mut board).unwrap();
-    }
-    // Loading the saved account is local. Checking still takes one explicit
-    // action and never needs another trip through the keyboard.
+    // Opening the reading menu is local. Selecting the saved service
+    // explicitly starts one check without another prompt or keyboard.
+    reader.step(&mut panel, SYNC[0], &mut board).unwrap();
     assert!(!reader.loading() && board.review.review.is_none());
-    assert_ne!(panel.0, setup);
-    reader.step(&mut panel, SELECT, &mut board).unwrap();
+    reader.step(&mut panel, SYNC[1], &mut board).unwrap();
     assert!(reader.loading() && board.review.review.is_some());
-    let start = Instant::now();
-    while reader.loading() {
-        reader
-            .step(&mut panel, Input::Reader(Event::Poll), &mut board)
-            .unwrap();
-        assert!(start.elapsed() < Duration::from_secs(10));
-        std::thread::yield_now();
-    }
+    assert_ne!(panel.0, setup);
+    poll_until_idle(&mut reader, &mut panel, &mut board, Duration::from_secs(10));
     assert_eq!(panel.0, compared);
     assert_eq!(saved, fs::read(&profile).unwrap());
     assert_eq!(fs::metadata(&save).unwrap().modified().unwrap(), modified);
     if matches!(finish, Finish::Restore) {
         return restore::confirmed(&card, reader, board, panel, save, target);
     }
-    // Edit setup, then turn off password storage.
+    // Forget only the service, leaving the independently saved Wi-Fi usable.
+    let sync_row = if cfg!(feature = "x4-tailnet") {
+        578
+    } else {
+        491
+    };
     for input in [
         resume,
-        tap(240, 400),
-        tap(360, 720),
-        tap(240, 590),
-        tap(70, 590),
+        Input::Home,
+        SETTINGS,
+        tap(240, sync_row),
+        tap(240, 580),
     ] {
         reader.step(&mut panel, input, &mut board).unwrap();
     }
-    assert!(!profile.exists());
-    // Forget removes all persisted copies. The open form remains usable
-    // until closed. Power must discard even a completed Wi-Fi job.
-    reader.step(&mut panel, tap(184, 710), &mut board).unwrap();
+    assert!(!reader.loading() && board.review.review.is_none());
+    assert_eq!(saved, fs::read(&profile).unwrap());
+    reader.step(&mut panel, FIRST_ROW, &mut board).unwrap();
+    for ext in ["txt", "bak", "new"] {
+        assert!(!profile.with_extension(ext).exists());
+    }
+    assert_eq!(network, fs::read(&wifi).unwrap());
+    // Power must discard even a completed Wi-Fi job.
+    for input in [NETWORKS, FIRST_ROW, TEST_WIFI] {
+        reader.step(&mut panel, input, &mut board).unwrap();
+    }
     assert!(reader.loading() && board.review.review.is_some());
     assert!(reader.step(&mut panel, Input::Sleep, &mut board).unwrap());
     assert!(board.review.review.is_none());
@@ -265,7 +314,14 @@ fn check_epub(standard: bool, finish: Finish, server: &str) {
     resumed.start(&mut panel).unwrap();
     assert_eq!(panel.0, page);
     assert_eq!(resumed.app().session().displayed(), Some(position));
-    for input in [tap(240, 400), tap(360, 720), tap(190, 138)] {
+    // Add network is below the saved one. Sleep cancels discovery too.
+    for input in [
+        Input::Home,
+        SETTINGS,
+        NETWORKS,
+        tap(240, 230),
+        tap(190, 138),
+    ] {
         resumed.step(&mut panel, input, &mut board).unwrap();
     }
     assert!(resumed.loading() && board.review.scan.is_some());

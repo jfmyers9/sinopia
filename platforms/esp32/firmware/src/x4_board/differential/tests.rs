@@ -372,7 +372,7 @@ fn keyboard_dispatch_preserves_turns_and_stops_at_cancel_or_failure() {
     }
     let position = reader.app().session().displayed().unwrap();
     let turns = reader.app().session().tools().totals().turns;
-    let username = tap(190, 397);
+    let username = tap(190, 228);
     let cancel = tap(72, 640);
     let digits = [tap(32, 326), tap(78, 326), tap(124, 326), tap(170, 326)];
     for action in [tap(240, 400), tap(360, 720), username] {
@@ -453,7 +453,7 @@ fn keyboard_dispatch_preserves_turns_and_stops_at_cancel_or_failure() {
     // Showing a password never enables partial refresh. A burst is still
     // accepted during the long full refresh. Hide is a hard input boundary.
     let reveal = tap(240, 92);
-    for action in [cancel, tap(190, 228), reveal] {
+    for action in [cancel, tap(190, 318), reveal] {
         keyboard
             .step(&mut reader, &mut board, &mut panel, action, |_| {
                 panic!("input boundary")

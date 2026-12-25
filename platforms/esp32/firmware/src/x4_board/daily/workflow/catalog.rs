@@ -1,15 +1,7 @@
 use super::*;
 
 pub(super) fn settle(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board) {
-    assert!(reader.loading());
-    let start = Instant::now();
-    while reader.loading() {
-        reader
-            .step(panel, Input::Reader(Event::Poll), board)
-            .unwrap();
-        assert!(start.elapsed() < Duration::from_secs(15));
-        std::thread::yield_now();
-    }
+    poll_until_idle(reader, panel, board, Duration::from_secs(15));
 }
 
 #[test]
@@ -23,16 +15,9 @@ fn empty_card_browse_confirm_restart_offline() {
         let mut board = Board::open();
         let mut reader = Reader::open(&card.0, &mut board).unwrap();
         reader.start(&mut panel).unwrap();
-        reader.step(&mut panel, tap(234, 764), &mut board).unwrap();
-        for (i, text) in ["demo", "password", server, "fixture", "fixture-pass"]
-            .iter()
-            .enumerate()
-        {
-            enter(&mut reader, &mut panel, &mut board, i as u16, text);
-        }
-        for input in [tap(70, 590), tap(364, 708)] {
-            reader.step(&mut panel, input, &mut board).unwrap();
-        }
+        setup_network(&mut reader, &mut panel, &mut board, server);
+        reader.step(&mut panel, CATALOG, &mut board).unwrap();
+        setup_account(&mut reader, &mut panel, &mut board, server, "fixture");
         settle(&mut reader, &mut panel, &mut board);
         let feed = panel.0;
         assert!(card.0.join("Sinopia/x4opds.txt").exists());
@@ -73,11 +58,10 @@ fn empty_card_browse_confirm_restart_offline() {
         reader.start(&mut panel).unwrap();
         assert_eq!(reader.app().session().displayed(), shown);
         assert!(!reader.loading());
-        for input in [Input::Home, tap(240, 766)] {
-            reader.step(&mut panel, input, &mut board).unwrap();
-        }
-        assert!(!reader.loading());
-        reader.step(&mut panel, SELECT, &mut board).unwrap();
+        reader.step(&mut panel, Input::Home, &mut board).unwrap();
+        assert!(!reader.loading() && board.review.catalog.is_none());
+        reader.step(&mut panel, CATALOG, &mut board).unwrap();
+        assert!(board.review.catalog.is_some());
         settle(&mut reader, &mut panel, &mut board);
         assert_ne!(panel.0, feed); // On device replaces EPUB.
         for input in [SELECT, tap(240, 624)] {
