@@ -38,6 +38,16 @@ account is needed. Keep manual sync and separate catalog credentials.
 | 34 | Reading, typography, navigation and dictionaries | Exercise touch and button controls without losing position or inflating reading time. |
 | 35 | Performance, memory and daily use | Bound repeated work and run offline stress, build, recovery and regression checks. Prepare one consolidated hardware checklist. |
 
+### Round 35 · Performance and reliability · in progress
+
+Base `a92ee62`. Networking owns firmware review/catalog.rs and tests
+for batching SD writes. Hardware owns repeated connected workflows and
+worker cleanup tests. Reading Statistics owns the offline resource soak
+in x4_daily_soak.rs. Integration owns thumbnail reuse, catalog error
+recovery, regression checks, the build matrix and the combined trial
+checklist. Check bounded allocations and work, repeated cancellation and
+resume, and publish the limits of the host measurements.
+
 ### Round 34 · Reading, type and navigation · integrated
 
 Base `ec88a77`. Reader Experience owns the portable type controls,
