@@ -278,3 +278,6 @@ mod publish;
 
 #[path = "workflow/catalog.rs"]
 mod catalog;
+
+#[path = "workflow/soak.rs"]
+mod soak;
