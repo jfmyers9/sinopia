@@ -61,7 +61,8 @@ impl<'a> Options<'a> {
         };
         let id = reader.book_id();
         let screen = self.typography.screen_scaled(reader, scale_percent);
-        let view = ReadingView::new(screen, store, false, resume, statistics)?;
+        let view = ReadingView::new(screen, store, false, resume, statistics)?
+            .with_default_size(self.typography.default_size());
         Ok((id, Box::new(view)))
     }
 }

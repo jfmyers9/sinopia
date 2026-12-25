@@ -193,6 +193,8 @@ fn book_dir(dir: &Path, id: BookId) -> PathBuf {
 
 pub struct Typography {
     directory: Option<PathBuf>,
+    #[cfg(feature = "window")]
+    default_size: u16,
     // File indices follow the fixed set of bundled faces.
     files: Vec<FontFile>,
     global: Cell<TypeSettings>,
@@ -300,6 +302,8 @@ impl Typography {
         };
         Ok(Self {
             directory,
+            #[cfg(feature = "window")]
+            default_size: default_size.max(1),
             files,
             global: Cell::new(current),
             books: options.per_book.then(|| BookSettings {
@@ -309,6 +313,11 @@ impl Typography {
                 extra: OnceCell::new(),
             }),
         })
+    }
+
+    #[cfg(feature = "window")]
+    pub fn default_size(&self) -> u16 {
+        self.default_size
     }
 
     fn fonts(&self) -> impl Iterator<Item = &FontFile> {

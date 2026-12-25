@@ -62,15 +62,17 @@ fn hold_targets_a_book_and_actions_cannot_leak_through_to_the_shelf() {
     assert!(!temp.0.join("progress").exists());
 
     // The footer opens library options even if a filter empties the shelf.
+    // 8-row Actions::library on 480x800: unit=24, first=232, row pitch=48.
+    // Row 1 (Favourites only): 280..328 -> y=304.
     app.touch(Tap(200, 780), &frame);
-    app.touch(Tap(240, 328), &frame);
+    app.touch(Tap(240, 304), &frame);
     assert!(app.catalog.favourites_only);
     app.touch(Hold(240, 90), &frame);
     app.touch(Tap(240, 400), &frame);
     assert!(app.catalog.selected().is_none());
     assert_eq!(app.touch(Tap(240, 90), &frame), Change::None);
     app.touch(Tap(80, 24), &frame);
-    app.touch(Tap(240, 328), &frame);
+    app.touch(Tap(240, 304), &frame);
     assert_eq!(app.catalog.selected().unwrap().title, "The Tide Clock");
     app.touch(Hold(240, 150), &frame);
     app.touch(Tap(240, 352), &frame);
@@ -92,15 +94,16 @@ fn options_pause_scans_and_isolate_search_and_statistics() {
     assert!(app.catalog.scanning);
     assert_eq!(app.command(Back, &frame), Change::Closed);
     while app.advance() {}
+    // Row 3 (Search): 376..424 -> y=400; Row 4 (All book statistics): 424..472 -> y=448.
     app.touch(Tap(240, 780), &frame);
-    app.touch(Tap(240, 424), &frame);
+    app.touch(Tap(240, 400), &frame);
     assert!(app.search_focused());
     assert_eq!(app.touch(Swipe(Direction::Up), &frame), Change::None);
     app.touch(Tap(240, 90), &frame);
     assert!(!app.search_focused() && app.reader.is_none());
     app.statistics = Statistics::new(None);
     app.touch(Tap(240, 780), &frame);
-    app.touch(Tap(240, 472), &frame);
+    app.touch(Tap(240, 448), &frame);
     assert!(app.overview.is_some());
     assert_eq!(app.touch(Tap(240, 90), &frame), Change::None);
     assert_eq!(app.touch(Swipe(Direction::Up), &frame), Change::None);

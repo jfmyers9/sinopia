@@ -6,6 +6,7 @@ use sinopia_core::{Frame, controls::draw_list};
 pub(super) enum Action {
     Open,
     Shortcut(Shortcut),
+    SwitchFolder,
     Clear,
     Back,
 }
@@ -69,6 +70,7 @@ impl Actions {
                     Action::Shortcut(Shortcut::Statistics),
                 ),
                 ("Rescan folder", Action::Shortcut(Shortcut::Rescan)),
+                ("Switch library folder…", Action::SwitchFolder),
                 ("Back", Action::Back),
             ],
             focus: 0,

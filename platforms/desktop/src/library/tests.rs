@@ -42,6 +42,8 @@ impl LibraryDir {
         let progress = self.0.join("progress");
         Browser {
             catalog: Catalog::new(self.books(), Some(self.0.join("state"))),
+            state: Some(self.0.join("state")),
+            settings: Some(self.0.join("settings")),
             statistics: Statistics::new(Some(self.0.join("statistics"))),
             overview: None,
             actions: None,
@@ -61,6 +63,7 @@ impl LibraryDir {
                     Statistics::new(Some(self.0.join("statistics"))),
                 )
             },
+            pick_folder: Box::new(|| crate::launcher::Picked::Cancelled),
         }
     }
 }
@@ -934,4 +937,73 @@ fn fluid_resize_scales_library_and_opens_books_at_active_display_scale() {
     assert_eq!(app.command(Back, &standard), Change::Redraw);
     assert!(app.reader.is_none());
     app.draw(&mut standard);
+}
+
+#[test]
+fn switch_library_folder_action_and_dropped_paths_update_catalog_and_remembered_dir() {
+    use sinopia_core::touch::Gesture::Tap;
+    use std::collections::VecDeque;
+
+    let temp = LibraryDir::new();
+    let other = temp.0.join("second-shelf");
+    fs::create_dir(&other).unwrap();
+    fs::write(temp.books().join("first.txt"), TEXT).unwrap();
+    let second_epub = other.join("second.epub");
+    fs::write(&second_epub, EPUB).unwrap();
+
+    let frame = Frame::new(480, 800, 384_000).unwrap();
+    let mut picks = VecDeque::from([
+        crate::launcher::Picked::Cancelled,
+        crate::launcher::Picked::Unavailable,
+        crate::launcher::Picked::Path(other.clone()),
+    ]);
+    let mut app = temp.browser();
+    app.set_folder_picker(move || {
+        picks
+            .pop_front()
+            .unwrap_or(crate::launcher::Picked::Cancelled)
+    });
+    while app.advance() {}
+    assert_eq!(app.catalog.selected().unwrap().title, "first.txt");
+    assert!(state::load_library_dir(&temp.0.join("settings")).is_none());
+
+    // Open Library options and choose "Switch library folder…" (row 6: 520..568 -> y=544).
+    assert_eq!(app.touch(Tap(240, 780), &frame), Change::Opened);
+    assert_eq!(app.touch(Tap(240, 544), &frame), Change::Redraw);
+    assert!(app.catalog.message.as_ref().unwrap().contains("cancelled"));
+    assert!(state::load_library_dir(&temp.0.join("settings")).is_none());
+
+    // Unavailable picker hints drag & drop.
+    assert_eq!(app.touch(Tap(240, 780), &frame), Change::Opened);
+    assert_eq!(app.touch(Tap(240, 544), &frame), Change::Redraw);
+    assert!(app.catalog.message.as_ref().unwrap().contains("Drop"));
+
+    // Valid folder switches catalog and saves library-v1.
+    assert_eq!(app.touch(Tap(240, 780), &frame), Change::Opened);
+    assert_eq!(app.touch(Tap(240, 544), &frame), Change::Redraw);
+    assert_eq!(
+        state::load_library_dir(&temp.0.join("settings")),
+        Some(other.clone())
+    );
+    while app.advance() {}
+    assert_eq!(app.catalog.selected().unwrap().title, "The Tide Clock");
+
+    // Dropping a book opens it directly without overwriting library-v1.
+    let dropped_txt = temp.books().join("first.txt");
+    assert_eq!(app.open_path(dropped_txt, &frame), Change::Redraw);
+    assert!(app.reader.is_some());
+    assert_eq!(
+        state::load_library_dir(&temp.0.join("settings")),
+        Some(other)
+    );
+
+    // Dropping the original folder closes the reader and switches back.
+    assert_eq!(app.open_path(temp.books(), &frame), Change::Redraw);
+    assert!(app.reader.is_none());
+    assert_eq!(
+        state::load_library_dir(&temp.0.join("settings")),
+        Some(temp.books())
+    );
+    while app.advance() {}
+    assert_eq!(app.catalog.selected().unwrap().title, "first.txt");
 }
