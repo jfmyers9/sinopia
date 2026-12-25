@@ -2,8 +2,8 @@
 //! Keep the active book while browsing a bounded window of EPUB metadata.
 #[cfg(test)]
 mod checkpoint_tests;
-// The daily firmware may only write under /Sinopia.
-#[cfg(not(target_os = "espidf"))]
+// Keep catalog writes out of the offline firmware. Fixture staging is host-only.
+#[cfg(any(feature = "catalog", not(target_os = "espidf")))]
 pub mod import;
 mod library;
 mod sync;
@@ -428,7 +428,7 @@ impl<'a> Session<'a> {
 // Account for seeks and tiny ZIP reads as well as payload bytes. Keep the
 // exhausted state sticky, since optional navigation may ignore a read error.
 struct Probe<'a> {
-    file: ReadSeekReader<File>,
+    file: ReadSeekReader<&'a File>,
     remaining: &'a Cell<Option<usize>>,
 }
 
@@ -501,8 +501,9 @@ pub fn inspect_books(root: &Path) -> io::Result<usize> {
             return Err(exceeded());
         }
         candidates += 1;
+        let file = File::open(entry.path())?;
         let source = Probe {
-            file: ReadSeekReader::new(File::open(entry.path())?),
+            file: ReadSeekReader::new(&file),
             remaining: &remaining,
         };
         let page = Publication::with_limits(source, limits.epub).and_then(|book| {
@@ -558,9 +559,44 @@ fn check_state_paths(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// Never enumerate the state directory. The only shelf below it is this
+// exact child. On virtual cards inspect each component without following
+// links. ESP-IDF mounts FAT without links and does not require lstat.
+fn download_dir(root: &Path, create: bool) -> io::Result<Option<PathBuf>> {
+    #[cfg(not(target_os = "espidf"))]
+    if !root.symlink_metadata()?.is_dir() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    let mut dir = root.to_path_buf();
+    for name in ["Sinopia", "Books"] {
+        dir.push(name);
+        #[cfg(not(target_os = "espidf"))]
+        let metadata = dir.symlink_metadata();
+        #[cfg(target_os = "espidf")]
+        let metadata = dir.metadata();
+        match metadata {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) if create => return Err(io::ErrorKind::NotADirectory.into()),
+            Ok(_) => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if !create {
+                    return Ok(None);
+                }
+                fs::create_dir(&dir)?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Some(dir))
+}
+
 // Both mounted startup and the shelf use this same bounded list. Keep
 // Waveshare and explicit simulator opens on their original flat directory.
 fn book_dirs(card: &Card<'_>) -> io::Result<Vec<PathBuf>> {
+    scan_dirs(card, &|| Ok(()))
+}
+
+fn scan_dirs(card: &Card<'_>, check: &dyn Fn() -> io::Result<()>) -> io::Result<Vec<PathBuf>> {
     let root = card.root;
     if !card.mounted_shelf {
         let books = root.join("Books");
@@ -580,6 +616,9 @@ fn book_dirs(card: &Card<'_>) -> io::Result<Vec<PathBuf>> {
         .try_reserve_exact(MAX_DIRS)
         .map_err(io::Error::other)?;
     queue.push(root.to_path_buf());
+    if let Some(downloads) = download_dir(root, false)? {
+        queue.push(downloads);
+    }
     let mut folders = Vec::new();
     folders
         .try_reserve_exact(MAX_DIRS)
@@ -593,11 +632,13 @@ fn book_dirs(card: &Card<'_>) -> io::Result<Vec<PathBuf>> {
         )
     };
     while index < queue.len() {
+        check()?;
         let dir = core::mem::take(&mut queue[index]);
         let top = dir == root;
         let collection = dir.parent() == Some(root);
         let mut found = false;
         for entry in fs::read_dir(&dir)? {
+            check()?;
             left = left.checked_sub(1).ok_or_else(limit)?;
             let entry = entry?;
             let name = entry.file_name();

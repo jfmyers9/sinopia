@@ -121,3 +121,27 @@ impl Browser {
         )
     }
 }
+
+impl super::Session<'_> {
+    /// After a download, rescan a shelf covered by Home into its retained
+    /// frame. The host presents it on wake. Do not switch surfaces, interrupt
+    /// a modal action or record a new reading event.
+    pub fn refresh_shelf(
+        &mut self,
+        frame: &mut Frame,
+        labels: &ShelfLabels,
+    ) -> super::Result<bool> {
+        if !self.library_open() || self.shelf_actions_open() {
+            return Ok(false);
+        }
+        // Release the old cursor and five metadata slots before scanning.
+        self.browser = None;
+        let current = Current {
+            path: self.path(),
+            id: self.reader().book_id(),
+        };
+        let browser = Browser::open(self.card.as_ref(), current);
+        self.browser.insert(browser).render(frame, labels, None)?;
+        Ok(true)
+    }
+}
