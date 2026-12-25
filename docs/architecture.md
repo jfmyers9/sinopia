@@ -714,11 +714,18 @@ art. It reads the payload only on request. On X4, the SD adapter uses
 The [thumbnail path](../platforms/esp32/src/x4/daily/cover.rs) accepts
 one baseline scan up to 192 KiB, 1,600 pixels per side and 1,280,000
 pixels overall. It averages source pixels and dithers into 144 × 224
-Mono1. One thumbnail is cached and Home owns one displayed copy
-(4,032 bytes each). The original and grayscale buffer are temporary.
+Mono1. Home and its cache share one immutable 4,032-byte thumbnail.
+The original and grayscale buffer are temporary.
 These figures exclude decoder scratch, ZIP, book and display buffers.
 The board skips decoding below 2.5 MB free external memory or a 1.6 MB
 contiguous block. These thresholds are provisional until measured.
+
+The [daily soak](../platforms/esp32/tests/x4_daily_soak.rs) uses the
+desktop benchmark’s `allocation-counter` crate as a host test dependency.
+It compares live bytes and blocks after each cycle, checks the high water
+mark relative to the first boot and requires a zero balance after drop.
+It excludes stack, allocator overhead, other threads and peripheral
+drivers. The firmware contains no allocation counter.
 
 A menu retains the acknowledged page and pauses reading time. Settings
 and navigation reuse a single extra 48,000-byte frame with a 3,024-byte

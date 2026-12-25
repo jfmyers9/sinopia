@@ -1,10 +1,18 @@
 # Feature parity by platform
 
-Rounds 32–35 are in development. The device remains on round 30. The
-[batch plan](roadmap.md#rounds-3235--x4-pro-batch-before-the-next-device-trial)
-tracks firmware work separately from the next physical trial.
+**Round 35 integrated locally. Round 30 is still on the X4 Pro.** The
+[next device trial](x4-trial.md) covers rounds 31–35 in one session.
+The [batch plan](roadmap.md#rounds-3235--x4-pro-batch-before-the-next-device-trial)
+and [test evidence](#x4-pro-evidence) distinguish host checks from physical results.
 
-Round thirty-one integrated · Installed X4 Pro build `cfe5d04` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Installed X4 Pro build `cfe5d04` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+
+**New in rounds 32–35.** On a connected build, **Home → Browse OPDS books**
+opens a [BookOrbit catalog](../platforms/esp32/x4-networking.md#download-books-from-bookorbit).
+The daily reader adds book art, reading activity, chapter navigation and
+clearer type and dictionary controls. Host tests cover interrupted downloads
+and repeated reading sessions. Live downloads and memory under real radio
+and SD load remain unverified.
 
 **Round 31 passed host tests and firmware builds.** A saved setup opens
 on **Check progress**. Compare two passages, choose which to keep and
@@ -67,6 +75,39 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+**Round 35 · host reliability checks · `fb5b067`.** The
+[offline test](../platforms/esp32/tests/x4_daily_soak.rs) ran 30 reading
+cycles across ten simulated cold boots with a small cover and dictionary.
+Home, activity, Contents, type cancellation, lookup and page turns returned
+to the same passage with 58,275 bytes in 32 live allocations after every
+cycle. The release run peaked at 115,095 bytes and returned to zero on
+each reader drop. This counts the test thread’s requested Rust heap.
+It excludes fixture setup, stack, allocator overhead, radio, peripheral
+buffers and actual ESP32 memory fragmentation.
+
+The [connected worker test](../platforms/esp32/firmware/src/x4_board/daily/workflow/soak.rs)
+repeated eight cycles per route in release mode with a 16-descriptor
+process limit and a 48 KiB network worker stack. The direct and private
+fixtures exercised cancellation, failed station shutdown, occupied SD
+staging slots, retries, duplicate downloads and sleep/reopen. Each cycle
+checked the existing book, reading position and turn count.
+
+A [fragmented download](../platforms/esp32/firmware/src/x4_board/daily/review/catalog/tests.rs)
+of 1 MiB plus 123 bytes needed 257 calls to append 7,454 fragments.
+This measures calls to the staging file. Actual FAT writes, stalls and
+radio energy require the device. A rejected catalog repaint also has
+a [return-to-Home check](../platforms/esp32/src/x4/daily/catalog/tests.rs).
+
+| Round 35 image | Application bytes | Network options |
+| --- | ---: | --- |
+| `x4-fast` | 2,091,344 | Offline |
+| `x4-connected` | 3,141,072 | Direct HTTPS |
+| `x4-tailnet` | 3,195,376 | Direct HTTPS and Tailscale |
+
+Each release image passed the offline slot replacement and CrossPoint
+restore rehearsal. Route coverage used host fixtures. No round 35 app
+was installed. See the [combined trial](x4-trial.md).
 
 **Round 34 · chapter navigation and reading controls.** The
 [daily simulator](simulator.md#try-the-x4-pro-daily-firmware-controls)
@@ -572,11 +613,12 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | --- | --- | --- | --- | --- | --- |
 | Start offline with a local book | [Save reader offline](../platforms/web/README.md#start-the-reader-offline) and save the book | Yes | Yes | Yes | Yes |
 | Read an EPUB and reopen at the saved passage | Yes | Yes | Yes | Yes | Yes |
-| Tap or swipe to turn, tap center for typography | Yes | Yes | Yes | Yes | Yes |
+| Tap or swipe to turn, tap center for typography | Yes | Yes | Yes | Yes | Center → Text & layout on daily firmware |
+| Jump to an EPUB chapter | Chapter selector | T | No | No | Contents in daily firmware and `x4-daily` |
 | Hold a rendered word for lookup | Yes | Yes | Yes | Yes | Yes |
 | Tap a book to open it | Yes | Folder view | Yes | Yes | Yes |
 | Return from the shelf to the same book | Resume in memory | Reopen from disk | Reopen from disk | Resume in memory | Resume in memory |
-| Daily Home with book jacket, time, turns and Settings | Continue reading in Library | No | No | No | Offline `x4-daily` only |
+| Daily Home with book jacket, time, turns and Settings | Continue reading in Library | No | No | No | Daily firmware and `x4-daily` simulator |
 | [Library](roadmap.md#parity-after-round-eight) · favourite and finished marks | Yes | Yes | Yes | Yes | Yes |
 | Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | Next matching mark in `x4-pro`. Browse by page in the daily reader. |
 | [Statistics](roadmap.md#parity-after-round-nine) · book, session and all books | Yes | Yes | Yes | Yes | SD |
@@ -590,8 +632,8 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | Approximate local jump after confirmation | Yes | CLI | Yes | Yes | Yes |
 | Optional sync for a reading session | [Opt in per tab, explicit Finish](../platforms/web/README.md#optional-automatic-sync) | [`sync --read`](sync.md#read-on-desktop) | Read with sync | Read with sync | Read with sync |
 | Standalone KOSync | File exchange | CLI | Host CLI | Host CLI | Host CLI and experimental firmware comparison, restore and send |
-| [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import path only |
-| [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | Size verified, rest via SD |
+| [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import or BookOrbit through `x4-tailnet` |
+| [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | All four in daily firmware, host tested |
 | User-installed fonts | No | Yes | No | No | No |
 | [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |
 

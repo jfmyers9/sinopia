@@ -26,9 +26,11 @@ server. It follows supported relative links and rejects redirects.
 Search and arbitrary server paths are unavailable. Each feed can contain
 up to 64 KiB and 128 entries, with 24 KiB for returned text and paths.
 Back retains up to twelve paths and fetches the previous feed again.
-EPUBs up to 32 MiB stream to a temporary file in `/Sinopia/Books` in
-slices of at most 512 bytes. Cancellation is checked between slices and
-during validation. Only complete books that pass the embedded reader's
+EPUBs up to 32 MiB stream to a temporary file in `/Sinopia/Books`.
+From round 35, the reader groups network fragments of up to 512 bytes
+into 4 KiB writes. It checks cancellation between fragments, around
+writes and during validation. It writes a final partial batch only after
+the entire response and connection teardown succeed. Only complete books that pass the embedded reader's
 checks appear on the shelf. A slow transfer can hit the connection
 deadline before reaching the size limit.
 

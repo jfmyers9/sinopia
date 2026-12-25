@@ -26,10 +26,11 @@ remains available for individual sessions.
 
 ## Rounds 32–35 · X4 Pro batch before the next device trial
 
-Start on local main `a5c7a65`. Integration owns manifests, routing in
-`daily.rs`, acceptance tests, documentation and the final build. Each
-round starts from the previous tested merge. No device access or live
-account is needed. Keep manual sync and separate catalog credentials.
+All four rounds are integrated from local main `a5c7a65`. Integration
+owned manifests, routing in `daily.rs`, acceptance tests, documentation
+and firmware builds. Each round started from the previous tested merge.
+Testing used local fixtures. Sync stays manual and catalog credentials
+stay separate.
 
 | Round | Scope and owners | Acceptance |
 | --- | --- | --- |
@@ -38,15 +39,20 @@ account is needed. Keep manual sync and separate catalog credentials.
 | 34 | Reading, typography, navigation and dictionaries | Exercise touch and button controls without losing position or inflating reading time. |
 | 35 | Performance, memory and daily use | Bound repeated work and run offline stress, build, recovery and regression checks. Prepare one consolidated hardware checklist. |
 
-### Round 35 · Performance and reliability · in progress
+### Round 35 · Performance and reliability · integrated
 
-Base `a92ee62`. Networking owns firmware review/catalog.rs and tests
-for batching SD writes. Hardware owns repeated connected workflows and
-worker cleanup tests. Reading Statistics owns the offline resource soak
-in x4_daily_soak.rs. Integration owns thumbnail reuse, catalog error
-recovery, regression checks, the build matrix and the combined trial
-checklist. Check bounded allocations and work, repeated cancellation and
-resume, and publish the limits of the host measurements.
+Base `a92ee62`. Networking `c9efe27` grouped OPDS writes into 4 KiB
+batches. Hardware `ac7e6cf` tested repeated connected jobs, cancellation
+and recovery under a file descriptor limit. Reading Statistics `5eda073`
+measured 30 offline reading cycles across ten cold boots. Integration
+shared the Home thumbnail, kept Home reachable after a rejected catalog
+refresh and added host-only allocation checks to CI.
+
+The [results](parity.md#x4-pro-evidence) cover simulated use, three
+firmware builds and offline recovery rehearsals. Round 30 stays installed.
+The [next device trial](x4-trial.md) combines rounds 31–35. Check the
+saved account, private OPDS downloads, navigation, reading controls,
+memory and unplugged wake before considering another deployment.
 
 ### Round 34 · Reading, type and navigation · integrated
 
@@ -76,7 +82,7 @@ Reading Statistics `0d7bf0e` added a book and session breakdown.
 The [mounted-card test](../platforms/esp32/tests/x4_home_activity.rs)
 exercises touch and keys, fallback art, low-memory behavior and resume.
 
-### Round 32 · BookOrbit OPDS
+### Round 32 · BookOrbit OPDS · integrated
 
 The connected X4 images now offer **Browse OPDS books** on Home, including
 on a blank card. The reader reuses a saved network and BookOrbit origin,
