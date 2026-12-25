@@ -16,6 +16,7 @@ pub(super) enum Action {
     Continue,
     Library,
     Settings,
+    #[allow(dead_code)] // Removed with the parent router arm during integration.
     Sleep,
     Catalog,
 }
@@ -31,21 +32,19 @@ impl Rect {
 }
 
 const JACKET: Rect = Rect(24, 108, 432, 272);
-const TARGETS: [(Rect, Action); 5] = [
+const TARGETS: [(Rect, Action); 4] = [
     (Rect(24, 392, 432, 84), Action::Statistics),
     (Rect(24, 488, 432, 80), Action::Continue),
     (Rect(24, 592, 208, 136), Action::Library),
     (Rect(248, 592, 208, 136), Action::Settings),
-    (Rect(320, 16, 136, 68), Action::Sleep),
 ];
 
-const ONLINE: [(Rect, Action); 6] = [
+const ONLINE: [(Rect, Action); 5] = [
     TARGETS[0],
     TARGETS[1],
     TARGETS[2],
     TARGETS[3],
     (Rect(24, 738, 432, 56), Action::Catalog),
-    TARGETS[4],
 ];
 
 pub(super) struct Home {
