@@ -1,0 +1,186 @@
+//! A detached review keeps the exact snapshot and the original destination.
+//! No open book, protocol client or network resources survive the job.
+use super::{
+    BookId, Channel, Error, Form, Http, Outcome, Path, ReadingPosition, Report, Transfer, classify,
+};
+use sinopia_kosync::{
+    Client, Comparison, FileSource,
+    manual::{self, Anchor, Confirmation, Pending, TransferError},
+};
+use std::{
+    cell::RefCell,
+    fs::File,
+    hash::{DefaultHasher, Hasher},
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub(super) struct Offer {
+    form: Box<Form>,
+    pending: Pending,
+    path: PathBuf,
+    anchor: Anchor,
+    device_id: String,
+}
+
+// Stable public label for this reader. Never put a raw station address,
+// local path, account name or secret in the progress record.
+fn label(device: [u8; 6]) -> String {
+    let mut hash = DefaultHasher::new();
+    hash.write(b"sinopia-x4-pro");
+    hash.write(&device);
+    format!("x4-{:016x}", hash.finish())
+}
+
+impl Channel<'_> {
+    fn client<'a>(
+        &'a self,
+        form: &'a Form,
+        device_id: &str,
+        publish: bool,
+    ) -> Result<Client<Http<'a>>, Outcome> {
+        let (_, _, _, user, key) = form.fields();
+        let sender = Http::new(self, form, publish);
+        let service = sender.service;
+        Client::loopback(sender, 1, service, user, key, "Sinopia X4 Pro", device_id)
+            .map_err(|error| self.failure(error))
+    }
+
+    pub(super) fn review(
+        &self,
+        form: Box<Form>,
+        path: PathBuf,
+        book: BookId,
+        position: ReadingPosition,
+        device: [u8; 6],
+    ) -> Report {
+        let anchor = Anchor {
+            book,
+            position,
+            modified: 0,
+        };
+        let device_id = label(device);
+        let inspect = || {
+            let file = File::open(&path).map_err(|_| Outcome::NoBook)?;
+            let source = FileSource(RefCell::new(file));
+            let mut client = self.client(&form, &device_id, false)?;
+            client
+                .manual_at(&source, anchor, || self.cancelled())
+                .map(|review| review.detach())
+                .map_err(|error| self.failure(error))
+        };
+        let pending = match inspect() {
+            Ok(pending) => pending,
+            Err(outcome) => return Report::Checked(outcome, form),
+        };
+        match pending.comparison() {
+            Comparison::Ahead | Comparison::Behind | Comparison::Missing => {
+                Report::Offered(Box::new(Offer {
+                    form,
+                    pending,
+                    path,
+                    anchor,
+                    device_id,
+                }))
+            }
+            other => Report::Checked(classify(other), form),
+        }
+    }
+}
+
+impl Offer {
+    pub(super) fn outcome(&self) -> Outcome {
+        classify(self.pending.comparison())
+    }
+
+    pub(super) fn upload(&self) -> Transfer {
+        if self.form.bookorbit() {
+            Transfer::SetNow
+        } else {
+            Transfer::Publish
+        }
+    }
+
+    pub(super) fn validate(
+        &self,
+        action: Transfer,
+        path: &Path,
+        book: BookId,
+        position: ReadingPosition,
+    ) -> Result<Confirmation, Outcome> {
+        if path != self.path || self.anchor.book != book || self.anchor.position != position {
+            return Err(Outcome::Changed);
+        }
+        match action {
+            Transfer::Restore if self.pending.comparison() != Comparison::Missing => {
+                Ok(Confirmation::Restore)
+            }
+            Transfer::Publish if !self.form.bookorbit() => Ok(Confirmation::Publish),
+            // The review GET already required a valid network/RTC clock.
+            // Match the firmware's UTC bounds at the explicit user action.
+            Transfer::SetNow if self.form.bookorbit() => set_now(SystemTime::now()),
+            _ => Err(Outcome::Changed),
+        }
+    }
+
+    pub(super) fn confirm(self, channel: &Channel<'_>, confirmation: Confirmation) -> Outcome {
+        let Ok(file) = File::open(&self.path) else {
+            return Outcome::Changed;
+        };
+        let publish = !matches!(confirmation, Confirmation::Restore);
+        let mut client = match channel.client(&self.form, &self.device_id, publish) {
+            Ok(client) => client,
+            Err(outcome) => return outcome,
+        };
+        // validate checked the live acknowledged anchor before launch. The
+        // daily checking overlay blocks local changes until the job joins.
+        let result = self.pending.confirm(
+            &mut client,
+            confirmation,
+            &FileSource(RefCell::new(file)),
+            || Some(self.anchor),
+            || channel.cancelled(),
+        );
+        match result {
+            Ok(manual::Outcome::RestoreCandidate { target, previous })
+                if previous == self.anchor.position =>
+            {
+                Outcome::Restore(target)
+            }
+            Ok(manual::Outcome::RestoreCandidate { .. }) => Outcome::Changed,
+            Ok(manual::Outcome::Unchanged) => Outcome::Same,
+            Ok(manual::Outcome::Published { .. }) => Outcome::Published,
+            // After a possible write even a transport error is uncertain.
+            Err(TransferError::Unverified(_)) => Outcome::Unverified,
+            Err(TransferError::Rejected(Error::InvalidLocal | Error::ReviewOnly)) => {
+                Outcome::Changed
+            }
+            Err(TransferError::Rejected(error)) => channel.failure(error),
+        }
+    }
+}
+
+fn set_now(now: SystemTime) -> Result<Confirmation, Outcome> {
+    now.duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_secs())
+        .filter(|time| (1_704_067_200..4_102_444_800).contains(time))
+        .map(Confirmation::SetBookOrbitNow)
+        .ok_or(Outcome::Clock)
+}
+
+#[cfg(test)]
+#[test]
+fn only_plausible_current_seconds_can_be_sent_as_set_now() {
+    use std::time::Duration;
+    for seconds in [0, 1_704_067_199, 4_102_444_800] {
+        assert!(matches!(
+            set_now(UNIX_EPOCH + Duration::from_secs(seconds)),
+            Err(Outcome::Clock)
+        ));
+    }
+    assert!(matches!(
+        set_now(UNIX_EPOCH + Duration::from_secs(1_800_000_000)),
+        Ok(Confirmation::SetBookOrbitNow(1_800_000_000))
+    ));
+}

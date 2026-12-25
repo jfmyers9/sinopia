@@ -1,0 +1,339 @@
+use super::*;
+use sinopia_core::{Publication, touch::Gesture};
+use sinopia_esp32::x4::Event;
+use std::{
+    fs,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+const BOOK: &[u8] = include_bytes!("../../../../../../../examples/the-tide-clock.epub");
+const DOC: &str = "cb7cb42d05988b4a87504f2163a6af36";
+const FIRST: &str = "/body[1]/DocFragment[2]/body[1]/h1[1]/text()[1].0";
+const SECOND: &str = "/body[1]/DocFragment[3]/body[1]/h1[1]/text()[1].0";
+const LOCAL: ReadingPosition = ReadingPosition {
+    chapter: Some(0),
+    byte_offset: 0,
+};
+
+fn book() -> BookId {
+    Publication::open(BOOK).unwrap().book_id()
+}
+
+fn path() -> &'static Path {
+    Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../examples/the-tide-clock.epub"
+    ))
+}
+
+fn form(orbit: bool) -> Box<Form> {
+    let (mut form, origin) = if cfg!(feature = "x4-tailnet") {
+        (Form::tailnet(), "https://reader")
+    } else {
+        (Form::default(), "https://reader.example")
+    };
+    assert!(form.restore(
+        "demo",
+        origin,
+        if orbit { "fixture" } else { "standard" },
+        orbit
+    ));
+    let tap = |x, y| Event::Touch(Gesture::Tap(x, y));
+    for (y, value) in [(228, "password"), (498, "fixture-pass")] {
+        form.input(tap(190, y));
+        for c in value.chars() {
+            let i = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_".find(c).unwrap() as u16;
+            form.input(tap(32 + 46 * (i % 10), 326 + 60 * (i / 10)));
+        }
+        form.input(tap(396, 640));
+    }
+    assert!(form.fields().1 == "password" && form.fields().4 == "fixture-pass");
+    Box::new(form)
+}
+
+fn wait(worker: &mut Worker) -> Outcome {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(result) = worker.poll() {
+            return result;
+        }
+        assert!(Instant::now() < deadline);
+        thread::yield_now();
+    }
+}
+
+// The shared board fixture exercises the actual network fetch function,
+// including the native provider in the tailnet profile.
+#[test]
+fn restore_reopens_and_rechecks_the_same_service_without_replaying() {
+    for orbit in [true, false] {
+        let mut worker = Worker::default();
+        worker
+            .begin_at(Check::Progress, form(orbit), path(), book(), LOCAL)
+            .unwrap();
+        assert_eq!(wait(&mut worker), Outcome::Ahead);
+        assert!(worker.take_form().is_none());
+        assert_eq!(
+            worker.upload(),
+            Some(if orbit {
+                Transfer::SetNow
+            } else {
+                Transfer::Publish
+            })
+        );
+        assert_eq!(worker.start_scan(), Err(Outcome::Busy));
+        worker
+            .confirm(Transfer::Restore, path(), book(), LOCAL)
+            .unwrap();
+        assert_eq!(worker.upload(), None);
+        assert_eq!(
+            wait(&mut worker),
+            Outcome::Restore(ReadingPosition {
+                chapter: Some(1),
+                byte_offset: 0
+            })
+        );
+        assert_eq!(
+            worker.confirm(Transfer::Restore, path(), book(), LOCAL),
+            Err(Outcome::Changed)
+        );
+    }
+}
+
+// Fixture sits after the worker's service and write guard. It never
+// decodes, logs or retains auth fields.
+#[derive(Default)]
+struct Script {
+    methods: Vec<&'static str>,
+    record: String,
+    lost_readback: bool,
+}
+
+impl Sender for Script {
+    fn send(&mut self, request: Request) -> Result<Response, TransportError> {
+        self.methods.push(request.method);
+        let body = match request.method {
+            "GET" if self.lost_readback && self.methods.contains(&"PUT") => {
+                return Err(TransportError::Timeout);
+            }
+            "GET" => self.record.clone(),
+            "PUT" => {
+                let (service, document) = sync::progress_put(&request).unwrap();
+                assert_eq!(document, DOC);
+                let mut update = String::from_utf8(request.body).unwrap();
+                assert!(update.contains(FIRST));
+                assert!(update.contains("\"device_id\":\"x4-"));
+                let timestamp = if service == sync::Service::BookOrbit {
+                    let value = update.split_once("\"timestamp\":").unwrap().1;
+                    let t = value
+                        .split([',', '}'])
+                        .next()
+                        .unwrap()
+                        .parse::<u64>()
+                        .unwrap();
+                    assert!(t >= 1_704_067_200);
+                    t
+                } else {
+                    assert!(!update.contains("timestamp"));
+                    update.pop();
+                    update.push_str(",\"timestamp\":123}");
+                    123
+                };
+                self.record = update;
+                format!(r#"{{"document":"{DOC}","timestamp":{timestamp}}}"#)
+            }
+            _ => panic!("unexpected request"),
+        };
+        Ok(Response {
+            status: 200,
+            headers: vec![],
+            body: body.into_bytes(),
+        })
+    }
+}
+
+fn record(pointer: &str) -> String {
+    format!(r#"{{"document":"{DOC}","percentage":0.4,"progress":"{pointer}"}}"#)
+}
+
+fn scripted(record: String) -> (Worker, Arc<Mutex<Script>>) {
+    let script = Arc::new(Mutex::new(Script {
+        record,
+        ..Default::default()
+    }));
+    let mut worker = Worker::default();
+    worker.fixture = Some(script.clone());
+    (worker, script)
+}
+
+#[test]
+fn first_upload_is_explicit_service_specific_and_verified_once() {
+    for (orbit, action) in [(true, Transfer::SetNow), (false, Transfer::Publish)] {
+        for lost in [false, true] {
+            let (mut worker, script) = scripted("{}".into());
+            worker
+                .begin_at(Check::Progress, form(orbit), path(), book(), LOCAL)
+                .unwrap();
+            assert_eq!(wait(&mut worker), Outcome::Missing);
+            assert_eq!(worker.upload(), Some(action));
+            assert_eq!(script.lock().unwrap().methods, ["GET"]);
+            script.lock().unwrap().lost_readback = lost;
+            worker.confirm(action, path(), book(), LOCAL).unwrap();
+            assert_eq!(
+                wait(&mut worker),
+                if lost {
+                    Outcome::Unverified
+                } else {
+                    Outcome::Published
+                }
+            );
+            assert_eq!(
+                worker.confirm(action, path(), book(), LOCAL),
+                Err(Outcome::Changed)
+            );
+            assert_eq!(script.lock().unwrap().methods, ["GET", "GET", "PUT", "GET"]);
+        }
+    }
+}
+
+#[test]
+fn refuse_invalid_direction_stale_anchor_replaced_file_and_remote_change() {
+    let (mut worker, script) = scripted(record(SECOND));
+    let original = book();
+    let next = ReadingPosition {
+        byte_offset: 18,
+        ..LOCAL
+    };
+    for (action, current) in [(Transfer::Publish, LOCAL), (Transfer::SetNow, next)] {
+        worker
+            .begin_at(Check::Progress, form(true), path(), original, LOCAL)
+            .unwrap();
+        assert_eq!(wait(&mut worker), Outcome::Ahead);
+        assert_eq!(
+            worker.confirm(action, path(), original, current),
+            Err(Outcome::Changed)
+        );
+        assert_eq!(worker.upload(), None);
+    }
+    assert_eq!(script.lock().unwrap().methods, ["GET"; 2]);
+    let temp = std::env::temp_dir().join(format!("sinopia-review-{}.epub", std::process::id()));
+    fs::write(&temp, BOOK).unwrap();
+    worker
+        .begin_at(Check::Progress, form(true), &temp, original, LOCAL)
+        .unwrap();
+    assert_eq!(wait(&mut worker), Outcome::Ahead);
+    let mut replacement = BOOK.to_vec();
+    replacement[10] ^= 1;
+    fs::write(&temp, replacement).unwrap();
+    worker
+        .confirm(Transfer::SetNow, &temp, original, LOCAL)
+        .unwrap();
+    assert_eq!(wait(&mut worker), Outcome::Changed);
+    fs::remove_file(temp).unwrap();
+    assert_eq!(script.lock().unwrap().methods, ["GET"; 3]);
+
+    worker
+        .begin_at(Check::Progress, form(true), path(), original, LOCAL)
+        .unwrap();
+    assert_eq!(wait(&mut worker), Outcome::Ahead);
+    script.lock().unwrap().record = record(FIRST);
+    worker
+        .confirm(Transfer::SetNow, path(), original, LOCAL)
+        .unwrap();
+    assert_eq!(wait(&mut worker), Outcome::Changed);
+    assert_eq!(script.lock().unwrap().methods, ["GET"; 5]);
+}
+
+#[test]
+fn no_offer_after_cancel_same_unmapped_or_legacy_review() {
+    let (mut worker, script) = scripted(record(SECOND));
+    worker
+        .begin(Check::Progress, form(false), path(), LOCAL)
+        .unwrap();
+    assert_eq!(wait(&mut worker), Outcome::Ahead);
+    assert_eq!(worker.upload(), None);
+    worker
+        .begin_at(Check::Progress, form(false), path(), book(), LOCAL)
+        .unwrap();
+    assert_eq!(wait(&mut worker), Outcome::Ahead);
+    worker.cancel();
+    assert_eq!(
+        worker.confirm(Transfer::Publish, path(), book(), LOCAL),
+        Err(Outcome::Changed)
+    );
+    for (pointer, expected) in [(FIRST, Outcome::Same), ("unknown", Outcome::Unmapped)] {
+        script.lock().unwrap().record = record(pointer);
+        worker
+            .begin_at(Check::Progress, form(false), path(), book(), LOCAL)
+            .unwrap();
+        assert_eq!(wait(&mut worker), expected);
+        assert_eq!(worker.upload(), None);
+    }
+    assert_eq!(script.lock().unwrap().methods, ["GET"; 4]);
+}
+
+#[test]
+fn cancellation_waits_for_release_and_never_replays_a_stale_reply() {
+    let mut worker = Worker::default();
+    let released = Arc::new(AtomicBool::new(false));
+    let done = Arc::clone(&released);
+    worker
+        .spawn(move |channel| {
+            while !channel.cancelled() {
+                thread::yield_now()
+            }
+            done.store(true, Ordering::Release);
+            Report::Confirmed(Outcome::Same)
+        })
+        .unwrap();
+    assert_eq!(
+        worker.spawn(|_| Report::Confirmed(Outcome::Ahead)),
+        Err(Outcome::Busy)
+    );
+    assert_eq!(worker.poll(), None);
+    worker.cancel();
+    assert!(released.load(Ordering::Acquire));
+    assert_eq!(worker.poll(), None);
+    worker
+        .spawn(|_| Report::Confirmed(Outcome::Behind))
+        .unwrap();
+    assert_eq!(wait(&mut worker), Outcome::Behind);
+    assert_eq!(worker.poll(), None);
+}
+
+#[test]
+fn service_and_direction_guard_allow_only_one_canonical_put() {
+    let channel = Channel {
+        stop: &AtomicBool::new(false),
+        fixture: None,
+        stage: Cell::new(network::Stage::Network),
+        #[cfg(feature = "x4-tailnet")]
+        approval: &Approval::default(),
+    };
+    let request=Request {
+        method:"PUT",
+        url:"http://127.0.0.1:1/syncs/progress".into(),
+        headers:vec![
+            ("accept".into(),"application/vnd.koreader.v1+json".into()),
+            ("x-auth-user".into(),"standard".into()),
+            ("x-auth-key".into(),"0".repeat(32)),
+            ("content-type".into(),"application/json".into()),
+        ],
+        body: format!(r#"{{"document":"{DOC}","percentage":0.0,"progress":"{FIRST}","device":"fixture","device_id":"local"}}"#).into_bytes(),
+    };
+    let standard = form(false);
+    assert!(
+        Http::new(&channel, &standard, false)
+            .authorize(&request)
+            .is_err()
+    );
+    assert!(
+        Http::new(&channel, &form(true), true)
+            .authorize(&request)
+            .is_err()
+    );
+    let mut publish = Http::new(&channel, &standard, true);
+    publish.authorize(&request).unwrap();
+    assert!(publish.authorize(&request).is_err());
+}
