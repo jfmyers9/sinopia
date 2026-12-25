@@ -9,6 +9,8 @@ one manual, read-only comparison in the experimental firmware.
 The reader recalled both passwords across firmware updates, accepted
 the hardware clock, enrolled in Tailscale and found the requested peer.
 **The live BookOrbit comparison failed after peer discovery.**
+Persistent Tailscale sign-in and new connection diagnostics have passed
+offline tests and await a device trial.
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
@@ -55,6 +57,23 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+**Round 28 · persistent sign-in candidate · `48f5b8a` · unflashed.**
+All eight firmware host profiles passed. The 2,785,152-byte native
+app passed the offline CrossPoint slot restore rehearsal. The
+[ESP32-S3 probe](../platforms/esp32/tailnet/main/identity_test.h) retained
+the same public keys across restart, advanced the handshake timestamp,
+refused enrollment with a damaged record or full storage and generated a
+fresh identity after local sign-out. An unrelated namespace survived.
+The isolated TLS fixture returned HTTP 200 for a synthetic BookOrbit GET
+and rejected an incorrect certificate name. It uses no live tailnet.
+
+The new build lets large TLS allocations use PSRAM. This tests a possible
+cause of the live failure. On the next approved install, check twice
+with one enrollment. Look for route readiness and the largest free
+internal block, then TLS readiness, request completion, HTTP status and
+any shutdown error. Reuse across real checks remains unverified. An
+app-only restore leaves settings in internal flash intact.
 
 **Round 28 · hardware clock and live enrollment · `702aef3`.** This
 2,775,360-byte app was built before the main branch incorporated the new
@@ -331,7 +350,7 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. A saved passage reopened. Sudden power loss unverified. |
 | Board and recovery | [Eight profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests. Fast, connected and tailnet release images passed the recovery rehearsal. | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
 | [Connected setup](../platforms/esp32/x4-networking.md) | Buffered keyboard bursts, sensitive full refreshes, scan and manual entry, forgotten and damaged profiles, cancelled approval and two-source time fixtures | Loopback DNS and two synthetic time samples. No public time service. | Saved passwords survived reboot. Hardware UTC accepted. Network time bootstrap still unverified. |
-| Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown | Synthetic MagicDNS maps, client lifecycle, private route guards, approval transition and TLS hostname rejection. No enrolled peer. | Temporary enrollment and peer discovery confirmed on `702aef3`. Approval must currently be repeated. |
+| Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown. Recalled identity still requires a live map. | Identity across restart, local sign-out, storage failure, synthetic MagicDNS, private route guards and TLS hostname rejection. | Temporary enrollment and peer discovery confirmed on `702aef3`. Persistent sign-in awaits a physical trial. |
 | Manual KOReader Sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) compared simulated standard KOSync and BookOrbit progress and cancelled safely. | Synthetic GET over local TLS | Live connection failed after peer discovery. No progress transfer in this build. |
 | OPDS acquisition | [Staging tests](../platforms/esp32/src/sdcard/import/tests.rs) on marked disposable cards with bounded reads, cancellation and collision checks | No download | No import. Saves remain under `/Sinopia`. |
 | Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,280 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,752 B main stack free. | At round 25 offline startup, the minimum free heap fell by 78,944 B internally and 140,068 B in PSRAM from baseline. Reader stack had 12,088 B free at the ready checkpoint. This excludes networking and sustained use. Energy unmeasured. |

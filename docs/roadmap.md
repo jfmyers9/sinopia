@@ -65,20 +65,24 @@ covers saved credentials across restarts, the independent Sinopia clock,
 Tailscale approval and peer selection. BookOrbit comparison failed after
 peer selection. The device stayed associated with Wi-Fi.
 
+**Ready for a later device trial · `48f5b8a`.** The native build keeps
+its [Tailscale identity](../platforms/esp32/x4-networking.md#tailscale-sign-in)
+separate from other firmware and the SD password setting. Local sign-out
+has a confirmation step. The build allows large TLS buffers in PSRAM
+and distinguishes route, TLS, transfer and shutdown failures. The
+emulator passed reboot, full storage, damaged record and sign-out checks.
+The physical X4 Pro still runs the earlier temporary-identity build.
+
 **Next connected-reading checks**
 
-1. Distinguish peer handshake, route binding, TLS, HTTP and teardown
-   failures with fixed stage labels. Measure internal heap at each stage
-   before changing timeouts or allocation policy. Keep credentials,
-   hostnames, approval links and raw logs out of Git.
-2. Make Tailscale approval persist independently of **Remember → Passwords**.
-   Keep Sinopia's device identity and handshake state in isolated internal
-   storage. Both firmware clients use the same default MicroLink namespace.
-   Never adopt or overwrite another installation's identity, erase shared
-   storage on an error or put node keys on the removable card. Keep manual
-   checks and radio teardown. Test two checks, sleep, cold boot and an app
-   update with one enrolled device. Include explicit sign-out, expiry,
-   external revocation, missing storage and a failed save.
+1. Get approval for private settings backup and installation. With the
+   saved setup, run **Check progress** twice on the same EPUB. Approve the
+   new device once. Check for a second prompt and record the last tunnel
+   stage, internal heap and any numeric error or HTTP status. Keep names,
+   credentials, approval links and raw logs out of Git.
+2. Check one device identity across sleep, cold boot and an app update.
+   Verify local sign-out, expiry and external revocation. Confirm that
+   Wi-Fi stops and the acknowledged passage survives every failure.
 3. Verify first-time network clock setup on a blank reader independently
    of reading a running calendar. Verify a known EPUB comparison and
    return to the same offline passage.
