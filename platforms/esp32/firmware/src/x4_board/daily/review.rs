@@ -1,14 +1,14 @@
-//! One job per explicit check. The main task continues polling touch and
+//! Separate jobs for review and confirmation. The main task continues polling touch and
 //! Power. Cancellation joins the worker before SD unmount or another job.
 use super::super::network;
-use sinopia_core::ReadingPosition;
+use sinopia_core::{BookId, ReadingPosition};
 use sinopia_esp32::x4::{
     connect::{Form, Networks},
-    daily::{Check, Outcome, Reviewer},
+    daily::{Check, Outcome, Reviewer, Transfer},
 };
 use sinopia_kosync::{self as sync, Comparison, Error, Request, Response, Sender, TransportError};
 use std::{
-    fs::File,
+    cell::Cell,
     path::Path,
     sync::{
         Arc,
@@ -39,9 +39,25 @@ impl Approval {
     }
 }
 
+#[cfg(test)]
+mod tests;
+mod transfer;
+#[cfg(test)]
+type Fixture = std::sync::Mutex<dyn Sender + Send>;
+use transfer::Offer;
+
+enum Report {
+    Checked(Outcome, Box<Form>),
+    Offered(Box<Offer>),
+    Confirmed(Outcome),
+}
+
 #[derive(Default)]
 pub(super) struct Worker {
-    review: Option<Job<(Outcome, Box<Form>)>>,
+    review: Option<Job<Report>>,
+    pending: Option<Box<Offer>>,
+    #[cfg(test)]
+    fixture: Option<Arc<Fixture>>,
     returned: Option<Box<Form>>,
     scan: Option<Job<Result<Networks, Outcome>>>,
     #[cfg(feature = "x4-tailnet")]
@@ -83,19 +99,31 @@ impl<T: Send + 'static> Job<T> {
 
 impl Worker {
     fn ready(&self) -> Result<(), Outcome> {
-        if self.review.is_some() || self.scan.is_some() {
+        if self.review.is_some() || self.scan.is_some() || self.pending.is_some() {
             return Err(Outcome::Busy);
         }
         Ok(())
     }
     fn spawn(
         &mut self,
-        form: Box<Form>,
-        run: impl FnOnce(&AtomicBool, &Form) -> Outcome + Send + 'static,
+        run: impl FnOnce(&Channel<'_>) -> Report + Send + 'static,
     ) -> Result<(), Outcome> {
         self.ready()?;
         self.returned = None;
-        self.review = Some(Job::start(move |stop| (run(stop, &form), form))?);
+        #[cfg(feature = "x4-tailnet")]
+        let approval = self.approval.clone();
+        #[cfg(test)]
+        let fixture = self.fixture.clone();
+        self.review = Some(Job::start(move |stop| {
+            run(&Channel {
+                stop,
+                #[cfg(test)]
+                fixture: fixture.as_deref(),
+                stage: Cell::new(network::Stage::Network),
+                #[cfg(feature = "x4-tailnet")]
+                approval: &approval,
+            })
+        })?);
         Ok(())
     }
 }
@@ -162,46 +190,44 @@ impl Reviewer for Worker {
         position: ReadingPosition,
     ) -> Result<(), Outcome> {
         let path = path.to_owned();
-        #[cfg(feature = "x4-tailnet")]
-        let approval = self.approval.clone();
-        self.spawn(form, move |stop, form| {
-            let cancel = || stop.load(Ordering::Acquire);
-            let (ssid, password, origin, user, key) = form.fields();
-            if check == Check::Wifi {
-                return network::check_wifi(ssid, password, &cancel)
-                    .map(|_| Outcome::WifiOk)
-                    .unwrap_or_else(transport);
-            }
-            let Ok(mut file) = File::open(path) else {
-                return Outcome::NoBook;
-            };
-            let budget = network::Budget::new(&cancel);
-            let service = if form.bookorbit() {
-                sync::Service::BookOrbit
-            } else {
-                sync::Service::KoSync
-            };
-            let sender = Http {
-                service,
-                #[cfg(feature = "x4-tailnet")]
-                approval: &approval,
-                ssid,
-                password,
-                origin,
-                budget: &budget,
-            };
-            let comparison = sync::compare_service_at_cancellable(
-                sender, &mut file, position, service, user, key, cancel,
-            );
-            match budget.stage.get() {
-                network::Stage::Clock => Outcome::Clock,
-                #[cfg(feature = "x4-tailnet")]
-                network::Stage::Peer => Outcome::Peer,
-                #[cfg(feature = "x4-tailnet")]
-                network::Stage::Tailnet(reason) => reason,
-                network::Stage::Network => classify(comparison),
-            }
+        self.spawn(move |channel| {
+            let outcome = channel.compare(check, &form, &path, position);
+            Report::Checked(outcome, form)
         })
+    }
+
+    fn begin_at(
+        &mut self,
+        check: Check,
+        form: Box<Form>,
+        path: &Path,
+        book: BookId,
+        position: ReadingPosition,
+    ) -> Result<(), Outcome> {
+        if check == Check::Wifi {
+            return self.begin(check, form, path, position);
+        }
+        self.ready()?;
+        let device = self.profile_device().ok_or(Outcome::Identity)?;
+        let path = path.to_owned();
+        self.spawn(move |channel| channel.review(form, path, book, position, device))
+    }
+
+    fn upload(&self) -> Option<Transfer> {
+        self.pending.as_ref().map(|offer| offer.upload())
+    }
+
+    fn confirm(
+        &mut self,
+        action: Transfer,
+        path: &Path,
+        book: BookId,
+        position: ReadingPosition,
+    ) -> Result<(), Outcome> {
+        // Consume even on a stale selection or failure to start the job.
+        let offer = self.pending.take().ok_or(Outcome::Changed)?;
+        let confirmation = offer.validate(action, path, book, position)?;
+        self.spawn(move |channel| Report::Confirmed(offer.confirm(channel, confirmation)))
     }
 
     fn poll(&mut self) -> Option<Outcome> {
@@ -212,7 +238,13 @@ impl Reviewer for Worker {
         #[cfg(feature = "x4-tailnet")]
         self.approval.clear();
         match result {
-            Ok((outcome, form)) => {
+            Ok(Report::Offered(offer)) => {
+                let outcome = offer.outcome();
+                self.pending = Some(offer);
+                Some(outcome)
+            }
+            Ok(Report::Confirmed(outcome)) => Some(outcome),
+            Ok(Report::Checked(outcome, form)) => {
                 self.returned = Some(form);
                 Some(outcome)
             }
@@ -225,6 +257,7 @@ impl Reviewer for Worker {
     }
 
     fn cancel(&mut self) {
+        self.pending = None;
         self.returned = None;
         if let Some(job) = self.scan.take() {
             job.cancel();
@@ -243,32 +276,120 @@ impl Drop for Worker {
     }
 }
 
-struct Http<'a> {
-    service: sync::Service,
+struct Channel<'a> {
+    stop: &'a AtomicBool,
+    #[cfg(test)]
+    fixture: Option<&'a Fixture>,
+    stage: Cell<network::Stage>,
     #[cfg(feature = "x4-tailnet")]
     approval: &'a Approval,
-    ssid: &'a str,
-    password: &'a str,
-    origin: &'a str,
-    budget: &'a network::Budget<'a>,
+}
+
+impl Channel<'_> {
+    fn cancelled(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    fn failure(&self, error: Error) -> Outcome {
+        match self.stage.get() {
+            network::Stage::Clock => Outcome::Clock,
+            #[cfg(feature = "x4-tailnet")]
+            network::Stage::Peer => Outcome::Peer,
+            #[cfg(feature = "x4-tailnet")]
+            network::Stage::Tailnet(reason) => reason,
+            network::Stage::Network => match error {
+                Error::Credentials => Outcome::Credentials,
+                Error::InvalidLocal => Outcome::NoBook,
+                Error::ReviewOnly => Outcome::Unmapped,
+                Error::Changed | Error::WrongDocument => Outcome::Changed,
+                Error::Transport(err) => transport(err),
+                _ => Outcome::InvalidReply,
+            },
+        }
+    }
+
+    fn compare(
+        &self,
+        check: Check,
+        form: &Form,
+        path: &Path,
+        position: ReadingPosition,
+    ) -> Outcome {
+        let (ssid, password, _, user, key) = form.fields();
+        let cancel = || self.cancelled();
+        if check == Check::Wifi {
+            return network::check_wifi(ssid, password, &cancel)
+                .map(|_| Outcome::WifiOk)
+                .unwrap_or_else(transport);
+        }
+        let Ok(mut file) = std::fs::File::open(path) else {
+            return Outcome::NoBook;
+        };
+        let sender = Http::new(self, form, false);
+        let service = sender.service;
+        sync::compare_service_at_cancellable(
+            sender, &mut file, position, service, user, key, cancel,
+        )
+        .map(classify)
+        .unwrap_or_else(|error| self.failure(error))
+    }
+}
+
+struct Http<'a> {
+    channel: &'a Channel<'a>,
+    form: &'a Form,
+    service: sync::Service,
+    allow_put: bool,
+}
+
+impl<'a> Http<'a> {
+    fn new(channel: &'a Channel<'a>, form: &'a Form, allow_put: bool) -> Self {
+        let service = if form.bookorbit() {
+            sync::Service::BookOrbit
+        } else {
+            sync::Service::KoSync
+        };
+        Self {
+            channel,
+            form,
+            service,
+            allow_put,
+        }
+    }
+
+    fn authorize(&mut self, request: &Request) -> Result<(), TransportError> {
+        let service = match request.method {
+            "GET" => sync::progress_request(request),
+            "PUT" if std::mem::take(&mut self.allow_put) => sync::progress_put(request),
+            _ => None,
+        };
+        if service.map(|(s, _)| s) != Some(self.service) {
+            return Err(TransportError::Offline);
+        }
+        Ok(())
+    }
 }
 
 impl Sender for Http<'_> {
     fn send(&mut self, request: Request) -> Result<Response, TransportError> {
-        if sync::progress_request(&request).map(|(service, _)| service) != Some(self.service) {
-            return Err(TransportError::Offline);
+        self.authorize(&request)?;
+        #[cfg(test)]
+        if let Some(fixture) = self.channel.fixture {
+            return fixture.lock().unwrap().send(request);
         }
+        // Each exchange owns a fresh station and (optionally) tunnel.
+        // Share cancellation across recheck, one PUT and read-back only.
+        let cancel = || self.channel.cancelled();
+        let budget = network::Budget::new(&cancel);
+        let (ssid, password, origin, _, _) = self.form.fields();
         #[cfg(feature = "x4-tailnet")]
-        return network::fetch_tailnet(
-            self.ssid,
-            self.password,
-            self.origin,
-            request,
-            self.budget,
-            &|link| self.approval.publish(link),
-        );
+        let result = network::fetch_tailnet(ssid, password, origin, request, &budget, &|link| {
+            self.channel.approval.publish(link)
+        });
         #[cfg(not(feature = "x4-tailnet"))]
-        network::fetch(self.ssid, self.password, self.origin, request, self.budget)
+        let result = network::fetch(ssid, password, origin, request, &budget);
+        self.channel.stage.set(budget.stage.get());
+        result
     }
 }
 
@@ -280,58 +401,13 @@ fn transport(error: TransportError) -> Outcome {
     }
 }
 
-fn classify(result: Result<Comparison, Error>) -> Outcome {
-    match result {
-        Ok(Comparison::Same) => Outcome::Same,
-        Ok(Comparison::Ahead) => Outcome::Ahead,
-        Ok(Comparison::Behind) => Outcome::Behind,
-        Ok(Comparison::Unmapped) => Outcome::Unmapped,
-        Ok(Comparison::Missing) => Outcome::Missing,
-        Err(Error::Credentials) => Outcome::Credentials,
-        Err(Error::InvalidLocal) => Outcome::NoBook,
-        Err(Error::Transport(err)) => transport(err),
-        Err(_) => Outcome::InvalidReply,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn cancellation_waits_for_release_and_never_replays_a_stale_reply() {
-        let mut worker = Worker::default();
-        let released = Arc::new(AtomicBool::new(false));
-        let done = Arc::clone(&released);
-        worker
-            .spawn(Box::default(), move |stop, _| {
-                while !stop.load(Ordering::Acquire) {
-                    thread::yield_now()
-                }
-                done.store(true, Ordering::Release);
-                Outcome::Same
-            })
-            .unwrap();
-        assert_eq!(
-            worker.spawn(Box::default(), |_, _| Outcome::Ahead),
-            Err(Outcome::Busy)
-        );
-        assert_eq!(worker.poll(), None);
-        worker.cancel();
-        assert!(released.load(Ordering::Acquire));
-        assert_eq!(worker.poll(), None);
-        worker
-            .spawn(Box::default(), |_, _| Outcome::Behind)
-            .unwrap();
-        let start = std::time::Instant::now();
-        loop {
-            if let Some(result) = worker.poll() {
-                assert_eq!(result, Outcome::Behind);
-                break;
-            }
-            assert!(start.elapsed().as_secs() < 3);
-            thread::yield_now();
-        }
-        assert_eq!(worker.poll(), None);
+fn classify(comparison: Comparison) -> Outcome {
+    match comparison {
+        Comparison::Same => Outcome::Same,
+        Comparison::Ahead => Outcome::Ahead,
+        Comparison::Behind => Outcome::Behind,
+        Comparison::Unmapped => Outcome::Unmapped,
+        Comparison::Missing => Outcome::Missing,
     }
 }
 
