@@ -65,10 +65,12 @@ class Daily(unittest.TestCase):
         self.assertTrue(self.capture("after-rejection", [])[0] == keys[-1])
 
     def test_contents_jumps_resume_and_do_not_count_as_page_turns(self):
+        # Two real turns create a statistics record even with zero elapsed time.
         frames = self.capture("chapters", [
-            LIBRARY, OPEN, MENU, tap(280, 48), tap(240, 400),
+            LIBRARY, OPEN, "right", "left", MENU, tap(280, 48), tap(240, 400),
         ])
-        self.assertEqual(len(frames), 6)
+        self.assertEqual(len(frames), 8)
+        self.assertEqual(frames[4], frames[2])
         position = self.state / f"{ID}.position"
         self.assertEqual(position.read_text(), "2:1:0")
         keys = self.capture("chapter-keys", [
@@ -81,7 +83,7 @@ class Daily(unittest.TestCase):
         self.assertEqual(position.read_text(), "2:0:0")
         self.assertTrue(self.capture("restart", [])[0] == frames[2])
         counts = (self.state / f"statistics/{ID}.txt").read_text().split()
-        self.assertEqual(counts[3], "0")
+        self.assertEqual(counts[3], "2")
 
     def test_home_shelf_and_settings_do_not_open_a_book(self):
         home, settings, closed, shelf, back = self.capture("empty", [
@@ -95,7 +97,8 @@ class Daily(unittest.TestCase):
         self.assertFalse((self.state / "statistics").exists())
 
     def test_dictionary_touch_controls_preserve_the_page(self):
-        page = self.capture("read", [LIBRARY, OPEN])[-1]
+        # Start with saved turns so the count does not depend on elapsed time.
+        page = self.capture("read", [LIBRARY, OPEN, "right", "left"])[-1]
         dictionaries(self.card)
         # Harbour → Change word → Next word → Look up Bell → Back to book.
         touch = self.capture("words", [
@@ -113,7 +116,7 @@ class Daily(unittest.TestCase):
         self.assertTrue(page == touch[0] == touch[-1])
         self.assertTrue(touch[2] != touch[5] and touch[3] != touch[4])
         counts = (self.state / f"statistics/{ID}.txt").read_text().split()
-        self.assertEqual(counts[3], "0")
+        self.assertEqual(counts[3], "2")
 
     def test_shelf_page_number_is_inert_and_hold_opens_actions_directly(self):
         frames = self.capture("actions", [
