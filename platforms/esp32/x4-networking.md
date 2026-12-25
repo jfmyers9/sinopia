@@ -86,9 +86,11 @@ Scanning alone does not join a network. Two buttons submit the form.
 * **Test Wi-Fi** requests only an IPv4 address using a personal network
   name and 8–63 character passphrase. It then shuts down the station.
 * **Check progress** uses the existing clock if it is in range. When
-  unset, it requires agreeing time samples from `time.cloudflare.com`
-  and `time.google.com` within ten seconds. DNS or UDP port 123 filtering
-  can prevent setup. These samples are unauthenticated. HTTPS still
+  unset, it requires two agreeing time samples from distinct public
+  addresses within ten seconds. It starts with `time.cloudflare.com`
+  and `time.google.com`. If a lookup fails or a reply times out, it can
+  try `time.nist.gov` once. A malformed reply or disagreement stops setup.
+  Filtering DNS or UDP port 123 can prevent setup. These samples are unauthenticated. HTTPS still
   verifies certificate dates, the full server name and the chain.
 * On **x4-tailnet**, the server must match a unique machine in the
   authenticated peer map. A short name uses the reader's own tailnet
@@ -124,7 +126,9 @@ that answer and then resolve the same name from cache. Expect
 
 On the reader, `sync-clock-resolved` marks each successful time server
 lookup. `sync-clock-ready` means the clock passed validation, including
-when an existing clock skipped both lookups.
+when an existing clock skipped both lookups. Fixed `X4 clock` events
+distinguish unavailable DNS, missing, rejected and accepted samples.
+The station stays awake during the explicit check and stops afterward.
 
 ## Remaining physical measurements
 

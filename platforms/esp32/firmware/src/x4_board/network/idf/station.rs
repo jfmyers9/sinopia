@@ -177,6 +177,9 @@ impl super::super::Station for Station {
             budget.check()?;
             ok(sys::esp_wifi_start())?;
             self.started = true;
+            // The explicit operation owns the station until close(). Keep
+            // it awake for short DNS/UDP exchanges, then stop it as usual.
+            ok(sys::esp_wifi_set_ps(sys::wifi_ps_type_t_WIFI_PS_NONE))?;
             ok(sys::esp_wifi_connect())?;
             wait(budget, 15, || {
                 let mut info = sys::esp_netif_ip_info_t::default();

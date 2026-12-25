@@ -92,6 +92,7 @@ fn sample(socket: impl Datagram, nonce: [u8; 8], budget: &Budget<'_>) -> Result<
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(20));
             }
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => return Err(Error::Timeout),
             Err(_) => return Err(Error::Offline),
         }
     }
@@ -113,21 +114,54 @@ pub(super) fn ensure<S: Datagram>(
     window
         .deadline
         .set(budget.deadline.get().min(Instant::now() + WINDOW));
-    let query = |name: &CStr, previous: Option<Ipv4Addr>| {
-        window.check()?;
-        let ip = resolve(name, &window)?;
-        window.check()?;
-        if !public(ip) || previous == Some(ip) {
-            return Err(Error::Offline);
+    // Keep a single missing lookup from consuming the whole window.
+    // Use a spare source only on a missing response. A malformed packet,
+    // private address, duplicate source or disagreement still fails closed.
+    let mut sources = [c"time.cloudflare.com", c"time.google.com", c"time.nist.gov"].into_iter();
+    let mut next = |previous: Option<Ipv4Addr>| {
+        for name in sources.by_ref() {
+            window.check()?;
+            let lookup = Budget::new(window.cancelled);
+            lookup.deadline.set(
+                window
+                    .deadline
+                    .get()
+                    .min(Instant::now() + Duration::from_secs(2)),
+            );
+            let answer = resolve(name, &lookup);
+            window.check()?;
+            let ip = match answer {
+                Ok(ip) if lookup.check().is_ok() => ip,
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Ok(_) | Err(Error::Timeout | Error::Offline) => {
+                    println!("X4 clock dns-unavailable");
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            if !public(ip) || previous == Some(ip) {
+                return Err(Error::Offline);
+            }
+            let (socket, nonce) = open(ip)?;
+            let reply = sample(socket, nonce, &window);
+            window.check()?;
+            match reply {
+                Ok(seconds) => {
+                    println!("X4 clock sample-accepted");
+                    return Ok((ip, seconds));
+                }
+                Err(Error::Timeout) => println!("X4 clock sample-timeout"),
+                Err(e) => {
+                    println!("X4 clock sample-failed");
+                    return Err(e);
+                }
+            }
         }
-        let (socket, nonce) = open(ip)?;
-        let seconds = sample(socket, nonce, &window)?;
-        window.check()?;
-        Ok((ip, seconds))
+        Err(Error::Timeout)
     };
-    let (first_ip, first) = query(c"time.cloudflare.com", None)?;
+    let (first_ip, first) = next(None)?;
     let start = Instant::now();
-    let (_, second) = query(c"time.google.com", Some(first_ip))?;
+    let (_, second) = next(Some(first_ip))?;
     // Account for elapsed lookup time, whole-second precision and leap smear.
     if (u64::from(first) + start.elapsed().as_secs()).abs_diff(second.into()) > 3 {
         return Err(Error::Offline);
@@ -212,6 +246,9 @@ mod tests {
         }
 
         fn recv(&self, bytes: &mut [u8]) -> io::Result<usize> {
+            if self.reply == u32::MAX {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
             if let Some(cancel) = self.cancel {
                 cancel.set(true);
                 return Err(io::ErrorKind::WouldBlock.into());
@@ -280,6 +317,57 @@ mod tests {
             }
             assert_eq!(closed.get(), if second_ip == B { 2 } else { 1 });
             assert_eq!(budget.deadline.get(), deadline);
+        }
+    }
+
+    #[test]
+    fn missing_dns_or_time_reply_uses_spare_only_with_two_good_samples() {
+        for (missing_dns, missing_time, expected) in [
+            (0, 1, Ok(())),
+            (2, 0, Ok(())),
+            (1, 2, Err(Error::Timeout)),
+            (0, 2, Ok(())),
+        ] {
+            let now = Cell::new(UNIX_EPOCH);
+            let closed = Cell::new(0);
+            let calls = Cell::new(0);
+            let result = ensure(
+                &Budget::new(&|| false),
+                || now.get(),
+                |name, lookup| {
+                    let n = calls.get() + 1;
+                    calls.set(n);
+                    assert!(lookup.deadline.get() <= Instant::now() + Duration::from_secs(2));
+                    if n == 3 {
+                        assert_eq!(name, c"time.nist.gov");
+                    }
+                    if n == missing_dns {
+                        return Err(Error::Timeout);
+                    }
+                    Ok(Ipv4Addr::new(1, 2, 3, n))
+                },
+                |ip| {
+                    Ok((
+                        Socket {
+                            closed: &closed,
+                            reply: if ip.octets()[3] == missing_time {
+                                u32::MAX
+                            } else {
+                                NOW
+                            },
+                            cancel: None,
+                        },
+                        NONCE,
+                    ))
+                },
+                |seconds| {
+                    now.set(utc(seconds));
+                    Ok(())
+                },
+            );
+            assert_eq!(result, expected);
+            assert_eq!(calls.get(), 3);
+            assert_eq!(now.get() != UNIX_EPOCH, expected.is_ok());
         }
     }
 
