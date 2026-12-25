@@ -278,3 +278,148 @@ fn conflicting_state_file_still_allows_offline_reading() {
     drop(app);
     assert_eq!(snapshot(&card.0), original);
 }
+
+#[test]
+fn daily_library_pages_twelve_plus_one_across_the_download_boundary() {
+    use sinopia_core::touch::Gesture::{Hold, Tap};
+    use sinopia_esp32::sdcard::ShelfLabels;
+    use sinopia_storage::library::EpubFiles;
+    const DAILY: ShelfLabels = ShelfLabels {
+        daily: true,
+        ..SHELF_LABELS
+    };
+    let card = Card::new();
+    let books = card.0.join("Books");
+    let state = card.0.join("Sinopia");
+    let download = state.join("Books/clock.epub");
+    fs::create_dir_all(download.parent().unwrap()).unwrap();
+    fs::create_dir(&books).unwrap();
+    fs::write(&download, EPUB).unwrap();
+    for i in 0..12 {
+        card::rewrite_epub(
+            &download,
+            &books.join(format!("book{i}.epub")),
+            "The Tide Clock",
+            &format!("Volume {i}"),
+        );
+    }
+    let mut paths = EpubFiles::open(&books)
+        .unwrap()
+        .collect::<io::Result<Vec<_>>>()
+        .unwrap();
+    paths.push(download);
+    let expect = |app: &App<'_>, page: usize, focus: usize| {
+        let shelf = app.session().shelf().unwrap();
+        let expected = paths.chunks(5).nth(page - 1).unwrap();
+        assert_eq!((shelf.page_number(), shelf.focus()), (page, focus));
+        assert_eq!(shelf.has_next_page(), page < 3);
+        assert_eq!(shelf.books().len(), expected.len());
+        for (row, path) in shelf.books().iter().zip(expected) {
+            assert_eq!(row.locations, core::slice::from_ref(path));
+        }
+    };
+    let mut panel = Panel::default();
+    let mut app = panel.boot(&card.0);
+    expect(&app, 1, 0);
+    for (x, page, focus) in [
+        (400, 2, 0),
+        (400, 3, 0),
+        (400, 3, 0),
+        (80, 2, 4),
+        (80, 1, 4),
+    ] {
+        app.step(&mut panel, Event::Touch(Tap(x, 764)), &DAILY)
+            .unwrap();
+        expect(&app, page, focus);
+        // The old folder fraction and icon no longer occupy the header.
+        assert!((10..55).all(|y| (374..470).all(|x| app.frame().gray_at(x, y) == 255)));
+    }
+    // Go forward by key, then select the downloaded row by touch.
+    for index in 5..=10 {
+        app.step(&mut panel, Event::Button(NEXT), &DAILY).unwrap();
+        expect(&app, index / 5 + 1, index % 5);
+    }
+    app.step(&mut panel, Event::Touch(Hold(220, 380)), &DAILY)
+        .unwrap();
+    assert!(app.session().shelf_actions_open());
+    expect(&app, 3, 2);
+    app.step(&mut panel, Event::Touch(Tap(240, 300)), &DAILY)
+        .unwrap();
+    assert!(!app.session().shelf_actions_open());
+    let downloaded = app
+        .session()
+        .shelf()
+        .unwrap()
+        .selected()
+        .unwrap()
+        .id
+        .unwrap();
+    assert!(marks::load(&state, downloaded).unwrap().favourite);
+    app.step(&mut panel, Event::Touch(Tap(220, 380)), &DAILY)
+        .unwrap();
+
+    for index in [12, 11] {
+        if index == 11 {
+            panel.press(&mut app, &[PREV, Tools, Middle]);
+            expect(&app, 3, 1);
+            let local = app
+                .session()
+                .shelf()
+                .unwrap()
+                .selected()
+                .unwrap()
+                .id
+                .unwrap();
+            assert_ne!(local, downloaded);
+            assert!(marks::load(&state, local).unwrap().favourite);
+            panel.press(&mut app, &[Middle]);
+        }
+        assert_eq!(app.session().path(), Some(paths[index].as_path()));
+        panel.press(&mut app, &[NEXT]);
+        let position = app.session().displayed().unwrap();
+        assert_eq!(position.chapter, Some(1));
+        let crc = panel.0;
+        drop(app);
+        app = panel.boot(&card.0);
+        assert_eq!(app.session().path(), Some(paths[index].as_path()));
+        assert_eq!(app.session().displayed(), Some(position));
+        assert_eq!(panel.0, crc);
+        panel.press(&mut app, &[HoldMiddle]);
+        expect(&app, 3, index % 5);
+    }
+    panel.press(&mut app, &[PREV, PREV]);
+    expect(&app, 2, 4);
+    panel.press(&mut app, &[HoldMiddle]);
+    assert_eq!(app.session().path(), Some(paths[11].as_path()));
+}
+
+#[test]
+fn cross_folder_copies_keep_independent_focus_and_share_marks_and_progress() {
+    let card = Card::new();
+    let first = card.0.join("Books/first.epub");
+    let second = card.0.join("Sinopia/Books/second.epub");
+    for path in [&first, &second] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, EPUB).unwrap();
+    }
+    let mut panel = Panel::default();
+    let mut app = panel.boot(&card.0);
+    let rows = app.session().shelf().unwrap().books();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].id, rows[1].id);
+    panel.press(&mut app, &[Tools]);
+    let unmarked = panel.0;
+    panel.press(&mut app, &[Middle, NEXT, Tools]);
+    assert_ne!(panel.0, unmarked, "other copy should now offer Unfavourite");
+    panel.press(&mut app, &[HoldMiddle, Middle, NEXT]);
+    assert_eq!(app.session().path(), Some(second.as_path()));
+    let saved = app.session().displayed();
+    drop(app);
+    let mut app = panel.boot(&card.0);
+    panel.press(&mut app, &[HoldMiddle]);
+    assert_eq!(app.session().shelf().unwrap().focus(), 1);
+    assert_eq!(selected(&app), second);
+    panel.press(&mut app, &[PREV, Middle]);
+    assert_eq!(app.session().path(), Some(first.as_path()));
+    assert_eq!(app.session().displayed(), saved);
+}
