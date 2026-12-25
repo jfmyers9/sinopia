@@ -8,11 +8,12 @@ license.workspace = true
 
 [features]
 default = []
-opds = []
+opds = ["dep:xmlparser"]
 sync = ["sinopia-core/sync"]
 
 [dependencies]
 sinopia-core.workspace = true
+xmlparser = { version = "0.13.6", optional = true, default-features = false }
 
 [lints]
 workspace = true

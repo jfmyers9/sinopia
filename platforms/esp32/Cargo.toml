@@ -10,6 +10,7 @@ workspace = true
 
 [features]
 sdcard = ["sinopia-storage/filesystem", "dep:sinopia-device"]
+catalog = ["sdcard", "sinopia-reader/opds"]
 
 [dependencies]
 sinopia-core.workspace = true

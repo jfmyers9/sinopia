@@ -24,6 +24,20 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Rounds 32–35 · X4 Pro batch before the next device trial
+
+Start on local main `a5c7a65`. Integration owns manifests, routing in
+`daily.rs`, acceptance tests, documentation and the final build. Each
+round starts from the previous tested merge. No device access or live
+account is needed. Keep manual sync and separate catalog credentials.
+
+| Round | Scope and owners | Acceptance |
+| --- | --- | --- |
+| 32 | Networking owns firmware network transport, Library owns portable OPDS Atom parsing, Hardware owns SD staging and discovery. Integration connects setup, catalog screens and the board worker. | Browse BookOrbit and download a validated EPUB under /Sinopia on both routes. Protect existing files, credentials and the reading position. |
+| 33 | Library and Home polish with covers and reading statistics | Browse the shelf, resume and verify totals on representative books with and without artwork. |
+| 34 | Reading, typography, navigation and dictionaries | Exercise touch and button controls without losing position or inflating reading time. |
+| 35 | Performance, memory and daily use | Bound repeated work and run offline stress, build, recovery and regression checks. Prepare one consolidated hardware checklist. |
+
 ## Round thirty-one · X4 Pro sync choices and optional Tailscale · integrated
 
 From local main `1faee3d`, three specialists started at `3a5d4d5`.

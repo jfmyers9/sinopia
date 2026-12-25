@@ -42,7 +42,7 @@ EXTERNAL = {
     "sinopia-fonts": set(),
     "sinopia-core": {"ab_glyph", "crc32fast", "miniz_oxide", "percent-encoding",
                      "unicode-segmentation", "xmlparser"},
-    "sinopia-reader": set(),
+    "sinopia-reader": {"xmlparser"},
     "sinopia-statistics": {"crc32fast"},
     "sinopia-storage": {"wasm-bindgen"},
     "sinopia-device": set(),
@@ -75,6 +75,9 @@ def check_package(package, paths):
     allowed = {"normal": LOCAL[name], "dev": DEV.get(name, set())}
     for dep in package["dependencies"]:
         target = dep["name"]
+        if name == "sinopia-reader" and target == "xmlparser":
+            if not dep.get("optional") or dep.get("uses_default_features", True):
+                yield "sinopia-reader: keep OPDS Atom parsing opt-in and no_std"
         if name == "sinopia-s3" and target == "sinopia-kosync":
             if not dep.get("optional") or package["features"].get("default"):
                 yield "sinopia-s3: keep the BookOrbit adapter opt-in"

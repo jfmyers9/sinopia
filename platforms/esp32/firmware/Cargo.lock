@@ -994,6 +994,7 @@ name = "sinopia-reader"
 version = "0.1.0"
 dependencies = [
  "sinopia-core",
+ "xmlparser",
 ]
 
 [[package]]

@@ -49,7 +49,7 @@ x4-daily = ["x4-touch"]
 # Trial cadence on the identified QY panel. The original full-refresh
 # profile remains available without this opt-in.
 x4-fast = ["x4-daily"]
-# Explicit manual progress review only. Keep the offline profiles independent.
-x4-connected = ["x4-fast", "dep:sinopia-kosync"]
+# Explicit manual progress and catalog access. Keep the offline profiles independent.
+x4-connected = ["x4-fast", "dep:sinopia-kosync", "sinopia-esp32/catalog"]
 # Build the pinned native component with ../tailnet/build.py.
 x4-tailnet = ["x4-connected"]

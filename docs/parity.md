@@ -1,5 +1,9 @@
 # Feature parity by platform
 
+Rounds 32–35 are in development. The device remains on round 30. The
+[batch plan](roadmap.md#rounds-3235--x4-pro-batch-before-the-next-device-trial)
+tracks firmware work separately from the next physical trial.
+
 Round thirty-one integrated · Installed X4 Pro build `cfe5d04` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **Round 31 passed host tests and firmware builds.** A saved setup opens

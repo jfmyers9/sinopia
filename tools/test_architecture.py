@@ -29,6 +29,9 @@ class ArchitectureTests(unittest.TestCase):
         self.assertTrue(self.check("sinopia-storage", "wasm-bindgen", optional=False))
 
     def test_device_service_features_stay_opt_in(self):
+        self.assertFalse(self.check("sinopia-reader", "xmlparser", optional=True, uses_default_features=False))
+        self.assertTrue(self.check("sinopia-reader", "xmlparser", optional=False, uses_default_features=False))
+        self.assertTrue(self.check("sinopia-reader", "xmlparser", optional=True, uses_default_features=True))
         reader = dict(name="sinopia-reader", features={"default": ["sync"]}, dependencies=[])
         self.assertTrue(list(check_package(reader, self.paths)))
         self.assertTrue(self.check("sinopia-esp32", "sinopia-reader", features=["opds"]))
