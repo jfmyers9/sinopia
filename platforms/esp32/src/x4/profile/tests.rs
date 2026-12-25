@@ -315,3 +315,41 @@ fn saved_passwords_require_consent_and_survive_a_failed_check_or_torn_write() {
     forget(&card.0).unwrap();
     assert!(load_for(&card.0, id).unwrap().is_none());
 }
+
+#[test]
+fn server_route_round_trips_with_names_and_masked_profiles() {
+    use super::super::{Event, connect::Action};
+    use crate::waveshare::Button;
+    let id = Some([2, 3, 4, 5, 6, 7]);
+    for (origin, private) in [
+        ("https://books.example:8443", false),
+        ("https://books:8443", true),
+        ("https://books.tail.TS.NET:8443/", true),
+    ] {
+        for bookorbit in [true, false] {
+            let card = Card::new();
+            save(&card.0, "demo", origin, "user", bookorbit).unwrap();
+            let mut form = Form::tailnet();
+            restore(&card.0, &mut form, id);
+            assert_eq!(form.uses_tailnet(), private);
+            assert_eq!(form.bookorbit(), bookorbit);
+            assert_eq!(form.input(Event::Button(Button::Middle)), Action::Redraw);
+            assert!(form.recall(["demo", "password", origin, "user", "fixture"], bookorbit));
+            save_form(&card.0, &form, id).unwrap();
+            let saved = fs::read(card.file()).unwrap();
+            for (mut next, supported) in [(Form::default(), !private), (Form::tailnet(), true)] {
+                restore(&card.0, &mut next, id);
+                if supported {
+                    assert_eq!(next.uses_tailnet(), private);
+                    assert_eq!(next.fields(), form.fields());
+                    assert_eq!(next.bookorbit(), bookorbit);
+                    assert_eq!(next.input(Event::Button(Button::Middle)), Action::Check);
+                } else {
+                    assert_eq!(next.fields(), ("", "", "", "", ""));
+                    assert!(next.message.is_some());
+                }
+            }
+            assert_eq!(fs::read(card.file()).unwrap(), saved);
+        }
+    }
+}
