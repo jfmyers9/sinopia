@@ -21,7 +21,9 @@ and other firmware's files alone. Use a test book with a known passage.
    book without artwork as well. Open Library and hold a title for actions.
    Try both page buttons together. Cancel each time.
 2. **Read.** Turn six pages one at a time. Check for skipped turns, ghosting
-   and the full refresh. Open the center menu. Try Contents by touch and
+   and the full refresh. Check the chapter count and progress line, then
+   turn two more pages and check the battery against light settings.
+   Open the center menu. Try Contents by touch and
    by key, cancel a size change and then apply one. Long-press a word with
    an installed dictionary. Try Change word and Back to book. Confirm
    only actual page turns changed the count.

@@ -67,6 +67,9 @@ pub struct Session<'a> {
     card: Option<Card<'a>>,
     browser: Option<Browser>,
     button_labels: fn() -> TypeLabels<'static>,
+    bottom_inset: u16,
+    reading_footer: bool,
+    battery: Option<(u8, bool)>,
 }
 
 fn three_button_labels() -> TypeLabels<'static> {
@@ -136,7 +139,7 @@ impl<'a> Session<'a> {
     ) -> Result<Self> {
         let card = if let Some(root) = root {
             let storage = Card::new(root);
-            match discover(&storage, frame, Fallback::FirstReadable) {
+            match discover(&storage, frame, 0, Fallback::FirstReadable) {
                 Ok(Some((screen, path))) => {
                     checkpoint("restored");
                     return Ok(Self::reading(storage, path, screen));
@@ -163,6 +166,9 @@ impl<'a> Session<'a> {
             card,
             browser: None,
             button_labels: three_button_labels,
+            bottom_inset: 0,
+            reading_footer: false,
+            battery: None,
         }
     }
 
@@ -173,11 +179,22 @@ impl<'a> Session<'a> {
         frame: &Frame,
         button_labels: fn() -> TypeLabels<'static>,
     ) -> Result<Self> {
+        Self::mounted_with_footer(root, frame, 0, false, None, button_labels)
+    }
+
+    pub(crate) fn mounted_with_footer(
+        root: &'a Path,
+        frame: &Frame,
+        bottom_inset: u16,
+        reading_footer: bool,
+        battery: Option<(u8, bool)>,
+        button_labels: fn() -> TypeLabels<'static>,
+    ) -> Result<Self> {
         #[cfg(not(target_os = "espidf"))]
         check_state_paths(root)?;
         let mut card = Card::new(root);
         card.mounted_shelf = true;
-        let mut session = match discover(&card, frame, Fallback::Shelf) {
+        let mut session = match discover(&card, frame, bottom_inset, Fallback::Shelf) {
             Ok(Some((screen, path))) => Self::reading(card, path, screen),
             missing => {
                 if let Err(error) = missing {
@@ -190,6 +207,9 @@ impl<'a> Session<'a> {
             }
         };
         session.button_labels = button_labels;
+        session.bottom_inset = bottom_inset;
+        session.reading_footer = reading_footer;
+        session.battery = battery;
         Ok(session)
     }
 
@@ -204,6 +224,9 @@ impl<'a> Session<'a> {
             card: Some(card),
             browser: None,
             button_labels: three_button_labels,
+            bottom_inset: 0,
+            reading_footer: false,
+            battery: None,
         }
     }
 
@@ -237,8 +260,31 @@ impl<'a> Session<'a> {
         }
         let path = books.join(name);
         let card = Card::new(root);
-        let screen = open_epub(&path, frame, &card, |_| true)?.ok_or_else(invalid)?;
+        let screen = open_epub(&path, frame, &card, 0, |_| true)?.ok_or_else(invalid)?;
         Ok(Self::reading(card, path, screen))
+    }
+
+    pub(crate) fn set_battery(&mut self, battery: Option<(u8, bool)>) -> bool {
+        let changed = self.battery != battery;
+        self.battery = battery;
+        changed
+    }
+
+    pub(crate) fn render_page(
+        &mut self,
+        frame: &mut Frame,
+    ) -> core::result::Result<(), sinopia_core::TextError> {
+        render_screen_with_footer(&mut self.screen, frame, self.reading_footer, self.battery)
+    }
+
+    pub(crate) fn refresh_footer(
+        &mut self,
+        frame: &mut Frame,
+    ) -> core::result::Result<(), sinopia_core::TextError> {
+        if self.reading_footer && !self.screen.menu_open() {
+            crate::x4::daily::footer::draw(frame, self.screen.reader().progress(), self.battery)?;
+        }
+        Ok(())
     }
 
     pub fn reader(&self) -> &TextReader<'static> {
@@ -391,7 +437,7 @@ impl<'a> Session<'a> {
         if self.path.is_some() && self.screen.menu_open() {
             self.screen.render_with_labels(frame, FONT, labels)?;
         } else {
-            render_screen(&self.screen, frame)?;
+            self.render_page(frame)?;
         }
         display.present(frame)?;
         self.acknowledge(previous, effects);
@@ -697,22 +743,26 @@ enum Fallback {
 fn discover(
     card: &Card<'_>,
     frame: &Frame,
+    bottom_inset: u16,
     fallback: Fallback,
 ) -> io::Result<Option<(ReaderScreen<'static>, PathBuf)>> {
-    let candidate =
-        |path: PathBuf, expected: Option<&str>| match open_epub(&path, frame, card, |id| {
-            expected.is_none_or(|saved| id.to_string() == saved)
-        }) {
-            Ok(Some(screen)) => {
-                println!("BOOK id={}", screen.reader().book_id());
-                Some((screen, path))
-            }
-            Ok(None) => None,
-            Err(_) => {
-                println!("SD skipping unreadable EPUB");
-                None
-            }
-        };
+    let candidate = |path: PathBuf, expected: Option<&str>| match open_epub(
+        &path,
+        frame,
+        card,
+        bottom_inset,
+        |id| expected.is_none_or(|saved| id.to_string() == saved),
+    ) {
+        Ok(Some(screen)) => {
+            println!("BOOK id={}", screen.reader().book_id());
+            Some((screen, path))
+        }
+        Ok(None) => None,
+        Err(_) => {
+            println!("SD skipping unreadable EPUB");
+            None
+        }
+    };
     let id = fat::load(&card.root.join(LAST_ID), decode_id).unwrap_or_else(|error| {
         println!("SD selection load failed {:?}", error.kind());
         None
@@ -774,6 +824,7 @@ fn open_epub(
     path: &Path,
     frame: &Frame,
     card: &Card<'_>,
+    bottom_inset: u16,
     matches: impl FnOnce(BookId) -> bool,
 ) -> Result<Option<ReaderScreen<'static>>> {
     let source = ReadSeekReader::new(File::open(path)?);
@@ -786,7 +837,7 @@ fn open_epub(
     let book = Rc::new(book);
     let size = card.load_size(id);
     let settings = typography::load(&card.root.join("Sinopia"), id, size);
-    let open = |chapter| open_chapter(&book, frame, chapter, settings, size);
+    let open = |chapter| open_chapter(&book, frame, chapter, settings, size, bottom_inset);
     // Start at the saved spine item without paginating preceding chapters.
     match card.progress.load(id) {
         Ok(Some(pos)) => {
@@ -805,12 +856,29 @@ fn open_epub(
     Ok(Some(open(0)?))
 }
 
+pub(super) fn render_screen_with_footer(
+    screen: &mut ReaderScreen<'_>,
+    frame: &mut Frame,
+    reading_footer: bool,
+    battery: Option<(u8, bool)>,
+) -> core::result::Result<(), sinopia_core::TextError> {
+    if reading_footer && !screen.menu_open() {
+        let _ = screen.index_chapter(crate::x4::daily::footer::CHAPTER_PAGE_LIMIT);
+        render_screen(screen, frame)?;
+        crate::x4::daily::footer::draw(frame, screen.reader().progress(), battery)?;
+        Ok(())
+    } else {
+        render_screen(screen, frame)
+    }
+}
+
 fn open_chapter(
     book: &Rc<Publication<'static>>,
     frame: &Frame,
     chapter: usize,
     settings: TypeSettings,
     legacy_size: u16,
+    bottom_inset: u16,
 ) -> core::result::Result<ReaderScreen<'static>, EpubError> {
     let settings = if SIZES.contains(&settings.style.font_size) {
         settings
@@ -820,7 +888,7 @@ fn open_chapter(
             style: TextStyle::new(legacy_size),
         }
     };
-    FONTS.open(book, chapter, frame, settings, DEFAULT_SIZE)
+    FONTS.open_with_inset(book, chapter, frame, settings, DEFAULT_SIZE, bottom_inset)
 }
 
 #[cfg(test)]
@@ -836,14 +904,14 @@ mod tests {
             font: 0,
             style: TextStyle::new(28),
         };
-        let original = open_chapter(&book, &frame, 1, legacy, 28).unwrap();
+        let original = open_chapter(&book, &frame, 1, legacy, 28, 0).unwrap();
         let anchor = original.anchor();
         render_screen(&original, &mut frame).unwrap();
         let serif = checksum(&frame);
         drop(original);
 
         let sans = TypeSettings { font: 1, ..legacy };
-        let screen = open_chapter(&book, &frame, 1, sans, 28).unwrap();
+        let screen = open_chapter(&book, &frame, 1, sans, 28, 0).unwrap();
         assert_eq!(screen.settings(), sans);
         render_screen(&screen, &mut frame).unwrap();
         assert_ne!(checksum(&frame), serif);
@@ -866,7 +934,7 @@ mod tests {
                 ..sans
             },
         ] {
-            let screen = open_chapter(&book, &frame, 1, invalid, 28).unwrap();
+            let screen = open_chapter(&book, &frame, 1, invalid, 28, 0).unwrap();
             assert_eq!(screen.settings(), legacy);
             assert_eq!(screen.anchor(), anchor);
             render_screen(&screen, &mut frame).unwrap();

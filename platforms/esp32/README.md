@@ -350,6 +350,14 @@ The × closes the menu. On the page, top center opens tools and
 lower center opens Library. The separate pad below the page goes Home.
 [Try the same controls on your desktop](../../docs/simulator.md#try-the-x4-pro-daily-firmware-controls).
 
+**Reading footer.** The left number counts pages in this chapter at the
+current text size. For longer chapters, `p. N` shows the page until the
+total is known. The line and center percentage estimate how far the end
+of the page is through the book, weighted by chapter size. They do not
+determine the saved passage or sync position. The battery appears on the
+right when the gauge is available. It updates on startup, when you open
+light settings and every eight turns.
+
 **Chapter navigation.** Tap **Contents** at the top of the menu, then
 choose a chapter. With buttons, hold Next to open the menu, press Previous
 once from Library and hold Next. Move with the side keys and hold Next to

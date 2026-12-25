@@ -13,7 +13,7 @@ pub const UI_FONT: &[u8] = crate::FONT;
 
 use crate::{
     sdcard::{Session, ShelfLabels},
-    waveshare::{Button, render_screen},
+    waveshare::Button,
 };
 use alloc::boxed::Box;
 use sinopia_core::{Display, Frame, PixelFormat, controls::TypeLabels, touch::Gesture};
@@ -90,6 +90,22 @@ impl<'a> App<'a> {
 
     fn mounted(root: &'a Path, frame: Frame, labels: fn() -> TypeLabels<'static>) -> Result<Self> {
         let session = Session::mounted(root, &frame, labels)?;
+        Self::from_session(session, frame)
+    }
+
+    fn mounted_daily(
+        root: &'a Path,
+        frame: Frame,
+        bottom_inset: u16,
+        battery: Option<(u8, bool)>,
+        labels: fn() -> TypeLabels<'static>,
+    ) -> Result<Self> {
+        let session =
+            Session::mounted_with_footer(root, &frame, bottom_inset, true, battery, labels)?;
+        Self::from_session(session, frame)
+    }
+
+    fn from_session(session: Session<'a>, frame: Frame) -> Result<Self> {
         let state = if session.path().is_some() {
             State::ColdReader
         } else {
@@ -135,7 +151,7 @@ impl<'a> App<'a> {
             }
             State::ColdReader => {
                 self.state = State::Failed;
-                render_screen(self.session.screen(), &mut self.frame)?;
+                self.session.render_page(&mut self.frame)?;
                 display.present(&self.frame)?;
                 self.session.presented();
             }

@@ -1,9 +1,6 @@
 //! The panel acknowledgement is the boundary for reading time and turns.
 use super::{Result, Session};
-use crate::{
-    FONT,
-    waveshare::{Button, render_screen},
-};
+use crate::{FONT, waveshare::Button};
 use sinopia_core::{
     Display, Frame, ReadingPosition,
     controls::{Cause, Change},
@@ -105,7 +102,7 @@ impl Session<'_> {
         let effects = self.policy.changed(change);
         if effects.refresh != Refresh::None {
             if !self.tools.draw(self.screen.reader(), frame, FONT)? {
-                render_screen(&self.screen, frame)?;
+                self.render_page(frame)?;
             }
             display.present(frame)?;
             self.acknowledge(self.screen.anchor(), effects);
@@ -123,7 +120,7 @@ impl Drop for Session<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BOOK, checksum};
+    use crate::{BOOK, checksum, waveshare::render_screen};
     use sinopia_core::Input;
     use sinopia_reader::Limits;
     use std::{env, format, fs, io, path::PathBuf};

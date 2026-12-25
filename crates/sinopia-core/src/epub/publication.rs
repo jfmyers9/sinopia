@@ -31,6 +31,12 @@ pub struct SpineItem {
     empty: Cell<bool>,
 }
 
+impl SpineItem {
+    pub(crate) fn expanded(&self) -> u64 {
+        self.resource.expanded
+    }
+}
+
 /// One decoded spine item. Its bytes and heading ranges are chapter-local.
 /// Explicitly collecting a section is optional. TextReader uses a window.
 pub struct Section {

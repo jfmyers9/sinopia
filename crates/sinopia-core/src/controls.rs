@@ -277,6 +277,13 @@ impl<'a> ReaderScreen<'a> {
         &self.reader
     }
 
+    /// Index at most the first `limit` pages of a streamed chapter for
+    /// this layout. Redrawing a page must not extend that budget.
+    pub fn index_chapter(&mut self, limit: usize) -> Option<usize> {
+        let remaining = limit.saturating_sub(self.reader.indexed_pages());
+        self.reader.index_more(remaining)
+    }
+
     pub fn anchor(&self) -> ReadingPosition {
         self.anchor
     }

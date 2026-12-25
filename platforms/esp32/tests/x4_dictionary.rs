@@ -341,7 +341,6 @@ fn daily_cancel_then_turn_immediately_and_resume_the_acknowledged_page() {
         assert!(session.reader().page_text().starts_with("The Green Buoy"));
         (session.reader().book_id(), session.displayed().unwrap())
     };
-    let page = panel.last;
     let state = card.0.join("Sinopia");
     let progress = state.join(format!("{id}.position"));
     let stats = state.join(format!("statistics/{id}.txt"));
@@ -353,7 +352,16 @@ fn daily_cancel_then_turn_immediately_and_resume_the_acknowledged_page() {
         reader
     };
     let mut reader = boot(&mut panel);
-    assert_eq!(panel.last, page);
+    assert_eq!(reader.app().session().displayed(), Some(green));
+    assert!(
+        reader
+            .app()
+            .session()
+            .reader()
+            .page_text()
+            .starts_with("The Green Buoy")
+    );
+    let page = panel.last;
     let mut contact = Contact::default();
     let mut ms = 0;
     let mut point = |x: u16, y: u16, duration| {

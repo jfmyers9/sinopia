@@ -1,5 +1,5 @@
 //! Exact passage changes from a suspended menu on the single-writer card.
-use super::{Result, Session, open_chapter, render_screen};
+use super::{Result, Session, open_chapter, render_screen_with_footer};
 use alloc::rc::Rc;
 use sinopia_core::{
     Display, Frame, ProgressStore, Publication, ReadingPosition, controls::ReaderScreen,
@@ -74,6 +74,8 @@ impl Session<'_> {
             Destination::Sync(position) => position,
         };
         let id = self.reader().book_id();
+        let reading_footer = self.reading_footer;
+        let battery = self.battery;
         let card = self.card.as_ref().ok_or("No mounted card")?;
         #[cfg(not(target_os = "espidf"))]
         super::check_state_paths(card.root)?;
@@ -88,7 +90,7 @@ impl Session<'_> {
 
         // Check the small record before opening a second EPUB, allocating a
         // decoder and replaying a possibly long chapter.
-        let next = self.exact_target(frame, target)?;
+        let mut next = self.exact_target(frame, target)?;
         // Confirmed sync always commits its exact byte. Returning to an
         // unchanged chapter start must not create a save or rotate a backup.
         let unchanged = matches!(destination, Destination::Chapter(_)) && previous == target;
@@ -96,8 +98,15 @@ impl Session<'_> {
         // rollback needs neither a second frame nor further EPUB reads.
         let mut presented = false;
         let result = (|| -> Result<()> {
-            render_screen(&next, frame)?;
-            if frame.pixels().iter().all(|&byte| byte == 255) {
+            render_screen_with_footer(&mut next, frame, reading_footer, battery)?;
+            // A footer alone is not evidence of a readable target.
+            let body_height = frame
+                .height()
+                .saturating_sub(usize::from(self.bottom_inset));
+            if frame.pixels()[..body_height * frame.stride()]
+                .iter()
+                .all(|&byte| byte == 255)
+            {
                 return Err("Empty page".into());
             }
             display.present(frame)?;
@@ -128,7 +137,7 @@ impl Session<'_> {
             // The candidate can hold a live DEFLATE window and the last
             // available file handle. Release both before repainting.
             drop(next);
-            render_screen(&self.screen, frame)?;
+            render_screen_with_footer(&mut self.screen, frame, reading_footer, battery)?;
             if presented {
                 display.present(frame)?;
             }
@@ -173,7 +182,14 @@ impl Session<'_> {
         }
         let book = Rc::new(self.checked_book()?);
         let settings = self.screen.settings();
-        let mut next = open_chapter(&book, frame, chapter, settings, settings.style.font_size)?;
+        let mut next = open_chapter(
+            &book,
+            frame,
+            chapter,
+            settings,
+            settings.style.font_size,
+            self.bottom_inset,
+        )?;
         // Startup can skip empty items or use a fallback layout. Explicit
         // navigation must reach the requested byte with the current type.
         if next.settings() != settings

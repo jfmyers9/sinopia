@@ -1,11 +1,8 @@
 //! Five file slots per window, including duplicate copies and damaged EPUBs.
 mod portrait;
 
-use super::{Card, Result, Session, book_dirs, card_tools, open_epub};
-use crate::{
-    FONT,
-    waveshare::{Button, render_screen},
-};
+use super::{Card, Result, Session, book_dirs, card_tools, open_epub, render_screen_with_footer};
+use crate::{FONT, waveshare::Button};
 use alloc::{format, string::String, vec::Vec};
 use sinopia_core::{
     BookId, Display, Frame, Input, ProgressStore, TextError,
@@ -553,7 +550,7 @@ impl Session<'_> {
         };
         let route = navigate(Surface::Library(back), intent);
         if route == Route::Resume {
-            render_screen(&self.screen, frame)?;
+            self.render_page(frame)?;
             display.present(frame)?;
             self.browser = None;
             let effects = self.policy.changed(Change::Closed);
@@ -565,9 +562,16 @@ impl Session<'_> {
         };
         if route == Route::Open {
             for path in &book.locations {
-                match open_epub(path, frame, card, |id| book.id == Some(id)) {
-                    Ok(Some(screen)) => {
-                        render_screen(&screen, frame)?;
+                match open_epub(path, frame, card, self.bottom_inset, |id| {
+                    book.id == Some(id)
+                }) {
+                    Ok(Some(mut screen)) => {
+                        render_screen_with_footer(
+                            &mut screen,
+                            frame,
+                            self.reading_footer,
+                            self.battery,
+                        )?;
                         display.present(frame)?;
                         let root = card.root;
                         self.path = Some(path.clone());
