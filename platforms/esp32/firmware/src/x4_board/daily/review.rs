@@ -122,6 +122,8 @@ impl Worker {
                 stage: Cell::new(network::Stage::Network),
                 #[cfg(feature = "x4-tailnet")]
                 approval: &approval,
+                #[cfg(feature = "x4-tailnet")]
+                resolved: Cell::default(),
             })
         })?);
         Ok(())
@@ -283,6 +285,8 @@ struct Channel<'a> {
     stage: Cell<network::Stage>,
     #[cfg(feature = "x4-tailnet")]
     approval: &'a Approval,
+    #[cfg(feature = "x4-tailnet")]
+    resolved: Cell<String>,
 }
 
 impl Channel<'_> {
@@ -377,6 +381,8 @@ impl Sender for Http<'_> {
         self.authorize(&request)?;
         #[cfg(test)]
         if let Some(fixture) = self.channel.fixture {
+            #[cfg(feature = "x4-tailnet")]
+            self.channel.resolved.set(self.form.fields().2.to_owned());
             return fixture.lock().unwrap().send(request);
         }
         if let Some(operation) = &mut self.operation {
@@ -389,6 +395,10 @@ impl Sender for Http<'_> {
         #[cfg(feature = "x4-tailnet")]
         let result = network::fetch_tailnet(ssid, password, origin, request, &budget, &|link| {
             self.channel.approval.publish(link)
+        })
+        .map(|(response, resolved)| {
+            self.channel.resolved.set(resolved);
+            response
         });
         #[cfg(not(feature = "x4-tailnet"))]
         let result = network::fetch(ssid, password, origin, request, &budget);

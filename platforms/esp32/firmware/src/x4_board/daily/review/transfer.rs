@@ -22,6 +22,8 @@ pub(super) struct Offer {
     path: PathBuf,
     anchor: Anchor,
     device_id: String,
+    #[cfg(feature = "x4-tailnet")]
+    resolved: String,
 }
 
 // Stable public label for this reader. Never put a raw station address,
@@ -84,6 +86,8 @@ impl Channel<'_> {
                     path,
                     anchor,
                     device_id,
+                    #[cfg(feature = "x4-tailnet")]
+                    resolved: self.resolved.take(),
                 }))
             }
             other => Report::Checked(classify(other), form),
@@ -133,7 +137,12 @@ impl Offer {
         let publish = !matches!(confirmation, Confirmation::Restore);
         let cancel = || channel.cancelled();
         let budget = network::Budget::new(&cancel);
-        let (ssid, password, origin, _, _) = self.form.fields();
+        let (ssid, password, _origin, _, _) = self.form.fields();
+        #[cfg(not(feature = "x4-tailnet"))]
+        let origin = _origin;
+        // Never re-expand a short label across the user's decision.
+        #[cfg(feature = "x4-tailnet")]
+        let origin = self.resolved.as_str();
         let mut attempted = false;
         let transfer = network::with_operation(
             ssid,

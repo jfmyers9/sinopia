@@ -255,7 +255,8 @@ pub(super) fn fetch(
 }
 
 /// Resolve only against the authenticated map. Preserve an explicit port
-/// when expanding a short label for TLS and HTTP. No station DNS fallback.
+/// when expanding a short label for TLS and HTTP. Return that verified
+/// origin so a later confirmation cannot rebind the label to another domain.
 #[cfg(feature = "x4-tailnet")]
 pub(super) fn fetch_tailnet(
     ssid: &str,
@@ -264,9 +265,10 @@ pub(super) fn fetch_tailnet(
     request: Request,
     budget: &Budget<'_>,
     login: &dyn Fn(&str),
-) -> Result<Response> {
+) -> Result<(Response, String)> {
     with_operation(ssid, password, origin, budget, Some(login), |op| {
-        op.single(request)
+        let response = op.single(request)?;
+        Ok((response, std::mem::take(&mut op.resolved)))
     })?
 }
 
