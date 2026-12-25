@@ -24,6 +24,7 @@ unsafe extern "C" {
     fn sinopia_ml_verified(ctx: *mut c_void) -> c_int;
     fn sinopia_ml_write(ctx: *mut c_void, data: *const u8, len: usize) -> c_int;
     fn sinopia_ml_read(ctx: *mut c_void, data: *mut u8, len: usize) -> c_int;
+    fn sinopia_ml_disconnect(ctx: *mut c_void) -> c_int;
     fn sinopia_ml_close(ctx: *mut c_void) -> c_int;
 }
 
@@ -150,6 +151,17 @@ impl<'a> Native<'a> {
         println!("X4 tailnet enrolled");
         self.budget.check()?;
         self.budget.deadline.set(Instant::now() + Budget::OPERATION);
+        self.lookup(out)
+    }
+
+    pub(super) fn lookup<'out>(
+        &self,
+        out: &'out mut [u8; 254],
+    ) -> Result<(std::net::Ipv4Addr, &'out str)> {
+        self.budget.check()?;
+        if self.ctx.is_null() || self.peer.is_some() {
+            return Err(Error::Offline);
+        }
         self.budget.stage.set(super::Stage::Peer);
         // SAFETY: Live context and exclusively borrowed fixed-size output.
         let ip = unsafe { sinopia_ml_resolve(self.ctx, out.as_mut_ptr().cast(), out.len()) };
@@ -162,6 +174,20 @@ impl<'a> Native<'a> {
             .and_then(|s| s.to_str().ok())
             .ok_or(Error::Offline)?;
         Ok((ip.into(), name))
+    }
+
+    pub(super) fn disconnect(&mut self) -> Result<()> {
+        self.peer = None;
+        // SAFETY: The worker still owns this context. Drop only the TLS
+        // connection, including a partially completed handshake.
+        if self.ctx.is_null() || unsafe { sinopia_ml_disconnect(self.ctx) } != 0 {
+            println!("X4 sync tls-stop-failed");
+            self.budget
+                .stage
+                .set(super::Stage::Tailnet(Outcome::Disconnect));
+            return Err(Error::Offline);
+        }
+        Ok(())
     }
 
     fn transfer(&self, len: usize, mut poll: impl FnMut() -> c_int) -> Result<usize> {
@@ -235,6 +261,9 @@ impl Provider for Native<'_> {
         // connect. A timed-out context must never be reused or closed twice.
         if !ctx.is_null() && unsafe { sinopia_ml_close(ctx) } != 0 {
             return Err(Error::Offline);
+        }
+        if !ctx.is_null() {
+            println!("X4 tailnet released");
         }
         Ok(())
     }

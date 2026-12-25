@@ -131,40 +131,39 @@ pub(super) fn run<T>(
     budget: &Budget<'_>,
     operation: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
+    exclusive(|station| super::with_station(station, ssid, password, budget, operation))
+}
+
+pub(super) fn exclusive<T>(
+    operation: impl FnOnce(&mut dyn super::Station) -> Result<T>,
+) -> Result<T> {
     let _guard = EXCLUSIVE.try_lock().map_err(|_| Error::Offline)?;
+    #[cfg(not(test))]
+    let _window = crate::memory::sync_window();
     crate::memory::checkpoint("sync-before");
-    let result = super::with_station(
-        &mut station::Station::default(),
-        ssid,
-        password,
-        budget,
-        || {
-            let result = operation();
-            if result.is_err() {
-                let mut ap = sys::wifi_ap_record_t::default();
-                // SAFETY: Station is still live. Only report the status of
-                // the synchronous query, never the AP record or addresses.
-                if unsafe { sys::esp_wifi_sta_get_ap_info(&mut ap) } == sys::ESP_OK {
-                    println!("X4 link associated");
-                } else {
-                    println!("X4 link unavailable");
-                }
-            }
-            result
-        },
-    );
+    let result = operation(&mut station::Station::default());
     crate::memory::checkpoint("sync-released");
     result
 }
 
 #[cfg(not(feature = "x4-tailnet"))]
-pub(super) fn send(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> {
+pub(super) fn address(host: &str, budget: &Budget<'_>) -> Result<Ipv4Addr> {
+    dns::resolve(&CString::new(host).map_err(|_| Error::Offline)?, budget)
+}
+
+#[cfg(not(feature = "x4-tailnet"))]
+pub(super) fn send(
+    target: &Target<'_>,
+    address: Ipv4Addr,
+    budget: &Budget<'_>,
+) -> Result<Response> {
     let host = CString::new(target.host).map_err(|_| Error::Offline)?;
-    let address = dns::resolve(&host, budget)?;
+
     let mut socket = tls::Socket::connect(address, &host, target.port, budget)?;
     crate::memory::checkpoint("sync-connected");
     let response = http::exchange(&mut socket, target, budget);
     crate::memory::checkpoint("sync-response");
+    socket.close()?;
     response
 }
 

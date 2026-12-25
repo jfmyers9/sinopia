@@ -5,6 +5,8 @@ use sinopia_kosync::{Request, Response, TransportError as Error};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod http;
+mod operation;
+pub(super) use operation::with_operation;
 #[cfg(not(test))]
 #[allow(unsafe_code)]
 mod idf;
@@ -13,6 +15,8 @@ mod idf;
 mod native;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::{assert_released, fail_release};
 #[cfg(any(test, feature = "x4-tailnet"))]
 mod tunnel;
 
@@ -68,7 +72,7 @@ struct Target<'a> {
 struct Progress<'a> {
     path: &'a str,
     accept: &'a str,
-    #[cfg(test)]
+    service: sinopia_kosync::Service,
     document: &'a str,
     user: &'a str,
     key: &'a str,
@@ -133,13 +137,7 @@ trait Station {
     fn close(&mut self) -> Result<()>;
 }
 
-fn with_station<T>(
-    station: &mut impl Station,
-    ssid: &str,
-    password: &str,
-    budget: &Budget<'_>,
-    operation: impl FnOnce() -> Result<T>,
-) -> Result<T> {
+fn validate_wifi(ssid: &str, password: &str, budget: &Budget<'_>) -> Result<()> {
     budget.check()?;
     if !(1..=32).contains(&ssid.len())
         || !(8..=63).contains(&password.len())
@@ -148,6 +146,17 @@ fn with_station<T>(
     {
         return Err(Error::Offline);
     }
+    Ok(())
+}
+
+fn with_station<T>(
+    station: &mut dyn Station,
+    ssid: &str,
+    password: &str,
+    budget: &Budget<'_>,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    validate_wifi(ssid, password, budget)?;
     let result = (|| {
         station.start(ssid, password, budget)?;
         budget.check()?;
@@ -202,7 +211,7 @@ fn preflight<'a>(request: &'a Request, budget: &Budget<'_>) -> Result<Progress<'
         ),
         _ => return Err(Error::Offline),
     };
-    let (_, _document) = checked.ok_or(Error::Offline)?;
+    let (service, document) = checked.ok_or(Error::Offline)?;
     // The protocol validator checks the entire port-1 path, media type
     // and exact header list. No caller-supplied framing is forwarded.
     let path = request
@@ -212,8 +221,8 @@ fn preflight<'a>(request: &'a Request, budget: &Budget<'_>) -> Result<Progress<'
     Ok(Progress {
         path,
         accept: &request.headers[0].1,
-        #[cfg(test)]
-        document: _document,
+        service,
+        document,
         user: &request.headers[1].1,
         key: &request.headers[2].1,
         put,
@@ -234,14 +243,15 @@ pub(super) fn fetch(
     request: Request,
     budget: &Budget<'_>,
 ) -> Result<Response> {
-    let target = preflight(&request, budget)?.target(origin)?;
-    if tailnet_host(target.host) {
-        return Err(Error::Offline);
-    }
-    backend::run(ssid, password, budget, || {
-        clock(budget)?;
-        backend::send(&target, budget)
-    })
+    with_operation(
+        ssid,
+        password,
+        origin,
+        budget,
+        #[cfg(feature = "x4-tailnet")]
+        None,
+        |op| op.single(request),
+    )?
 }
 
 /// Resolve only against the authenticated map. Preserve an explicit port
@@ -255,61 +265,9 @@ pub(super) fn fetch_tailnet(
     budget: &Budget<'_>,
     login: &dyn Fn(&str),
 ) -> Result<Response> {
-    use sinopia_esp32::x4::connect::parse_tailnet;
-    use tunnel::Provider;
-    let progress = preflight(&request, budget)?;
-    let (authority, query, port) = parse_tailnet(origin).ok_or(Error::Offline)?;
-    backend::run(ssid, password, budget, || {
-        clock(budget)?;
-        let mut provider = native::Native::new(budget, login);
-        let result = (|| {
-            let mut buf = [0u8; 254];
-            let (address, name) = provider.resolve(query, &mut buf)?;
-            let mut resolved = String::new();
-            resolved
-                .try_reserve_exact(268)
-                .map_err(|_| Error::TooLarge)?;
-            resolved.push_str("https://");
-            resolved.push_str(name);
-            resolved.push_str(&authority[query.len()..]);
-            let target = progress.target(&resolved)?;
-            // A peer-map result must be a bare DNS name. Parsing it as an
-            // authority alone could let a substituted port change the peer.
-            if target.host != name
-                || target.port != port
-                || !query.eq_ignore_ascii_case(if query.contains('.') {
-                    target.host
-                } else {
-                    target.host.split('.').next().unwrap_or_default()
-                })
-            {
-                return Err(Error::Offline);
-            }
-            let pin = tunnel::Pin {
-                origin: &resolved,
-                address,
-                expires: SystemTime::now()
-                    .checked_add(Budget::OPERATION)
-                    .ok_or(Error::Offline)?,
-            };
-            let peer = pin.validate(&target)?;
-            budget
-                .stage
-                .set(Stage::Tailnet(sinopia_esp32::x4::daily::Outcome::Tunnel));
-            let reply = pin.exchange(&mut provider, peer, &target, budget)?;
-            budget.stage.set(Stage::Network);
-            println!("X4 tunnel response status={}", reply.status);
-            Ok(reply)
-        })();
-        // Always stop the tunnel before releasing the station.
-        provider.close().inspect_err(|_| {
-            println!("X4 tunnel stop-failed");
-            budget.stage.set(Stage::Tailnet(
-                sinopia_esp32::x4::daily::Outcome::Disconnect,
-            ));
-        })?;
-        result
-    })
+    with_operation(ssid, password, origin, budget, Some(login), |op| {
+        op.single(request)
+    })?
 }
 
 #[cfg(feature = "x4-tailnet")]
