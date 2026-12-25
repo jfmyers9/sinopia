@@ -1,10 +1,11 @@
 //! Physical peripherals for the shared daily reader. Own each handle on
 //! one task and drop the reader before unmounting or arming EXT1.
-use super::{power, touch};
-use sinopia_esp32::x4::daily::Host;
+use super::{Bus, Panel, power, touch};
+use sinopia_esp32::x4::daily::{Host, Input, Reader};
 use std::io;
 
 mod input;
+pub(crate) use input::keyboard::Keyboard;
 #[cfg(feature = "x4-connected")]
 mod review;
 
@@ -69,39 +70,14 @@ impl Host for Board {
 }
 
 #[cfg(not(test))]
-use super::{Bus, Panel, card::Card, pins::Pins};
+use super::{card::Card, pins::Pins};
 #[cfg(not(test))]
 use sinopia_core::{Display, Frame};
 #[cfg(not(test))]
 use sinopia_esp32::{
     waveshare::Buttons,
-    x4::{
-        Event, UI_FONT,
-        daily::{Input, Reader, sleep_screen},
-    },
+    x4::{Event, UI_FONT, daily::sleep_screen},
 };
-
-#[cfg(not(test))]
-struct Timed<'a> {
-    panel: &'a mut Panel<Pins>,
-    presented: Option<(u64, u64)>,
-    turn: bool,
-}
-
-#[cfg(not(test))]
-impl Display for Timed<'_> {
-    type Error = io::Error;
-    fn present(&mut self, frame: &Frame) -> io::Result<()> {
-        let start = self.panel.0.now_ms();
-        if self.turn {
-            self.panel.present_turn(frame)?;
-        } else {
-            self.panel.present(frame)?;
-        }
-        self.presented = Some((start, self.panel.0.now_ms()));
-        Ok(())
-    }
-}
 
 #[cfg(not(test))]
 fn report(reader: &Reader<'_>, input: &str) {
@@ -128,6 +104,15 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
     board.sample("start", seq, reader.levels());
     touch::after_refresh(&mut board.touch);
     let keys = input::Poller::start(Pins::daily_levels);
+    let mut keyboard = Keyboard::default();
+    let sample = |device: &mut Option<touch::Touch>| {
+        let (key, suppress) = keys.take(Pins::daily_levels);
+        let gesture = touch::sample(device, suppress);
+        if gesture.is_some() {
+            keys.activity();
+        }
+        key.or_else(|| gesture.map(Input::from_touch))
+    };
     println!(
         "X4 daily ready touch={} light={} entries={} open_ms={}",
         board.touch.is_some(),
@@ -144,31 +129,22 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
     loop {
         std::thread::sleep(std::time::Duration::from_millis(Buttons::POLL_MS));
         let now = panel.0.now_ms();
-        let (key, suppress) = keys.take(Pins::daily_levels);
-        let gesture = touch::sample(&mut board.touch, suppress);
-        let action = match key.or_else(|| gesture.map(Input::from_touch)) {
+        let action = match keyboard.next(sample(&mut board.touch)) {
             Some(action) => action,
             None if reader.loading() => Input::Reader(Event::Poll),
             None => continue,
         };
-        if gesture.is_some() {
-            keys.activity();
-        }
-        let turn = reader.is_page_turn(action);
-        let mut timed = Timed {
-            panel,
-            presented: None,
-            turn,
-        };
-        if reader.step(&mut timed, action, board)? {
+        let step = keyboard.step(&mut reader, board, panel, action, sample)?;
+        if step.sleep {
             // Reader returns true only after checkpoint and light save.
             // Card close and the sleep display still have to succeed.
             board.sample("checkpoint", seq + 1, reader.levels());
             return Ok(());
         }
-        if let Some((start, end)) = timed.presented {
+        if let Some((start, end)) = step.presented {
+            let turn = step.turn;
             let done = panel.0.now_ms();
-            keys.after_refresh(turn && reader.reading());
+            keys.after_refresh(step.edit || (turn && reader.reading()));
             seq += 1;
             println!(
                 "X4 step before_ms={} after_ms={} total_ms={} seq={seq} turn={turn}",
@@ -176,7 +152,9 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
                 done.saturating_sub(end),
                 done.saturating_sub(now)
             );
-            touch::after_refresh(&mut board.touch);
+            if !step.edit {
+                touch::after_refresh(&mut board.touch);
+            }
             report(
                 &reader,
                 match action {

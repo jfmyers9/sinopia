@@ -306,3 +306,150 @@ fn failed_plane_sync_does_not_acknowledge_progress_or_turns() {
     assert_eq!(app.session().displayed(), previous);
     assert_eq!(app.session().tools().totals().turns, turns);
 }
+
+#[test]
+fn keyboard_waits_collect_input_without_changing_cleanup_cadence() {
+    let mut panel = open();
+    let page = frame();
+    panel.enable_differential();
+    panel.present(&page).unwrap();
+    for edit in 1..=7 {
+        panel.0.writes.clear();
+        let mut polls = 0;
+        panel.present_key(&page, &mut || polls += 1).unwrap();
+        // Four completion waits and two power delays. Never poll during
+        // the two one-millisecond assertion waits.
+        assert_eq!(polls, 6);
+        panel.0.check_planes(edit != 6);
+    }
+    panel.0.writes.clear();
+    panel.present(&page).unwrap();
+    panel.0.check_planes(false);
+}
+
+#[test]
+fn keyboard_dispatch_preserves_turns_and_stops_at_cancel_or_failure() {
+    use crate::x4_board::daily::{Board, Keyboard};
+    use sinopia_core::touch::Gesture;
+    use sinopia_esp32::x4::daily::{Input, Reader};
+    use std::fs;
+
+    struct Card(std::path::PathBuf);
+    impl Drop for Card {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+    let card = Card(std::env::temp_dir().join(format!("sinopia-typing-{}", std::process::id())));
+    fs::create_dir(&card.0).unwrap();
+    fs::write(
+        card.0.join("book.epub"),
+        include_bytes!("../../../../../../examples/the-tide-clock.epub"),
+    )
+    .unwrap();
+    let mut panel = open();
+    panel.enable_differential();
+    let mut board = Board::open();
+    let mut reader = Reader::open(&card.0, &mut board).unwrap();
+    reader.start(&mut panel).unwrap();
+    let tap = |x, y| Input::Reader(Event::Touch(Gesture::Tap(x, y)));
+    for action in [tap(128, 646), tap(240, 130)] {
+        reader.step(&mut panel, action, &mut board).unwrap();
+    }
+    assert!(reader.reading());
+    let mut keyboard = Keyboard::default();
+    panel.0.writes.clear();
+    let step = keyboard
+        .step(&mut reader, &mut board, &mut panel, tap(440, 400), |_| {
+            panic!("queued on turn")
+        })
+        .unwrap();
+    assert!(step.turn && !step.edit && !step.sleep && step.presented.is_some());
+    panel.0.check_planes(true);
+    assert_eq!(keyboard.next(None), None);
+    if !cfg!(feature = "x4-connected") {
+        return;
+    }
+    let position = reader.app().session().displayed().unwrap();
+    let turns = reader.app().session().tools().totals().turns;
+    let username = tap(190, 397);
+    let cancel = tap(72, 640);
+    let digits = [tap(32, 326), tap(78, 326), tap(124, 326), tap(170, 326)];
+    for action in [tap(240, 400), tap(360, 720), username] {
+        panel.0.writes.clear();
+        let step = keyboard
+            .step(&mut reader, &mut board, &mut panel, action, |_| {
+                panic!("queued on navigation")
+            })
+            .unwrap();
+        assert!(!step.turn && !step.edit);
+        panel.0.check_planes(false);
+    }
+    let mut during_busy = [digits[1], digits[2], digits[3], cancel, tap(190, 138)].into_iter();
+    panel.0.writes.clear();
+    let step = keyboard
+        .step(&mut reader, &mut board, &mut panel, digits[0], |device| {
+            assert!(device.is_some());
+            during_busy.next()
+        })
+        .unwrap();
+    assert!(step.edit && !step.turn && !step.sleep && step.presented.is_some());
+    panel.0.check_planes(true);
+    let next = keyboard.next(None).unwrap();
+    assert_eq!(next, digits[1]);
+    panel.0.writes.clear();
+    keyboard
+        .step(&mut reader, &mut board, &mut panel, next, |device| {
+            assert!(device.is_some());
+            None
+        })
+        .unwrap();
+    panel.0.check_planes(true);
+    assert_eq!(
+        panel.0.commands().iter().filter(|&&op| op == 0x12).count(),
+        1
+    );
+    let burst = panel.0.writes[0].1.clone();
+    assert_eq!(keyboard.next(None), Some(cancel));
+    panel.0.writes.clear();
+    let step = keyboard
+        .step(&mut reader, &mut board, &mut panel, cancel, |_| {
+            panic!("queued on exit")
+        })
+        .unwrap();
+    assert!(!step.edit && !step.turn);
+    panel.0.check_planes(false);
+    assert_eq!(keyboard.next(None), None);
+    assert!(!reader.loading());
+
+    reader.step(&mut panel, username, &mut board).unwrap();
+    for digit in digits {
+        panel.0.writes.clear();
+        reader.step(&mut panel, digit, &mut board).unwrap();
+    }
+    assert!(
+        panel.0.writes[0].1 == burst,
+        "coalesced draft differs from sequential typing"
+    );
+
+    panel.0.fault = Fault::Row(0x10);
+    assert!(
+        keyboard
+            .step(&mut reader, &mut board, &mut panel, digits[0], |_| {
+                Some(digits[1])
+            })
+            .is_err()
+    );
+    assert_eq!(keyboard.next(None), None);
+    panel.0.fault = Fault::None;
+    panel.0.writes.clear();
+    keyboard
+        .step(&mut reader, &mut board, &mut panel, digits[2], |device| {
+            assert!(device.is_some());
+            None
+        })
+        .unwrap();
+    panel.0.check_planes(false);
+    assert_eq!(reader.app().session().displayed(), Some(position));
+    assert_eq!(reader.app().session().tools().totals().turns, turns);
+}
