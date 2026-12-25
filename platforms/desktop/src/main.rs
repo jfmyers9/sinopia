@@ -53,10 +53,15 @@ Sinopia desktop reader
     --output PATH                       Export binary PGM (use - for stdout)
 
 Windowed reading resumes locally unless --chapter or --page is supplied.
+Launching without a path opens your remembered library folder or the welcome launcher.
+Use --card to open calibration cards directly. Drop a folder or EPUB/TXT onto the window
+to switch libraries or open a book; switching via the UI remembers the folder in library-v1.
 Exports ignore saved progress and typography. Set SINOPIA_PROGRESS_DIR to choose the local directory.
 Set SINOPIA_CACHE_DIR for the EPUB cache, or set it to an empty string to disable caching.
-Left/right arrows or click either half to turn pages or switch cards.
-Library: up/down selects, left/right pages, Enter opens, Tab sorts and R rescans.
+Left/right arrows, scroll wheel/trackpad, or click either half to turn pages or switch cards.
+Cmd/Ctrl + +/= or - adjusts reading font size by 2 px and Cmd/Ctrl + 0 resets to default.
+Library: up/down selects, left/right or scroll pages, Enter opens, Tab sorts and R rescans.
+Tap the heading or footer for library options, including Switch library folder….
 / searches title, author and filename. Enter returns to results. Esc clears search.
 F toggles a favourite and X toggles Finished. V and C filter by those marks.
 Escape returns from a book to its library, or exits from the list.

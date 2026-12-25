@@ -192,6 +192,7 @@ Install Rust with rustup. From the repository root, try the included short
 story or pass a path to your own EPUB or plain text file.
 
 ```sh
+cargo run --locked
 cargo run --locked -- examples
 cargo run --locked -- examples/the-tide-clock.epub
 cargo run --locked -- --epub examples/the-tide-clock.epub --chapter 2
@@ -200,11 +201,18 @@ cargo run --locked -- --text examples/the-tide-clock.txt --font-size 28 --page 2
 cargo run --locked --no-default-features -- examples/the-tide-clock.txt --page 2 --output target/page.pgm
 ```
 
-Turn pages with **←** and **→**, horizontal swipes or a tap on the left
-or right third of the page. In the middle third, tap the center for Aa,
-the top for statistics or the bottom to return to the folder. Hold a word
-to look it up. In a folder, tap a row to open it, hold for book actions,
-swipe vertically to change pages or tap the heading or footer for options.
+Running `sinopia` with no arguments opens your remembered library folder
+(`library-v1` in `SINOPIA_SETTINGS_DIR`), or shows the welcome launcher to pick
+a library folder, open a book or open calibration cards. You can also drag and
+drop a folder, EPUB or UTF-8 text file onto the window at any time; dropping or
+switching a folder remembers it without clobbering explicit CLI directory runs.
+
+Turn pages with **←** and **→**, the scroll wheel or trackpad, horizontal swipes
+or a tap on the left or right third of the page. In the middle third, tap the
+center for Aa, the top for statistics or the bottom to return to the folder.
+Hold a word to look it up. In a folder, tap a row to open it, hold for book
+actions, swipe vertically or scroll to change pages, or tap the heading or
+footer for options (including **Switch library folder…**).
 Search accepts keyboard text. **Esc** closes a panel, returns to the
 library or quits. Resizing reflows the page at native display scale while preserving your passage; pass `--profile` or `--frame-budget` to lock a fixed e-ink panel preview instead. The window title shows the page within the current EPUB chapter.
 Use `--chapter N` to jump directly to a linear XHTML spine item. Use
@@ -226,6 +234,9 @@ size is 24 panel pixels on X4 Pro and the ESP32-S3 reader, 42 on PW5 and 44 on P
 | X / C | X toggles Finished. C filters by finished books. Combine with V and search to narrow the list. |
 | A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. |
 | T | Open the table of contents. Use ↑ / ↓ to choose a chapter, ← / → to change pages, Enter to jump, or T or Esc to close. |
+| Cmd/Ctrl + +/= / - / 0 | While reading, increase or decrease font size by 2 px, or reset to the default size while preserving your reading position and saving typography. |
+| Scroll wheel / trackpad | Turn reading pages or library pages cleanly (ignored while searching or dragging). |
+| Drag and drop | Drop a folder to switch and remember your library, or drop an EPUB/TXT file to open it directly. |
 | S | Show [reading statistics](#reading-statistics) for this book or, from the folder, all saved books. Set `SINOPIA_STATISTICS_DIR` to an empty string to keep history in memory only. |
 | D | Use arrows to select a word. Enter opens a definition or returns to the word. D switches sources and Esc closes. [Configure one dictionary or up to eight in search order](docs/dictionaries.md#desktop-configuration). |
 
@@ -361,12 +372,13 @@ for the limits, measurement boundaries and remaining device checks.
 
 ## Calibrate the display
 
-With no file, the arrow keys and clicks switch between the cover and
-resolution cards. Inspect single-pixel patterns at the original size or
-export the image.
+Pass `--card cover` or `--card resolution` (or choose **Calibration cards** from
+the welcome launcher) to switch between the cover and resolution cards with
+arrow keys, clicks or scrolling. Inspect single-pixel patterns at the original
+size or export the image.
 
 ```sh
-cargo run --locked
+cargo run --locked -- --card cover
 cargo run --locked -- --profile pw6 --card resolution
 cargo run --locked --no-default-features -- --profile x4-pro --frame-budget 384000 --output target/cover.pgm
 cargo run --locked --no-default-features -- --profile waveshare --card resolution --output target/lines.pgm
