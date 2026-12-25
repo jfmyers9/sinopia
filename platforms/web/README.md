@@ -113,7 +113,7 @@ repeats the request. **Back to library** returns to your saved books.
 **Shared shelf** keeps its separate host and path restrictions.
 
 Importing a book does not sign you into progress sync. With an EPUB open,
-choose **Reading settings (Aa)** → **BookOrbit progress** for the separate
+choose **Reading settings (Aa)** → **KOReader Sync** for the separate
 sync account. **Download reading position** and **Import reading position**
 remain available for manual file exchange.
 
@@ -274,9 +274,12 @@ must share a trusted HTTPS origin. The sync service must serve
 `/api/v1/koreader` directly. HTTP loopback, other origins and redirects
 are blocked for progress, even where anonymous catalog browsing works.
 
-1. Open **Reading settings (Aa)** → **BookOrbit progress**. Check the
-   server. Enter your **KOReader sync** username and password, separately
-   from OPDS. Choose **Sign in and compare** to read the saved position.
+1. Open **Reading settings (Aa)** → **KOReader Sync**. Check the
+   BookOrbit server. Enter your KOReader username and password, separately
+   from OPDS. Choose **Show** to check or correct your password and **Hide**
+   to mask it again. Switching tabs also masks it. Choose **Sign in and
+   compare** to read the saved position. Submitting or closing clears the
+   password field.
    Sign-in keeps the username and reusable password digest in memory
    for this tab. **Sign out**, a reload or leaving the page clears them.
    A delayed reply applies only to the login and HTTPS origin that
@@ -309,7 +312,7 @@ Restoring or pushing requires a new choice and confirmation.
 While comparing or rechecking a local restore, choose **Cancel and read
 offline** or press Escape. The reader keeps your local passage and ignores
 late replies. If the connection fails, choose **Back to reading**. When
-connected, reopen **BookOrbit progress** and choose **Compare again** or
+connected, reopen **KOReader Sync** and choose **Compare again** or
 sign in again if prompted. A new comparison requires a new decision.
 
 Once a push starts, **Stop waiting and read offline** ends the wait.
@@ -321,7 +324,7 @@ deciding whether to push.
 After signing in, select **Automatic sync in this tab**. Opening an EPUB
 with **Open file** or drag and drop checks BookOrbit. Saved books opened
 from **Library** stay offline until you request sync through **Reading
-settings (Aa)** → **BookOrbit progress**. An exact passage can resume
+settings (Aa)** → **KOReader Sync**. An exact passage can resume
 automatically with no local save, or if the local anchor still matches
 the last agreed passage for that book and login. A changed local passage
 and a different remote passage require review. The reader remembers up
