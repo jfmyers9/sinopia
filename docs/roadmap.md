@@ -24,6 +24,23 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round 36 · Global settings, connectivity and X4 Pro usability
+
+Base `49d889a`. The [manual trial feedback](#follow-up-from-the-x4-pro-trial)
+defines acceptance. Round-specific ownership below supersedes the default
+ESP32 assignment. Use separate branches, virtual cards and synthetic services.
+Only integration changes the daily reader dispatch, service forms, routing
+and integration tests. No hardware or live account access this round.
+
+| Owner | Scope and acceptance |
+| --- | --- |
+| Library | ESP32 SD shelf and storage pagination. Combine 12 + 1 books as 5/5/3, preserve focus and actions across boundaries. |
+| Networking | X4 OPDS browser, import and catalog worker. Mark known downloads and open a verified local copy without another request. |
+| Hardware | Shared Wi-Fi store and discovery selection. Migrate existing networks, exercise two locations, update and forget. |
+| Reader Experience | Home controls and cover handling. Remove Home Sleep, bound artwork work and diagnose fallback without leaking metadata. |
+| KOReader Compatibility | Exact passage resolution diagnostics and X4 review outcomes. Distinguish missing and unsupported pointers without changing either save. |
+| Integration | Settings navigation, independent setup, explicit on-demand Tailscale and direct routes, migration, host tests and release builds. |
+
 ## Rounds 32–35 · X4 Pro batch before the next device trial
 
 All four rounds are integrated from local main `a5c7a65`. Integration

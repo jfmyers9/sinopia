@@ -1,5 +1,10 @@
 # Feature parity by platform
 
+**Round 36 in progress.** [Global settings and X4 Pro usability](roadmap.md#round-36--global-settings-connectivity-and-x4-pro-usability)
+targets device-wide accounts, shared Wi-Fi, explicit private routing,
+mixed-folder paging, local catalog copies, covers and sync diagnostics.
+Physical evidence below applies to the previously installed build.
+
 **The X4 Pro passed the Home retest and eight page turns.** The
 [device checklist](x4-trial.md) covers rounds 31–35 and the reading footer.
 The [batch plan](roadmap.md#rounds-3235--x4-pro-batch-before-the-next-device-trial)
