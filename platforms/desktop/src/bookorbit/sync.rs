@@ -95,7 +95,7 @@ pub fn check_credentials(
     credentials: (&str, &str),
     cancel: &Cancellation,
 ) -> Result<(), String> {
-    let sender = kosync::sender(origin, cancel.clone())
+    let sender = kosync::sender(origin, service, cancel.clone())
         .map_err(|_| "Check the BookOrbit server address.")?;
     let mut client = Client::loopback(
         sender,
@@ -523,7 +523,7 @@ pub fn run_review_worker(
         cancel,
     } = request;
 
-    let sender = match kosync::sender(&origin, cancel.clone()) {
+    let sender = match kosync::sender(&origin, service, cancel.clone()) {
         Ok(sender) => sender,
         Err(_) => {
             let _ = events.send(SyncEvent::Failed(

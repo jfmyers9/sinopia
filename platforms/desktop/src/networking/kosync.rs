@@ -14,13 +14,19 @@ const LIMITS: Limits = Limits {
     ..Limits::SYNC
 };
 
-/// Build a pinned KOSync/BookOrbit sender for `Client::loopback(..., 1, ...)`.
-/// Rejects invalid origins, redirects, unknown routes and non-protocol headers.
-pub fn sender(origin: &str, cancel: Cancellation) -> Result<impl Sender + use<>, Error> {
+/// Build a pinned KOSync or BookOrbit sender for `Client::loopback(..., 1, ...)`.
+/// Rejects invalid origins, redirects, routes for the other protocol, unknown
+/// routes and non-protocol headers.
+pub fn sender(
+    origin: &str,
+    service: sync::Service,
+    cancel: Cancellation,
+) -> Result<impl Sender + use<>, Error> {
     let origin = parse_origin(origin)?;
     let client = Client::default();
     Ok(Transport {
         origin,
+        service,
         client,
         cancel,
     })
@@ -28,6 +34,7 @@ pub fn sender(origin: &str, cancel: Cancellation) -> Result<impl Sender + use<>,
 
 struct Transport {
     origin: String,
+    service: sync::Service,
     client: Client,
     cancel: Cancellation,
 }
@@ -59,12 +66,17 @@ fn parse_origin(input: &str) -> Result<String, Error> {
     Ok(url.origin().ascii_serialization())
 }
 
-fn route(request: &sync::Request) -> Result<&str, Error> {
+fn route(request: &sync::Request, service: sync::Service) -> Result<&str, Error> {
     let path = request
         .url
         .strip_prefix(PLACEHOLDER)
         .ok_or(Error::InvalidUrl)?;
-    let suffix = path.strip_prefix(BOOKORBIT_PREFIX).unwrap_or(path);
+    let suffix = match service {
+        sync::Service::KoSync => path,
+        sync::Service::BookOrbit => path
+            .strip_prefix(BOOKORBIT_PREFIX)
+            .ok_or(Error::InvalidRequest)?,
+    };
     let valid = match request.method {
         "GET" if request.body.is_empty() => {
             suffix == "/users/auth"
@@ -97,7 +109,7 @@ impl Transport {
         if request.body.len() > sync::BODY_LIMIT {
             return Err(Error::TooLarge);
         }
-        let url = format!("{}{}", self.origin, route(&request)?);
+        let url = format!("{}{}", self.origin, route(&request, self.service)?);
         check_headers(
             request
                 .headers
@@ -162,5 +174,62 @@ impl Sender for Transport {
             Error::Timeout => TransportError::Timeout,
             _ => TransportError::Offline,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(method: &'static str, path: &str, body: Vec<u8>) -> sync::Request {
+        sync::Request {
+            method,
+            url: format!("{PLACEHOLDER}{path}"),
+            headers: Vec::new(),
+            body,
+        }
+    }
+
+    #[test]
+    fn route_allowlisting_enforces_selected_service() {
+        let digest = "0123456789abcdef0123456789abcdef";
+        let kosync_progress = format!("/syncs/progress/{digest}");
+        let bookorbit_progress = format!("/api/v1/koreader/syncs/progress/{digest}");
+
+        // Standard KOSync routes accepted only for Service::KoSync.
+        for (method, path, body) in [
+            ("GET", "/users/auth", Vec::new()),
+            ("GET", kosync_progress.as_str(), Vec::new()),
+            ("PUT", "/syncs/progress", b"{}".to_vec()),
+        ] {
+            let r = req(method, path, body);
+            assert_eq!(route(&r, sync::Service::KoSync).unwrap(), path);
+            assert!(route(&r, sync::Service::BookOrbit).is_err());
+        }
+
+        // BookOrbit routes accepted only for Service::BookOrbit.
+        for (method, path, body) in [
+            ("GET", "/api/v1/koreader/users/auth", Vec::new()),
+            ("GET", bookorbit_progress.as_str(), Vec::new()),
+            ("PUT", "/api/v1/koreader/syncs/progress", b"{}".to_vec()),
+        ] {
+            let r = req(method, path, body);
+            assert_eq!(route(&r, sync::Service::BookOrbit).unwrap(), path);
+            assert!(route(&r, sync::Service::KoSync).is_err());
+        }
+
+        // Unknown routes, uppercase hex, GET with body, or DELETE are always rejected.
+        for (method, path, body) in [
+            ("GET", "/users/create", Vec::new()),
+            ("GET", "/syncs/progress/0123456789ABCDEF0123456789abcdef", Vec::new()),
+            ("GET", "/syncs/progress/short", Vec::new()),
+            ("GET", "/users/auth", b"extra".to_vec()),
+            ("DELETE", "/syncs/progress", Vec::new()),
+            ("POST", "/users/auth", Vec::new()),
+        ] {
+            let r = req(method, path, body);
+            assert!(route(&r, sync::Service::KoSync).is_err());
+            assert!(route(&r, sync::Service::BookOrbit).is_err());
+        }
     }
 }
