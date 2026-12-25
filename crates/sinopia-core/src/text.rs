@@ -723,8 +723,20 @@ impl<'a> TextReader<'a> {
         Ok(true)
     }
 
-    /// Direct spine navigation does not lay out earlier chapters.
+    /// Direct chapter navigation. Streamed books jump without laying out earlier
+    /// chapters. Eager EPUBs index forward only up to the target chapter start.
     pub fn go_to_chapter(&mut self, index: usize) -> Result<bool, EpubError> {
+        if let Source::Epub(book) = &self.source {
+            let start = book.chapters().get(index).ok_or(EpubError::Chapter)?.start;
+            while self.page_ends.last().is_some_and(|&end| end <= start) {
+                if !self.index_next() {
+                    return Ok(false);
+                }
+            }
+            return Ok(self
+                .page_at(start)
+                .is_some_and(|page| self.go_to_page(page)));
+        }
         let Source::Stream(book, current) = &self.source else {
             return Err(EpubError::Chapter);
         };
@@ -776,6 +788,32 @@ impl<'a> TextReader<'a> {
             Source::Plain(_) => None,
             Source::Stream(_, section) => Some(section.chapter),
             Source::Epub(book) => Some(book.chapter_at(self.start_of(self.page))),
+        }
+    }
+
+    /// Number of chapters in the linear XHTML spine or eager chapter list.
+    /// Returns 0 for plain text.
+    pub fn chapter_count(&self) -> usize {
+        match &self.source {
+            Source::Plain(_) => 0,
+            Source::Stream(book, _) => book.spine().len(),
+            Source::Epub(book) => book.chapters().len(),
+        }
+    }
+
+    /// Read-only chapter label without archive I/O. Uses the decoded heading
+    /// or document title for the active streamed chapter when available.
+    pub fn chapter_label(&self, index: usize) -> Option<&str> {
+        match &self.source {
+            Source::Plain(_) => None,
+            Source::Stream(book, section) => {
+                if index == section.chapter {
+                    Some(&section.title)
+                } else {
+                    book.spine().get(index).map(|item| item.title.as_str())
+                }
+            }
+            Source::Epub(book) => book.chapters().get(index).map(|c| c.title.as_str()),
         }
     }
 

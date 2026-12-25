@@ -624,10 +624,10 @@ fn focused_search_edits_unicode_and_consumes_library_shortcuts() {
     assert_eq!(press(&mut app, "/", &frame), Change::Redraw);
     assert!(app.search_focused());
     assert!(draw(&app, &mut frame) != initial);
-    for key in ["f", "V", "x", "C", "r", "s", "d", "a", "/"] {
+    for key in ["f", "V", "x", "C", "r", "s", "d", "t", "a", "/"] {
         press(&mut app, key, &frame);
     }
-    assert_eq!(app.catalog.search.query(), "fVxCrsda/");
+    assert_eq!(app.catalog.search.query(), "fVxCrsdta/");
     assert!(!app.catalog.scanning);
     assert!(app.catalog.order == Order::Continue);
     assert!(!app.catalog.favourites_only && !app.catalog.finished_only);

@@ -225,6 +225,7 @@ size is 24 panel pixels on X4 Pro and the ESP32-S3 reader, 42 on PW5 and 44 on P
 | F / V | F toggles a favourite. V filters by favourites. |
 | X / C | X toggles Finished. C filters by finished books. Combine with V and search to narrow the list. |
 | A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. |
+| T | Open the table of contents. Use ↑ / ↓ to choose a chapter, ← / → to change pages, Enter to jump, or T or Esc to close. |
 | S | Show [reading statistics](#reading-statistics) for this book or, from the folder, all saved books. Set `SINOPIA_STATISTICS_DIR` to an empty string to keep history in memory only. |
 | D | Use arrows to select a word. Enter opens a definition or returns to the word. D switches sources and Esc closes. [Configure one dictionary or up to eight in search order](docs/dictionaries.md#desktop-configuration). |
 
