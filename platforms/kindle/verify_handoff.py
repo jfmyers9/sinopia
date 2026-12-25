@@ -13,7 +13,7 @@ from verify import ROOT, build_library, records
 
 sys.path.insert(0, str(ROOT / "tests/conformance"))
 from simulator import BOOK, ID, passage
-from touch import replay
+from touch import replay, tap
 from x4_resume import PARAGRAPH, desktop, records as reader_records
 
 
@@ -126,16 +126,24 @@ class Handoff(PaperwhiteCase):
 
         # At 28 px all three offsets share a page. Shrinking to 27 px
         # sends 406 to page three but keeps the returned word on page four.
-        opening, _, _, moved = replay(x4, X4, "select up select right right".split(),
-                                      frames=root / "x4-turn-failed", fail=5)
+        opening, = replay(x4, X4, [], frames=root / "x4-before")
         self.assertTrue(opening.read_bytes() == desktop(X4, 28, 4))
-        self.assertTrue(moved.read_bytes() == desktop(X4, 27, 4))
+
+        # Reflow and restart on the daily profile so both frames use its
+        # reading status bar and reserved bottom margin.
+        daily = "x4-daily"
+        *_, moved = replay(
+            x4, daily, [tap(240, 400), tap(240, 276), tap(130, 304), tap(240, 496), "right", "right"],
+            frames=root / "x4-turn-failed", fail=6,
+        )
         self.check_save(sd, returned, 27, 3)
-        reboot, = replay(x4, "x4-daily", [], frames=root / "x4-restart")
-        self.assertTrue(reboot.read_bytes() == moved.read_bytes())
+        reboot, = replay(x4, daily, [], frames=root / "x4-restart")
+        self.assertTrue(reboot.read_bytes() == moved.read_bytes(), "Daily restart changed the page")
         self.check_save(sd, returned, 27, 3)
         self.assertEqual((sd / POSITION).stat().st_mtime_ns, before)
-        replay(x4, X4, ["right"])
+        plain, = replay(x4, X4, [], frames=root / "x4-after")
+        self.assertTrue(plain.read_bytes() == desktop(X4, 27, 4))
+        replay(x4, daily, ["right"])
         self.check_save(sd, "2:2:0", 27, 4)
         self.assertEqual((sd / POSITION).with_suffix(".bak").read_text(), returned)
         self.assertEqual(records(state), pw_records)
