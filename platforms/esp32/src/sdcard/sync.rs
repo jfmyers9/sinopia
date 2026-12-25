@@ -32,9 +32,8 @@ impl Session<'_> {
             return Err("Sync requires the reviewed, suspended page".into());
         }
 
-        let next = self.sync_target(frame, target)?;
         let id = self.reader().book_id();
-        let card = self.card.as_mut().ok_or("No mounted card")?;
+        let card = self.card.as_ref().ok_or("No mounted card")?;
         #[cfg(not(target_os = "espidf"))]
         super::check_state_paths(card.root)?;
         // A first page may have no save. A known failed turn may still have
@@ -46,6 +45,9 @@ impl Session<'_> {
             return Err("Saved position changed".into());
         }
 
+        // Check the small record before opening a second EPUB, allocating a
+        // decoder and replaying a possibly long chapter.
+        let next = self.sync_target(frame, target)?;
         // Render into the existing frame. Keep the original reader intact so
         // rollback needs neither a second frame nor further EPUB reads.
         let mut presented = false;
@@ -56,6 +58,7 @@ impl Session<'_> {
             }
             display.present(frame)?;
             presented = true;
+            let card = self.card.as_mut().ok_or("No mounted card")?;
             #[cfg(not(target_os = "espidf"))]
             {
                 if !card.root.symlink_metadata()?.is_dir() {
@@ -71,6 +74,9 @@ impl Session<'_> {
             Ok(())
         })();
         if let Err(error) = result {
+            // The candidate can hold a live DEFLATE window and the last
+            // available file handle. Release both before repainting.
+            drop(next);
             render_screen(&self.screen, frame)?;
             if presented {
                 display.present(frame)?;
@@ -89,8 +95,8 @@ impl Session<'_> {
         let chapter = target.chapter.ok_or("Expected an EPUB position")? as usize;
         let offset = usize::try_from(target.byte_offset)?;
         let limits = Limits::embedded().epub;
-        if offset >= limits.chapter_bytes {
-            return Err("Sync offset out of bounds".into());
+        if chapter >= self.reader().chapter_count() || offset >= limits.chapter_bytes {
+            return Err("Sync position out of bounds".into());
         }
         let path = self.path().ok_or("No mounted book")?;
         #[cfg(not(target_os = "espidf"))]

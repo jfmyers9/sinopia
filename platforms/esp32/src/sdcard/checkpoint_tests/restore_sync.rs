@@ -273,3 +273,110 @@ fn first_save_and_later_restore_supersede_a_failed_local_turn() {
     session.checkpoint().unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), record::encode(TARGET));
 }
+
+#[cfg(unix)]
+#[test]
+fn repeated_restores_release_the_candidate_before_rollback() {
+    // Restrict only the child. The optimized test also runs the real EPUB
+    // decoder and rendering on a 96 KiB host stack.
+    if std::env::var_os("SINOPIA_RESTORE_LIMITED").is_none() {
+        let mut child = std::process::Command::new("sh");
+        if !cfg!(debug_assertions) {
+            child.env("RUST_MIN_STACK", "98304");
+        }
+        let status = child
+            .args(["-c", "ulimit -n 16 && exec \"$@\"", "restore"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["restore_sync::repeated_restores_release", "--nocapture"])
+            .env("SINOPIA_RESTORE_LIMITED", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    struct BusyPanel<'a> {
+        path: &'a Path,
+        held: Vec<fs::File>,
+        rollback: Option<u32>,
+    }
+
+    impl Display for BusyPanel<'_> {
+        type Error = io::Error;
+
+        fn present(&mut self, frame: &Frame) -> io::Result<()> {
+            if self.held.is_empty() {
+                // Let the refresh succeed with no descriptor left for the
+                // final progress check. Keep the pressure through rollback.
+                while let Ok(file) = fs::File::open(self.path) {
+                    self.held.push(file);
+                    assert!(self.held.len() < 16);
+                }
+                assert!(!self.held.is_empty());
+            } else {
+                // Repainting the old page must no longer pin the candidate.
+                let _available = fs::File::open(self.path)?;
+                self.rollback = Some(checksum(frame));
+            }
+            Ok(())
+        }
+    }
+
+    let (card, mut frame, mut panel) = fixture();
+    // Both target chapters are deflated and longer than a decoder window.
+    let path = card.0.join("clock.epub");
+    let expanded = card.0.join("expanded.epub");
+    card::rewrite_epub(
+        &path,
+        &expanded,
+        "</body>",
+        &format!("<p>{}</p></body>", "sail ".repeat(14_000)),
+    );
+    fs::rename(expanded, path).unwrap();
+    let mut session = shelf(&card.0, &mut frame, &mut panel);
+    press(&mut session, &mut frame, &mut panel, &[Middle]);
+    let save = card
+        .0
+        .join(format!("Sinopia/{}.position", session.reader().book_id()));
+    let mut previous = session.displayed().unwrap();
+    let mut capacity = None;
+    for round in 0..=8 {
+        let target = ReadingPosition {
+            chapter: Some(1 + round % 2),
+            byte_offset: 20_000,
+        };
+        session.suspend_reading();
+        if round > 0 {
+            let page = panel.crc;
+            let mut busy = BusyPanel {
+                path: &save,
+                held: Vec::new(),
+                rollback: None,
+            };
+            assert!(
+                session
+                    .restore_sync(&mut frame, &mut busy, previous, target)
+                    .is_err()
+            );
+            assert_eq!(busy.rollback, Some(page));
+            let count = busy.held.len();
+            assert_eq!(*capacity.get_or_insert(count), count);
+            drop(busy);
+            assert_eq!(session.displayed(), Some(previous));
+            assert_eq!(fs::read_to_string(&save).unwrap(), record::encode(previous));
+        }
+        session
+            .restore_sync(&mut frame, &mut panel, previous, target)
+            .unwrap();
+        assert_eq!(session.displayed(), Some(target));
+        assert_eq!(fs::read_to_string(&save).unwrap(), record::encode(target));
+        previous = target;
+    }
+    assert_eq!(session.tools().totals().turns, 0);
+    drop(session);
+    let page = panel.crc;
+    let mut app = App::open(&card.0, frame).unwrap();
+    app.start(&mut panel).unwrap();
+    assert_eq!(app.session().displayed(), Some(previous));
+    assert_eq!(panel.crc, page);
+}
