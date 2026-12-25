@@ -4,6 +4,7 @@
 #[cfg(feature = "catalog")]
 pub mod catalog;
 mod cover;
+mod device;
 pub(crate) mod footer;
 mod home;
 mod review;
@@ -63,6 +64,8 @@ pub fn sleep_screen(host: &impl Host) -> Result<Frame> {
 }
 
 enum View {
+    Device(device::Panel),
+    Finding(Box<connect::Form>),
     Home(home::Home),
     Statistics,
     #[cfg(feature = "catalog")]
@@ -115,6 +118,8 @@ pub struct Reader<'a> {
     saved: (u8, u8),
     battery: Option<(u8, bool)>,
     battery_turns: u8,
+    in_settings: bool,
+    resume_service: Option<Box<connect::Form>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +176,8 @@ impl<'a> Reader<'a> {
             saved: levels,
             battery,
             battery_turns: 0,
+            in_settings: false,
+            resume_service: None,
         })
     }
 
@@ -218,7 +225,10 @@ impl<'a> Reader<'a> {
         if let Some(View::Catalog(browser)) = self.overlay.as_ref().map(|o| &o.view) {
             return browser.loading();
         }
-        self.checking()
+        matches!(
+            self.overlay.as_ref().map(|o| &o.view),
+            Some(View::Finding(_))
+        ) || self.checking()
             || self.scanning()
             || (self.overlay.is_none() && self.app.session().tools().loading())
     }
@@ -312,6 +322,12 @@ impl<'a> Reader<'a> {
     fn redraw(&mut self, panel: &mut impl Display<Error = io::Error>) -> Result<bool> {
         let overlay = self.overlay.as_mut().ok_or("missing overlay")?;
         match &mut overlay.view {
+            View::Device(menu) => menu.draw(&mut overlay.frame)?,
+            View::Finding(_) => {
+                let mut page = review::screen::Screen::new(&mut overlay.frame, "Wi-Fi")?;
+                page.center(270, 26, "Finding saved networks…")?;
+                page.button(review::screen::Target::Cancel, "Cancel", true)?;
+            }
             View::Statistics => self
                 .app
                 .session()
@@ -374,6 +390,8 @@ impl<'a> Reader<'a> {
         panel: &mut impl Display<Error = io::Error>,
         host: &impl Host,
     ) -> Result<bool> {
+        self.in_settings = false;
+        self.resume_service = None;
         let session = self.app.session();
         let has_book = session.displayed().is_some();
         let cover = session.path().filter(|_| has_book).and_then(|path| {
@@ -494,6 +512,44 @@ impl<'a> Reader<'a> {
     // Only replace the previous view once Cancel actually reached the panel.
     // Move the boxed form directly into the worker without allocating an
     // empty replacement and keep the same overlay frame across every phase.
+    fn start_request(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        event: Event,
+        check: Check,
+    ) -> Result<bool> {
+        #[cfg(feature = "catalog")]
+        if matches!(self.overlay.as_ref().map(|o| &o.view),Some(View::Setup(f)) if f.catalog)
+            && check == Check::Progress
+        {
+            return self.browse(panel, host, event);
+        }
+        let View::Setup(form) = self.show_wait(panel, None, event)? else {
+            unreachable!("only setup starts a check");
+        };
+        let session = self.app.session();
+        let start = match (host.reviewer(), session.path(), session.displayed()) {
+            (Some(worker), _, _) if check == Check::Wifi => worker.begin(
+                Check::Wifi,
+                form,
+                self.root,
+                sinopia_core::ReadingPosition {
+                    chapter: None,
+                    byte_offset: 0,
+                },
+            ),
+            (Some(worker), Some(path), Some(position)) => {
+                worker.begin_at(check, form, path, session.reader().book_id(), position)
+            }
+            _ => Err(Outcome::NoBook),
+        };
+        if let Err(failure) = start {
+            return self.show(panel, host, View::Result(failure));
+        }
+        return Ok(false);
+    }
+
     fn show_wait(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
@@ -644,6 +700,32 @@ impl<'a> Reader<'a> {
                 return self.catalog_step(panel, input, host);
             }
         }
+        if matches!(
+            self.overlay.as_ref().map(|o| &o.view),
+            Some(View::Finding(_))
+        ) {
+            let worker = host.reviewer().ok_or("missing scanner")?;
+            match input {
+                Input::Reader(Event::Poll) => {
+                    return match worker.poll_scan() {
+                        Some(answer) => self.find_network(panel, host, answer.ok()),
+                        None => Ok(false),
+                    };
+                }
+                Input::Home | Input::Sleep | Input::Reader(Event::Sleep) => worker.cancel(),
+                Input::Reader(Event::Button(Button::HoldMiddle | Button::Middle)) => {
+                    worker.cancel();
+                    return self.close(panel, host);
+                }
+                Input::Reader(Event::Touch(Gesture::Tap(x, y)))
+                    if review::screen::Target::Cancel.contains(x, y) =>
+                {
+                    worker.cancel();
+                    return self.close(panel, host);
+                }
+                _ => return Ok(false),
+            }
+        }
         if self.scanning() {
             let worker = host.reviewer().ok_or("missing Wi-Fi scanner")?;
             match input {
@@ -779,11 +861,18 @@ impl<'a> Reader<'a> {
                     Ok(false)
                 };
             }
+            Some((View::Device(_), _)) => return self.device_input(panel, host, event),
+            Some((View::Finding(_), _)) => return Ok(false),
             Some((View::Setup(form), _)) => {
                 use connect::Action;
+                let mode = form.mode;
                 let was_scanning = form.scanning();
                 let action = form.input(event);
-                if action == Action::Redraw && form.saved && !form.remember() {
+                if mode == connect::Mode::Session
+                    && action == Action::Redraw
+                    && form.saved
+                    && !form.remember()
+                {
                     match super::profile::forget_account(self.root, form.catalog) {
                         Ok(()) => {
                             form.saved = false;
@@ -800,6 +889,16 @@ impl<'a> Reader<'a> {
                     host.reviewer().ok_or("missing Wi-Fi scanner")?.cancel();
                 }
                 let check = match action {
+                    Action::ForgetAccount => return self.forget_prompt(panel, host),
+                    Action::Close if mode == connect::Mode::Network => {
+                        return self.networks(panel, host, None);
+                    }
+                    Action::Close if mode == connect::Mode::Account => {
+                        return self.preferences(panel, host, None);
+                    }
+                    Action::Check if mode != connect::Mode::Session => {
+                        return self.save_setup(panel, host, event);
+                    }
                     Action::ForgetTailnet => {
                         form.message =
                             Some(if host.reviewer().is_some_and(|w| w.forget_tailnet()) {
@@ -830,33 +929,7 @@ impl<'a> Reader<'a> {
                     }
                     form.saved = true;
                 }
-                #[cfg(feature = "catalog")]
-                if form.catalog && check == Check::Progress {
-                    return self.browse(panel, host, event);
-                }
-                let View::Setup(form) = self.show_wait(panel, None, event)? else {
-                    unreachable!("only setup starts a check");
-                };
-                let session = self.app.session();
-                let start = match (host.reviewer(), session.path(), session.displayed()) {
-                    (Some(worker), _, _) if form.catalog && check == Check::Wifi => worker.begin(
-                        Check::Wifi,
-                        form,
-                        self.root,
-                        sinopia_core::ReadingPosition {
-                            chapter: None,
-                            byte_offset: 0,
-                        },
-                    ),
-                    (Some(worker), Some(path), Some(position)) => {
-                        worker.begin_at(check, form, path, session.reader().book_id(), position)
-                    }
-                    _ => Err(Outcome::NoBook),
-                };
-                if let Err(failure) = start {
-                    return self.show(panel, host, View::Result(failure));
-                }
-                return Ok(false);
+                return self.start_request(panel, host, event, check);
             }
             Some((View::Statistics, _)) => {
                 return match event {
@@ -872,7 +945,7 @@ impl<'a> Reader<'a> {
                     H::Catalog => {
                         #[cfg(feature = "catalog")]
                         {
-                            return self.open_setup(panel, host, true);
+                            return self.account(panel, host, true, true, event);
                         }
                         #[cfg(not(feature = "catalog"))]
                         Ok(false)
@@ -880,8 +953,7 @@ impl<'a> Reader<'a> {
                     H::Statistics => self.show(panel, host, View::Statistics),
                     H::Continue => self.leave_home(panel, false),
                     H::Library => self.leave_home(panel, true),
-                    H::Settings => self.light_panel(panel, host),
-                    H::Sleep => self.sleep(panel, host),
+                    H::Settings => self.preferences(panel, host, None),
                 };
             }
             Some((View::Warning(_), _)) => {
@@ -894,6 +966,12 @@ impl<'a> Reader<'a> {
             Some((View::Light(settings, _), _)) => {
                 match settings.input(event) {
                     L::None => return Ok(false),
+                    L::Close if self.in_settings => {
+                        if self.save_light().is_err() {
+                            return self.show(panel, host, View::Warning("Light not saved"));
+                        }
+                        return self.preferences(panel, host, None);
+                    }
                     L::Close => return self.close(panel, host),
                     L::Sleep => return self.sleep(panel, host),
                     L::Light(level, warmth) => {
@@ -953,7 +1031,7 @@ impl<'a> Reader<'a> {
                         toc.open(self.app.session().reader());
                         return self.show(panel, host, View::Contents(toc));
                     }
-                    M::Sync => return self.open_setup(panel, host, false),
+                    M::Sync => return self.account(panel, host, false, true, event),
                     M::Home => return self.home(panel, host),
                     M::Light => return self.light_panel(panel, host),
                     M::Sleep => return self.sleep(panel, host),

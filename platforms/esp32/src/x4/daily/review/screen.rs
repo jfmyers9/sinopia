@@ -9,7 +9,6 @@ pub enum Target {
     Cancel,
     Confirm,
     Dismiss,
-    #[cfg(feature = "catalog")]
     Row(usize),
 }
 
@@ -23,7 +22,6 @@ impl Target {
             Self::Cancel => (24, 724, 32),
             Self::Confirm => (24, 544, 32),
             // Also used by connect::draw_login.
-            #[cfg(feature = "catalog")]
             Self::Row(index) => (24, 143 + 87 * index, 37),
             Self::Dismiss => (72, 448, 24),
         }
@@ -107,6 +105,20 @@ impl<'a> Screen<'a> {
             line_gap: 52,
         };
         Ok(TextReader::new(text, UI_FONT, &self.strip, style)?)
+    }
+
+    pub fn network(&mut self, index: usize, name: &str, focused: bool) -> Result<()> {
+        let row = Target::Row(index);
+        self.button(row, "", focused)?;
+        let (_, y, _) = row.bounds();
+        let ink = if focused { 255 } else { 0 };
+        if self.line(name, 23)?.is_last() {
+            return self.label(y, 23, name, ink);
+        }
+        // The station accepts only printable ASCII names, up to 32 bytes.
+        let (a, b) = name.split_at(name.len() / 2);
+        self.label(y - 14, 22, a, ink)?;
+        self.label(y + 14, 22, b, ink)
     }
 
     pub fn center(&mut self, cy: usize, size: u16, text: &str) -> Result<()> {

@@ -1,0 +1,500 @@
+//! Device preferences are available before the first book opens. Services
+//! keep separate logins. Only an explicit book or catalog action starts I/O.
+use super::super::profile::{self, wifi};
+use super::{
+    Button, Display, Event, Frame, Gesture, Host, Reader, Result, View, connect, io,
+    review::screen::{Screen, Target},
+};
+use alloc::{boxed::Box, string::String, vec::Vec};
+use sinopia_core::Input as Direction;
+use sinopia_storage::fat;
+use std::{fs, path::Path};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Item {
+    Reading,
+    Light,
+    Networks,
+    Private,
+    Account(bool),
+    Add,
+    Network(usize),
+    Toggle,
+    SignOut,
+    Confirm,
+    Back,
+}
+enum Page {
+    Main,
+    Wifi,
+    Tailnet,
+    SignOut,
+    Forget(Box<connect::Form>),
+}
+pub(super) struct Panel {
+    page: Page,
+    rows: Vec<(Item, String)>,
+    focus: usize,
+    note: Option<&'static str>,
+}
+
+impl Panel {
+    fn new(page: Page) -> Result<Self> {
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(6)?;
+        Ok(Self {
+            page,
+            rows,
+            focus: 0,
+            note: None,
+        })
+    }
+    fn add(&mut self, item: Item, label: &str) -> Result<()> {
+        let mut text = String::new();
+        text.try_reserve_exact(label.len())?;
+        text.push_str(label);
+        self.rows.push((item, text));
+        Ok(())
+    }
+    pub(super) fn draw(&self, frame: &mut Frame) -> Result<()> {
+        let mut s = Screen::new(
+            frame,
+            match self.page {
+                Page::Main => "Settings",
+                Page::Wifi => "Wi-Fi",
+                Page::Tailnet | Page::SignOut => "Tailscale",
+                Page::Forget(ref f) if f.mode == connect::Mode::Network => "Forget network?",
+                Page::Forget(_) => "Forget account?",
+            },
+        )?;
+        for (i, (_, title)) in self.rows.iter().enumerate() {
+            // SSIDs are up to 32 printable bytes. Fit in the row even at maximum width.
+            if matches!(self.rows[i].0, Item::Network(_)) {
+                s.network(i, title, i == self.focus)?;
+            } else {
+                s.button(Target::Row(i), title, i == self.focus)?;
+            }
+        }
+        if let Some(note) = self.note {
+            s.center(655, 22, note)?;
+        }
+        s.button(Target::Cancel, "Back", self.focus == self.rows.len())?;
+        Ok(())
+    }
+    fn input(&mut self, e: Event) -> Option<Item> {
+        let count = self.rows.len();
+        let i = match e {
+            Event::Button(Button::HoldMiddle) => return Some(Item::Back),
+            Event::Button(Button::Page(d)) => {
+                self.focus = if d == Direction::Next {
+                    (self.focus + 1) % (count + 1)
+                } else {
+                    (self.focus + count) % (count + 1)
+                };
+                return None;
+            }
+            Event::Button(Button::Middle) => self.focus,
+            Event::Touch(Gesture::Tap(x, y)) if Target::Cancel.contains(x, y) => {
+                return Some(Item::Back);
+            }
+            Event::Touch(Gesture::Tap(x, y)) => {
+                (0..count).find(|i| Target::Row(*i).contains(x, y))?
+            }
+            _ => return None,
+        };
+        Some(self.rows.get(i).map_or(Item::Back, |(item, _)| *item))
+    }
+}
+
+const ROUTE: &str = "Sinopia/x4route.txt";
+fn enabled(root: &Path, device: [u8; 6]) -> io::Result<bool> {
+    let path = root.join(ROUTE);
+    if let Some(choice) = fat::load(&path, |line| match line {
+        "on\n" => Some(true),
+        "off\n" => Some(false),
+        _ => None,
+    })? {
+        return Ok(choice);
+    }
+    // Never reinterpret a damaged explicit switch as permission to connect.
+    if path.try_exists()? || path.with_extension("bak").try_exists()? {
+        return Ok(false);
+    }
+    // Old profiles only encoded the route through their saved endpoint.
+    for catalog in [false, true] {
+        let mut form = connect::Form::tailnet();
+        form.catalog = catalog;
+        profile::restore(root, &mut form, Some(device));
+        if form.saved && form.uses_tailnet() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+fn toggle(root: &Path, value: bool) -> io::Result<()> {
+    fs::create_dir_all(root.join("Sinopia"))?;
+    fat::save(
+        &root.join(ROUTE),
+        if value { "on\n" } else { "off\n" },
+        |line| match line {
+            "on\n" => Some(true),
+            "off\n" => Some(false),
+            _ => None,
+        },
+    )
+}
+fn id(host: &mut impl Host) -> Result<[u8; 6]> {
+    host.reviewer()
+        .and_then(|w| w.profile_device())
+        .ok_or("device settings unavailable".into())
+}
+
+impl Reader<'_> {
+    pub(super) fn preferences(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        note: Option<&'static str>,
+    ) -> Result<bool> {
+        let mut menu = Panel::new(Page::Main)?;
+        self.in_settings = true;
+        menu.add(Item::Light, "Frontlight & battery")?;
+        menu.add(Item::Reading, "Reading defaults")?;
+        let catalog = host.has_catalog();
+        if let Some(worker) = host.reviewer() {
+            if worker.profile_device().is_some() {
+                menu.add(Item::Networks, "Wi-Fi")?;
+                if worker.tailnet() {
+                    menu.add(Item::Private, "Tailscale")?;
+                }
+            }
+            if catalog {
+                menu.add(Item::Account(true), "OPDS books")?;
+            }
+            menu.add(Item::Account(false), "KOReader Sync")?;
+        }
+        menu.note = note;
+        self.show(panel, host, View::Device(menu))
+    }
+
+    pub(super) fn networks(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        note: Option<&'static str>,
+    ) -> Result<bool> {
+        let mut menu = Panel::new(Page::Wifi)?;
+        let device = id(host)?;
+        match wifi::load(self.root, device) {
+            Ok(saved) => {
+                for (i, name) in saved.names().enumerate() {
+                    menu.add(Item::Network(i), name)?;
+                }
+                if menu.rows.len() < 5 {
+                    menu.add(Item::Add, "Add network")?;
+                }
+                menu.note = note.or(Some("Choose a network to edit or prefer it."));
+            }
+            Err(_) => menu.note = Some("Cannot read networks. Check SD card."),
+        }
+        self.show(panel, host, View::Device(menu))
+    }
+    fn private(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        note: Option<&'static str>,
+    ) -> Result<bool> {
+        let mut menu = Panel::new(Page::Tailnet)?;
+        let on = enabled(self.root, id(host)?).unwrap_or(false);
+        menu.add(
+            Item::Toggle,
+            if on {
+                "Turn Tailscale off"
+            } else {
+                "Turn Tailscale on"
+            },
+        )?;
+        if host.reviewer().is_some_and(|w| w.persistent_tailnet()) {
+            menu.add(Item::SignOut, "Sign out of Tailscale")?;
+        }
+        menu.note = note.or(Some(if on {
+            "On · Connects only when needed"
+        } else {
+            "Off · Private services paused"
+        }));
+        self.show(panel, host, View::Device(menu))
+    }
+
+    pub(super) fn forget_prompt(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+    ) -> Result<bool> {
+        let overlay = self.overlay.as_mut().ok_or("missing setup")?;
+        let View::Setup(form) =
+            core::mem::replace(&mut overlay.view, View::Warning("Setup closed"))
+        else {
+            return Ok(false);
+        };
+        let mut menu = Panel::new(Page::Forget(form))?;
+        menu.add(Item::Confirm, "Forget")?;
+        menu.focus = 1;
+        self.show(panel, host, View::Device(menu))
+    }
+
+    pub(super) fn device_input(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        event: Event,
+    ) -> Result<bool> {
+        let Some(View::Device(menu)) = self.overlay.as_mut().map(|o| &mut o.view) else {
+            return Ok(false);
+        };
+        let old = menu.focus;
+        let Some(item) = menu.input(event) else {
+            return if old != menu.focus {
+                self.redraw(panel)
+            } else {
+                Ok(false)
+            };
+        };
+        match item {
+            Item::Light => self.light_panel(panel, host),
+            Item::Reading => self.preferences(panel, host, None),
+            Item::Networks => self.networks(panel, host, None),
+            Item::Private => self.private(panel, host, None),
+            Item::Account(catalog) => self.account(panel, host, catalog, false, event),
+            Item::Toggle => {
+                let device = id(host)?;
+                let result = enabled(self.root, device).and_then(|on| toggle(self.root, !on));
+                self.private(
+                    panel,
+                    host,
+                    result.err().map(|_| "Cannot save. Check SD card."),
+                )
+            }
+            Item::SignOut => {
+                let mut confirm = Panel::new(Page::SignOut)?;
+                confirm.add(Item::Confirm, "Confirm sign out")?;
+                confirm.focus = 1;
+                confirm.note = Some("Your service logins stay saved.");
+                self.show(panel, host, View::Device(confirm))
+            }
+            Item::Add | Item::Network(_) => {
+                let mut form = connect::Form::default();
+                form.configure(connect::Mode::Network, false);
+                if host.reviewer().is_some_and(|w| w.discovery()) {
+                    form.enable_discovery();
+                }
+                if let Item::Network(i) = item {
+                    let name = &menu.rows[i].1;
+                    let saved = wifi::load(self.root, id(host)?)?;
+                    if let Some(password) = saved.password(name) {
+                        form.set_network(name, password)?;
+                        form.saved = true;
+                    }
+                }
+                self.show(panel, host, View::Setup(Box::new(form)))
+            }
+            Item::Confirm => {
+                let device = id(host)?;
+                if let Page::Forget(form) = &menu.page {
+                    if form.mode == connect::Mode::Network {
+                        let ok = wifi::forget(self.root, device, form.fields().0).is_ok();
+                        return self.networks(
+                            panel,
+                            host,
+                            Some(if ok {
+                                "Network forgotten."
+                            } else {
+                                "Could not forget network."
+                            }),
+                        );
+                    }
+                    let ok = wifi::materialize(self.root, device)
+                        .and_then(|_| profile::forget_account(self.root, form.catalog))
+                        .is_ok();
+                    return self.preferences(
+                        panel,
+                        host,
+                        Some(if ok {
+                            "Account forgotten."
+                        } else {
+                            "Could not forget account."
+                        }),
+                    );
+                }
+                let ok = host.reviewer().is_some_and(|w| w.forget_tailnet());
+                self.private(
+                    panel,
+                    host,
+                    Some(if ok {
+                        "Signed out."
+                    } else {
+                        "Could not sign out."
+                    }),
+                )
+            }
+            Item::Back => match core::mem::replace(&mut menu.page, Page::Main) {
+                Page::Main => self.home(panel, host),
+                Page::SignOut => self.private(panel, host, None),
+                Page::Forget(form) => self.show(panel, host, View::Setup(form)),
+                Page::Wifi if self.resume_service.take().is_some() => self.close(panel, host),
+                _ => self.preferences(panel, host, None),
+            },
+        }
+    }
+    pub(super) fn account(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        catalog: bool,
+        run: bool,
+        event: Event,
+    ) -> Result<bool> {
+        let worker = host.reviewer().ok_or("connection unavailable")?;
+        let Some(device) = worker.profile_device() else {
+            return self.open_setup(panel, host, catalog);
+        };
+        let private = worker.tailnet();
+        let mut form = Box::new(if private {
+            connect::Form::tailnet()
+        } else {
+            connect::Form::default()
+        });
+        form.catalog = catalog;
+        profile::restore(self.root, &mut form, Some(device));
+        let on = private && enabled(self.root, device).unwrap_or(false);
+        form.configure(
+            if run {
+                connect::Mode::Run
+            } else {
+                connect::Mode::Account
+            },
+            on,
+        );
+        form.set_network("", "")?;
+        if run && form.uses_tailnet() && !on {
+            return self.show(panel, host, View::Warning("Enable Tailscale in Settings"));
+        }
+        if run && form.ready() {
+            self.overlay.as_mut().ok_or("missing action")?.view = View::Setup(form);
+            return self.run_service(panel, host, event);
+        }
+        self.show(panel, host, View::Setup(form))
+    }
+
+    pub(super) fn save_setup(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        event: Event,
+    ) -> Result<bool> {
+        let device = id(host)?;
+        let Some(View::Setup(form)) = self.overlay.as_mut().map(|o| &mut o.view) else {
+            return Ok(false);
+        };
+        let mode = form.mode;
+        if mode == connect::Mode::Network {
+            let (name, password, ..) = form.fields();
+            if let Err(err) = wifi::save(self.root, device, name, password) {
+                form.message = Some(if err.kind() == io::ErrorKind::InvalidInput {
+                    "Check network name and password."
+                } else {
+                    "Cannot save network. Check card."
+                });
+                return self.redraw(panel);
+            }
+            if let Some(resume) = self.resume_service.take() {
+                self.overlay.as_mut().unwrap().view = View::Setup(resume);
+                return self.run_service(panel, host, event);
+            }
+            return self.networks(panel, host, Some("Network saved."));
+        }
+        if form.remember() {
+            form.set_network("", "")?;
+            if wifi::materialize(self.root, device)
+                .and_then(|_| profile::save_form(self.root, form, Some(device)))
+                .is_err()
+            {
+                form.message = Some("Could not save account. Check card.");
+                return self.redraw(panel);
+            }
+            form.saved = true;
+        }
+        if mode == connect::Mode::Account {
+            return self.preferences(panel, host, Some("Account saved."));
+        }
+        self.run_service(panel, host, event)
+    }
+
+    fn run_service(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        event: Event,
+    ) -> Result<bool> {
+        let device = id(host)?;
+        let Ok(saved) = wifi::load(self.root, device) else {
+            return self.show(panel, host, View::Warning("Cannot read saved Wi-Fi"));
+        };
+        if saved.names().count() > 1 && host.reviewer().is_some_and(|w| w.discovery()) {
+            let overlay = self.overlay.as_mut().ok_or("missing service")?;
+            let View::Setup(form) =
+                core::mem::replace(&mut overlay.view, View::Warning("Setup closed"))
+            else {
+                return Ok(false);
+            };
+            self.show(panel, host, View::Finding(form))?;
+            if host.reviewer().is_some_and(|w| w.start_scan().is_ok()) {
+                return Ok(false);
+            }
+            return self.find_network(panel, host, None);
+        }
+        self.with_network(panel, host, event, &saved, saved.names().next())
+    }
+    pub(super) fn find_network(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        visible: Option<connect::Networks>,
+    ) -> Result<bool> {
+        let overlay = self.overlay.as_mut().ok_or("missing scan")?;
+        let View::Finding(form) =
+            core::mem::replace(&mut overlay.view, View::Warning("Scan stopped"))
+        else {
+            return Ok(false);
+        };
+        overlay.view = View::Setup(form);
+        let Ok(saved) = wifi::load(self.root, id(host)?) else {
+            return self.show(panel, host, View::Warning("Cannot read saved Wi-Fi"));
+        };
+        let selected = visible.as_ref().and_then(|nets| saved.choose(nets));
+        self.with_network(panel, host, Event::Poll, &saved, selected)
+    }
+    fn with_network(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        event: Event,
+        saved: &wifi::Saved,
+        selected: Option<&str>,
+    ) -> Result<bool> {
+        let overlay = self.overlay.as_mut().ok_or("missing service")?;
+        let Some(name) = selected else {
+            if let View::Setup(form) =
+                core::mem::replace(&mut overlay.view, View::Warning("Setup closed"))
+            {
+                self.resume_service = Some(form);
+            }
+            return self.networks(panel, host, Some("Choose or add a Wi-Fi network."));
+        };
+        let View::Setup(form) = &mut overlay.view else {
+            return Ok(false);
+        };
+        form.set_network(name, saved.password(name).ok_or("missing saved network")?)?;
+        self.start_request(panel, host, event, super::Check::Progress)
+    }
+}

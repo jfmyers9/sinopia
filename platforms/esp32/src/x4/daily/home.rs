@@ -16,8 +16,6 @@ pub(super) enum Action {
     Continue,
     Library,
     Settings,
-    #[allow(dead_code)] // Removed with the parent router arm during integration.
-    Sleep,
     Catalog,
 }
 

@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 use sinopia_core::{Frame, Input, PixelFormat, touch::Gesture};
 use std::io;
 
+mod device;
+pub(super) use device::Mode;
 mod draw;
 mod keyboard;
 mod menu;
@@ -24,6 +26,7 @@ pub enum Action {
     Close,
     Scan,
     ForgetTailnet,
+    ForgetAccount,
     /// Test the network using only the first two fields. No sync or time change.
     Wifi,
     /// Request a read-only comparison with the selected provider.
@@ -81,6 +84,8 @@ impl Drop for Value {
 /// most one key or validates one bounded form. Back cancels a draft first.
 #[derive(Default)]
 pub struct Form {
+    pub(super) mode: Mode,
+    enabled: bool,
     pub(super) catalog: bool,
     values: [Value; 5],
     standard: bool,
@@ -181,6 +186,17 @@ impl Form {
     /// Restore all three public fields together. Failed validation or
     /// allocation leaves the existing form untouched. Never reuse passwords.
     pub fn restore(&mut self, ssid: &str, origin: &str, user: &str, bookorbit: bool) -> bool {
+        self.restore_fields(ssid, origin, user, bookorbit, false)
+    }
+
+    fn restore_fields(
+        &mut self,
+        ssid: &str,
+        origin: &str,
+        user: &str,
+        bookorbit: bool,
+        separate: bool,
+    ) -> bool {
         let mut next = Self {
             supports_tailnet: self.supports_tailnet,
             catalog: self.catalog,
@@ -194,6 +210,9 @@ impl Form {
             ..Self::default()
         };
         for (i, text) in [(0, ssid), (ORIGIN, origin), (3, user)] {
+            if separate && i == 0 {
+                continue;
+            }
             if text.len() > LIMIT[i]
                 || !text.bytes().all(|b| (32..=126).contains(&b))
                 || invalid(i, text, self.supports_tailnet).is_some()
@@ -222,10 +241,15 @@ impl Form {
             can_save_passwords: self.can_save_passwords,
             ..Self::default()
         };
-        if !self.can_save_passwords || !next.restore(ssid, server, user, bookorbit) {
+        let separate = ssid.is_empty() && wifi.is_empty();
+        if !self.can_save_passwords || !next.restore_fields(ssid, server, user, bookorbit, separate)
+        {
             return false;
         }
         for (i, text) in [(1, wifi), (4, sync)] {
+            if separate && i == 1 {
+                continue;
+            }
             if text.len() > LIMIT[i]
                 || !text.bytes().all(|b| (32..=126).contains(&b))
                 || invalid(i, text, self.supports_tailnet).is_some()
@@ -318,6 +342,9 @@ impl Form {
         if let Some(editor) = &mut self.edit {
             let key = editor.keyboard.input(event, secret(self.focus));
             return self.edit_key(key);
+        }
+        if self.mode != Mode::Session {
+            return self.device_input(event);
         }
         match event {
             Event::Button(Button::HoldMiddle) => self.close(),
@@ -475,13 +502,15 @@ impl Form {
                     if matches!(self.focus, ORIGIN | 3) && !old.is_empty() && *old != committed.0 {
                         self.clear_sync_password();
                     }
-                    if self.focus == ORIGIN {
+                    if self.focus == ORIGIN && self.mode == Mode::Session {
                         self.route = Route::for_origin(committed.text()).expect("validated server");
                     }
                     self.recalled[self.focus] = false;
                     self.values[self.focus] = committed;
                 }
-                if self.focus + 1 < count {
+                if self.mode == Mode::Network && self.focus == 1 {
+                    self.focus = CHECK;
+                } else if self.focus + 1 < count {
                     self.focus += 1;
                 }
             }

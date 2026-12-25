@@ -22,6 +22,8 @@ pub(super) fn paint(form: &Form, frame: &mut Frame) -> io::Result<()> {
         page.networks(picker)
     } else if let Some(editor) = &form.edit {
         page.editor(form, editor, form.message)
+    } else if form.mode != super::Mode::Session {
+        page.device(form)
     } else {
         page.summary(form)
     }
@@ -206,6 +208,76 @@ impl<'a> Page<'a> {
                 label
             };
             self.button(area, label, 26, choice == focus)?;
+        }
+        Ok(())
+    }
+
+    fn device(&mut self, form: &Form) -> io::Result<()> {
+        use super::{CONNECTION, Mode, device::DELETE};
+        let wifi = form.mode == Mode::Network;
+        self.center(
+            240,
+            42,
+            34,
+            if wifi {
+                "Wi-Fi network"
+            } else if form.catalog {
+                "OPDS books"
+            } else {
+                "KOReader Sync"
+            },
+        )?;
+        self.bar(20, 78, 440, 2);
+        for i in form.controls() {
+            let rect = form.area(i);
+            let selected = form.focus == i;
+            let label = match i {
+                0..=4 => {
+                    let Rect(x, y, _, h) = rect;
+                    self.left(x + 12, y + 19, 20, form.label(i))?;
+                    let value = form.values[i].text();
+                    let text = if value.is_empty() {
+                        match i {
+                            0 if form.discovery => "Select network",
+                            ORIGIN if form.uses_tailnet() => "Device name or MagicDNS",
+                            ORIGIN => "https://books.example.com",
+                            _ => "Tap to enter",
+                        }
+                    } else if form.recalled[i] {
+                        "Saved"
+                    } else if secret(i) {
+                        "••••••••"
+                    } else {
+                        value
+                    };
+                    self.tail(x + 12, y + h - 22, text, 25)?;
+                    self.outline(rect);
+                    if selected {
+                        self.invert(rect);
+                    }
+                    continue;
+                }
+                DELETE if wifi => "Forget network",
+                DELETE => "Forget account",
+                REMEMBER if form.remember() => "Remember password  ·  On",
+                REMEMBER => "Remember password  ·  Off",
+                CONNECTION if form.uses_tailnet() => "Connection  ·  Tailscale",
+                CONNECTION => "Connection  ·  Direct Wi-Fi",
+                SERVER_TYPE if form.bookorbit() => "Server type  ·  BookOrbit",
+                SERVER_TYPE => "Server type  ·  KOSync",
+                WIFI => "Test Wi-Fi",
+                CANCEL => "Cancel",
+                CHECK if form.mode != Mode::Run => "Save",
+                CHECK if form.catalog => "Browse books",
+                _ => "Check progress",
+            };
+            self.button(rect, label, if i == WIFI { 21 } else { 24 }, selected)?;
+        }
+        if wifi || form.remember() {
+            self.center(240, 642, 20, "Saved on SD without encryption")?;
+        }
+        if let Some(message) = form.message {
+            self.center(240, 766, 21, message)?;
         }
         Ok(())
     }
