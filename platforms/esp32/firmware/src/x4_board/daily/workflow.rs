@@ -1,18 +1,33 @@
 //! Real portrait controls, SD session, worker, EPUB mapper and request
 //! serialization. The station and server are in-memory firmware fixtures.
 use super::super::Board;
-use sinopia_core::{Display, Frame, PixelFormat, controls::draw_list, touch::Gesture};
+use sinopia_core::{
+    Display, Frame, Input as Page, PixelFormat, ReadingPosition, controls::draw_list,
+    touch::Gesture,
+};
 use sinopia_esp32::{
     checksum,
+    waveshare::Button,
     x4::{
         Event, UI_FONT,
-        daily::{Input, Reader},
+        daily::{Input, Reader, Reviewer},
     },
 };
 use std::{
     fs, io,
     path::PathBuf,
     time::{Duration, Instant},
+};
+
+#[path = "workflow/restore.rs"]
+mod restore;
+
+const NEXT: Input = Input::Reader(Event::Button(Button::Page(Page::Next)));
+const PREVIOUS: Input = Input::Reader(Event::Button(Button::Page(Page::Previous)));
+const SELECT: Input = Input::Reader(Event::Button(Button::Middle));
+const GREEN_BUOY: ReadingPosition = ReadingPosition {
+    chapter: Some(1),
+    byte_offset: 0,
 };
 
 struct Card(PathBuf);
@@ -63,14 +78,23 @@ fn enter(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, index: u
 #[test]
 fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
     for standard in [false, true] {
-        check_epub(standard);
+        check_epub(standard, Finish::Forget);
     }
 }
 
-fn check_epub(standard: bool) {
-    let card =
-        Card(std::env::temp_dir().join(format!("sinopia-board-review-{}", std::process::id())));
-    fs::create_dir(&card.0).unwrap();
+#[derive(Debug)]
+enum Finish {
+    Forget,
+    Restore,
+}
+
+fn check_epub(standard: bool, finish: Finish) {
+    let root = std::env::temp_dir().join(format!(
+        "sinopia-board-review-{}-{standard}-{finish:?}",
+        std::process::id()
+    ));
+    fs::create_dir(&root).unwrap();
+    let card = Card(root);
     let book = include_bytes!("../../../../../../examples/the-tide-clock.epub");
     fs::write(card.0.join("book.epub"), book).unwrap();
     let mut panel = Panel(0);
@@ -82,6 +106,18 @@ fn check_epub(standard: bool) {
     }
     assert!(reader.reading());
     let page = panel.0;
+    // The fixture points at The Green Buoy, despite reporting 0%.
+    // Record its actual pixels and leave a durable first-page save.
+    reader.step(&mut panel, NEXT, &mut board).unwrap();
+    let target = panel.0;
+    assert_ne!(target, page);
+    assert_eq!(reader.app().session().displayed(), Some(GREEN_BUOY));
+    reader.step(&mut panel, PREVIOUS, &mut board).unwrap();
+    assert_eq!(panel.0, page);
+    let id = reader.app().session().reader().book_id();
+    let save = card.0.join(format!("Sinopia/{id}.position"));
+    assert_eq!(fs::read(&save).unwrap(), b"2:0:0");
+    let modified = fs::metadata(&save).unwrap().modified().unwrap();
     let position = reader.app().session().displayed().unwrap();
     let turns = reader.app().session().tools().totals().turns;
     for input in [tap(240, 400), tap(360, 720)] {
@@ -159,10 +195,21 @@ fn check_epub(standard: bool) {
         1,
     )
     .unwrap();
-    assert_eq!(panel.0, checksum(&result));
+    let compared = panel.0;
+    // Row 1 remains Resume in both the four-row transfer menu and
+    // the two-row comparison-only notice.
+    let resume = if board.review.upload().is_some() {
+        tap(240, 400)
+    } else {
+        assert_eq!(compared, checksum(&result));
+        tap(240, 448)
+    };
     assert!(board.review.review.is_none());
-    reader.step(&mut panel, tap(240, 448), &mut board).unwrap();
+    reader.step(&mut panel, resume, &mut board).unwrap();
     assert!(reader.reading());
+    assert!(board.review.upload().is_none());
+    assert_eq!(fs::read(&save).unwrap(), b"2:0:0");
+    assert_eq!(fs::metadata(&save).unwrap().modified().unwrap(), modified);
     assert_eq!(panel.0, page);
     assert_eq!(reader.app().session().displayed(), Some(position));
     assert_eq!(reader.app().session().tools().totals().turns, turns);
@@ -182,6 +229,8 @@ fn check_epub(standard: bool) {
     let mut board = Board::open();
     let mut reader = Reader::open(&card.0, &mut board).unwrap();
     reader.start(&mut panel).unwrap();
+    assert_eq!(panel.0, page);
+    assert_eq!(reader.app().session().tools().totals().turns, turns);
     for input in [tap(240, 400), tap(360, 720), tap(364, 708)] {
         reader.step(&mut panel, input, &mut board).unwrap();
     }
@@ -194,9 +243,13 @@ fn check_epub(standard: bool) {
         assert!(start.elapsed() < Duration::from_secs(10));
         std::thread::yield_now();
     }
-    assert_eq!(panel.0, checksum(&result));
+    assert_eq!(panel.0, compared);
     assert_eq!(saved, fs::read(&profile).unwrap());
-    for input in [tap(240, 448), tap(240, 400), tap(360, 720), tap(70, 590)] {
+    assert_eq!(fs::metadata(&save).unwrap().modified().unwrap(), modified);
+    if matches!(finish, Finish::Restore) {
+        return restore::confirmed(&card, reader, board, panel, save, target);
+    }
+    for input in [resume, tap(240, 400), tap(360, 720), tap(70, 590)] {
         reader.step(&mut panel, input, &mut board).unwrap();
     }
     assert!(!profile.exists());
