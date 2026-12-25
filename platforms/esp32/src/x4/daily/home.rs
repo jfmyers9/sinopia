@@ -12,6 +12,7 @@ mod tests;
 pub(super) enum Action {
     None,
     Redraw,
+    Statistics,
     Continue,
     Library,
     Settings,
@@ -30,24 +31,27 @@ impl Rect {
 }
 
 const JACKET: Rect = Rect(24, 108, 432, 272);
-const TARGETS: [(Rect, Action); 4] = [
+const TARGETS: [(Rect, Action); 5] = [
+    (Rect(24, 392, 432, 84), Action::Statistics),
     (Rect(24, 488, 432, 80), Action::Continue),
     (Rect(24, 592, 208, 136), Action::Library),
     (Rect(248, 592, 208, 136), Action::Settings),
     (Rect(320, 16, 136, 68), Action::Sleep),
 ];
 
-const ONLINE: [(Rect, Action); 5] = [
+const ONLINE: [(Rect, Action); 6] = [
     TARGETS[0],
     TARGETS[1],
     TARGETS[2],
-    (Rect(24, 738, 432, 56), Action::Catalog),
     TARGETS[3],
+    (Rect(24, 738, 432, 56), Action::Catalog),
+    TARGETS[4],
 ];
 
 pub(super) struct Home {
     pub(super) online: bool,
     has_book: bool,
+    cover: Option<Frame>,
     focus: usize,
 }
 
@@ -56,13 +60,27 @@ impl Home {
         Self {
             online: false,
             has_book,
-            focus: usize::from(!has_book),
+            cover: None,
+            // Previous from Continue reaches Stats. Next still opens Library.
+            focus: if has_book { 1 } else { 2 },
         }
+    }
+
+    pub(super) fn with_cover(mut self, cover: Option<Frame>) -> Self {
+        self.cover = cover.filter(|image| {
+            self.has_book
+                && (image.width(), image.height(), image.format()) == (144, 224, PixelFormat::Mono1)
+        });
+        self
     }
 
     pub(super) fn connected(mut self, online: bool) -> Self {
         self.online = cfg!(feature = "catalog") && online;
         self
+    }
+
+    fn first(&self) -> usize {
+        if self.has_book { 0 } else { 2 }
     }
 
     fn targets(&self) -> &'static [(Rect, Action)] {
@@ -75,15 +93,16 @@ impl Home {
         title: Option<&str>,
         active_ms: u64,
         turns: u64,
+        author: Option<&str>,
     ) -> io::Result<()> {
         if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        draw::paint(self, frame, title, active_ms, turns)
+        draw::paint(self, frame, title, active_ms, turns, author)
     }
 
     pub(super) fn input(&mut self, event: Event) -> Action {
-        let first = usize::from(!self.has_book);
+        let first = self.first();
         match event {
             Event::Button(Button::Page(key)) => {
                 let next = match key {
