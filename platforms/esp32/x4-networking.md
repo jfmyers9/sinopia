@@ -27,8 +27,8 @@ covers the round 28 experimental firmware. Seeing **Current time** or
    password** or **Done**. Dots between visible characters mark spaces.
    Use **Del** to correct the end of a field. **Discard edit** cancels
    the draft.
-5. Optionally enable **Remember**. Tap **Check progress** to start a
-   single comparison. If a Tailscale approval link appears, open it on a
+5. To reuse both passwords, tap **Remember** until it shows **Passwords**.
+   Tap **Check progress** to save and start a single comparison. If a Tailscale approval link appears, open it on a
    trusted phone or computer. Only approve the expected **sinopia-x4**
    on your intended tailnet. Keep the link and credentials private.
 6. Choose **Resume reading** after the comparison. If a check fails,
@@ -41,17 +41,29 @@ covers the round 28 experimental firmware. Seeing **Current time** or
 
 ## What the reader remembers
 
-**Remember** defaults to off. When enabled, **Check progress** writes the
-network name, server address, sync username and provider in plaintext to
-`/Sinopia/x4sync.txt` on the card, even if the network request fails.
-Turning Remember off on a recalled setup removes the record and its
-recovery copies immediately. Verify the server address on a shared card.
+**Remember** starts off. On a physical X4 Pro, selecting **Passwords**
+and tapping **Check progress** saves both passwords with the Wi-Fi name,
+server, account and provider in `/Sinopia/x4sync.txt` before connecting.
+This works even if the clock, sign-in or comparison fails. **Test Wi-Fi**
+alone leaves the card unchanged. Earlier **Names only** profiles require
+a fresh opt-in to save passwords.
 
-Wi-Fi and sync passwords stay in memory for the current form, including
-a Wi-Fi test or correction after an error. Changing the network clears
-its password. Changing the server, account or provider clears the sync
-password. Leaving setup drops the form. The card never stores passwords,
-Tailscale keys or approval links.
+**Treat the SD card as sensitive.** The reader masks the record using a
+public device identifier. Anyone with the card can recover or change
+the values. The checksum only detects accidental damage. Keep the card
+under your control and check the displayed destination before connecting.
+Sinopia never imports CrossPoint credentials or saves Tailscale keys or
+approval links here.
+
+After reopening setup or rebooting, tap **Check progress** directly.
+Tap a saved password to replace it. The editor opens empty and **Discard
+edit** retains the saved value. Changing the network clears the current
+Wi-Fi password. Changing the server, account or provider clears the current
+sync password. Submit again to save changes.
+
+Set **Remember** to **Off** to delete the saved setup and its recovery
+copies. Close setup to clear the active form too. Deleting a file on
+flash storage does not guarantee forensic erasure.
 
 ## Input and connection limits
 

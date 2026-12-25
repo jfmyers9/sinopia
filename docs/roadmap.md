@@ -53,17 +53,23 @@ names, automatic checks during reading or remote progress writes.
 **What shipped locally.** Five setup fields, a choice of BookOrbit or
 standard KOSync, password reveal and buffered keyboard input. Test Wi-Fi
 returns to the draft. The worker checks time after association and resolves
-private names against the authenticated peer map. Remember stores four
-optional defaults under `/Sinopia`. Credentials stay in the active form.
+private names against the authenticated peer map. The original Remember option saved
+four public fields. The [follow-up](../platforms/esp32/x4-networking.md#what-the-reader-remembers)
+adds an explicit **Passwords** option on hardware. The SD record is
+reversibly masked and must be treated as sensitive.
 On Web, Reading settings → KOReader Sync identifies BookOrbit as the
 same-origin provider.
 
 **Device trial.** On `b0bce6e`, Test Wi-Fi and Check progress obtained
 IPv4. Time sync failed before Tailscale approval. The corrected DNS lookup
-passed in ESP32-S3 QEMU. Next, verify clock setup on the reader before
-testing enrollment. Test rapid typing, corrections and ghosting with a disposable password.
-Verify Test Wi-Fi preserves the form and Remember restores only public
-fields after reboot. With approval for a temporary enrollment, check the
+passed in ESP32-S3 QEMU. The combined DNS and password build `e5b26f9`
+is installed. Both passwords returned after leaving setup. The first
+DNS lookup now succeeds, but clock setup still failed twice. Next, test
+bounded retries and record separate DNS and time response outcomes before
+enrollment. Test rapid typing, corrections and ghosting with a disposable password.
+Verify Test Wi-Fi preserves the form and an opt-in **Check progress**
+restores both credentials after reboot, including after a failed connection.
+With approval for a temporary enrollment, check the
 server by short name, compare a known EPUB and return to the saved passage.
 Measure clock setup, tunnel memory, teardown, power and offline resume.
 Keep approval links, account data and device logs out of Git.
