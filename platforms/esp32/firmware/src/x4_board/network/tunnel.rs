@@ -118,7 +118,7 @@ impl Pin<'_> {
         request: Request,
         budget: &Budget<'_>,
     ) -> Result<Response> {
-        let target = preflight(origin, &request, budget)?;
+        let target = preflight(&request, budget)?.target(origin)?;
         let peer = self.validate(&target)?;
         backend::run(ssid, password, budget, || {
             super::clock(budget)?;
