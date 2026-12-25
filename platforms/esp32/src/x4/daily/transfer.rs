@@ -1,7 +1,6 @@
 //! A comparison offers directions, never an immediate write. The host owns
 //! the exact review and must recheck both saves before acting on Confirm.
 use super::{Button, Event, Frame, Gesture, Outcome, Result, Transfer, UI_FONT, draw_list, touch};
-use core::cell::Cell;
 use sinopia_core::{Input, PixelFormat};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -17,7 +16,7 @@ pub(super) struct Menu {
     upload: Transfer,
     pending: Option<Transfer>,
     focus: usize,
-    hits: Cell<Option<Hits>>,
+    presented: bool,
 }
 
 impl Menu {
@@ -27,7 +26,7 @@ impl Menu {
             upload,
             pending: None,
             focus: 1,
-            hits: Cell::new(None),
+            presented: false,
         }
     }
 
@@ -115,8 +114,13 @@ impl Menu {
         }
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame) -> Result<()> {
-        self.hits.set(None);
+    pub(super) fn present(
+        &mut self,
+        frame: &mut Frame,
+        present: impl FnOnce(&Frame) -> std::io::Result<()>,
+    ) -> Result<()> {
+        // A rendered prompt may never have reached the physical display.
+        self.presented = false;
         if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
             return Err("Expected X4 Pro frame".into());
         }
@@ -142,11 +146,12 @@ impl Menu {
             }
             draw_list(frame, UI_FONT, "KOReader Sync", &rows[..=last], self.focus)?;
         }
-        self.hits.set(Hits::measure(frame, last + 1));
+        present(frame)?;
+        self.presented = true;
         Ok(())
     }
 
-    pub(super) fn input(&mut self, event: Event) -> Action {
+    pub(super) fn input(&mut self, frame: &Frame, event: Event) -> Action {
         let (first, last) = self.actions();
         let row = match event {
             Event::Button(Button::HoldMiddle) => return Action::Keep,
@@ -164,24 +169,21 @@ impl Menu {
             }
             Event::Button(Button::Middle) => self.focus,
             Event::Touch(Gesture::Tap(x, y)) => {
-                let Some(row) = self.hits.get().and_then(|hits| hits.row(x, y)) else {
+                let Some(row) = touch::list_row(frame, last + 1, x, y) else {
                     return Action::None;
                 };
                 row
             }
             _ => return Action::None,
         };
-        if row < first || row > last {
+        if !self.presented || row < first || row > last {
             return Action::None;
         }
         if row == first {
             return Action::Keep;
         }
+        self.presented = false;
         if let Some(action) = self.pending {
-            // No confirmation from stale input or after a failed redraw.
-            if self.hits.take().is_none() {
-                return Action::None;
-            }
             return Action::Confirm(action);
         }
         self.pending = Some(if row == last {
@@ -190,40 +192,7 @@ impl Menu {
             Transfer::Restore
         });
         self.focus = self.actions().0;
-        self.hits.set(None);
         Action::Redraw
-    }
-}
-
-// Input has no frame. Cache the shared list's horizontal extent and row
-// pitch at draw time without retaining a frame or allocating a second one.
-#[derive(Clone, Copy)]
-struct Hits {
-    left: u16,
-    right: u16,
-    top: u16,
-    pitch: u16,
-}
-
-impl Hits {
-    fn measure(frame: &Frame, count: usize) -> Option<Self> {
-        let mut row = (0..800).filter(|&y| touch::list_row(frame, count, 240, y) == Some(0));
-        let top = row.next()?;
-        let pitch = row.next_back()? + 1 - top;
-        let mut columns = (0..480).filter(|&x| touch::list_row(frame, count, x, top) == Some(0));
-        Some(Self {
-            left: columns.next()?,
-            right: columns.next_back()? + 1,
-            top,
-            pitch,
-        })
-    }
-
-    fn row(self, x: u16, y: u16) -> Option<usize> {
-        if !(self.left..self.right).contains(&x) {
-            return None;
-        }
-        Some(usize::from(y.checked_sub(self.top)? / self.pitch))
     }
 }
 
@@ -252,17 +221,17 @@ mod tests {
         for (result, y) in [(Ahead, 400), (Behind, 400), (Missing, 424)] {
             for exit in [SELECT, BACK, tap(y)] {
                 let mut menu = Menu::new(result, Publish);
-                menu.draw(&mut frame).unwrap();
-                assert_eq!(menu.input(PREV), Action::None);
-                assert_eq!(menu.input(exit), Action::Keep);
+                menu.present(&mut frame, |_| Ok(())).unwrap();
+                assert_eq!(menu.input(&frame, PREV), Action::None);
+                assert_eq!(menu.input(&frame, exit), Action::Keep);
             }
             for exit in [SELECT, BACK, tap(496)] {
                 let mut menu = Menu::new(result, SetNow);
-                menu.draw(&mut frame).unwrap();
-                assert_eq!(menu.input(tap(y + 48)), Action::Redraw);
-                menu.draw(&mut frame).unwrap();
-                assert_eq!(menu.input(PREV), Action::None);
-                assert_eq!(menu.input(exit), Action::Keep);
+                menu.present(&mut frame, |_| Ok(())).unwrap();
+                assert_eq!(menu.input(&frame, tap(y + 48)), Action::Redraw);
+                menu.present(&mut frame, |_| Ok(())).unwrap();
+                assert_eq!(menu.input(&frame, PREV), Action::None);
+                assert_eq!(menu.input(&frame, exit), Action::Keep);
             }
         }
     }
@@ -280,30 +249,30 @@ mod tests {
             ] {
                 for keys in [false, true] {
                     let mut menu = Menu::new(result, upload);
-                    menu.draw(&mut frame).unwrap();
+                    menu.present(&mut frame, |_| Ok(())).unwrap();
                     if keys {
                         for _ in 0..if y == 496 { 2 } else { 1 } {
-                            assert_eq!(menu.input(NEXT), Action::Redraw);
+                            assert_eq!(menu.input(&frame, NEXT), Action::Redraw);
                         }
                         if expected != Restore {
-                            assert_eq!(menu.input(NEXT), Action::None);
+                            assert_eq!(menu.input(&frame, NEXT), Action::None);
                         }
-                        menu.draw(&mut frame).unwrap();
+                        menu.present(&mut frame, |_| Ok(())).unwrap();
                     }
                     assert_eq!(
-                        menu.input(if keys { SELECT } else { tap(y) }),
+                        menu.input(&frame, if keys { SELECT } else { tap(y) }),
                         Action::Redraw
                     );
-                    assert_eq!(menu.input(tap(544)), Action::None);
-                    menu.draw(&mut frame).unwrap();
+                    assert_eq!(menu.input(&frame, tap(544)), Action::None);
+                    menu.present(&mut frame, |_| Ok(())).unwrap();
                     if keys {
-                        assert_eq!(menu.input(NEXT), Action::Redraw);
-                        assert_eq!(menu.input(NEXT), Action::None);
-                        menu.draw(&mut frame).unwrap();
+                        assert_eq!(menu.input(&frame, NEXT), Action::Redraw);
+                        assert_eq!(menu.input(&frame, NEXT), Action::None);
+                        menu.present(&mut frame, |_| Ok(())).unwrap();
                     }
                     let confirm = if keys { SELECT } else { tap(544) };
-                    assert_eq!(menu.input(confirm), Action::Confirm(expected));
-                    assert_eq!(menu.input(confirm), Action::None);
+                    assert_eq!(menu.input(&frame, confirm), Action::Confirm(expected));
+                    assert_eq!(menu.input(&frame, confirm), Action::None);
                 }
             }
         }
@@ -314,33 +283,32 @@ mod tests {
         let mut frame = frame();
         for (result, count) in [(Ahead, 4), (Missing, 3)] {
             let mut menu = Menu::new(result, Publish);
-            menu.draw(&mut frame).unwrap();
+            menu.present(&mut frame, |_| Ok(())).unwrap();
             for rows in [count, 6] {
-                let hits = menu.hits.get().unwrap();
-                for x in [0, 71, 72, 240, 407, 408, 479, 480, u16::MAX] {
-                    for y in 0..=800 {
-                        let hit = hits.row(x, y).filter(|&row| row < rows);
-                        assert_eq!(hit, touch::list_row(&frame, rows, x, y));
-                    }
+                for x in [0, 71, 408, 479, u16::MAX] {
+                    assert_eq!(
+                        menu.input(&frame, Event::Touch(Gesture::Tap(x, 544))),
+                        Action::None
+                    );
                 }
                 assert_eq!(
-                    menu.input(Event::Touch(Gesture::Hold(240, 544))),
+                    menu.input(&frame, Event::Touch(Gesture::Hold(240, 544))),
                     Action::None
                 );
-                assert_eq!(menu.input(Event::Poll), Action::None);
+                assert_eq!(menu.input(&frame, Event::Poll), Action::None);
                 if rows == count {
                     let y = if count == 4 { 496 } else { 472 };
-                    assert_eq!(menu.input(tap(y)), Action::Redraw);
-                    menu.draw(&mut frame).unwrap();
+                    assert_eq!(menu.input(&frame, tap(y)), Action::Redraw);
+                    menu.present(&mut frame, |_| Ok(())).unwrap();
                 }
             }
             for y in 0..800 {
                 if touch::list_row(&frame, count, 240, y).is_some_and(|row| row >= 2) {
-                    assert!(!matches!(menu.input(tap(y)), Action::Confirm(_)));
+                    assert!(!matches!(menu.input(&frame, tap(y)), Action::Confirm(_)));
                 }
             }
-            assert_eq!(menu.input(NEXT), Action::Redraw);
-            assert_eq!(menu.input(BACK), Action::Keep);
+            assert_eq!(menu.input(&frame, NEXT), Action::Redraw);
+            assert_eq!(menu.input(&frame, BACK), Action::Keep);
         }
     }
 
@@ -380,6 +348,22 @@ mod tests {
     }
 
     #[test]
+    fn rejected_panel_refresh_cannot_arm_a_send() {
+        let mut frame = frame();
+        let mut menu = Menu::new(Ahead, SetNow);
+        menu.present(&mut frame, |_| Ok(())).unwrap();
+        assert_eq!(menu.input(&frame, tap(496)), Action::Redraw);
+        assert!(
+            menu.present(&mut frame, |_| Err(std::io::Error::other("panel")))
+                .is_err()
+        );
+        assert_eq!(menu.input(&frame, tap(544)), Action::None);
+        assert_eq!(menu.input(&frame, NEXT), Action::Redraw);
+        assert_eq!(menu.input(&frame, SELECT), Action::None);
+        assert_eq!(menu.input(&frame, BACK), Action::Keep);
+    }
+
+    #[test]
     fn failed_draw_or_ineligible_review_cannot_authorize_a_transfer() {
         let mut frame = frame();
         for (result, upload) in [
@@ -388,20 +372,20 @@ mod tests {
             (Ahead, Restore),
         ] {
             let mut menu = Menu::new(result, upload);
-            menu.draw(&mut frame).unwrap();
-            assert_eq!(menu.input(tap(496)), Action::None);
-            assert_eq!(menu.input(NEXT), Action::None);
-            assert_eq!(menu.input(SELECT), Action::Keep);
+            menu.present(&mut frame, |_| Ok(())).unwrap();
+            assert_eq!(menu.input(&frame, tap(496)), Action::None);
+            assert_eq!(menu.input(&frame, NEXT), Action::None);
+            assert_eq!(menu.input(&frame, SELECT), Action::Keep);
         }
         let mut menu = Menu::new(Ahead, Publish);
-        menu.draw(&mut frame).unwrap();
-        assert_eq!(menu.input(tap(496)), Action::Redraw);
-        menu.draw(&mut frame).unwrap();
-        assert_eq!(menu.input(NEXT), Action::Redraw);
+        menu.present(&mut frame, |_| Ok(())).unwrap();
+        assert_eq!(menu.input(&frame, tap(496)), Action::Redraw);
+        menu.present(&mut frame, |_| Ok(())).unwrap();
+        assert_eq!(menu.input(&frame, NEXT), Action::Redraw);
         let mut wrong = Frame::with_format(800, 480, PixelFormat::Mono1, 48000).unwrap();
-        assert!(menu.draw(&mut wrong).is_err());
-        assert_eq!(menu.input(tap(544)), Action::None);
-        assert_eq!(menu.input(SELECT), Action::None);
-        assert_eq!(menu.input(BACK), Action::Keep);
+        assert!(menu.present(&mut wrong, |_| Ok(())).is_err());
+        assert_eq!(menu.input(&frame, tap(544)), Action::None);
+        assert_eq!(menu.input(&frame, SELECT), Action::None);
+        assert_eq!(menu.input(&frame, BACK), Action::Keep);
     }
 }

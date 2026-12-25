@@ -3,6 +3,7 @@
 //! sleep is a host effect. The next boot opens a new reader from the card.
 mod home;
 mod review;
+mod transfer;
 use super::connect;
 use alloc::boxed::Box;
 pub use review::{Check, Outcome, Reviewer, Transfer};
@@ -54,7 +55,8 @@ enum View {
     Home(home::Home),
     Menu(menu::Menu),
     Setup(Box<connect::Form>),
-    Checking,
+    Checking(Option<Transfer>),
+    Review(transfer::Menu),
     Result(Outcome),
     Light(settings::Settings, Option<(u8, bool)>),
     Warning(&'static str),
@@ -194,7 +196,10 @@ impl<'a> Reader<'a> {
     }
 
     fn checking(&self) -> bool {
-        matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Checking))
+        matches!(
+            self.overlay.as_ref().map(|o| &o.view),
+            Some(View::Checking(_))
+        )
     }
 
     fn save_light(&mut self) -> io::Result<()> {
@@ -228,7 +233,7 @@ impl<'a> Reader<'a> {
 
     fn redraw(&mut self, panel: &mut impl Display<Error = io::Error>) -> Result<bool> {
         let overlay = self.overlay.as_mut().ok_or("missing overlay")?;
-        match &overlay.view {
+        match &mut overlay.view {
             View::Home(home) => {
                 let session = self.app.session();
                 let title = session.path().map(|path| {
@@ -243,7 +248,24 @@ impl<'a> Reader<'a> {
             }
             View::Menu(menu) => menu.draw(&mut overlay.frame)?,
             View::Setup(form) => form.draw(&mut overlay.frame)?,
-            View::Checking => review::notice(&mut overlay.frame, None)?,
+            View::Checking(None) => review::notice(&mut overlay.frame, None)?,
+            View::Checking(Some(action)) => {
+                let title = match action {
+                    Transfer::Restore => "Restoring…",
+                    Transfer::Publish | Transfer::SetNow => "Sending…",
+                };
+                draw_list(
+                    &mut overlay.frame,
+                    UI_FONT,
+                    title,
+                    &["Please wait", "Cancel"],
+                    1,
+                )?;
+            }
+            View::Review(menu) => {
+                menu.present(&mut overlay.frame, |frame| panel.present(frame))?;
+                return Ok(false);
+            }
             View::Result(result) => review::notice(&mut overlay.frame, Some(*result))?,
             View::Light(settings, battery) => settings.draw(&mut overlay.frame, *battery)?,
             View::Warning(title) => draw_list(
@@ -359,6 +381,73 @@ impl<'a> Reader<'a> {
         !s.library_open() && !s.screen().menu_open() && !s.tools().active()
     }
 
+    fn confirm_transfer(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        action: Transfer,
+    ) -> Result<bool> {
+        // Present the cancel control before starting any I/O. The held
+        // review owns the original form and cannot retarget a different host.
+        self.show(panel, host, View::Checking(Some(action)))?;
+        let session = self.app.session();
+        let worker = host.reviewer().ok_or("review host unavailable")?;
+        let result = match (session.path(), session.displayed()) {
+            (Some(path), Some(position)) => {
+                worker.confirm(action, path, session.reader().book_id(), position)
+            }
+            _ => Err(Outcome::NoBook),
+        };
+        if let Err(reason) = result {
+            worker.cancel();
+            return self.show(panel, host, View::Result(reason));
+        }
+        Ok(false)
+    }
+
+    fn finish_review(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        outcome: Outcome,
+        confirmed: Option<Transfer>,
+    ) -> Result<bool> {
+        let worker = host.reviewer().ok_or("review host unavailable")?;
+        if confirmed.is_none()
+            && matches!(outcome, Outcome::Ahead | Outcome::Behind | Outcome::Missing)
+            && let Some(upload @ (Transfer::Publish | Transfer::SetNow)) = worker.upload()
+        {
+            return self.show(
+                panel,
+                host,
+                View::Review(transfer::Menu::new(outcome, upload)),
+            );
+        }
+        // A plain check can never move the reader. While checking, all
+        // book navigation is suspended and only the worker can read the file.
+        if let Outcome::Restore(target) = outcome {
+            if confirmed != Some(Transfer::Restore) {
+                return self.show(panel, host, View::Result(Outcome::Changed));
+            }
+            let session = &mut self.app.session;
+            let previous = session.displayed().ok_or("missing shown passage")?;
+            if session
+                .restore_sync(&mut self.app.frame, panel, previous, target)
+                .is_err()
+            {
+                return self.show(panel, host, View::Result(Outcome::SaveFailed));
+            }
+            self.app.state = State::Awake;
+            self.overlay = None;
+            return Ok(false);
+        }
+        if let (Some(mut form), Some(message)) = (worker.take_form(), review::correction(outcome)) {
+            form.message = Some(message);
+            return self.show(panel, host, View::Setup(form));
+        }
+        self.show(panel, host, View::Result(outcome))
+    }
+
     /// True means all saves succeeded. Drop Reader and unmount before sleep.
     pub fn step(
         &mut self,
@@ -384,20 +473,17 @@ impl<'a> Reader<'a> {
         }
         // Never access saved state, leave the overlay or drop the card
         // while the worker may still be reading the selected EPUB.
-        if self.checking() {
-            let overlay = self.overlay.as_ref().ok_or("missing review")?;
+        if let Some(Overlay {
+            view: View::Checking(confirmed),
+            frame,
+            ..
+        }) = &self.overlay
+        {
             let worker = host.reviewer().ok_or("review host unavailable")?;
             match input {
                 Input::Reader(Event::Poll) => {
                     return if let Some(outcome) = worker.poll() {
-                        if let (Some(mut form), Some(message)) =
-                            (worker.take_form(), review::correction(outcome))
-                        {
-                            form.message = Some(message);
-                            self.show(panel, host, View::Setup(form))
-                        } else {
-                            self.show(panel, host, View::Result(outcome))
-                        }
+                        self.finish_review(panel, host, outcome, *confirmed)
                     } else if let Some(mut link) = worker.take_login() {
                         if link.is_empty() {
                             return self.redraw(panel);
@@ -416,12 +502,26 @@ impl<'a> Reader<'a> {
                     };
                 }
                 Input::Reader(Event::Sleep) | Input::Home | Input::Sleep => worker.cancel(),
-                Input::Reader(event) if review::dismiss(&overlay.frame, event) => {
+                Input::Reader(event) if review::dismiss(frame, event) => {
                     worker.cancel();
+                    // Cancellation can race a committed PUT. Never suggest
+                    // failure or replay the send without a fresh comparison.
+                    if matches!(confirmed, Some(Transfer::Publish | Transfer::SetNow)) {
+                        return self.show(panel, host, View::Result(Outcome::Unverified));
+                    }
                     return self.close(panel, host);
                 }
                 _ => return Ok(false),
             }
+        }
+        if matches!(
+            self.overlay.as_ref().map(|o| &o.view),
+            Some(View::Review(_))
+        ) && matches!(
+            input,
+            Input::Home | Input::Sleep | Input::Reader(Event::Sleep)
+        ) {
+            host.reviewer().ok_or("review host unavailable")?.cancel();
         }
         let event = match input {
             Input::Sleep | Input::Reader(Event::Sleep) => return self.sleep(panel, host),
@@ -440,10 +540,9 @@ impl<'a> Reader<'a> {
                 return self.home(panel, host);
             }
             Input::Settings
-                if self
-                    .overlay
-                    .as_ref()
-                    .is_some_and(|o| matches!(o.view, View::Setup(_) | View::Result(_))) =>
+                if self.overlay.as_ref().is_some_and(|o| {
+                    matches!(o.view, View::Setup(_) | View::Result(_) | View::Review(_))
+                }) =>
             {
                 return Ok(false);
             }
@@ -460,7 +559,7 @@ impl<'a> Reader<'a> {
             }
             Input::Reader(event) => event,
         };
-        let event = match self.overlay.as_mut().map(|o| &mut o.view) {
+        let event = match self.overlay.as_mut().map(|o| (&mut o.view, &o.frame)) {
             None => {
                 let session = self.app.session();
                 let shelf = session.library_open() && !session.shelf_actions_open();
@@ -484,16 +583,27 @@ impl<'a> Reader<'a> {
                 }
                 event
             }
-            Some(View::Checking) => return Ok(false),
-            Some(View::Result(_)) => {
-                let overlay = self.overlay.as_ref().ok_or("missing result")?;
-                return if review::dismiss(&overlay.frame, event) {
+            Some((View::Checking(_), _)) => return Ok(false),
+            Some((View::Review(menu), frame)) => {
+                use transfer::Action;
+                return match menu.input(frame, event) {
+                    Action::None => Ok(false),
+                    Action::Redraw => self.redraw(panel),
+                    Action::Keep => {
+                        host.reviewer().ok_or("review host unavailable")?.cancel();
+                        self.close(panel, host)
+                    }
+                    Action::Confirm(action) => self.confirm_transfer(panel, host, action),
+                };
+            }
+            Some((View::Result(_), frame)) => {
+                return if review::dismiss(frame, event) {
                     self.close(panel, host)
                 } else {
                     Ok(false)
                 };
             }
-            Some(View::Setup(form)) => {
+            Some((View::Setup(form), _)) => {
                 use connect::Action;
                 let was_scanning = form.scanning();
                 let action = form.input(event);
@@ -546,11 +656,11 @@ impl<'a> Reader<'a> {
                 }
                 let form = core::mem::take(form);
                 // Show Cancel before the first possible network operation.
-                self.show(panel, host, View::Checking)?;
+                self.show(panel, host, View::Checking(None))?;
                 let session = self.app.session();
                 let start = match (host.reviewer(), session.path(), session.displayed()) {
                     (Some(worker), Some(path), Some(position)) => {
-                        worker.begin(check, form, path, position)
+                        worker.begin_at(check, form, path, session.reader().book_id(), position)
                     }
                     _ => Err(Outcome::NoBook),
                 };
@@ -559,7 +669,7 @@ impl<'a> Reader<'a> {
                 }
                 return Ok(false);
             }
-            Some(View::Home(home)) => {
+            Some((View::Home(home), _)) => {
                 return match home.input(event) {
                     H::None => Ok(false),
                     H::Redraw => self.redraw(panel),
@@ -569,14 +679,14 @@ impl<'a> Reader<'a> {
                     H::Sleep => self.sleep(panel, host),
                 };
             }
-            Some(View::Warning(_)) => {
+            Some((View::Warning(_), _)) => {
                 return if matches!(event, Event::Touch(Gesture::Tap(..)) | Event::Button(_)) {
                     self.close(panel, host)
                 } else {
                     Ok(false)
                 };
             }
-            Some(View::Light(settings, _)) => {
+            Some((View::Light(settings, _), _)) => {
                 match settings.input(event) {
                     L::None => return Ok(false),
                     L::Close => return self.close(panel, host),
@@ -592,7 +702,7 @@ impl<'a> Reader<'a> {
                 }
                 return self.redraw(panel);
             }
-            Some(View::Menu(menu)) => {
+            Some((View::Menu(menu), _)) => {
                 let next = match menu.input(event) {
                     M::None => return Ok(false),
                     M::Redraw => return self.redraw(panel),
