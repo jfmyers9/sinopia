@@ -9,7 +9,7 @@ use sinopia_kosync::{
     manual::{
         Anchor,
         Confirmation::*,
-        Outcome, Pending,
+        Outcome, Pending, ReviewError,
         TransferError::{Rejected, Unverified},
     },
     progress_put, progress_request,
@@ -371,6 +371,72 @@ fn reject_crossed_or_malformed_progress_uploads() {
             bad.body = dated.to_string().into_bytes();
             assert_eq!(progress_put(&bad), None);
         }
+    }
+}
+
+#[test]
+fn detailed_review_keeps_protocol_errors_separate_from_mapping_failures() {
+    use ReviewError::*;
+    let card = Card::tide();
+    let here = anchor();
+    for service in [Service::KoSync, Service::BookOrbit] {
+        for (reply, reason) in [
+            (
+                response(200, json!({"document": DIGEST, "percentage": 0.5})),
+                MissingPointer,
+            ),
+            (
+                response(
+                    200,
+                    json!({"document": DIGEST, "percentage": 0.5, "progress": null}),
+                ),
+                MissingPointer,
+            ),
+            (record("", 1), MissingPointer),
+            (record("  ", 1), MissingPointer),
+            (record("/unsupported", 1), RemoteUnmapped),
+            (
+                record("/body/DocFragment[2]/body/p/text().0", 1),
+                RemoteUnmapped,
+            ),
+            (
+                response(200, json!({"document":"other", "percentage":0.5})),
+                Other(Error::WrongDocument),
+            ),
+            (
+                response(
+                    200,
+                    json!({"document":DIGEST,"percentage":0.5,"progress":24}),
+                ),
+                Other(Error::InvalidResponse),
+            ),
+            (response(401, json!({})), Other(Error::Credentials)),
+            (
+                Err(TransportError::Timeout),
+                Other(Error::Transport(TransportError::Timeout)),
+            ),
+        ] {
+            let mut fake = Fake::default();
+            let mut client = fake.client(service, [reply]);
+            assert_eq!(
+                client.manual_at_detailed(&card, here, || false).err(),
+                Some(reason)
+            );
+            assert_eq!(fake.methods(), ["GET"]);
+        }
+        let mut fake = Fake::default();
+        let mut client = fake.client(service, []);
+        let mut partial = here;
+        partial.position.byte_offset = 17;
+        assert_eq!(
+            client.manual_at_detailed(&card, partial, || false).err(),
+            Some(LocalUnmapped)
+        );
+        assert_eq!(
+            client.manual_at_detailed(&card, here, || true).err(),
+            Some(Other(Error::Transport(TransportError::Cancelled)))
+        );
+        assert!(fake.sent.is_empty());
     }
 }
 

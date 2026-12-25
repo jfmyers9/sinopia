@@ -44,6 +44,20 @@ pub enum TransferError {
     Unverified(Error),
 }
 
+/// Reasons an initial exact review could not be offered. An empty server
+/// record is a successful review with no remote passage.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviewError {
+    /// The displayed position failed its local XPointer round trip.
+    LocalUnmapped,
+    /// A record exists but its progress pointer is absent, null or blank.
+    MissingPointer,
+    /// A nonblank pointer could not identify one supported text position.
+    RemoteUnmapped,
+    /// Preserve protocol, storage, cancellation and identity failures.
+    Other(Error),
+}
+
 impl From<Error> for TransferError {
     fn from(error: Error) -> Self {
         Self::Rejected(error)
@@ -194,11 +208,42 @@ impl<S: Sender> Client<S> {
         anchor: Anchor,
         cancelled: impl Fn() -> bool,
     ) -> Result<Review<'_, S>, Error> {
+        self.manual_at_detailed(source, anchor, cancelled)
+            .map_err(|failure| match failure {
+                ReviewError::Other(error) => error,
+                _ => Error::ReviewOnly,
+            })
+    }
+
+    /// Like [Self::manual_at], distinguishing failures without returning
+    /// server text or granting a transfer on an inexact mapping.
+    pub fn manual_at_detailed(
+        &mut self,
+        source: &impl ReadAt,
+        anchor: Anchor,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Review<'_, S>, ReviewError> {
         let cancelled = crate::compare::latch(cancelled);
-        let (book, local, outgoing) = inspect(source, anchor, None, &cancelled)?;
-        let remote = get(self, &local.document, &cancelled)?;
-        let incoming = resolve(&book, source, remote.as_ref(), &cancelled)?;
-        check(&cancelled)?;
+        let (book, local, outgoing) =
+            inspect(source, anchor, None, &cancelled).map_err(|error| match error {
+                Error::ReviewOnly => ReviewError::LocalUnmapped,
+                other => ReviewError::Other(other),
+            })?;
+        let remote = get(self, &local.document, &cancelled).map_err(ReviewError::Other)?;
+        if remote.as_ref().is_some_and(|record| {
+            record
+                .progress
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty())
+        }) {
+            return Err(ReviewError::MissingPointer);
+        }
+        let incoming =
+            resolve(&book, source, remote.as_ref(), &cancelled).map_err(|error| match error {
+                Error::ReviewOnly => ReviewError::RemoteUnmapped,
+                other => ReviewError::Other(other),
+            })?;
+        check(&cancelled).map_err(ReviewError::Other)?;
         let snapshot = Snapshot {
             local,
             remote,

@@ -6,6 +6,36 @@ use allocation_counter::measure;
 
 const SENTINEL: usize = 128 * 1024;
 
+#[test]
+fn three_identical_read_only_checks_release_each_review() {
+    let here = anchor();
+    let card = Card::tide();
+    for pointer in ["", "unsupported", REMOTE] {
+        for cycle in 1..=3 {
+            let heap = measure(|| {
+                let mut fake = Fake::default();
+                let mut client = fake.client(Service::BookOrbit, [record(pointer, 10)]);
+                match client.manual_at_detailed(&card, here, || false) {
+                    Ok(review) => {
+                        assert_eq!(pointer, REMOTE);
+                        assert_eq!(review.detach().comparison(), Comparison::Behind);
+                    }
+                    Err(ReviewError::MissingPointer) => assert!(pointer.is_empty()),
+                    Err(ReviewError::RemoteUnmapped) => assert_eq!(pointer, "unsupported"),
+                    Err(other) => panic!("{other:?}"),
+                }
+                assert_eq!(fake.methods(), ["GET"]);
+            });
+            println!(
+                "check {cycle}: peak {} B, retained {} B",
+                heap.bytes_max, heap.bytes_current
+            );
+            assert_eq!((heap.bytes_current, heap.count_current), (0, 0));
+            assert!(heap.bytes_max <= 64 * 1024);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Exit {
     Complete,

@@ -294,6 +294,87 @@ fn no_offer_after_cancel_same_unmapped_or_legacy_review() {
 }
 
 #[test]
+fn mapping_failures_cannot_replace_either_position() {
+    let partial = ReadingPosition {
+        chapter: Some(1),
+        byte_offset: 17,
+    };
+    for orbit in [false, true] {
+        for (record, position, expected) in [
+            (
+                format!(r#"{{"document":"{DOC}","percentage":0.4}}"#),
+                LOCAL,
+                Outcome::MissingPointer,
+            ),
+            (record(" "), LOCAL, Outcome::MissingPointer),
+            (record("unsupported"), LOCAL, Outcome::Unmapped),
+            (
+                record("/body/DocFragment[2]/body/p/text().0"),
+                LOCAL,
+                Outcome::Unmapped,
+            ),
+            (record(SECOND), partial, Outcome::LocalUnmapped),
+        ] {
+            let (mut worker, script) = scripted(record.clone());
+            for _ in 0..3 {
+                worker
+                    .begin_at(Check::Progress, form(orbit), path(), book(), position)
+                    .unwrap();
+                assert_eq!(wait(&mut worker), expected);
+                assert!(worker.passages().is_none() && worker.upload().is_none());
+                for action in [Transfer::Restore, Transfer::Publish, Transfer::SetNow] {
+                    assert_eq!(
+                        worker.confirm(action, path(), book(), position),
+                        Err(Outcome::Changed)
+                    );
+                }
+                assert!(worker.ready().is_ok());
+            }
+            let peer = script.lock().unwrap();
+            if expected == Outcome::LocalUnmapped {
+                assert!(peer.methods.is_empty());
+            } else {
+                assert_eq!(peer.methods, ["GET"; 3]);
+            }
+            assert_eq!(peer.record, record);
+        }
+    }
+}
+
+#[cfg(feature = "x4-tailnet")]
+#[test]
+fn tailnet_deadline_does_not_claim_a_route_failure() {
+    let channel = Channel {
+        stop: &AtomicBool::new(false),
+        fixture: None,
+        stage: Cell::new(network::Stage::Network),
+        approval: &Approval::default(),
+        resolved: Cell::default(),
+    };
+    let timeout = || channel.failure(Error::Transport(TransportError::Timeout));
+    assert_eq!(timeout(), Outcome::Timeout);
+    for (stage, offline) in [
+        (network::Stage::Peer, Outcome::Peer),
+        (network::Stage::Tailnet(Outcome::Tunnel), Outcome::Tunnel),
+        (
+            network::Stage::Tailnet(Outcome::Transfer),
+            Outcome::Transfer,
+        ),
+    ] {
+        channel.stage.set(stage);
+        assert_eq!(timeout(), Outcome::TailnetTimeout);
+        assert_eq!(
+            channel.failure(Error::Transport(TransportError::Offline)),
+            offline
+        );
+    }
+    for outcome in [Outcome::Certificate, Outcome::Disconnect, Outcome::Identity] {
+        channel.stage.set(network::Stage::Tailnet(outcome));
+        assert_eq!(timeout(), outcome);
+    }
+}
+
+#[test]
 fn cancellation_waits_for_release_and_never_replays_a_stale_reply() {
     let mut worker = Worker::default();
     let released = Arc::new(AtomicBool::new(false));

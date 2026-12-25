@@ -31,8 +31,13 @@ pub enum Outcome {
     Same,
     Ahead,
     Behind,
+    /// No server record. An explicit first upload may be offered.
     Missing,
+    /// Existing record with no usable pointer field. Never offer an upload.
+    MissingPointer,
+    /// The server position cannot be mapped to this copy.
     Unmapped,
+    LocalUnmapped,
     NoBook,
     Credentials,
     Clock,
@@ -46,6 +51,7 @@ pub enum Outcome {
     Identity,
     Unavailable,
     Timeout,
+    TailnetTimeout,
     InvalidReply,
     Busy,
 }
@@ -165,6 +171,7 @@ pub(super) fn correction(result: Outcome) -> Option<&'static str> {
         Disconnect => "Tailscale could not stop. Restart.",
         Unavailable => "Connection failed. Check Wi-Fi and server.",
         Timeout => "Timed out. Check the network and retry.",
+        TailnetTimeout => "Tailscale timed out. Try again.",
         InvalidReply => "Unexpected reply. Check the provider.",
         Busy => "Reader busy. Try again.",
         _ => return None,
@@ -248,8 +255,10 @@ pub(super) fn notice(frame: &mut Frame, result: Outcome) -> Result<()> {
         Same => ("Already in sync", "Both positions match."),
         Ahead => ("The server is ahead", "Your position here is unchanged."),
         Behind => ("This reader is ahead", "Your position here is unchanged."),
-        Missing => ("No server position", "This book has no save on the server."),
-        Unmapped => ("No matching passage", "Check both copies of this book."),
+        Missing => ("No server save", "This book has no save on the server."),
+        MissingPointer => ("No server passage", "The save has no exact position."),
+        Unmapped => ("Server passage unknown", "Can’t match it in this book."),
+        LocalUnmapped => ("Can’t sync this page", "Turn a page and check again."),
         NoBook => ("Book unavailable", "Check the book on this reader."),
         Credentials => ("Sign-in failed", "Check your username and password."),
         Clock => ("Time sync failed", "Check your connection and try again."),
@@ -266,6 +275,7 @@ pub(super) fn notice(frame: &mut Frame, result: Outcome) -> Result<()> {
         Disconnect => ("Tailscale is still running", "Restart this reader."),
         Unavailable => ("Connection failed", "Check Wi-Fi and the server address."),
         Timeout => ("Connection timed out", "Check your network and try again."),
+        TailnetTimeout => ("Tailscale timed out", "Check your network and try again."),
         InvalidReply => ("Unexpected response", "Check your sync settings."),
         Busy => ("Reader busy", "Try again in a moment."),
     };

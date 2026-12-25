@@ -352,6 +352,14 @@ impl Channel<'_> {
     fn failure(&self, error: Error) -> Outcome {
         match self.stage.get() {
             network::Stage::Clock => Outcome::Clock,
+            // A private lookup or connection deadline says nothing about
+            // whether a peer exists or the route is configured correctly.
+            #[cfg(feature = "x4-tailnet")]
+            network::Stage::Peer | network::Stage::Tailnet(Outcome::Tunnel | Outcome::Transfer)
+                if error == Error::Transport(TransportError::Timeout) =>
+            {
+                Outcome::TailnetTimeout
+            }
             #[cfg(feature = "x4-tailnet")]
             network::Stage::Peer => Outcome::Peer,
             #[cfg(feature = "x4-tailnet")]
