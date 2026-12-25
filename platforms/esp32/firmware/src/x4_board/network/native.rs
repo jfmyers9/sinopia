@@ -86,6 +86,7 @@ impl<'a> Native<'a> {
                 1 => {
                     let url = login_url(&bytes)?;
                     if !approval_started {
+                        println!("X4 tailnet approval");
                         self.budget.deadline.set(Instant::now() + APPROVAL);
                         approval_started = true;
                     }
@@ -121,9 +122,12 @@ impl<'a> Native<'a> {
         // SAFETY: The bridge copies the NUL-terminated query before returning.
         self.ctx = unsafe { sinopia_ml_open(self.name.as_ptr().cast()) };
         if self.ctx.is_null() {
+            println!("X4 tailnet start-failed");
             return Err(Error::Offline);
         }
+        println!("X4 tailnet started");
         self.enroll()?;
+        println!("X4 tailnet enrolled");
         self.budget.check()?;
         self.budget.deadline.set(Instant::now() + Budget::OPERATION);
         self.budget.stage.set(super::Stage::Peer);
@@ -132,6 +136,7 @@ impl<'a> Native<'a> {
         if ip == 0 {
             return Err(Error::Offline);
         }
+        println!("X4 tailnet peer-found");
         let name = CStr::from_bytes_until_nul(out)
             .ok()
             .and_then(|s| s.to_str().ok())

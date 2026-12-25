@@ -110,6 +110,23 @@ or the same. Missing records and unmapped positions are separate results.
 Closing the result returns to the local passage. There is no progress
 upload, restore, automatic check or OPDS download in this firmware.
 
+## How Sinopia keeps time
+
+The connected builds use the X4 Pro's BM8563 hardware clock as UTC.
+Sinopia reads the calendar twice across the first screen refresh. It
+checks the stop and low-voltage flags, calendar fields, elapsed time and
+firmware build date. The build date can reject a stale clock but never
+supplies the current time. A running calendar cannot prove UTC accuracy.
+
+A valid ESP system clock takes precedence. If neither clock is usable,
+only **Check progress** starts network time setup. After two agreeing
+samples and a successful system clock readback, the main task writes the
+seven UTC calendar fields and verifies them. A failed write leaves the
+current system time usable. The worker never owns the I²C bus. Sinopia
+does not change the chip's control, alarm, timer or output registers.
+Other firmware can see the same calendar. This works without any other
+reader's files or provisioning.
+
 ## Check DNS in the ESP32-S3 emulator
 
 From `platforms/esp32/firmware` with the ESP toolchain and Espressif QEMU

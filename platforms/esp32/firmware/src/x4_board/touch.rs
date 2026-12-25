@@ -51,6 +51,11 @@ pub(super) fn sample(touch: &mut Option<Touch>, suppress: bool) -> Option<Event>
 }
 
 impl Touch {
+    #[cfg(all(feature = "x4-connected", not(test)))]
+    pub(super) fn calendar(&mut self) -> &mut impl super::clock::Calendar {
+        &mut self.bus
+    }
+
     /// Sample on panel open. A gauge without a loaded profile can report a
     /// spurious 0%. Require its loaded flag and a running chip, without ever
     /// uploading BATINFO, waking the gauge or changing the current contact.

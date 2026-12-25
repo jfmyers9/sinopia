@@ -84,6 +84,24 @@ fn target<'a>(origin: &'a str, request: &'a Request) -> Option<Target<'a>> {
 }
 
 #[cfg(not(test))]
+pub(super) fn seed_clock(utc: Option<u32>) {
+    if valid_clock(SystemTime::now()) {
+        println!("X4 clock already-set");
+    } else if utc
+        .is_some_and(|seconds| idf::set_time(seconds).is_ok() && valid_clock(SystemTime::now()))
+    {
+        println!("X4 clock rtc-ready");
+    } else {
+        println!("X4 clock rtc-unavailable");
+    }
+}
+
+#[cfg(not(test))]
+pub(super) fn take_network_time() -> Option<u32> {
+    idf::take_network_time()
+}
+
+#[cfg(not(test))]
 pub(super) fn profile_device() -> Option<[u8; 6]> {
     idf::profile_device()
 }

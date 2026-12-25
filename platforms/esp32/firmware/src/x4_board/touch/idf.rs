@@ -40,6 +40,8 @@ pub(super) struct Hardware {
     device: sys::i2c_master_dev_handle_t,
     #[cfg(feature = "x4-daily")]
     gauge: sys::i2c_master_dev_handle_t,
+    #[cfg(feature = "x4-connected")]
+    rtc: sys::i2c_master_dev_handle_t,
 }
 
 impl Hardware {
@@ -52,6 +54,8 @@ impl Hardware {
             device: ptr::null_mut(),
             #[cfg(feature = "x4-daily")]
             gauge: ptr::null_mut(),
+            #[cfg(feature = "x4-connected")]
+            rtc: ptr::null_mut(),
         };
         output(POWER_N, false)?;
         thread::sleep(Duration::from_millis(50));
@@ -183,12 +187,48 @@ impl Hardware {
     }
 }
 
+#[cfg(feature = "x4-connected")]
+impl super::super::clock::Calendar for Hardware {
+    fn snapshot(&mut self) -> io::Result<[u8; 9]> {
+        if self.rtc.is_null() {
+            self.rtc = self.add_device(0x51)?;
+        }
+        let mut bytes = [0; 9];
+        Self::read_register(self.rtc, &[0], &mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn write_calendar(&mut self, fields: [u8; 7]) -> io::Result<()> {
+        if self.rtc.is_null() {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        let mut bytes = [0x02; 8];
+        bytes[1..].copy_from_slice(&fields);
+        // SAFETY: The main task owns this live handle and the synchronous
+        // transaction covers exactly the seven UTC registers 0x02..0x08.
+        unsafe {
+            esp!(sys::i2c_master_transmit(
+                self.rtc,
+                bytes.as_ptr(),
+                bytes.len(),
+                TIMEOUT_MS
+            ))
+        }
+        .map_err(io::Error::other)
+    }
+}
+
 impl Drop for Hardware {
     fn drop(&mut self) {
         #[cfg(feature = "x4-daily")]
         if !self.gauge.is_null() {
             // SAFETY: Only synchronous reads, and the bus is still live.
             unsafe { sys::i2c_master_bus_rm_device(self.gauge) };
+        }
+        #[cfg(feature = "x4-connected")]
+        if !self.rtc.is_null() {
+            // SAFETY: Exclusive owner. All transfers are synchronous.
+            unsafe { sys::i2c_master_bus_rm_device(self.rtc) };
         }
         let _ = self.detach();
         if !self.bus.is_null() {

@@ -96,8 +96,22 @@ fn report(reader: &Reader<'_>, input: &str) {
 #[cfg(not(test))]
 fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Result<()> {
     let opened = panel.0.now_ms();
+    #[cfg(feature = "x4-connected")]
+    let start = board
+        .touch
+        .as_mut()
+        .and_then(|t| Some((super::clock::read(t.calendar())?, std::time::Instant::now())));
     let mut reader = Reader::open(card.root(), board)?;
     reader.start(panel)?;
+    #[cfg(feature = "x4-connected")]
+    {
+        let utc = start.and_then(|(first, instant)| {
+            let second = super::clock::read(board.touch.as_mut()?.calendar())?;
+            let date = crate::descriptor::esp_app_desc.date.map(|b| b as u8);
+            super::clock::ticking(first, second, instant.elapsed(), &date)
+        });
+        super::network::seed_clock(utc);
+    }
     // One number per acknowledged redraw. Missing complete triples of
     // refresh/step/report are otherwise invisible to an offline checker.
     let mut seq = 0_u64;
@@ -135,6 +149,18 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
             None => continue,
         };
         let step = keyboard.step(&mut reader, board, panel, action, sample)?;
+        #[cfg(feature = "x4-connected")]
+        if let Some(utc) = super::network::take_network_time() {
+            if board
+                .touch
+                .as_mut()
+                .is_some_and(|t| super::clock::store(t.calendar(), utc))
+            {
+                println!("X4 clock rtc-updated");
+            } else {
+                println!("X4 clock rtc-write-failed");
+            }
+        }
         if step.sleep {
             // Reader returns true only after checkpoint and light save.
             // Card close and the sleep display still have to succeed.

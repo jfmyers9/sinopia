@@ -12,6 +12,8 @@ use std::io;
 #[cfg(any(feature = "x4-inspect", feature = "x4-offline"))]
 #[allow(unsafe_code)]
 mod card;
+#[cfg(feature = "x4-connected")]
+mod clock;
 #[cfg(feature = "x4-daily")]
 mod daily;
 #[cfg(feature = "x4-daily")]

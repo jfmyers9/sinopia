@@ -48,6 +48,7 @@ fn wait(budget: &Budget<'_>, seconds: u64, mut poll: impl FnMut() -> Result<bool
 /// Run inside the exclusive station operation, only for an explicit HTTPS
 /// request. Neither discovery nor an association check should start NTP.
 pub(super) fn ensure_clock(budget: &Budget<'_>) -> Result<()> {
+    let mut sampled = false;
     clock::ensure(
         budget,
         SystemTime::now,
@@ -69,19 +70,47 @@ pub(super) fn ensure_clock(budget: &Budget<'_>) -> Result<()> {
             Ok((socket, nonce))
         },
         |seconds| {
-            let time = sys::timeval {
-                tv_sec: seconds.into(),
-                tv_usec: 0,
-            };
-            // SAFETY: IDF copies the supplied time synchronously. No timezone.
-            if unsafe { sys::settimeofday(&time, std::ptr::null()) } != 0 {
-                return Err(Error::Offline);
-            }
+            set_time(seconds)?;
+            sampled = true;
             Ok(())
         },
     )?;
+    if sampled {
+        NETWORK_TIME.store(true, std::sync::atomic::Ordering::Release);
+    }
     crate::memory::checkpoint("sync-clock-ready");
     Ok(())
+}
+
+pub(super) fn set_time(seconds: u32) -> Result<()> {
+    let time = sys::timeval {
+        tv_sec: seconds.into(),
+        tv_usec: 0,
+    };
+    // SAFETY: IDF copies the supplied time synchronously. No timezone.
+    if unsafe { sys::settimeofday(&time, std::ptr::null()) } != 0 {
+        return Err(Error::Offline);
+    }
+    Ok(())
+}
+
+// The worker never touches I2C. Signal only after both network replies
+// and the system clock readback passed. Read fresh UTC when the UI polls.
+static NETWORK_TIME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn take_network_time() -> Option<u32> {
+    if !NETWORK_TIME.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        return None;
+    }
+    let now = SystemTime::now();
+    if !super::valid_clock(now) {
+        return None;
+    }
+    now.duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs()
+        .try_into()
+        .ok()
 }
 
 pub(super) fn profile_device() -> Option<[u8; 6]> {
@@ -109,7 +138,20 @@ pub(super) fn run<T>(
         ssid,
         password,
         budget,
-        operation,
+        || {
+            let result = operation();
+            if result.is_err() {
+                let mut ap = sys::wifi_ap_record_t::default();
+                // SAFETY: Station is still live. Only report the status of
+                // the synchronous query, never the AP record or addresses.
+                if unsafe { sys::esp_wifi_sta_get_ap_info(&mut ap) } == sys::ESP_OK {
+                    println!("X4 link associated");
+                } else {
+                    println!("X4 link unavailable");
+                }
+            }
+            result
+        },
     );
     crate::memory::checkpoint("sync-released");
     result
