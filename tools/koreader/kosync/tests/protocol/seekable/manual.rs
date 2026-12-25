@@ -12,6 +12,7 @@ use sinopia_kosync::{
         Outcome,
         TransferError::{Rejected, Unverified},
     },
+    progress_put, progress_request,
 };
 use std::cell::Cell;
 
@@ -32,6 +33,19 @@ fn published() -> Reply {
         200,
         json!({"document":DIGEST,"progress":LOCAL,"device_id":"local","percentage":EXPECTED_FRACTION,"timestamp":123}),
     )
+}
+
+fn client(fake: &mut Fake, service: Service) -> Client<&mut Fake> {
+    Client::loopback(
+        fake,
+        1,
+        service,
+        "fixture",
+        "fixture-pass",
+        "Sinopia",
+        "local",
+    )
+    .unwrap()
 }
 
 #[test]
@@ -72,15 +86,13 @@ fn one_put_requires_readback_and_a_fresh_event_for_undated_bookorbit() {
         let mut here = anchor();
         here.modified = 0;
         let mut fake = Fake::default();
-        let mut client = fake.client(
-            service,
-            [
-                response(200, json!({})),
-                response(200, json!({})),
-                receipt(),
-                published(),
-            ],
-        );
+        fake.replies.extend([
+            response(200, json!({})),
+            response(200, json!({})),
+            receipt(),
+            published(),
+        ]);
+        let mut client = client(&mut fake, service);
         let preview = client.manual_at(&Card::tide(), here, || false).unwrap();
         assert!(preview.remote().is_none());
         let choice = if service == Service::BookOrbit {
@@ -93,6 +105,15 @@ fn one_put_requires_readback_and_a_fresh_event_for_undated_bookorbit() {
             Ok(Outcome::Published { timestamp: 123 })
         );
         assert_eq!(fake.methods(), ["GET", "GET", "PUT", "GET"]);
+        for request in &fake.sent {
+            if request.method == "GET" {
+                assert_eq!(progress_request(request), Some((service, DIGEST)));
+                assert_eq!(progress_put(request), None);
+            } else {
+                assert_eq!(progress_put(request), Some((service, DIGEST)));
+                assert_eq!(progress_request(request), None);
+            }
+        }
         let put: Value = serde_json::from_slice(&fake.sent[2].body).unwrap();
         assert_eq!(put["document"], DIGEST);
         assert_eq!(put["progress"], LOCAL);
@@ -102,6 +123,91 @@ fn one_put_requires_readback_and_a_fresh_event_for_undated_bookorbit() {
             (service == Service::BookOrbit).then_some(123)
         );
         assert_eq!(fake.sent[0].url, fake.sent[3].url);
+    }
+}
+
+#[test]
+fn reject_crossed_or_malformed_progress_uploads() {
+    for service in [Service::KoSync, Service::BookOrbit] {
+        let here = anchor();
+        let mut fake = Fake::default();
+        fake.replies.extend([
+            record(REMOTE, 10),
+            record(REMOTE, 10),
+            receipt(),
+            published(),
+        ]);
+        client(&mut fake, service)
+            .manual_at(&Card::tide(), here, || false)
+            .unwrap()
+            .confirm(Publish, &Card::tide(), || Some(here), || false)
+            .unwrap();
+        let request = &fake.sent[2];
+        assert_eq!(progress_put(request), Some((service, DIGEST)));
+        let reject = |edit: fn(&mut Request)| {
+            let mut bad = Request {
+                method: request.method,
+                url: request.url.clone(),
+                headers: request.headers.clone(),
+                body: request.body.clone(),
+            };
+            edit(&mut bad);
+            assert_eq!(progress_put(&bad), None);
+        };
+        reject(|r| r.method = "GET");
+        reject(|r| r.url = r.url.replace(":1/", ":10/"));
+        reject(|r| r.url.push_str(&format!("/{DIGEST}")));
+        reject(|r| r.url.push_str("?force=1"));
+        reject(|r| r.headers.truncate(3));
+        reject(|r| r.headers.push(r.headers[3].clone()));
+        reject(|r| r.headers[3].1.push_str("; charset=utf-8"));
+        reject(|r| r.headers[2].1.make_ascii_uppercase());
+        reject(|r| r.headers[1].1.push('\n'));
+        reject(|r| {
+            r.headers[0].1 = if r.headers[0].1 == "application/json" {
+                "application/vnd.koreader.v1+json".into()
+            } else {
+                "application/json".into()
+            }
+        });
+        reject(|r| r.body.resize(4097, b' '));
+        reject(|r| {
+            r.body
+                .splice(1..1, br#""percentage":0.9,"#.iter().copied())
+                .for_each(drop)
+        });
+        let mut bad = fake.sent.remove(2);
+        let good: Value = serde_json::from_slice(&bad.body).unwrap();
+        for key in good.as_object().unwrap().keys() {
+            let mut missing = good.clone();
+            missing.as_object_mut().unwrap().remove(key);
+            bad.body = missing.to_string().into_bytes();
+            assert_eq!(progress_put(&bad), None, "{key}");
+        }
+        for (key, value) in [
+            ("unknown", json!(true)),
+            ("timestamp", Value::Null),
+            ("timestamp", json!(0)),
+            ("timestamp", json!(-1)),
+            ("document", json!(DIGEST.to_uppercase())),
+            ("progress", json!("0.9")),
+            ("progress", json!(LOCAL.replace("[1]", "[0]"))),
+            ("progress", json!(LOCAL.repeat(40))),
+            ("percentage", json!(1.1)),
+            ("device_id", json!(" ")),
+            ("device", json!("a".repeat(257))),
+        ] {
+            let mut invalid = good.clone();
+            invalid[key] = value;
+            bad.body = invalid.to_string().into_bytes();
+            assert_eq!(progress_put(&bad), None, "{key}");
+        }
+        if service == Service::KoSync {
+            let mut dated = good;
+            dated["timestamp"] = json!(123);
+            bad.body = dated.to_string().into_bytes();
+            assert_eq!(progress_put(&bad), None);
+        }
     }
 }
 

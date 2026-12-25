@@ -21,19 +21,22 @@ pub enum Comparison {
     Unmapped,
 }
 
-// Keep the synchronous file borrow private. The core's bounded adapters
-// divide storage requests into sectors before they reach this cursor.
-struct FileSource<F>(RefCell<F>);
+/// Adapt a dedicated seekable file to synchronous EPUB reads. Reads move
+/// the cursor. The core's bounded adapters split these requests into sectors.
+pub struct FileSource<F>(pub RefCell<F>);
 
 impl<F: Read + Seek> ReadAt for FileSource<F> {
     type Error = io::Error;
 
     fn size(&self) -> io::Result<u64> {
-        self.0.borrow_mut().seek(SeekFrom::End(0))
+        self.0
+            .try_borrow_mut()
+            .map_err(io::Error::other)?
+            .seek(SeekFrom::End(0))
     }
 
     fn read_exact_at(&self, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
-        let mut file = self.0.borrow_mut();
+        let mut file = self.0.try_borrow_mut().map_err(io::Error::other)?;
         file.seek(SeekFrom::Start(offset))?;
         file.read_exact(bytes)
     }
