@@ -51,7 +51,11 @@ pub(super) fn ensure_clock(budget: &Budget<'_>) -> Result<()> {
     clock::ensure(
         budget,
         SystemTime::now,
-        dns::resolve,
+        |name, window| {
+            let address = dns::resolve(name, window)?;
+            crate::memory::checkpoint("sync-clock-resolved");
+            Ok(address)
+        },
         |address| {
             // Numeric, connected UDP filters replies by address and port.
             // Nothing outlives this sample, including on cancellation.
@@ -75,7 +79,9 @@ pub(super) fn ensure_clock(budget: &Budget<'_>) -> Result<()> {
             }
             Ok(())
         },
-    )
+    )?;
+    crate::memory::checkpoint("sync-clock-ready");
+    Ok(())
 }
 
 pub(super) fn scan(budget: &Budget<'_>) -> Result<super::Networks> {

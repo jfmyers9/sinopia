@@ -74,7 +74,7 @@ pub(super) fn correction(result: Outcome) -> Option<&'static str> {
     Some(match result {
         WifiOk => "Wi-Fi connected. Ready to check progress.",
         Credentials => "Sign-in failed. Check your sync login.",
-        Clock => "Time sync failed. Check Wi-Fi and retry.",
+        Clock => "Time sync failed. Retry Check progress.",
         Peer => "No Tailscale match. Check server name.",
         Unavailable => "Connection failed. Check Wi-Fi and server.",
         Timeout => "Timed out. Check the network and retry.",
@@ -96,7 +96,7 @@ pub(super) fn notice(frame: &mut Frame, result: Option<Outcome>) -> Result<()> {
         Some(Unmapped) => ("KOReader Sync", "No exact match"),
         Some(NoBook) => ("Check failed", "Check EPUB"),
         Some(Credentials) => ("Sign-in failed", "Check login"),
-        Some(Clock) => ("Time sync failed", "Check network"),
+        Some(Clock) => ("Time sync failed", "Try again later"),
         Some(Peer) => ("No match", "Check server"),
         Some(Unavailable) => ("No connection", "Check network"),
         Some(Timeout) => ("Timed out", "Try again later"),

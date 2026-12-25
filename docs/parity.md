@@ -6,7 +6,8 @@ Round twenty-eight · Installed X4 Pro build `b0bce6e` · `x4-tailnet` · [Try d
 covers **KOReader Sync**, password correction, optional saved defaults,
 automatic time and MagicDNS lookup. BookOrbit and standard KOSync support
 one manual, read-only comparison in the experimental firmware.
-Startup is confirmed. Keyboard speed, enrollment and live progress remain unverified.
+Wi-Fi connected twice. Automatic time setup failed before enrollment.
+The DNS fix passed in QEMU and awaits a physical retry.
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
@@ -59,7 +60,15 @@ matched. The reader identity, complete app slot, bootloader, partition
 table and slot selector verified before and after the app-only write.
 The reader mounted the card and reported touch and frontlight available.
 The first full refresh took 2,062 ms, including 1,709 ms of panel time.
-This measures startup only.
+Test Wi-Fi and Check progress each obtained IPv4 in about three seconds.
+Check progress released Wi-Fi 110 ms later and reported a time sync failure.
+No approval prompt appeared. Neither enrollment nor BookOrbit was tested.
+
+**Round 28 · clock follow-up.** ESP32-S3 QEMU reproduced a failure before
+the first DNS answer arrived. The firmware misread lwIP's pending status.
+After the fix, a loopback test resolved two names, accepted two agreeing
+synthetic time samples and set the emulated clock. The 2,766,432-byte
+`x4-tailnet` build passed the offline CrossPoint restore rehearsal.
 
 **Round 28 · host and firmware · `b0bce6e`.** The [board workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow.rs)
 ran both providers against synthetic replies, retained the form after
@@ -286,7 +295,7 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | Same-page Power sleep and resume confirmed on battery twice with `124e1be` and once with `7d7fb87`. The 15-minute timeout, battery reading and frontlight output remain unconfirmed. |
 | Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. A saved passage reopened. Sudden power loss unverified. |
 | Board and recovery | [Eight profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests. Fast, connected and tailnet release images passed the recovery rehearsal. | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
-| [Connected setup](../platforms/esp32/x4-networking.md) | Buffered keyboard bursts, sensitive full refreshes, scan and manual entry, forgotten and damaged profiles, cancelled approval and two-source time fixtures | No panel or public time service | Round 27 scan succeeded. Round 28 typing, clock and card defaults await a trial. |
+| [Connected setup](../platforms/esp32/x4-networking.md) | Buffered keyboard bursts, sensitive full refreshes, scan and manual entry, forgotten and damaged profiles, cancelled approval and two-source time fixtures | Loopback DNS and two synthetic time samples. No public time service. | Round 28 obtained IPv4 twice. Clock setup failed on `b0bce6e`. Retry pending. |
 | Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown | Synthetic MagicDNS maps, client lifecycle, private route guards, approval transition and TLS hostname rejection. No enrolled peer. | Wi-Fi discovery confirmed on `8983cf6`. Enrollment unverified. |
 | Manual KOReader Sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) compared simulated standard KOSync and BookOrbit progress and cancelled safely. | Synthetic GET over local TLS | Live comparison unverified. No progress transfer in this build. |
 | OPDS acquisition | [Staging tests](../platforms/esp32/src/sdcard/import/tests.rs) on marked disposable cards with bounded reads, cancellation and collision checks | No download | No import. Saves remain under `/Sinopia`. |

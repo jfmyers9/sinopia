@@ -35,14 +35,17 @@ unsafe extern "C" fn lookup(context: *mut c_void) -> sys::esp_err_t {
         let query = &*context.cast::<Query<'_>>();
         let mut ip = sys::ip_addr_t::default();
         let token = query.token as *mut c_void;
-        match sys::dns_gethostbyname_addrtype(
+        let status = sys::dns_gethostbyname_addrtype(
             query.name.as_ptr(),
             &mut ip,
             Some(found),
             token,
             sys::LWIP_DNS_ADDRTYPE_IPV4 as _,
-        ) as i32
-        {
+        );
+        // Xtensa GCC can return ERR_INPROGRESS (-5) as 0x000000fb.
+        // LLVM assumes the register is sign-extended even with an explicit
+        // cast. Reload the live err_t byte to force sign extension.
+        match i32::from(std::ptr::read_volatile(&status)) {
             sys::err_enum_t_ERR_OK => found(query.name.as_ptr(), &ip, token),
             sys::err_enum_t_ERR_INPROGRESS => (),
             _ => return sys::ESP_FAIL,

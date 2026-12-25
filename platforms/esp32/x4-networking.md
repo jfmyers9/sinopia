@@ -96,6 +96,24 @@ or the same. Missing records and unmapped positions are separate results.
 Closing the result returns to the local passage. There is no progress
 upload, restore, automatic check or OPDS download in this firmware.
 
+## Check DNS in the ESP32-S3 emulator
+
+From `platforms/esp32/firmware` with the ESP toolchain and Espressif QEMU
+on PATH, run the release build to exercise the Xtensa C/Rust boundary.
+
+```sh
+cargo +esp build --locked --release --example dns
+python3 qemu.py --dns
+```
+
+The loopback server answers once. The production resolver must wait for
+that answer and then resolve the same name from cache. Expect
+`SINOPIA PASS DNS pending and cached`. This needs no Wi-Fi or account.
+
+On the reader, `sync-clock-resolved` marks each successful time server
+lookup. `sync-clock-ready` means the clock passed validation, including
+when an existing clock skipped both lookups.
+
 ## Remaining physical measurements
 
 The desktop client and simulator cannot establish the board's budget.
