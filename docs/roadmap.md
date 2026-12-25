@@ -38,13 +38,17 @@ account is needed. Keep manual sync and separate catalog credentials.
 | 34 | Reading, typography, navigation and dictionaries | Exercise touch and button controls without losing position or inflating reading time. |
 | 35 | Performance, memory and daily use | Bound repeated work and run offline stress, build, recovery and regression checks. Prepare one consolidated hardware checklist. |
 
-### Round 33 · Home and Library · in progress
+### Round 33 · Home and Library · integrated
 
 Base `b95d4ae`. Library owns bounded EPUB cover extraction in core.
 Reader Experience owns X4 Home and the portable portrait shelf drawing.
 Reading Statistics owns a current-book activity view in the device layer.
 Integration owns image decoding, display wiring, saved-book tests and
-build verification. Missing or unsupported art must leave reading usable.
+build verification. Library `5a7f925` added lazy cover access. Reader
+Experience `b4c592f` and `c0cb66a` improved shelf titles and Home.
+Reading Statistics `0d7bf0e` added a book and session breakdown.
+The [mounted-card test](../platforms/esp32/tests/x4_home_activity.rs)
+exercises touch and keys, fallback art, low-memory behavior and resume.
 
 ### Round 32 · BookOrbit OPDS
 

@@ -19,6 +19,14 @@ fn heap(caps: u32) -> sys::multi_heap_info_t {
     info
 }
 
+// Grayscale decode is optional. Leave space for reader state, decoder
+// scratch, the compressed input and the next display allocation.
+#[cfg(feature = "x4-daily")]
+pub fn cover_memory_available() -> bool {
+    let external = heap(sys::MALLOC_CAP_SPIRAM);
+    external.largest_free_block >= 1_600_000 && external.total_free_bytes >= 2_500_000
+}
+
 pub fn checkpoint(stage: &str) {
     let internal = heap(sys::MALLOC_CAP_INTERNAL);
     let external = heap(sys::MALLOC_CAP_SPIRAM);

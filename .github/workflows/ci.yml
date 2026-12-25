@@ -50,6 +50,8 @@ jobs:
       - run: python3 -B tools/koreader/interop/check.py
       - run: cargo test --locked --manifest-path tools/koreader/kosync/Cargo.toml
       - run: cargo test --locked -p sinopia-esp32 --features sdcard
+      - run: cargo test --locked -p sinopia-esp32 --features catalog --lib
+      - run: cargo test --locked --release -p sinopia-esp32 --features sdcard --test x4_home_activity
       - name: Test physical X4 Pro protocol on a mock display
         run: |
           for profile in x4-board x4-inspect x4-offline x4-touch x4-daily x4-fast x4-connected x4-tailnet; do

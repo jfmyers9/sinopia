@@ -334,9 +334,13 @@ round 24 build uses a short Power press for settings and a hold for sleep.
 
 **Home.** On first use, tap **Library** to browse the card. Tap a row
 to read or hold it for actions. Previous and Next below the list change
-pages. Tap Home at the top left to leave the shelf. The current book’s
-jacket uses its title and a monochrome illustration. Reading time and
-page turns refer to that book. Tap the jacket or **Continue reading**
+pages. Tap Home at the top left to leave the shelf. Connected builds
+also offer [Browse OPDS books](x4-networking.md#download-books-from-bookorbit)
+on Home. The current book’s jacket uses its declared JPEG cover when
+it fits the [memory limits](../../docs/architecture.md#x4-pro-application).
+Other books use a monochrome illustration. Tap the reading totals for
+this book’s activity and the current session. Tap **Back** to return.
+Tap the jacket or **Continue reading**
 to go back. On startup, an available saved book reopens directly.
 
 **While reading**, tap the left or right third to turn or swipe horizontally.

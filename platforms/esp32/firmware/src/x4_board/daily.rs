@@ -40,6 +40,10 @@ impl Board {
 }
 
 impl Host for Board {
+    #[cfg(not(test))]
+    fn cover_memory_available(&self) -> bool {
+        crate::memory::cover_memory_available()
+    }
     fn has_catalog(&self) -> bool {
         cfg!(feature = "x4-connected")
     }

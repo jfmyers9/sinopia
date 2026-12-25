@@ -22,10 +22,10 @@ On round 30, **Resume reading** leaves both positions unchanged and
 the image still fixes the route at build time. Standard KOSync and
 direct Wi-Fi transfers have host coverage only.
 
-**Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
-shows the current title, active reading time and turns on Home. Tap
-Library to browse five rows that fill the screen. Tap the center
-of a reading page for the menu. A saved book still reopens directly.
+**Home and Library.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
+shows the current book, artwork and a tappable reading summary.
+Library keeps five full-height rows, wraps longer titles and hides
+generated download names. A saved book still reopens directly.
 
 **The timed button test improved from 25 to 50 accepted presses out of 50.**
 The [daily replay](../tests/conformance/x4_daily.py) also passed ten
@@ -67,6 +67,14 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+**Round 33 · host and build checks.** Home can display a declared
+single-scan JPEG cover from a streamed EPUB. A desktop fixture exercised
+the JPEG, missing-art and low-memory paths, book and session totals,
+touch and keys, and return to the same page on a 48 KiB release thread.
+The shelf uses text metadata. No per-row artwork is decoded. See the
+[image budgets](architecture.md#x4-pro-application). Actual decode time
+and stack and PSRAM use on the reader remain unmeasured.
 
 **Round 32 · BookOrbit OPDS.** The [board workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow/catalog.rs)
 tested both direct and private downloads using simulated stations and

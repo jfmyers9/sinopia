@@ -699,14 +699,26 @@ transfer and panel time separately. It discards a pending touch report
 after a successful repaint.
 
 [Home](../platforms/esp32/src/x4/daily/home.rs) shows the current book’s
-cached title and active totals. With no saved book the reader draws Home
+title, author and active totals. With no saved book the reader draws Home
 before opening the shelf. The [portrait shelf](../platforms/esp32/src/sdcard/library/portrait.rs)
 uses five cached rows and the core’s hit targets. Home, menus and quick
 settings share the retained overlay. Only a turn from an unobscured
 reading page is eligible for differential refresh on `x4-fast`.
 [Key sampling](../platforms/esp32/firmware/src/x4_board/daily/input.rs)
 runs independently of panel I/O with one pending event and a requested
-6 KiB worker stack. Only the reader task owns SPI, touch and files.
+6 KiB worker stack. Only the reader task owns the panel and touch bus.
+
+The portable EPUB reader retains a descriptor for optional JPEG cover
+art. It reads the payload only on request. On X4, the SD adapter uses
+`zune-jpeg` with default features disabled for grayscale decoding.
+The [thumbnail path](../platforms/esp32/src/x4/daily/cover.rs) accepts
+one baseline scan up to 192 KiB, 1,600 pixels per side and 1,280,000
+pixels overall. It averages source pixels and dithers into 144 × 224
+Mono1. One thumbnail is cached and Home owns one displayed copy
+(4,032 bytes each). The original and grayscale buffer are temporary.
+These figures exclude decoder scratch, ZIP, book and display buffers.
+The board skips decoding below 2.5 MB free external memory or a 1.6 MB
+contiguous block. These thresholds are provisional until measured.
 
 A menu retains the acknowledged page and pauses reading time. Settings
 and navigation reuse a single extra 48,000-byte frame with a 3,024-byte
@@ -734,6 +746,13 @@ compares the open file against the returned passage without applying it.
 The board keeps polling input and cancels and joins outstanding work
 before leaving the review or unmounting the card. Ordinary opens, turns
 and wakes never start the radio. The offline build omits the transport.
+
+The same exclusive worker runs catalog requests. `sinopia-reader/opds`
+uses the no-std XML tokenizer already used for EPUBs to limit Atom
+memory and reject destinations outside the catalog. The host pins the
+origin, frames HTTPS and streams acquisitions to staging files. The
+catalog form and profile are separate from the progress account. A
+download is published only after transport teardown and EPUB validation.
 
 ### Connect on a virtual card
 

@@ -3,6 +3,7 @@
 //! sleep is a host effect. The next boot opens a new reader from the card.
 #[cfg(feature = "catalog")]
 pub mod catalog;
+mod cover;
 mod home;
 mod review;
 mod transfer;
@@ -30,6 +31,10 @@ const LABELS: ShelfLabels = ShelfLabels {
 
 /// Hosts provide peripheral access without sharing device handles with the reader.
 pub trait Host {
+    /// Skip optional artwork when the device cannot comfortably hold a JPEG.
+    fn cover_memory_available(&self) -> bool {
+        true
+    }
     fn has_catalog(&self) -> bool {
         false
     }
@@ -58,6 +63,7 @@ pub fn sleep_screen(host: &impl Host) -> Result<Frame> {
 
 enum View {
     Home(home::Home),
+    Statistics,
     #[cfg(feature = "catalog")]
     Catalog(Box<catalog::Browser>),
     Menu(menu::Menu),
@@ -100,6 +106,7 @@ impl Overlay {
 pub struct Reader<'a> {
     root: &'a Path,
     app: App<'a>,
+    cover: cover::Cache,
     overlay: Option<Overlay>,
     levels: (u8, u8),
     saved: (u8, u8),
@@ -151,6 +158,7 @@ impl<'a> Reader<'a> {
             root,
             app,
             overlay,
+            cover: cover::Cache::default(),
             levels,
             saved: levels,
         })
@@ -287,6 +295,11 @@ impl<'a> Reader<'a> {
     fn redraw(&mut self, panel: &mut impl Display<Error = io::Error>) -> Result<bool> {
         let overlay = self.overlay.as_mut().ok_or("missing overlay")?;
         match &mut overlay.view {
+            View::Statistics => self
+                .app
+                .session()
+                .tools()
+                .draw_activity(&mut overlay.frame, UI_FONT)?,
             View::Home(home) => {
                 let session = self.app.session();
                 let title = session.path().map(|path| {
@@ -297,7 +310,13 @@ impl<'a> Reader<'a> {
                         .unwrap_or("Current book")
                 });
                 let totals = session.tools().totals();
-                home.draw(&mut overlay.frame, title, totals.active_ms, totals.turns)?;
+                home.draw(
+                    &mut overlay.frame,
+                    title,
+                    totals.active_ms,
+                    totals.turns,
+                    session.reader().author(),
+                )?;
             }
             #[cfg(feature = "catalog")]
             View::Catalog(browser) => {
@@ -330,11 +349,20 @@ impl<'a> Reader<'a> {
         panel: &mut impl Display<Error = io::Error>,
         host: &impl Host,
     ) -> Result<bool> {
-        let has_book = self.app.session().displayed().is_some();
+        let session = self.app.session();
+        let has_book = session.displayed().is_some();
+        let cover = session.path().filter(|_| has_book).and_then(|path| {
+            self.cover
+                .get(session.reader(), path, host.cover_memory_available())
+        });
         self.show(
             panel,
             host,
-            View::Home(home::Home::new(has_book).connected(host.has_catalog())),
+            View::Home(
+                home::Home::new(has_book)
+                    .connected(host.has_catalog())
+                    .with_cover(cover),
+            ),
         )
     }
 
@@ -791,6 +819,13 @@ impl<'a> Reader<'a> {
                 }
                 return Ok(false);
             }
+            Some((View::Statistics, _)) => {
+                return match event {
+                    Event::Button(Button::Middle | Button::HoldMiddle)
+                    | Event::Touch(Gesture::Tap(24..456, 692..756)) => self.home(panel, host),
+                    _ => Ok(false),
+                };
+            }
             Some((View::Home(home), _)) => {
                 return match home.input(event) {
                     H::None => Ok(false),
@@ -803,6 +838,7 @@ impl<'a> Reader<'a> {
                         #[cfg(not(feature = "catalog"))]
                         Ok(false)
                     }
+                    H::Statistics => self.show(panel, host, View::Statistics),
                     H::Continue => self.leave_home(panel, false),
                     H::Library => self.leave_home(panel, true),
                     H::Settings => self.light_panel(panel, host),
