@@ -407,6 +407,103 @@ mod tests {
     }
 
     #[test]
+    fn activity_screen_keeps_book_totals_but_restarts_the_session() {
+        use Cause::*;
+        let card = Card::new();
+        let id = book("Reading activity");
+        let open = |offset| {
+            let mut tools = crate::Tools::new(Some(&card.0));
+            send(&mut tools.tracker, id, Open, 0, offset);
+            tools
+        };
+        let mut first = open(0);
+        send(&mut first.tracker, id, Turn, 50_000, 25);
+        send(&mut first.tracker, id, Suspend, 61_000, 25);
+        let initial = activity_screen(&first);
+        // Identical activity without a writable card changes only the status.
+        let mut volatile = crate::Tools::new(None);
+        send(&mut volatile.tracker, id, Open, 0, 0);
+        send(&mut volatile.tracker, id, Turn, 50_000, 25);
+        send(&mut volatile.tracker, id, Suspend, 61_000, 25);
+        let unsaved = activity_screen(&volatile);
+        let session_end = 576 * initial.stride();
+        assert!(initial.pixels()[..session_end] == unsaved.pixels()[..session_end]);
+        assert!(initial.pixels()[session_end..] != unsaved.pixels()[session_end..]);
+        send(&mut first.tracker, id, Close, 900_000, 25);
+        drop(first);
+
+        let mut second = open(25);
+        check(&second.tracker, 1, 1, 61_000);
+        let fresh = activity_screen(&second);
+        let book_end = 364 * initial.stride();
+        assert!(initial.pixels()[..book_end] == fresh.pixels()[..book_end]);
+        assert!(initial.pixels()[book_end..session_end] != fresh.pixels()[book_end..session_end]);
+
+        // Repeat the same visible interval, with the page hidden for an hour.
+        send(&mut second.tracker, id, Hidden, 20_000, 25);
+        send(&mut second.tracker, id, Shown, 3_620_000, 25);
+        send(&mut second.tracker, id, Turn, 3_650_000, 50);
+        send(&mut second.tracker, id, Suspend, 3_661_000, 50);
+        check(&second.tracker, 2, 2, 122_000);
+        let before = second.tracker.session.as_ref().unwrap().record().clone();
+        let path = card.path(id);
+        let backup = fs::read(path.with_extension("bak")).unwrap();
+        let combined = activity_screen(&second);
+        assert!(combined.pixels()[..book_end] != initial.pixels()[..book_end]);
+        assert!(
+            combined.pixels()[book_end..session_end] == initial.pixels()[book_end..session_end]
+        );
+        assert!(combined.pixels() == activity_screen(&second).pixels());
+        assert_eq!(second.tracker.session.as_ref().unwrap().record(), &before);
+        assert_eq!(fs::read(path.with_extension("bak")).unwrap(), backup);
+        assert_eq!(saved_totals(&card.0, id).unwrap(), Some(second.totals()));
+        assert!(!second.active());
+    }
+
+    fn activity_screen(tools: &crate::Tools) -> Frame {
+        let mut frame =
+            Frame::with_format(480, 800, sinopia_core::PixelFormat::Mono1, 48_000).unwrap();
+        tools
+            .draw_activity(&mut frame, sinopia_fonts::SERIF)
+            .unwrap();
+        frame
+    }
+
+    #[test]
+    fn activity_screen_does_not_repair_or_invent_missing_history() {
+        let card = Card::new();
+        let id = book("Damage");
+        let path = card.path(id);
+        let backup = path.with_extension("bak");
+        let open = || {
+            let mut tools = crate::Tools::new(Some(&card.0));
+            send(&mut tools.tracker, id, Cause::Open, 0, 0);
+            tools
+        };
+        let empty = activity_screen(&open());
+        assert!(!path.parent().unwrap().exists());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "incomplete").unwrap();
+        fs::write(&backup, "damaged").unwrap();
+        assert!(activity_screen(&open()).pixels() == empty.pixels());
+        assert_eq!(fs::read(&backup).unwrap(), b"damaged");
+
+        let prior = Counts {
+            sessions: 3,
+            turns: 42,
+            active_ms: 91_000,
+        }
+        .encode(id);
+        fs::write(&backup, &prior).unwrap();
+        let recovered = open();
+        check(&recovered.tracker, 3, 42, 91_000);
+        assert!(activity_screen(&recovered).pixels() != empty.pixels());
+        assert_eq!(fs::read_to_string(&backup).unwrap(), prior);
+        assert_eq!(fs::read(&path).unwrap(), b"incomplete");
+        assert!(!path.with_extension("new").exists());
+    }
+
+    #[test]
     fn only_visible_time_and_deliberate_turns_survive_restarts() {
         use Cause::*;
         let card = Card::new();

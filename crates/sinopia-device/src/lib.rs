@@ -1,5 +1,6 @@
 //! Shared tools for a single displayed book. The host routes commands,
 //! acknowledges a successful frame, and supplies a writable state root.
+mod activity;
 mod history;
 mod lexicon;
 mod menu;
@@ -58,6 +59,19 @@ impl Tools {
 
     pub fn totals(&self) -> Totals {
         self.tracker.totals()
+    }
+
+    /// Paint the last acknowledged book and session activity on a portrait
+    /// 480×800 Mono1 frame. The host pauses reading before drawing and
+    /// handles Back at x=24..456, y=692..756. No clock or storage access.
+    pub fn draw_activity(&self, frame: &mut Frame, font: &[u8]) -> std::io::Result<()> {
+        activity::draw(
+            frame,
+            font,
+            &self.totals(),
+            self.tracker.activity(),
+            self.tracker.saved(),
+        )
     }
 
     /// Route a held word on a page or a gesture on the active tools panel.
