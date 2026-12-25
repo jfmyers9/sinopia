@@ -40,16 +40,11 @@ impl LibraryDir {
 
     fn browser<'a>(&'a self) -> Browser<'a, impl FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> {
         let progress = self.0.join("progress");
-        Browser {
-            catalog: Catalog::new(self.books(), Some(self.0.join("state"))),
-            state: Some(self.0.join("state")),
-            settings: Some(self.0.join("settings")),
-            statistics: Statistics::new(Some(self.0.join("statistics"))),
-            overview: None,
-            actions: None,
-            reader: None,
-            scale_percent: 100,
-            open: move |path: &Path, frame: &Frame, scale: u16| {
+        let mut browser = Browser::with_state(
+            self.books(),
+            Some(self.0.join("state")),
+            Statistics::new(Some(self.0.join("statistics"))),
+            move |path: &Path, frame: &Frame, scale: u16| {
                 reader::Options {
                     typography: &self.1,
                     limits: EpubLimits::default(),
@@ -63,8 +58,12 @@ impl LibraryDir {
                     Statistics::new(Some(self.0.join("statistics"))),
                 )
             },
-            pick_folder: Box::new(|| crate::launcher::Picked::Cancelled),
-        }
+        );
+        browser.set_settings(Some(self.0.join("settings")));
+        #[cfg(feature = "networking")]
+        browser.set_progress_dir(self.0.join("progress"));
+        browser.set_folder_picker(|| crate::launcher::Picked::Cancelled);
+        browser
     }
 }
 

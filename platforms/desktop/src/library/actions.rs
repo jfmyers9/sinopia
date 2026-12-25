@@ -5,6 +5,8 @@ use sinopia_core::{Frame, controls::draw_list};
 
 pub(super) enum Action {
     Open,
+    #[cfg(feature = "networking")]
+    SyncProgress,
     Shortcut(Shortcut),
     SwitchFolder,
     Clear,
@@ -30,14 +32,22 @@ impl Actions {
         } else {
             "Mark finished"
         };
+        let mut rows = vec![
+            ("Open book", Action::Open),
+            (favourite, Action::Shortcut(Shortcut::Favourite)),
+            (finished, Action::Shortcut(Shortcut::Finished)),
+        ];
+        #[cfg(feature = "networking")]
+        if book.locations.iter().any(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
+        }) {
+            rows.push(("Sync progress…", Action::SyncProgress));
+        }
+        rows.push(("Back", Action::Back));
         Self {
             title: "Book actions",
-            rows: vec![
-                ("Open book", Action::Open),
-                (favourite, Action::Shortcut(Shortcut::Favourite)),
-                (finished, Action::Shortcut(Shortcut::Finished)),
-                ("Back", Action::Back),
-            ],
+            rows,
             focus: 0,
         }
     }
@@ -58,21 +68,24 @@ impl Actions {
         } else {
             ("Clear search", Action::Clear)
         };
+        let mut rows = vec![
+            ("Change sort order", Action::Shortcut(Shortcut::Order)),
+            (favourites, Action::Shortcut(Shortcut::Filter)),
+            (finished, Action::Shortcut(Shortcut::FinishedFilter)),
+            search,
+            (
+                "All book statistics",
+                Action::Shortcut(Shortcut::Statistics),
+            ),
+            ("Rescan folder", Action::Shortcut(Shortcut::Rescan)),
+        ];
+        #[cfg(feature = "networking")]
+        rows.push(("BookOrbit…", Action::Shortcut(Shortcut::BookOrbit)));
+        rows.push(("Switch library folder…", Action::SwitchFolder));
+        rows.push(("Back", Action::Back));
         Self {
             title: "Library options",
-            rows: vec![
-                ("Change sort order", Action::Shortcut(Shortcut::Order)),
-                (favourites, Action::Shortcut(Shortcut::Filter)),
-                (finished, Action::Shortcut(Shortcut::FinishedFilter)),
-                search,
-                (
-                    "All book statistics",
-                    Action::Shortcut(Shortcut::Statistics),
-                ),
-                ("Rescan folder", Action::Shortcut(Shortcut::Rescan)),
-                ("Switch library folder…", Action::SwitchFolder),
-                ("Back", Action::Back),
-            ],
+            rows,
             focus: 0,
         }
     }

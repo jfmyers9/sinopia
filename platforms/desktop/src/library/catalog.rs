@@ -32,6 +32,8 @@ impl Order {
 }
 
 pub struct Catalog {
+    #[cfg(feature = "networking")]
+    root: PathBuf,
     folder: Folder,
     recent: Recent,
     state: Option<PathBuf>,
@@ -75,6 +77,8 @@ impl Catalog {
         let favourites = load(Mark::Favourite, "favourites");
         let finished = load(Mark::Finished, "finished books");
         Self {
+            #[cfg(feature = "networking")]
+            root: root.clone(),
             folder: Folder::new(root),
             recent: Recent::load(state.clone()),
             state,
@@ -92,6 +96,47 @@ impl Catalog {
             message,
             moved: false,
         }
+    }
+
+    #[cfg(feature = "networking")]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    #[cfg(feature = "networking")]
+    pub fn epub_books(&self) -> Vec<(PathBuf, String, Option<BookId>)> {
+        let mut out = Vec::new();
+        let selected_path = self.selected().and_then(|b| {
+            b.locations
+                .iter()
+                .find(|p| {
+                    p.extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
+                })
+                .cloned()
+        });
+        for book in self.books() {
+            if matches!(
+                book.availability,
+                Availability::Missing | Availability::Unreadable(_)
+            ) {
+                continue;
+            }
+            if let Some(path) = book.locations.iter().find(|p| {
+                p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
+            }) {
+                out.push((path.clone(), book.title.clone(), book.id));
+            }
+        }
+        if let Some(preferred) = selected_path
+            && let Some(pos) = out.iter().position(|(p, _, _)| p == &preferred)
+            && pos > 0
+        {
+            let chosen = out.remove(pos);
+            out.insert(0, chosen);
+        }
+        out
     }
 
     fn books(&self) -> &[Book<PathBuf>] {

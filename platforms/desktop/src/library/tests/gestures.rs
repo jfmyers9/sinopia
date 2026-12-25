@@ -53,29 +53,40 @@ fn hold_targets_a_book_and_actions_cannot_leak_through_to_the_shelf() {
         assert!(app.menu_open() && app.reader.is_none());
     }
     assert_eq!(app.shortcut(Shortcut::Rescan, &frame), Change::None);
-    assert_eq!(app.touch(Tap(240, 400), &frame), Change::Redraw);
+    // EPUB Actions::book has 5 rows when `networking` is enabled ("Sync progress…"),
+    // or 4 rows without it. Compute row center y directly from list_row geometry.
+    let row_y = |count: usize, row: usize| -> u16 {
+        let unit = (frame.width().min(frame.height()) / 20).min(frame.height() / (count * 2 + 5));
+        let first = (frame.height() - (2 * count + 4) * unit) / 2 + 3 * unit;
+        (first + row * 2 * unit + unit) as u16
+    };
+    let epub_rows = if cfg!(feature = "networking") { 5 } else { 4 };
+    let library_rows = if cfg!(feature = "networking") { 9 } else { 8 };
+
+    assert_eq!(
+        app.touch(Tap(240, row_y(epub_rows, 1)), &frame),
+        Change::Redraw
+    );
     assert!(app.catalog.is_favourite(app.catalog.selected().unwrap()));
     app.touch(Hold(220, 150), &frame);
-    app.touch(Tap(240, 448), &frame);
+    app.touch(Tap(240, row_y(epub_rows, 2)), &frame);
     assert!(app.catalog.is_finished(app.catalog.selected().unwrap()));
     assert!(!app.menu_open());
     assert!(!temp.0.join("progress").exists());
 
     // The footer opens library options even if a filter empties the shelf.
-    // 8-row Actions::library on 480x800: unit=24, first=232, row pitch=48.
-    // Row 1 (Favourites only): 280..328 -> y=304.
     app.touch(Tap(200, 780), &frame);
-    app.touch(Tap(240, 304), &frame);
+    app.touch(Tap(240, row_y(library_rows, 1)), &frame);
     assert!(app.catalog.favourites_only);
     app.touch(Hold(240, 90), &frame);
-    app.touch(Tap(240, 400), &frame);
+    app.touch(Tap(240, row_y(epub_rows, 1)), &frame);
     assert!(app.catalog.selected().is_none());
     assert_eq!(app.touch(Tap(240, 90), &frame), Change::None);
     app.touch(Tap(80, 24), &frame);
-    app.touch(Tap(240, 304), &frame);
+    app.touch(Tap(240, row_y(library_rows, 1)), &frame);
     assert_eq!(app.catalog.selected().unwrap().title, "The Tide Clock");
     app.touch(Hold(240, 150), &frame);
-    app.touch(Tap(240, 352), &frame);
+    app.touch(Tap(240, row_y(epub_rows, 0)), &frame);
     assert!(app.reader.is_some());
     app.command(Back, &frame);
 }
@@ -88,22 +99,28 @@ fn options_pause_scans_and_isolate_search_and_statistics() {
     }
     let mut app = temp.browser();
     let frame = Frame::new(480, 800, 384000).unwrap();
+    let row_y = |count: usize, row: usize| -> u16 {
+        let unit = (frame.width().min(frame.height()) / 20).min(frame.height() / (count * 2 + 5));
+        let first = (frame.height() - (2 * count + 4) * unit) / 2 + 3 * unit;
+        (first + row * 2 * unit + unit) as u16
+    };
+    let library_rows = if cfg!(feature = "networking") { 9 } else { 8 };
     assert!(app.advance());
     assert_eq!(app.touch(Tap(240, 780), &frame), Change::Opened);
     assert!(!app.advance());
     assert!(app.catalog.scanning);
     assert_eq!(app.command(Back, &frame), Change::Closed);
     while app.advance() {}
-    // Row 3 (Search): 376..424 -> y=400; Row 4 (All book statistics): 424..472 -> y=448.
+    // Row 3 (Search), Row 4 (All book statistics).
     app.touch(Tap(240, 780), &frame);
-    app.touch(Tap(240, 400), &frame);
+    app.touch(Tap(240, row_y(library_rows, 3)), &frame);
     assert!(app.search_focused());
     assert_eq!(app.touch(Swipe(Direction::Up), &frame), Change::None);
     app.touch(Tap(240, 90), &frame);
     assert!(!app.search_focused() && app.reader.is_none());
     app.statistics = Statistics::new(None);
     app.touch(Tap(240, 780), &frame);
-    app.touch(Tap(240, 448), &frame);
+    app.touch(Tap(240, row_y(library_rows, 4)), &frame);
     assert!(app.overview.is_some());
     assert_eq!(app.touch(Tap(240, 90), &frame), Change::None);
     assert_eq!(app.touch(Swipe(Direction::Up), &frame), Change::None);

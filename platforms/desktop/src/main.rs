@@ -1,3 +1,5 @@
+#[cfg(all(feature = "window", feature = "networking"))]
+mod bookorbit;
 #[cfg(feature = "window")]
 mod launcher;
 #[cfg(feature = "window")]
@@ -76,7 +78,10 @@ or SINOPIA_DICTIONARIES to an ordered path list of up to eight .ifo files.
 T opens the table of contents. Up/down chooses a chapter, left/right pages,
 Enter jumps, and T or Escape closes.
 S in a folder shows saved statistics across all books. S while reading shows this book.
-Down shows this session and Up returns to book totals. S, Enter or Escape dismisses statistics.";
+Down shows this session and Up returns to book totals. S, Enter or Escape dismisses statistics.
+B opens BookOrbit (networking feature) to browse/search/download OPDS EPUBs into your library
+or review manual KOReader/BookOrbit reading progress sync. Server origin is saved in
+SINOPIA_SETTINGS_DIR/bookorbit.origin; OPDS and KOReader logins stay in memory only.";
 
 fn local_cache(export: bool) -> Option<FileCache> {
     let override_dir = env::var_os("SINOPIA_CACHE_DIR").or_else(|| env::var_os("RUSTLE_CACHE_DIR"));
@@ -448,6 +453,7 @@ fn run() -> Result<()> {
     };
     #[cfg(feature = "window")]
     if output.is_none() {
+        let book_id = reader.book_id();
         let screen = open_screen(reader, &typography, page)?;
         let view = progress::ReadingView::new(
             screen,
@@ -461,8 +467,12 @@ fn run() -> Result<()> {
             typography: &typography,
             limits,
         };
-        let mut launcher =
-            launcher::Launcher::single_book(Box::new(view), settings, move |file, panel, scale| {
+        let mut launcher = launcher::Launcher::single_book(
+            Box::new(view),
+            Some(path),
+            Some(book_id),
+            settings,
+            move |file, panel, scale| {
                 options.open_scaled(
                     file,
                     panel,
@@ -471,7 +481,8 @@ fn run() -> Result<()> {
                     || local_cache(false),
                     progress::statistics::Statistics::local(),
                 )
-            });
+            },
+        );
         return window::run(_profile_label, mode, &mut launcher, frame);
     }
     seek_page(&mut reader, page.unwrap_or(1))?;
