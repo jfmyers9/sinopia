@@ -8,6 +8,12 @@ probe on hardware.**
 
 ## Reproduce offline
 
+For the host-only checks, run `python3 -B platforms/esp32/tailnet/test_reconnect.py -v`
+from the repository root with a C11 compiler on PATH. The fixture reuses a
+single TLS slot for 100 cycles, injects a socket close failure and checks
+that a changed endpoint or interface cannot be substituted. Synthetic
+traces also exercise the heap checks below.
+
 Use the ESP32-S3 IDF environment, its Python interpreter, Xtensa tools
 and Espressif QEMU on PATH. Fetch the public dependency once outside
 the source tree. Do not add credentials. From the repository root run
@@ -40,8 +46,13 @@ under `platforms/esp32/firmware/target/tailnet/xtensa-esp32s3-espidf/release/`.
 No enrollment key, Wi-Fi configuration or service credential belongs
 in the build. The firmware uses RAM for the station. The default SDK logs
 and provider management services are disabled. The Rust worker owns one
-client and releases it before
-shutting down Wi-Fi. A stop timeout blocks new clients until reboot.
+client per job. After each HTTPS exchange, `sinopia_ml_disconnect(ctx)`
+releases TLS and invalidates I/O while retaining the selected peer,
+original port and WireGuard route. A live context without a TLS handle
+returns zero as well. A socket close error returns −1 and blocks reuse.
+Always finish with `sinopia_ml_close(ctx)` before shutting down Wi-Fi,
+including on cancellation or error. A stop timeout blocks new clients
+until reboot. The native layer never retries an HTTP request.
 
 The [identity adapter](native/identity.h) uses only the `sinopia_ts`
 namespace in the shared NVS partition. Before contacting the coordinator
@@ -79,10 +90,16 @@ authorization links, credentials or responses.
   heap after another 100 ms. The verifier rejects a drop over 1 KiB from
   the first released sample in any later released sample.
 * The probe checks the [same route, approval transition and TLS setup](native/route.h)
-  used by the firmware. A synthetic pair of lwIP interfaces carries a real
-  TLS handshake and BookOrbit GET. The server observes the original name
-  in SNI. A mismatched hostname must fail certificate verification.
+  used by the firmware. A synthetic pair of lwIP interfaces carries three
+  independent TLS handshakes and synthetic BookOrbit GETs. Each must
+  present the original SNI and pass the firmware's TLS-only teardown.
+  A separate mismatched hostname must fail certificate verification.
   Only this fixture substitutes a disposable test root.
+* The probe samples free heap 100 ms after releasing both endpoints.
+  Relative to the first release, it allows at most 4 KiB loss in each
+  pool and a 32 KiB reduction in the largest internal block. These are
+  regression thresholds allowing for retained TCP state and fragmentation.
+  They do not measure the peak heap cost of a live tunnel.
 * The [host workflow](../firmware/src/x4_board/daily/workflow.rs) enters
   the form by touch, presents the approval address, compares an EPUB
   through a simulated native boundary and returns to the saved page.

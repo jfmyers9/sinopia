@@ -24,6 +24,7 @@
 
 #include "route.h"
 #include "peer.h"
+#include "connection.h"
 
 static selection_t selection;
 
@@ -33,14 +34,9 @@ const void *sinopia_ml_map(const void *root) {
     return select_peer(&selection, root);
 }
 
-typedef struct {
-    microlink_t *ml;
-    uint32_t peer;
-    esp_tls_t *tls;
-    struct ifreq iface;
-    struct netif *vpn;
-    bool requested, bound, verified;
-} session_t;
+int sinopia_ml_disconnect(void *ctx) {
+    return release_tls(ctx);
+}
 
 // Worker is serialized by the station guard. A timed-out stop can leave
 // tasks exiting. Refuse another client until a clean boot.
@@ -54,14 +50,14 @@ int sinopia_ml_forget(void) {
 int sinopia_ml_close(void *ctx) {
     session_t *s = ctx;
     if (!s) return -1;
-    if (s->tls) esp_tls_conn_destroy(s->tls);
+    int status = sinopia_ml_disconnect(s);
     if (s->ml) {
         if (microlink_stop(s->ml) != ESP_OK) quarantine = true;
         // Upstream parks a context if tasks haven't finished.
         microlink_destroy(s->ml);
     }
     free(s);
-    return quarantine ? -1 : 0;
+    return quarantine ? -1 : status;
 }
 
 void *sinopia_ml_open(const char *host) {
@@ -86,7 +82,8 @@ void *sinopia_ml_open(const char *host) {
 uint32_t sinopia_ml_resolve(void *ctx, char *out, size_t cap) {
     session_t *s = ctx;
     uint32_t ip = selection.address;
-    if (!s || !out || !ip || !microlink_is_connected(s->ml)
+    if (!s || s->failed || !out || !ip || (s->peer && s->peer != ip)
+        || !microlink_is_connected(s->ml)
         || strlen(selection.fqdn) >= cap) return 0;
     strcpy(out, selection.fqdn);
     s->peer = ip;
@@ -108,29 +105,39 @@ static void snapshot(void *ctx) {
     uint32_t local = microlink_get_vpn_ip(s->ml);
     struct ifreq iface;
     if (local == s->peer || !select_route(netif_list, vpn, local, &iface)) return;
-    if (s->vpn && (s->vpn != vpn || strcmp(s->iface.ifr_name, iface.ifr_name))) return;
-    s->vpn = vpn;
-    s->iface = iface;
-    s->bound = true;
+    s->bound = bind_route(s, vpn, local, &iface);
 }
 
 static bool route(session_t *s) {
-    return s->peer && s->peer == selection.address && microlink_is_connected(s->ml) && ml_wg_mgr_peer_is_up(s->ml, s->peer)
-        && tcpip_callback_wait(snapshot, s) == ERR_OK && s->bound;
+    if (s->failed) return false;
+    if (s->peer && s->peer == selection.address && microlink_is_connected(s->ml)
+        && ml_wg_mgr_peer_is_up(s->ml, s->peer)
+        && tcpip_callback_wait(snapshot, s) == ERR_OK && s->bound
+        && s->peer == selection.address) return true;
+    // A stale route invalidates the entire job, even if it comes back.
+    s->failed = true;
+    return false;
 }
 
 int sinopia_ml_connect(void *ctx, uint32_t peer, uint16_t port, const char *name) {
     session_t *s = ctx;
-    if (!s || peer != s->peer || !port || !name || !*name || s->verified
-        || !peer || peer != selection.address || strcasecmp(name, selection.fqdn)
-        || !microlink_is_connected(s->ml)) return -1;
+    if (!s || !endpoint(s, selection.address, selection.fqdn, peer, port, name)) return -1;
+    if (!microlink_is_connected(s->ml)) {
+        s->failed = true;
+        return -1;
+    }
     if (!s->requested) {
         esp_err_t rc = ml_wg_mgr_post_request(s->ml, ML_PEER_REQ_HANDSHAKE, peer);
         if (rc == ESP_ERR_TIMEOUT) return 0; // Peer map is still filling the queue.
-        if (rc != ESP_OK) return -1;
+        if (rc != ESP_OK) {
+            s->failed = true;
+            return -1;
+        }
         s->requested = true;
     }
-    if (!s->tls && !ml_wg_mgr_peer_is_up(s->ml, peer)) return 0;
+    // Only initial enrollment can wait for a peer. A reconnect must
+    // still have the original active tunnel and local route.
+    if (!s->vpn && !ml_wg_mgr_peer_is_up(s->ml, peer)) return 0;
     if (!route(s)) {
         puts("X4 tunnel route-failed");
         return -1;
@@ -141,13 +148,15 @@ int sinopia_ml_connect(void *ctx, uint32_t peer, uint16_t port, const char *name
                (unsigned)heap_caps_get_free_size(caps),
                (unsigned)heap_caps_get_largest_free_block(caps));
         if (!(s->tls = esp_tls_init())) {
+            s->failed = true;
             puts("X4 tunnel tls-allocation-failed");
             return -2;
         }
     }
-    esp_tls_cfg_t cfg = tls_config(&s->iface, name);
+    esp_tls_cfg_t cfg = tls_config(&s->iface, selection.fqdn);
     int result = connect_step(peer, port, &cfg, s->tls);
     if (result < 0) {
+        s->failed = true;
         // Only numeric SDK codes, never names, addresses or certificates.
         esp_tls_error_handle_t error = NULL;
         int detail = 0, flags = 0;
@@ -157,6 +166,7 @@ int sinopia_ml_connect(void *ctx, uint32_t peer, uint16_t port, const char *name
         printf("X4 tunnel connect-failed code=%d detail=%d flags=%d\n", code, detail, flags);
         return flags ? -3 : -2;
     }
+    if (result == 1 && !route(s)) return -1;
     s->verified = result == 1;
     if (s->verified) puts("X4 tunnel tls-ready");
     return result;
@@ -164,7 +174,7 @@ int sinopia_ml_connect(void *ctx, uint32_t peer, uint16_t port, const char *name
 
 int sinopia_ml_verified(void *ctx) {
     session_t *s = ctx;
-    return s && s->verified && route(s);
+    return s && s->tls && s->verified && route(s);
 }
 
 static int transfer(ssize_t n) {

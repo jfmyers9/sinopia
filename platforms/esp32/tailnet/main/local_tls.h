@@ -1,5 +1,7 @@
 // QEMU only. verify.py supplies a disposable CA, leaf and server key.
 #include "sinopia_fixture.h"
+#include <strings.h>
+#include "../native/connection.h"
 #include "mbedtls/ssl.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -106,10 +108,12 @@ static bool bookorbit(esp_tls_t *client, esp_tls_t *server) {
         && transfer(server, client, response);
 }
 
-static bool exchange(int listener, struct ifreq *iface, bool wrong_name) {
+static bool exchange(int listener, session_t *session, bool wrong_name) {
     expected_name = wrong_name ? "wrong.example.ts.net" : BOOK_HOST;
     saw_name = false;
-    esp_tls_cfg_t cfg = tls_config(iface, expected_name);
+    if (!endpoint(session, 0x64400002u, expected_name, 0x64400002u, 443, expected_name)
+        || session->tls || session->bound) return false;
+    esp_tls_cfg_t cfg = tls_config(&session->iface, expected_name);
     cfg.crt_bundle_attach = NULL;
     cfg.cacert_buf = test_ca;
     cfg.cacert_bytes = sizeof(test_ca);
@@ -119,11 +123,13 @@ static bool exchange(int listener, struct ifreq *iface, bool wrong_name) {
         .cert_select_cb = observe_name,
     };
     esp_tls_t *client = esp_tls_init(), *server = NULL;
+    session->tls = client;
+    session->bound = true;
     int fd = -1;
     bool connected = false, accepted = false, ok = false;
     for (int i = 0; client && i < 500; ++i) {
         if (!connected) {
-            int rc = connect_step(0x64400002u, 443, &cfg, client);
+            int rc = connect_step(session->peer, session->port, &cfg, client);
             if (rc < 0) {
                 mbedtls_ssl_context *ssl = esp_tls_get_ssl_context(client);
                 ok = wrong_name && saw_name && ssl
@@ -131,6 +137,7 @@ static bool exchange(int listener, struct ifreq *iface, bool wrong_name) {
                 break;
             }
             connected = rc == 1;
+            session->verified = connected;
         }
         if (fd < 0) {
             struct sockaddr_in src;
@@ -156,10 +163,13 @@ static bool exchange(int listener, struct ifreq *iface, bool wrong_name) {
         }
         vTaskDelay(1);
     }
-    if (client) esp_tls_conn_destroy(client);
+    // Exercise the very same release as the firmware, including on a
+    // rejected certificate. The listener and the lwIP pair stay up.
+    int status = sinopia_ml_disconnect(session);
     if (server) esp_tls_server_session_delete(server);
     if (fd >= 0) close(fd);
-    return ok;
+    return ok && status == 0 && !session->tls && !session->verified && !session->bound
+        && sinopia_ml_disconnect(session) == 0;
 }
 
 static bool tls_check(void) {
@@ -174,10 +184,22 @@ static bool tls_check(void) {
         && !setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, &pair.iface, sizeof(pair.iface))
         && !bind(fd, (struct sockaddr *)&addr, sizeof(addr)) && !listen(fd, 1)
         && !fcntl(fd, F_SETFL, O_NONBLOCK);
-    if (ok) ok = exchange(fd, &pair.client.iface, false);
+    session_t session = {.peer = 0x64400002u};
+    for (int i = 1; ok && i <= 3; ++i) {
+        ok = bind_route(&session, &pair.client.vpn, 0x64400001u, &pair.client.iface)
+            && exchange(fd, &session, false);
+        if (!ok) break;
+        vTaskDelay(pdMS_TO_TICKS(100));
+        const unsigned caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+        printf("PROBE reconnect=%d internal=%u largest=%u psram=%u\n", i,
+               (unsigned)heap_caps_get_free_size(caps),
+               (unsigned)heap_caps_get_largest_free_block(caps),
+               (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    }
     if (ok) {
         puts("PROBE TLS original SNI verified, BookOrbit GET 200");
-        ok = exchange(fd, &pair.client.iface, true);
+        session_t mismatch = {.peer = 0x64400002u, .iface = pair.client.iface};
+        ok = exchange(fd, &mismatch, true);
     }
     if (ok) puts("PROBE TLS wrong name rejected: CN mismatch");
     if (fd >= 0) close(fd);
