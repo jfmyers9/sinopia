@@ -2,7 +2,7 @@
 //! the destination on every connection. Version 1 contains public fields.
 //! Version 2 adds both passwords with reversible, device-specific masking.
 //! CRC-32 detects card damage, not tampering. Never serialize a whole form.
-use super::connect::Form;
+use super::connect::{Form, Route};
 use alloc::{string::String, vec::Vec};
 use core::fmt::Write as _;
 use std::{
@@ -50,11 +50,7 @@ impl Drop for Passwords {
 }
 
 fn valid_origin(origin: &str) -> bool {
-    if origin.len() > 160 {
-        return false;
-    }
-    super::connect::parse_origin(origin).is_some()
-        || super::connect::parse_tailnet(origin).is_some()
+    origin.len() <= 160 && Route::for_origin(origin).is_some()
 }
 
 fn valid(ssid: &str, origin: &str, user: &str) -> bool {
@@ -224,10 +220,13 @@ pub(super) fn restore(root: &Path, form: &mut Form, device: Option<[u8; 6]>) {
     form.can_save_passwords = device.is_some();
     match load_for(root, device) {
         Ok(Some(p)) => {
-            if let Some(Passwords([wifi, sync])) = &p.passwords {
-                form.recall([&p.ssid, wifi, &p.origin, &p.user, sync], p.bookorbit);
+            let restored = if let Some(Passwords([wifi, sync])) = &p.passwords {
+                form.recall([&p.ssid, wifi, &p.origin, &p.user, sync], p.bookorbit)
             } else {
-                form.restore(&p.ssid, &p.origin, &p.user, p.bookorbit);
+                form.restore(&p.ssid, &p.origin, &p.user, p.bookorbit)
+            };
+            if !restored {
+                form.message = Some("Cannot use saved setup on this reader.");
             }
         }
         Err(_) => form.message = Some("Could not read saved setup."),

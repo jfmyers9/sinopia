@@ -1,6 +1,6 @@
 use super::{
-    CANCEL, CHECK, Editor, Form, LABELS, LIMIT, ORIGIN, PROVIDER, REMEMBER, Rect, WIFI, keyboard,
-    secret, target,
+    CANCEL, CHECK, Editor, Form, LABELS, LIMIT, ORIGIN, REMEMBER, Rect, SERVER_TYPE, WIFI,
+    keyboard, secret, target,
 };
 use crate::x4::UI_FONT;
 use alloc::format;
@@ -16,6 +16,8 @@ pub(super) fn paint(form: &Form, frame: &mut Frame) -> io::Result<()> {
         page.center(240, 316, 22, "Saved passwords stay on the card.")?;
         page.button(super::KEEP, "Back", 25, !confirm)?;
         page.button(super::FORGET, "Sign out", 25, confirm)
+    } else if let Some(choice) = form.menu {
+        page.menu(form, choice)
     } else if let Some(picker) = &form.picker {
         page.networks(picker)
     } else if let Some(editor) = &form.edit {
@@ -148,15 +150,55 @@ impl<'a> Page<'a> {
         )
     }
 
+    fn menu(&mut self, form: &Form, focus: super::Choice) -> io::Result<()> {
+        self.bar(20, 80, 440, 2);
+        if focus.saved() {
+            self.center(240, 42, 36, "KOReader Sync")?;
+            self.center(240, 154, 26, form.route.label())?;
+            let server = form.fields().2;
+            // Show the complete destination, even at the 160-byte limit.
+            if line(&self.strip, server, 27)?.is_last() {
+                self.center(240, 298, 27, server)?;
+            } else {
+                let start = 298 - 14 * (server.len().div_ceil(20) - 1);
+                for (i, chunk) in server.as_bytes().chunks(20).enumerate() {
+                    self.center(
+                        240,
+                        start + i * 28,
+                        21,
+                        core::str::from_utf8(chunk).expect("ASCII"),
+                    )?;
+                }
+            }
+            self.center(240, 462, 24, "Compare positions for this book.")?;
+            self.center(240, 498, 22, "You choose whether to update.")?;
+        } else {
+            self.center(240, 42, 36, "Connection")?;
+            self.center(240, 123, 23, "Use Direct Wi-Fi for a public server.")?;
+            self.center(240, 160, 23, "Use Tailscale for a private device.")?;
+            if !form.fields().2.is_empty() {
+                self.center(240, 580, 22, "Changing connection clears the server")?;
+                self.center(240, 612, 22, "and sync password in this form.")?;
+            }
+        }
+        for &choice in focus.controls(form.persistent_tailnet) {
+            let (area, label) = choice.button();
+            self.button(area, label, 26, choice == focus)?;
+        }
+        Ok(())
+    }
+
     fn summary(&mut self, form: &Form) -> io::Result<()> {
         self.left(20, 36, 34, "KOReader Sync")?;
-        if form.persistent_tailnet {
+        if form.supports_tailnet {
             self.button(
-                target(super::TAILNET),
-                "Tailscale",
+                target(super::CONNECTION),
+                form.route.label(),
                 24,
-                form.focus == super::TAILNET,
+                form.focus == super::CONNECTION,
             )?;
+        } else {
+            self.center(374, 36, 24, form.route.label())?;
         }
         self.bar(20, 74, 440, 2);
         let hints = [
@@ -166,7 +208,11 @@ impl<'a> Page<'a> {
                 "Network name"
             },
             "Password",
-            "https://",
+            if form.uses_tailnet() {
+                "Device name or MagicDNS"
+            } else {
+                "https://books.example.com"
+            },
             "Username",
             "Password",
         ];
@@ -209,8 +255,8 @@ impl<'a> Page<'a> {
                 },
             ),
             (
-                PROVIDER,
-                "Provider",
+                SERVER_TYPE,
+                "Server type",
                 if form.bookorbit() {
                     "BookOrbit"
                 } else {

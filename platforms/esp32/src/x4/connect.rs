@@ -8,9 +8,11 @@ use std::io;
 
 mod draw;
 mod keyboard;
+mod menu;
 mod scan;
 pub use draw::draw_login;
 use keyboard::{Key, Keyboard};
+use menu::Choice;
 pub use scan::Networks;
 #[cfg(test)]
 mod tests;
@@ -39,11 +41,11 @@ const LIMIT: [usize; 5] = [32, 63, 160, 256, 512];
 const ORIGIN: usize = 2;
 const PREFIX: &str = "https://";
 const REMEMBER: usize = 5;
-const PROVIDER: usize = 6;
+const SERVER_TYPE: usize = 6;
 const CANCEL: usize = 7;
 const WIFI: usize = 8;
 const CHECK: usize = 9;
-const TAILNET: usize = 10;
+const CONNECTION: usize = 10;
 const KEEP: Rect = Rect(30, 440, 420, 74);
 const FORGET: Rect = Rect(30, 542, 420, 74);
 const MEMORY_ERROR: &str = "Low memory. Cancel and try again.";
@@ -86,7 +88,9 @@ pub struct Form {
     pub(super) can_save_passwords: bool,
     pub(super) save_passwords: bool,
     recalled: [bool; 5],
-    tailnet: bool,
+    supports_tailnet: bool,
+    route: Route,
+    menu: Option<Choice>,
     pub(super) persistent_tailnet: bool,
     signing_out: Option<bool>,
     discovery: bool,
@@ -116,27 +120,27 @@ impl Rect {
 fn target(index: usize) -> Rect {
     match index {
         REMEMBER => Rect(20, 554, 190, 72),
-        PROVIDER => Rect(220, 554, 240, 72),
+        SERVER_TYPE => Rect(220, 554, 240, 72),
         CANCEL => Rect(20, 672, 104, 64),
         WIFI => Rect(132, 672, 132, 64),
         CHECK => Rect(272, 672, 188, 64),
-        TAILNET => Rect(288, 6, 172, 56),
+        CONNECTION => Rect(288, 6, 172, 56),
         _ => Rect(20, 98 + index * 90, 440, 80),
     }
 }
 
 impl Form {
-    /// Resolve a private full or short MagicDNS name via Tailscale.
+    /// Allow Tailscale in addition to ordinary HTTPS over Wi-Fi.
     pub fn tailnet() -> Self {
         Self {
-            tailnet: true,
+            supports_tailnet: true,
             ..Self::default()
         }
     }
 
     /// Route chosen for this server. Never infer a fallback from an I/O error.
     pub fn uses_tailnet(&self) -> bool {
-        self.tailnet && parse_tailnet(self.fields().2).is_some()
+        self.supports_tailnet && self.route == Route::Tailscale
     }
 
     pub fn bookorbit(&self) -> bool {
@@ -151,7 +155,7 @@ impl Form {
     /// allocation leaves the existing form untouched. Never reuse passwords.
     pub fn restore(&mut self, ssid: &str, origin: &str, user: &str, bookorbit: bool) -> bool {
         let mut next = Self {
-            tailnet: self.tailnet,
+            supports_tailnet: self.supports_tailnet,
             persistent_tailnet: self.persistent_tailnet,
             discovery: self.discovery,
             can_save_passwords: self.can_save_passwords,
@@ -164,7 +168,7 @@ impl Form {
         for (i, text) in [(0, ssid), (ORIGIN, origin), (3, user)] {
             if text.len() > LIMIT[i]
                 || !text.bytes().all(|b| (32..=126).contains(&b))
-                || invalid(i, text, self.tailnet).is_some()
+                || invalid(i, text, self.supports_tailnet).is_some()
             {
                 return false;
             }
@@ -174,6 +178,7 @@ impl Form {
             }
             bytes.extend_from_slice(text.as_bytes());
         }
+        next.route = Route::for_origin(origin).expect("validated server");
         *self = next;
         true
     }
@@ -182,7 +187,7 @@ impl Form {
     pub(super) fn recall(&mut self, fields: [&str; 5], bookorbit: bool) -> bool {
         let [ssid, wifi, server, user, sync] = fields;
         let mut next = Self {
-            tailnet: self.tailnet,
+            supports_tailnet: self.supports_tailnet,
             persistent_tailnet: self.persistent_tailnet,
             discovery: self.discovery,
             can_save_passwords: self.can_save_passwords,
@@ -194,7 +199,7 @@ impl Form {
         for (i, text) in [(1, wifi), (4, sync)] {
             if text.len() > LIMIT[i]
                 || !text.bytes().all(|b| (32..=126).contains(&b))
-                || invalid(i, text, self.tailnet).is_some()
+                || invalid(i, text, self.supports_tailnet).is_some()
                 || next.values[i].0.try_reserve_exact(text.len()).is_err()
             {
                 return false;
@@ -204,6 +209,7 @@ impl Form {
         }
         next.save_passwords = true;
         next.focus = CHECK;
+        next.menu = Some(Choice::Check);
         *self = next;
         true
     }
@@ -269,8 +275,11 @@ impl Form {
                 Action::Redraw
             };
         }
-        let last = if self.persistent_tailnet {
-            TAILNET
+        if let Some(choice) = self.menu {
+            return self.menu_input(choice, event);
+        }
+        let last = if self.supports_tailnet {
+            CONNECTION
         } else {
             CHECK
         };
@@ -305,7 +314,7 @@ impl Form {
 
     fn close(&mut self) -> Action {
         *self = Self {
-            tailnet: self.tailnet,
+            supports_tailnet: self.supports_tailnet,
             persistent_tailnet: self.persistent_tailnet,
             discovery: self.discovery,
             ..Self::default()
@@ -316,7 +325,7 @@ impl Form {
     fn activate(&mut self, index: usize) -> Action {
         self.message = None;
         match index {
-            REMEMBER | PROVIDER => {
+            REMEMBER | SERVER_TYPE => {
                 self.focus = index;
                 if index == REMEMBER {
                     // Legacy profiles only opted in to names. Saving passwords
@@ -330,22 +339,22 @@ impl Form {
                 } else {
                     self.standard = !self.standard;
                     if !self.values[4].0.is_empty() {
-                        self.values[4].truncate(0);
-                        self.message = Some("Provider changed. Enter sync password.");
+                        self.clear_sync_password();
+                        self.message = Some("Server type changed. Enter password.");
                     }
                 }
                 Action::Redraw
             }
-            TAILNET if self.persistent_tailnet => {
-                self.focus = TAILNET;
-                self.signing_out = Some(false);
+            CONNECTION if self.supports_tailnet => {
+                self.focus = CONNECTION;
+                self.menu = Some(Choice::Via(self.route));
                 Action::Redraw
             }
             CANCEL => self.close(),
             WIFI | CHECK => {
                 let required = if index == WIFI { 2 } else { self.values.len() };
                 for (i, value) in self.values[..required].iter().enumerate() {
-                    if let Some(error) = invalid(i, value.text(), self.tailnet) {
+                    if let Some(error) = invalid(i, value.text(), self.supports_tailnet) {
                         self.focus = i;
                         self.message = Some(error);
                         return Action::Redraw;
@@ -360,6 +369,11 @@ impl Form {
             0 if self.discovery => self.scan(),
             _ => self.open_editor(index),
         }
+    }
+
+    fn clear_sync_password(&mut self) {
+        self.values[4].truncate(0);
+        self.recalled[4] = false;
     }
 
     fn open_editor(&mut self, index: usize) -> Action {
@@ -404,7 +418,7 @@ impl Form {
             Key::Cancel => self.edit = None,
             Key::Done if editor.overflow => return Action::Redraw,
             Key::Done => {
-                if let Some(message) = invalid(self.focus, value.text(), self.tailnet) {
+                if let Some(message) = invalid(self.focus, value.text(), self.supports_tailnet) {
                     self.message = Some(message);
                     return Action::Redraw;
                 }
@@ -417,7 +431,10 @@ impl Form {
                     // a different server or account.
                     let old = &self.values[self.focus].0;
                     if matches!(self.focus, ORIGIN | 3) && !old.is_empty() && *old != committed.0 {
-                        self.values[4].truncate(0);
+                        self.clear_sync_password();
+                    }
+                    if self.focus == ORIGIN {
+                        self.route = Route::for_origin(committed.text()).expect("validated server");
                     }
                     self.recalled[self.focus] = false;
                     self.values[self.focus] = committed;
@@ -452,42 +469,61 @@ impl Form {
 // A short name is only an input to the private resolver. Never allow
 // it as an ordinary transport destination or relax parse_origin.
 pub fn parse_tailnet(value: &str) -> Option<(&str, &str, u16)> {
-    if !tailnet_origin(value) {
-        return None;
-    }
-    parse_endpoint(value, true)
+    let endpoint = parse_endpoint(value, true)?;
+    (Route::for_host(endpoint.1)? == Route::Tailscale).then_some(endpoint)
 }
 
-fn tailnet_origin(field: &str) -> bool {
-    let Some((_, host, _)) = parse_endpoint(field, true) else {
-        return false;
-    };
-    let punycode = |s: &str| s.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("xn--"));
-    if !host.contains('.') {
-        return !punycode(host)
-            && !host.bytes().all(|b| b.is_ascii_digit())
-            && !host
-                .strip_prefix("0x")
-                .or_else(|| host.strip_prefix("0X"))
-                .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_hexdigit()));
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+pub(super) enum Route {
+    #[default]
+    Direct,
+    Tailscale,
+}
+
+impl Route {
+    // Both versions of the saved profile encode the route in the host.
+    // Reserve the entire ts.net namespace, including invalid MagicDNS
+    // names. A failed private lookup must never fall back to public DNS.
+    pub(super) fn for_origin(value: &str) -> Option<Self> {
+        let (_, host, _) = parse_endpoint(value, true)?;
+        Self::for_host(host)
     }
-    let mut labels = host.rsplit('.');
-    labels.next().is_some_and(|s| s.eq_ignore_ascii_case("net"))
-        && labels.next().is_some_and(|s| s.eq_ignore_ascii_case("ts"))
-        && labels.clone().count() == 2
-        && !labels.any(punycode)
+
+    fn for_host(host: &str) -> Option<Self> {
+        let punycode = |s: &str| s.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("xn--"));
+        if !host.contains('.') {
+            let numeric = host.bytes().all(|b| b.is_ascii_digit())
+                || host
+                    .strip_prefix("0x")
+                    .or_else(|| host.strip_prefix("0X"))
+                    .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_hexdigit()));
+            return (!numeric && !punycode(host)).then_some(Self::Tailscale);
+        }
+        let mut labels = host.rsplit('.');
+        if labels.next()?.eq_ignore_ascii_case("net") && labels.next()?.eq_ignore_ascii_case("ts") {
+            return (labels.clone().count() == 2 && !labels.any(punycode))
+                .then_some(Self::Tailscale);
+        }
+        Some(Self::Direct)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Direct => "Direct Wi-Fi",
+            Self::Tailscale => "Tailscale",
+        }
+    }
 }
 
 fn invalid(index: usize, field: &str, tailnet: bool) -> Option<&'static str> {
     match index {
         0 if field.trim().is_empty() => Some("Enter a Wi-Fi name."),
         1 if field.len() < 8 => Some("Wi-Fi password needs 8–63 characters."),
-        ORIGIN if tailnet && !tailnet_origin(field) => {
-            Some("Use a short name or device.tailnet.ts.net.")
-        }
-        ORIGIN if !tailnet && parse_origin(field).is_none() => {
-            Some("Use a name like reader.test. No path.")
-        }
+        ORIGIN => match Route::for_origin(field) {
+            Some(Route::Tailscale) if !tailnet => Some("This server needs Tailscale."),
+            Some(_) => None,
+            None => Some("Enter a valid server name. No path."),
+        },
         3 if field.is_empty() || field != field.trim() => {
             Some("Enter a username without outer spaces.")
         }

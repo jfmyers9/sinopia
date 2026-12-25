@@ -368,7 +368,7 @@ const REVEAL: Event = tap(240, 92);
 fn tailnet_accepts_private_short_or_full_names_without_relaxing_transport() {
     for host in ["reader", "book-1:8443", "Books.fixture.TS.NET:443/"] {
         let origin = alloc::format!("https://{host}");
-        assert!(tailnet_origin(&origin));
+        assert!(parse_tailnet(&origin).is_some());
     }
     for host in [
         "ts.net",
@@ -390,12 +390,12 @@ fn tailnet_accepts_private_short_or_full_names_without_relaxing_transport() {
         "a@reader",
         "a b",
     ] {
-        assert!(!tailnet_origin(&alloc::format!("https://{host}")));
+        assert!(parse_tailnet(&alloc::format!("https://{host}")).is_none());
     }
     assert!(parse_origin("https://reader").is_none());
     assert!(parse_origin("https://reader:8443").is_none());
     let mut f = Form::tailnet();
-    type_text(&mut f, 2, "a.test");
+    type_text(&mut f, 2, "a.ts.net");
     advance(&mut f, DONE);
     assert!(f.edit.is_some());
     f.draw(&mut frame()).unwrap();
@@ -428,7 +428,7 @@ fn provider_and_consent_are_independent_and_restore_is_atomic() {
         advance(&mut f, DONE);
         type_text(&mut f, 4, "secret");
         advance(&mut f, DONE);
-        let origin = if f.tailnet {
+        let origin = if f.supports_tailnet {
             "https://reader"
         } else {
             "https://reader.test"
@@ -663,12 +663,14 @@ fn recalled_passwords_are_replace_only_and_bound_to_the_original_destination() {
     assert_eq!(f.fields().4, "fixture");
     for field in [0, 2, 3] {
         assert!(f.recall(fields, true));
+        advance(&mut f, tap(240, 590));
         type_text(&mut f, field, "x");
         advance(&mut f, DONE);
         assert_eq!(f.fields().1.is_empty(), field == 0);
         assert_eq!(f.fields().4.is_empty(), field != 0);
     }
     assert!(f.recall(fields, true));
+    advance(&mut f, tap(240, 590));
     advance(&mut f, tap(350, 590));
     assert!(f.fields().4.is_empty());
     assert_eq!(f.fields().1, "password");
@@ -682,7 +684,8 @@ fn recalled_passwords_are_replace_only_and_bound_to_the_original_destination() {
 fn tailnet_sign_out_requires_confirmation_and_keeps_saved_settings() {
     let menu = tap(370, 34);
     let forget = tap(240, 580);
-    assert_eq!(Form::tailnet().input(menu), Action::None);
+    assert_eq!(Form::default().input(menu), Action::None);
+    let sign_out = tap(240, 480);
     let mut f = Form::tailnet();
     f.persistent_tailnet = true;
     f.can_save_passwords = true;
@@ -690,18 +693,26 @@ fn tailnet_sign_out_requires_confirmation_and_keeps_saved_settings() {
         ["demo", "password", "https://reader", "user", "fixture"],
         true
     ));
-    assert_eq!(f.focus, CHECK);
-    advance(&mut f, NEXT);
+    advance(&mut f, NEXT); // Edit setup
+    advance(&mut f, SELECT);
+    for _ in 0..CONNECTION {
+        advance(&mut f, NEXT);
+    }
+    advance(&mut f, SELECT);
+    advance(&mut f, NEXT); // Tailscale -> sign out
     f.draw(&mut frame()).unwrap();
     advance(&mut f, SELECT);
     f.draw(&mut frame()).unwrap();
-    advance(&mut f, SELECT);
+    advance(&mut f, SELECT); // Keep
     assert!(f.signing_out.is_none());
+    advance(&mut f, SELECT);
+    advance(&mut f, NEXT);
     advance(&mut f, SELECT);
     advance(&mut f, NEXT);
     assert_eq!(f.input(SELECT), Action::ForgetTailnet);
     assert!(f.signing_out.is_none());
     advance(&mut f, menu);
+    advance(&mut f, sign_out);
     assert_eq!(f.input(forget), Action::ForgetTailnet);
     assert!(f.save_passwords && f.recalled[1] && f.recalled[4]);
     assert_eq!(f.fields().1, "password");
@@ -709,4 +720,155 @@ fn tailnet_sign_out_requires_confirmation_and_keeps_saved_settings() {
     advance(&mut f, menu);
     assert_eq!(f.input(Event::Sleep), Action::Close);
     assert!(f.signing_out.is_none());
+}
+
+#[test]
+fn server_entry_chooses_the_route_and_rejects_reserved_names_on_direct_only() {
+    for (host, private) in [
+        ("books.example", false),
+        ("books.ts.net.example", false),
+        ("books", true),
+        ("books.tail.ts.net", true),
+    ] {
+        for mut f in [Form::default(), Form::tailnet()] {
+            type_text(&mut f, 2, host);
+            advance(&mut f, DONE);
+            if private && !f.supports_tailnet {
+                assert!(f.edit.is_some() && f.message.is_some());
+                assert!(f.fields().2.is_empty() && !f.uses_tailnet());
+                f.draw(&mut frame()).unwrap();
+                continue;
+            }
+            assert!(f.edit.is_none());
+            assert_eq!(f.uses_tailnet(), private);
+            assert_eq!(f.fields().2, alloc::format!("https://{host}"));
+            advance(&mut f, tap(350, 590));
+            assert!(!f.bookorbit());
+            assert_eq!(f.uses_tailnet(), private);
+        }
+    }
+    for host in [
+        "ts.net",
+        "reader.TS.nEt:443",
+        "x.y.z.ts.net",
+        "xn--a.b.ts.net",
+        "0x12",
+    ] {
+        let origin = alloc::format!("https://{host}");
+        for mut f in [Form::default(), Form::tailnet()] {
+            assert!(!f.restore("demo", &origin, "user", true));
+        }
+    }
+}
+
+#[test]
+fn choosing_a_different_route_requires_a_new_address_and_password() {
+    let mut f = Form::tailnet();
+    f.can_save_passwords = true;
+    let menu = tap(374, 34);
+    assert!(f.recall(
+        ["demo", "password", "https://books.test", "user", "fixture"],
+        false
+    ));
+    advance(&mut f, tap(240, 590));
+    for exit in [tap(240, 704), BACK, tap(240, 260)] {
+        advance(&mut f, menu);
+        assert_eq!(f.input(tap(240, 480)), Action::None); // no persistent sign-in
+        advance(&mut f, exit);
+        assert_eq!(f.fields().4, "fixture");
+        assert!(!f.uses_tailnet());
+    }
+    advance(&mut f, menu);
+    advance(&mut f, tap(240, 360));
+    assert!(f.uses_tailnet() && !f.bookorbit());
+    assert_eq!(f.fields(), ("demo", "password", "", "user", ""));
+    advance(&mut f, tap(364, 708));
+    assert_eq!(f.focus, ORIGIN);
+    type_text(&mut f, 2, "books");
+    advance(&mut f, DONE);
+    advance(&mut f, tap(364, 708));
+    assert_eq!(f.focus, 4);
+    type_text(&mut f, 4, "new");
+    advance(&mut f, DONE);
+    assert_eq!(f.input(tap(364, 708)), Action::Check);
+    advance(&mut f, menu);
+    advance(&mut f, PREV);
+    advance(&mut f, SELECT);
+    assert!(!f.uses_tailnet() && !f.bookorbit());
+    assert_eq!(f.fields(), ("demo", "password", "", "user", ""));
+}
+
+#[test]
+fn invalid_or_cancelled_edits_never_retarget_a_saved_password() {
+    let mut f = Form::tailnet();
+    f.can_save_passwords = true;
+    assert!(f.recall(
+        ["demo", "password", "https://books", "user", "fixture"],
+        true
+    ));
+    advance(&mut f, tap(240, 590));
+    type_text(&mut f, 2, ".ts.net");
+    advance(&mut f, DONE);
+    assert!(f.edit.is_some());
+    assert_eq!(f.input(tap(364, 708)), Action::None);
+    advance(&mut f, BACK);
+    assert!(f.uses_tailnet());
+    assert_eq!(f.fields().2, "https://books");
+    assert_eq!(f.fields().4, "fixture");
+    type_text(&mut f, 2, ".example");
+    advance(&mut f, DONE);
+    assert!(!f.uses_tailnet());
+    assert_eq!(f.fields().2, "https://books.example");
+    assert_eq!(f.fields().4, "");
+    advance(&mut f, tap(364, 708));
+    assert_eq!(f.focus, 4);
+}
+
+#[test]
+fn compact_check_has_no_hidden_setup_targets_or_credential_pixels() {
+    let mut f = Form {
+        can_save_passwords: true,
+        ..Form::default()
+    };
+    let mut a = frame();
+    let mut b = frame();
+    let fields = [
+        "demo",
+        "password",
+        "https://books.example",
+        "user",
+        "fixture",
+    ];
+    assert!(f.recall(fields, true));
+    f.draw(&mut a).unwrap();
+    for tap in [tap(190, 228), tap(190, 498), tap(374, 34), tap(190, 708)] {
+        assert_eq!(f.input(tap), Action::None);
+    }
+    assert_eq!(f.input(tap(364, 708)), Action::Check);
+    assert!(f.recall(["other", "1234567890", fields[2], "another", "x"], false));
+    f.draw(&mut b).unwrap();
+    assert!(a.pixels() == b.pixels());
+    assert_eq!(f.input(SELECT), Action::Check);
+    for exit in [tap(74, 704), BACK, Event::Sleep, SELECT] {
+        let mut saved = Form {
+            can_save_passwords: true,
+            ..Form::default()
+        };
+        assert!(saved.recall(fields, true));
+        if exit == SELECT {
+            advance(&mut saved, PREV);
+        }
+        assert_eq!(saved.input(exit), Action::Close);
+        assert_eq!(saved.fields(), ("", "", "", "", ""));
+    }
+    let long = alloc::format!(
+        "https://{}.{}.{}",
+        "W".repeat(63),
+        "W".repeat(63),
+        "W".repeat(24)
+    );
+    assert_eq!(long.len(), LIMIT[ORIGIN]);
+    assert!(f.recall(["demo", "password", &long, "user", "fixture"], true));
+    f.draw(&mut b).unwrap();
+    assert!(a.pixels() != b.pixels());
 }
