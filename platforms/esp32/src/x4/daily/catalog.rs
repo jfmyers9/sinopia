@@ -7,8 +7,9 @@ use super::{
         screen::{Screen, Target},
     },
 };
+use crate::sdcard::import::Acquisition;
 use alloc::{boxed::Box, string::String, vec::Vec};
-use sinopia_core::Input as Key;
+use sinopia_core::{BookId, Input as Key};
 pub use sinopia_reader::opds::catalog::{Entry, parse};
 use std::io;
 
@@ -31,13 +32,16 @@ enum Mode {
     Waiting(review::Pending, bool),
     List,
     Confirm(usize),
-    Notice(&'static str),
+    Missing(usize),
+    Notice(&'static str, Option<BookId>),
 }
 pub(super) struct Browser {
     mode: Mode,
     form: Option<Box<connect::Form>>,
     entries: Vec<Entry>,
     history: Vec<String>,
+    local: [Option<BookId>; ROWS],
+    acquisition: Option<Acquisition>,
     top: usize,
     focus: usize,
     presented: bool,
@@ -47,6 +51,7 @@ enum Action {
     Redraw,
     Close,
     Get(String, bool),
+    Open(BookId),
 }
 
 impl Browser {
@@ -56,15 +61,37 @@ impl Browser {
     fn count(&self) -> usize {
         self.entries.len().saturating_sub(self.top).min(ROWS)
     }
+    // Bound card reads to the four visible rows. Moving button focus
+    // within a page never scans the shelf or reloads the index.
+    fn identify(&mut self, root: &std::path::Path) {
+        self.local = [None; ROWS];
+        let Some(form) = self.form.as_ref() else {
+            return;
+        };
+        for (slot, item) in self
+            .local
+            .iter_mut()
+            .zip(self.entries.iter().skip(self.top))
+        {
+            if item.epub {
+                *slot = Acquisition::new(form, &item.path).and_then(|key| key.lookup(root));
+            }
+        }
+    }
     fn targets(&self) -> impl Iterator<Item = Target> {
         let list = matches!(self.mode, Mode::List);
         let rows = if list { self.count() } else { 0 };
+        let known = matches!(self.mode, Mode::Confirm(i) if self.local[i-self.top].is_some());
+        let retry = known || matches!(self.mode, Mode::Missing(_));
+        let confirm = matches!(self.mode, Mode::Confirm(_) | Mode::Notice(_, Some(_)));
         (0..rows)
             .map(Target::Row)
             .chain((list && self.top > 0).then_some(Target::Row(4)))
             .chain((list && self.top + ROWS < self.entries.len()).then_some(Target::Row(5)))
-            .chain([Target::Cancel])
-            .chain(matches!(self.mode, Mode::Confirm(_)).then_some(Target::Confirm))
+            .chain((!known).then_some(Target::Cancel))
+            .chain(confirm.then_some(Target::Confirm))
+            .chain(retry.then_some(Target::Reader))
+            .chain(known.then_some(Target::Cancel))
     }
     pub(super) fn present(
         &mut self,
@@ -91,9 +118,13 @@ impl Browser {
                 self.presented = true;
                 return Ok(());
             }
-            Mode::Notice(message) => {
+            Mode::Notice(message, id) => {
                 screen.center(270, 29, message)?;
-                screen.center(338, 25, "Open Library to read it.")?;
+                if id.is_some() {
+                    screen.button(Target::Confirm, "Open", current == Target::Confirm)?;
+                } else {
+                    screen.center(338, 25, "Check Library for this book.")?;
+                }
             }
             Mode::List => {
                 if self.entries.is_empty() {
@@ -103,7 +134,13 @@ impl Browser {
                     screen.row(
                         i,
                         &item.title,
-                        if item.epub { "EPUB" } else { "Open catalog" },
+                        if self.local[i].is_some() {
+                            "On device"
+                        } else if item.epub {
+                            "EPUB"
+                        } else {
+                            "Open catalog"
+                        },
                         current == Target::Row(i),
                     )?;
                 }
@@ -117,14 +154,31 @@ impl Browser {
                     cancel = "Back";
                 }
             }
-            Mode::Confirm(i) => {
-                screen.center(156, 30, "Download this book?")?;
-                screen.passage(290, &self.entries[i].title)?;
-                screen.button(
-                    Target::Confirm,
-                    "Add to Library",
-                    current == Target::Confirm,
+            Mode::Confirm(i) | Mode::Missing(i) => {
+                let known = self.local[i - self.top].is_some();
+                let missing = matches!(self.mode, Mode::Missing(_));
+                screen.center(
+                    156,
+                    30,
+                    if missing {
+                        "Local copy unavailable"
+                    } else if known {
+                        "On device"
+                    } else {
+                        "Download this book?"
+                    },
                 )?;
+                screen.passage(290, &self.entries[i].title)?;
+                if !missing {
+                    screen.button(
+                        Target::Confirm,
+                        if known { "Open" } else { "Add to Library" },
+                        current == Target::Confirm,
+                    )?;
+                }
+                if known || missing {
+                    screen.button(Target::Reader, "Download again", current == Target::Reader)?;
+                }
                 cancel = "Cancel";
             }
         }
@@ -170,10 +224,15 @@ impl Browser {
                     return Action::Get(path, false);
                 }
             }
-            (Mode::Confirm(i), Some(Target::Confirm)) => {
+            (Mode::Notice(_, Some(id)), Some(Target::Confirm)) => return Action::Open(*id),
+            (Mode::Confirm(i), Some(Target::Confirm)) if self.local[*i - self.top].is_some() => {
+                return Action::Open(self.local[*i - self.top].unwrap());
+            }
+            (Mode::Confirm(i), Some(Target::Confirm | Target::Reader))
+            | (Mode::Missing(i), Some(Target::Reader)) => {
                 return Action::Get(core::mem::take(&mut self.entries[*i].path), true);
             }
-            (Mode::Confirm(i), Some(Target::Cancel)) => {
+            (Mode::Confirm(i) | Mode::Missing(i), Some(Target::Cancel)) => {
                 self.focus = *i - self.top;
                 self.mode = Mode::List;
                 return Action::Redraw;
@@ -205,6 +264,8 @@ impl Reader<'_> {
             form: None,
             entries: Vec::new(),
             history,
+            local: [None; ROWS],
+            acquisition: None,
             top: 0,
             focus: 0,
             presented: false,
@@ -230,6 +291,14 @@ impl Reader<'_> {
         let overlay = self.overlay.as_mut().ok_or("missing catalog")?;
         let View::Catalog(browser) = &mut overlay.view else {
             unreachable!()
+        };
+        browser.acquisition = if epub {
+            browser
+                .form
+                .as_ref()
+                .and_then(|form| Acquisition::new(form, &path))
+        } else {
+            None
         };
         browser.entries = Vec::new();
         if !epub {
@@ -297,17 +366,24 @@ impl Reader<'_> {
                     Reply::Feed(form, entries) => {
                         browser.form = Some(form);
                         browser.entries = entries;
+                        browser.identify(self.root);
                         browser.mode = Mode::List;
                     }
                     Reply::Imported | Reply::Duplicate => {
                         self.app
                             .session
                             .refresh_shelf(&mut self.app.frame, &super::LABELS)?;
-                        browser.mode = Mode::Notice(if matches!(result, Reply::Imported) {
-                            "Added to Library"
-                        } else {
-                            "Already downloaded"
-                        });
+                        browser.mode = Mode::Notice(
+                            if matches!(result, Reply::Imported) {
+                                "Added to Library"
+                            } else {
+                                "Already downloaded"
+                            },
+                            browser
+                                .acquisition
+                                .take()
+                                .and_then(|key| key.lookup(self.root)),
+                        );
                     }
                 }
                 return self.redraw(panel);
@@ -318,9 +394,35 @@ impl Reader<'_> {
             }
             return Ok(false);
         }
+        let old_top = browser.top;
         match browser.input(event) {
             Action::Idle => Ok(false),
-            Action::Redraw => self.redraw(panel),
+            Action::Redraw => {
+                if browser.top != old_top {
+                    browser.identify(self.root);
+                }
+                self.redraw(panel)
+            }
+            Action::Open(id) => {
+                if self
+                    .app
+                    .session
+                    .open_download(id, &mut overlay.frame, panel, self.battery)?
+                {
+                    core::mem::swap(&mut self.app.frame, &mut overlay.frame);
+                    self.app.state = super::State::Awake;
+                    self.overlay = None;
+                    return Ok(false);
+                }
+                browser.focus = 0;
+                if let Mode::Confirm(i) = browser.mode {
+                    browser.local[i - browser.top] = None;
+                    browser.mode = Mode::Missing(i);
+                } else {
+                    browser.mode = Mode::Notice("Local copy unavailable", None);
+                }
+                self.redraw(panel)
+            }
             Action::Close => self.home(panel, host),
             Action::Get(path, epub) => self.fetch_catalog(panel, host, event, path, epub),
         }

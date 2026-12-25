@@ -6,6 +6,7 @@ use std::{fs, path::Path};
 #[derive(Default)]
 struct Station {
     pending: Option<Box<connect::Form>>,
+    sample: bool,
     starts: usize,
     cancels: usize,
 }
@@ -52,7 +53,19 @@ impl Reviewer for Station {
         Ok(())
     }
     fn poll_catalog(&mut self) -> Option<Reply> {
-        Some(Reply::Feed(self.pending.take().unwrap(), Vec::new()))
+        let mut form = self.pending.take().unwrap();
+        let mut entries = Vec::new();
+        if self.sample {
+            assert!(form.restore("demo", "https://reader.example", "fixture", true));
+            for number in [9, 8] {
+                entries.push(Entry {
+                    title: "Same title".into(),
+                    path: std::format!("{ROOT}/{number}/download"),
+                    epub: true,
+                });
+            }
+        }
+        Some(Reply::Feed(form, entries))
     }
     fn cancel(&mut self) {
         self.cancels += 1;
@@ -106,4 +119,136 @@ fn failed_catalog_refresh_retires_controls_and_keeps_empty_home_reachable() {
     }
     drop(reader);
     fs::remove_dir(root).unwrap();
+}
+
+const CHOOSE: Event = Event::Button(Button::Middle);
+const NEXT: Event = Event::Button(Button::Page(Key::Next));
+
+fn feed(reader: &mut Reader<'_>, panel: &mut Panel, host: &mut Station) {
+    reader.open_setup(panel, host, true).unwrap();
+    reader.browse(panel, host, CHOOSE).unwrap();
+    reader
+        .step(panel, Input::Reader(Event::Poll), host)
+        .unwrap();
+}
+
+fn known_copy(root: &Path) -> std::path::PathBuf {
+    use crate::sdcard::import::Download;
+    let mut form = connect::Form::default();
+    assert!(form.restore("demo", "https://reader.example", "fixture", true));
+    let key = Acquisition::new(&form, "/api/v1/opds/8/download").unwrap();
+    let mut staging = Download::start(root).unwrap();
+    staging
+        .append(include_bytes!(
+            "../../../../../../examples/the-tide-clock.epub"
+        ))
+        .unwrap();
+    staging.finish_catalog(Some(key), || false).unwrap()
+}
+
+fn browser<'a>(reader: &'a Reader<'_>) -> &'a Browser {
+    let View::Catalog(browser) = &reader.overlay.as_ref().unwrap().view else {
+        panic!()
+    };
+    browser
+}
+
+#[test]
+fn on_device_opens_without_download_preserves_focus_and_resumes_after_restart() {
+    let root = std::env::temp_dir().join(std::format!("sinopia-opds-open-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let path = known_copy(&root);
+    let mut host = Station {
+        sample: true,
+        ..Station::default()
+    };
+    let mut panel = Panel::default();
+    let mut reader = Reader::open(&root, &mut host).unwrap();
+    reader.start(&mut panel).unwrap();
+    feed(&mut reader, &mut panel, &mut host);
+    let state = browser(&reader);
+    assert!(state.local[0].is_none()); // Identical title, distinct acquisition.
+    let id = state.local[1].unwrap();
+    for event in [NEXT, CHOOSE, Event::Button(Button::HoldMiddle)] {
+        reader
+            .step(&mut panel, Input::Reader(event), &mut host)
+            .unwrap();
+    }
+    assert_eq!(browser(&reader).focus, 1);
+    for event in [CHOOSE, CHOOSE, NEXT] {
+        reader
+            .step(&mut panel, Input::Reader(event), &mut host)
+            .unwrap();
+    }
+    assert_eq!(host.starts, 1);
+    assert!(reader.reading());
+    assert_eq!(reader.app().session().path(), Some(path.as_path()));
+    let passage = reader.app().session().displayed().unwrap();
+    let saved = root.join(std::format!("Sinopia/{id}.position"));
+    let bytes = fs::read(&saved).unwrap();
+    let turns = reader.app().session().tools().totals().turns;
+    drop(reader);
+    let mut reader = Reader::open(&root, &mut host).unwrap();
+    reader.start(&mut panel).unwrap();
+    assert_eq!(reader.app().session().displayed(), Some(passage));
+    feed(&mut reader, &mut panel, &mut host);
+    for y in [230, 544] {
+        reader
+            .step(
+                &mut panel,
+                Input::Reader(Event::Touch(Gesture::Tap(240, y))),
+                &mut host,
+            )
+            .unwrap();
+    }
+    assert!(reader.reading());
+    assert_eq!(host.starts, 2);
+    assert_eq!(reader.app().session().displayed(), Some(passage));
+    assert_eq!(reader.app().session().tools().totals().turns, turns);
+    assert_eq!(fs::read(&saved).unwrap(), bytes);
+    drop(reader);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn deleted_after_confirmation_cannot_open_or_trigger_download_on_repeated_tap() {
+    let root =
+        std::env::temp_dir().join(std::format!("sinopia-opds-delete-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let path = known_copy(&root);
+    let mut host = Station {
+        sample: true,
+        ..Station::default()
+    };
+    let mut panel = Panel::default();
+    let mut reader = Reader::open(&root, &mut host).unwrap();
+    reader.start(&mut panel).unwrap();
+    feed(&mut reader, &mut panel, &mut host);
+    for event in [NEXT, CHOOSE] {
+        reader
+            .step(&mut panel, Input::Reader(event), &mut host)
+            .unwrap();
+    }
+    assert!(browser(&reader).local[1].is_some());
+    let before = reader.app().session().displayed();
+    fs::remove_file(path).unwrap();
+    for _ in 0..2 {
+        reader
+            .step(
+                &mut panel,
+                Input::Reader(Event::Touch(Gesture::Tap(240, 544))),
+                &mut host,
+            )
+            .unwrap();
+    }
+    assert_eq!(host.starts, 1);
+    assert_eq!(reader.app().session().displayed(), before);
+    assert!(matches!(browser(&reader).mode, Mode::Missing(1)));
+    reader
+        .step(&mut panel, Input::Reader(CHOOSE), &mut host)
+        .unwrap();
+    assert_eq!(browser(&reader).focus, 1);
+    assert_eq!(browser(&reader).local[1], None);
+    drop(reader);
+    fs::remove_dir_all(root).unwrap();
 }

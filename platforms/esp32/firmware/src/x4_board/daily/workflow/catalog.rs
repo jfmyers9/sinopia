@@ -79,12 +79,16 @@ fn empty_card_browse_confirm_restart_offline() {
         assert!(!reader.loading());
         reader.step(&mut panel, SELECT, &mut board).unwrap();
         settle(&mut reader, &mut panel, &mut board);
-        assert_eq!(panel.0, feed);
-        for input in [SELECT, tap(240, 544)] {
+        assert_ne!(panel.0, feed); // On device replaces EPUB.
+        for input in [SELECT, tap(240, 624)] {
+            // Download again.
             reader.step(&mut panel, input, &mut board).unwrap();
         }
         settle(&mut reader, &mut panel, &mut board);
         assert_eq!(fs::read_dir(&books).unwrap().count(), 1);
+        assert_eq!(reader.app().session().displayed(), shown);
+        reader.step(&mut panel, tap(240, 544), &mut board).unwrap(); // Open the duplicate offline.
+        assert!(reader.reading() && board.review.catalog.is_none());
         assert_eq!(reader.app().session().displayed(), shown);
     }
 }
