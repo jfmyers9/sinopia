@@ -24,18 +24,23 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round thirty · X4 Pro connection reuse and memory stability · in progress
+## Round thirty · X4 Pro connection reuse and memory stability · integrated
 
-Start from integrated local main `5419b38`. The [round 29 trial](parity.md#x4-pro-evidence)
+All nine sessions started at `b0b299b` from local main `5419b38`.
+The [round 29 trial](parity.md#x4-pro-evidence)
 measured 79.15 seconds for a confirmed send and a 2,335-byte internal
-heap low point. Keep the initial review detached. Within a confirmed send,
-use one station and one native tunnel for a fresh comparison, at most one
-PUT and a verification GET. Authenticate each HTTPS exchange. Release
-resources before showing a choice or result, including after cancellation
-or an ambiguous write. Never automatically resend.
+heap low point. Integration `cfe5d04` releases the radio while the reader
+decides. A confirmed send shares one Wi-Fi association and, on the native
+build, one Tailscale tunnel across a fresh comparison, at most one PUT and
+a verification GET. Each exchange opens its own verified TLS connection.
+An ambiguous write still requires a fresh manual check.
 
-Round-specific ownership below overrides the usual paths under
-`platforms/esp32/`. All sessions start at this planning commit.
+The firmware now measures each operation independently. The
+[offline results](parity.md#x4-pro-evidence) cover cleanup and memory use
+in specific fixtures. The physical speed and heap targets remain open.
+
+Round-specific ownership under `platforms/esp32/` included the following
+assignments. Integration also owned the native TLS allocator setting.
 
 | Session | Scope and acceptance check |
 | --- | --- |
@@ -50,9 +55,10 @@ Round-specific ownership below overrides the usual paths under
 | Web | `tests/conformance/x4_sync*`. Check repeated X4 and Web handoffs with a synthetic peer, including a changed record. |
 | Integration | Worker memory instrumentation, trace analysis, cross-feature review, build and recovery checks, documentation and local main. |
 
-Verify both direct Wi-Fi and native paths offline. A subsequent device
-trial must measure elapsed time, internal heap and largest block over
-successive sends and check sleep and offline reading after failure.
+**Next physical check.** Run [repeated check and send pairs](../platforms/esp32/x4-networking.md#remaining-physical-measurements)
+on a test book, compare elapsed time and heap headroom with round 29,
+then check sleep and offline reading after an interrupted transfer.
+Use a second client to verify the saved passage before expanding the trial.
 
 ## Round twenty-nine · Bidirectional KOReader sync on X4 Pro · integrated
 
@@ -92,7 +98,7 @@ update. A restored passage returned after sleep and wake. The tester
 turned one page, sent that position to BookOrbit and saw **Server verified**.
 The [measurements](parity.md#x4-pro-evidence) cover one book on USB.
 
-**Next priority.** Reduce the 79-second send and protect internal memory.
+**Follow-up in round 30.** Reduce the 79-second send and protect internal memory.
 The three exchanges each started a new connection. Investigate reusing
 the authorized connection within one confirmed operation. Keep the fresh
 comparison and read-back, verify the destination on each request and

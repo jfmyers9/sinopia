@@ -1,11 +1,10 @@
 # Feature parity by platform
 
-Round thirty in progress · Installed X4 Pro build `1a2be90` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round thirty integrated · Installed X4 Pro build `1a2be90` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
-**Round 30 targets one connection setup per confirmed send.** The offline
-gate checks station and tunnel lifetime, fresh HTTPS verification, one
-write and cleanup across repeated jobs. Physical timing and heap changes
-remain unmeasured. The installed build still uses separate connections.
+**Round 30 passed offline checks for connection reuse.** A confirmed send
+uses one Wi-Fi association and one native tunnel across three fresh HTTPS
+connections. Physical timing and heap changes remain unmeasured.
 
 **Round 29 is installed. Manual sync worked in both directions on one
 physical X4 Pro through BookOrbit and native Tailscale.** The restored
@@ -64,6 +63,43 @@ release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
+**Round 30 · offline integration · `cfe5d04`.** The [firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review/tests.rs)
+released the initial connection before asking for a decision. With a
+synthetic server it used one station, one clock check and three TLS
+sessions per confirmed send. The native path opened one tunnel and
+rechecked the approved name and peer. A changed route, failed TLS close
+or cancellation stopped reuse. After a lost receipt, the next manual
+check read the server without resending.
+
+| Measurement | Earlier | Round 30 | Scope |
+| --- | ---: | ---: | --- |
+| Detached review | 1,500 B | 491 B | [Rust host fixture](../tools/koreader/kosync/HANDOFF.md#memory-during-confirmation) |
+| Live Rust heap at PUT entry | 4,716 B | 758 B | Same fixture, excludes TLS, tunnel, stack and allocator overhead |
+| Peak including EPUB scan | 58,298 B | 57,049 B | Same fixture, one short EPUB |
+
+The [ESP32-S3 emulator](../platforms/esp32/tailnet/README.md) performed
+three TLS exchanges over local interfaces and rejected a mismatched
+hostname. Free internal bytes after each close were 321,743, 321,531
+and 321,323. The largest block stayed at 237,568 bytes and free PSRAM at
+8,385,924 bytes. This short run excludes the physical radio, live tunnel
+and reader. It cannot establish long-run stability or a speedup.
+
+All eight firmware host profiles passed, including 100 direct Wi-Fi
+tests and 115 native tests. Both connected profiles passed 14 release
+review tests with a 48 KiB worker stack. Tests covered failed display
+updates, SD rollback under file-handle pressure, offline lookup, reading
+time and repeated Web handoffs against a synthetic service.
+
+All three Xtensa images passed image validation, the font check and an
+offline app-slot replacement and CrossPoint restore rehearsal. The
+`x4-fast` image was 1,934,976 bytes, `x4-connected` 2,903,264 bytes and
+`x4-tailnet` 2,950,480 bytes. None was installed.
+
+The [physical trial procedure](../platforms/esp32/x4-networking.md#remaining-physical-measurements)
+measures each operation separately. Round 29 recorded the running heap
+minimum and timed only the connection intervals. Round 30 includes local
+confirmation work under the station lock. Compare like intervals.
+
 **Round 29 · live BookOrbit transfer · `1a2be90`.** The 2,961,808-byte
 `x4-tailnet` image replaced the earlier app in the same slot. The full
 slot, bootloader, partition table and selector verified. The settings
@@ -117,8 +153,8 @@ CrossPoint app-slot recovery rehearsal.
 | `x4-tailnet` | 2,961,808 | Installed, live BookOrbit restore and send verified |
 
 Restore reuses the book frame but temporarily needs another reader and
-EPUB handle. Each HTTPS exchange releases the radio. Publishing therefore
-requires three connections after the initial check. The host measurements
+EPUB handle. In round 29 each HTTPS exchange released the radio. Publishing
+required three connections after the initial check. The host measurements
 exclude the real panel, SD, Wi-Fi, native peer map and TLS buffers.
 
 **Round 28 · persistent sign-in and live BookOrbit · `48f5b8a`.**
@@ -431,7 +467,7 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. A saved passage reopened. Sudden power loss unverified. |
 | Board and recovery | [Eight profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests. Fast, connected and tailnet release images passed the recovery rehearsal. | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
 | [Connected setup](../platforms/esp32/x4-networking.md) | Buffered keyboard bursts, sensitive full refreshes, scan and manual entry, forgotten and damaged profiles, cancelled approval and two-source time fixtures | Loopback DNS and two synthetic time samples. No public time service. | Saved passwords survived reboot. Hardware UTC accepted. Network time bootstrap still unverified. |
-| Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown. Recalled identity still requires a live map. | Identity across restart, local sign-out, storage failure, synthetic MagicDNS, private route guards and TLS hostname rejection. | Authorization survived deep sleep on `48f5b8a` and the update to `1a2be90`. |
+| Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/native.rs) with one tunnel per confirmed send, rejection of changed peers and teardown. Recalled identity still requires a live map. | Identity across restart, local sign-out, storage failure, synthetic MagicDNS, private route guards, three TLS exchanges and hostname rejection. | Authorization survived deep sleep on `48f5b8a` and the update to `1a2be90`. Reuse untested on hardware. |
 | Manual KOReader Sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) restored and published exact progress for both providers, with confirmation and cancellation. | Synthetic GET over local TLS | Live BookOrbit restore, same passage on wake and confirmed send with matching read-back on `1a2be90`. |
 | OPDS acquisition | [Staging tests](../platforms/esp32/src/sdcard/import/tests.rs) on marked disposable cards with bounded reads, cancellation and collision checks | No download | No import. Saves remain under `/Sinopia`. |
 | Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,280 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,752 B main stack free. | At round 25 offline startup, the minimum free heap fell by 78,944 B internally and 140,068 B in PSRAM from baseline. Reader stack had 12,088 B free at the ready checkpoint. This excludes networking and sustained use. Energy unmeasured. |
