@@ -1,4 +1,6 @@
 //! Exercise the same mounted root shelf and presentation boundary as X4.
+mod restore_sync;
+
 #[allow(dead_code)]
 mod card {
     use crate as sinopia_esp32;

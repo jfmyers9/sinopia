@@ -6,6 +6,7 @@ mod checkpoint_tests;
 #[cfg(not(target_os = "espidf"))]
 pub mod import;
 mod library;
+mod sync;
 mod tools;
 mod touch;
 use crate::{
