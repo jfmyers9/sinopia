@@ -102,6 +102,9 @@ def check_package(package, paths):
                 yield f"{edge}: forbidden dependency"
         elif target in LOCAL or target.startswith("sinopia-"):
             yield f"{edge}: use a reviewed local path dependency"
+        elif name == "sinopia-esp32" and target == "allocation-counter":
+            if kind != "dev" or dep.get("target") != 'cfg(not(target_os = "espidf"))':
+                yield f"{edge}: allocation counting belongs only in host tests"
         elif name in EXTERNAL and target not in EXTERNAL[name]:
             yield f"{edge}: unreviewed external dependency of a shared or portable package"
 

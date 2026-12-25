@@ -1563,6 +1563,7 @@ dependencies = [
 name = "sinopia-esp32"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "crc32fast",
  "sinopia-core",
  "sinopia-device",

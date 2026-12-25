@@ -22,6 +22,13 @@ class ArchitectureTests(unittest.TestCase):
         for kind in (None, "build"):
             self.assertTrue(self.check("sinopia", "sinopia-kindle", kind))
 
+    def test_x4_heap_probe_is_host_test_only(self):
+        host = 'cfg(not(target_os = "espidf"))'
+        self.assertFalse(self.check("sinopia-esp32", "allocation-counter", "dev", target=host))
+        self.assertTrue(self.check("sinopia-esp32", "allocation-counter", "dev"))
+        for kind in (None, "build"):
+            self.assertTrue(self.check("sinopia-esp32", "allocation-counter", kind, target=host))
+
     def test_inactive_and_renamed_dependencies_are_checked(self):
         self.assertTrue(self.check("sinopia-reader", "sinopia-web", rename="ui",
                                    optional=True, target='cfg(target_arch = "wasm32")'))
