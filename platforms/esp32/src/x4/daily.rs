@@ -33,8 +33,20 @@ const LABELS: ShelfLabels = ShelfLabels {
     open_error: "Cannot open this book",
 };
 
+/// One explicitly opened USB session. Reads never wait for input.
+/// Replies are short ASCII lines. The host must bound write time.
+pub trait UsbSerial {
+    fn open(&mut self) -> io::Result<()>;
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize>;
+    fn send(&mut self, reply: &[u8]) -> io::Result<()>;
+    fn close(&mut self);
+}
+
 /// Hosts provide peripheral access without sharing device handles with the reader.
 pub trait Host {
+    fn usb(&mut self) -> Option<&mut dyn UsbSerial> {
+        None
+    }
     /// Skip optional artwork when the device cannot comfortably hold a JPEG.
     fn cover_memory_available(&self) -> bool {
         true
@@ -224,6 +236,11 @@ impl<'a> Reader<'a> {
     }
     pub fn levels(&self) -> (u8, u8) {
         self.levels
+    }
+
+    /// Allows the board to poll serial more often than ordinary input.
+    pub fn usb_active(&self) -> bool {
+        false
     }
 
     pub fn loading(&self) -> bool {

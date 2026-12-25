@@ -9,6 +9,8 @@ mod reading_flow;
 #[cfg(all(feature = "window", feature = "networking"))]
 mod services;
 mod typography;
+#[cfg(unix)]
+mod usb;
 #[cfg(feature = "window")]
 mod window;
 
@@ -31,6 +33,7 @@ const DEFAULT_FONT: &[u8] = sinopia_fonts::SERIF;
 
 const HELP: &str = "\
 Sinopia desktop reader
+    install-font FILE [--port DEVICE]   Send one TTF to an X4 Pro over USB (macOS/Linux)
     FILE                                Open a reflowable EPUB or UTF-8 text file
     DIRECTORY                           Browse EPUB and TXT books in a window
     --opds URL DIRECTORY                Browse and import EPUBs (networking feature)
@@ -174,6 +177,13 @@ fn open_screen<'a>(
 
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "install-font") {
+        args.next();
+        #[cfg(unix)]
+        return usb::run(args.collect());
+        #[cfg(not(unix))]
+        return Err("USB font installation requires macOS or Linux".into());
+    }
     if let Some(mode @ ("--opds" | "--opds-device" | "--tailscale-opds" | "--tailscale-device")) =
         args.peek().and_then(|arg| arg.to_str())
     {

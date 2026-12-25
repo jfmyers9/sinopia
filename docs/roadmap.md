@@ -24,6 +24,26 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round 37 · USB device management
+
+Base `a1d666b`. Start with a single TrueType font sent from the desktop
+to the X4 Pro over USB serial. Require an explicit action in Reading
+defaults. Leave storage mounted only on the reader. No serial commands
+while reading, browsing, sleeping or using connected services.
+
+| Owner | Round-specific scope and acceptance |
+| --- | --- |
+| Hardware | ESP-IDF serial adapter and polling in the firmware tree. Bound every read, preserve the console, release resources on exit. Host checks and Xtensa build only. |
+| Networking | Desktop sender and serial transport in `platforms/desktop/src/usb.rs` and submodules. Validate arguments and acknowledgements, handle busy ports, noise, stalls and interrupted sends. |
+| Device typography (Kindle session) | `sinopia-device/src/typography` and its module file. Validate with the boot parser, respect catalog limits, stage and verify without replacing files. Exercise disposable cards. |
+| Integration | Desktop CLI entry, manifests, serial contract, X4 settings and lifecycle, receiver, end-to-end simulator, builds, documentation and merge. |
+
+Exercise the same desktop command and receiver on a virtual connection,
+then reopen the card and apply the face at the saved passage. Test
+cancellation, damage, capacity and restart. Do not use the physical reader
+during development. Leave removal, larger file types and hot reload for
+later work. Keep a single full reader build.
+
 ## Round 36 · Global settings, connectivity and X4 Pro usability
 
 Integrated locally from `49d889a`. The [manual trial feedback](#follow-up-from-the-x4-pro-trial)

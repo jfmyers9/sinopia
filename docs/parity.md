@@ -1,19 +1,23 @@
 # Feature parity by platform
 
-**Round 36 · integrated locally, awaiting device validation.** The
+**[Round 37 · USB font installation](roadmap.md#round-37--usb-device-management) in progress.**
+Desktop sender and X4 Pro receiver under development. No physical transfer
+has been attempted.
+
+**Round 36 · installed on the X4 Pro.** The
 [full X4 Pro app](../platforms/esp32/README.md#physical-x4-pro) puts
 reading defaults, Wi-Fi, Tailscale, OPDS and KOReader Sync in Home →
 Settings. It adds TTFs, book overrides, justification, one Library across
 folders and local opening for recognized OPDS downloads. See the
 [roadmap](roadmap.md#round-36-results) and [validation](#round-36-validation).
-The installed reader still runs the preceding build.
+The physical reader verified the two bundled faces and restoring reading defaults at the same passage. A cover hit a size limit. Live service traffic was not confirmed.
 
 **The X4 Pro passed the Home retest and eight page turns.** The
 [device checklist](x4-trial.md) covers rounds 31–35 and the reading footer.
 The [batch plan](roadmap.md#rounds-3235--x4-pro-batch-before-the-next-device-trial)
 and [test evidence](#x4-pro-evidence) distinguish host checks from physical results.
 
-Installed X4 Pro build `2e0e29f` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Installed X4 Pro build from `a1d666b` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **New in rounds 32–35.** On a connected build, **Home → Browse OPDS books**
 opens a [BookOrbit catalog](../platforms/esp32/x4-networking.md#download-books-from-bookorbit).

@@ -1517,7 +1517,9 @@ version = "0.1.0"
 dependencies = [
  "allocation-counter",
  "base64",
+ "crc32fast",
  "ctrlc",
+ "nix",
  "roxmltree",
  "sinopia-core",
  "sinopia-device",

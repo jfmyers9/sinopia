@@ -32,6 +32,10 @@ url = { version = "2.5", optional = true }
 softbuffer = { version = "0.4.6", optional = true, default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 winit = { version = "0.30.12", optional = true }
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["term", "fs", "poll"] }
+crc32fast = "1.5"
+
 [dev-dependencies]
 sinopia-device.workspace = true
 sinopia-esp32 = { path = "../esp32", features = ["sdcard"] }
