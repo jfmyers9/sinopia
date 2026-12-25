@@ -315,6 +315,16 @@ impl<'a> ReaderScreen<'a> {
         Ok(restored)
     }
 
+    /// Jump directly to a chapter by zero-based index, updating the anchor
+    /// only when the visible passage changes.
+    pub fn jump_to_chapter(&mut self, index: usize) -> Result<bool, EpubError> {
+        let moved = self.reader.go_to_chapter(index)?;
+        if moved {
+            self.anchor = self.reader.position();
+        }
+        Ok(moved)
+    }
+
     /// Target the visible Aa row without intermediate redraws. Route the
     /// returned command through the host's usual save and presentation path.
     pub fn type_touch(&mut self, frame: &Frame, gesture: crate::touch::Gesture) -> Option<Command> {

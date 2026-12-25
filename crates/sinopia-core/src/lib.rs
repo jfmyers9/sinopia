@@ -15,6 +15,7 @@ pub use epub::xpointer;
 pub mod location;
 mod position;
 mod text;
+pub mod toc;
 pub mod touch;
 
 pub use cache::{CacheKey, MAX_CACHE_RECORD, ReaderCache};
