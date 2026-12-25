@@ -966,20 +966,28 @@ fn switch_library_folder_action_and_dropped_paths_update_catalog_and_remembered_
     assert_eq!(app.catalog.selected().unwrap().title, "first.txt");
     assert!(state::load_library_dir(&temp.0.join("settings")).is_none());
 
-    // Open Library options and choose "Switch library folder…" (row 6: 520..568 -> y=544).
+    // Open Library options and choose "Switch library folder…".
+    // Actions::library has 10 rows when `networking` is enabled (SwitchFolder is row 8)
+    // and 8 rows without it (SwitchFolder is row 6).
+    let library_rows = if cfg!(feature = "networking") { 10 } else { 8 };
+    let switch_row = if cfg!(feature = "networking") { 8 } else { 6 };
+    let unit =
+        (frame.width().min(frame.height()) / 20).min(frame.height() / (library_rows * 2 + 5));
+    let first = (frame.height() - (2 * library_rows + 4) * unit) / 2 + 3 * unit;
+    let switch_y = (first + switch_row * 2 * unit + unit) as u16;
     assert_eq!(app.touch(Tap(240, 780), &frame), Change::Opened);
-    assert_eq!(app.touch(Tap(240, 544), &frame), Change::Redraw);
+    assert_eq!(app.touch(Tap(240, switch_y), &frame), Change::Redraw);
     assert!(app.catalog.message.as_ref().unwrap().contains("cancelled"));
     assert!(state::load_library_dir(&temp.0.join("settings")).is_none());
 
     // Unavailable picker hints drag & drop.
     assert_eq!(app.touch(Tap(240, 780), &frame), Change::Opened);
-    assert_eq!(app.touch(Tap(240, 544), &frame), Change::Redraw);
+    assert_eq!(app.touch(Tap(240, switch_y), &frame), Change::Redraw);
     assert!(app.catalog.message.as_ref().unwrap().contains("Drop"));
 
     // Valid folder switches catalog and saves library-v1.
     assert_eq!(app.touch(Tap(240, 780), &frame), Change::Opened);
-    assert_eq!(app.touch(Tap(240, 544), &frame), Change::Redraw);
+    assert_eq!(app.touch(Tap(240, switch_y), &frame), Change::Redraw);
     assert_eq!(
         state::load_library_dir(&temp.0.join("settings")),
         Some(other.clone())

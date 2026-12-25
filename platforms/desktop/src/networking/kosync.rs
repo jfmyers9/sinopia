@@ -221,7 +221,11 @@ mod tests {
         // Unknown routes, uppercase hex, GET with body, or DELETE are always rejected.
         for (method, path, body) in [
             ("GET", "/users/create", Vec::new()),
-            ("GET", "/syncs/progress/0123456789ABCDEF0123456789abcdef", Vec::new()),
+            (
+                "GET",
+                "/syncs/progress/0123456789ABCDEF0123456789abcdef",
+                Vec::new(),
+            ),
             ("GET", "/syncs/progress/short", Vec::new()),
             ("GET", "/users/auth", b"extra".to_vec()),
             ("DELETE", "/syncs/progress", Vec::new()),

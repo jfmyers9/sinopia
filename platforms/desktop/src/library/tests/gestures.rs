@@ -53,7 +53,7 @@ fn hold_targets_a_book_and_actions_cannot_leak_through_to_the_shelf() {
         assert!(app.menu_open() && app.reader.is_none());
     }
     assert_eq!(app.shortcut(Shortcut::Rescan, &frame), Change::None);
-    // EPUB Actions::book has 5 rows when `networking` is enabled ("Sync progress…"),
+    // EPUB Actions::book has 5 rows when `networking` is enabled ("KOReader sync…"),
     // or 4 rows without it. Compute row center y directly from list_row geometry.
     let row_y = |count: usize, row: usize| -> u16 {
         let unit = (frame.width().min(frame.height()) / 20).min(frame.height() / (count * 2 + 5));
@@ -61,7 +61,7 @@ fn hold_targets_a_book_and_actions_cannot_leak_through_to_the_shelf() {
         (first + row * 2 * unit + unit) as u16
     };
     let epub_rows = if cfg!(feature = "networking") { 5 } else { 4 };
-    let library_rows = if cfg!(feature = "networking") { 9 } else { 8 };
+    let library_rows = if cfg!(feature = "networking") { 10 } else { 8 };
 
     assert_eq!(
         app.touch(Tap(240, row_y(epub_rows, 1)), &frame),
@@ -104,7 +104,7 @@ fn options_pause_scans_and_isolate_search_and_statistics() {
         let first = (frame.height() - (2 * count + 4) * unit) / 2 + 3 * unit;
         (first + row * 2 * unit + unit) as u16
     };
-    let library_rows = if cfg!(feature = "networking") { 9 } else { 8 };
+    let library_rows = if cfg!(feature = "networking") { 10 } else { 8 };
     assert!(app.advance());
     assert_eq!(app.touch(Tap(240, 780), &frame), Change::Opened);
     assert!(!app.advance());
