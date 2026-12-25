@@ -397,3 +397,5 @@ fn catalog_can_reuse_the_network_but_never_the_sync_account() {
     assert!(!path.exists());
     assert_eq!(fs::read(card.file()).unwrap(), bytes);
 }
+
+mod wifi_store;
