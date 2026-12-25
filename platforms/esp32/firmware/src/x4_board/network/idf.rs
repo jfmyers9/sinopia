@@ -158,7 +158,7 @@ pub(super) fn run<T>(
 }
 
 #[cfg(not(feature = "x4-tailnet"))]
-pub(super) fn get(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> {
+pub(super) fn send(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> {
     let host = CString::new(target.host).map_err(|_| Error::Offline)?;
     let address = dns::resolve(&host, budget)?;
     let mut socket = tls::Socket::connect(address, &host, target.port, budget)?;
