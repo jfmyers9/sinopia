@@ -1,6 +1,11 @@
 # Feature parity by platform
 
-Round thirty integrated · Installed X4 Pro build `cfe5d04` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round thirty-one in progress · Installed X4 Pro build `cfe5d04` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+
+**Round 31 targets a simpler manual sync flow and optional Tailscale.**
+The installed build still chooses its connection at build time.
+The offline gate covers saved profiles, exact passage choices and both
+routes in one reader, including refusal to fall back after a private failure.
 
 **Round 30 is installed.** On one X4 Pro, three confirmed BookOrbit sends
 each reused a single Wi-Fi association and Tailscale tunnel. The median

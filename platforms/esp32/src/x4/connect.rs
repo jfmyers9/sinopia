@@ -134,6 +134,11 @@ impl Form {
         }
     }
 
+    /// Route chosen for this server. Never infer a fallback from an I/O error.
+    pub fn uses_tailnet(&self) -> bool {
+        self.tailnet && parse_tailnet(self.fields().2).is_some()
+    }
+
     pub fn bookorbit(&self) -> bool {
         !self.standard
     }

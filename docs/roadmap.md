@@ -24,6 +24,29 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round thirty-one · X4 Pro sync choices and optional Tailscale · in progress
+
+Start from integrated local main `1faee3d`. Keep sync manual. With a
+saved account, make checking progress the primary action and keep setup
+out of the way. Show the two passages, make buttons distinct from text
+and confirm which save will change. Preserve the existing BookOrbit
+timestamp policy, fresh comparison, single write and verified read-back.
+
+The three specialists below start together at the planning commit.
+Paths are relative to `platforms/esp32/` unless otherwise noted.
+
+| Session | Ownership and acceptance |
+| --- | --- |
+| Reader Experience | `src/x4/daily/transfer*` and `src/x4/daily/review*`. Present the choice and result screens, separate buttons from information and guard duplicate input, cancellation and failed refresh. |
+| Hardware | `src/x4/connect*` and `src/x4/profile*`. Simplify setup and returning-user controls. Show the connection choice independently of server type. Preserve saved credentials and sign-out. |
+| Networking | Firmware `x4_board/network*` and `daily/review*`. Choose direct or private transport per form in one native-capable image, bind confirmation to that route and reject fallback. Test both providers and cleanup. |
+| Integration | Route and passage interfaces, standalone KOSync accessors, daily router, firmware workflow and external tests, visual review, build, recovery rehearsal and docs. |
+
+The native-capable build must work without Tailscale enrollment for
+direct servers. A private address must never reach public DNS. Keep
+direct-only and offline images independent. Check with synthetic peers
+before a separately authorized hardware trial.
+
 ## Round thirty · X4 Pro connection reuse and memory stability · integrated
 
 All nine sessions started at `b0b299b` from local main `5419b38`.
