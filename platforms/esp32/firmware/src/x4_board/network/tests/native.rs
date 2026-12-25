@@ -3,7 +3,7 @@
 use super::*;
 use crate::x4_board::network::{
     native::{APPROVAL, Native},
-    tunnel::Pin,
+    tunnel::Provider,
 };
 use std::{
     cell::RefCell,
@@ -24,6 +24,8 @@ enum Fault {
     None,
     Open,
     Denied,
+    Missing,
+    WrongName,
     Connect,
     Unverified,
     Expired,
@@ -58,7 +60,13 @@ fn setup(fault: Fault) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn sinopia_ml_open(peer: u32) -> *mut c_void {
+unsafe extern "C" fn sinopia_ml_open(name: *const c_char) -> *mut c_void {
+    // SAFETY: NUL-terminated query from Native::resolve.
+    let peer = match unsafe { CStr::from_ptr(name) }.to_bytes() {
+        b"reader" | b"reader.fixture.ts.net" => u32::from(DEMO),
+        b"Books.fixture.ts.net" | b"Books" => u32::from(PEER),
+        _ => return ptr::null_mut(),
+    };
     SCRIPT.with_borrow_mut(|s| {
         if peer == u32::from(DEMO) {
             // Daily review uses a fresh worker thread and the bundled EPUB.
@@ -104,6 +112,23 @@ unsafe extern "C" fn sinopia_ml_poll(_: *mut c_void, url: *mut c_char, cap: usiz
         // SAFETY: Poll supplies cap writable bytes, distinct from the script.
         unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), url.cast(), bytes.len()) };
         1
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sinopia_ml_resolve(_: *mut c_void, out: *mut c_char, cap: usize) -> u32 {
+    SCRIPT.with_borrow(|s| {
+        let ip = s.opened[0];
+        let name: &[u8] = match s.fault {
+            Fault::Missing => return 0,
+            Fault::WrongName => b"other.fixture.ts.net\0",
+            _ if ip == u32::from(DEMO) => b"reader.fixture.ts.net\0",
+            _ => b"Books.fixture.ts.net\0",
+        };
+        assert!(name.len() <= cap);
+        // SAFETY: Checked against the exclusive output capacity.
+        unsafe { ptr::copy_nonoverlapping(name.as_ptr(), out.cast(), name.len()) };
+        ip
     })
 }
 
@@ -192,7 +217,14 @@ extern "C" fn sinopia_ml_close(_: *mut c_void) -> c_int {
 }
 
 fn run(cancel: &dyn Fn() -> bool, login: &dyn Fn(&str)) -> Result<Response> {
-    fetch_tailnet("test", "wifi-only", ORIGIN, PEER, request(), cancel, login)
+    fetch_tailnet(
+        "test",
+        "wifi-only",
+        ORIGIN,
+        request(),
+        &Budget::new(cancel),
+        login,
+    )
 }
 
 fn released() {
@@ -272,19 +304,15 @@ fn approval_timeout_uses_a_separate_budget_and_clears_the_screen() {
             budget.deadline.set(Instant::now());
         }
     };
-    let pin = Pin {
-        origin: ORIGIN,
-        address: PEER,
-        expires: SystemTime::now() + APPROVAL,
-    };
-    let result = pin.fetch(
-        &mut Native::new(&budget, &login),
-        "test",
-        "password",
-        ORIGIN,
-        request(),
-        &budget,
-    );
+    let result = backend::run("test", "password", &budget, || {
+        let mut provider = Native::new(&budget, &login);
+        let mut out = [0; 254];
+        let result = provider
+            .resolve("Books.fixture.ts.net", &mut out)
+            .map(|_| ());
+        provider.close()?;
+        result
+    });
     assert_eq!(result.err(), Some(Error::Timeout));
     assert_eq!(shown.into_inner(), [LOGIN, ""]);
     released();
@@ -295,6 +323,8 @@ fn fail_closed_on_open_denial_handshake_expiry_or_stop_timeout() {
     for fault in [
         Fault::Open,
         Fault::Denied,
+        Fault::Missing,
+        Fault::WrongName,
         Fault::Connect,
         Fault::Unverified,
         Fault::Expired,
@@ -355,9 +385,8 @@ fn demo_worker_compares_the_real_saved_passage() {
                 "demo",
                 "password",
                 "https://reader.fixture.ts.net",
-                DEMO,
                 req,
-                &|| false,
+                &Budget::new(&|| false),
                 &|url| self.0.borrow_mut().push(url.to_owned()),
             )
         }

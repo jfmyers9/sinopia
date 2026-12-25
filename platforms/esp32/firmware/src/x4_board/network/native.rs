@@ -9,7 +9,8 @@ use std::{
 };
 
 unsafe extern "C" {
-    fn sinopia_ml_open(peer_host_order: u32) -> *mut c_void;
+    fn sinopia_ml_open(name: *const c_char) -> *mut c_void;
+    fn sinopia_ml_resolve(ctx: *mut c_void, out: *mut c_char, cap: usize) -> u32;
     fn sinopia_ml_poll(ctx: *mut c_void, url: *mut c_char, cap: usize) -> c_int;
     fn sinopia_ml_connect(
         ctx: *mut c_void,
@@ -106,6 +107,38 @@ impl<'a> Native<'a> {
         result
     }
 
+    pub(super) fn resolve<'out>(
+        &mut self,
+        query: &str,
+        out: &'out mut [u8; 254],
+    ) -> Result<(std::net::Ipv4Addr, &'out str)> {
+        self.budget.check()?;
+        if !self.ctx.is_null() || query.len() >= self.name.len() || query.contains('\0') {
+            return Err(Error::Offline);
+        }
+        self.name[..query.len()].copy_from_slice(query.as_bytes());
+        self.name[query.len()] = 0;
+        // SAFETY: The bridge copies the NUL-terminated query before returning.
+        self.ctx = unsafe { sinopia_ml_open(self.name.as_ptr().cast()) };
+        if self.ctx.is_null() {
+            return Err(Error::Offline);
+        }
+        self.enroll()?;
+        self.budget.check()?;
+        self.budget.deadline.set(Instant::now() + Budget::OPERATION);
+        self.budget.stage.set(super::Stage::Peer);
+        // SAFETY: Live context and exclusively borrowed fixed-size output.
+        let ip = unsafe { sinopia_ml_resolve(self.ctx, out.as_mut_ptr().cast(), out.len()) };
+        if ip == 0 {
+            return Err(Error::Offline);
+        }
+        let name = CStr::from_bytes_until_nul(out)
+            .ok()
+            .and_then(|s| s.to_str().ok())
+            .ok_or(Error::Offline)?;
+        Ok((ip.into(), name))
+    }
+
     fn transfer(&self, len: usize, mut poll: impl FnMut() -> c_int) -> Result<usize> {
         loop {
             self.budget.check()?;
@@ -127,21 +160,12 @@ impl<'a> Native<'a> {
 impl Provider for Native<'_> {
     fn connect(&mut self, peer: SocketAddrV4, name: &str, budget: &Budget<'_>) -> Result<()> {
         budget.check()?;
-        if !self.ctx.is_null() || name.len() >= self.name.len() || name.contains('\0') {
+        if self.ctx.is_null() || name.len() >= self.name.len() || name.contains('\0') {
             return Err(Error::Offline);
         }
         self.name[..name.len()].copy_from_slice(name.as_bytes());
         self.name[name.len()] = 0;
         let address = u32::from(*peer.ip());
-        // SAFETY: The peer is a host-order integer. Transfer ownership of
-        // the new context to this worker until the matching close.
-        self.ctx = unsafe { sinopia_ml_open(address) };
-        if self.ctx.is_null() {
-            return Err(Error::Offline);
-        }
-        self.enroll()?;
-        budget.check()?;
-        budget.deadline.set(Instant::now() + Budget::OPERATION);
         loop {
             budget.check()?;
             // SAFETY: Live context, same peer reserved at open, NUL-terminated

@@ -3,10 +3,73 @@
 use super::*;
 use std::cell::Cell;
 
+#[path = "idf/clock.rs"]
+mod clock;
 #[cfg(feature = "x4-tailnet")]
 #[allow(unsafe_code)]
 mod native;
 mod tailnet;
+
+thread_local! {
+    static BAD_TIME: Cell<bool> = const {Cell::new(false)};
+}
+
+pub(super) fn ensure_clock(budget: &Budget<'_>) -> Result<()> {
+    budget.check()?;
+    let (start, _, end) = TRACE.get();
+    assert_eq!(start, end + 1);
+    if BAD_TIME.get() {
+        Err(Error::Timeout)
+    } else {
+        Ok(())
+    }
+}
+
+#[test]
+fn clock_failure_stops_before_tls_or_enrollment() {
+    TRACE.set((0, 0, 0));
+    BAD_TIME.set(true);
+    let budget = Budget::new(&|| false);
+    assert_eq!(
+        fetch("test", "password", ORIGIN, request(), &budget).err(),
+        Some(Error::Timeout)
+    );
+    assert!(budget.stage.get() == Stage::Clock);
+    assert_eq!(TRACE.get(), (1, 0, 1));
+    #[cfg(feature = "x4-tailnet")]
+    {
+        assert_eq!(
+            fetch_tailnet(
+                "test",
+                "password",
+                "https://books",
+                request(),
+                &budget,
+                &|_| panic!()
+            )
+            .err(),
+            Some(Error::Timeout)
+        );
+        assert_eq!(TRACE.get(), (2, 0, 2));
+    }
+    BAD_TIME.set(false);
+}
+
+#[test]
+fn standard_wire_is_separate_from_bookorbit() {
+    let mut req = request();
+    req.url = req.url.replace("/api/v1/koreader/", "/");
+    assert!(target(ORIGIN, &req).is_none());
+    req.headers[0].1 = "application/vnd.koreader.v1+json".into();
+    let mut stream = Fixture::new(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+    http::exchange(
+        &mut stream,
+        &target(ORIGIN, &req).unwrap(),
+        &Budget::new(&|| false),
+    )
+    .unwrap();
+    assert!(stream.sent.starts_with(format!("GET /syncs/progress/{DOC} HTTP/1.1\r\nHost: reader.example:8443\r\nAccept: application/vnd.koreader.v1+json\r\n").as_bytes()));
+}
 
 const ORIGIN: &str = "https://reader.example:8443";
 const DOC: &str = "0123456789abcdef0123456789abcdef";
@@ -221,7 +284,7 @@ fn only_exact_bookorbit_get_can_start_station() {
         "https://-a.b",
         "https://a%2eb.example",
     ] {
-        assert!(fetch("test", "password", bad, request(), &|| false).is_err());
+        assert!(fetch("test", "password", bad, request(), &Budget::new(&|| false)).is_err());
     }
     for n in 0..10 {
         let mut req = request();
@@ -237,12 +300,19 @@ fn only_exact_bookorbit_get_can_start_station() {
             8 => req.url = req.url.replace("127.0.0.1", "localhost"),
             _ => req.url = req.url.replace("progress", "progress/.."),
         }
-        assert!(fetch("test", "password", ORIGIN, req, &|| false).is_err());
+        assert!(fetch("test", "password", ORIGIN, req, &Budget::new(&|| false)).is_err());
     }
     assert!(!valid_clock(UNIX_EPOCH));
     assert!(valid_clock(UNIX_EPOCH + Duration::from_secs(1_800_000_000)));
     assert_eq!(TRACE.get(), (0, 0, 0));
-    let response = fetch("test", "password", ORIGIN, request(), &|| false).unwrap();
+    let response = fetch(
+        "test",
+        "password",
+        ORIGIN,
+        request(),
+        &Budget::new(&|| false),
+    )
+    .unwrap();
     assert_eq!(response.status, 200);
     assert_eq!(response.body, b"{}");
     assert_eq!(TRACE.get(), (1, 1, 1));

@@ -238,7 +238,14 @@ fn no_ordinary_dns_path_for_tailnet_names() {
         "https://a.ts.net:443",
     ] {
         assert_eq!(
-            fetch("test", "password", origin, request(), &|| false).err(),
+            fetch(
+                "test",
+                "password",
+                origin,
+                request(),
+                &Budget::new(&|| false)
+            )
+            .err(),
             Some(Error::Offline)
         );
     }

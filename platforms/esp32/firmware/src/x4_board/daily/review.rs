@@ -41,7 +41,8 @@ impl Approval {
 
 #[derive(Default)]
 pub(super) struct Worker {
-    review: Option<Job<Outcome>>,
+    review: Option<Job<(Outcome, Box<Form>)>>,
+    returned: Option<Box<Form>>,
     scan: Option<Job<Result<Networks, Outcome>>>,
     #[cfg(feature = "x4-tailnet")]
     approval: Arc<Approval>,
@@ -89,10 +90,12 @@ impl Worker {
     }
     fn spawn(
         &mut self,
-        run: impl FnOnce(&AtomicBool) -> Outcome + Send + 'static,
+        form: Box<Form>,
+        run: impl FnOnce(&AtomicBool, &Form) -> Outcome + Send + 'static,
     ) -> Result<(), Outcome> {
         self.ready()?;
-        self.review = Some(Job::start(run)?);
+        self.returned = None;
+        self.review = Some(Job::start(move |stop| (run(stop, &form), form))?);
         Ok(())
     }
 }
@@ -140,7 +143,7 @@ impl Reviewer for Worker {
         let path = path.to_owned();
         #[cfg(feature = "x4-tailnet")]
         let approval = self.approval.clone();
-        self.spawn(move |stop| {
+        self.spawn(form, move |stop, form| {
             let cancel = || stop.load(Ordering::Acquire);
             let (ssid, password, origin, user, key) = form.fields();
             if check == Check::Wifi {
@@ -148,25 +151,33 @@ impl Reviewer for Worker {
                     .map(|_| Outcome::WifiOk)
                     .unwrap_or_else(transport);
             }
-            if cancel() || !utc_seconds(form.utc()).is_some_and(set_clock) {
-                return Outcome::Clock;
-            }
             let Ok(mut file) = File::open(path) else {
                 return Outcome::NoBook;
             };
+            let budget = network::Budget::new(&cancel);
+            let service = if form.bookorbit() {
+                sync::Service::BookOrbit
+            } else {
+                sync::Service::KoSync
+            };
             let sender = Http {
-                #[cfg(feature = "x4-tailnet")]
-                peer: form.peer(),
+                service,
                 #[cfg(feature = "x4-tailnet")]
                 approval: &approval,
                 ssid,
                 password,
                 origin,
-                cancel: &cancel,
+                budget: &budget,
             };
-            classify(sync::compare_at_cancellable(
-                sender, &mut file, position, user, key, cancel,
-            ))
+            let comparison = sync::compare_service_at_cancellable(
+                sender, &mut file, position, service, user, key, cancel,
+            );
+            match budget.stage.get() {
+                network::Stage::Clock => Outcome::Clock,
+                #[cfg(feature = "x4-tailnet")]
+                network::Stage::Peer => Outcome::Peer,
+                network::Stage::Network => classify(comparison),
+            }
         })
     }
 
@@ -174,18 +185,24 @@ impl Reviewer for Worker {
         if !self.review.as_ref()?.handle.is_finished() {
             return None;
         }
-        let result = self
-            .review
-            .take()?
-            .handle
-            .join()
-            .unwrap_or(Outcome::Unavailable);
+        let result = self.review.take()?.handle.join();
         #[cfg(feature = "x4-tailnet")]
         self.approval.clear();
-        Some(result)
+        match result {
+            Ok((outcome, form)) => {
+                self.returned = Some(form);
+                Some(outcome)
+            }
+            Err(_) => Some(Outcome::Unavailable),
+        }
+    }
+
+    fn take_form(&mut self) -> Option<Box<Form>> {
+        self.returned.take()
     }
 
     fn cancel(&mut self) {
+        self.returned = None;
         if let Some(job) = self.scan.take() {
             job.cancel();
         }
@@ -204,30 +221,31 @@ impl Drop for Worker {
 }
 
 struct Http<'a> {
-    #[cfg(feature = "x4-tailnet")]
-    peer: Option<std::net::Ipv4Addr>,
+    service: sync::Service,
     #[cfg(feature = "x4-tailnet")]
     approval: &'a Approval,
     ssid: &'a str,
     password: &'a str,
     origin: &'a str,
-    cancel: &'a dyn Fn() -> bool,
+    budget: &'a network::Budget<'a>,
 }
 
 impl Sender for Http<'_> {
     fn send(&mut self, request: Request) -> Result<Response, TransportError> {
+        if sync::progress_request(&request).map(|(service, _)| service) != Some(self.service) {
+            return Err(TransportError::Offline);
+        }
         #[cfg(feature = "x4-tailnet")]
         return network::fetch_tailnet(
             self.ssid,
             self.password,
             self.origin,
-            self.peer.ok_or(TransportError::Offline)?,
             request,
-            self.cancel,
+            self.budget,
             &|link| self.approval.publish(link),
         );
         #[cfg(not(feature = "x4-tailnet"))]
-        network::fetch(self.ssid, self.password, self.origin, request, self.cancel)
+        network::fetch(self.ssid, self.password, self.origin, request, self.budget)
     }
 }
 
@@ -253,89 +271,16 @@ fn classify(result: Result<Comparison, Error>) -> Outcome {
     }
 }
 
-// Interpret YYYYMMDDhhmm strictly as user-confirmed UTC. Never normalize
-// an invalid date or use the server's time to validate its own certificate.
-fn utc_seconds(input: &str) -> Option<i64> {
-    if input.len() != 12 || !input.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let year: i64 = input[..4].parse().ok()?;
-    let month: usize = input[4..6].parse().ok()?;
-    let day: i64 = input[6..8].parse().ok()?;
-    let hour: i64 = input[8..10].parse().ok()?;
-    let minute: i64 = input[10..].parse().ok()?;
-    if !(2024..2100).contains(&year) || hour > 23 || minute > 59 {
-        return None;
-    }
-    // The only century year in 1970..2100 is 2000, a leap year.
-    let months = [
-        31,
-        28 + i64::from(year % 4 == 0),
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    if !(1..=12).contains(&month) || !(1..=months[month - 1]).contains(&day) {
-        return None;
-    }
-    let days =
-        (year - 1970) * 365 + (year - 1969) / 4 + months[..month - 1].iter().sum::<i64>() + day - 1;
-    Some(((days * 24 + hour) * 60 + minute) * 60)
-}
-
-#[cfg(not(test))]
-#[allow(unsafe_code)]
-fn set_clock(seconds: i64) -> bool {
-    let time = esp_idf_sys::timeval {
-        tv_sec: seconds,
-        tv_usec: 0,
-    };
-    // SAFETY: IDF copies the supplied timeval synchronously. No timezone.
-    unsafe { esp_idf_sys::settimeofday(&time, core::ptr::null()) == 0 }
-}
-
-#[cfg(test)]
-fn set_clock(_: i64) -> bool {
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn utc_rejects_impossible_and_untrusted_dates() {
-        assert_eq!(utc_seconds("202401010000"), Some(1_704_067_200));
-        assert_eq!(utc_seconds("202402291230"), Some(1_709_209_800));
-        assert_eq!(utc_seconds("209912312359"), Some(4_102_444_740));
-        for invalid in [
-            "202302281200",
-            "202502291230",
-            "202404310000",
-            "202400010000",
-            "202401000000",
-            "202401012400",
-            "202401012360",
-            "2024-01-01",
-            "210001010000",
-        ] {
-            assert_eq!(utc_seconds(invalid), None);
-        }
-    }
-
     #[test]
     fn cancellation_waits_for_release_and_never_replays_a_stale_reply() {
         let mut worker = Worker::default();
         let released = Arc::new(AtomicBool::new(false));
         let done = Arc::clone(&released);
         worker
-            .spawn(move |stop| {
+            .spawn(Box::default(), move |stop, _| {
                 while !stop.load(Ordering::Acquire) {
                     thread::yield_now()
                 }
@@ -343,12 +288,17 @@ mod tests {
                 Outcome::Same
             })
             .unwrap();
-        assert_eq!(worker.spawn(|_| Outcome::Ahead), Err(Outcome::Busy));
+        assert_eq!(
+            worker.spawn(Box::default(), |_, _| Outcome::Ahead),
+            Err(Outcome::Busy)
+        );
         assert_eq!(worker.poll(), None);
         worker.cancel();
         assert!(released.load(Ordering::Acquire));
         assert_eq!(worker.poll(), None);
-        worker.spawn(|_| Outcome::Behind).unwrap();
+        worker
+            .spawn(Box::default(), |_, _| Outcome::Behind)
+            .unwrap();
         let start = std::time::Instant::now();
         loop {
             if let Some(result) = worker.poll() {

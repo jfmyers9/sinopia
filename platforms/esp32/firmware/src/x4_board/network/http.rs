@@ -21,8 +21,8 @@ pub(super) fn exchange(
     message
         .try_reserve_exact(1024)
         .map_err(|_| Error::TooLarge)?;
-    write!(message, "GET /api/v1/koreader/syncs/progress/{} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nX-Auth-User: {}\r\nX-Auth-Key: {}\r\nConnection: close\r\n\r\n",
-        target.document, target.authority, target.user, target.key).map_err(|_| Error::TooLarge)?;
+    write!(message, "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: {}\r\nX-Auth-User: {}\r\nX-Auth-Key: {}\r\nConnection: close\r\n\r\n",
+        target.path, target.authority, target.accept, target.user, target.key).map_err(|_| Error::TooLarge)?;
     let mut bytes = message.as_bytes();
     while !bytes.is_empty() {
         budget.check()?;

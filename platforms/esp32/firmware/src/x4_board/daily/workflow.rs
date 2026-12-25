@@ -37,7 +37,7 @@ fn tap(x: u16, y: u16) -> Input {
 
 fn enter(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, index: u16, text: &str) {
     let mut press = |input| assert!(!reader.step(panel, input, board).unwrap());
-    let stride = if cfg!(feature = "x4-tailnet") { 76 } else { 90 };
+    let stride = 90;
     press(tap(190, 138 + stride * index));
     if index == 0 {
         assert!(reader.loading());
@@ -54,10 +54,6 @@ fn enter(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, index: u
     }
     let keys = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_";
     for c in text.chars() {
-        if index == 6 && c == '.' {
-            press(tap(126, 568));
-            continue;
-        }
         let i = keys.find(c).unwrap() as u16;
         press(tap(32 + 46 * (i % 10), 326 + 60 * (i / 10)));
     }
@@ -99,12 +95,9 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
         #[cfg(not(feature = "x4-tailnet"))]
         "reader.example",
         #[cfg(feature = "x4-tailnet")]
-        "reader.fixture.ts.net",
+        "reader",
         "fixture",
         "fixture-pass",
-        "202612241200",
-        #[cfg(feature = "x4-tailnet")]
-        "100.98.76.54",
     ]
     .iter()
     .enumerate()
@@ -112,6 +105,18 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
         enter(&mut reader, &mut panel, &mut board, i as u16, text);
     }
     assert!(board.review.review.is_none());
+    // Wi-Fi succeeds without resetting any of the five fields.
+    reader.step(&mut panel, tap(184, 710), &mut board).unwrap();
+    let wifi_start = Instant::now();
+    while reader.loading() {
+        reader
+            .step(&mut panel, Input::Reader(Event::Poll), &mut board)
+            .unwrap();
+        assert!(wifi_start.elapsed() < Duration::from_secs(5));
+        std::thread::yield_now();
+    }
+    assert!(!card.0.join("Sinopia/x4sync.txt").exists());
+    reader.step(&mut panel, tap(70, 590), &mut board).unwrap();
     reader.step(&mut panel, tap(364, 708), &mut board).unwrap();
     assert!(reader.loading());
     let start = Instant::now();
@@ -139,7 +144,7 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
     draw_list(
         &mut result,
         UI_FONT,
-        "BookOrbit",
+        "KOReader Sync",
         &["Server is ahead", "Resume reading"],
         1,
     )
@@ -158,7 +163,16 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
     for input in [tap(240, 400), tap(360, 720)] {
         reader.step(&mut panel, input, &mut board).unwrap();
     }
-    enter(&mut reader, &mut panel, &mut board, 0, "demo");
+    let profile = card.0.join("Sinopia/x4sync.txt");
+    let saved = fs::read_to_string(&profile).unwrap();
+    assert!(saved.contains("demo") && saved.contains("fixture"));
+    assert!(!saved.contains("password") && !saved.contains("fixture-pass"));
+    // A reopened profile needs passwords again. Forget it immediately,
+    // keeping the current SSID available for this last Wi-Fi test.
+    reader.step(&mut panel, tap(184, 710), &mut board).unwrap();
+    assert!(!reader.loading());
+    reader.step(&mut panel, tap(70, 590), &mut board).unwrap();
+    assert!(!profile.exists());
     enter(&mut reader, &mut panel, &mut board, 1, "password");
     reader.step(&mut panel, tap(184, 710), &mut board).unwrap();
     assert!(reader.loading() && board.review.review.is_some());

@@ -1,4 +1,4 @@
-//! One explicit, read-only BookOrbit progress check. No arbitrary URLs,
+//! One explicit, read-only KOReader progress check. No arbitrary URLs,
 //! proxy, redirect, retry or ambient credentials. The worker owns all I/O.
 use sinopia_esp32::x4::connect::Networks;
 use sinopia_kosync::{Request, Response, TransportError as Error};
@@ -18,7 +18,16 @@ mod tunnel;
 
 type Result<T> = std::result::Result<T, Error>;
 
-struct Budget<'a> {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Stage {
+    Network,
+    Clock,
+    #[cfg(feature = "x4-tailnet")]
+    Peer,
+}
+
+pub(super) struct Budget<'a> {
+    pub(super) stage: std::cell::Cell<Stage>,
     deadline: std::cell::Cell<Instant>,
     cancelled: &'a dyn Fn() -> bool,
 }
@@ -26,8 +35,9 @@ struct Budget<'a> {
 impl<'a> Budget<'a> {
     const OPERATION: Duration = Duration::from_secs(40);
 
-    fn new(cancelled: &'a dyn Fn() -> bool) -> Self {
+    pub(super) fn new(cancelled: &'a dyn Fn() -> bool) -> Self {
         Self {
+            stage: std::cell::Cell::new(Stage::Network),
             deadline: std::cell::Cell::new(Instant::now() + Self::OPERATION),
             cancelled,
         }
@@ -48,51 +58,42 @@ struct Target<'a> {
     host: &'a str,
     authority: &'a str,
     port: u16,
+    path: &'a str,
+    accept: &'a str,
+    #[cfg(test)]
     document: &'a str,
     user: &'a str,
     key: &'a str,
 }
 
-fn digest(s: &str) -> bool {
-    s.len() == 32
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-}
-
 fn target<'a>(origin: &'a str, request: &'a Request) -> Option<Target<'a>> {
     let (authority, host, port) = sinopia_esp32::x4::connect::parse_origin(origin)?;
-    let document = request
-        .url
-        .strip_prefix("http://127.0.0.1:1/api/v1/koreader/syncs/progress/")?;
-    let [(accept, json), (username, user), (auth, key)] = request.headers.as_slice() else {
-        return None;
-    };
-    if request.method != "GET"
-        || !request.body.is_empty()
-        || !digest(document)
-        || accept != "accept"
-        || json != "application/json"
-        || username != "x-auth-user"
-        || auth != "x-auth-key"
-        || !digest(key)
-        || user.len() > 256
-        || user.trim().is_empty()
-        || user.chars().any(char::is_control)
-    {
-        return None;
-    }
+    let (_, _document) = sinopia_kosync::progress_request(request)?;
     Some(Target {
         host,
         authority,
         port,
-        document,
-        user,
-        key,
+        // The protocol validator accepts only a canonical read-only GET.
+        path: request.url.strip_prefix("http://127.0.0.1:1")?,
+        accept: &request.headers[0].1,
+        #[cfg(test)]
+        document: _document,
+        user: &request.headers[1].1,
+        key: &request.headers[2].1,
     })
 }
 
-// The caller sets the system clock from confirmed UTC. Reject an unset
-// epoch before starting the radio. Certificate dates are enforced by TLS.
+fn clock(budget: &Budget<'_>) -> Result<()> {
+    budget.stage.set(Stage::Clock);
+    backend::ensure_clock(budget)?;
+    budget.check()?;
+    if !valid_clock(SystemTime::now()) {
+        return Err(Error::Offline);
+    }
+    budget.stage.set(Stage::Network);
+    Ok(())
+}
+
 fn valid_clock(now: SystemTime) -> bool {
     now.duration_since(UNIX_EPOCH)
         .is_ok_and(|d| (1_704_067_200..4_102_444_800).contains(&d.as_secs()))
@@ -162,11 +163,7 @@ use tests as backend;
 
 fn preflight<'a>(origin: &'a str, request: &'a Request, budget: &Budget<'_>) -> Result<Target<'a>> {
     budget.check()?;
-    let target = target(origin, request).ok_or(Error::Offline)?;
-    if !valid_clock(SystemTime::now()) {
-        return Err(Error::Offline);
-    }
-    Ok(target)
+    target(origin, request).ok_or(Error::Offline)
 }
 
 fn tailnet_host(host: &str) -> bool {
@@ -181,41 +178,68 @@ pub(super) fn fetch(
     password: &str,
     origin: &str,
     request: Request,
-    cancelled: &dyn Fn() -> bool,
+    budget: &Budget<'_>,
 ) -> Result<Response> {
-    let budget = Budget::new(cancelled);
-    let target = preflight(origin, &request, &budget)?;
-    // Neither a DNS answer nor a valid public certificate establishes
-    // tailnet membership. Reject these destinations before association.
+    let target = preflight(origin, &request, budget)?;
     if tailnet_host(target.host) {
         return Err(Error::Offline);
     }
-    backend::run(ssid, password, &budget, || backend::get(&target, &budget))
+    backend::run(ssid, password, budget, || {
+        clock(budget)?;
+        backend::get(&target, budget)
+    })
 }
 
-/// One manual comparison. The form pins both the original TLS name and
-/// the address inside the tunnel. Never retry via the ordinary transport.
+/// Resolve only against the authenticated map. Preserve an explicit port
+/// when expanding a short label for TLS and HTTP. No station DNS fallback.
 #[cfg(feature = "x4-tailnet")]
 pub(super) fn fetch_tailnet(
     ssid: &str,
     password: &str,
     origin: &str,
-    peer: std::net::Ipv4Addr,
     request: Request,
-    cancelled: &dyn Fn() -> bool,
+    budget: &Budget<'_>,
     login: &dyn Fn(&str),
 ) -> Result<Response> {
-    let budget = Budget::new(cancelled);
-    let mut provider = native::Native::new(&budget, login);
-    // One-use upper bound. The provider also checks live authorization
-    // throughout the exchange, including each pending stream operation.
-    let expires = SystemTime::now()
-        .checked_add(Budget::OPERATION * 2 + native::APPROVAL)
-        .ok_or(Error::Offline)?;
-    let pin = tunnel::Pin {
-        origin,
-        address: peer,
-        expires,
-    };
-    pin.fetch(&mut provider, ssid, password, origin, request, &budget)
+    use sinopia_esp32::x4::connect::parse_tailnet;
+    use tunnel::Provider;
+    budget.check()?;
+    let (authority, query, _) = parse_tailnet(origin).ok_or(Error::Offline)?;
+    sinopia_kosync::progress_request(&request).ok_or(Error::Offline)?;
+    backend::run(ssid, password, budget, || {
+        clock(budget)?;
+        let mut provider = native::Native::new(budget, login);
+        let result = (|| {
+            let mut buf = [0u8; 254];
+            let (address, name) = provider.resolve(query, &mut buf)?;
+            let mut resolved = String::new();
+            resolved
+                .try_reserve_exact(268)
+                .map_err(|_| Error::TooLarge)?;
+            resolved.push_str("https://");
+            resolved.push_str(name);
+            resolved.push_str(&authority[query.len()..]);
+            let target = preflight(&resolved, &request, budget)?;
+            if !query.eq_ignore_ascii_case(if query.contains('.') {
+                target.host
+            } else {
+                target.host.split('.').next().unwrap_or_default()
+            }) {
+                return Err(Error::Offline);
+            }
+            let pin = tunnel::Pin {
+                origin: &resolved,
+                address,
+                expires: SystemTime::now()
+                    .checked_add(Budget::OPERATION)
+                    .ok_or(Error::Offline)?,
+            };
+            let peer = pin.validate(&target)?;
+            budget.stage.set(Stage::Network);
+            pin.exchange(&mut provider, peer, &target, budget)
+        })();
+        // Always stop the tunnel before releasing the station.
+        provider.close()?;
+        result
+    })
 }

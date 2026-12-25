@@ -1,13 +1,12 @@
 //! One HTTPS exchange through a single pinned tailnet peer. The
 //! provider owns the tunnel, TCP and TLS. No system resolver or TCP dialer
 //! belongs here, even if direct and relay setup both fail.
-use super::{
-    Budget, Error, Request, Response, Result, SystemTime, backend, http, preflight, tailnet_host,
-    valid_clock,
-};
+use super::{Budget, Error, Response, Result, SystemTime, Target, http, tailnet_host, valid_clock};
+#[cfg(test)]
+use super::{Request, backend, preflight};
 use std::net::{Ipv4Addr, SocketAddrV4};
 
-/// Supplied independently of the HTTP request, from the review form.
+/// Supplied independently of the HTTP request, from the authenticated map.
 /// The hostname, port and address must all refer to the same peer.
 pub(super) struct Pin<'a> {
     pub origin: &'a str,
@@ -64,16 +63,7 @@ impl<P: Provider> http::Stream for Pinned<'_, P> {
 }
 
 impl Pin<'_> {
-    pub(super) fn fetch(
-        &self,
-        provider: &mut impl Provider,
-        ssid: &str,
-        password: &str,
-        origin: &str,
-        request: Request,
-        budget: &Budget<'_>,
-    ) -> Result<Response> {
-        let target = preflight(origin, &request, budget)?;
+    pub(super) fn validate(&self, target: &Target<'_>) -> Result<SocketAddrV4> {
         let (_, host, port) =
             sinopia_esp32::x4::connect::parse_origin(self.origin).ok_or(Error::Offline)?;
         // parse_origin already enforces ASCII DNS label syntax and bounds.
@@ -91,24 +81,48 @@ impl Pin<'_> {
         {
             return Err(Error::Offline);
         }
-        let peer = SocketAddrV4::new(self.address, port);
+        Ok(SocketAddrV4::new(self.address, port))
+    }
+
+    pub(super) fn exchange(
+        &self,
+        provider: &mut impl Provider,
+        peer: SocketAddrV4,
+        target: &Target<'_>,
+        budget: &Budget<'_>,
+    ) -> Result<Response> {
+        if SystemTime::now() >= self.expires {
+            return Err(Error::Offline);
+        }
+
+        provider.connect(peer, target.host, budget)?;
+        budget.check()?;
+        let mut stream = Pinned {
+            provider,
+            peer,
+            name: target.host,
+            expires: self.expires,
+        };
+        let response = http::exchange(&mut stream, target, budget)?;
+        stream.check()?;
+        Ok(response)
+    }
+
+    #[cfg(test)]
+    pub(super) fn fetch(
+        &self,
+        provider: &mut impl Provider,
+        ssid: &str,
+        password: &str,
+        origin: &str,
+        request: Request,
+        budget: &Budget<'_>,
+    ) -> Result<Response> {
+        let target = preflight(origin, &request, budget)?;
+        let peer = self.validate(&target)?;
         backend::run(ssid, password, budget, || {
-            if SystemTime::now() >= self.expires {
-                return Err(Error::Offline);
-            }
-            let result = (|| {
-                provider.connect(peer, target.host, budget)?;
-                budget.check()?;
-                let mut stream = Pinned {
-                    provider,
-                    peer,
-                    name: target.host,
-                    expires: self.expires,
-                };
-                let response = http::exchange(&mut stream, &target, budget)?;
-                stream.check()?;
-                Ok(response)
-            })();
+            super::clock(budget)?;
+            let result = self.exchange(provider, peer, &target, budget);
             // Always finish the tunnel before the station. Never return a
             // response if cleanup failed or cancellation raced the final read.
             provider.close()?;
