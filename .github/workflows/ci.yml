@@ -57,7 +57,7 @@ jobs:
           done
           cargo test --locked --release --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-connected --bin sinopia-s3 -- daily::review
           cargo test --locked --release --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-tailnet --bin sinopia-s3 -- daily::review
-          python3 -B -m unittest discover -s platforms/esp32 -p 'test_verify_x4_trace.py'
+          python3 -B -m unittest discover -s platforms/esp32 -p 'test_verify_x4_*.py'
       - run: cargo test --locked -p sinopia-kindle --features filesystem
       - run: python3 platforms/esp32/verify.py
       - run: python3 platforms/kindle/verify.py
