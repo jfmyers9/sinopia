@@ -29,7 +29,7 @@ pub enum Action {
 }
 
 const LABELS: [&str; 5] = [
-    "Wi-Fi name (SSID)",
+    "Wi-Fi network",
     "Wi-Fi password",
     "Sync server",
     "Sync username",

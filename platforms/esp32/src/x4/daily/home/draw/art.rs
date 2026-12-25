@@ -23,21 +23,19 @@ impl Page<'_> {
     }
 
     pub(super) fn tiles(&mut self) -> io::Result<()> {
-        for (x, y, w, h) in [(107, 607, 9, 30), (119, 603, 8, 34), (105, 640, 46, 3)] {
+        for (x, y, w, h) in [(107, 623, 9, 30), (119, 619, 8, 34), (105, 656, 46, 3)] {
             self.bar(x, y, w, h, BLACK);
         }
         for i in 0..30 {
-            self.bar(131 + i / 4, 607 + i, 8, 1, BLACK);
+            self.bar(131 + i / 4, 623 + i, 8, 1, BLACK);
         }
-        for (x, y) in [(343, 609), (362, 623), (348, 637)] {
+        for (x, y) in [(343, 625), (362, 639), (348, 653)] {
             self.bar(331, y - 1, 42, 3, BLACK);
             self.disk(x, y, 6, BLACK);
             self.disk(x, y, 3, WHITE);
         }
-        self.text(128, 665, 28, "Library")?;
-        self.text(128, 693, 20, "Browse books")?;
-        self.text(352, 665, 28, "Settings")?;
-        self.text(352, 693, 19, "Frontlight & battery")
+        self.text(128, 690, 30, "Library")?;
+        self.text(352, 690, 30, "Settings")
     }
 
     pub(super) fn arrow(&mut self, x: usize, y: usize) {

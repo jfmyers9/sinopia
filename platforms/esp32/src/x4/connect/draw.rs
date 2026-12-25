@@ -10,17 +10,16 @@ use std::io;
 pub(super) fn paint(form: &Form, frame: &mut Frame) -> io::Result<()> {
     let mut page = Page::new(frame).map_err(io::Error::other)?;
     if let Some(confirm) = form.signing_out {
-        page.center(240, 110, 34, "Tailscale")?;
-        page.center(240, 202, 23, "This reader remembers approval.")?;
-        page.center(240, 260, 22, "Sign out to remove its local identity.")?;
-        page.center(240, 300, 22, "The next check needs approval.")?;
-        page.center(240, 357, 22, "Saved passwords stay on the card.")?;
+        page.center(240, 120, 36, "Tailscale")?;
+        page.bar(24, 160, 432, 2);
+        page.center(240, 260, 24, "Sign out of Tailscale on this reader?")?;
+        page.center(240, 316, 22, "Saved passwords stay on the card.")?;
         page.button(super::KEEP, "Back", 25, !confirm)?;
         page.button(super::FORGET, "Sign out", 25, confirm)
     } else if let Some(picker) = &form.picker {
         page.networks(picker)
     } else if let Some(editor) = &form.edit {
-        page.editor(form.focus, editor, form.message, form.tailnet)
+        page.editor(form.focus, editor, form.message)
     } else {
         page.summary(form)
     }
@@ -63,8 +62,7 @@ impl<'a> Page<'a> {
         self.center(240, 43, 36, "Tailscale approval")?;
         self.bar(24, 80, 432, 2);
         if let Some(token) = token {
-            self.center(240, 116, 24, "Open on a trusted phone or computer.")?;
-            self.center(240, 153, 22, "Type the lines as one address.")?;
+            self.center(240, 134, 24, "Open on another device")?;
             self.outline(Rect(18, 186, 444, 210));
             // At most five lines. ASCII was validated before any rendering.
             let first = 291 - 16 * token.len().div_ceil(16);
@@ -77,25 +75,21 @@ impl<'a> Page<'a> {
                     core::str::from_utf8(chunk).expect("ASCII"),
                 )?;
             }
-            self.center(240, 574, 28, "Keep this link private.")?;
-            self.center(240, 625, 23, "Only approve the reader you recognize.")?;
-            self.center(240, 663, 23, "Leave this screen open while you sign in.")?;
-            self.center(240, 742, 23, "Waiting for approval…")?;
+            self.center(240, 560, 25, "Waiting for approval…")?;
+            self.center(240, 616, 22, "Keep this link private.")?;
         } else {
-            self.center(240, 192, 28, "Cannot show this approval link.")?;
-            self.center(240, 250, 23, "The address is invalid or too long.")?;
-            self.center(240, 305, 23, "Cancel and start a new check.")?;
+            self.center(240, 240, 28, "Cannot show approval link")?;
+            self.center(240, 294, 23, "Cancel and try again.")?;
         }
-        self.button(CANCEL_LOGIN, "Cancel", 27, true)?;
-        self.center(240, 502, 21, "Hold Previous or Next to cancel")
+        self.button(CANCEL_LOGIN, "Cancel", 27, true)
     }
 
     fn networks(&mut self, picker: &super::scan::Picker) -> io::Result<()> {
         use super::scan::*;
-        self.center(240, 32, 34, "Choose Wi-Fi")?;
-        self.center(240, 68, 21, "2.4 GHz · WPA2 or WPA3 Personal")?;
+        self.center(240, 38, 34, "Choose Wi-Fi")?;
+        self.bar(20, 74, 440, 2);
         if picker.pending {
-            self.center(240, 290, 29, "Searching nearby…")?;
+            self.center(240, 290, 29, "Searching…")?;
         } else if picker.visible().is_empty() {
             self.center(
                 240,
@@ -104,7 +98,7 @@ impl<'a> Page<'a> {
                 if picker.failed {
                     "Wi-Fi scan failed"
                 } else {
-                    "No compatible networks found"
+                    "No networks found"
                 },
             )?;
         } else {
@@ -155,7 +149,7 @@ impl<'a> Page<'a> {
     }
 
     fn summary(&mut self, form: &Form) -> io::Result<()> {
-        self.left(20, 34, 34, "KOReader Sync")?;
+        self.left(20, 36, 34, "KOReader Sync")?;
         if form.persistent_tailnet {
             self.button(
                 target(super::TAILNET),
@@ -163,32 +157,18 @@ impl<'a> Page<'a> {
                 24,
                 form.focus == super::TAILNET,
             )?;
-        } else {
-            self.center(374, 34, 22, "Read-only check")?;
-            self.outline(Rect(288, 12, 172, 44));
         }
-        self.left(
-            21,
-            75,
-            22,
-            if form.persistent_tailnet {
-                "Read-only · Remembers Tailscale login"
-            } else if form.tailnet {
-                "Wi-Fi + Tailscale · Private route only"
-            } else {
-                "Wi-Fi only · Tailscale unavailable"
-            },
-        )?;
+        self.bar(20, 74, 440, 2);
         let hints = [
             if form.discovery {
-                "Find nearby networks"
+                "Select network"
             } else {
-                "Enter network name"
+                "Network name"
             },
-            "8–63 characters",
+            "Password",
             "https://",
-            "Enter username",
-            "Enter password",
+            "Username",
+            "Password",
         ];
         for (i, value) in form.values.iter().enumerate() {
             let area = target(i);
@@ -197,7 +177,7 @@ impl<'a> Page<'a> {
             if value.0.is_empty() {
                 self.left(x + 12, y + h - 22, 25, hints[i])?;
             } else if form.recalled[i] {
-                self.left(x + 12, y + h - 22, 25, "Saved · Tap to replace")?;
+                self.left(x + 12, y + h - 22, 25, "Saved")?;
             } else if secret(i) {
                 self.left(x + 12, y + h - 22, 25, "••••••••")?;
             } else {
@@ -234,7 +214,7 @@ impl<'a> Page<'a> {
                 if form.bookorbit() {
                     "BookOrbit"
                 } else {
-                    "Standard KOSync"
+                    "KOSync"
                 },
             ),
         ] {
@@ -248,20 +228,9 @@ impl<'a> Page<'a> {
                 self.outline(area);
             }
         }
-        self.center(
-            240,
-            649,
-            20,
-            if form.save_passwords {
-                "Save both passwords on SD · Not secure"
-            } else if form.can_save_passwords {
-                "Tap Remember to save both passwords."
-            } else if form.remember() {
-                "Save Wi-Fi name, server, user and provider."
-            } else {
-                "Remember is off · Passwords are never saved."
-            },
-        )?;
+        if form.save_passwords {
+            self.center(240, 649, 20, "Stored on SD · Not encrypted")?;
+        }
         for (i, name) in [
             (CANCEL, "Cancel"),
             (WIFI, "Test Wi-Fi"),
@@ -269,41 +238,23 @@ impl<'a> Page<'a> {
         ] {
             self.button(target(i), name, 23, form.focus == i)?;
         }
-        self.center(
-            240,
-            754,
-            21,
-            form.message
-                .unwrap_or("Page keys move · Hold Next to select"),
-        )?;
-        self.center(240, 782, 21, "Hold Previous to exit setup")
+        if let Some(message) = form.message {
+            self.center(240, 764, 22, message)?;
+        }
+        Ok(())
     }
 
-    fn editor(
-        &mut self,
-        i: usize,
-        edit: &Editor,
-        message: Option<&str>,
-        tailnet: bool,
-    ) -> io::Result<()> {
+    fn editor(&mut self, i: usize, edit: &Editor, message: Option<&str>) -> io::Result<()> {
         let text = edit.draft.text();
         let kb = &edit.keyboard;
 
-        self.left(20, 39, 34, LABELS[i])?;
-        self.center(397, 39, 23, &format!("{} / {}", text.len(), LIMIT[i]))?;
-        let hint = match i {
-            0 => "Enter the exact network name.",
-            1 => "Use 8–63 characters. Case matters.",
-            ORIGIN if tailnet => "Use a short name or device.tailnet.ts.net.",
-            ORIGIN => "Enter the host name and optional port.",
-            3 => "Enter your sync username.",
-            _ => "Enter your sync password.",
-        };
+        self.left(20, 36, 34, LABELS[i])?;
+        self.center(404, 36, 22, &format!("{} / {}", text.len(), LIMIT[i]))?;
         // Up to 40 printable keys and eight editing controls.
         let mut glyph =
             Frame::with_format(40, 40, PixelFormat::Mono1, 200).map_err(io::Error::other)?;
         if secret(i) {
-            self.password(i, edit, hint, message, &mut glyph)?;
+            self.password(edit, message, &mut glyph)?;
         } else if i == ORIGIN && !line(&self.strip, text, 24)?.is_last() {
             // Keep the complete destination visible before committing it.
             // The longest valid origin fits eight lines of 20 ASCII bytes.
@@ -315,44 +266,17 @@ impl<'a> Page<'a> {
                     core::str::from_utf8(chunk).expect("ASCII"),
                 )?;
             }
-            self.center(
-                240,
-                274,
-                21,
-                message.unwrap_or(if tailnet {
-                    "Use a short name or device.tailnet.ts.net."
-                } else {
-                    "Wi-Fi must reach this host directly."
-                }),
-            )?;
-        } else {
-            self.left(20, 86, 22, hint)?;
-            self.outline(Rect(18, 116, 444, 100));
-            if text.is_empty() {
-                self.left(36, 166, 29, "Start typing")?;
-            } else {
-                self.tail(36, 166, text, 28)?;
+            if let Some(message) = message {
+                self.center(240, 274, 21, message)?;
             }
-            let (detail, help) = match i {
-                0 => (
-                    "Test Wi-Fi checks the network only.",
-                    "It needs just the Wi-Fi name and password.",
-                ),
-                ORIGIN if tailnet => (
-                    "Enter a unique device name like reader.",
-                    "The private route uses its full HTTPS name.",
-                ),
-                ORIGIN => (
-                    "Wi-Fi must reach this host directly.",
-                    "Tailscale is unavailable in this build.",
-                ),
-                _ => (
-                    "Compare the two reading positions.",
-                    "Neither saved position will change.",
-                ),
-            };
-            self.center(240, 238, 21, detail)?;
-            self.center(240, 272, 21, message.unwrap_or(help))?;
+        } else {
+            self.outline(Rect(18, 96, 444, 116));
+            if !text.is_empty() {
+                self.tail(36, 154, text, 28)?;
+            }
+            if let Some(message) = message {
+                self.center(240, 252, 22, message)?;
+            }
         }
         for row in 0..keyboard::rows(secret(i)) {
             let count = keyboard::columns(row);
@@ -392,7 +316,7 @@ impl<'a> Page<'a> {
                             "Space",
                             "Del",
                         ][col],
-                        _ => ["Discard edit", "Clear", "Done"][col],
+                        _ => ["Cancel", "Clear", "Done"][col],
                     };
                     self.button(rect, name, 24, selected)?;
                 }
@@ -403,64 +327,25 @@ impl<'a> Page<'a> {
                 self.bar(472, y, 7, h);
             }
         }
-        self.center(
-            240,
-            714,
-            22,
-            if kb.row == keyboard::REVEAL {
-                "Hold Next to toggle visibility"
-            } else if kb.column.is_some() {
-                "Page keys choose a key · Hold Next to type"
-            } else {
-                "Page keys choose a row · Hold Next to select"
-            },
-        )?;
-        self.center(
-            240,
-            758,
-            21,
-            if kb.column.is_some() {
-                "Hold Previous for rows"
-            } else {
-                "Hold Previous to discard this edit"
-            },
-        )
+        Ok(())
     }
 
     fn password(
         &mut self,
-        i: usize,
         edit: &Editor,
-        hint: &str,
         message: Option<&str>,
         glyph: &mut Frame,
     ) -> io::Result<()> {
         let text = edit.draft.text();
-        self.center(
-            240,
-            246,
-            21,
-            if edit.revealed {
-                if text.len() > 63 {
-                    "Last 63 characters · Dots mark spaces"
-                } else {
-                    "Password visible · Dots mark spaces"
-                }
-            } else {
-                hint
-            },
-        )?;
-        self.outline(Rect(18, 129, 444, 94));
-        if text.is_empty() {
-            self.left(36, 176, 29, "Enter password")?;
-        } else if !edit.revealed {
-            self.left(36, 176, 30, &"•".repeat(text.len().min(20)))?;
-        } else {
+        self.outline(Rect(18, 129, 444, 98));
+        if !text.is_empty() && !edit.revealed {
+            self.left(36, 178, 30, &"•".repeat(text.len().min(20)))?;
+        } else if !text.is_empty() {
             // Show whitespace and repeated characters exactly. Borrow
             // individual ASCII glyphs instead of formatting a secret.
             // Three rows of 21 fit the complete longest Wi-Fi passphrase.
             let visible = &text[text.len().saturating_sub(63)..];
-            let first = 176 - 14 * ((visible.len() - 1) / 21);
+            let first = 178 - 14 * ((visible.len() - 1) / 21);
             for (n, byte) in visible.bytes().enumerate() {
                 let label = if byte == b' ' {
                     "·"
@@ -478,16 +363,17 @@ impl<'a> Page<'a> {
                 )?;
             }
         }
-        self.center(
-            240,
-            281,
-            20,
-            message.unwrap_or(if i == 1 {
-                "Test Wi-Fi keeps these fields open."
+        let note = message.or_else(|| {
+            edit.revealed.then_some(if text.len() > 63 {
+                "Last 63 characters · Dots mark spaces"
             } else {
-                "Done returns to setup."
-            }),
-        )
+                "Dots mark spaces"
+            })
+        });
+        if let Some(note) = note {
+            self.center(240, 264, 21, note)?;
+        }
+        Ok(())
     }
 
     fn tail(&mut self, x: usize, y: usize, text: &str, px: u16) -> io::Result<()> {

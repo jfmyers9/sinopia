@@ -137,8 +137,9 @@ fn every_destination_has_visible_ink_and_the_labels_clear_the_chevrons() {
             |left, right, top, bottom| (top..bottom).any(|y| (left..right).any(|x| ink(x, y)));
         if i < 4 {
             assert!(visible(36, 104, row.y, row.y + 104));
-            assert!(visible(118, 400, row.y + 8, row.y + 52));
-            assert!(visible(118, 400, row.y + 56, row.y + 96));
+            assert!(visible(118, 400, row.y + 24, row.y + 80));
+            assert!(!visible(118, 400, row.y + 4, row.y + 20));
+            assert!(!visible(118, 400, row.y + 84, row.y + 100));
             assert!(!visible(400, 418, row.y, row.y + 104));
             assert!(visible(420, 440, row.y, row.y + 104));
         } else if i == 6 {
