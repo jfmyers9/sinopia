@@ -1,5 +1,6 @@
 //! Reading session on a mounted card. The board owns the mount and the display.
 //! Keep the active book while browsing a bounded window of EPUB metadata.
+pub(crate) mod appearance;
 #[cfg(test)]
 mod checkpoint_tests;
 // Keep catalog writes out of the offline firmware. Fixture staging is host-only.
