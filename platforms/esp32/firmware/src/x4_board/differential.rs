@@ -7,7 +7,7 @@ use super::{Bus, Frame, Panel, io};
 mod tests;
 
 // Conservative trial cadence, pending ghosting measurements on this glass.
-const TURNS: u8 = 5;
+const PARTIALS: u8 = 5;
 
 #[derive(Default)]
 pub(super) struct History {
@@ -30,22 +30,30 @@ impl<B: Bus> Panel<B> {
         self.1.remaining = Some(0);
     }
 
-    /// Only for an ordinary turn from a reading page. All other screens
-    /// go through Display::present and therefore request a full refresh.
+    /// Ordinary turns use the same conservative cadence as keyboard edits.
     pub(super) fn present_turn(&mut self, frame: &Frame) -> io::Result<()> {
         self.update(frame, true)
     }
 
-    pub(super) fn update(&mut self, frame: &Frame, turn: bool) -> io::Result<()> {
+    /// Sample the keyboard on the same task, only during long waits. Keep
+    /// the actual panel history (including fault recovery) across the loan.
+    pub(super) fn present_key(&mut self, frame: &Frame, poll: &mut dyn FnMut()) -> io::Result<()> {
+        let mut panel = Panel(Polling(&mut self.0, poll), std::mem::take(&mut self.1));
+        let result = panel.update(frame, true);
+        self.1 = panel.1;
+        result
+    }
+
+    pub(super) fn update(&mut self, frame: &Frame, eligible: bool) -> io::Result<()> {
         let Some(remaining) = self.1.remaining else {
             return self.draw(frame, false);
         };
         // Fail closed before the first fallible operation. DTM1 is only
         // trusted after BUSY, the full copy and power-off all succeeded.
         self.1.remaining = Some(0);
-        let partial = turn && remaining > 0;
+        let partial = eligible && remaining > 0;
         self.draw(frame, partial)?;
-        self.1.remaining = Some(if partial { remaining - 1 } else { TURNS });
+        self.1.remaining = Some(if partial { remaining - 1 } else { PARTIALS });
         Ok(())
     }
 
@@ -65,5 +73,38 @@ impl<B: Bus> Panel<B> {
             self.power(false)?;
         }
         Ok(())
+    }
+}
+
+// Borrow the bus exclusively. Never poll inside SPI transfers or the short
+// BUSY assertion loop. The original monotonic deadlines still apply.
+struct Polling<'a, B>(&'a mut B, &'a mut dyn FnMut());
+
+impl<B: Bus> Bus for Polling<'_, B> {
+    fn reset(&mut self, high: u32, low: u32, settle: u32) -> io::Result<()> {
+        self.0.reset(high, low, settle)
+    }
+
+    fn read(&mut self, command: u8, bytes: &mut [u8]) -> io::Result<()> {
+        self.0.read(command, bytes)
+    }
+
+    fn write(&mut self, data: bool, bytes: &[u8]) -> io::Result<()> {
+        self.0.write(data, bytes)
+    }
+
+    fn busy(&self) -> bool {
+        self.0.busy()
+    }
+
+    fn delay(&mut self, ms: u32) {
+        self.0.delay(ms);
+        if ms >= 10 {
+            (self.1)();
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.0.now_ms()
     }
 }
