@@ -252,6 +252,17 @@ pub struct Client<S> {
     pub(super) device_id: String,
 }
 
+// Detached reviews keep the account and publishing identity, never a
+// sender or the reusable authentication key. The host pins the HTTPS origin.
+#[derive(PartialEq, Eq)]
+pub(super) struct Identity {
+    service: Service,
+    base: String,
+    username: String,
+    device: String,
+    device_id: String,
+}
+
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Remote {
     pub document: String,
@@ -273,6 +284,16 @@ fn valid_field(s: &str) -> bool {
 }
 
 impl<S: Sender> Client<S> {
+    pub(super) fn identity(&self) -> Identity {
+        Identity {
+            service: self.service,
+            base: self.base.clone(),
+            username: self.headers[1].1.clone(),
+            device: self.device.clone(),
+            device_id: self.device_id.clone(),
+        }
+    }
+
     pub fn loopback(
         sender: S,
         port: u16,

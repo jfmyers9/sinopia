@@ -21,6 +21,19 @@ pub enum Comparison {
     Unmapped,
 }
 
+impl Comparison {
+    pub(super) fn exact(local: ReadingPosition, remote: ReadingPosition) -> Self {
+        let (Some(here), Some(there)) = (local.chapter, remote.chapter) else {
+            return Self::Unmapped;
+        };
+        match (there, remote.byte_offset).cmp(&(here, local.byte_offset)) {
+            Ordering::Equal => Self::Same,
+            Ordering::Greater => Self::Ahead,
+            Ordering::Less => Self::Behind,
+        }
+    }
+}
+
 /// Adapt a dedicated seekable file to synchronous EPUB reads. Reads move
 /// the cursor. The core's bounded adapters split these requests into sectors.
 pub struct FileSource<F>(pub RefCell<F>);
@@ -160,7 +173,7 @@ fn compare(
         collected_chapter_bytes: 0,
         ..EpubLimits::embedded()
     };
-    let chapter = position.chapter.ok_or(Error::InvalidLocal)?;
+    position.chapter.ok_or(Error::InvalidLocal)?;
     // Keep only the two independent keys across interactive enrollment.
     // Reopen metadata and verify the local chapter CRC and scalar boundary
     // on both sides of the wait, without retaining decoder windows.
@@ -188,14 +201,5 @@ fn compare(
     else {
         return Ok(Comparison::Unmapped);
     };
-    let Some(remote_chapter) = remote.chapter else {
-        return Ok(Comparison::Unmapped);
-    };
-    Ok(
-        match (remote_chapter, remote.byte_offset).cmp(&(chapter, position.byte_offset)) {
-            Ordering::Equal => Comparison::Same,
-            Ordering::Greater => Comparison::Ahead,
-            Ordering::Less => Comparison::Behind,
-        },
-    )
+    Ok(Comparison::exact(position, remote))
 }

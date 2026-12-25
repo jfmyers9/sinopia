@@ -5,16 +5,19 @@ use super::{BOOK, Card, Fake, LOCAL, REMOTE, Reply, record, response, sample};
 use serde_json::{Value, json};
 use sinopia_core::{BookId, Publication, ReadingPosition};
 use sinopia_kosync::{
-    Client, Error, Request, Sender, Service, TransportError,
+    Client, Comparison, Error, FileSource, Request, Sender, Service, TransportError,
     manual::{
         Anchor,
         Confirmation::*,
-        Outcome,
+        Outcome, Pending,
         TransferError::{Rejected, Unverified},
     },
     progress_put, progress_request,
 };
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    io::Cursor,
+};
 
 fn anchor() -> Anchor {
     Anchor {
@@ -46,6 +49,152 @@ fn client(fake: &mut Fake, service: Service) -> Client<&mut Fake> {
         "local",
     )
     .unwrap()
+}
+
+// The original sender, client and file are gone before the next job.
+fn detach(service: Service, reply: Reply) -> Pending {
+    let mut fake = Fake::default();
+    fake.replies.push_back(reply);
+    let source = FileSource(RefCell::new(Cursor::new(BOOK)));
+    let pending = client(&mut fake, service)
+        .manual_at(&source, anchor(), || false)
+        .unwrap()
+        .detach();
+    assert_eq!(fake.methods(), ["GET"]);
+    pending
+}
+
+#[test]
+fn detached_review_compares_spine_order_and_restores_after_reconnect() {
+    fn job<T: Send + 'static>() {}
+    job::<Pending>();
+    let here = anchor();
+    for service in [Service::KoSync, Service::BookOrbit] {
+        let later = "/body[1]/DocFragment[3]/body[1]/p[5]/text()[1].34";
+        assert_eq!(
+            detach(service, record(later, 1)).comparison(),
+            Comparison::Ahead
+        );
+        let same = detach(service, record(LOCAL, 1));
+        assert_eq!(same.comparison(), Comparison::Same);
+        let mut fake = Fake::default();
+        let source = FileSource(RefCell::new(Cursor::new(BOOK)));
+        assert_eq!(
+            same.confirm(
+                &mut client(&mut fake, service),
+                Publish,
+                &source,
+                || Some(here),
+                || false
+            ),
+            Ok(Outcome::Unchanged)
+        );
+        assert!(fake.sent.is_empty());
+        let pending = detach(service, record(REMOTE, 999));
+        assert_eq!(pending.comparison(), Comparison::Behind);
+        fake.replies.push_back(record(REMOTE, 999));
+        assert_eq!(
+            pending.confirm(
+                &mut client(&mut fake, service),
+                Restore,
+                &source,
+                || Some(here),
+                || false
+            ),
+            Ok(Outcome::RestoreCandidate {
+                target: ReadingPosition {
+                    chapter: Some(0),
+                    byte_offset: 54
+                },
+                previous: here.position
+            })
+        );
+        assert_eq!(fake.methods(), ["GET"]);
+    }
+}
+
+#[test]
+fn detached_confirmation_rejects_a_different_client_before_io() {
+    let mut fake = Fake::default();
+    for (service, port, user, id) in [
+        (Service::KoSync, 1, "fixture", "local"),
+        (Service::BookOrbit, 1, "other", "local"),
+        (Service::BookOrbit, 8787, "fixture", "local"),
+        (Service::BookOrbit, 1, "fixture", "other"),
+    ] {
+        let pending = detach(Service::BookOrbit, record(REMOTE, 10));
+        let mut fresh = Client::loopback(
+            &mut fake,
+            port,
+            service,
+            user,
+            "fixture-pass",
+            "Sinopia",
+            id,
+        )
+        .unwrap();
+        assert_eq!(
+            pending.confirm(
+                &mut fresh,
+                Publish,
+                &Card::tide(),
+                || panic!("wrong client"),
+                || false
+            ),
+            Err(Rejected(Error::Changed))
+        );
+    }
+    assert!(fake.sent.is_empty());
+}
+
+#[test]
+fn detached_confirmation_rechecks_both_sides_and_never_retries_a_put() {
+    let here = anchor();
+    for service in [Service::KoSync, Service::BookOrbit] {
+        let pending = || detach(service, record(REMOTE, 10));
+        let mut fake = Fake::default();
+        let mut fresh = client(&mut fake, service);
+        assert_eq!(
+            pending().confirm(&mut fresh, Publish, &Card::tide(), || None, || false),
+            Err(Rejected(Error::Changed))
+        );
+        assert_eq!(
+            pending().confirm(&mut fresh, Publish, &Card::tide(), || Some(here), || true),
+            Err(Rejected(Error::Transport(TransportError::Cancelled)))
+        );
+        let mut replaced = BOOK.to_vec();
+        replaced[10] ^= 1;
+        assert_eq!(
+            pending().confirm(
+                &mut fresh,
+                Restore,
+                &replaced.as_slice(),
+                || Some(here),
+                || false
+            ),
+            Err(Rejected(Error::WrongDocument))
+        );
+        assert!(fake.sent.is_empty());
+        fake.replies.extend([
+            record(REMOTE, 11),
+            record(REMOTE, 10),
+            receipt(),
+            record(REMOTE, 123),
+        ]);
+        let publish = |fresh: &mut Client<&mut Fake>| {
+            pending().confirm(fresh, Publish, &Card::tide(), || Some(here), || false)
+        };
+        assert_eq!(
+            publish(&mut client(&mut fake, service)),
+            Err(Rejected(Error::Changed))
+        );
+        assert_eq!(fake.methods(), ["GET"]);
+        assert_eq!(
+            publish(&mut client(&mut fake, service)),
+            Err(Unverified(Error::Changed))
+        );
+        assert_eq!(fake.methods(), ["GET", "GET", "PUT", "GET"]);
+    }
 }
 
 #[test]
@@ -92,16 +241,25 @@ fn one_put_requires_readback_and_a_fresh_event_for_undated_bookorbit() {
             receipt(),
             published(),
         ]);
-        let mut client = client(&mut fake, service);
-        let preview = client.manual_at(&Card::tide(), here, || false).unwrap();
+        let mut first = client(&mut fake, service);
+        let preview = first.manual_at(&Card::tide(), here, || false).unwrap();
         assert!(preview.remote().is_none());
+        let pending = preview.detach();
+        assert_eq!(pending.comparison(), Comparison::Missing);
+        drop(first);
         let choice = if service == Service::BookOrbit {
             SetBookOrbitNow(123)
         } else {
             Publish
         };
         assert_eq!(
-            preview.confirm(choice, &Card::tide(), || Some(here), || false),
+            pending.confirm(
+                &mut client(&mut fake, service),
+                choice,
+                &Card::tide(),
+                || Some(here),
+                || false
+            ),
             Ok(Outcome::Published { timestamp: 123 })
         );
         assert_eq!(fake.methods(), ["GET", "GET", "PUT", "GET"]);
