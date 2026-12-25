@@ -37,7 +37,7 @@ pub struct ShelfLabels {
 
 impl ShelfLabels {
     /// The daily host opts into portrait browsing and handles the Home tap.
-    pub const DAILY_BROWSE: &str = "Tap to read · Hold for actions";
+    pub const DAILY_BROWSE: &str = "";
 
     fn portrait(&self, frame: &Frame) -> bool {
         (frame.width(), frame.height()) == (480, 800) && self.daily

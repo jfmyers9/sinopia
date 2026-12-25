@@ -30,17 +30,14 @@ pub(super) fn paint(
     if home.has_book {
         page.title(&clean_title(title)?)?;
         page.totals(active_ms, turns)?;
-        page.text(222, 526, 32, "Continue reading")?;
-        page.arrow(388, 526);
+        page.text(216, 528, 32, "Continue reading")?;
+        page.arrow(376, 528);
     } else {
         page.label(249, 188, 31, "Welcome to", WHITE)?;
         page.label(249, 236, 48, "Sinopia", WHITE)?;
-        page.text(240, 437, 34, "Tap Library to begin")?;
-        page.text(240, 492, 23, "To add books, copy EPUB files to")?;
-        page.text(240, 524, 23, "the Books folder on your SD card.")?;
+        page.text(240, 486, 30, "Open Library to begin")?;
     }
     page.tiles()?;
-    page.text(240, 757, 20, "Page keys move focus · Hold Next to select")?;
     for (i, &(area, _)) in TARGETS.iter().enumerate().skip(usize::from(!home.has_book)) {
         if i == home.focus {
             page.invert(area);
@@ -100,7 +97,7 @@ struct Page<'a> {
 
 impl Page<'_> {
     fn totals(&mut self, active_ms: u64, turns: u64) -> io::Result<()> {
-        self.bar(239, 400, 2, 68, BLACK);
+        self.bar(240, 404, 1, 60, BLACK);
         for (cx, value, name) in [
             (132, duration(active_ms), "Reading time"),
             (348, turns.to_string(), "Page turns"),

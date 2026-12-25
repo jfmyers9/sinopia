@@ -21,14 +21,14 @@ use std::{io, path::Path};
 
 type Result<T> = core::result::Result<T, Box<dyn core::error::Error>>;
 
-/// Hints for the two page keys and portrait touch input.
+/// Labels for the X4 Pro shelf.
 pub const SHELF_LABELS: ShelfLabels = ShelfLabels {
     daily: false,
-    browse: "Tap book or hold Next · Hold both for actions",
-    actions: "Hold Next to select · Hold Previous to go back",
-    empty: "Restart after adding books",
+    browse: "",
+    actions: "",
+    empty: "Add EPUBs to Books",
     scan_error: "Cannot read this page. Check the card.",
-    open_error: "Cannot open this book. Choose another.",
+    open_error: "Cannot open this book.",
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,10 +81,10 @@ impl<'a> App<'a> {
     pub fn open(root: &'a Path, frame: Frame) -> Result<Self> {
         Self::validate(&frame)?;
         Self::mounted(root, frame, || TypeLabels {
-            smaller: "← −",
-            larger: "+ →",
-            apply: "Apply · hold Next",
-            cancel: "Cancel · hold Prev",
+            smaller: "−",
+            larger: "+",
+            apply: "Apply",
+            cancel: "Cancel",
         })
     }
 

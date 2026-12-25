@@ -465,6 +465,11 @@ impl<'a> ReaderScreen<'a> {
                 let title = match menu.error {
                     Some(TextError::InvalidFont) => String::from("Font unavailable"),
                     Some(_) => String::from("Text does not fit"),
+                    None if (labels.smaller.is_empty() && labels.larger.is_empty())
+                        || (labels.smaller == "−" && labels.larger == "+") =>
+                    {
+                        String::from("Aa    Typography")
+                    }
                     None => format!("Aa    Typography     {}  {}", labels.smaller, labels.larger),
                 };
                 let index = menu.draft.font;
@@ -780,6 +785,11 @@ impl PortraitLibrary<'_> {
             } else {
                 status_x - 16
             };
+            let secondary = if !row.author.is_empty() {
+                row.author
+            } else {
+                row.filename
+            };
             let title_size =
                 if crate::text::line_len(&face.clone().into_scaled(35.0), row.title, 424.0)
                     < row.title.len()
@@ -788,35 +798,41 @@ impl PortraitLibrary<'_> {
                 } else {
                     35.0
                 };
-            let (title_y, detail_y) = if row.author.is_empty() {
-                (42, 84)
+            if secondary.is_empty() && status.is_empty() {
+                line(frame, title_size, row.title, 28, 452, y + 62, false);
             } else {
-                (30, 96)
-            };
-            line(frame, title_size, row.title, 28, 452, y + title_y, false);
-            line(frame, 27.0, row.author, 28, 452, y + 64, false);
-            line(frame, 23.0, row.filename, 28, end, y + detail_y, false);
-            if !status.is_empty() {
-                line(frame, 23.0, status, status_x, 454, y + detail_y, false);
+                line(frame, title_size, row.title, 28, 452, y + 42, false);
+                if !secondary.is_empty() {
+                    line(frame, 25.0, secondary, 28, end, y + 84, false);
+                }
+                if !status.is_empty() {
+                    line(frame, 23.0, status, status_x, 454, y + 84, false);
+                }
             }
             if focus == Some(i) {
                 invert_row(frame, 12, 468, y + 4, ROW_PITCH - 8);
             }
         }
-        rule(frame, ROW_TOP + 5 * ROW_PITCH);
-        line(frame, 25.0, self.hint, 16, 464, 710, true);
+        if self.hint.is_empty() {
+            rule(frame, PAGER_TOP - 8);
+        } else {
+            rule(frame, ROW_TOP + 5 * ROW_PITCH);
+            line(frame, 25.0, self.hint, 16, 464, 710, true);
+        }
         line(frame, 27.0, self.page, 148, 332, PAGER_TOP + 32, true);
         for (enabled, left, caption) in [(self.previous, 12, "‹ Prev"), (self.next, 332, "Next ›")]
         {
             if enabled {
                 line(frame, 29.0, caption, left, left + 136, PAGER_TOP + 32, true);
                 for x in left..left + 136 {
-                    frame.set_gray(x, PAGER_TOP + 4, 0);
-                    frame.set_gray(x, PAGER_TOP + 59, 0);
+                    for dy in [4, 5, 58, 59] {
+                        frame.set_gray(x, PAGER_TOP + dy, 0);
+                    }
                 }
                 for y in PAGER_TOP + 4..PAGER_TOP + 60 {
-                    frame.set_gray(left, y, 0);
-                    frame.set_gray(left + 135, y, 0);
+                    for dx in [0, 1, 134, 135] {
+                        frame.set_gray(left + dx, y, 0);
+                    }
                 }
             }
         }

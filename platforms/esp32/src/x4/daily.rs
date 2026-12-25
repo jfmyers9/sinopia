@@ -20,10 +20,10 @@ use std::{io, path::Path};
 const LABELS: ShelfLabels = ShelfLabels {
     daily: true,
     browse: ShelfLabels::DAILY_BROWSE,
-    actions: "Tap an action or go back",
-    empty: "Add EPUBs to Books and restart",
+    actions: "",
+    empty: "Add EPUBs to Books",
     scan_error: "Check the card and restart",
-    open_error: "Cannot open this book. Try another.",
+    open_error: "Cannot open this book",
 };
 
 /// Hosts provide peripheral access without sharing device handles with the reader.
@@ -272,8 +272,8 @@ impl<'a> Reader<'a> {
                 &mut overlay.frame,
                 UI_FONT,
                 title,
-                &["Tap to return", "Check card before sleeping"],
-                0,
+                &["Check SD card", "Dismiss"],
+                1,
             )?,
         }
         panel.present(&overlay.frame)?;
