@@ -1,16 +1,16 @@
-//! Session-only BookOrbit progress check. The host performs the read and
-//! rechecks the date and sets the clock only on Check. This view never starts I/O.
+//! Read-only KOReader Sync setup. The host handles opt-in profile storage,
+//! discovery, time and network I/O. Passwords belong to this session only.
 use super::Event;
 use crate::waveshare::Button;
 use alloc::vec::Vec;
 use sinopia_core::{Frame, Input, PixelFormat, touch::Gesture};
-use std::{io, net::Ipv4Addr};
+use std::io;
 
 mod draw;
 mod keyboard;
 mod scan;
 pub use draw::draw_login;
-use keyboard::{Key, Keyboard, Layout};
+use keyboard::{Key, Keyboard};
 pub use scan::Networks;
 #[cfg(test)]
 mod tests;
@@ -23,24 +23,22 @@ pub enum Action {
     Scan,
     /// Test the network using only the first two fields. No sync or time change.
     Wifi,
-    /// Check the calendar date before setting UTC and requesting a read-only review.
+    /// Request a read-only comparison with the selected provider.
     Check,
 }
 
-const LABELS: [&str; 7] = [
+const LABELS: [&str; 5] = [
     "Wi-Fi name (SSID)",
     "Wi-Fi password",
     "HTTPS origin",
     "Sync username",
     "Sync password",
-    "Current UTC",
-    "Tailnet peer IPv4",
 ];
-const LIMIT: [usize; 7] = [32, 63, 160, 256, 512, 12, 15];
+const LIMIT: [usize; 5] = [32, 63, 160, 256, 512];
 const ORIGIN: usize = 2;
-const UTC: usize = 5;
 const PREFIX: &str = "https://";
-const PEER: usize = 6;
+const REMEMBER: usize = 5;
+const PROVIDER: usize = 6;
 const CANCEL: usize = 7;
 const WIFI: usize = 8;
 const CHECK: usize = 9;
@@ -73,11 +71,13 @@ impl Drop for Value {
 }
 
 /// One local editing session. The committed ASCII fields total at most
-/// 1,050 bytes plus one draft of at most 512 bytes. Each event handles at
+/// 1,023 bytes plus one draft of at most 512 bytes. Each event handles at
 /// most one key or validates one bounded form. Back cancels a draft first.
 #[derive(Default)]
 pub struct Form {
-    values: [Value; 7],
+    values: [Value; 5],
+    standard: bool,
+    remember: bool,
     tailnet: bool,
     discovery: bool,
     picker: Option<scan::Picker>,
@@ -90,6 +90,7 @@ struct Editor {
     draft: Value,
     keyboard: Keyboard,
     overflow: bool,
+    revealed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -102,18 +103,19 @@ impl Rect {
     }
 }
 
-fn target(index: usize, tailnet: bool) -> Rect {
+fn target(index: usize) -> Rect {
     match index {
+        REMEMBER => Rect(20, 554, 190, 72),
+        PROVIDER => Rect(220, 554, 240, 72),
         CANCEL => Rect(20, 672, 104, 64),
         WIFI => Rect(132, 672, 132, 64),
         CHECK => Rect(272, 672, 188, 64),
-        _ if tailnet => Rect(20, 107 + index * 76, 440, 70),
-        _ => Rect(20, 107 + index * 90, 440, 78),
+        _ => Rect(20, 98 + index * 90, 440, 80),
     }
 }
 
 impl Form {
-    /// Explicitly require a Tailscale peer for this progress check.
+    /// Resolve a private full or short MagicDNS name via Tailscale.
     pub fn tailnet() -> Self {
         Self {
             tailnet: true,
@@ -121,22 +123,46 @@ impl Form {
         }
     }
 
-    /// Only a committed tailnet address is visible to the host.
-    pub fn peer(&self) -> Option<Ipv4Addr> {
-        if !self.tailnet {
-            return None;
-        }
-        peer_address(self.values[PEER].text())
+    pub fn bookorbit(&self) -> bool {
+        !self.standard
     }
 
-    fn field_count(&self) -> usize {
-        if self.tailnet { CANCEL } else { PEER }
+    pub fn remember(&self) -> bool {
+        self.remember
+    }
+
+    /// Restore all three public fields together. Failed validation or
+    /// allocation leaves the existing form untouched. Never reuse passwords.
+    pub fn restore(&mut self, ssid: &str, origin: &str, user: &str, bookorbit: bool) -> bool {
+        let mut next = Self {
+            tailnet: self.tailnet,
+            discovery: self.discovery,
+            standard: !bookorbit,
+            remember: true,
+            focus: 1,
+            ..Self::default()
+        };
+        for (i, text) in [(0, ssid), (ORIGIN, origin), (3, user)] {
+            if text.len() > LIMIT[i]
+                || !text.bytes().all(|b| (32..=126).contains(&b))
+                || invalid(i, text, self.tailnet).is_some()
+            {
+                return false;
+            }
+            let bytes = &mut next.values[i].0;
+            if bytes.try_reserve_exact(text.len()).is_err() {
+                return false;
+            }
+            bytes.extend_from_slice(text.as_bytes());
+        }
+        *self = next;
+        true
     }
 
     /// Committed SSID, Wi-Fi password, bare HTTPS origin, sync username
     /// and sync password. Drop the form after the one-shot check.
     pub fn fields(&self) -> (&str, &str, &str, &str, &str) {
-        let [ssid, wifi, origin, username, password, ..] = &self.values;
+        let [ssid, wifi, origin, username, password] = &self.values;
         (
             ssid.text(),
             wifi.text(),
@@ -146,9 +172,18 @@ impl Form {
         )
     }
 
-    /// User-supplied UTC in YYYYMMDDhhmm order. No timezone conversion.
-    pub fn utc(&self) -> &str {
-        self.values[UTC].text()
+    /// Query before input. Preview only the keyboard cursor, never credentials.
+    /// Sensitive transitions and edits to visible passwords need a full refresh.
+    pub fn fast_key(&self, event: Event) -> bool {
+        let Some(edit) = &self.edit else { return false };
+        if edit.revealed || matches!(event, Event::Button(Button::HoldMiddle)) {
+            return false;
+        }
+        let mut keyboard = edit.keyboard;
+        matches!(
+            keyboard.input(event, secret(self.focus)),
+            Key::Add(_) | Key::Delete | Key::Clear | Key::Redraw
+        )
     }
 
     pub fn draw(&self, frame: &mut Frame) -> io::Result<()> {
@@ -166,7 +201,7 @@ impl Form {
             return self.choose(event);
         }
         if let Some(editor) = &mut self.edit {
-            let key = editor.keyboard.input(event, Layout::for_field(self.focus));
+            let key = editor.keyboard.input(event, secret(self.focus));
             return self.edit_key(key);
         }
         match event {
@@ -174,8 +209,6 @@ impl Form {
             Event::Button(Button::Middle) => self.activate(self.focus),
             Event::Button(Button::Page(key)) => {
                 let next = match key {
-                    Input::Next if self.focus + 1 == self.field_count() => CANCEL,
-                    Input::Previous if self.focus == CANCEL => self.field_count() - 1,
                     Input::Next => (self.focus + 1).min(CHECK),
                     Input::Previous => self.focus.saturating_sub(1),
                 };
@@ -186,9 +219,8 @@ impl Form {
                 self.message = None;
                 Action::Redraw
             }
-            Event::Touch(Gesture::Tap(x, y)) => (0..self.field_count())
-                .chain(CANCEL..=CHECK)
-                .find(|&i| target(i, self.tailnet).hit(x, y))
+            Event::Touch(Gesture::Tap(x, y)) => (0..=CHECK)
+                .find(|&i| target(i).hit(x, y))
                 .map_or(Action::None, |i| self.activate(i)),
             _ => Action::None,
         }
@@ -206,9 +238,18 @@ impl Form {
     fn activate(&mut self, index: usize) -> Action {
         self.message = None;
         match index {
+            REMEMBER | PROVIDER => {
+                self.focus = index;
+                if index == REMEMBER {
+                    self.remember = !self.remember;
+                } else {
+                    self.standard = !self.standard;
+                }
+                Action::Redraw
+            }
             CANCEL => self.close(),
             WIFI | CHECK => {
-                let required = if index == WIFI { 2 } else { self.field_count() };
+                let required = if index == WIFI { 2 } else { self.values.len() };
                 for (i, value) in self.values[..required].iter().enumerate() {
                     if let Some(error) = invalid(i, value.text(), self.tailnet) {
                         self.focus = i;
@@ -242,12 +283,13 @@ impl Form {
             draft,
             keyboard: Keyboard::default(),
             overflow: false,
+            revealed: false,
         });
         Action::Redraw
     }
 
     fn edit_key(&mut self, key: Key) -> Action {
-        let count = self.field_count();
+        let count = self.values.len();
         let editor = self.edit.as_mut().expect("active field");
         let value = &mut editor.draft;
         let min = if self.focus == ORIGIN {
@@ -258,6 +300,10 @@ impl Form {
         match key {
             Key::None => return Action::None,
             Key::Redraw => return Action::Redraw,
+            Key::Reveal => {
+                editor.revealed = !editor.revealed;
+                return Action::Redraw;
+            }
             Key::Cancel => self.edit = None,
             Key::Done if editor.overflow => return Action::Redraw,
             Key::Done => {
@@ -270,6 +316,12 @@ impl Form {
                 if self.focus == 0 {
                     self.commit_wifi_name(committed);
                 } else {
+                    // A correction must not forward an existing password to
+                    // a different server or account.
+                    let old = &self.values[self.focus].0;
+                    if matches!(self.focus, ORIGIN | 3) && !old.is_empty() && *old != committed.0 {
+                        self.values[4].truncate(0);
+                    }
                     self.values[self.focus] = committed;
                 }
                 if self.focus + 1 < count {
@@ -299,22 +351,21 @@ impl Form {
     }
 }
 
-fn peer_address(field: &str) -> Option<Ipv4Addr> {
-    let ip = field.parse::<Ipv4Addr>().ok()?;
-    matches!(ip.octets(), [100, 64..=127, _, _]).then_some(ip)
-}
-
-// Match the transport's pinned device.tailnet.ts.net name. The address
-// selects the route only and must never replace this HTTPS identity.
+// A short name is only an input to the private resolver. Never allow
+// it as an ordinary transport destination or relax parse_origin.
 fn tailnet_origin(field: &str) -> bool {
-    let Some((_, host, _)) = parse_origin(field) else {
+    let Some((_, host, _)) = parse_endpoint(field, true) else {
         return false;
     };
+    let punycode = |s: &str| s.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("xn--"));
+    if !host.contains('.') {
+        return !punycode(host) && !host.bytes().all(|b| b.is_ascii_digit());
+    }
     let mut labels = host.rsplit('.');
     labels.next().is_some_and(|s| s.eq_ignore_ascii_case("net"))
         && labels.next().is_some_and(|s| s.eq_ignore_ascii_case("ts"))
         && labels.clone().count() == 2
-        && !labels.any(|s| s.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("xn--")))
+        && !labels.any(punycode)
 }
 
 fn invalid(index: usize, field: &str, tailnet: bool) -> Option<&'static str> {
@@ -322,7 +373,7 @@ fn invalid(index: usize, field: &str, tailnet: bool) -> Option<&'static str> {
         0 if field.trim().is_empty() => Some("Enter a Wi-Fi name."),
         1 if field.len() < 8 => Some("Wi-Fi password needs 8–63 characters."),
         ORIGIN if tailnet && !tailnet_origin(field) => {
-            Some("Use the full device.tailnet.ts.net name.")
+            Some("Use a short name or device.tailnet.ts.net.")
         }
         ORIGIN if !tailnet && parse_origin(field).is_none() => {
             Some("Use a name like reader.test. No path.")
@@ -331,42 +382,18 @@ fn invalid(index: usize, field: &str, tailnet: bool) -> Option<&'static str> {
             Some("Enter a username without outer spaces.")
         }
         4 if field.is_empty() => Some("Enter the sync password."),
-        UTC => utc_error(field),
-        PEER if peer_address(field).is_none() => Some("Use 100.64.0.0 to 100.127.255.255."),
         _ => None,
     }
-}
-
-// Catch typos before the host consumes the one-shot form. The firmware
-// remains responsible for checking and converting the date before TLS.
-fn utc_error(field: &str) -> Option<&'static str> {
-    if field.len() != 12 || !field.bytes().all(|c| c.is_ascii_digit()) {
-        return Some("Enter 12 digits in YYYYMMDDhhmm order.");
-    }
-    let year = field[..4].parse::<u16>().expect("four digits");
-    if !(2024..2100).contains(&year) {
-        return Some("Use a year from 2024 to 2099.");
-    }
-    let pair = |i: usize| field[i..i + 2].parse::<u8>().expect("two digits");
-    let days = match pair(4) {
-        2 => 28 + u8::from(year % 4 == 0),
-        4 | 6 | 9 | 11 => 30,
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        _ => return Some("Month must be 01 to 12."),
-    };
-    if !(1..=days).contains(&pair(6)) {
-        return Some("Check the day for this month.");
-    }
-    if pair(8) > 23 || pair(10) > 59 {
-        return Some("Use UTC time from 00:00 to 23:59.");
-    }
-    None
 }
 
 /// Parse the HTTPS destination for both the editor and transport. Returns
 /// (authority, DNS host, port) without a trailing slash. The transport
 /// permits a full 253-byte DNS name even though the editor caps input at 160.
 pub fn parse_origin(value: &str) -> Option<(&str, &str, u16)> {
+    parse_endpoint(value, false)
+}
+
+fn parse_endpoint(value: &str, allow_short: bool) -> Option<(&str, &str, u16)> {
     if value.len() > 268 {
         return None;
     }
@@ -386,12 +413,10 @@ pub fn parse_origin(value: &str) -> Option<(&str, &str, u16)> {
     // DNS names only. Reject userinfo, paths, escaped separators, numeric
     // hosts, empty labels and ambiguous alternate address spellings.
     if host.len() > 253
-        || !host.contains('.')
-        || !host
-            .rsplit('.')
-            .next()?
-            .bytes()
-            .all(|b| b.is_ascii_alphabetic())
+        || match host.rsplit_once('.') {
+            Some((_, tld)) => !tld.bytes().all(|b| b.is_ascii_alphabetic()),
+            None => !allow_short,
+        }
         || host.split('.').any(|label| {
             !(1..=63).contains(&label.len())
                 || label.starts_with('-')

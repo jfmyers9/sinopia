@@ -1,27 +1,13 @@
 use super::{Button, Event, Gesture, Input, Rect};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Layout {
-    Text,
-    Time,
-    Address,
-}
-
-impl Layout {
-    pub(super) fn for_field(field: usize) -> Self {
-        match field {
-            super::UTC => Self::Time,
-            super::PEER => Self::Address,
-            _ => Self::Text,
-        }
-    }
-}
+// Row directly above the digit keys, available only in password editors.
+pub(super) const REVEAL: usize = 6;
 
 const DIGITS: &[u8; 10] = b"1234567890";
 const LETTERS: [&[u8; 10]; 4] = [DIGITS, b"qwertyuiop", b"asdfghjkl@", b"zxcvbnm.-_"];
 const SYMBOLS: [&[u8; 10]; 4] = [DIGITS, b"!#$%^&*()+", b"=[]{}<>:;/", br#""'`~|\?,@-"#];
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Keyboard {
     pub row: usize,
     pub column: Option<usize>,
@@ -34,29 +20,30 @@ pub(super) enum Key {
     None,
     Redraw,
     Add(u8),
+    Reveal,
     Delete,
     Clear,
     Cancel,
     Done,
 }
 
-pub(super) fn columns(row: usize, layout: Layout) -> usize {
+pub(super) fn rows(password: bool) -> usize {
+    REVEAL + usize::from(password)
+}
+
+pub(super) fn columns(row: usize) -> usize {
     match row {
-        0 => 10,
-        1..=3 if layout != Layout::Text => 0,
-        1..=3 => 10,
-        4 if layout == Layout::Address => 2,
-        4 if layout == Layout::Time => 1,
+        0..=3 => 10,
         4 => 4,
+        REVEAL => 1,
         _ => 3,
     }
 }
 
-pub(super) fn area(row: usize, column: usize, layout: Layout) -> Rect {
+pub(super) fn area(row: usize, column: usize) -> Rect {
     match row {
+        REVEAL => Rect(18, 65, 444, 54),
         0..=3 => Rect(11 + 46 * column, 298 + 60 * row, 44, 56),
-        4 if layout == Layout::Address => Rect(12 + 230 * column, 542, 226, 56),
-        4 if layout == Layout::Time => Rect(12, 542, 456, 56),
         4 => [
             Rect(12, 542, 96, 56),
             Rect(112, 542, 96, 56),
@@ -82,12 +69,13 @@ impl Keyboard {
 
     // Select a row and then a key. At most two short circular lists, so
     // physical navigation never has to traverse the entire keyboard.
-    pub(super) fn input(&mut self, event: Event, layout: Layout) -> Key {
+    pub(super) fn input(&mut self, event: Event, password: bool) -> Key {
+        let rows = rows(password);
         let (r, c) = match event {
             Event::Touch(Gesture::Tap(x, y)) => {
-                let Some(hit) = (0..6).find_map(|r| {
-                    (0..columns(r, layout))
-                        .find(|&c| area(r, c, layout).hit(x, y))
+                let Some(hit) = (0..rows).find_map(|r| {
+                    (0..columns(r))
+                        .find(|&c| area(r, c).hit(x, y))
                         .map(|c| (r, c))
                 }) else {
                     return Key::None;
@@ -100,18 +88,15 @@ impl Keyboard {
                     Input::Previous => (i + n - 1) % n,
                 };
                 if let Some(c) = self.column {
-                    self.column = Some(step(c, columns(self.row, layout)));
+                    self.column = Some(step(c, columns(self.row)));
                 } else {
-                    self.row = step(self.row, 6);
-                    while columns(self.row, layout) == 0 {
-                        self.row = step(self.row, 6);
-                    }
+                    self.row = step(self.row, rows);
                 }
                 return Key::Redraw;
             }
             Event::Button(Button::Middle) => match self.column {
                 Some(c) => (self.row, c),
-                None if columns(self.row, layout) == 1 => (self.row, 0),
+                None if columns(self.row) == 1 => (self.row, 0),
                 None => {
                     self.column = Some(0);
                     return Key::Redraw;
@@ -131,8 +116,7 @@ impl Keyboard {
         self.column = None;
         match (r, c) {
             (0..=3, _) => Key::Add(self.character(r, c)),
-            (4, 0) if layout == Layout::Address => Key::Add(b'.'),
-            (4, _) if layout != Layout::Text => Key::Delete,
+            (REVEAL, _) => Key::Reveal,
             (4, 0) => {
                 self.symbols = false;
                 self.caps = !self.caps;

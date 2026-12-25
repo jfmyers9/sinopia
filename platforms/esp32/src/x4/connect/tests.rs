@@ -14,16 +14,10 @@ fn frame() -> Frame {
 }
 
 fn type_text(form: &mut Form, index: u16, text: &str) {
-    let y = if form.tailnet {
-        144 + 76 * index
-    } else {
-        142 + 92 * index
-    };
-    assert_eq!(form.input(tap(240, y)), Action::Redraw);
+    assert_eq!(form.input(tap(190, 138 + 90 * index)), Action::Redraw);
     let rows = ["1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.-_"];
     for c in text.chars() {
         let event = match c {
-            '.' if index == 6 => tap(116, 570),
             ' ' => tap(282, 570),
             '^' => tap(60, 570),  // Caps
             '#' => tap(160, 570), // Symbols
@@ -44,8 +38,8 @@ fn type_text(form: &mut Form, index: u16, text: &str) {
 #[test]
 fn touch_wifi_only_then_full_review_requires_explicit_submit() {
     let mut f = Form::default();
-    let wifi = tap(198, 704);
-    let check = tap(366, 704);
+    let wifi = tap(184, 710);
+    let check = tap(364, 708);
     assert_eq!(f.input(wifi), Action::Redraw);
     type_text(&mut f, 0, "^d^emo net");
     assert_eq!(f.input(DONE), Action::Redraw);
@@ -62,15 +56,10 @@ fn touch_wifi_only_then_full_review_requires_explicit_submit() {
     for (i, text) in [(2, "example.test#:443"), (3, "user@test"), (4, "s@mpl3")] {
         type_text(&mut f, i, text);
         assert_eq!(f.input(DONE), Action::Redraw);
-        assert_eq!(f.input(check), Action::Redraw);
+        if i != 4 {
+            assert_eq!(f.input(check), Action::Redraw);
+        }
     }
-    assert_eq!(f.input(tap(240, 602)), Action::Redraw);
-    assert_eq!(f.input(tap(33, 386)), Action::None);
-    for x in [79, 447, 79, 263, 33, 79, 79, 171, 33, 217, 125, 447] {
-        assert_eq!(f.input(tap(x, 326)), Action::Redraw);
-    }
-    assert_eq!(f.input(DONE), Action::Redraw);
-    assert_eq!(f.utc(), "202612241530");
     assert_eq!(f.input(check), Action::Check);
     assert_eq!(
         f.fields(),
@@ -84,7 +73,6 @@ fn touch_wifi_only_then_full_review_requires_explicit_submit() {
     );
     assert_eq!(f.input(tap(74, 704)), Action::Close);
     assert_eq!(f.fields(), ("", "", "", "", ""));
-    assert_eq!(f.utc(), "");
 }
 
 fn advance(f: &mut Form, event: Event) {
@@ -95,7 +83,10 @@ fn advance(f: &mut Form, event: Event) {
 fn buttons_reach_every_field_and_both_checks_without_touch() {
     let mut f = Form::default();
     assert_eq!(f.input(PREV), Action::None);
-    for value in ["1", "11111111", "a.test", "a", "1", "202612241530"] {
+    for (i, value) in ["1", "11111111", "a.test", "a", "1"]
+        .into_iter()
+        .enumerate()
+    {
         advance(&mut f, SELECT);
         for c in value.bytes() {
             let rows = ["1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.-_"];
@@ -113,13 +104,22 @@ fn buttons_reach_every_field_and_both_checks_without_touch() {
             }
             advance(&mut f, SELECT);
         }
-        // Previous wraps from digits to the edit controls, then to Done.
+        // Password editors also have a Show row above the digits.
+        if secret(i) {
+            advance(&mut f, PREV);
+        }
+        // Previous wraps to the edit controls, then to Done.
         for event in [PREV, SELECT, PREV, SELECT] {
             advance(&mut f, event);
         }
     }
     assert_eq!(f.fields(), ("1", "11111111", "https://a.test", "a", "1"));
-    assert_eq!(f.utc(), "202612241530");
+    advance(&mut f, NEXT);
+    advance(&mut f, SELECT);
+    assert!(f.remember());
+    advance(&mut f, NEXT);
+    advance(&mut f, SELECT);
+    assert!(!f.bookorbit());
     advance(&mut f, NEXT);
     advance(&mut f, NEXT);
     assert_eq!(f.input(SELECT), Action::Wifi);
@@ -212,14 +212,7 @@ fn reject_unusable_values_and_non_origins() {
     assert!(parse_origin(&alloc::format!("https://{longest}:65535/")).is_some());
     assert!(parse_origin(&alloc::format!("https://{longest}t")).is_none());
     assert!(parse_origin(&alloc::format!("https://{label}x.test")).is_none());
-    for (i, value) in [
-        (0, "   "),
-        (1, "short"),
-        (3, " user"),
-        (4, ""),
-        (UTC, "20261224"),
-        (UTC, "2026122415xx"),
-    ] {
+    for (i, value) in [(0, "   "), (1, "short"), (3, " user"), (4, "")] {
         assert!(invalid(i, value, false).is_some());
     }
 }
@@ -228,20 +221,24 @@ fn reject_unusable_values_and_non_origins() {
 fn full_fields_render_and_overflow_cannot_silently_submit() {
     let mut f = Form::default();
     let mut screen = frame();
-    for (i, limit) in LIMIT.into_iter().take(f.field_count()).enumerate() {
+    for (i, limit) in LIMIT.into_iter().enumerate() {
         f.activate(i);
         f.edit_key(Key::Done); // empty field error
         f.draw(&mut screen).unwrap();
         let start = if i == ORIGIN { PREFIX.len() } else { 0 };
         for j in start..limit {
             let c = match i {
-                UTC => b"202611111111"[j],
                 ORIGIN if j % 50 == 0 => b'.',
                 _ => b'W',
             };
             f.edit_key(Key::Add(c));
         }
         f.draw(&mut screen).unwrap();
+        if secret(i) {
+            advance(&mut f, REVEAL);
+            f.draw(&mut screen).unwrap();
+            advance(&mut f, REVEAL);
+        }
         f.edit_key(Key::Add(b'1'));
         f.edit_key(Key::Done);
         assert_eq!(f.edit.as_ref().unwrap().draft.0.len(), limit);
@@ -314,16 +311,9 @@ fn setup_messages_fit_the_portrait_panel() {
     let mut screen = frame();
     f.message = Some(MEMORY_ERROR);
     f.draw(&mut screen).unwrap();
-    for (i, text) in [
-        "local",
-        "12345678",
-        "a.test",
-        "user",
-        "secret",
-        "202402291200",
-    ]
-    .into_iter()
-    .enumerate()
+    for (i, text) in ["local", "12345678", "a.test", "user", "secret"]
+        .into_iter()
+        .enumerate()
     {
         advance(&mut f, tap(366, 704));
         assert_eq!(f.focus, i);
@@ -333,56 +323,10 @@ fn setup_messages_fit_the_portrait_panel() {
         f.draw(&mut screen).unwrap();
         advance(&mut f, DONE);
     }
-    for event in [NEXT, NEXT, NEXT] {
+    for event in [NEXT, NEXT, NEXT, NEXT, NEXT] {
         advance(&mut f, event);
         f.draw(&mut screen).unwrap();
     }
-}
-
-#[test]
-fn correct_invalid_utc_before_losing_the_one_shot_form() {
-    for valid in ["202401010000", "202402291230", "209912312359"] {
-        assert_eq!(utc_error(valid), None);
-    }
-    let mut screen = frame();
-    let mut f = Form::default();
-    for (i, value) in [
-        (0, "local"),
-        (1, "12345678"),
-        (2, "a.test"),
-        (3, "user"),
-        (4, "secret"),
-    ] {
-        type_text(&mut f, i, value);
-        advance(&mut f, DONE);
-    }
-    for invalid in [
-        "202301010000",
-        "210001010000",
-        "202413010000",
-        "202404310000",
-        "202401012400",
-        "202401012360",
-        "202502290000",
-    ] {
-        type_text(&mut f, 5, invalid);
-        advance(&mut f, DONE);
-        assert!(f.message.is_some());
-        assert_eq!(f.input(tap(366, 704)), Action::None);
-        f.draw(&mut screen).unwrap();
-        advance(&mut f, BACK);
-        assert_eq!(f.utc(), "");
-    }
-    type_text(&mut f, 5, "202402291260");
-    advance(&mut f, DONE);
-    // Select Delete twice, correct the minutes, then choose Done by key.
-    for event in [
-        NEXT, SELECT, NEXT, SELECT, SELECT, SELECT, SELECT, SELECT, PREV, SELECT, PREV, SELECT,
-    ] {
-        advance(&mut f, event);
-    }
-    assert_eq!(f.utc(), "202402291211");
-    assert_eq!(f.input(tap(366, 704)), Action::Check);
 }
 
 #[test]
@@ -391,11 +335,12 @@ fn leaving_setup_clears_both_passwords_and_any_draft() {
     Form::default().draw(&mut blank).unwrap();
     for exit in [tap(74, 704), BACK, Event::Sleep] {
         let mut f = Form::default();
-        for (i, value) in [(1, "12345678"), (4, "secret"), (5, "202406301205")] {
+        for (i, value) in [(1, "12345678"), (4, "secret")] {
             type_text(&mut f, i, value);
             advance(&mut f, DONE);
         }
         type_text(&mut f, 4, "draft");
+        advance(&mut f, REVEAL);
         if exit != Event::Sleep {
             advance(&mut f, if exit == BACK { BACK } else { tap(86, 640) });
             assert_eq!(f.fields().4, "secret");
@@ -403,139 +348,154 @@ fn leaving_setup_clears_both_passwords_and_any_draft() {
         assert_eq!(f.input(exit), Action::Close);
         assert!(f.edit.is_none());
         assert_eq!(f.fields(), ("", "", "", "", ""));
-        assert_eq!(f.utc(), "");
         let mut cleared = frame();
         f.draw(&mut cleared).unwrap();
         assert!(blank.pixels() == cleared.pixels());
     }
 }
 
-#[test]
-fn tailnet_review_requires_a_separate_peer_and_preserves_https_identity() {
-    let mut form = Form::tailnet();
-    let mut screen = frame();
-    form.draw(&mut screen).unwrap();
-    assert_eq!(form.peer(), None);
-    for (i, field) in [
-        "local",
-        "12345678",
-        "books.fixture.ts.net#:8443",
-        "reader",
-        "secret",
-        "202402291205",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        type_text(&mut form, i as u16, field);
-        form.draw(&mut screen).unwrap();
-        advance(&mut form, DONE);
-    }
-    let check = tap(366, 704);
-    advance(&mut form, check);
-    assert_eq!(form.focus, PEER);
-    form.draw(&mut screen).unwrap();
-    type_text(&mut form, 6, "100.63.0.1");
-    advance(&mut form, DONE);
-    assert_eq!(form.peer(), None);
-    form.draw(&mut screen).unwrap();
-    advance(&mut form, BACK);
-    type_text(&mut form, 6, "100.64.12.34");
-    assert_eq!(form.peer(), None);
-    assert_eq!(form.input(tap(33, 386)), Action::None);
-    advance(&mut form, DONE);
-    assert_eq!(form.peer(), Some(Ipv4Addr::new(100, 64, 12, 34)));
-    assert_eq!(form.fields().2, "https://books.fixture.ts.net:8443");
-    assert_eq!(form.input(check), Action::Check);
-    assert_eq!(form.input(BACK), Action::Close);
-    assert_eq!(form.peer(), None);
-    assert!(form.tailnet);
-    assert_eq!(form.fields(), ("", "", "", "", ""));
-}
+const REVEAL: Event = tap(240, 92);
 
 #[test]
-fn peer_keyboard_and_form_boundaries_are_reachable_by_keys() {
-    let mut f = Form::tailnet();
-    for _ in 0..7 {
-        advance(&mut f, NEXT);
+fn tailnet_accepts_private_short_or_full_names_without_relaxing_transport() {
+    for host in ["reader", "book-1:8443", "Books.fixture.TS.NET:443/"] {
+        let origin = alloc::format!("https://{host}");
+        assert!(tailnet_origin(&origin));
     }
-    assert_eq!(f.focus, CANCEL);
-    advance(&mut f, PREV);
-    assert_eq!(f.focus, PEER);
-    advance(&mut f, SELECT);
-    for c in b"100.64.0.1" {
-        if *c == b'.' {
-            advance(&mut f, NEXT);
-        }
-        advance(&mut f, SELECT);
-        if *c == b'0' {
-            advance(&mut f, PREV);
-        } else if c.is_ascii_digit() {
-            for _ in b'1'..*c {
-                advance(&mut f, NEXT);
-            }
-        }
-        advance(&mut f, SELECT);
-    }
-    for e in [PREV, SELECT, PREV, SELECT] {
-        advance(&mut f, e);
-    }
-    assert_eq!(f.peer(), Some(Ipv4Addr::new(100, 64, 0, 1)));
-    advance(&mut f, NEXT);
-    assert_eq!(f.input(SELECT), Action::Close);
-    assert_eq!(f.peer(), None);
-}
-
-#[test]
-fn only_tailnet_mode_requires_pinned_device_name_and_address() {
-    for ip in ["100.64.0.0", "100.127.255.255"] {
-        assert!(peer_address(ip).is_some());
-    }
-    for ip in [
-        "",
-        "100.63.255.255",
-        "100.128.0.0",
-        "10.64.0.1",
-        "100.064.0.1",
-        "100.64.0.1:443",
-        "100.64.0.1/32",
-        "::1",
-        "100.64.1.256",
-    ] {
-        assert!(peer_address(ip).is_none());
-    }
-    assert!(tailnet_origin("https://Books.fixture.TS.NET:443/"));
     for host in [
         "ts.net",
         "a.ts.net",
         "a.b.c.ts.net",
-        "xn--a.b.ts.net",
-        "a.XN--b.ts.net",
+        "xn--abc.b.ts.net",
+        "a.XN--xyz.ts.net",
         "a.b.ts.net.test",
         "a.b.ts.net/path",
         "a.b.ts.net:0443",
         "a.test",
+        "123",
+        "127.0.0.1",
+        "-abc",
+        "reader-",
+        "xn--abc",
+        "reader:0",
+        "reader/path",
+        "a@reader",
+        "a b",
     ] {
         assert!(!tailnet_origin(&alloc::format!("https://{host}")));
     }
-    for mut form in [Form::default(), Form::tailnet()] {
-        type_text(&mut form, 0, "local");
-        advance(&mut form, DONE);
-        type_text(&mut form, 1, "12345678");
-        advance(&mut form, DONE);
-        assert_eq!(form.input(tap(198, 704)), Action::Wifi);
-        type_text(&mut form, 2, "a.test");
-        advance(&mut form, DONE);
-        assert_eq!(form.peer(), None);
-        if form.tailnet {
-            assert!(form.edit.is_some());
-            assert_eq!(form.fields().2, "");
-            form.draw(&mut frame()).unwrap();
+    assert!(parse_origin("https://reader").is_none());
+    assert!(parse_origin("https://reader:8443").is_none());
+    let mut f = Form::tailnet();
+    type_text(&mut f, 2, "a.test");
+    advance(&mut f, DONE);
+    assert!(f.edit.is_some());
+    f.draw(&mut frame()).unwrap();
+    advance(&mut f, BACK);
+    for (i, text) in ["network", "12345678", "reader", "username", "password"]
+        .into_iter()
+        .enumerate()
+    {
+        type_text(&mut f, i as u16, text);
+        f.draw(&mut frame()).unwrap();
+        advance(&mut f, DONE);
+    }
+    assert_eq!(f.fields().2, "https://reader");
+    assert_eq!(f.input(tap(364, 708)), Action::Check);
+}
+
+#[test]
+fn provider_and_consent_are_independent_and_restore_is_atomic() {
+    for mut f in [Form::default(), Form::tailnet()] {
+        f.enable_discovery();
+        assert!(f.bookorbit());
+        assert!(!f.remember());
+        advance(&mut f, tap(350, 590));
+        assert!(!f.bookorbit());
+        assert!(!f.remember());
+        advance(&mut f, tap(70, 590));
+        assert!(f.remember());
+        f.draw(&mut frame()).unwrap();
+        type_text(&mut f, 1, "12345678");
+        advance(&mut f, DONE);
+        type_text(&mut f, 4, "secret");
+        advance(&mut f, DONE);
+        let origin = if f.tailnet {
+            "https://reader"
         } else {
-            assert!(form.edit.is_none());
-            assert_eq!(form.fields().2, "https://a.test");
-            assert_eq!(form.input(tap(240, 650)), Action::None);
+            "https://reader.test"
+        };
+        assert!(f.restore("name", origin, "account", false));
+        assert!(!f.bookorbit());
+        assert!(f.remember());
+        assert_eq!(f.fields(), ("name", "", origin, "account", ""));
+        for (ssid, host, user) in [
+            ("", origin, "abc"),
+            ("ssid", "http://bad.test", "user"),
+            ("ssid", origin, " user"),
+            ("a\nb", origin, "user"),
+            ("ssid", origin, "é"),
+            (&"s".repeat(33), origin, "user"),
+            ("ssid", origin, &"x".repeat(257)),
+        ] {
+            assert!(!f.restore(ssid, host, user, true));
+            assert_eq!(f.fields(), ("name", "", origin, "account", ""));
+            assert!(!f.bookorbit());
         }
+        advance(&mut f, tap(70, 590));
+        assert!(!f.remember());
+        assert_eq!(f.input(tap(190, 138)), Action::Scan);
+        assert!(!f.fast_key(SELECT));
+        advance(&mut f, BACK);
+        assert_eq!(f.input(BACK), Action::Close);
+        assert!(f.bookorbit());
+        assert!(!f.remember());
+    }
+}
+
+#[test]
+fn revealed_password_is_local_to_the_editor_and_always_refreshes_fully() {
+    for i in [1, 4] {
+        let mut f = Form::default();
+        let mut masked = frame();
+        let mut visible = frame();
+        assert!(!f.fast_key(tap(190, 138 + 90 * i)));
+        type_text(&mut f, i, "sample 123");
+        if i == 1 {
+            // A second tap on the field must not activate Show.
+            assert_eq!(f.input(tap(190, 228)), Action::None);
+            assert!(!f.edit.as_ref().unwrap().revealed);
+        }
+        f.draw(&mut masked).unwrap();
+        for event in [REVEAL, DONE, BACK, tap(86, 640), Event::Sleep, Event::Poll] {
+            assert!(!f.fast_key(event));
+        }
+        for event in [tap(33, 326), tap(410, 570), NEXT, SELECT] {
+            assert!(f.fast_key(event));
+        }
+        advance(&mut f, REVEAL);
+        f.draw(&mut visible).unwrap();
+        assert!(visible.pixels() != masked.pixels());
+        assert!(!f.fast_key(tap(33, 326)));
+        assert!(!f.fast_key(REVEAL));
+        advance(&mut f, REVEAL);
+        f.draw(&mut visible).unwrap();
+        assert!(visible.pixels() == masked.pixels());
+        advance(&mut f, PREV);
+        assert!(!f.fast_key(SELECT));
+        advance(&mut f, SELECT);
+        assert!(f.edit.as_ref().unwrap().revealed);
+        advance(&mut f, DONE);
+        type_text(&mut f, i, "");
+        f.draw(&mut visible).unwrap();
+        assert!(visible.pixels() == masked.pixels());
+        // The key-only path to Done also requires a full refresh.
+        for e in [PREV, PREV, SELECT, PREV] {
+            advance(&mut f, e);
+        }
+        assert!(!f.fast_key(SELECT));
+        advance(&mut f, SELECT);
+        assert!(f.edit.is_none());
     }
 }
 
@@ -655,4 +615,25 @@ fn empty_failed_cancelled_and_manual_scan_paths() {
     assert_eq!(f.input(tap(33, 386)), Action::Redraw);
     assert_eq!(f.input(DONE), Action::Redraw);
     assert_eq!(f.fields().0, "q");
+}
+
+#[test]
+fn a_changed_server_or_account_requires_a_new_sync_password() {
+    for index in [2, 3] {
+        let mut f = Form::default();
+        assert!(f.restore("local", "https://reader.test", "user", true));
+        for (i, value) in [(1, "12345678"), (4, "pass")] {
+            type_text(&mut f, i, value);
+            advance(&mut f, DONE);
+        }
+        type_text(&mut f, index, "b");
+        advance(&mut f, BACK);
+        assert_eq!(f.fields().4, "pass");
+        type_text(&mut f, index, "b");
+        advance(&mut f, DONE);
+        assert_eq!(f.fields().4, "");
+        assert_eq!(f.fields().1, "12345678");
+        advance(&mut f, tap(364, 708));
+        assert_eq!(f.focus, 4);
+    }
 }
