@@ -34,7 +34,9 @@ fn touch_replay_uses_one_release_for_each_destination() {
             ),
             (128, 646, Action::Library),
             (340, 646, Action::Settings),
-            (388, 50, Action::Sleep),
+            (320, 16, Action::None),
+            (388, 50, Action::None),
+            (455, 83, Action::None),
         ] {
             let mut contact = Contact::default();
             let [xl, xh] = x.to_le_bytes();
@@ -47,7 +49,7 @@ fn touch_replay_uses_one_release_for_each_destination() {
 }
 
 #[test]
-fn page_keys_skip_unavailable_continue_and_never_wrap_to_sleep() {
+fn page_keys_skip_unavailable_continue_and_stop_at_settings() {
     for current in [false, true] {
         let mut home = Home::new(current);
         assert_eq!(
@@ -66,7 +68,6 @@ fn page_keys_skip_unavailable_continue_and_never_wrap_to_sleep() {
             Action::Continue,
             Action::Library,
             Action::Settings,
-            Action::Sleep,
         ];
         let actions = &sequence[if current { 0 } else { 2 }..];
         assert_eq!(home.input(PREV), Action::None);
@@ -243,12 +244,23 @@ fn catalog_and_stats_keep_existing_key_order() {
         assert_eq!(home.input(SELECT), Action::Library);
         assert_eq!(home.input(NEXT), Action::Redraw);
         assert_eq!(home.input(SELECT), Action::Settings);
-        assert_eq!(home.input(NEXT), Action::Redraw);
         if cfg!(feature = "catalog") {
-            assert_eq!(home.input(SELECT), Action::Catalog);
             assert_eq!(home.input(NEXT), Action::Redraw);
+            assert_eq!(home.input(SELECT), Action::Catalog);
         }
-        assert_eq!(home.input(SELECT), Action::Sleep);
+        assert_eq!(home.input(NEXT), Action::None);
+        assert_eq!(
+            home.input(SELECT),
+            if home.online {
+                Action::Catalog
+            } else {
+                Action::Settings
+            }
+        );
+        assert_eq!(
+            home.input(Event::Touch(Gesture::Tap(388, 50))),
+            Action::None
+        );
     }
 }
 

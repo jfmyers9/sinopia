@@ -8,16 +8,13 @@ impl Page<'_> {
         // Open book with a central fold and fanned pages.
         for i in 0..26 {
             let bend = (26 - i) * (26 - i) / 100;
-            for x in [51 - i, 52 + i] {
+            for x in [166 - i, 167 + i] {
                 self.bar(x, 32 + bend, 1, 27, BLACK);
                 self.bar(x, 62 + bend, 1, 3, BLACK);
             }
         }
-        self.bar(50, 30, 3, 38, WHITE);
-        self.text(165, 49, 43, "Sinopia")?;
-        self.disk(350, 50, 14, BLACK);
-        self.disk(356, 44, 13, WHITE);
-        self.text(405, 50, 26, "Sleep")?;
+        self.bar(165, 30, 3, 38, WHITE);
+        self.text(274, 49, 43, "Sinopia")?;
         self.bar(24, 94, 432, 2, BLACK);
         Ok(())
     }

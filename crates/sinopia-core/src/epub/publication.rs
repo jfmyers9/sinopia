@@ -57,7 +57,7 @@ impl Section {
 pub struct Publication<'a> {
     title: String,
     author: String,
-    cover: Option<Resource>,
+    cover: super::cover::Art<super::cover::Cover>,
     spine: Vec<SpineItem>,
     id: BookId,
     pub(super) read_at: Box<PayloadRead<'a>>,
@@ -110,10 +110,7 @@ impl<'a> Publication<'a> {
         }
         // Resolve the ZIP descriptor while the directory is live. A bad
         // local header disables art without affecting the reading spine.
-        let cover = package
-            .cover
-            .as_deref()
-            .and_then(|path| files.resource(path).ok());
+        let cover = package.cover.and_then(|paths| paths.locate(&files));
         drop(files);
         Ok(Self {
             title: package.title,
@@ -145,8 +142,11 @@ impl<'a> Publication<'a> {
     pub fn author(&self) -> &str {
         &self.author
     }
-    pub(crate) fn cover_jpeg(&self, max_bytes: usize) -> Option<Vec<u8>> {
-        super::cover::read(self.cover.as_ref()?, &self.read_at, max_bytes)
+    pub(crate) fn cover_jpeg(&self, max_bytes: usize) -> super::cover::Art<Vec<u8>> {
+        self.cover
+            .as_ref()
+            .map_err(|&code| code)?
+            .read(&self.read_at, max_bytes)
     }
     pub fn spine(&self) -> &[SpineItem] {
         &self.spine
@@ -510,7 +510,7 @@ mod streaming_tests {
         Publication {
             title: String::new(),
             author: String::new(),
-            cover: None,
+            cover: Err("absent"),
             spine: vec![SpineItem {
                 title: "Chapter 1".into(),
                 resource,

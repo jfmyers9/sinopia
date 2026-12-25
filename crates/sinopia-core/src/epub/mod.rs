@@ -80,7 +80,7 @@ pub struct Epub {
     title: String,
     author: String,
     nav: Option<String>,
-    cover: Option<String>,
+    cover: cover::Art<cover::Paths>,
     text: String,
     chapters: Vec<Chapter>,
     spans: Vec<StyleSpan>,
@@ -92,7 +92,7 @@ impl Epub {
             title: String::new(),
             author: String::new(),
             nav: None,
-            cover: None,
+            cover: Err("absent"),
             text: String::new(),
             chapters: Vec::new(),
             spans: Vec::new(),
@@ -114,7 +114,7 @@ impl Epub {
     fn parse<R: ReadAt<Error: fmt::Display>>(mut files: Files<'_, R>) -> Result<Self> {
         let (mut book, spine) = Self::metadata(&mut files)?;
         // The eager reader releases its archive and cannot fetch artwork.
-        book.cover = None;
+        book.cover = Err("absent");
         for name in spine {
             let start = book.text.len();
             let label = xhtml::append(
@@ -192,8 +192,8 @@ impl Epub {
                     if reading_files.contains(path.as_str()) {
                         return Err(EpubError::Encrypted);
                     }
-                    if book.cover.as_deref() == Some(path.as_str()) {
-                        book.cover = None;
+                    if book.cover.as_ref().is_ok_and(|art| art.contains(&path)) {
+                        book.cover = Err("encrypted");
                     }
                 }
                 Ok(())
@@ -252,6 +252,7 @@ impl Epub {
         let mut field = None;
         let mut layout = String::new();
         let mut cover = cover::Selection::default();
+        let mut guide = cover::Selection::default();
         parse(&mut |event| {
             match event {
                 Event::Open(tag) => match (tag.parent, tag.name) {
@@ -265,6 +266,9 @@ impl Epub {
                     ("metadata", "meta") if tag.attr("name") == Some("cover") => {
                         cover.mark(tag.attr("content"));
                     }
+                    ("guide", "reference") if tag.attr("type") == Some("cover") => {
+                        guide.mark(tag.attr("href"));
+                    }
                     ("manifest", "item") => {
                         if manifest.len() >= limits.manifest_items {
                             return Err(EpubError::Limit);
@@ -273,7 +277,7 @@ impl Epub {
                         let href = tag.attr("href").ok_or(EpubError::Package)?;
                         let media = tag.attr("media-type");
                         let xhtml = matches!(media, Some("application/xhtml+xml" | "text/html"));
-                        let jpeg = media.is_some_and(|m| m.eq_ignore_ascii_case("image/jpeg"));
+                        let art = cover::Media::parse(media, xhtml);
                         let has = |key| {
                             tag.attr("properties")
                                 .is_some_and(|p| p.split_ascii_whitespace().any(|v| v == key))
@@ -288,7 +292,7 @@ impl Epub {
                             }
                         }
                         manifest.try_reserve(1).map_err(|_| EpubError::Limit)?;
-                        manifest.push((strings.copy(id)?, strings.copy(href)?, xhtml, jpeg));
+                        manifest.push((strings.copy(id)?, strings.copy(href)?, xhtml, art));
                     }
                     ("spine", "itemref") if ALL_REFS || tag.attr("linear") != Some("no") => {
                         if order.len() >= limits.spine_items {
@@ -339,16 +343,14 @@ impl Epub {
             }
         }
         // A cover may use only the budget left after all reading paths.
-        if let Some(id) = cover.id()
-            && let Ok(i) = manifest.binary_search_by(|item| item.0.as_str().cmp(id))
-            && let (_, href, _, true) = &manifest[i]
-            && let Ok(name) = resolve(path, href)
-            && strings.charge(name.len()).is_ok()
-            && !spine.contains(&name)
-            && self.nav.as_ref() != Some(&name)
-        {
-            self.cover = Some(name);
-        }
+        self.cover = cover.select(
+            guide,
+            path,
+            &manifest,
+            &mut strings,
+            &spine,
+            self.nav.as_deref(),
+        );
         Ok(spine)
     }
 }
