@@ -38,6 +38,15 @@ account is needed. Keep manual sync and separate catalog credentials.
 | 34 | Reading, typography, navigation and dictionaries | Exercise touch and button controls without losing position or inflating reading time. |
 | 35 | Performance, memory and daily use | Bound repeated work and run offline stress, build, recovery and regression checks. Prepare one consolidated hardware checklist. |
 
+### Round 34 · Reading, type and navigation · in progress
+
+Base `ec88a77`. Reader Experience owns the portable type controls,
+Dictionaries owns lookup and definition panels, Hardware owns the
+SD session’s local chapter transition. Integration owns the X4 menu,
+the shared table of contents hookup, external fixtures and builds.
+Confirm that a rejected chapter repaint preserves the last acknowledged
+save and that closing an overlay adds no page turn.
+
 ### Round 33 · Home and Library · integrated
 
 Base `b95d4ae`. Library owns bounded EPUB cover extraction in core.
