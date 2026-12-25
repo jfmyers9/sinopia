@@ -28,7 +28,6 @@ pub(super) fn paint(frame: &mut Frame, targets: &[Target], focus: Target) -> io:
             *byte = !*byte;
         }
     }
-    page.text(49, 775, 22, "Page keys move focus · Hold Next to select")?;
     Ok(())
 }
 
@@ -48,34 +47,33 @@ impl Page<'_> {
         } = target;
         let cy = y + height / 2;
         let cx = x + 46;
-        let (title, detail) = match action {
+        let title = match action {
             Action::Home => {
                 self.chevron(x + 26, cy, false);
                 self.text(x + 49, cy, 30, "Home")?;
                 if width < 432 {
-                    self.bar(x + width + 7, y + 5, 2, height - 10);
-                    return Ok(());
+                    self.bar(x + width + 7, y + 8, 1, height - 16);
                 }
-                return self.text(x + 193, cy, 23, "Book · Stats · Settings");
+                return Ok(());
             }
             Action::Sync => {
-                return self.text(x + 10, cy, 23, "KOReader Sync");
+                return self.text(x + 12, cy, 24, "KOReader Sync");
             }
             Action::Library => {
                 self.books(cx, cy);
-                ("Library", "Browse your books")
+                "Library"
             }
             Action::Typography => {
                 self.text(cx - 25, cy, 41, "Aa")?;
-                ("Text & layout", "Font, size, margins and spacing")
+                "Text & layout"
             }
             Action::Tools => {
                 self.search(cx, cy);
-                ("Reading tools", "Dictionary and statistics")
+                "Reading tools"
             }
             Action::Light => {
                 self.sun(cx, cy);
-                ("Frontlight & battery", "Page brightness and warmth")
+                "Frontlight"
             }
             Action::Sleep | Action::Close => {
                 for top in [y, y + height - 2] {
@@ -85,19 +83,18 @@ impl Page<'_> {
                     self.bar(left, y, 2, height);
                 }
                 return if action == Action::Sleep {
-                    self.disk(cx + 5, cy, 18, BLACK);
-                    self.disk(cx + 13, cy - 7, 17, WHITE);
-                    self.text(x + 85, cy, 32, "Sleep")
+                    self.disk(x + 58, cy, 17, BLACK);
+                    self.disk(x + 66, cy - 7, 16, WHITE);
+                    self.text(x + 92, cy, 32, "Sleep")
                 } else {
-                    self.text(x + 30, cy, 32, "Resume")?;
-                    self.arrow(x + 161, cy, true);
+                    self.text(x + 32, cy, 32, "Resume")?;
+                    self.arrow(x + 163, cy, true);
                     Ok(())
                 };
             }
             Action::None | Action::Redraw => unreachable!(),
         };
-        self.text(x + 94, cy - 17, 34, title)?;
-        self.text(x + 94, cy + 21, 22, detail)?;
+        self.text(x + 94, cy, 34, title)?;
         self.chevron(x + width - 22, cy, true);
         // A rule in the gutter stays visible with either neighbor selected.
         if action != Action::Light {

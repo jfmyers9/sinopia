@@ -13,11 +13,10 @@ pub(crate) fn sleeping(frame: &mut Frame) -> io::Result<()> {
         line: Frame::with_format(432, 56, PixelFormat::Mono1, 3024).map_err(io::Error::other)?,
     };
     page.frame.clear();
-    page.disk(240, 328, 49, INK);
-    page.disk(261, 312, 44, PAPER);
-    page.text(166, 435, 40, "Sleeping", false)?;
-    page.text(95, 493, 24, "Press top-right Power to wake", false)?;
-    page.text(196, 733, 27, "Sinopia", false)
+    page.disk(240, 352, 48, INK);
+    page.disk(261, 336, 43, PAPER);
+    page.centered(240, 454, 40, "Sleeping")?;
+    page.centered(240, 734, 27, "Sinopia")
 }
 
 impl Settings {
@@ -37,16 +36,16 @@ impl Settings {
         for (i, name) in ["Brightness", "Warmth"].into_iter().enumerate() {
             page.level(ROWS[i], name, self.levels[i])?;
         }
-        for (i, name) in ["Sleep now", "Close"].into_iter().enumerate() {
+        for (i, name) in ["Sleep", "Close"].into_iter().enumerate() {
             let rect = ROWS[SLEEP + i];
             page.outline(rect, 2);
-            page.text(rect.0 + if i == 0 { 64 } else { 88 }, 562, 29, name, false)?;
+            page.text(rect.0 + if i == 0 { 94 } else { 87 }, 562, 30, name, false)?;
         }
-        page.disk(62, 562, 17, INK);
-        page.disk(70, 555, 16, PAPER);
-        for i in 0..24 {
-            page.fill(Rect(292 + i, 550 + i, 4, 3), INK);
-            page.fill(Rect(315 - i, 550 + i, 4, 3), INK);
+        page.disk(82, 562, 16, INK);
+        page.disk(90, 555, 15, PAPER);
+        for i in 0..22 {
+            page.fill(Rect(295 + i, 551 + i, 3, 3), INK);
+            page.fill(Rect(316 - i, 551 + i, 3, 3), INK);
         }
         let Rect(x, y, w, h) = ROWS[self.focus];
         // Focus inverts a heading, adjustment inverts the whole control.
@@ -61,21 +60,6 @@ impl Settings {
             }
         }
         page.outline(ROWS[self.focus], 2);
-        page.fill(Rect(24, 634, 432, 2), INK);
-        if !self.adjusting {
-            page.text(28, 674, 25, "Tap a bar or use + and − to adjust", false)?;
-            page.text(28, 726, 23, "Page keys move · Hold Next to select", false)?;
-            return Ok(());
-        }
-        let actions = ["Adjust by 5%", "Done", "Back"];
-        for (i, key) in ["Page keys", "Hold Next", "Hold Previous"]
-            .into_iter()
-            .enumerate()
-        {
-            let y = 670 + 44 * i;
-            page.text(28, y, 25, key, false)?;
-            page.text(452, y, 25, actions[i], true)?;
-        }
         Ok(())
     }
 }
@@ -94,25 +78,21 @@ impl Page<'_> {
             self.disk(x, y, 8, INK);
             self.disk(x, y, 4, PAPER);
         }
-        self.outline(Rect(29, 95, 48, 25), 3);
-        self.fill(Rect(77, 102, 5, 11), INK);
-        match battery {
-            Some((level, charging)) if level <= 100 => {
-                self.fill(Rect(34, 100, 38 * usize::from(level) / 100, 15), INK);
-                self.text(99, 107, 27, &format!("Battery  {level}%"), false)?;
-                self.text(
-                    452,
-                    107,
-                    25,
-                    if charging { "Charging" } else { "Not charging" },
-                    true,
-                )
+        if let Some((level, charging)) = battery
+            && level <= 100
+        {
+            self.outline(Rect(29, 95, 48, 25), 3);
+            self.fill(Rect(77, 102, 5, 11), INK);
+            self.fill(Rect(34, 100, 38 * usize::from(level) / 100, 15), INK);
+            self.text(96, 107, 27, &format!("{level}%"), false)?;
+            if charging {
+                self.text(452, 107, 25, "Charging", true)?;
             }
-            _ => {
-                self.fill(Rect(44, 106, 18, 3), INK);
-                self.text(99, 107, 27, "Battery unavailable", false)
-            }
+            self.fill(Rect(24, 138, 432, 2), INK);
+        } else {
+            self.fill(Rect(24, 96, 432, 2), INK);
         }
+        Ok(())
     }
 
     fn level(&mut self, rect: Rect, name: &str, value: u8) -> io::Result<()> {
@@ -124,9 +104,9 @@ impl Page<'_> {
         for plus in [false, true] {
             let button = stepper(top, plus);
             self.outline(button, 2);
-            self.fill(Rect(button.0 + 17, y - 2, 30, 4), INK);
+            self.fill(Rect(button.0 + 18, y - 1, 28, 3), INK);
             if plus {
-                self.fill(Rect(button.0 + 30, y - 15, 4, 30), INK);
+                self.fill(Rect(button.0 + 31, y - 14, 3, 28), INK);
             }
         }
         let extent = TRACK_WIDTH * usize::from(value) / 100;
@@ -134,7 +114,7 @@ impl Page<'_> {
         self.fill(Rect(TRACK_START, y - 4, extent, 8), INK);
         for tick in 0..=4 {
             self.fill(
-                Rect(TRACK_START + TRACK_WIDTH * tick / 4 - 1, y - 7, 2, 14),
+                Rect(TRACK_START + TRACK_WIDTH * tick / 4 - 1, y - 5, 2, 10),
                 INK,
             );
         }
@@ -168,6 +148,45 @@ impl Page<'_> {
                 }
             }
         }
+    }
+
+    fn centered(&mut self, cx: usize, center: usize, size: u16, text: &str) -> io::Result<()> {
+        let style = TextStyle {
+            font_size: size,
+            margin: 2,
+            line_gap: 0,
+        };
+        let reader = TextReader::new(text, UI_FONT, &self.line, style).map_err(io::Error::other)?;
+        if reader.page_text() != text {
+            return Err(io::Error::other("X4 settings label too long"));
+        }
+        reader.render(&mut self.line);
+        let top = center - usize::from(size) * 3 / 5 - 2;
+        let stride = self.line.stride();
+        let rows = self.line.pixels().chunks_exact(stride);
+        let width = rows
+            .clone()
+            .filter_map(|row| {
+                let b = row.iter().rposition(|&v| v != PAPER)?;
+                Some(8 * (b + 1) - row[b].trailing_ones() as usize)
+            })
+            .max()
+            .unwrap_or(0);
+        let left = cx.saturating_sub((width + 2) / 2);
+        for (dy, row) in rows.enumerate() {
+            for (bx, &byte) in row.iter().enumerate() {
+                let mut ink = !byte;
+                while ink != 0 {
+                    self.frame.set_gray(
+                        left + 8 * bx + 7 - ink.trailing_zeros() as usize,
+                        top + dy,
+                        INK,
+                    );
+                    ink &= ink - 1;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn text(

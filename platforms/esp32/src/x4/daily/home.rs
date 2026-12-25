@@ -30,9 +30,9 @@ impl Rect {
 
 const JACKET: Rect = Rect(24, 108, 432, 272);
 const TARGETS: [(Rect, Action); 4] = [
-    (Rect(24, 488, 432, 76), Action::Continue),
-    (Rect(24, 584, 208, 128), Action::Library),
-    (Rect(248, 584, 208, 128), Action::Settings),
+    (Rect(24, 488, 432, 80), Action::Continue),
+    (Rect(24, 592, 208, 136), Action::Library),
+    (Rect(248, 592, 208, 136), Action::Settings),
     (Rect(320, 16, 136, 68), Action::Sleep),
 ];
 

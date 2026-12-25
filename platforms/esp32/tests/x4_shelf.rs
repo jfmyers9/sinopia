@@ -91,7 +91,7 @@ fn portrait_text_uses_the_last_slot_without_changing_the_buffer() {
     PortraitLibrary {
         folder: "1/3",
         page: "Page 2",
-        hint: DAILY.browse,
+        hint: DAILY.open_error,
         previous: true,
         next: true,
     }
@@ -102,7 +102,7 @@ fn portrait_text_uses_the_last_slot_without_changing_the_buffer() {
     assert!(ink(&frame, 16, 692, 448, 36) > 50);
     for i in 1..5 {
         let top = 68 + 124 * i;
-        for (y, h) in [(15, 32), (51, 26), (84, 26)] {
+        for (y, h) in [(22, 38), (68, 34)] {
             assert!(ink(&frame, 28, top + y, 424, h) > 50);
         }
     }
