@@ -14,7 +14,7 @@ use std::{
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
-    event::{ElementState, Ime, MouseButton, TouchPhase, WindowEvent},
+    event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, ModifiersState, NamedKey},
     window::{Window, WindowId},
@@ -293,6 +293,89 @@ impl Pointer {
     }
 }
 
+const SCROLL_THRESHOLD: f64 = 48.0;
+const SCROLL_COOLDOWN: Duration = Duration::from_millis(250);
+
+#[derive(Default)]
+struct ScrollWheel {
+    accum: f64,
+    last_turn: Option<Instant>,
+}
+
+impl ScrollWheel {
+    fn reset(&mut self) {
+        self.accum = 0.0;
+    }
+
+    fn event(
+        &mut self,
+        delta: MouseScrollDelta,
+        phase: TouchPhase,
+        scale_factor: f64,
+        now: Instant,
+    ) -> Option<Input> {
+        if phase == TouchPhase::Cancelled {
+            self.accum = 0.0;
+            return None;
+        }
+        if phase == TouchPhase::Started {
+            self.accum = 0.0;
+        }
+        let ended = phase == TouchPhase::Ended;
+        if self
+            .last_turn
+            .is_some_and(|last| now.duration_since(last) < SCROLL_COOLDOWN)
+        {
+            self.accum = 0.0;
+            return None;
+        }
+        let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
+        };
+        let (dx, dy) = match delta {
+            MouseScrollDelta::LineDelta(x, y) => (
+                f64::from(x) * SCROLL_THRESHOLD,
+                f64::from(y) * SCROLL_THRESHOLD,
+            ),
+            MouseScrollDelta::PixelDelta(pos) => (pos.x / scale, pos.y / scale),
+        };
+        if !dx.is_finite() || !dy.is_finite() {
+            if ended {
+                self.accum = 0.0;
+            }
+            return None;
+        }
+        let primary = if dy.abs() >= dx.abs() { dy } else { dx };
+        if primary == 0.0 {
+            if ended {
+                self.accum = 0.0;
+            }
+            return None;
+        }
+        if (self.accum > 0.0 && primary < 0.0) || (self.accum < 0.0 && primary > 0.0) {
+            self.accum = 0.0;
+        }
+        self.accum += primary;
+        let turn = if self.accum <= -SCROLL_THRESHOLD {
+            self.accum = 0.0;
+            self.last_turn = Some(now);
+            Some(Input::Next)
+        } else if self.accum >= SCROLL_THRESHOLD {
+            self.accum = 0.0;
+            self.last_turn = Some(now);
+            Some(Input::Previous)
+        } else {
+            None
+        };
+        if ended {
+            self.accum = 0.0;
+        }
+        turn
+    }
+}
+
 pub trait WindowView {
     fn content(&self) -> &dyn View;
     fn command(&mut self, command: Command, frame: &Frame) -> Change;
@@ -356,6 +439,18 @@ pub enum Shortcut {
     Statistics,
     Dictionary,
     Contents,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+}
+
+fn zoom_shortcut(key: &Key) -> Option<Shortcut> {
+    match key {
+        Key::Character(k) if k == "+" || k == "=" => Some(Shortcut::ZoomIn),
+        Key::Character(k) if k == "-" || k == "_" => Some(Shortcut::ZoomOut),
+        Key::Character(k) if k == "0" => Some(Shortcut::ZoomReset),
+        _ => None,
+    }
 }
 
 fn shortcut(key: &Key) -> Option<Shortcut> {
@@ -422,8 +517,23 @@ fn key_command(key: &Key) -> Option<Command> {
 }
 
 pub(crate) fn handle_key(view: &mut dyn WindowView, key: &Key, frame: &Frame) -> Change {
+    handle_key_with_modifiers(view, key, ModifiersState::empty(), frame)
+}
+
+pub(crate) fn handle_key_with_modifiers(
+    view: &mut dyn WindowView,
+    key: &Key,
+    modifiers: ModifiersState,
+    frame: &Frame,
+) -> Change {
     if view.search_focused() {
         return view.search_key(key, frame);
+    }
+    if modifiers.super_key() || (modifiers.control_key() && !modifiers.alt_key()) {
+        return match zoom_shortcut(key) {
+            Some(action) => view.shortcut(action, frame),
+            None => Change::None,
+        };
     }
     if let Some(action) = shortcut(key) {
         return view.shortcut(action, frame);
@@ -458,6 +568,7 @@ struct App<'a> {
     attempted_viewport: Option<(u32, u32, u16)>,
     screen: Option<Screen>,
     pointer: Pointer,
+    scroll: ScrollWheel,
     more_batches: bool,
     modifiers: ModifiersState,
     error: Option<Box<dyn std::error::Error>>,
@@ -546,6 +657,7 @@ impl ApplicationHandler for App<'_> {
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.pointer.cancel();
+        self.scroll.reset();
         if let Some(screen) = &mut self.screen {
             screen.presented = None;
         }
@@ -590,6 +702,7 @@ impl ApplicationHandler for App<'_> {
         let change = match event {
             WindowEvent::Occluded(hidden) => {
                 self.pointer.cancel();
+                self.scroll.reset();
                 screen.presented = None;
                 if !hidden {
                     screen.window.request_redraw();
@@ -601,6 +714,7 @@ impl ApplicationHandler for App<'_> {
             WindowEvent::CloseRequested => return events.exit(),
             WindowEvent::Focused(false) => {
                 self.pointer.cancel();
+                self.scroll.reset();
                 return;
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
@@ -642,8 +756,22 @@ impl ApplicationHandler for App<'_> {
             }
             WindowEvent::DroppedFile(path) => {
                 self.pointer.cancel();
+                self.scroll.reset();
                 self.attempted_viewport = None;
                 self.view.open_path(path, &self.frame)
+            }
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                if searching || self.pointer.active.is_some() {
+                    self.scroll.reset();
+                    return;
+                }
+                let Some(input) =
+                    self.scroll
+                        .event(delta, phase, screen.window.scale_factor(), Instant::now())
+                else {
+                    return;
+                };
+                self.view.command(Command::Turn(input), &self.frame)
             }
             WindowEvent::Ime(Ime::Commit(text)) if searching => self
                 .view
@@ -651,7 +779,7 @@ impl ApplicationHandler for App<'_> {
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && (searching || !event.repeat) =>
             {
-                let key = if searching {
+                if searching {
                     let Some(key) = editing_key(
                         event.logical_key,
                         event.text.map(Key::Character),
@@ -659,11 +787,15 @@ impl ApplicationHandler for App<'_> {
                     ) else {
                         return;
                     };
-                    key
+                    handle_key(self.view, &key, &self.frame)
                 } else {
-                    event.logical_key
-                };
-                handle_key(self.view, &key, &self.frame)
+                    handle_key_with_modifiers(
+                        self.view,
+                        &event.logical_key,
+                        self.modifiers,
+                        &self.frame,
+                    )
+                }
             }
             _ => {
                 let Some(gesture) =
@@ -716,6 +848,7 @@ pub fn run(
         attempted_viewport: None,
         screen: None,
         pointer: Pointer::default(),
+        scroll: ScrollWheel::default(),
         more_batches: false,
         modifiers: ModifiersState::empty(),
         error: None,
@@ -1013,5 +1146,280 @@ mod tests {
         for (i, &pixel) in output.iter().enumerate() {
             assert_eq!(pixel, (i as u32 * 17) * 0x010101);
         }
+    }
+
+    #[test]
+    fn scroll_wheel_accumulates_lines_and_pixels_with_cooldown_and_scale() {
+        let start = Instant::now();
+        let mut wheel = ScrollWheel::default();
+        let mut send = |delta, phase, scale, ms| {
+            wheel.event(delta, phase, scale, start + Duration::from_millis(ms))
+        };
+
+        // Discrete line deltas turn immediately and respect cooldown.
+        assert_eq!(
+            send(
+                MouseScrollDelta::LineDelta(0.0, -1.0),
+                TouchPhase::Moved,
+                1.0,
+                0
+            ),
+            Some(Input::Next)
+        );
+        assert_eq!(
+            send(
+                MouseScrollDelta::LineDelta(0.0, -1.0),
+                TouchPhase::Moved,
+                1.0,
+                100
+            ),
+            None
+        );
+        assert_eq!(
+            send(
+                MouseScrollDelta::LineDelta(0.0, 1.0),
+                TouchPhase::Moved,
+                1.0,
+                260
+            ),
+            Some(Input::Previous)
+        );
+
+        // Fractional line deltas accumulate until 1 full line.
+        for ms in [520, 530, 540] {
+            assert_eq!(
+                send(
+                    MouseScrollDelta::LineDelta(0.0, -0.25),
+                    TouchPhase::Moved,
+                    1.0,
+                    ms
+                ),
+                None
+            );
+        }
+        assert_eq!(
+            send(
+                MouseScrollDelta::LineDelta(0.0, -0.25),
+                TouchPhase::Moved,
+                1.0,
+                550
+            ),
+            Some(Input::Next)
+        );
+
+        // Smooth trackpad pixel deltas at 2x Retina scale: 48 logical px = 96 physical px.
+        // A long momentum burst turns only one page within the cooldown window.
+        assert_eq!(
+            send(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)),
+                TouchPhase::Started,
+                2.0,
+                900
+            ),
+            None
+        );
+        for (i, ms) in [910, 920, 930].into_iter().enumerate() {
+            assert_eq!(
+                send(
+                    MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -24.0)),
+                    TouchPhase::Moved,
+                    2.0,
+                    ms
+                ),
+                None,
+                "step {i}"
+            );
+        }
+        assert_eq!(
+            send(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -24.0)),
+                TouchPhase::Moved,
+                2.0,
+                940
+            ),
+            Some(Input::Next)
+        );
+        // Momentum events during cooldown must not burst or leak after cooldown.
+        for ms in (950..=1150).step_by(20) {
+            assert_eq!(
+                send(
+                    MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -40.0)),
+                    TouchPhase::Moved,
+                    2.0,
+                    ms
+                ),
+                None
+            );
+        }
+        assert_eq!(
+            send(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -20.0)),
+                TouchPhase::Moved,
+                2.0,
+                1250
+            ),
+            None
+        );
+        // Ended resets partial accumulation so the next gesture starts fresh.
+        assert_eq!(
+            send(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)),
+                TouchPhase::Ended,
+                2.0,
+                1260
+            ),
+            None
+        );
+        // Horizontal scroll right (negative x) turns Next; left (positive x) turns Previous.
+        assert_eq!(
+            send(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(-50.0, 0.0)),
+                TouchPhase::Moved,
+                1.0,
+                1300
+            ),
+            Some(Input::Next)
+        );
+        assert_eq!(
+            send(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(50.0, 0.0)),
+                TouchPhase::Moved,
+                1.0,
+                1600
+            ),
+            Some(Input::Previous)
+        );
+        // Direction reversal clears opposite accumulation and non-finite deltas are ignored.
+        assert_eq!(
+            send(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -30.0)),
+                TouchPhase::Moved,
+                1.0,
+                1900
+            ),
+            None
+        );
+        assert_eq!(
+            send(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, f64::NAN)),
+                TouchPhase::Moved,
+                1.0,
+                1910
+            ),
+            None
+        );
+        assert_eq!(
+            send(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 48.0)),
+                TouchPhase::Moved,
+                1.0,
+                1920
+            ),
+            Some(Input::Previous)
+        );
+    }
+
+    #[test]
+    fn modified_zoom_shortcuts_do_not_conflict_with_single_keys_or_search() {
+        struct RecordingView {
+            searching: bool,
+            shortcuts: Vec<Shortcut>,
+            commands: Vec<Command>,
+            search_keys: Vec<String>,
+        }
+        impl WindowView for RecordingView {
+            fn content(&self) -> &dyn View {
+                &Card::Cover
+            }
+            fn command(&mut self, command: Command, _: &Frame) -> Change {
+                self.commands.push(command);
+                Change::Redraw
+            }
+            fn shortcut(&mut self, key: Shortcut, _: &Frame) -> Change {
+                self.shortcuts.push(key);
+                Change::Redraw
+            }
+            fn search_focused(&self) -> bool {
+                self.searching
+            }
+            fn search_key(&mut self, key: &Key, _: &Frame) -> Change {
+                if let Key::Character(c) = key {
+                    self.search_keys.push(c.to_string());
+                }
+                Change::Redraw
+            }
+        }
+
+        let frame = Frame::new(480, 800, 384_000).unwrap();
+        let mut view = RecordingView {
+            searching: false,
+            shortcuts: Vec::new(),
+            commands: Vec::new(),
+            search_keys: Vec::new(),
+        };
+        for modifier in [ModifiersState::SUPER, ModifiersState::CONTROL] {
+            for (ch, expected) in [
+                ("+", Shortcut::ZoomIn),
+                ("=", Shortcut::ZoomIn),
+                ("-", Shortcut::ZoomOut),
+                ("_", Shortcut::ZoomOut),
+                ("0", Shortcut::ZoomReset),
+            ] {
+                assert_eq!(
+                    handle_key_with_modifiers(
+                        &mut view,
+                        &Key::Character(ch.into()),
+                        modifier,
+                        &frame
+                    ),
+                    Change::Redraw
+                );
+                assert_eq!(view.shortcuts.pop(), Some(expected));
+            }
+            // Cmd/Ctrl with single-key shortcuts must NOT fire them.
+            for ch in ["a", "s", "d", "t", "f", "r", "/"] {
+                assert_eq!(
+                    handle_key_with_modifiers(
+                        &mut view,
+                        &Key::Character(ch.into()),
+                        modifier,
+                        &frame
+                    ),
+                    Change::None
+                );
+            }
+        }
+        // Bare +, =, -, 0 must NOT zoom.
+        for ch in ["+", "=", "-", "0"] {
+            assert_eq!(
+                handle_key(&mut view, &Key::Character(ch.into()), &frame),
+                Change::None
+            );
+        }
+        // AltGr (Ctrl+Alt) must NOT trigger zoom.
+        assert_eq!(
+            handle_key_with_modifiers(
+                &mut view,
+                &Key::Character("=".into()),
+                ModifiersState::CONTROL | ModifiersState::ALT,
+                &frame
+            ),
+            Change::None
+        );
+        assert!(view.shortcuts.is_empty() && view.commands.is_empty());
+
+        // While searching, keys route to search_key and never zoom.
+        view.searching = true;
+        assert_eq!(
+            handle_key_with_modifiers(
+                &mut view,
+                &Key::Character("=".into()),
+                ModifiersState::SUPER,
+                &frame
+            ),
+            Change::Redraw
+        );
+        assert!(view.shortcuts.is_empty());
+        assert_eq!(view.search_keys, vec!["="]);
     }
 }

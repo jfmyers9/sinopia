@@ -330,9 +330,12 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         }
         if let Some(view) = &mut self.reader {
             return match key {
-                Shortcut::Statistics | Shortcut::Dictionary | Shortcut::Contents => {
-                    view.shortcut(key, frame)
-                }
+                Shortcut::Statistics
+                | Shortcut::Dictionary
+                | Shortcut::Contents
+                | Shortcut::ZoomIn
+                | Shortcut::ZoomOut
+                | Shortcut::ZoomReset => view.shortcut(key, frame),
                 _ => Change::None,
             };
         }
@@ -346,7 +349,13 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             Shortcut::FinishedFilter => self.catalog.toggle_filter(Mark::Finished),
             Shortcut::Order => self.catalog.cycle(),
             Shortcut::Rescan => self.catalog.rescan(),
-            Shortcut::Dictionary | Shortcut::Contents => return Change::None,
+            Shortcut::Dictionary
+            | Shortcut::Contents
+            | Shortcut::ZoomIn
+            | Shortcut::ZoomOut
+            | Shortcut::ZoomReset => {
+                return Change::None;
+            }
         }
         Change::Redraw
     }

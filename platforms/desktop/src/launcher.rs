@@ -474,6 +474,14 @@ impl WindowView for Launcher<'_> {
         }
     }
 
+    fn contents_title(&self) -> Option<String> {
+        match &self.mode {
+            Mode::Library(browser) => browser.contents_title(),
+            Mode::Book { view, .. } => view.contents_title(),
+            Mode::Welcome { .. } | Mode::Calibration(_) => None,
+        }
+    }
+
     fn menu_open(&self) -> bool {
         match &self.mode {
             Mode::Library(browser) => browser.menu_open(),
@@ -966,9 +974,20 @@ mod tests {
         assert_eq!(launcher.scale_percent, 200);
         launcher.draw(&mut retina);
 
-        // Dropping a book from Welcome opens it at 200% scale.
+        // Dropping a book from Welcome opens it at 200% scale, and TOC title forwards cleanly.
         assert_eq!(launcher.open_path(epub.clone(), &retina), Change::Redraw);
         assert_eq!(*opened_scales.borrow(), vec![200]);
+        assert_eq!(
+            launcher.shortcut(Shortcut::Contents, &retina),
+            Change::Opened
+        );
+        assert!(
+            launcher
+                .contents_title()
+                .is_some_and(|title| title.starts_with("Contents"))
+        );
+        assert_eq!(launcher.command(Back, &retina), Change::Closed);
+        assert!(launcher.contents_title().is_none());
 
         // Returning to Welcome and opening Calibration: Card does not fluid-resize.
         assert_eq!(launcher.command(Back, &retina), Change::Redraw);

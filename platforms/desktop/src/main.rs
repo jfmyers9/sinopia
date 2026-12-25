@@ -450,7 +450,8 @@ fn run() -> Result<()> {
             explicit_start,
             resume,
             progress::statistics::Statistics::local(),
-        )?;
+        )?
+        .with_default_size(typography.default_size());
         let options = library::reader::Options {
             typography: &typography,
             limits,
