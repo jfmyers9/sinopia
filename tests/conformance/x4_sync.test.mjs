@@ -39,26 +39,38 @@ function buildNative(t) {
   return binary;
 }
 
-test('X4 manual client and Web exchange exact passages and reject stale confirmations', async t => {
+test('Repeated X4 and Web handoffs reject stale confirmations and never replay a write', async t => {
   const binary = buildNative(t);
   const calls = [];
   let remote = {};
-  let compete = false;
+  const compare = ['GET', 'GET'];
+  const publish = [...compare, 'PUT', 'GET'];
+  let offset;
+  let timestamp = 1700000000;
+  let override;
+  // Inject one competing response. The next review always sees current state.
+  function changeGet(index, record) {
+    override = { index, record };
+  }
   function respond(host, method, url, accept, type, body) {
     const standard = host === 'kosync';
     const base = (host === 'web' ? origin : 'http://127.0.0.1:1') +
       (standard ? '' : '/api/v1/koreader') + '/syncs/progress';
     assert.equal(accept, standard ? 'application/vnd.koreader.v1+json' : json);
+    assert.ok(calls.length < publish.length, 'unexpected retry');
     calls.push(method);
     if (method === 'GET') {
       assert.equal(url, base + '/' + digest);
       assert.equal(body, '');
-      // Change only the revision on the confirmation GET. Keep the original
-      // PUT intact for the subsequent independent successful handoff.
-      if (compete && calls.length === 2) return { ...remote, timestamp: remote.timestamp + 1 };
+      if (calls.length === override?.index) {
+        const { record } = override;
+        override = undefined;
+        return record;
+      }
       return remote;
     }
     assert.equal(method, 'PUT');
+    assert.deepEqual(calls, ['GET', 'GET', 'PUT']);
     assert.equal(url, base);
     assert.equal(type, json);
     remote = JSON.parse(body);
@@ -67,33 +79,41 @@ test('X4 manual client and Web exchange exact passages and reject stale confirma
     assert.equal(remote.device, host === 'web' ? 'Sinopia Web' : 'X4 Pro');
     // Hand-checked XHTML inline word and chapter-two text node, in the same EPUB.
     const web = host === 'web';
+    const delta = offset - 439; // ASCII bytes since “need” within the same text node.
     assert.equal(remote.progress, web ? '/body[1]/DocFragment[2]/body[1]/p[1]/em[1]/text()[1].0'
-      : '/body[1]/DocFragment[3]/body[1]/p[5]/text()[1].25');
-    assert.equal(remote.percentage, (web ? 54 : 642 + 413) / (642 + 777 + 461));
+      : '/body[1]/DocFragment[3]/body[1]/p[5]/text()[1].' + (25 + delta));
+    assert.equal(remote.percentage, (web ? 54 : 642 + 413 + delta) / (642 + 777 + 461));
     if (standard) {
       assert.equal(remote.timestamp, undefined);
-      remote.timestamp = 123; // The standard provider dates the record.
-    } else if (web) assert.ok(Number.isSafeInteger(remote.timestamp) && remote.timestamp > 0);
-    else assert.equal(remote.timestamp, 123);
+      remote.timestamp = timestamp; // The standard provider dates the record.
+    } else assert.equal(remote.timestamp, web ? timestamp + 5 : timestamp);
     return { document: digest, timestamp: remote.timestamp };
   }
 
-  async function native(service, action) {
-    compete = action.startsWith('stale-');
-    const child = spawn(binary, [service, action], { stdio: ['pipe', 'pipe', 'inherit'], timeout: 15000 });
+  function native(service) {
+    const child = spawn(binary, [service], { stdio: ['pipe', 'pipe', 'inherit'], timeout: 30000 });
     const done = once(child, 'close');
-    try {
-      for await (const line of createInterface({ input: child.stdout })) {
-        child.stdin.write(JSON.stringify(respond(service, ...JSON.parse(line))) + '\n');
-      }
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    t.after(async () => {
+      child.stdin.end();
       assert.deepEqual(await done, [0, null]);
-      assert.deepEqual(calls.splice(0), action === 'send' ? ['GET', 'GET', 'PUT', 'GET'] : ['GET', 'GET']);
-    } finally {
-      if (child.exitCode === null) child.kill();
-    }
+    });
+    return async action => {
+      if (action.startsWith('stale-')) changeGet(2, { ...remote, timestamp: remote.timestamp + 1 });
+      // The write arrived, but verification returns the previous record.
+      if (action === 'uncertain') changeGet(4, remote);
+      child.stdin.write(JSON.stringify([action, offset, timestamp]) + '\n');
+      for (;;) {
+        const line = await lines.next();
+        assert.ok(!line.done, service + ' exited during ' + action);
+        if (line.value === 'done') break;
+        child.stdin.write(JSON.stringify(respond(service, ...JSON.parse(line.value))) + '\n');
+      }
+      const writes = ['first-send', 'send', 'uncertain'].includes(action);
+      assert.deepEqual(calls.splice(0), writes ? publish : compare);
+    };
   }
 
-  await native('bookorbit', 'send');
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ serviceWorkers: 'block' });
@@ -113,41 +133,59 @@ test('X4 manual client and Web exchange exact passages and reject stale confirma
   await button('KOReader Sync').click();
   await page.getByLabel('Sync username').fill('progress-only');
   await page.getByLabel('Sync password').fill('sync-password');
-  await button('Sign in and compare').click();
-  await expect(page.locator('#sync-remote')).toContainText('Chapter 2 · Byte 439');
-  await expect(page.locator('#sync-passage')).toContainText('need the other key');
-  await button('Use remote').click();
-  assert.deepEqual(calls, ['GET']);
-  compete = true;
-  await button('Confirm local restore').click();
-  await expect(status).toContainText('changed');
-  assert.equal(await saved(), '2:0:54');
-  assert.deepEqual(calls.splice(0), ['GET', 'GET']);
+  const bookorbit = native('bookorbit');
+  const standard = native('kosync');
+  // Three word starts in the same ASCII run of chapter two. Vary both the
+  // position and the event time without resetting the peer, login or clients.
+  let previous;
+  for (const [action, byte, text] of [
+    ['first-send', 439, 'need the other key'],
+    ['uncertain', 444, 'the other key'],
+    ['send', 448, 'other key'],
+  ]) {
+    offset = byte;
+    timestamp += 10;
+    await page.clock.setFixedTime((timestamp + 5) * 1000);
+    await bookorbit(action);
 
-  compete = false;
-  await button('Compare again').click();
-  await button('Use remote').click();
-  await button('Confirm local restore').click();
-  await expect(status).toContainText('saved locally');
-  assert.equal(await saved(), '2:1:439');
-  assert.deepEqual(calls.splice(0), ['GET', 'GET']);
-  await button('Undo local restore').click();
-  await expect(status).toContainText('Restored');
-  await button('Compare again').click();
-  await button('Push local').click();
-  assert.deepEqual(calls, ['GET']);
-  await button('Confirm push').click();
-  await expect(status).toContainText('Push verified');
-  assert.deepEqual(calls.splice(0), ['GET', 'GET', 'PUT', 'GET']);
-  assert.equal(await saved(), '2:0:54');
+    // The first restore sees a revision-only race. Later pushes compare a
+    // previous X4 passage, then see the new one on the confirmation GET.
+    if (previous) changeGet(1, previous);
+    else changeGet(2, { ...remote, timestamp: timestamp + 1 });
+    await button(previous ? 'Compare again' : 'Sign in and compare').click();
+    await button(previous ? 'Push local' : 'Use remote').click();
+    assert.deepEqual(calls, ['GET']);
+    await button(previous ? 'Confirm push' : 'Confirm local restore').click();
+    await expect(status).toContainText('changed');
+    assert.equal(await saved(), '2:0:54');
+    assert.deepEqual(calls.splice(0), compare);
+    previous = remote;
 
-  // Web is BookOrbit-only. Replay its exact published record as input for
-  // both native profiles. No pointer translation or client mapping fixture.
-  for (const service of ['bookorbit', 'kosync']) {
-    await native(service, 'stale-send');
-    await native(service, 'stale-restore');
-    await native(service, 'restore');
+    await button('Compare again').click();
+    await expect(page.locator('#sync-remote')).toContainText('Chapter 2 · Byte ' + byte);
+    await expect(page.locator('#sync-passage')).toHaveText(new RegExp('^' + text));
+    await button('Use remote').click();
+    await button('Confirm local restore').click();
+    await expect(status).toContainText('saved locally');
+    assert.equal(await saved(), '2:1:' + byte);
+    assert.deepEqual(calls.splice(0), compare);
+    await button('Undo local restore').click();
+    await expect(status).toContainText('Restored');
+    await button('Compare again').click();
+    await button('Push local').click();
+    assert.deepEqual(calls, ['GET']);
+    await button('Confirm push').click();
+    await expect(status).toContainText('Push verified');
+    assert.deepEqual(calls.splice(0), publish);
+    assert.equal(await saved(), '2:0:54');
+
+    // Replay the Web PUT unchanged to both native profiles.
+    for (const client of [bookorbit, standard]) {
+      await client('stale-send');
+      await client('stale-restore');
+      await client('restore');
+    }
   }
   remote = {};
-  await native('kosync', 'send');
+  await standard('first-send');
 });
