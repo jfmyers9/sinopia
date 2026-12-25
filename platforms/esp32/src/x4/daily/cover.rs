@@ -13,6 +13,9 @@ const HEIGHT: usize = 224;
 const THUMB: usize = WIDTH * HEIGHT / 8;
 const MAX_JPEG: usize = 192 * 1024;
 const MAX_PIXELS: usize = 1_280_000;
+const MAX_SIDE: usize = 1600;
+
+type Art<T> = Result<T, &'static str>;
 
 #[derive(Default)]
 pub(super) struct Cache {
@@ -20,11 +23,9 @@ pub(super) struct Cache {
     thumbnail: Option<Rc<Frame>>,
 }
 
-fn empty() -> Option<Frame> {
-    Frame::with_format(WIDTH as u16, HEIGHT as u16, PixelFormat::Mono1, THUMB).ok()
-}
-
 impl Cache {
+    // Keep a distinct frame for the firmware's compiled stack check.
+    #[inline(never)]
     pub(super) fn get(
         &mut self,
         reader: &TextReader<'_>,
@@ -38,13 +39,17 @@ impl Cache {
         if self.key != Some(key) {
             self.thumbnail = None;
             self.key = None;
-            if !available {
-                return None;
+            match load(reader, available) {
+                Ok(cover) => self.thumbnail = Some(Rc::new(cover)),
+                Err(code) => {
+                    // Fixed codes only. Never include a filename, a local
+                    // book key, a title or a source/decoder error.
+                    std::println!("Home cover fallback={code}");
+                    if matches!(code, "memory" | "read") {
+                        return None; // retry transient failures next visit
+                    }
+                }
             }
-            self.thumbnail = reader
-                .cover_jpeg(MAX_JPEG)
-                .and_then(|bytes| decode(&bytes))
-                .map(Rc::new);
             self.key = Some(key);
         }
         // The overlay borrows the same immutable pixels through a shared
@@ -53,46 +58,74 @@ impl Cache {
     }
 }
 
+fn load(reader: &TextReader<'_>, available: bool) -> Art<Frame> {
+    if !available {
+        return Err("memory");
+    }
+    decode(&reader.try_cover_jpeg(MAX_JPEG)?)
+}
+
+fn dimensions(width: usize, height: usize) -> Art<usize> {
+    if width == 0 || height == 0 {
+        return Err("invalid");
+    }
+    if width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_PIXELS {
+        return Err("limit");
+    }
+    Ok(width * height)
+}
+
 // Progressive or split-scan images can require full coefficient planes.
 // Admit only a baseline frame with all components in its first scan.
 // The decoder handles JPEG syntax and validates the actual entropy stream.
-fn single_scan(data: &[u8]) -> Option<()> {
-    let mut buf = data.strip_prefix(&[0xff, 0xd8])?;
+fn single_scan(data: &[u8]) -> Art<()> {
+    let mut buf = data.strip_prefix(&[0xff, 0xd8]).ok_or("invalid")?;
     let mut components = None;
     for _ in 0..128 {
-        buf = buf.strip_prefix(&[0xff])?;
+        buf = buf.strip_prefix(&[0xff]).ok_or("invalid")?;
         while buf.first() == Some(&0xff) {
             buf = &buf[1..];
         }
-        let (&marker, rest) = buf.split_first()?;
-        let len = usize::from(u16::from_be_bytes(rest.get(..2)?.try_into().ok()?));
-        let payload = rest.get(2..len)?;
-        buf = rest.get(len..)?;
+        let (&marker, rest) = buf.split_first().ok_or("invalid")?;
+        let [hi, lo, ..] = *rest else {
+            return Err("invalid");
+        };
+        let len = usize::from(u16::from_be_bytes([hi, lo]));
+        let payload = rest.get(2..len).ok_or("invalid")?;
+        buf = &rest[len..];
         match marker {
             0xc0 if components.is_none() => {
-                let count = *payload.get(5)?;
-                if payload[0] != 8 || !matches!(count, 1 | 3) {
-                    return None;
+                let [precision, h1, h2, w1, w2, count, ..] = *payload else {
+                    return Err("invalid");
+                };
+                if precision != 8 || !matches!(count, 1 | 3) {
+                    return Err("encoding");
                 }
+                dimensions(
+                    u16::from_be_bytes([w1, w2]).into(),
+                    u16::from_be_bytes([h1, h2]).into(),
+                )?;
                 components = Some(count);
             }
+            0xc2 => return Err("progressive"),
             0xda => {
-                if *payload.first()? != components? {
-                    return None;
+                if payload.first().copied().ok_or("invalid")? != components.ok_or("invalid")? {
+                    return Err("multi-scan");
                 }
-                let mut entropy = buf.strip_suffix(&[0xff, 0xd9])?.iter();
+                let mut entropy = buf.strip_suffix(&[0xff, 0xd9]).ok_or("invalid")?.iter();
                 while let Some(&byte) = entropy.next() {
-                    if byte == 0xff && !matches!(*entropy.next()?, 0 | 0xd0..=0xd7) {
-                        return None;
+                    if byte == 0xff && !matches!(*entropy.next().ok_or("invalid")?, 0 | 0xd0..=0xd7)
+                    {
+                        return Err("multi-scan");
                     }
                 }
-                return Some(());
+                return Ok(());
             }
             0xc4 | 0xdb | 0xdd | 0xe0..=0xef | 0xfe => {}
-            _ => return None,
+            _ => return Err("encoding"),
         }
     }
-    None
+    Err("limit")
 }
 
 // Keep the decoder's inline tables off the 48 KiB reader stack while
@@ -104,40 +137,39 @@ fn new_decoder(data: &[u8]) -> Option<Vec<JpegDecoder<ZCursor<&[u8]>>>> {
     storage.try_reserve_exact(1).ok()?;
     let options = DecoderOptions::new_safe()
         .set_strict_mode(true)
-        .set_max_width(1600)
-        .set_max_height(1600)
+        .set_max_width(MAX_SIDE)
+        .set_max_height(MAX_SIDE)
         .jpeg_set_max_scans(1)
         .jpeg_set_out_colorspace(ColorSpace::Luma);
     storage.push(JpegDecoder::new_with_options(ZCursor::new(data), options));
     Some(storage)
 }
 
-fn decode(data: &[u8]) -> Option<Frame> {
+fn decode(data: &[u8]) -> Art<Frame> {
     if data.len() > MAX_JPEG {
-        return None;
+        return Err("limit");
     }
     single_scan(data)?;
-    let mut storage = new_decoder(data)?;
-    let decoder = storage.first_mut()?;
-    decoder.decode_headers().ok()?;
-    let (width, height) = decoder.dimensions()?;
-    let pixels = width.checked_mul(height)?;
-    if pixels == 0
-        || pixels > MAX_PIXELS
-        || decoder.output_buffer_size()? != pixels
+    let mut storage = new_decoder(data).ok_or("memory")?;
+    let decoder = storage.first_mut().ok_or("memory")?;
+    decoder.decode_headers().map_err(|_| "invalid")?;
+    let (width, height) = decoder.dimensions().ok_or("invalid")?;
+    let pixels = dimensions(width, height)?;
+    if decoder.output_buffer_size() != Some(pixels)
         || !matches!(
-            decoder.input_colorspace()?,
-            ColorSpace::YCbCr | ColorSpace::Luma
+            decoder.input_colorspace(),
+            Some(ColorSpace::YCbCr | ColorSpace::Luma)
         )
     {
-        return None;
+        return Err("encoding");
     }
     let mut gray = Vec::new();
-    gray.try_reserve_exact(pixels).ok()?;
+    gray.try_reserve_exact(pixels).map_err(|_| "memory")?;
     gray.resize(pixels, 0);
-    decoder.decode_into(&mut gray).ok()?;
-    let mut result = empty()?;
-    result.clear();
+    decoder.decode_into(&mut gray).map_err(|_| "invalid")?;
+    drop(storage);
+    let mut result = Frame::with_format(WIDTH as u16, HEIGHT as u16, PixelFormat::Mono1, THUMB)
+        .map_err(|_| "memory")?;
     let w = WIDTH.min((width * HEIGHT / height).max(1));
     let h = HEIGHT.min((height * WIDTH / width).max(1));
     // Ordered dithering uses no error buffer. Average the source rectangle
@@ -161,7 +193,7 @@ fn decode(data: &[u8]) -> Option<Frame> {
             }
         }
     }
-    Some(result)
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -170,6 +202,17 @@ mod tests {
     use sinopia_core::Publication;
     // The Tide Clock fixture with a synthetic 96x148 baseline JPEG gradient.
     const BOOK: &[u8] = include_bytes!("../../../tests/support/cover.epub");
+
+    #[test]
+    fn size_gates_precede_decoder_allocation() {
+        assert_eq!(dimensions(1600, 800), Ok(MAX_PIXELS));
+        assert_eq!(dimensions(1600, 801), Err("limit"));
+        assert_eq!(dimensions(1, 1601), Err("limit"));
+        assert_eq!(dimensions(usize::MAX, usize::MAX), Err("limit"));
+        assert_eq!(dimensions(0, 1), Err("invalid"));
+        assert_eq!(decode(&alloc::vec![0; MAX_JPEG + 1]).unwrap_err(), "limit");
+    }
+
     #[test]
     fn jpeg_dimensions_and_dither_are_bounded() {
         let book = Publication::open(BOOK).unwrap();
@@ -185,6 +228,7 @@ mod tests {
         let bytes = reader.cover_jpeg(MAX_JPEG).unwrap();
         let mut cache = Cache::default();
         let path = Path::new("test.epub");
+        assert_eq!(load(&reader, false).unwrap_err(), "memory");
         assert!(cache.get(&reader, path, false).is_none());
         let cover = cache.get(&reader, path, true).unwrap();
         for _ in 0..50 {
@@ -193,21 +237,37 @@ mod tests {
             assert_eq!(Rc::strong_count(&cover), 3);
         }
         assert_eq!(Rc::strong_count(&cover), 2);
-        let art = decode(&bytes).unwrap();
+        let old = Rc::downgrade(&cover);
+        drop(cover);
+        let other = TextReader::from_publication(
+            Rc::new(Publication::open(crate::BOOK).unwrap()),
+            0,
+            crate::FONT,
+            &screen,
+            sinopia_core::TextStyle::new(24),
+        )
+        .unwrap();
+        let other_path = Path::new("other.epub");
+        assert_eq!(load(&other, true).unwrap_err(), "absent");
+        assert!(cache.get(&other, other_path, true).is_none());
+        assert!(old.upgrade().is_none());
+        assert!(cache.key.is_some());
+        assert!(cache.get(&reader, path, false).is_none());
+        let art = cache.get(&reader, path, true).unwrap();
         assert_eq!(art.pixels().len(), 4032);
         let white = |row: usize| (0..144).filter(|x| art.gray_at(*x, row) > 0).count();
         assert!(white(2) < white(110) && white(110) < white(220));
         let mut split = bytes.clone();
         let scan = split.windows(2).position(|v| v == [255, 218]).unwrap();
         split[scan + 4] = 2;
-        assert!(single_scan(&split).is_none());
+        assert_eq!(single_scan(&split), Err("multi-scan"));
         let mut bad = bytes;
         let index = bad.windows(2).position(|v| v == [255, 192]).unwrap();
         bad[index + 1] = 194;
-        assert!(decode(&bad).is_none());
+        assert_eq!(decode(&bad).unwrap_err(), "progressive");
         bad[index + 1] = 192;
         bad[index + 5..index + 9].fill(255);
-        assert!(decode(&bad).is_none());
-        assert!(decode(&[0; 16]).is_none());
+        assert_eq!(decode(&bad).unwrap_err(), "limit");
+        assert_eq!(decode(&[0; 16]).unwrap_err(), "invalid");
     }
 }
