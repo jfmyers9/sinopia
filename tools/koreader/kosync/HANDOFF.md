@@ -125,6 +125,30 @@ transfer here. It installs no UI, transport or device writer.
    it automatically. A fresh manual review can detect an already applied
    upload. No service guarantees atomicity between GET and PUT.
 
+For separate jobs, wrap a dedicated file in
+`sinopia_kosync::FileSource(RefCell::new(file))`. Reads move its cursor.
+Call `let pending = review.detach();` to release the borrow before dropping
+the first client and file. `pending.comparison()` orders exact positions by
+linear chapter and normalized byte offset. An empty server gives `Missing`.
+An unmapped record fails review before detachment.
+
+Reopen the EPUB, reconnect and call
+`pending.confirm(&mut client, choice, &source, current, cancelled)`.
+This consumes the noncloneable review, including on errors. It checks the
+service, loopback base, username, device name and ID before I/O. The review
+holds no authentication key. The host must keep the same immutable settings,
+including credentials and real HTTPS destination, and discard the review on
+edits. The placeholder alone cannot identify a remote server.
+
+For a confirmed upload, match `progress_put(&request)` against the selected
+service and document. The route ends at `/syncs/progress` with no digest
+suffix. Use the GET profile prefix and ordered headers above plus a fourth
+`content-type: application/json` header. The recognizer checks a JSON object
+of at most 4 KiB, a lowercase digest, a fully indexed EPUB text pointer
+(up to 1 KiB), a fraction in [0, 1] and nonblank device fields. BookOrbit
+requires a positive integer timestamp. Stock KOSync omits it. This check
+validates request shape only. Only a confirmed review can authorize a PUT.
+
 Both phases use embedded limits and no chapter collection. Each makes one
 streaming fraction pass over the linear spine plus selected chapter passes
 for XPointer mapping and excerpts. Cancellation is polled at sector reads,

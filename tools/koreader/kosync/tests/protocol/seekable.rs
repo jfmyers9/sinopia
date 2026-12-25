@@ -312,13 +312,14 @@ with zipfile.ZipFile(sys.stdout.buffer, "w") as z:
         let here = Anchor {book, position, modified:100};
         let mut fake = Fake::default();
         let digest = local.document.digest();
+        let pending = fake.client(Service::BookOrbit, [response(200,json!({}))])
+            .manual_at(&card,here,||false).unwrap().detach();
         let mut client = fake.client(Service::BookOrbit,[
-            response(200,json!({})),response(200,json!({})),
+            response(200,json!({})),
             response(200,json!({"document":digest,"timestamp":100})),
             response(200,json!({"document":digest,"timestamp":100,"progress":pointer,"device_id":"local","percentage":0.0})),
         ]);
-        let review = client.manual_at(&card,here,||false).unwrap();
-        assert_eq!(review.confirm(Confirmation::Publish,&card,||Some(here),||false),Ok(Outcome::Published{timestamp:100}));
+        assert_eq!(pending.confirm(&mut client,Confirmation::Publish,&card,||Some(here),||false),Ok(Outcome::Published{timestamp:100}));
     }).bytes_max;
     println!("peak additional Rust heap for manual transfer: {manual_peak} bytes");
     assert!(manual_peak < 192 * 1024);
