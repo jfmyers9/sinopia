@@ -7,6 +7,9 @@ jobs:
   native-resume:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      # Keep the server ready between the reader and screenshot clients.
+      XVFB_ARGS: -screen 0 1024x1000x24 -noreset
     steps:
       - uses: actions/checkout@v7
       - name: Install X11 test tools
@@ -17,32 +20,32 @@ jobs:
       - run: cargo build --locked -p sinopia --bin sinopia
       - name: Resume reading after a native restart
         run: |
-          xvfb-run -a -s '-screen 0 1024x1000x24' \
+          xvfb-run -a -e /dev/stderr -s "$XVFB_ARGS" \
             python3 platforms/desktop/tests/native_resume.py target/debug/sinopia \
             "$RUNNER_TEMP/sinopia-desktop-e2e"
       - run: cargo build --locked -p sinopia --example simulator
       - name: Present and resume each simulator profile
         run: |
-          SINOPIA_TEST_WINDOW=1 xvfb-run -a -s '-screen 0 1024x1000x24' \
+          SINOPIA_TEST_WINDOW=1 xvfb-run -a -e /dev/stderr -s "$XVFB_ARGS" \
             python3 -B tests/conformance/simulator.py -v Simulator.test_window
-          SINOPIA_TEST_WINDOW=1 xvfb-run -a -s '-screen 0 1024x1000x24' \
+          SINOPIA_TEST_WINDOW=1 xvfb-run -a -e /dev/stderr -s "$XVFB_ARGS" \
             python3 -B tests/conformance/x4_power.py -v Power.test_window
       - name: Check native simulator input, presentation and restart
         run: |
-          xvfb-run -a -s '-screen 0 1024x1000x24' \
+          xvfb-run -a -e /dev/stderr -s "$XVFB_ARGS" \
             python3 -B platforms/desktop/tests/native_simulator.py target/debug/examples/simulator \
             "$RUNNER_TEMP/sinopia-desktop-e2e/simulator"
       - name: Present a BookOrbit download and progress review on the virtual display
         run: |
-          SINOPIA_TEST_WINDOW=1 xvfb-run -a -s '-screen 0 1024x1000x24' \
+          SINOPIA_TEST_WINDOW=1 xvfb-run -a -e /dev/stderr -s "$XVFB_ARGS" \
             python3 -B tests/conformance/bookorbit.py -v BookOrbit.test_native
       - name: Enter BookOrbit settings with real window input
         run: |
-          xvfb-run -a -s '-screen 0 1024x1000x24' \
+          xvfb-run -a -e /dev/stderr -s "$XVFB_ARGS" \
             python3 -B tests/conformance/setup.py -v Setup.test_keyboard
       - name: Tap the reader, typography controls and BookOrbit keyboard
         run: |
-          SINOPIA_TEST_WINDOW=1 xvfb-run -a -s '-screen 0 1024x1000x24' \
+          SINOPIA_TEST_WINDOW=1 xvfb-run -a -e /dev/stderr -s "$XVFB_ARGS" \
             python3 -B tests/conformance/touch.py -v Touch.test_window Touch.test_x11
       - uses: actions/upload-artifact@v4
         if: failure()
