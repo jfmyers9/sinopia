@@ -60,23 +60,32 @@ reversibly masked and must be treated as sensitive.
 On Web, Reading settings → KOReader Sync identifies BookOrbit as the
 same-origin provider.
 
-**Device trial.** On `b0bce6e`, Test Wi-Fi and Check progress obtained
-IPv4. Time sync failed before Tailscale approval. The corrected DNS lookup
-passed in ESP32-S3 QEMU. The combined DNS and password build `e5b26f9`
-is installed. Both passwords returned after leaving setup. The first
-DNS lookup now succeeds, but clock setup still failed twice. Next, test
-bounded retries and record separate DNS and time response outcomes before
-enrollment. Test rapid typing, corrections and ghosting with a disposable password.
-Verify Test Wi-Fi preserves the form and an opt-in **Check progress**
-restores both credentials after reboot, including after a failed connection.
-With approval for a temporary enrollment, check the
-server by short name, compare a known EPUB and return to the saved passage.
-Measure clock setup, tunnel memory, teardown, power and offline resume.
-Keep approval links, account data and device logs out of Git.
+**Device trial.** The [X4 Pro evidence](parity.md#x4-pro-evidence)
+covers saved credentials across restarts, the independent Sinopia clock,
+Tailscale approval and peer selection. BookOrbit comparison failed after
+peer selection. The device stayed associated with Wi-Fi.
 
-**Still open.** The firmware compares positions only. Secure identity reuse
-across checks, confirmed restore and upload, and OPDS import remain separate
-work. No automatic sync on ordinary opens or closes.
+**Next connected-reading checks**
+
+1. Distinguish peer handshake, route binding, TLS, HTTP and teardown
+   failures with fixed stage labels. Measure internal heap at each stage
+   before changing timeouts or allocation policy. Keep credentials,
+   hostnames, approval links and raw logs out of Git.
+2. Make Tailscale approval persist independently of **Remember → Passwords**.
+   Keep Sinopia's device identity and handshake state in isolated internal
+   storage. Both firmware clients use the same default MicroLink namespace.
+   Never adopt or overwrite another installation's identity, erase shared
+   storage on an error or put node keys on the removable card. Keep manual
+   checks and radio teardown. Test two checks, sleep, cold boot and an app
+   update with one enrolled device. Include explicit sign-out, expiry,
+   external revocation, missing storage and a failed save.
+3. Verify first-time network clock setup on a blank reader independently
+   of reading a running calendar. Verify a known EPUB comparison and
+   return to the same offline passage.
+
+**Still open.** The firmware compares positions only. Confirmed restore,
+upload and OPDS import remain separate work. No automatic sync on ordinary
+opens or closes.
 
 ## Round twenty-seven · Native Tailscale enrollment and BookOrbit · integrated
 

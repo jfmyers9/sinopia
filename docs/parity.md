@@ -1,13 +1,14 @@
 # Feature parity by platform
 
-Round twenty-eight · Installed X4 Pro build `e5b26f9` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-eight · Installed X4 Pro build `702aef3` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **Round 28 is installed on the X4 Pro.** The [X4 setup guide](../platforms/esp32/x4-networking.md)
 covers **KOReader Sync**, password correction, optional saved passwords,
 automatic time and MagicDNS lookup. BookOrbit and standard KOSync support
 one manual, read-only comparison in the experimental firmware.
-The reader recalled both passwords and resolved the first time server.
-Time setup still stopped before Tailscale enrollment.
+The reader recalled both passwords across firmware updates, accepted
+the hardware clock, enrolled in Tailscale and found the requested peer.
+**The live BookOrbit comparison failed after peer discovery.**
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
@@ -55,6 +56,26 @@ release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
+**Round 28 · hardware clock and live enrollment · `702aef3`.** This
+2,775,360-byte app was built before the main branch incorporated the new
+EPUB and desktop commits. Its ESP32 source matches integrated `104ba19`.
+The full slot, bootloader, partition table and selector verified. Startup
+accepted two advancing BM8563 readings. No hardware calendar write was
+needed. Check progress obtained IPv4 in 3.05 seconds and requested
+approval about eight seconds later. Tailscale enrollment and authenticated
+peer selection succeeded. About 5.8 seconds later, the connection failed
+with Wi-Fi still associated. The log cannot distinguish tunnel routing,
+TLS, HTTP or teardown. Minimum free internal heap reached 9,939 bytes
+during the run. That measurement alone does not establish allocation failure.
+
+The [Sinopia calendar](../platforms/esp32/firmware/src/x4_board/clock.rs)
+passed blank, invalid and stopped clock tests, network time writeback and
+simulated restart. Isolated ESP32-S3 loopback accepted two synthetic
+replies after one dropped request and used a mock calendar. On hardware,
+the earlier `687e75b` build timed out on the first time packet and missed
+the two remaining lookups. Initializing an empty physical clock from the
+network remains unverified.
+
 **Round 28 · password recall and DNS fix · `e5b26f9`.** The 2,770,496-byte
 `x4-tailnet` app passed full slot, bootloader, partition and selector
 verification. The X4 mounted its card and reported ready after 2,784 ms.
@@ -67,7 +88,7 @@ obtained an address without retyping. On two progress checks the first
 time server resolved. Wi-Fi shut down about 2.1 and 6.1 seconds later
 without a clock-ready event. These timings are consistent with a missed
 time reply and a later lookup timeout respectively. The logs do not
-establish the cause. Physical recall after reboot still needs confirmation.
+establish the cause. The subsequent physical trials reused the saved form.
 
 **Round 28 · physical installation · `b0bce6e`.** Both recovery copies
 matched. The reader identity, complete app slot, bootloader, partition
@@ -309,9 +330,9 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | Same-page Power sleep and resume confirmed on battery twice with `124e1be` and once with `7d7fb87`. The 15-minute timeout, battery reading and frontlight output remain unconfirmed. |
 | Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. A saved passage reopened. Sudden power loss unverified. |
 | Board and recovery | [Eight profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests. Fast, connected and tailnet release images passed the recovery rehearsal. | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
-| [Connected setup](../platforms/esp32/x4-networking.md) | Buffered keyboard bursts, sensitive full refreshes, scan and manual entry, forgotten and damaged profiles, cancelled approval and two-source time fixtures | Loopback DNS and two synthetic time samples. No public time service. | Reopened both saved passwords and resolved the first time server. Clock setup remains blocked. |
-| Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown | Synthetic MagicDNS maps, client lifecycle, private route guards, approval transition and TLS hostname rejection. No enrolled peer. | Wi-Fi discovery confirmed on `8983cf6`. Enrollment unverified. |
-| Manual KOReader Sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) compared simulated standard KOSync and BookOrbit progress and cancelled safely. | Synthetic GET over local TLS | Live comparison unverified. No progress transfer in this build. |
+| [Connected setup](../platforms/esp32/x4-networking.md) | Buffered keyboard bursts, sensitive full refreshes, scan and manual entry, forgotten and damaged profiles, cancelled approval and two-source time fixtures | Loopback DNS and two synthetic time samples. No public time service. | Saved passwords survived reboot. Hardware UTC accepted. Network time bootstrap still unverified. |
+| Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown | Synthetic MagicDNS maps, client lifecycle, private route guards, approval transition and TLS hostname rejection. No enrolled peer. | Temporary enrollment and peer discovery confirmed on `702aef3`. Approval must currently be repeated. |
+| Manual KOReader Sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) compared simulated standard KOSync and BookOrbit progress and cancelled safely. | Synthetic GET over local TLS | Live connection failed after peer discovery. No progress transfer in this build. |
 | OPDS acquisition | [Staging tests](../platforms/esp32/src/sdcard/import/tests.rs) on marked disposable cards with bounded reads, cancellation and collision checks | No download | No import. Saves remain under `/Sinopia`. |
 | Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,280 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,752 B main stack free. | At round 25 offline startup, the minimum free heap fell by 78,944 B internally and 140,068 B in PSRAM from baseline. Reader stack had 12,088 B free at the ready checkpoint. This excludes networking and sustained use. Energy unmeasured. |
 
