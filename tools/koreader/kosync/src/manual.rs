@@ -67,6 +67,19 @@ pub struct Pending {
 }
 
 impl Pending {
+    /// Reader and server excerpts from the exact EPUB used for this review.
+    /// A missing server save has no excerpt. Borrow only the display text,
+    /// keeping the pointer, account and single-use decision private.
+    pub fn passages(&self) -> (&str, Option<&str>) {
+        let reader = self
+            .snapshot
+            .outgoing
+            .as_deref()
+            .expect("exact local passage");
+        let server = self.snapshot.incoming.as_deref();
+        (&reader.text, server.map(|p| p.text.as_str()))
+    }
+
     /// Remote passage relative to the acknowledged page, in spine order.
     pub fn comparison(&self) -> Comparison {
         match self.snapshot.incoming.as_deref() {

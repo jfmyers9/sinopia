@@ -92,6 +92,11 @@ fn detached_review_compares_spine_order_and_restores_after_reconnect() {
         assert!(fake.sent.is_empty());
         let pending = detach(service, record(REMOTE, 999));
         assert_eq!(pending.comparison(), Comparison::Behind);
+        let (reader, server) = pending.passages();
+        assert!(reader.starts_with("need the other key"));
+        assert!(server.unwrap().starts_with("sea went missing"));
+        let empty = detach(service, response(200, json!({})));
+        assert_eq!(empty.passages(), (reader, None));
         fake.replies.push_back(record(REMOTE, 999));
         assert_eq!(
             pending.confirm(
