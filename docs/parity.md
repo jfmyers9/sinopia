@@ -1,6 +1,11 @@
 # Feature parity by platform
 
-Round twenty-nine integrated · Installed X4 Pro build `1a2be90` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round thirty in progress · Installed X4 Pro build `1a2be90` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+
+**Round 30 targets one connection setup per confirmed send.** The offline
+gate checks station and tunnel lifetime, fresh HTTPS verification, one
+write and cleanup across repeated jobs. Physical timing and heap changes
+remain unmeasured. The installed build still uses separate connections.
 
 **Round 29 is installed. Manual sync worked in both directions on one
 physical X4 Pro through BookOrbit and native Tailscale.** The restored

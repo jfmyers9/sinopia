@@ -24,6 +24,36 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round thirty · X4 Pro connection reuse and memory stability · in progress
+
+Start from integrated local main `5419b38`. The [round 29 trial](parity.md#x4-pro-evidence)
+measured 79.15 seconds for a confirmed send and a 2,335-byte internal
+heap low point. Keep the initial review detached. Within a confirmed send,
+use one station and one native tunnel for a fresh comparison, at most one
+PUT and a verification GET. Authenticate each HTTPS exchange. Release
+resources before showing a choice or result, including after cancellation
+or an ambiguous write. Never automatically resend.
+
+Round-specific ownership below overrides the usual paths under
+`platforms/esp32/`. All sessions start at this planning commit.
+
+| Session | Scope and acceptance check |
+| --- | --- |
+| Networking | Firmware `x4_board/network*` and `daily/review*`. Scope the transport to one worker, count opens and releases in host tests and reject stale or changed routes. |
+| Hardware | `tailnet/` native code and probe. Release TLS independently of the tunnel, keep peer verification and bound memory across reconnects. Supply the disconnect ABI to Networking. |
+| KOReader | `tools/koreader/kosync/`. Reduce and measure retained transfer state while preserving exact conflict checks and single-write semantics. |
+| Reader Experience | `src/x4/daily*` review and transfer UI. Bound redraws during long checks and protect cancellation and confirmation against repeated input. |
+| Library | `src/sdcard/` sync restore and tests. Bound working memory and verify repeated restore and failure cleanup. |
+| Reading Statistics | `tests/x4_review_time*`. Check repeated slow, cancelled and completed transfers against reading time and turns. |
+| Dictionaries | `tests/x4_review_lookup*`. Stress lookup after repeated sync exits and check resource release and passage stability. |
+| Kindle | Firmware `x4_board/daily/workflow*` host harness. Exercise repeated transfers and recovery from interrupted sends through the real worker. |
+| Web | `tests/conformance/x4_sync*`. Check repeated X4 and Web handoffs with a synthetic peer, including a changed record. |
+| Integration | Worker memory instrumentation, trace analysis, cross-feature review, build and recovery checks, documentation and local main. |
+
+Verify both direct Wi-Fi and native paths offline. A subsequent device
+trial must measure elapsed time, internal heap and largest block over
+successive sends and check sleep and offline reading after failure.
+
 ## Round twenty-nine · Bidirectional KOReader sync on X4 Pro · integrated
 
 All nine sessions started at `76437f0` from local main `c216f77`.
