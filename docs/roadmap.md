@@ -73,21 +73,32 @@ firmware still has the behavior described in the [trial](x4-trial.md).
   read errors. Check EPUB 2 and 3, wrapped covers, progressive JPEG, PNG
   and large images. Prioritize new formats using the observed failures.
   Recheck the compiled stack budget and switching books on a cold cache.
-- **Remember Wi-Fi separately from service logins.** Share a bounded
-  list of saved networks between OPDS and KOReader Sync. Reuse existing
-  opted-in Wi-Fi credentials without retyping or merging service passwords.
-  On a requested connection, prefer the last successful visible network,
-  then other saved networks. Support choosing, updating and forgetting a
-  network without signing out of either service. Test moving between two
-  networks, returning after sleep, changed passwords and no saved network
-  in range. Keep the radio off while reading.
-- **Simplify Home and setup.** Remove the Home Sleep shortcut and its
-  focus and touch targets. Keep Power and sleep in the reading menu.
-  Use **KOReader Sync** and **OPDS books** for everyday tasks. Keep
-  BookOrbit visible where the server protocol matters in setup. A normal
-  HTTPS hostname should work without Tailscale setup. Show the private
-  route for MagicDNS and short device names, and never retry a private
-  destination over public DNS after a connection failure.
+- **Give Home one Settings screen.** Make Wi-Fi, Tailscale, OPDS and
+  KOReader Sync top-level entries alongside Frontlight & battery. Allow
+  setup with no book open. Remove the Home Sleep shortcut and its focus
+  and touch targets. Keep Power and sleep in the reading menu.
+- **Separate setup from reading.** Home → Browse OPDS books opens the
+  catalog. The book menu → KOReader Sync compares the current book on
+  request. If setup is missing, link to the relevant settings and return
+  to the original task. Keep separate global credentials for the two
+  services. Show BookOrbit only where the server type matters in setup.
+  Opening a book must not trigger a connection.
+- **Share saved Wi-Fi networks.** Both services use one bounded list.
+  On demand, prefer the last successful visible network, then other saved
+  networks. Allow choosing, updating and forgetting networks independently
+  of service logins. Test moving between two networks, returning after
+  sleep, changed passwords and no saved network in range.
+- **Make Tailscale an explicit device setting.** Default to direct HTTPS
+  on new devices. When enabled, use HTTPS over Tailscale for both services
+  by default. Connect only on demand. Turning it off retains authorization
+  until sign-out. A hostname can validate a choice but must never silently
+  change it. If a private service cannot connect, explain why and keep
+  it off public DNS. Allow an explicit direct exception for a public
+  service paired with a private one.
+- **Preserve existing setups.** Migrate saved networks, account choices
+  and routes without retyping passwords or repeating enrollment. Test
+  direct-only, private-only and mixed profiles. Disabling Tailscale must
+  leave private profiles paused until reenabled or explicitly reconfigured.
 - **Show which OPDS books are on the device.** Retrying the same download
   took about 68 seconds to report **Already downloaded**. Record a bounded
   association between the catalog source, a stable acquisition identifier
