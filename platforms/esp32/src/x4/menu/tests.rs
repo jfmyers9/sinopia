@@ -169,11 +169,11 @@ fn bookorbit_is_an_explicit_host_capability_and_keeps_home_reachable() {
     menu.draw(&mut screen).unwrap();
     assert_eq!(menu.input(tap(240, 720)), Action::Home);
     assert_eq!(menu.input(tap(256, 720)), Action::None);
-    assert_eq!(menu.input(tap(360, 720)), Action::BookOrbit);
+    assert_eq!(menu.input(tap(360, 720)), Action::Sync);
     assert_eq!(Menu::default().input(tap(360, 720)), Action::Home);
     for _ in 1..CONNECTED.len() {
         assert_eq!(menu.input(NEXT), Action::Redraw);
     }
     menu.draw(&mut screen).unwrap();
-    assert_eq!(menu.input(SELECT), Action::BookOrbit);
+    assert_eq!(menu.input(SELECT), Action::Sync);
 }

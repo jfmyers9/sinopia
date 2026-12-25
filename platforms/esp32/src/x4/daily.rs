@@ -164,6 +164,13 @@ impl<'a> Reader<'a> {
             || (self.overlay.is_none() && self.app.session().tools().loading())
     }
 
+    /// Inspect input before dispatch. All non-editor transitions require
+    /// the regular display path, including masking or revealing a password.
+    pub fn is_fast_key(&self, input: Input) -> bool {
+        matches!((self.overlay.as_ref().map(|o| &o.view), input),
+            (Some(View::Setup(form)), Input::Reader(event)) if form.fast_key(event))
+    }
+
     fn scanning(&self) -> bool {
         matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Setup(form)) if form.scanning())
     }
@@ -376,7 +383,14 @@ impl<'a> Reader<'a> {
             match input {
                 Input::Reader(Event::Poll) => {
                     return if let Some(outcome) = worker.poll() {
-                        self.show(panel, host, View::Result(outcome))
+                        if let (Some(mut form), Some(message)) =
+                            (worker.take_form(), review::correction(outcome))
+                        {
+                            form.message = Some(message);
+                            self.show(panel, host, View::Setup(form))
+                        } else {
+                            self.show(panel, host, View::Result(outcome))
+                        }
                     } else if let Some(mut link) = worker.take_login() {
                         if link.is_empty() {
                             return self.redraw(panel);
@@ -476,6 +490,18 @@ impl<'a> Reader<'a> {
                 use connect::Action;
                 let was_scanning = form.scanning();
                 let action = form.input(event);
+                if action == Action::Redraw && form.saved && !form.remember() {
+                    match super::profile::forget(self.root) {
+                        Ok(()) => {
+                            form.saved = false;
+                            form.message = Some("Saved setup removed from card.");
+                        }
+                        Err(_) => {
+                            form.remember = true;
+                            form.message = Some("Could not forget setup. Check card.");
+                        }
+                    }
+                }
                 if was_scanning && !form.scanning() {
                     host.reviewer().ok_or("missing Wi-Fi scanner")?.cancel();
                 }
@@ -493,6 +519,16 @@ impl<'a> Reader<'a> {
                     Action::Wifi => Check::Wifi,
                     Action::Check => Check::Progress,
                 };
+                if check == Check::Progress && form.remember() {
+                    let (ssid, _, origin, user, _) = form.fields();
+                    if super::profile::save(self.root, ssid, origin, user, form.bookorbit())
+                        .is_err()
+                    {
+                        form.message = Some("Cannot save. Check card or turn off Remember.");
+                        return self.redraw(panel);
+                    }
+                    form.saved = true;
+                }
                 let form = core::mem::take(form);
                 // Show Cancel before the first possible network operation.
                 self.show(panel, host, View::Checking)?;
@@ -546,13 +582,16 @@ impl<'a> Reader<'a> {
                     M::None => return Ok(false),
                     M::Redraw => return self.redraw(panel),
                     M::Close => return self.close(panel, host),
-                    M::BookOrbit => {
+                    M::Sync => {
                         let worker = host.reviewer().ok_or("missing review host")?;
                         let mut form = if worker.tailnet() {
                             connect::Form::tailnet()
                         } else {
                             connect::Form::default()
                         };
+                        if let Ok(Some(p)) = super::profile::load(self.root) {
+                            form.restore(&p.ssid, &p.origin, &p.user, p.bookorbit);
+                        }
                         if worker.discovery() {
                             form.enable_discovery();
                         }

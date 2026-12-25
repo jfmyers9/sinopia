@@ -15,7 +15,7 @@ pub enum Action {
     Redraw,
     Close,
     Home,
-    BookOrbit,
+    Sync,
     Library,
     Typography,
     Tools,
@@ -82,7 +82,7 @@ const TARGETS: [Target; 7] = [
     },
 ];
 // Keep the offline menu and its hit areas unchanged. When the host has
-// a review transport, the Home row shares space with BookOrbit.
+// a review transport, the Home row shares space with Sync.
 const CONNECTED: [Target; 8] = [
     TARGETS[0],
     TARGETS[1],
@@ -97,7 +97,7 @@ const CONNECTED: [Target; 8] = [
     Target {
         x: 264,
         width: 192,
-        action: Action::BookOrbit,
+        action: Action::Sync,
         ..TARGETS[6]
     },
 ];

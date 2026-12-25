@@ -30,7 +30,7 @@ pub enum Action {
 const LABELS: [&str; 5] = [
     "Wi-Fi name (SSID)",
     "Wi-Fi password",
-    "HTTPS origin",
+    "Sync server",
     "Sync username",
     "Sync password",
 ];
@@ -77,13 +77,14 @@ impl Drop for Value {
 pub struct Form {
     values: [Value; 5],
     standard: bool,
-    remember: bool,
+    pub(super) remember: bool,
+    pub(super) saved: bool,
     tailnet: bool,
     discovery: bool,
     picker: Option<scan::Picker>,
     focus: usize,
     edit: Option<Editor>,
-    message: Option<&'static str>,
+    pub(super) message: Option<&'static str>,
 }
 
 struct Editor {
@@ -139,6 +140,7 @@ impl Form {
             discovery: self.discovery,
             standard: !bookorbit,
             remember: true,
+            saved: true,
             focus: 1,
             ..Self::default()
         };
@@ -244,6 +246,10 @@ impl Form {
                     self.remember = !self.remember;
                 } else {
                     self.standard = !self.standard;
+                    if !self.values[4].0.is_empty() {
+                        self.values[4].truncate(0);
+                        self.message = Some("Provider changed. Enter sync password.");
+                    }
                 }
                 Action::Redraw
             }
@@ -353,13 +359,25 @@ impl Form {
 
 // A short name is only an input to the private resolver. Never allow
 // it as an ordinary transport destination or relax parse_origin.
+pub fn parse_tailnet(value: &str) -> Option<(&str, &str, u16)> {
+    if !tailnet_origin(value) {
+        return None;
+    }
+    parse_endpoint(value, true)
+}
+
 fn tailnet_origin(field: &str) -> bool {
     let Some((_, host, _)) = parse_endpoint(field, true) else {
         return false;
     };
     let punycode = |s: &str| s.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("xn--"));
     if !host.contains('.') {
-        return !punycode(host) && !host.bytes().all(|b| b.is_ascii_digit());
+        return !punycode(host)
+            && !host.bytes().all(|b| b.is_ascii_digit())
+            && !host
+                .strip_prefix("0x")
+                .or_else(|| host.strip_prefix("0X"))
+                .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_hexdigit()));
     }
     let mut labels = host.rsplit('.');
     labels.next().is_some_and(|s| s.eq_ignore_ascii_case("net"))

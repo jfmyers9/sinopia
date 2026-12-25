@@ -120,6 +120,14 @@ fn buttons_reach_every_field_and_both_checks_without_touch() {
     advance(&mut f, NEXT);
     advance(&mut f, SELECT);
     assert!(!f.bookorbit());
+    assert_eq!(f.fields().4, "");
+    // Re-enter the password after switching the service.
+    for event in [
+        PREV, PREV, SELECT, SELECT, SELECT, PREV, PREV, SELECT, PREV, SELECT, NEXT, NEXT,
+    ] {
+        advance(&mut f, event);
+    }
+    assert_eq!(f.fields().4, "1");
     advance(&mut f, NEXT);
     advance(&mut f, NEXT);
     assert_eq!(f.input(SELECT), Action::Wifi);

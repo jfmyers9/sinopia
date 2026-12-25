@@ -28,40 +28,8 @@ fn valid_origin(origin: &str) -> bool {
     if origin.len() > 160 {
         return false;
     }
-    let Some(authority) = origin.strip_prefix("https://") else {
-        return false;
-    };
-    if authority.contains('.') {
-        return super::connect::parse_origin(origin).is_some();
-    }
-    // A short MagicDNS label is resolved by the host before TLS. Only a
-    // single DNS label is allowed here, never a path or a literal address.
-    let authority = authority.strip_suffix('/').unwrap_or(authority);
-    let label = match authority.split_once(':') {
-        None => authority,
-        Some((label, port))
-            if !port.starts_with('0')
-                && port.bytes().all(|c| c.is_ascii_digit())
-                && port.parse::<u16>().is_ok() =>
-        {
-            label
-        }
-        _ => return false,
-    };
-    (1..=63).contains(&label.len())
-        && !label.starts_with('-')
-        && !label.ends_with('-')
-        && !label
-            .get(..4)
-            .is_some_and(|p| p.eq_ignore_ascii_case("xn--"))
-        && label.bytes().any(|c| c.is_ascii_alphabetic())
-        && !label
-            .strip_prefix("0x")
-            .or_else(|| label.strip_prefix("0X"))
-            .is_some_and(|hex| hex.bytes().all(|c| c.is_ascii_hexdigit()))
-        && label
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    super::connect::parse_origin(origin).is_some()
+        || super::connect::parse_tailnet(origin).is_some()
 }
 
 fn valid(ssid: &str, origin: &str, user: &str) -> bool {

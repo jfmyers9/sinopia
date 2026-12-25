@@ -21,6 +21,7 @@ pub enum Outcome {
     NoBook,
     Credentials,
     Clock,
+    Peer,
     Unavailable,
     Timeout,
     InvalidReply,
@@ -40,7 +41,7 @@ pub trait Reviewer {
         None
     }
 
-    /// Require the private peer field only on the native tunnel profile.
+    /// Allow short MagicDNS names only on the native tunnel profile.
     fn tailnet(&self) -> bool {
         false
     }
@@ -59,8 +60,28 @@ pub trait Reviewer {
     ) -> core::result::Result<(), Outcome>;
     /// Return a result only after releasing the file and radio.
     fn poll(&mut self) -> Option<Outcome>;
+    /// Reuse the same masked form only while correcting a check or
+    /// returning from a Wi-Fi test. No copy survives leaving setup.
+    fn take_form(&mut self) -> Option<Box<connect::Form>> {
+        None
+    }
     /// Synchronously stop all I/O. Drop must provide the same guarantee.
     fn cancel(&mut self);
+}
+
+pub(super) fn correction(result: Outcome) -> Option<&'static str> {
+    use Outcome::*;
+    Some(match result {
+        WifiOk => "Wi-Fi connected. Ready to check progress.",
+        Credentials => "Sign-in failed. Check your sync login.",
+        Clock => "Time sync failed. Check Wi-Fi and retry.",
+        Peer => "No Tailscale match. Check server name.",
+        Unavailable => "Connection failed. Check Wi-Fi and server.",
+        Timeout => "Timed out. Check the network and retry.",
+        InvalidReply => "Unexpected reply. Check the provider.",
+        Busy => "Reader busy. Try again.",
+        _ => return None,
+    })
 }
 
 pub(super) fn notice(frame: &mut Frame, result: Option<Outcome>) -> Result<()> {
@@ -68,14 +89,15 @@ pub(super) fn notice(frame: &mut Frame, result: Option<Outcome>) -> Result<()> {
     let (title, detail) = match result {
         None => ("Checking…", "Please wait"),
         Some(WifiOk) => ("Wi-Fi test", "Address obtained"),
-        Some(Same) => ("BookOrbit", "Same passage"),
-        Some(Ahead) => ("BookOrbit", "Server is ahead"),
-        Some(Behind) => ("BookOrbit", "Reader is ahead"),
-        Some(Missing) => ("BookOrbit", "No remote save"),
-        Some(Unmapped) => ("BookOrbit", "No exact match"),
+        Some(Same) => ("KOReader Sync", "Same passage"),
+        Some(Ahead) => ("KOReader Sync", "Server is ahead"),
+        Some(Behind) => ("KOReader Sync", "Reader is ahead"),
+        Some(Missing) => ("KOReader Sync", "No remote save"),
+        Some(Unmapped) => ("KOReader Sync", "No exact match"),
         Some(NoBook) => ("Check failed", "Check EPUB"),
         Some(Credentials) => ("Sign-in failed", "Check login"),
-        Some(Clock) => ("Check failed", "Check UTC time"),
+        Some(Clock) => ("Time sync failed", "Check network"),
+        Some(Peer) => ("No match", "Check server"),
         Some(Unavailable) => ("No connection", "Check network"),
         Some(Timeout) => ("Timed out", "Try again later"),
         Some(InvalidReply) => ("Check failed", "Invalid response"),

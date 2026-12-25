@@ -58,8 +58,8 @@ impl Page<'_> {
                 }
                 return self.text(x + 193, cy, 23, "Book · Stats · Settings");
             }
-            Action::BookOrbit => {
-                return self.text(x + 20, cy, 32, "BookOrbit");
+            Action::Sync => {
+                return self.text(x + 10, cy, 23, "KOReader Sync");
             }
             Action::Library => {
                 self.books(cx, cy);

@@ -6,6 +6,7 @@ pub mod daily;
 pub mod input;
 pub mod light;
 pub mod menu;
+mod profile;
 
 /// Share the bundled reader font with device overlays.
 pub const UI_FONT: &[u8] = crate::FONT;
