@@ -97,28 +97,24 @@ impl<'a> Session<'a> {
     }
 
     fn configure(&mut self, account: &str, standard: bool, server: &str) {
-        self.press([tap(240, 400), tap(360, 720)]);
+        setup_network(&mut self.reader, &mut self.panel, &mut self.board, server);
+        self.press([tap(240, 528)]);
+        self.press(SYNC);
         if standard {
-            self.press([tap(350, 590)]);
+            self.press([STANDARD]);
         }
-        for (index, field) in ["demo", "password", server, account, "fixture-pass"]
-            .iter()
-            .enumerate()
-        {
-            enter(
-                &mut self.reader,
-                &mut self.panel,
-                &mut self.board,
-                index as u16,
-                field,
-            );
-        }
-        self.press([tap(70, 590), tap(364, 708)]);
+        setup_account(
+            &mut self.reader,
+            &mut self.panel,
+            &mut self.board,
+            server,
+            account,
+        );
         self.settle();
     }
 
     fn recheck(&mut self) {
-        self.press([tap(240, 400), tap(360, 720), tap(364, 708)]);
+        self.press(SYNC);
         self.settle();
     }
 
