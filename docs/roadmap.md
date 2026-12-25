@@ -55,6 +55,39 @@ books. The Home fix passed the physical retest on `2e0e29f`.
 
 ### Follow-up from the X4 Pro trial
 
+These are proposed changes after testing `2e0e29f`. The installed
+firmware still has the behavior described in the [trial](x4-trial.md).
+
+- **Show one Library across folders.** A virtual card with 12 distinct
+  EPUBs in `/Books` and one in `/Sinopia/Books` reproduced four screens
+  of 5, 5, 2 and 1 books. The [portrait view](../platforms/esp32/src/sdcard/library/portrait.rs)
+  shows a folder fraction such as `1/2` and restarts page numbers in
+  each folder. Fill the five rows across folder boundaries and show one
+  page number. Expect 5, 5 and 3 books, in the same order going forward
+  and back. Test touch, keys, focus, book actions and resume on both
+  sides of the boundary. Keep discovery bounded and avoid opening every
+  EPUB to show a page count.
+- **Make cover failures diagnosable.** Record a reason without titles or
+  paths when Home substitutes a jacket. Distinguish absent or conflicting
+  metadata, unsupported encoding, size limits, insufficient memory and
+  read errors. Check EPUB 2 and 3, wrapped covers, progressive JPEG, PNG
+  and large images. Prioritize new formats using the observed failures.
+  Recheck the compiled stack budget and switching books on a cold cache.
+- **Remember Wi-Fi separately from service logins.** Share a bounded
+  list of saved networks between OPDS and KOReader Sync. Reuse existing
+  opted-in Wi-Fi credentials without retyping or merging service passwords.
+  On a requested connection, prefer the last successful visible network,
+  then other saved networks. Support choosing, updating and forgetting a
+  network without signing out of either service. Test moving between two
+  networks, returning after sleep, changed passwords and no saved network
+  in range. Keep the radio off while reading.
+- **Simplify Home and setup.** Remove the Home Sleep shortcut and its
+  focus and touch targets. Keep Power and sleep in the reading menu.
+  Use **KOReader Sync** and **OPDS books** for everyday tasks. Keep
+  BookOrbit visible where the server protocol matters in setup. A normal
+  HTTPS hostname should work without Tailscale setup. Show the private
+  route for MagicDNS and short device names, and never retry a private
+  destination over public DNS after a connection failure.
 - **Show which OPDS books are on the device.** Retrying the same download
   took about 68 seconds to report **Already downloaded**. Record a bounded
   association between the catalog source, a stable acquisition identifier
