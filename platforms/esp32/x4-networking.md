@@ -63,9 +63,12 @@ before deciding whether to send. Cancellation cannot recall an update
 that has already reached the server.
 
 Use one reader at a time. Another client can write between the final
-comparison and the upload. Each request starts and releases its own
-connection. A restore adds one request after confirmation and a send
-adds three, so a transfer can take longer than the initial comparison.
+comparison and the upload. Wi-Fi shuts down while you decide. Confirming
+a restore starts one new check. Confirming a send starts one Wi-Fi
+session for the comparison, upload and read-back. The native build keeps
+one Tailscale tunnel for those three requests. It checks the peer again
+and opens a fresh verified TLS connection for each request. A failed
+connection ends the operation. Returning to the book requires no network.
 
 ## Tailscale sign-in
 
@@ -145,9 +148,10 @@ Scanning alone does not join a network. Two buttons submit the form.
   retries a private request through ordinary DNS or a LAN connection.
 
 **Cancel** stops a pending check. Home and Power wait for worker cleanup.
-Each ordinary HTTPS request has a 40-second budget. The native profile allows up to
-40 seconds to start, 180 seconds from the first approval prompt, then
-40 seconds to establish the peer connection and read the response.
+Direct Wi-Fi shares a 40-second network budget across the operation.
+The native profile allows up to 40 seconds to start, 180 seconds from
+the first approval prompt, then 40 seconds to establish the peer
+connection and complete all exchanges.
 Shutdown can add time. Both cap headers at 8 KiB and the body at 16 KiB.
 The adapter verifies the TLS hostname and chain using the ESP
 certificate bundle. It rejects redirects and never retries automatically.
@@ -197,6 +201,24 @@ The station stays awake during the explicit check and stops afterward.
 ## Remaining physical measurements
 
 The desktop client and simulator cannot establish the board's budget.
+
+For a controlled trial use an existing BookOrbit record on a test book.
+Capture raw serial output privately from **Check progress** through a
+confirmed send and **Server verified**. Repeat with a new page. Each send
+updates the server. Keep failed or interrupted attempts in a separate log.
+Run `python3 platforms/esp32/verify_x4_sync.py /path/to/capture.log`
+from the repository root. It expects complete check and send pairs,
+one station and tunnel each, with one then three verified HTTPS exchanges.
+The counters alone cannot confirm the saved passage.
+
+Compare send windows after warm-up. Each line shows elapsed milliseconds,
+free bytes at release, heap low points, largest free internal block and
+worker stack headroom. The window starts under the station lock, which
+includes local confirmation work before radio startup. The worker stack
+is already allocated. ESP-IDF adds the low marks of separate heaps, which
+can occur at different instants. Watch for falling released memory or
+shrinking blocks across jobs. The native build uses external RAM for
+mbedTLS allocations, including small handshake objects.
 
 * Measure internal free heap, largest internal allocation, PSRAM and task
   stack headroom with the book, 48,000-byte frame, SD, touch, SPI and key
