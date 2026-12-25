@@ -69,10 +69,8 @@ impl Window {
         self.decoder.is_none() && !self.more_cached
     }
 
-    pub fn heading(&self, at: usize) -> bool {
-        let headings = &self.section.output.headings;
-        let i = headings.partition_point(|h| h.end <= at);
-        headings.get(i).is_some_and(|h| h.contains(&at))
+    pub fn spans(&self) -> &[super::xhtml::StyleSpan] {
+        &self.section.output.spans
     }
 
     pub fn advance(&mut self, book: &Publication<'_>, keep: usize) -> Result<()> {
@@ -120,12 +118,12 @@ impl Window {
             return;
         }
         out.text.drain(..n);
-        out.headings.retain_mut(|span| {
-            if span.end <= n {
+        out.spans.retain_mut(|span| {
+            if span.range.end <= n {
                 return false;
             }
-            span.start = span.start.saturating_sub(n);
-            span.end -= n;
+            span.range.start = span.range.start.saturating_sub(n);
+            span.range.end -= n;
             true
         });
         self.base += n;

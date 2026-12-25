@@ -36,7 +36,7 @@ impl CacheKey {
     fn scope(mut book: BookId, chapter: usize) -> BookId {
         // Bump when normalization, block boundaries or record format change.
         // Keep cache slot IDs stable across the app rename.
-        book.feed(b"rustle-cache-v1");
+        book.feed(b"rustle-cache-v2");
         book.feed(&(chapter as u32).to_le_bytes());
         book
     }

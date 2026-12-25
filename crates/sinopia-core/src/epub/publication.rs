@@ -538,7 +538,7 @@ mod streaming_tests {
         }
         xml.push_str("</p></body></html>");
         let mut eager = Epub::empty();
-        xhtml::append(&xml, &mut eager.text, &mut eager.headings).unwrap();
+        xhtml::append(&xml, &mut eager.text, &mut eager.spans).unwrap();
         eager.text.push('\n');
         eager.chapters.push(Chapter {
             title: "Été".into(),
@@ -766,5 +766,109 @@ mod streaming_tests {
             assert_eq!(r.page_text(), text);
             assert!(r.try_turn(Input::Previous).unwrap());
         }
+    }
+
+    #[test]
+    fn formatted_blocks_survive_streaming_cache_reflow_and_mono_rendering() {
+        use crate::{FontFamily, PixelFormat};
+        let mut xml = String::from("<html><body><h1>Harbour Notes</h1>");
+        xml.push_str(
+            "<ol start='3'><li>First item<ul><li>Sub item</li></ul></li><li>Second</li></ol>",
+        );
+        xml.push_str("<hr/>");
+        xml.push_str("<blockquote>");
+        for i in 0..160 {
+            write!(
+                xml,
+                "<p>Quoted <em>italic {i}</em> and <strong>bold {i}</strong> passage crossing cache blocks.</p>"
+            )
+            .unwrap();
+        }
+        xml.push_str("</blockquote><dl><dt>Tide</dt><dd>Rising sea.</dd></dl></body></html>");
+
+        let mut eager = Epub::empty();
+        xhtml::append(&xml, &mut eager.text, &mut eager.spans).unwrap();
+        eager.text.push('\n');
+        eager.chapters.push(Chapter {
+            title: "Harbour Notes".into(),
+            start: 0,
+        });
+        let eager = Rc::new(eager);
+
+        let cache = TracedCache::default();
+        let reads = Cell::new(0);
+        let fonts = FontFamily::regular(FONT).with_synthetic_styles();
+        let style = TextStyle::new(20);
+
+        for format in [PixelFormat::Gray8, PixelFormat::Mono1] {
+            let mut frame = Frame::with_format(240, 260, format, 240 * 260).unwrap();
+            let mut reference =
+                TextReader::from_epub_with_fonts(eager.clone(), fonts, &frame, style).unwrap();
+            let count = reference.index_more(usize::MAX).unwrap();
+            assert!(count > 12);
+
+            let book = Rc::new(publication(&xml, true, &reads).with_cache(cache.clone()));
+            let mut streamed =
+                TextReader::from_publication_with_fonts(book, 0, fonts, &frame, style).unwrap();
+            assert_eq!(streamed.try_index_more(usize::MAX).unwrap(), Some(count));
+
+            // Sample early, mid-blockquote (across 4 KiB blocks), and tail pages.
+            for page in [1, 2, count / 2, count - 1, count] {
+                reference.go_to_page(page);
+                streamed.try_go_to_page(page).unwrap();
+                assert_eq!(streamed.page_range(), reference.page_range());
+                assert_eq!(streamed.page_text(), reference.page_text());
+                reference.render(&mut frame);
+                let expected = frame.pixels().to_vec();
+                streamed.render(&mut frame);
+                assert_eq!(frame.pixels(), expected, "{format:?} page {page}");
+            }
+
+            // Warm cache reopen must render the mid-blockquote page with zero archive reads.
+            streamed.try_go_to_page(count / 2).unwrap();
+            let anchor = streamed.position();
+            streamed.render(&mut frame);
+            let mid_pixels = frame.pixels().to_vec();
+            reads.set(0);
+            let warm_book = Rc::new(publication(&xml, true, &reads).with_cache(cache.clone()));
+            let mut warm =
+                TextReader::from_publication_with_fonts(warm_book, 0, fonts, &frame, style)
+                    .unwrap();
+            assert!(warm.try_restore_position(anchor).unwrap());
+            assert_eq!(reads.get(), 0);
+            warm.render(&mut frame);
+            assert_eq!(frame.pixels(), mid_pixels);
+
+            // Reflowing to a larger font preserves the blockquote anchor and cache readability.
+            assert!(
+                warm.try_restyle_with_fonts(fonts, TextStyle::new(24))
+                    .unwrap()
+            );
+            assert!(warm.page_range().contains(&(anchor.byte_offset as usize)));
+        }
+
+        // Corrupt block 1's span flags (with a re-computed valid CRC) so Block::load
+        // itself rejects the bad span metadata and falls back to archive streaming.
+        let key = crate::CacheKey::text(publication(&xml, true, &reads).book_id(), 0, 1);
+        let mut bad = cache.records.borrow().get(&key).unwrap().clone();
+        let payload_len = bad.len() - 16;
+        // First span entry's flags byte sits at HEADER (6) + start (2) + end (2) = 10.
+        bad[10] = 0x80;
+        let crc = crc32fast::hash(&bad[..payload_len + 12]).to_le_bytes();
+        bad[payload_len + 12..].copy_from_slice(&crc);
+        cache.records.borrow_mut().insert(key, bad);
+
+        reads.set(0);
+        let frame = Frame::new(240, 260, 240 * 260).unwrap();
+        let recovered_book = Rc::new(publication(&xml, true, &reads).with_cache(cache));
+        let mut recovered =
+            TextReader::from_publication_with_fonts(recovered_book, 0, fonts, &frame, style)
+                .unwrap();
+        let pos = ReadingPosition {
+            chapter: Some(0),
+            byte_offset: BLOCK as u64 + 100,
+        };
+        assert!(recovered.try_restore_position(pos).unwrap());
+        assert!(reads.get() > 0);
     }
 }
