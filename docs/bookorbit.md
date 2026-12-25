@@ -1,9 +1,9 @@
 # Connected reading with BookOrbit
 
 The X4 Pro simulator uses your computer's network. The `x4-fast` build
-stays offline. Separate [experimental profiles](../platforms/esp32/x4-networking.md)
-offer manual comparison and confirmed transfers over ordinary HTTPS
-or native Tailscale. The round 28 firmware only compares positions.
+stays offline. The [round 31 firmware](../platforms/esp32/x4-networking.md)
+offers manual comparison and confirmed transfers over ordinary HTTPS
+or native Tailscale in the same `x4-tailnet` build.
 OPDS acquisition still requires another host.
 
 ## Connect a simulator to your own server

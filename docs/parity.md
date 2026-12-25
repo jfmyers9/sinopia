@@ -1,11 +1,12 @@
 # Feature parity by platform
 
-Round thirty-one in progress · Installed X4 Pro build `cfe5d04` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round thirty-one integrated · Installed X4 Pro build `cfe5d04` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
-**Round 31 targets a simpler manual sync flow and optional Tailscale.**
-The installed build still chooses its connection at build time.
-The offline gate covers saved profiles, exact passage choices and both
-routes in one reader, including refusal to fall back after a private failure.
+**Round 31 passed host tests and firmware builds.** A saved setup opens
+on **Check progress**. Compare two passages, choose which to keep and
+confirm the destination. **Cancel** keeps both saves. The same
+`x4-tailnet` image can use [direct HTTPS or Tailscale](../platforms/esp32/x4-networking.md#which-connection-should-i-use).
+Physical validation of this build is pending.
 
 **Round 30 is installed.** On one X4 Pro, three confirmed BookOrbit sends
 each reused a single Wi-Fi association and Tailscale tunnel. The median
@@ -13,9 +14,8 @@ send took 38.83 seconds. The initial comparison still takes a separate
 connection. Round 29 also demonstrated restore and wake on this reader.
 See the [trial measurements](#x4-pro-evidence).
 
-Tap **page center → KOReader Sync → Check progress**, then
-[choose a passage](../platforms/esp32/x4-networking.md#choose-which-passage-to-keep).
-**Resume reading** leaves both positions unchanged. Standard KOSync and
+On round 30, **Resume reading** leaves both positions unchanged and
+the image still fixes the route at build time. Standard KOSync and
 direct Wi-Fi transfers have host coverage only.
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
@@ -63,6 +63,31 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+**Round 31 · offline verification · `d80a124`.** The
+[firmware workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow.rs)
+ran with synthetic Wi-Fi, peers and servers. Both KOSync and BookOrbit
+restored and published exact positions over both routes in one image.
+A saved account survived restart and waited for an explicit check.
+Direct requests opened no tunnel. Private requests made no station DNS
+lookup for the sync host. A lost receipt led to a fresh check without
+another write. Rendered 480 × 800 frames were inspected on the host.
+
+All eight firmware host profiles passed, including 116 tests on
+`x4-tailnet` and 101 on `x4-connected`. Each connected profile also
+passed 14 release review tests with a 48 KiB worker stack. The comparison
+uses up to 192 input bytes per excerpt and a 2,548-byte line buffer.
+These bounds exclude the book, display, radio and TLS allocations.
+The three ESP32-S3 release images passed offline app replacement and
+CrossPoint recovery rehearsals on copies. No device or live service
+was used. Physical memory, latency and input behavior remain unmeasured
+for this revision.
+
+| Round 31 image | Bytes | Connection |
+| --- | ---: | --- |
+| `x4-fast` | 1,942,208 | Offline |
+| `x4-connected` | 2,910,928 | Direct HTTPS |
+| `x4-tailnet` | 2,965,232 | Direct HTTPS or native Tailscale |
 
 **Round 30 · live BookOrbit sends · `cfe5d04`.** The 2,950,480-byte
 `x4-tailnet` image replaced round 29 in the active app slot. The whole
@@ -500,7 +525,7 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | Board and recovery | [Eight profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests. Fast, connected and tailnet release images passed the recovery rehearsal. | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
 | [Connected setup](../platforms/esp32/x4-networking.md) | Buffered keyboard bursts, sensitive full refreshes, scan and manual entry, forgotten and damaged profiles, cancelled approval and two-source time fixtures | Loopback DNS and two synthetic time samples. No public time service. | Saved passwords survived reboot. Hardware UTC accepted. Network time bootstrap still unverified. |
 | Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/native.rs) with one tunnel per confirmed send, rejection of changed peers and teardown. Recalled identity still requires a live map. | Identity across restart, local sign-out, storage failure, synthetic MagicDNS, private route guards, three TLS exchanges and hostname rejection. | Authorization survived deep sleep on `48f5b8a` and app updates. Three sends each used one tunnel on `cfe5d04`. |
-| Manual KOReader Sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) restored and published exact progress for both providers, with confirmation and cancellation. | Synthetic GET over local TLS | Live BookOrbit restore, wake and send on `1a2be90`. Three verified sends on `cfe5d04`. |
+| Manual KOReader Sync | [Passage comparison](../platforms/esp32/src/x4/daily/transfer.rs) and [firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) tested restore, send, cancel and read-back for both server types on both routes. | Synthetic GET over local TLS | Live BookOrbit restore, wake and send on `1a2be90`. Three verified sends on `cfe5d04`. New screens and route selection pending. |
 | OPDS acquisition | [Staging tests](../platforms/esp32/src/sdcard/import/tests.rs) on marked disposable cards with bounded reads, cancellation and collision checks | No download | No import. Saves remain under `/Sinopia`. |
 | Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,280 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,752 B main stack free. | At round 25 offline startup, the minimum free heap fell by 78,944 B internally and 140,068 B in PSRAM from baseline. Reader stack had 12,088 B free at the ready checkpoint. This excludes networking and sustained use. Energy unmeasured. |
 
@@ -537,7 +562,7 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | Exact restore, local undo and push | In app | CLI | In app | In app | In app |
 | Approximate local jump after confirmation | Yes | CLI | Yes | Yes | Yes |
 | Optional sync for a reading session | [Opt in per tab, explicit Finish](../platforms/web/README.md#optional-automatic-sync) | [`sync --read`](sync.md#read-on-desktop) | Read with sync | Read with sync | Read with sync |
-| Standalone KOSync | File exchange | CLI | Host CLI | Host CLI | Host CLI and experimental firmware comparison |
+| Standalone KOSync | File exchange | CLI | Host CLI | Host CLI | Host CLI and experimental firmware comparison, restore and send |
 | [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import path only |
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | Size verified, rest via SD |
 | User-installed fonts | No | Yes | No | No | No |

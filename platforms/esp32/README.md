@@ -303,7 +303,7 @@ Neither the model name nor an NVS record can authorize the display sequence.
 | `x4-daily` | Ordinary FAT card, Home, touch and page keys, frontlight, battery and Power wake. Full refreshes. |
 | `x4-fast` | Daily reader with experimental differential page turns on an identified QY panel. |
 | `x4-connected` | Experimental fast build with [Wi-Fi and manual KOReader Sync](x4-networking.md). No native Tailscale. |
-| `x4-tailnet` | Experimental [native enrollment build](tailnet/README.md) for private KOSync or BookOrbit comparisons and confirmed transfers. |
+| `x4-tailnet` | Experimental [combined build](tailnet/README.md) for KOSync and BookOrbit. [Direct HTTPS or native Tailscale](x4-networking.md#which-connection-should-i-use) by server name. |
 
 Keep the physical build separate from the virtual features, Waveshare and
 `dump-frame`. The compiler rejects inspection combined with a writable

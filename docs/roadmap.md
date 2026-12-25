@@ -24,15 +24,16 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round thirty-one · X4 Pro sync choices and optional Tailscale · in progress
+## Round thirty-one · X4 Pro sync choices and optional Tailscale · integrated
 
-Start from integrated local main `1faee3d`. Keep sync manual. With a
-saved account, make checking progress the primary action and keep setup
-out of the way. Show the two passages, make buttons distinct from text
-and confirm which save will change. Preserve the existing BookOrbit
-timestamp policy, fresh comparison, single write and verified read-back.
+From local main `1faee3d`, three specialists started at `3a5d4d5`.
+The [manual sync flow](../platforms/esp32/x4-networking.md) now opens
+on **Check progress** for a saved account. Compare excerpts from the
+open EPUB, choose **Use server position** or **Use reader position**,
+then confirm which save changes. Cancel is the safe default. The reader
+rechecks both positions, sends at most once and verifies the response.
+BookOrbit’s timestamp policy stays the same.
 
-The three specialists below start together at the planning commit.
 Paths are relative to `platforms/esp32/` unless otherwise noted.
 
 | Session | Ownership and acceptance |
@@ -40,12 +41,19 @@ Paths are relative to `platforms/esp32/` unless otherwise noted.
 | Reader Experience | `src/x4/daily/transfer*` and `src/x4/daily/review*`. Present the choice and result screens, separate buttons from information and guard duplicate input, cancellation and failed refresh. |
 | Hardware | `src/x4/connect*` and `src/x4/profile*`. Simplify setup and returning-user controls. Show the connection choice independently of server type. Preserve saved credentials and sign-out. |
 | Networking | Firmware `x4_board/network*` and `daily/review*`. Choose direct or private transport per form in one native-capable image, bind confirmation to that route and reject fallback. Test both providers and cleanup. |
-| Integration | Route and passage interfaces, standalone KOSync accessors, daily router, firmware workflow and external tests, visual review, build, recovery rehearsal and docs. |
+| Integration | Route and passage interfaces, standalone KOSync accessors, daily router, firmware workflow and external tests, visual review, build, recovery rehearsal and docs. After handoff, Integration owns the final wording and button outlines in the reading menu, setup and confirmation screens. |
 
-The native-capable build must work without Tailscale enrollment for
-direct servers. A private address must never reach public DNS. Keep
-direct-only and offline images independent. Check with synthetic peers
-before a separately authorized hardware trial.
+Networking `4ed88c9`, Reader Experience `12df9ac` and Hardware `d840879`
+landed with the excerpt accessor `6e7ebca` and integration `d80a124`.
+The combined image supports ordinary HTTPS without enrollment and
+uses Tailscale for short names and MagicDNS addresses. No fallback
+between routes. [Host tests and firmware builds](parity.md#x4-pro-evidence)
+passed. The offline and direct-only builds remain available.
+
+**Next device check.** Verify the saved private account opens without
+retyping, review the excerpts and cancel, then check resume after sleep.
+Measure heap and latency on both routes with suitable test accounts.
+Use a disposable save for a confirmed write. This trial is still pending.
 
 ## Round thirty · X4 Pro connection reuse and memory stability · integrated
 
@@ -85,20 +93,8 @@ result screen fell 848 bytes over three sends. Check for recovery or
 continued loss over a longer session. Test sleep and offline reading after
 an interruption and verify the passage on a second client.
 
-**Sync usability feedback · proposed.** Once configured, go straight to
-the saved positions. Show the passage on this reader and the one on the
-server. Put a clearly outlined action beside each and keep Cancel distinct.
-Use a short confirmation naming the save that will change. Hide provider
-names and timestamp mechanics during ordinary sync. The current “Reading
-time unknown” refers to the missing page-turn timestamp and can sound
-like a problem with reading statistics.
-
-Move server type (standard KOReader or BookOrbit) and connection
-(direct HTTPS or Tailscale) to setup. Suggest Tailscale for a MagicDNS
-name and remember the choice per server. Never try a private address over
-ordinary DNS after a failed tunnel. The current firmware still selects
-the route at build time. Test both paths and memory use before combining
-them in a single build.
+**Follow-up in round 31.** Replace provider and timestamp jargon with
+passage choices and make Tailscale optional in the same image.
 
 ## Round twenty-nine · Bidirectional KOReader sync on X4 Pro · integrated
 

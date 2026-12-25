@@ -1,88 +1,89 @@
 # KOReader Sync on the X4 Pro
 
-Open a local EPUB and tap **page center → KOReader Sync**. This guide
-covers the round 29 experimental firmware. Round 28 can compare positions
-but cannot transfer them. Use the same EPUB file on both readers.
+Open the same EPUB on both readers. On round 31 firmware, tap **page
+center → KOReader Sync**. If you saved both passwords, check the server
+name and tap **Check progress**. Opening a book, closing it or viewing
+this screen leaves Wi-Fi off. Checking compares positions without
+changing either save.
 
-* Use [x4-tailnet](tailnet/README.md) for a private Tailscale server.
-  The reader uses its own connection, independent of a computer.
-* Use **x4-connected** for a server reachable directly over Wi-Fi with a
-  trusted HTTPS certificate. It rejects short names and `ts.net` hosts.
-* **x4-fast** stays offline. Neither connected build starts Wi-Fi during
-  ordinary reading.
+## First setup
 
-## One private comparison
+1. Tap **Wi-Fi network**, select a network and enter its password.
+   **Enter manually** works for a hidden network. **Test Wi-Fi** is optional.
+2. Choose **Server type** once. Keep **BookOrbit** for a BookOrbit account
+   or tap it for **KOSync** if you use a standalone KOReader sync server.
+3. Enter the **Sync server**. The keyboard supplies `https://`. Include
+   a custom port if needed and leave out paths such as `/api/v1/koreader`.
+   Check the connection displayed in the top right before continuing.
+4. Enter your sync username and password. Both password fields start
+   masked. **Show password** lets you check your typing. **Cancel** in
+   the keyboard discards the edit.
+5. To reuse the account, set **Remember** to **Passwords**.
+   [Anyone with the SD card can recover those passwords.](#what-the-reader-remembers)
+   Tap **Check progress**. On your first private connection, open the
+   approval link on a trusted phone or computer and approve only the
+   expected **sinopia-x4** on your tailnet. Keep the link private.
 
-1. Tap **Wi-Fi name**, select a network and enter its password. Use
-   **Enter manually** for a hidden network. **Test Wi-Fi** is optional.
-   It returns to the same form with your entries intact.
-2. **Provider** starts on **BookOrbit**. Tap it to switch to **Standard
-   KOSync** if you use a standalone KOReader sync server.
-3. Tap **Sync server**. The keyboard supplies `https://`. On Tailscale,
-   type just the machine name, for example `reader`, or the full MagicDNS
-   name, for example `reader.example.ts.net`. Include a custom port if
-   required. Leave out paths such as `/api/v1/koreader`.
-4. Enter the sync username and password. Both password fields start
-   masked. Tap **Show password** to check the spelling, then **Hide
-   password** or **Done**. Dots between visible characters mark spaces.
-   Use **Del** to correct the end of a field. **Discard edit** cancels
-   the draft.
-5. To reuse both passwords, tap **Remember** until it shows **Passwords**.
-   Tap **Check progress** to save and start a single comparison. If a Tailscale approval link appears, open it on a
-   trusted phone or computer. Only approve the expected **sinopia-x4**
-   on your intended tailnet. Keep the link and credentials private.
-6. Read the result. **Check progress** never changes either reading
-   position. If the check fails, correct the setup or return to the book.
+## Which connection should I use?
+
+The [x4-tailnet build](tailnet/README.md) supports both connections for
+both server types. The server name selects the route. You can also tap
+the connection button in setup to switch before entering a name.
+Changing connection clears the form’s server and sync password.
+
+| Server name | Connection |
+| --- | --- |
+| A regular hostname such as `books.example.com` | **Direct Wi-Fi** uses trusted HTTPS. No Tailscale account or enrollment is needed. |
+| A machine name such as `reader` or its MagicDNS name `reader.example.ts.net` | **Tailscale** uses the reader’s own authorized connection. A failed private request stops here. |
+
+The smaller **x4-connected** image supports only Direct Wi-Fi.
+**x4-fast** stays offline. Round 30 and earlier require separate images
+for direct and private connections.
 
 ## Choose which passage to keep
 
-| Choice | Effect after confirmation |
+Both excerpts come from your local EPUB. The heading tells you which
+position is ahead. Tap the button under the passage you want.
+
+| Choice | What happens |
 | --- | --- |
-| **Resume reading** | Return to the current page with both saves intact. This is the default and needs no confirmation. |
-| **Use server position** | Choose **Replace reader save** to move this reader to the exact passage. The server stays unchanged. |
-| **Send to BookOrbit** | Choose **Set BookOrbit now** to publish this reader's position with the current time. The device has no reliable timestamp for the original page turn. |
-| **Send reader position** | On standard KOSync, choose **Replace server save** or **Create server save**. The server supplies the timestamp. |
+| **Use server position** | Confirm **Replace reader position** to move this reader. The server stays unchanged. |
+| **Use reader position** | Confirm **Replace server position** to update other readers’ starting point. If the server has no save, choose **Save to server**. |
+| **Cancel** | Return to your book with both positions unchanged. |
 
-If **Server is ahead** and you want to catch up here, choose **Use server
-position**. Sending instead can move the server backward. There is no
-remote undo. The confirmation screen starts on **Cancel**. Tap a row or
-move with the page keys and hold Next to select. Hold Previous to leave.
+The confirmation tells you if a save will move backward. It starts on
+**Cancel**. There is no remote undo. Use touch or move with the page
+keys, hold Next to select and hold Previous to leave.
 
-The reader offers only a send for an empty server. If the passages match,
-or if either passage cannot be mapped exactly, keep reading. A percentage
-alone never authorizes a change. No transfer runs when opening or closing
-a book.
+**Already in sync** means the passages match. An unmapped position cannot
+be applied from a percentage alone. Before either transfer the reader
+reopens the EPUB and checks the server again. A changed position requires
+a fresh comparison. The reader displays a restored page before saving it.
 
-Before applying a choice the reader reopens the EPUB and checks the
-server again. A changed review requires a new comparison. The reader
-displays a restored passage before saving it to the card. For a send,
-it submits one update, then reads it back. **Progress sent** means that
-the passage, timestamp and device ID matched the receipt and request.
-**Send uncertain** means the server may have changed. Check progress again
-before deciding whether to send. Cancellation cannot recall an update
-that has already reached the server.
+**Position saved** means the server confirmed the update on read-back.
+**Save not confirmed** means the server may have changed. Check progress
+again before deciding whether to send. Cancellation cannot recall a
+write that reached the server. BookOrbit records the time of the update.
+Standard KOSync assigns its own timestamp.
 
 Use one reader at a time. Another client can write between the final
 comparison and the upload. Wi-Fi shuts down while you decide. Confirming
 a restore starts one new check. Confirming a send starts one Wi-Fi
-session for the comparison, upload and read-back. The native build keeps
-one Tailscale tunnel for those three requests. It checks the peer again
-and opens a fresh verified TLS connection for each request. A failed
-connection ends the operation. Returning to the book requires no network.
+session for the comparison, upload and read-back. On Tailscale these
+requests share a tunnel. The reader checks the peer again and opens a
+fresh verified TLS connection for each request.
 
 ## Tailscale sign-in
 
-On builds with a **Tailscale** button at the top of setup, the reader
-keeps its own device identity across checks and restarts, even if the
-BookOrbit request fails. The earlier trial used a temporary identity.
-Expect to approve the new device once. Leave it authorized for subsequent
-checks. Expiry or removal may require another sign-in. Every comparison
-still needs a live authorized peer map. Wi-Fi shuts down between checks.
+The reader keeps its own device identity across checks and restarts,
+even if the sync request fails. Expiry or removal may require another
+sign-in. Every private comparison needs a live authorized peer map.
 
-**KOReader Sync → Tailscale → Sign out** removes this reader's local
-identity after confirmation. It leaves saved Wi-Fi and sync settings
-alone. Remove the device in the Tailscale admin console to revoke access
-remotely, especially if you lose the reader.
+Open **KOReader Sync → Edit setup** if your account is saved. Tap the
+connection button at the top right, then **Sign out of Tailscale**.
+Confirm to remove this reader’s local identity. Saved Wi-Fi and sync
+settings stay in place. Remove the device in the Tailscale admin console
+to revoke access remotely, especially if you lose the reader.
 
 The reader saves its Tailscale keys and handshake timestamp in a separate
 namespace in internal flash. On an unlocked, unencrypted X4 Pro, someone
@@ -93,7 +94,7 @@ the identity in place. **Remember** controls only the SD card settings.
 
 **Remember** starts off. On a physical X4 Pro, selecting **Passwords**
 and tapping **Check progress** saves both passwords with the Wi-Fi name,
-server, account and provider in `/Sinopia/x4sync.txt` before connecting.
+server, account and server type in `/Sinopia/x4sync.txt` before connecting.
 This works even if the clock, sign-in or comparison fails. **Test Wi-Fi**
 alone leaves the card unchanged. Earlier **Names only** profiles require
 a fresh opt-in to save passwords.
@@ -106,10 +107,10 @@ Sinopia never imports CrossPoint credentials or saves Tailscale keys or
 approval links here.
 
 After reopening setup or rebooting, tap **Check progress** directly.
-Tap a saved password to replace it. The editor opens empty and **Discard
-edit** retains the saved value. Changing the network clears the current
-Wi-Fi password. Changing the server, account or provider clears the current
-sync password. Submit again to save changes.
+Choose **Edit setup** and tap a saved password to replace it. The editor
+opens empty and **Cancel** retains the saved value. Changing the network
+clears the current Wi-Fi password. Changing the server, account or
+server type clears the current sync password. Submit again to save changes.
 
 Set **Remember** to **Off** to delete the saved setup and its recovery
 copies. Close setup to clear the active form too. Deleting a file on
@@ -142,14 +143,14 @@ Scanning alone does not join a network. Two buttons submit the form.
   try `time.nist.gov` once. A malformed reply or disagreement stops setup.
   Filtering DNS or UDP port 123 can prevent setup. These samples are unauthenticated. HTTPS still
   verifies certificate dates, the full server name and the chain.
-* On **x4-tailnet**, the server must match a unique machine in the
+* On **Tailscale**, the server must match a unique machine in the
   authenticated peer map. A short name uses the reader's own tailnet
   suffix. The full hostname goes to TLS and HTTP. The reader never
   retries a private request through ordinary DNS or a LAN connection.
 
 **Cancel** stops a pending check. Home and Power wait for worker cleanup.
 Direct Wi-Fi shares a 40-second network budget across the operation.
-The native profile allows up to 40 seconds to start, 180 seconds from
+Tailscale allows up to 40 seconds to start, 180 seconds from
 the first approval prompt, then 40 seconds to establish the peer
 connection and complete all exchanges.
 Shutdown can add time. Both cap headers at 8 KiB and the body at 16 KiB.
@@ -202,9 +203,9 @@ The station stays awake during the explicit check and stops afterward.
 
 The desktop client and simulator cannot establish the board's budget.
 
-For a controlled trial use an existing BookOrbit record on a test book.
+For a controlled Tailscale trial use an existing BookOrbit record on a test book.
 Capture raw serial output privately from **Check progress** through a
-confirmed send and **Server verified**. Repeat with a new page. Each send
+confirmed send and **Position saved**. Repeat with a new page. Each send
 updates the server. Keep failed or interrupted attempts in a separate log.
 Run `python3 platforms/esp32/verify_x4_sync.py /path/to/capture.log`
 from the repository root. It expects complete check and send pairs,
