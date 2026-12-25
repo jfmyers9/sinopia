@@ -21,19 +21,35 @@ pub enum Comparison {
     Unmapped,
 }
 
-// Keep the synchronous file borrow private. The core's bounded adapters
-// divide storage requests into sectors before they reach this cursor.
-struct FileSource<F>(RefCell<F>);
+impl Comparison {
+    pub(super) fn exact(local: ReadingPosition, remote: ReadingPosition) -> Self {
+        let (Some(here), Some(there)) = (local.chapter, remote.chapter) else {
+            return Self::Unmapped;
+        };
+        match (there, remote.byte_offset).cmp(&(here, local.byte_offset)) {
+            Ordering::Equal => Self::Same,
+            Ordering::Greater => Self::Ahead,
+            Ordering::Less => Self::Behind,
+        }
+    }
+}
+
+/// Adapt a dedicated seekable file to synchronous EPUB reads. Reads move
+/// the cursor. The core's bounded adapters split these requests into sectors.
+pub struct FileSource<F>(pub RefCell<F>);
 
 impl<F: Read + Seek> ReadAt for FileSource<F> {
     type Error = io::Error;
 
     fn size(&self) -> io::Result<u64> {
-        self.0.borrow_mut().seek(SeekFrom::End(0))
+        self.0
+            .try_borrow_mut()
+            .map_err(io::Error::other)?
+            .seek(SeekFrom::End(0))
     }
 
     fn read_exact_at(&self, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
-        let mut file = self.0.borrow_mut();
+        let mut file = self.0.try_borrow_mut().map_err(io::Error::other)?;
         file.seek(SeekFrom::Start(offset))?;
         file.read_exact(bytes)
     }
@@ -157,7 +173,7 @@ fn compare(
         collected_chapter_bytes: 0,
         ..EpubLimits::embedded()
     };
-    let chapter = position.chapter.ok_or(Error::InvalidLocal)?;
+    position.chapter.ok_or(Error::InvalidLocal)?;
     // Keep only the two independent keys across interactive enrollment.
     // Reopen metadata and verify the local chapter CRC and scalar boundary
     // on both sides of the wait, without retaining decoder windows.
@@ -185,14 +201,5 @@ fn compare(
     else {
         return Ok(Comparison::Unmapped);
     };
-    let Some(remote_chapter) = remote.chapter else {
-        return Ok(Comparison::Unmapped);
-    };
-    Ok(
-        match (remote_chapter, remote.byte_offset).cmp(&(chapter, position.byte_offset)) {
-            Ordering::Equal => Comparison::Same,
-            Ordering::Greater => Comparison::Ahead,
-            Ordering::Less => Comparison::Behind,
-        },
-    )
+    Ok(Comparison::exact(position, remote))
 }

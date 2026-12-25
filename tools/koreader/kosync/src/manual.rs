@@ -1,8 +1,8 @@
 //! Explicit exact-only transfers. Drop a review to keep the local passage.
 //! No progress store, retry queue, automatic timestamp or transport setup.
 use crate::{
-    Action, Client, Decision, Document, Error, Local, Passage, Relation, Sender, Service, Snapshot,
-    TransportError, epub,
+    Action, Client, Comparison, Decision, Document, Error, Local, Passage, Relation, Sender,
+    Service, Snapshot, TransportError, epub, wire::Identity,
 };
 use sinopia_core::{BookId, EpubLimits, Publication, ReadAt, ReadingPosition, location, xpointer};
 use std::borrow::Cow;
@@ -55,6 +55,48 @@ pub struct Review<'a, S> {
     client: &'a mut Client<S>,
     anchor: Anchor,
     snapshot: Snapshot<'static>,
+}
+
+/// An owned, single-use review. Retains neither transport nor EPUB handle.
+/// Drop it on cancel, account edits, book switch or destination changes.
+#[must_use = "drop to keep the local passage or explicitly confirm one transfer"]
+pub struct Pending {
+    identity: Identity,
+    anchor: Anchor,
+    snapshot: Snapshot<'static>,
+}
+
+impl Pending {
+    /// Remote passage relative to the acknowledged page, in spine order.
+    pub fn comparison(&self) -> Comparison {
+        match self.snapshot.incoming.as_deref() {
+            Some(remote) => Comparison::exact(self.anchor.position, remote.position),
+            None if self.snapshot.remote.is_none() => Comparison::Missing,
+            None => Comparison::Unmapped,
+        }
+    }
+
+    /// Reconnect with the same immutable settings. The sender must pin
+    /// the same actual origin because the client sees only a loopback URL.
+    /// Consumes the review even on cancellation or uncertain delivery.
+    pub fn confirm(
+        self,
+        client: &mut Client<impl Sender>,
+        confirmation: Confirmation,
+        source: &impl ReadAt,
+        current: impl Fn() -> Option<Anchor>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Outcome, TransferError> {
+        if client.identity() != self.identity {
+            return Err(Error::Changed.into());
+        }
+        Review {
+            client,
+            anchor: self.anchor,
+            snapshot: self.snapshot,
+        }
+        .confirm(confirmation, source, current, cancelled)
+    }
 }
 
 fn check(cancelled: &impl Fn() -> bool) -> Result<(), Error> {
@@ -156,6 +198,15 @@ impl<S: Sender> Client<S> {
 }
 
 impl<S: Sender> Review<'_, S> {
+    /// Release the client while the reader decides. No further I/O occurs.
+    pub fn detach(self) -> Pending {
+        Pending {
+            identity: self.client.identity(),
+            anchor: self.anchor,
+            snapshot: self.snapshot,
+        }
+    }
+
     pub fn local(&self) -> &Passage {
         self.snapshot
             .outgoing
