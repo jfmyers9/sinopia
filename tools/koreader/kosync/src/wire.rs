@@ -101,10 +101,55 @@ pub trait Sender {
     fn send(&mut self, request: Request) -> Result<Response, TransportError>;
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Service {
     KoSync,
     BookOrbit,
+}
+
+impl Service {
+    fn profile(self) -> (&'static str, &'static str) {
+        match self {
+            Self::KoSync => ("", "application/vnd.koreader.v1+json"),
+            Self::BookOrbit => ("/api/v1/koreader", "application/json"),
+        }
+    }
+}
+
+const PROGRESS_PATH: &str = "/syncs/progress/";
+
+fn digest(s: &str) -> bool {
+    s.len() == 32
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+/// Recognize only the exact port-1 progress GET emitted for a comparison.
+/// Returns the service and borrowed document digest without URL normalization.
+/// Check the service against the configured provider before forwarding. The
+/// auth headers are checked for shape only. Keep both values private.
+pub fn progress_request(request: &Request) -> Option<(Service, &str)> {
+    let [(accept, media), (username, user), (auth, key)] = request.headers.as_slice() else {
+        return None;
+    };
+    if request.method != "GET"
+        || !request.body.is_empty()
+        || accept != "accept"
+        || username != "x-auth-user"
+        || auth != "x-auth-key"
+        || !valid_field(user)
+        || !digest(key)
+    {
+        return None;
+    }
+    let path = request.url.strip_prefix("http://127.0.0.1:1")?;
+    [Service::KoSync, Service::BookOrbit]
+        .into_iter()
+        .find_map(|service| {
+            let (prefix, expected) = service.profile();
+            let document = path.strip_prefix(prefix)?.strip_prefix(PROGRESS_PATH)?;
+            (media == expected && digest(document)).then_some((service, document))
+        })
 }
 
 pub struct Client<S> {
@@ -133,7 +178,7 @@ struct Receipt {
 }
 
 fn valid_field(s: &str) -> bool {
-    !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
+    s.len() <= 256 && !s.trim().is_empty() && !s.chars().any(char::is_control)
 }
 
 impl<S: Sender> Client<S> {
@@ -152,10 +197,7 @@ impl<S: Sender> Client<S> {
         if !valid_field(device) || !valid_field(device_id) || port == 0 {
             return Err(Error::InvalidLocal);
         }
-        let (prefix, accept) = match service {
-            Service::KoSync => ("", "application/vnd.koreader.v1+json"),
-            Service::BookOrbit => ("/api/v1/koreader", "application/json"),
-        };
+        let (prefix, accept) = service.profile();
         Ok(Self {
             sender,
             service,
@@ -223,7 +265,7 @@ impl<S: Sender> Client<S> {
     }
 
     pub(crate) fn get(&mut self, document: &Document) -> Result<Option<Remote>, Error> {
-        let body = self.request(&format!("/syncs/progress/{}", document.0), None)?;
+        let body = self.request(&format!("{PROGRESS_PATH}{}", document.0), None)?;
         // Only an empty object denotes an empty record. A 404 or malformed
         // success must never unlock a first write.
         // Recognize exactly {} with JSON whitespace. Building a Value tree

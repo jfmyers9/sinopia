@@ -1,4 +1,4 @@
-//! A single user-requested BookOrbit lookup. No restore, retry or upload.
+//! A single user-requested progress lookup. No restore, retry or upload.
 use crate::{Client, Document, Error, Request, Response, Sender, Service, TransportError};
 use sinopia_core::{EpubLimits, Publication, ReadAt, ReadingPosition, location, xpointer};
 use std::{
@@ -93,6 +93,29 @@ pub fn compare_at_cancellable<S: Sender>(
     password: &str,
     cancelled: impl Fn() -> bool,
 ) -> Result<Comparison, Error> {
+    compare_service_at_cancellable(
+        sender,
+        file,
+        position,
+        Service::BookOrbit,
+        username,
+        password,
+        cancelled,
+    )
+}
+
+/// Like [compare_at_cancellable], with an explicit service and no fallback.
+/// The sender should require [crate::progress_request] to match that service
+/// before remapping the placeholder to its trusted HTTPS origin.
+pub fn compare_service_at_cancellable<S: Sender>(
+    sender: S,
+    file: &mut (impl Read + Seek),
+    position: ReadingPosition,
+    service: Service,
+    username: &str,
+    password: &str,
+    cancelled: impl Fn() -> bool,
+) -> Result<Comparison, Error> {
     let cancelled = latch(cancelled);
     if cancelled() {
         return Err(Error::Transport(TransportError::Cancelled));
@@ -103,7 +126,7 @@ pub fn compare_at_cancellable<S: Sender>(
             cancelled: &cancelled,
         },
         1,
-        Service::BookOrbit,
+        service,
         username,
         password,
         "Sinopia",
