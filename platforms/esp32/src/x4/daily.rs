@@ -55,7 +55,7 @@ enum View {
     Home(home::Home),
     Menu(menu::Menu),
     Setup(Box<connect::Form>),
-    Checking(Option<Transfer>),
+    Checking(review::Pending),
     Review(transfer::Menu),
     Result(Outcome),
     Light(settings::Settings, Option<(u8, bool)>),
@@ -67,6 +67,27 @@ struct Overlay {
     from_home: bool,
     view: View,
     frame: Frame,
+}
+
+impl Overlay {
+    fn cancel_review(&mut self, worker: &mut dyn Reviewer) {
+        worker.cancel();
+        // Once joined, retire the old controls even if waking the reader
+        // fails. A cancelled PUT may already have reached the server.
+        let sending = matches!(
+            &self.view,
+            View::Checking(review::Pending {
+                confirmed: Some(Transfer::Publish | Transfer::SetNow),
+                ..
+            })
+        );
+        self.view = View::Result(if sending {
+            Outcome::Unverified
+        } else {
+            Outcome::Unavailable
+        });
+        self.frame.clear();
+    }
 }
 
 pub struct Reader<'a> {
@@ -248,25 +269,12 @@ impl<'a> Reader<'a> {
             }
             View::Menu(menu) => menu.draw(&mut overlay.frame)?,
             View::Setup(form) => form.draw(&mut overlay.frame)?,
-            View::Checking(None) => review::notice(&mut overlay.frame, None)?,
-            View::Checking(Some(action)) => {
-                let title = match action {
-                    Transfer::Restore => "Restoring…",
-                    Transfer::Publish | Transfer::SetNow => "Sending…",
-                };
-                draw_list(
-                    &mut overlay.frame,
-                    UI_FONT,
-                    title,
-                    &["Please wait", "Cancel"],
-                    1,
-                )?;
-            }
+            View::Checking(pending) => pending.draw(&mut overlay.frame)?,
             View::Review(menu) => {
                 menu.present(&mut overlay.frame, |frame| panel.present(frame))?;
                 return Ok(false);
             }
-            View::Result(result) => review::notice(&mut overlay.frame, Some(*result))?,
+            View::Result(result) => review::notice(&mut overlay.frame, *result)?,
             View::Light(settings, battery) => settings.draw(&mut overlay.frame, *battery)?,
             View::Warning(title) => draw_list(
                 &mut overlay.frame,
@@ -381,15 +389,35 @@ impl<'a> Reader<'a> {
         !s.library_open() && !s.screen().menu_open() && !s.tools().active()
     }
 
+    // Only replace the previous view once Cancel actually reached the panel.
+    // Move the boxed form directly into the worker without allocating an
+    // empty replacement and keep the same overlay frame across every phase.
+    fn show_wait(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        confirmed: Option<Transfer>,
+        event: Event,
+    ) -> Result<View> {
+        let overlay = self.overlay.as_mut().ok_or("missing review")?;
+        let pending = review::Pending::new(confirmed, event);
+        pending.draw(&mut overlay.frame)?;
+        panel.present(&overlay.frame)?;
+        Ok(core::mem::replace(
+            &mut overlay.view,
+            View::Checking(pending),
+        ))
+    }
+
     fn confirm_transfer(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
         host: &mut impl Host,
         action: Transfer,
+        event: Event,
     ) -> Result<bool> {
         // Present the cancel control before starting any I/O. The held
         // review owns the original form and cannot retarget a different host.
-        self.show(panel, host, View::Checking(Some(action)))?;
+        self.show_wait(panel, Some(action), event)?;
         let session = self.app.session();
         let worker = host.reviewer().ok_or("review host unavailable")?;
         let result = match (session.path(), session.displayed()) {
@@ -455,6 +483,25 @@ impl<'a> Reader<'a> {
         input: Input,
         host: &mut impl Host,
     ) -> Result<bool> {
+        let result = self.dispatch(panel, input, host);
+        // A rejected approval, wait screen or transfer choice must not
+        // strand a job or leave a detached review available for retry.
+        if result.is_err()
+            && let Some(overlay) = &mut self.overlay
+            && matches!(overlay.view, View::Checking(_) | View::Review(_))
+            && let Some(worker) = host.reviewer()
+        {
+            overlay.cancel_review(worker);
+        }
+        result
+    }
+
+    fn dispatch(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        input: Input,
+        host: &mut impl Host,
+    ) -> Result<bool> {
         use home::Action as H;
         use menu::Action as M;
         use settings::Action as L;
@@ -473,55 +520,40 @@ impl<'a> Reader<'a> {
         }
         // Never access saved state, leave the overlay or drop the card
         // while the worker may still be reading the selected EPUB.
-        if let Some(Overlay {
-            view: View::Checking(confirmed),
-            frame,
-            ..
-        }) = &self.overlay
-        {
-            let worker = host.reviewer().ok_or("review host unavailable")?;
-            match input {
-                Input::Reader(Event::Poll) => {
-                    return if let Some(outcome) = worker.poll() {
-                        self.finish_review(panel, host, outcome, *confirmed)
-                    } else if let Some(mut link) = worker.take_login() {
-                        if link.is_empty() {
+        if let Some(overlay) = &mut self.overlay {
+            if let View::Checking(job) = &mut overlay.view {
+                let worker = host.reviewer().ok_or("review host unavailable")?;
+                match input {
+                    Input::Reader(Event::Poll) => {
+                        if let Some(outcome) = worker.poll() {
+                            let confirmed = job.confirmed;
+                            return self.finish_review(panel, host, outcome, confirmed);
+                        }
+                        if job.update(&mut overlay.frame, worker)? {
+                            panel.present(&overlay.frame)?;
+                        }
+                        return Ok(false);
+                    }
+                    Input::Reader(Event::Sleep) | Input::Home | Input::Sleep => {
+                        overlay.cancel_review(worker)
+                    }
+                    Input::Reader(event) if job.should_cancel(&overlay.frame, event) => {
+                        overlay.cancel_review(worker);
+                        if matches!(overlay.view, View::Result(Outcome::Unverified)) {
                             return self.redraw(panel);
                         }
-                        let overlay = self.overlay.as_mut().ok_or("missing review")?;
-                        let drawn = connect::draw_login(
-                            &mut overlay.frame,
-                            core::str::from_utf8(&link).unwrap_or_default(),
-                        );
-                        link.fill(0);
-                        drawn?;
-                        panel.present(&overlay.frame)?;
-                        Ok(false)
-                    } else {
-                        Ok(false)
-                    };
-                }
-                Input::Reader(Event::Sleep) | Input::Home | Input::Sleep => worker.cancel(),
-                Input::Reader(event) if review::dismiss(frame, event) => {
-                    worker.cancel();
-                    // Cancellation can race a committed PUT. Never suggest
-                    // failure or replay the send without a fresh comparison.
-                    if matches!(confirmed, Some(Transfer::Publish | Transfer::SetNow)) {
-                        return self.show(panel, host, View::Result(Outcome::Unverified));
+                        return self.close(panel, host);
                     }
-                    return self.close(panel, host);
+                    _ => return Ok(false),
                 }
-                _ => return Ok(false),
+            } else if matches!(overlay.view, View::Review(_))
+                && matches!(
+                    input,
+                    Input::Home | Input::Sleep | Input::Reader(Event::Sleep)
+                )
+            {
+                overlay.cancel_review(host.reviewer().ok_or("review host unavailable")?);
             }
-        }
-        if matches!(
-            self.overlay.as_ref().map(|o| &o.view),
-            Some(View::Review(_))
-        ) && matches!(
-            input,
-            Input::Home | Input::Sleep | Input::Reader(Event::Sleep)
-        ) {
-            host.reviewer().ok_or("review host unavailable")?.cancel();
         }
         let event = match input {
             Input::Sleep | Input::Reader(Event::Sleep) => return self.sleep(panel, host),
@@ -590,10 +622,13 @@ impl<'a> Reader<'a> {
                     Action::None => Ok(false),
                     Action::Redraw => self.redraw(panel),
                     Action::Keep => {
-                        host.reviewer().ok_or("review host unavailable")?.cancel();
+                        self.overlay
+                            .as_mut()
+                            .ok_or("missing review")?
+                            .cancel_review(host.reviewer().ok_or("review host unavailable")?);
                         self.close(panel, host)
                     }
-                    Action::Confirm(action) => self.confirm_transfer(panel, host, action),
+                    Action::Confirm(action) => self.confirm_transfer(panel, host, action, event),
                 };
             }
             Some((View::Result(_), frame)) => {
@@ -654,9 +689,9 @@ impl<'a> Reader<'a> {
                     }
                     form.saved = true;
                 }
-                let form = core::mem::take(form);
-                // Show Cancel before the first possible network operation.
-                self.show(panel, host, View::Checking(None))?;
+                let View::Setup(form) = self.show_wait(panel, None, event)? else {
+                    unreachable!("only setup starts a check");
+                };
                 let session = self.app.session();
                 let start = match (host.reviewer(), session.path(), session.displayed()) {
                     (Some(worker), Some(path), Some(position)) => {

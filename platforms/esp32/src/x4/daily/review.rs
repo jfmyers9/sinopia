@@ -150,44 +150,97 @@ pub(super) fn correction(result: Outcome) -> Option<&'static str> {
     })
 }
 
-pub(super) fn notice(frame: &mut Frame, result: Option<Outcome>) -> Result<()> {
+/// The worker owns the connection. Keep only UI state while it runs,
+/// never an approval URL or a second copy of the credentials.
+pub(super) struct Pending {
+    pub confirmed: Option<Transfer>,
+    login_visible: bool,
+    guard_select: bool,
+}
+
+impl Pending {
+    pub fn new(confirmed: Option<Transfer>, event: Event) -> Self {
+        Self {
+            confirmed,
+            login_visible: false,
+            // A queued copy of the key that submitted the operation must
+            // not immediately activate Cancel on the replacement screen.
+            guard_select: event == Event::Button(Button::Middle),
+        }
+    }
+
+    pub fn draw(&self, frame: &mut Frame) -> Result<()> {
+        let title = match self.confirmed {
+            None => "Checking…",
+            Some(Transfer::Restore) => "Restoring…",
+            Some(Transfer::Publish | Transfer::SetNow) => "Sending…",
+        };
+        // draw_list only clears its own bounds. Erase any larger
+        // confirmation dialog or private approval link first.
+        frame.clear();
+        draw_list(frame, UI_FONT, title, &["Please wait", "Cancel"], 1)?;
+        Ok(())
+    }
+
+    pub fn should_cancel(&self, frame: &Frame, event: Event) -> bool {
+        !(self.guard_select && event == Event::Button(Button::Middle)) && dismiss(frame, event)
+    }
+
+    /// take_login signals changed links only. Empty notifications can
+    /// arrive even if the preceding approval finished between two polls.
+    pub fn update(&mut self, frame: &mut Frame, worker: &mut dyn Reviewer) -> Result<bool> {
+        self.guard_select = false;
+        let Some(mut link) = worker.take_login() else {
+            return Ok(false);
+        };
+        if link.is_empty() {
+            if !self.login_visible {
+                return Ok(false);
+            }
+            self.draw(frame)?;
+            self.login_visible = false;
+        } else {
+            let drawn = connect::draw_login(frame, core::str::from_utf8(&link).unwrap_or_default());
+            link.fill(0);
+            drawn?;
+            self.login_visible = true;
+        }
+        Ok(true)
+    }
+}
+
+pub(super) fn notice(frame: &mut Frame, result: Outcome) -> Result<()> {
     use Outcome::*;
     let (title, detail) = match result {
-        None => ("Checking…", "Please wait"),
-        Some(Restore(_)) => ("Restore failed", "Check book"),
-        Some(Published) => ("Progress sent", "Server verified"),
-        Some(Changed) => ("Check again", "Progress changed"),
-        Some(Unverified) => ("Send uncertain", "Check again"),
-        Some(SaveFailed) => ("Restore failed", "Check SD card"),
-        Some(WifiOk) => ("Wi-Fi test", "Address obtained"),
-        Some(Same) => ("KOReader Sync", "Same passage"),
-        Some(Ahead) => ("KOReader Sync", "Server is ahead"),
-        Some(Behind) => ("KOReader Sync", "Reader is ahead"),
-        Some(Missing) => ("KOReader Sync", "No remote save"),
-        Some(Unmapped) => ("KOReader Sync", "No exact match"),
-        Some(NoBook) => ("Check failed", "Check EPUB"),
-        Some(Credentials) => ("Sign-in failed", "Check login"),
-        Some(Clock) => ("Time sync failed", "Try again later"),
-        Some(Peer) => ("No match", "Check server"),
-        Some(Identity) => ("Tailscale", "Storage error"),
-        Some(TailnetLogin) => ("Tailscale", "Sign-in failed"),
-        Some(Tunnel) => ("Tailscale", "Route failed"),
-        Some(SecureConnection) => ("HTTPS failed", "Check server"),
-        Some(Certificate) => ("HTTPS failed", "Untrusted server"),
-        Some(Transfer) => ("Check failed", "Transfer failed"),
-        Some(Disconnect) => ("Tailscale", "Restart reader"),
-        Some(Unavailable) => ("No connection", "Check network"),
-        Some(Timeout) => ("Timed out", "Try again later"),
-        Some(InvalidReply) => ("Check failed", "Invalid response"),
-        Some(Busy) => ("Check failed", "Reader busy"),
+        Restore(_) => ("Restore failed", "Check book"),
+        Published => ("Progress sent", "Server verified"),
+        Changed => ("Check again", "Progress changed"),
+        Unverified => ("Send uncertain", "Check again"),
+        SaveFailed => ("Restore failed", "Check SD card"),
+        WifiOk => ("Wi-Fi test", "Address obtained"),
+        Same => ("KOReader Sync", "Same passage"),
+        Ahead => ("KOReader Sync", "Server is ahead"),
+        Behind => ("KOReader Sync", "Reader is ahead"),
+        Missing => ("KOReader Sync", "No remote save"),
+        Unmapped => ("KOReader Sync", "No exact match"),
+        NoBook => ("Check failed", "Check EPUB"),
+        Credentials => ("Sign-in failed", "Check login"),
+        Clock => ("Time sync failed", "Try again later"),
+        Peer => ("No match", "Check server"),
+        Identity => ("Tailscale", "Storage error"),
+        TailnetLogin => ("Tailscale", "Sign-in failed"),
+        Tunnel => ("Tailscale", "Route failed"),
+        SecureConnection => ("HTTPS failed", "Check server"),
+        Certificate => ("HTTPS failed", "Untrusted server"),
+        Transfer => ("Check failed", "Transfer failed"),
+        Disconnect => ("Tailscale", "Restart reader"),
+        Unavailable => ("No connection", "Check network"),
+        Timeout => ("Timed out", "Try again later"),
+        InvalidReply => ("Check failed", "Invalid response"),
+        Busy => ("Check failed", "Reader busy"),
     };
     frame.clear();
-    let action = if result.is_some() {
-        "Resume reading"
-    } else {
-        "Cancel"
-    };
-    draw_list(frame, UI_FONT, title, &[detail, action], 1)?;
+    draw_list(frame, UI_FONT, title, &[detail, "Resume reading"], 1)?;
     Ok(())
 }
 
@@ -198,3 +251,6 @@ pub(super) fn dismiss(frame: &Frame, event: Event) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests;
