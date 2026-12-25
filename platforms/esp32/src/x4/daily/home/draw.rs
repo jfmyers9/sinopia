@@ -1,4 +1,4 @@
-use super::{Home, JACKET, Rect, TARGETS};
+use super::{Home, JACKET, Rect};
 use crate::x4::UI_FONT;
 use alloc::{
     format,
@@ -38,7 +38,15 @@ pub(super) fn paint(
         page.text(240, 486, 30, "Open Library to begin")?;
     }
     page.tiles()?;
-    for (i, &(area, _)) in TARGETS.iter().enumerate().skip(usize::from(!home.has_book)) {
+    if home.online {
+        page.text(240, 766, 26, "Browse OPDS books")?;
+    }
+    for (i, &(area, _)) in home
+        .targets()
+        .iter()
+        .enumerate()
+        .skip(usize::from(!home.has_book))
+    {
         if i == home.focus {
             page.invert(area);
         } else {

@@ -81,6 +81,7 @@ impl Drop for Value {
 /// most one key or validates one bounded form. Back cancels a draft first.
 #[derive(Default)]
 pub struct Form {
+    pub(super) catalog: bool,
     values: [Value; 5],
     standard: bool,
     pub(super) remember: bool,
@@ -143,6 +144,32 @@ impl Form {
         self.supports_tailnet && self.route == Route::Tailscale
     }
 
+    pub(super) fn label(&self, index: usize) -> &'static str {
+        match (self.catalog, index) {
+            (true, 2) => "Catalog server",
+            (true, 3) => "OPDS username",
+            (true, 4) => "OPDS password",
+            _ => LABELS[index],
+        }
+    }
+
+    pub(super) fn catalog_defaults(&mut self, ssid: &str, wifi: &str, origin: &str) {
+        // Never transfer a sync username, sync password or consent to store them.
+        let server =
+            Route::for_origin(origin).filter(|r| self.supports_tailnet || *r == Route::Direct);
+        for (i, text) in [(0, ssid), (1, wifi), (2, origin)] {
+            if i == ORIGIN && server.is_none() {
+                continue;
+            }
+            if self.values[i].0.try_reserve_exact(text.len()).is_ok() {
+                self.values[i].0.extend_from_slice(text.as_bytes());
+            }
+        }
+        self.recalled[1] = !self.values[1].0.is_empty();
+        self.route = Route::for_origin(self.values[ORIGIN].text()).unwrap_or_default();
+        self.focus = self.values.iter().position(|v| v.0.is_empty()).unwrap_or(0);
+    }
+
     pub fn bookorbit(&self) -> bool {
         !self.standard
     }
@@ -156,6 +183,7 @@ impl Form {
     pub fn restore(&mut self, ssid: &str, origin: &str, user: &str, bookorbit: bool) -> bool {
         let mut next = Self {
             supports_tailnet: self.supports_tailnet,
+            catalog: self.catalog,
             persistent_tailnet: self.persistent_tailnet,
             discovery: self.discovery,
             can_save_passwords: self.can_save_passwords,
@@ -188,6 +216,7 @@ impl Form {
         let [ssid, wifi, server, user, sync] = fields;
         let mut next = Self {
             supports_tailnet: self.supports_tailnet,
+            catalog: self.catalog,
             persistent_tailnet: self.persistent_tailnet,
             discovery: self.discovery,
             can_save_passwords: self.can_save_passwords,
@@ -294,10 +323,13 @@ impl Form {
             Event::Button(Button::HoldMiddle) => self.close(),
             Event::Button(Button::Middle) => self.activate(self.focus),
             Event::Button(Button::Page(key)) => {
-                let next = match key {
+                let mut next = match key {
                     Input::Next => (self.focus + 1).min(last),
                     Input::Previous => self.focus.saturating_sub(1),
                 };
+                if self.catalog && next == SERVER_TYPE {
+                    next = if key == Input::Next { CANCEL } else { REMEMBER };
+                }
                 if next == self.focus {
                     return Action::None;
                 }
@@ -315,6 +347,7 @@ impl Form {
     fn close(&mut self) -> Action {
         *self = Self {
             supports_tailnet: self.supports_tailnet,
+            catalog: self.catalog,
             persistent_tailnet: self.persistent_tailnet,
             discovery: self.discovery,
             ..Self::default()
@@ -325,6 +358,7 @@ impl Form {
     fn activate(&mut self, index: usize) -> Action {
         self.message = None;
         match index {
+            SERVER_TYPE if self.catalog => Action::None,
             REMEMBER | SERVER_TYPE => {
                 self.focus = index;
                 if index == REMEMBER {
@@ -356,7 +390,11 @@ impl Form {
                 for (i, value) in self.values[..required].iter().enumerate() {
                     if let Some(error) = invalid(i, value.text(), self.supports_tailnet) {
                         self.focus = i;
-                        self.message = Some(error);
+                        self.message = Some(if self.catalog && i == 4 {
+                            "Enter the OPDS password."
+                        } else {
+                            error
+                        });
                         return Action::Redraw;
                     }
                 }
@@ -419,7 +457,11 @@ impl Form {
             Key::Done if editor.overflow => return Action::Redraw,
             Key::Done => {
                 if let Some(message) = invalid(self.focus, value.text(), self.supports_tailnet) {
-                    self.message = Some(message);
+                    self.message = Some(if self.catalog && self.focus == 4 {
+                        "Enter the OPDS password."
+                    } else {
+                        message
+                    });
                     return Action::Redraw;
                 }
                 let committed = core::mem::take(value);

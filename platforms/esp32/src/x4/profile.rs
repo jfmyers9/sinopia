@@ -24,6 +24,7 @@ struct Profile {
 
 // One FAT 8.3 stem reserved for this record. The normal 64-byte FAT helper
 // cannot fit all four fields in one atomic update.
+const OPDS_HEADER: &[u8] = b"x4opds2\0";
 const FILE: &str = "x4sync.txt";
 const MAX: usize = 512;
 const HEADER: &[u8] = b"x4sync2\0";
@@ -107,12 +108,12 @@ fn inspect(path: &Path, directory: bool, writing: bool) -> io::Result<bool> {
     Ok(true)
 }
 
-fn record(root: &Path, writing: bool) -> io::Result<PathBuf> {
+fn record(root: &Path, writing: bool, catalog: bool) -> io::Result<PathBuf> {
     #[cfg(not(target_os = "espidf"))]
     inspect(root, true, false)?;
     let dir = root.join("Sinopia");
     inspect(&dir, true, writing)?;
-    let path = dir.join(FILE);
+    let path = dir.join(if catalog { "x4opds.txt" } else { FILE });
     if writing {
         for ext in ["txt", "bak", "new"] {
             inspect(&path.with_extension(ext), false, true)?;
@@ -133,7 +134,16 @@ fn read(path: &Path, device: Option<[u8; 6]>) -> io::Result<Option<Profile>> {
     let mut buf = [0; FULL_MAX];
     let bytes = &mut buf[..len as usize];
     file.read_exact(bytes)?;
-    let result = parse(bytes, device);
+    let result = if path.file_stem().is_some_and(|s| s == "x4opds") {
+        if !bytes.starts_with(OPDS_HEADER) {
+            Ok(None)
+        } else {
+            bytes[..HEADER.len()].copy_from_slice(HEADER);
+            parse(bytes, device)
+        }
+    } else {
+        parse(bytes, device)
+    };
     bytes.fill(0);
     result
 }
@@ -209,7 +219,15 @@ fn load(root: &Path) -> io::Result<Option<Profile>> {
 /// Read committed records only. A reset between renames leaves the old
 /// record in .bak. Missing or damaged defaults give an empty form.
 fn load_for(root: &Path, device: Option<[u8; 6]>) -> io::Result<Option<Profile>> {
-    let path = record(root, false)?;
+    load_account(root, device, false)
+}
+
+fn load_account(
+    root: &Path,
+    device: Option<[u8; 6]>,
+    catalog: bool,
+) -> io::Result<Option<Profile>> {
+    let path = record(root, false, catalog)?;
     match read(&path, device)? {
         None => read(&path.with_extension("bak"), device),
         found => Ok(found),
@@ -218,7 +236,7 @@ fn load_for(root: &Path, device: Option<[u8; 6]>) -> io::Result<Option<Profile>>
 
 pub(super) fn restore(root: &Path, form: &mut Form, device: Option<[u8; 6]>) {
     form.can_save_passwords = device.is_some();
-    match load_for(root, device) {
+    match load_account(root, device, form.catalog) {
         Ok(Some(p)) => {
             let restored = if let Some(Passwords([wifi, sync])) = &p.passwords {
                 form.recall([&p.ssid, wifi, &p.origin, &p.user, sync], p.bookorbit)
@@ -230,6 +248,12 @@ pub(super) fn restore(root: &Path, form: &mut Form, device: Option<[u8; 6]>) {
             }
         }
         Err(_) => form.message = Some("Could not read saved setup."),
+        Ok(None) if form.catalog => {
+            if let Ok(Some(p)) = load_for(root, device) {
+                let wifi = p.passwords.as_ref().map_or("", |s| s.0[0].as_str());
+                form.catalog_defaults(&p.ssid, wifi, if p.bookorbit { &p.origin } else { "" });
+            }
+        }
         Ok(None) => {}
     }
 }
@@ -240,6 +264,9 @@ pub(super) fn save_form(root: &Path, form: &Form, device: Option<[u8; 6]>) -> io
     }
     let (ssid, wifi, origin, user, sync) = form.fields();
     if !form.save_passwords {
+        if form.catalog {
+            return Err(ErrorKind::Unsupported.into());
+        }
         return save(root, ssid, origin, user, form.bookorbit());
     }
     if !valid(ssid, origin, user)
@@ -249,7 +276,7 @@ pub(super) fn save_form(root: &Path, form: &Form, device: Option<[u8; 6]>) -> io
         return Err(ErrorKind::InvalidInput.into());
     }
     let id = device.ok_or(ErrorKind::Unsupported)?;
-    let path = record(root, true)?;
+    let path = record(root, true, form.catalog)?;
     let primary = read(&path, Some(id))?;
     if primary.as_ref().is_some_and(|p| {
         p.ssid == ssid
@@ -266,7 +293,7 @@ pub(super) fn save_form(root: &Path, form: &Form, device: Option<[u8; 6]>) -> io
     bytes
         .try_reserve_exact(FULL_MAX)
         .map_err(|_| ErrorKind::OutOfMemory)?;
-    bytes.extend_from_slice(HEADER);
+    bytes.extend_from_slice(if form.catalog { OPDS_HEADER } else { HEADER });
     bytes.push(if form.bookorbit() { b'1' } else { b'0' });
     for field in [ssid, origin, user, wifi, sync] {
         bytes.push(b'\n');
@@ -296,7 +323,7 @@ fn save(root: &Path, ssid: &str, origin: &str, user: &str, bookorbit: bool) -> i
     if !valid(ssid, origin, user) {
         return Err(ErrorKind::InvalidInput.into());
     }
-    let path = record(root, true)?;
+    let path = record(root, true, false)?;
     let primary = read(&path, None)?;
     if primary.as_ref().is_some_and(|p| {
         p.ssid == ssid && p.origin == origin && p.user == user && p.bookorbit == bookorbit
@@ -348,8 +375,13 @@ fn publish(root: &Path, path: &Path, bytes: &[u8], rotate: bool) -> io::Result<(
 
 /// Remove unpublished and fallback copies first so a forgotten profile
 /// cannot reappear through recovery. Never create a directory on opt-out.
+#[cfg(test)]
 pub(super) fn forget(root: &Path) -> io::Result<()> {
-    let path = record(root, true)?;
+    forget_account(root, false)
+}
+
+pub(super) fn forget_account(root: &Path, catalog: bool) -> io::Result<()> {
+    let path = record(root, true, catalog)?;
     cleanup(&path)?;
     remove(&path)
 }

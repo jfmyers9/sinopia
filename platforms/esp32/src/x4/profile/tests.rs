@@ -353,3 +353,47 @@ fn server_route_round_trips_with_names_and_masked_profiles() {
         }
     }
 }
+
+#[test]
+fn catalog_can_reuse_the_network_but_never_the_sync_account() {
+    let card = Card::new();
+    let device = Some([1, 3, 5, 7, 9, 11]);
+    let mut sync = Form::tailnet();
+    sync.can_save_passwords = true;
+    assert!(sync.recall(
+        [
+            "room",
+            "password",
+            "https://reader",
+            "sync-user",
+            "sync-key"
+        ],
+        true
+    ));
+    save_form(&card.0, &sync, device).unwrap();
+    let bytes = fs::read(card.file()).unwrap();
+    let mut catalog = Form::tailnet();
+    catalog.catalog = true;
+    restore(&card.0, &mut catalog, device);
+    assert_eq!(
+        catalog.fields(),
+        ("room", "password", "https://reader", "", "")
+    );
+    assert!(!catalog.remember());
+    assert!(catalog.recall(
+        ["room", "password", "https://reader", "library", "opds-key"],
+        true
+    ));
+    save_form(&card.0, &catalog, device).unwrap();
+    let mut other = Form::tailnet();
+    other.catalog = true;
+    restore(&card.0, &mut other, device);
+    assert_eq!(other.fields(), catalog.fields());
+    assert!(other.catalog && other.uses_tailnet());
+    let path = card.0.join("Sinopia/x4opds.txt");
+    fs::write(&path, &bytes).unwrap();
+    assert!(load_account(&card.0, device, true).unwrap().is_none());
+    forget_account(&card.0, true).unwrap();
+    assert!(!path.exists());
+    assert_eq!(fs::read(card.file()).unwrap(), bytes);
+}

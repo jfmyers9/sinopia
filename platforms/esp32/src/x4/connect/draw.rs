@@ -1,6 +1,6 @@
 use super::{
-    CANCEL, CHECK, Editor, Form, LABELS, LIMIT, ORIGIN, REMEMBER, Rect, SERVER_TYPE, WIFI,
-    keyboard, secret, target,
+    CANCEL, CHECK, Editor, Form, LIMIT, ORIGIN, REMEMBER, Rect, SERVER_TYPE, WIFI, keyboard,
+    secret, target,
 };
 use crate::x4::UI_FONT;
 use alloc::format;
@@ -21,7 +21,7 @@ pub(super) fn paint(form: &Form, frame: &mut Frame) -> io::Result<()> {
     } else if let Some(picker) = &form.picker {
         page.networks(picker)
     } else if let Some(editor) = &form.edit {
-        page.editor(form.focus, editor, form.message)
+        page.editor(form, editor, form.message)
     } else {
         page.summary(form)
     }
@@ -153,7 +153,16 @@ impl<'a> Page<'a> {
     fn menu(&mut self, form: &Form, focus: super::Choice) -> io::Result<()> {
         self.bar(20, 80, 440, 2);
         if focus.saved() {
-            self.center(240, 42, 36, "KOReader Sync")?;
+            self.center(
+                240,
+                42,
+                36,
+                if form.catalog {
+                    "OPDS books"
+                } else {
+                    "KOReader Sync"
+                },
+            )?;
             self.center(240, 154, 26, form.route.label())?;
             let server = form.fields().2;
             // Show the complete destination, even at the 160-byte limit.
@@ -170,7 +179,16 @@ impl<'a> Page<'a> {
                     )?;
                 }
             }
-            self.center(240, 466, 24, "Checking won’t change either save.")?;
+            self.center(
+                240,
+                466,
+                24,
+                if form.catalog {
+                    "Browse books on this server."
+                } else {
+                    "Checking won’t change either save."
+                },
+            )?;
         } else {
             self.center(240, 42, 36, "Connection")?;
             self.center(240, 123, 23, "Direct Wi-Fi uses a web address.")?;
@@ -182,13 +200,27 @@ impl<'a> Page<'a> {
         }
         for &choice in focus.controls(form.persistent_tailnet) {
             let (area, label) = choice.button();
+            let label = if form.catalog && choice == super::Choice::Check {
+                "Browse books"
+            } else {
+                label
+            };
             self.button(area, label, 26, choice == focus)?;
         }
         Ok(())
     }
 
     fn summary(&mut self, form: &Form) -> io::Result<()> {
-        self.left(20, 36, 34, "KOReader Sync")?;
+        self.left(
+            20,
+            36,
+            34,
+            if form.catalog {
+                "OPDS books"
+            } else {
+                "KOReader Sync"
+            },
+        )?;
         if form.supports_tailnet {
             self.button(
                 target(super::CONNECTION),
@@ -218,7 +250,7 @@ impl<'a> Page<'a> {
         for (i, value) in form.values.iter().enumerate() {
             let area = target(i);
             let Rect(x, y, w, h) = area;
-            self.left(x + 12, y + 19, 20, LABELS[i])?;
+            self.left(x + 12, y + 19, 20, form.label(i))?;
             if value.0.is_empty() {
                 self.left(x + 12, y + h - 22, 25, hints[i])?;
             } else if form.recalled[i] {
@@ -263,6 +295,11 @@ impl<'a> Page<'a> {
                 },
             ),
         ] {
+            if form.catalog && index == SERVER_TYPE {
+                self.center(340, 574, 22, "BookOrbit")?;
+                self.center(340, 602, 22, "OPDS account")?;
+                continue;
+            }
             let area = target(index);
             let Rect(x, y, w, _) = area;
             self.center(x + w / 2, y + 19, 20, label)?;
@@ -279,7 +316,14 @@ impl<'a> Page<'a> {
         for (i, name) in [
             (CANCEL, "Cancel"),
             (WIFI, "Test Wi-Fi"),
-            (CHECK, "Check progress"),
+            (
+                CHECK,
+                if form.catalog {
+                    "Browse books"
+                } else {
+                    "Check progress"
+                },
+            ),
         ] {
             self.button(target(i), name, 23, form.focus == i)?;
         }
@@ -289,11 +333,12 @@ impl<'a> Page<'a> {
         Ok(())
     }
 
-    fn editor(&mut self, i: usize, edit: &Editor, message: Option<&str>) -> io::Result<()> {
+    fn editor(&mut self, form: &Form, edit: &Editor, message: Option<&str>) -> io::Result<()> {
+        let i = form.focus;
         let text = edit.draft.text();
         let kb = &edit.keyboard;
 
-        self.left(20, 36, 34, LABELS[i])?;
+        self.left(20, 36, 34, form.label(i))?;
         self.center(404, 36, 22, &format!("{} / {}", text.len(), LIMIT[i]))?;
         // Up to 40 printable keys and eight editing controls.
         let mut glyph =

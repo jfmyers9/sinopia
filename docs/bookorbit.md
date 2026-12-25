@@ -4,7 +4,8 @@ The X4 Pro simulator uses your computer's network. The `x4-fast` build
 stays offline. The [round 31 firmware](../platforms/esp32/x4-networking.md)
 offers manual comparison and confirmed transfers over ordinary HTTPS
 or native Tailscale in the same `x4-tailnet` build.
-OPDS acquisition still requires another host.
+From round 32, [Home → Browse OPDS books](../platforms/esp32/x4-networking.md#download-books-from-bookorbit)
+downloads EPUBs directly on the connected X4 Pro firmware.
 
 ## Connect a simulator to your own server
 

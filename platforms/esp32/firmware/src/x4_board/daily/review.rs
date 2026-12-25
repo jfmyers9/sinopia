@@ -39,9 +39,11 @@ impl Approval {
     }
 }
 
+mod catalog;
 #[cfg(test)]
 mod tests;
 mod transfer;
+use sinopia_esp32::x4::daily::catalog::Reply;
 #[cfg(test)]
 type Fixture = std::sync::Mutex<dyn Sender + Send>;
 use transfer::Offer;
@@ -55,6 +57,7 @@ enum Report {
 #[derive(Default)]
 pub(super) struct Worker {
     review: Option<Job<Report>>,
+    catalog: Option<Job<Reply>>,
     pending: Option<Box<Offer>>,
     #[cfg(test)]
     fixture: Option<Arc<Fixture>>,
@@ -99,7 +102,11 @@ impl<T: Send + 'static> Job<T> {
 
 impl Worker {
     fn ready(&self) -> Result<(), Outcome> {
-        if self.review.is_some() || self.scan.is_some() || self.pending.is_some() {
+        if self.catalog.is_some()
+            || self.review.is_some()
+            || self.scan.is_some()
+            || self.pending.is_some()
+        {
             return Err(Outcome::Busy);
         }
         Ok(())
@@ -131,6 +138,45 @@ impl Worker {
 }
 
 impl Reviewer for Worker {
+    fn start_catalog(
+        &mut self,
+        form: Box<Form>,
+        path: String,
+        epub: bool,
+        root: &Path,
+    ) -> Result<(), Outcome> {
+        self.ready()?;
+        self.returned = None;
+        let root = root.to_owned();
+        #[cfg(feature = "x4-tailnet")]
+        let approval = self.approval.clone();
+        self.catalog = Some(Job::start(move |stop| {
+            let login = |_link: &str| {
+                #[cfg(feature = "x4-tailnet")]
+                approval.publish(_link);
+            };
+            catalog::get(
+                form,
+                path,
+                epub,
+                &root,
+                &|| stop.load(Ordering::Acquire),
+                &login,
+            )
+        })?);
+        Ok(())
+    }
+
+    fn poll_catalog(&mut self) -> Option<Reply> {
+        if !self.catalog.as_ref()?.handle.is_finished() {
+            return None;
+        }
+        let result = self.catalog.take()?.handle.join();
+        #[cfg(feature = "x4-tailnet")]
+        self.approval.clear();
+        Some(result.unwrap_or(Reply::Stopped))
+    }
+
     fn profile_device(&self) -> Option<[u8; 6]> {
         #[cfg(test)]
         {
@@ -265,6 +311,11 @@ impl Reviewer for Worker {
     fn cancel(&mut self) {
         self.pending = None;
         self.returned = None;
+        if let Some(job) = self.catalog.take() {
+            job.cancel();
+            #[cfg(feature = "x4-tailnet")]
+            self.approval.clear();
+        }
         if let Some(job) = self.scan.take() {
             job.cancel();
         }

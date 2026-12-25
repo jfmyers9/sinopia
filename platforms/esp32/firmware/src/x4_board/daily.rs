@@ -40,6 +40,9 @@ impl Board {
 }
 
 impl Host for Board {
+    fn has_catalog(&self) -> bool {
+        cfg!(feature = "x4-connected")
+    }
     #[cfg(feature = "x4-connected")]
     fn reviewer(&mut self) -> Option<&mut dyn sinopia_esp32::x4::daily::Reviewer> {
         Some(&mut self.review)

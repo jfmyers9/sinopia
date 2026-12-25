@@ -68,6 +68,13 @@ release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
+**Round 32 · BookOrbit OPDS.** The [board workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow/catalog.rs)
+tested both direct and private downloads using simulated stations and
+servers. The reader opened the downloaded book offline and resumed
+after restart. Host tests also cover rejected URLs, malformed framing,
+aborted writes, stale files, duplicates and damaged EPUBs. Real server
+compatibility, SD timing and power interruption remain unverified.
+
 **Round 31 · offline verification · `d80a124`.** The
 [firmware workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow.rs)
 ran with synthetic Wi-Fi, peers and servers. Both KOSync and BookOrbit
@@ -530,7 +537,7 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | [Connected setup](../platforms/esp32/x4-networking.md) | Buffered keyboard bursts, sensitive full refreshes, scan and manual entry, forgotten and damaged profiles, cancelled approval and two-source time fixtures | Loopback DNS and two synthetic time samples. No public time service. | Saved passwords survived reboot. Hardware UTC accepted. Network time bootstrap still unverified. |
 | Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/native.rs) with one tunnel per confirmed send, rejection of changed peers and teardown. Recalled identity still requires a live map. | Identity across restart, local sign-out, storage failure, synthetic MagicDNS, private route guards, three TLS exchanges and hostname rejection. | Authorization survived deep sleep on `48f5b8a` and app updates. Three sends each used one tunnel on `cfe5d04`. |
 | Manual KOReader Sync | [Passage comparison](../platforms/esp32/src/x4/daily/transfer.rs) and [firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) tested restore, send, cancel and read-back for both server types on both routes. | Synthetic GET over local TLS | Live BookOrbit restore, wake and send on `1a2be90`. Three verified sends on `cfe5d04`. New screens and route selection pending. |
-| OPDS acquisition | [Staging tests](../platforms/esp32/src/sdcard/import/tests.rs) on marked disposable cards with bounded reads, cancellation and collision checks | No download | No import. Saves remain under `/Sinopia`. |
+| OPDS acquisition | [BookOrbit workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow/catalog.rs) on direct Wi-Fi and Tailscale. [Validation and publication](../platforms/esp32/src/sdcard/import/tests/catalog.rs) in `/Sinopia/Books`. | No download | Pending. |
 | Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,280 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,752 B main stack free. | At round 25 offline startup, the minimum free heap fell by 78,944 B internally and 140,068 B in PSRAM from baseline. Reader stack had 12,088 B free at the ready checkpoint. This excludes networking and sustained use. Energy unmeasured. |
 
 These measurements exclude startup allocations and radio. Only the physical
@@ -560,8 +567,8 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | Seven-day history | Yes | Yes | No | No | No |
 | [BookOrbit setup](bookorbit.md) | Same-origin HTTPS for sync | CLI | In app | In app | In app |
 | BookOrbit text entry | Browser fields | CLI | On-screen keyboard | On-screen keyboard | On-screen keyboard |
-| [BookOrbit OPDS](bookorbit.md) · browse and import | Same-origin Web library | CLI | BookOrbit | BookOrbit | BookOrbit |
-| Search advertised OPDS feeds | No | CLI | BookOrbit | BookOrbit | BookOrbit |
+| [BookOrbit OPDS](bookorbit.md) · browse and import | Same-origin Web library | CLI | BookOrbit | BookOrbit | Simulator and connected firmware from round 32 |
+| Search advertised OPDS feeds | No | CLI | BookOrbit | BookOrbit | Simulator only |
 | [BookOrbit KOReader progress](sync.md) · compare | Reading settings → KOReader Sync | CLI | BookOrbit | BookOrbit | BookOrbit in simulator, KOReader Sync in experimental firmware |
 | Exact restore, local undo and push | In app | CLI | In app | In app | In app |
 | Approximate local jump after confirmation | Yes | CLI | Yes | Yes | Yes |

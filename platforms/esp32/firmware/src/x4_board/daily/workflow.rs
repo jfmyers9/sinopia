@@ -275,3 +275,6 @@ fn check_epub(standard: bool, finish: Finish, server: &str) {
 
 #[path = "workflow/publish.rs"]
 mod publish;
+
+#[path = "workflow/catalog.rs"]
+mod catalog;

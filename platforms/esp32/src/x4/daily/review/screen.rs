@@ -9,6 +9,8 @@ pub enum Target {
     Cancel,
     Confirm,
     Dismiss,
+    #[cfg(feature = "catalog")]
+    Row(usize),
 }
 
 impl Target {
@@ -21,6 +23,8 @@ impl Target {
             Self::Cancel => (24, 724, 32),
             Self::Confirm => (24, 544, 32),
             // Also used by connect::draw_login.
+            #[cfg(feature = "catalog")]
+            Self::Row(index) => (24, 143 + 87 * index, 37),
             Self::Dismiss => (72, 448, 24),
         }
     }
@@ -80,6 +84,20 @@ impl<'a> Screen<'a> {
             }
         }
         self.label(cy, 28, label, if focused { 255 } else { 0 })
+    }
+
+    #[cfg(feature = "catalog")]
+    pub fn row(&mut self, index: usize, title: &str, kind: &str, focused: bool) -> Result<()> {
+        let target = Target::Row(index);
+        self.button(target, "", focused)?;
+        let line = self.line(title, 25)?;
+        line.render(&mut self.strip);
+        let (_, cy, _) = target.bounds();
+        let ink = if focused { 255 } else { 0 };
+        self.stamp(42, cy - 12, 25, ink);
+        self.line(kind, 19)?.render(&mut self.strip);
+        self.stamp(42, cy + 16, 19, ink);
+        Ok(())
     }
 
     fn line<'t>(&self, text: &'t str, font_size: u16) -> Result<TextReader<'t>> {

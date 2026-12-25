@@ -16,6 +16,7 @@ pub(super) enum Action {
     Library,
     Settings,
     Sleep,
+    Catalog,
 }
 
 #[derive(Clone, Copy)]
@@ -36,7 +37,16 @@ const TARGETS: [(Rect, Action); 4] = [
     (Rect(320, 16, 136, 68), Action::Sleep),
 ];
 
+const ONLINE: [(Rect, Action); 5] = [
+    TARGETS[0],
+    TARGETS[1],
+    TARGETS[2],
+    (Rect(24, 738, 432, 56), Action::Catalog),
+    TARGETS[3],
+];
+
 pub(super) struct Home {
+    pub(super) online: bool,
     has_book: bool,
     focus: usize,
 }
@@ -44,9 +54,19 @@ pub(super) struct Home {
 impl Home {
     pub(super) fn new(has_book: bool) -> Self {
         Self {
+            online: false,
             has_book,
             focus: usize::from(!has_book),
         }
+    }
+
+    pub(super) fn connected(mut self, online: bool) -> Self {
+        self.online = cfg!(feature = "catalog") && online;
+        self
+    }
+
+    fn targets(&self) -> &'static [(Rect, Action)] {
+        if self.online { &ONLINE } else { &TARGETS }
     }
 
     pub(super) fn draw(
@@ -68,7 +88,7 @@ impl Home {
             Event::Button(Button::Page(key)) => {
                 let next = match key {
                     Input::Previous => self.focus.saturating_sub(1).max(first),
-                    Input::Next => (self.focus + 1).min(TARGETS.len() - 1),
+                    Input::Next => (self.focus + 1).min(self.targets().len() - 1),
                 };
                 if next == self.focus {
                     return Action::None;
@@ -76,14 +96,14 @@ impl Home {
                 self.focus = next;
                 Action::Redraw
             }
-            Event::Button(Button::Middle) => TARGETS[self.focus].1,
+            Event::Button(Button::Middle) => self.targets()[self.focus].1,
             Event::Button(Button::HoldMiddle) if self.has_book => Action::Continue,
             Event::Touch(Gesture::Tap(x, y)) => {
                 let (x, y) = (usize::from(x), usize::from(y));
                 if self.has_book && JACKET.contains(x, y) {
                     return Action::Continue;
                 }
-                TARGETS[first..]
+                self.targets()[first..]
                     .iter()
                     .find(|(area, _)| area.contains(x, y))
                     .map_or(Action::None, |(_, action)| *action)

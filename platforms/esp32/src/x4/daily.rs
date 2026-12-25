@@ -1,6 +1,8 @@
 //! Offline X4 Pro controls shared by the desktop device simulator and ESP-IDF.
 //! A menu suspends reading while retaining the acknowledged frame. Deep
 //! sleep is a host effect. The next boot opens a new reader from the card.
+#[cfg(feature = "catalog")]
+pub mod catalog;
 mod home;
 mod review;
 mod transfer;
@@ -28,6 +30,9 @@ const LABELS: ShelfLabels = ShelfLabels {
 
 /// Hosts provide peripheral access without sharing device handles with the reader.
 pub trait Host {
+    fn has_catalog(&self) -> bool {
+        false
+    }
     /// Offline profiles never expose setup or request a connection.
     fn reviewer(&mut self) -> Option<&mut dyn Reviewer> {
         None
@@ -53,6 +58,8 @@ pub fn sleep_screen(host: &impl Host) -> Result<Frame> {
 
 enum View {
     Home(home::Home),
+    #[cfg(feature = "catalog")]
+    Catalog(Box<catalog::Browser>),
     Menu(menu::Menu),
     Setup(Box<connect::Form>),
     Checking(review::Pending),
@@ -133,7 +140,7 @@ impl<'a> Reader<'a> {
         // first shelf refresh until the reader explicitly chooses Library.
         let overlay = if app.state == State::ColdShelf {
             Some(Overlay {
-                view: View::Home(home::Home::new(false)),
+                view: View::Home(home::Home::new(false).connected(host.has_catalog())),
                 frame: frame(host)?,
                 from_home: true,
             })
@@ -182,6 +189,10 @@ impl<'a> Reader<'a> {
     }
 
     pub fn loading(&self) -> bool {
+        #[cfg(feature = "catalog")]
+        if let Some(View::Catalog(browser)) = self.overlay.as_ref().map(|o| &o.view) {
+            return browser.loading();
+        }
         self.checking()
             || self.scanning()
             || (self.overlay.is_none() && self.app.session().tools().loading())
@@ -231,6 +242,27 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    fn open_setup(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        catalog: bool,
+    ) -> Result<bool> {
+        let worker = host.reviewer().ok_or("missing connection host")?;
+        let mut form = if worker.tailnet() {
+            connect::Form::tailnet()
+        } else {
+            connect::Form::default()
+        };
+        form.catalog = catalog;
+        form.persistent_tailnet = worker.persistent_tailnet();
+        super::profile::restore(self.root, &mut form, worker.profile_device());
+        if worker.discovery() {
+            form.enable_discovery();
+        }
+        self.show(panel, host, View::Setup(Box::new(form)))
+    }
+
     fn show(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
@@ -267,6 +299,11 @@ impl<'a> Reader<'a> {
                 let totals = session.tools().totals();
                 home.draw(&mut overlay.frame, title, totals.active_ms, totals.turns)?;
             }
+            #[cfg(feature = "catalog")]
+            View::Catalog(browser) => {
+                browser.present(&mut overlay.frame, panel)?;
+                return Ok(false);
+            }
             View::Menu(menu) => menu.draw(&mut overlay.frame)?,
             View::Setup(form) => form.draw(&mut overlay.frame)?,
             View::Checking(pending) => pending.draw(&mut overlay.frame)?,
@@ -294,7 +331,11 @@ impl<'a> Reader<'a> {
         host: &impl Host,
     ) -> Result<bool> {
         let has_book = self.app.session().displayed().is_some();
-        self.show(panel, host, View::Home(home::Home::new(has_book)))
+        self.show(
+            panel,
+            host,
+            View::Home(home::Home::new(has_book).connected(host.has_catalog())),
+        )
     }
 
     // Home retains either the shelf or a book. Return to that exact frame
@@ -472,7 +513,11 @@ impl<'a> Reader<'a> {
             return Ok(false);
         }
         if let (Some(mut form), Some(message)) = (worker.take_form(), review::correction(outcome)) {
-            form.message = Some(message);
+            form.message = Some(if form.catalog && outcome == Outcome::WifiOk {
+                "Wi-Fi connected."
+            } else {
+                message
+            });
             return self.show(panel, host, View::Setup(form));
         }
         self.show(panel, host, View::Result(outcome))
@@ -486,6 +531,14 @@ impl<'a> Reader<'a> {
         host: &mut impl Host,
     ) -> Result<bool> {
         let result = self.dispatch(panel, input, host);
+        #[cfg(feature = "catalog")]
+        if result.is_err()
+            && let Some(View::Catalog(_)) = self.overlay.as_ref().map(|o| &o.view)
+            && let Some(worker) = host.reviewer()
+        {
+            worker.cancel();
+            self.overlay = None;
+        }
         // A rejected approval, wait screen or transfer choice must not
         // strand a job or leave a detached review available for retry.
         if result.is_err()
@@ -507,6 +560,23 @@ impl<'a> Reader<'a> {
         use home::Action as H;
         use menu::Action as M;
         use settings::Action as L;
+        #[cfg(feature = "catalog")]
+        if self
+            .overlay
+            .as_ref()
+            .is_some_and(|o| matches!(o.view, View::Catalog(_)))
+        {
+            if matches!(
+                input,
+                Input::Home | Input::Sleep | Input::Reader(Event::Sleep)
+            ) {
+                if let Some(worker) = host.reviewer() {
+                    worker.cancel();
+                }
+            } else {
+                return self.catalog_step(panel, input, host);
+            }
+        }
         if self.scanning() {
             let worker = host.reviewer().ok_or("missing Wi-Fi scanner")?;
             match input {
@@ -617,6 +687,8 @@ impl<'a> Reader<'a> {
                 }
                 event
             }
+            #[cfg(feature = "catalog")]
+            Some((View::Catalog(_), _)) => return Ok(false),
             Some((View::Checking(_), _)) => return Ok(false),
             Some((View::Review(menu), frame)) => {
                 use transfer::Action;
@@ -645,7 +717,7 @@ impl<'a> Reader<'a> {
                 let was_scanning = form.scanning();
                 let action = form.input(event);
                 if action == Action::Redraw && form.saved && !form.remember() {
-                    match super::profile::forget(self.root) {
+                    match super::profile::forget_account(self.root, form.catalog) {
                         Ok(()) => {
                             form.saved = false;
                             form.message = Some("Saved setup removed from card.");
@@ -691,11 +763,24 @@ impl<'a> Reader<'a> {
                     }
                     form.saved = true;
                 }
+                #[cfg(feature = "catalog")]
+                if form.catalog && check == Check::Progress {
+                    return self.browse(panel, host, event);
+                }
                 let View::Setup(form) = self.show_wait(panel, None, event)? else {
                     unreachable!("only setup starts a check");
                 };
                 let session = self.app.session();
                 let start = match (host.reviewer(), session.path(), session.displayed()) {
+                    (Some(worker), _, _) if form.catalog && check == Check::Wifi => worker.begin(
+                        Check::Wifi,
+                        form,
+                        self.root,
+                        sinopia_core::ReadingPosition {
+                            chapter: None,
+                            byte_offset: 0,
+                        },
+                    ),
                     (Some(worker), Some(path), Some(position)) => {
                         worker.begin_at(check, form, path, session.reader().book_id(), position)
                     }
@@ -710,6 +795,14 @@ impl<'a> Reader<'a> {
                 return match home.input(event) {
                     H::None => Ok(false),
                     H::Redraw => self.redraw(panel),
+                    H::Catalog => {
+                        #[cfg(feature = "catalog")]
+                        {
+                            return self.open_setup(panel, host, true);
+                        }
+                        #[cfg(not(feature = "catalog"))]
+                        Ok(false)
+                    }
                     H::Continue => self.leave_home(panel, false),
                     H::Library => self.leave_home(panel, true),
                     H::Settings => self.light_panel(panel, host),
@@ -744,20 +837,7 @@ impl<'a> Reader<'a> {
                     M::None => return Ok(false),
                     M::Redraw => return self.redraw(panel),
                     M::Close => return self.close(panel, host),
-                    M::Sync => {
-                        let worker = host.reviewer().ok_or("missing review host")?;
-                        let mut form = if worker.tailnet() {
-                            connect::Form::tailnet()
-                        } else {
-                            connect::Form::default()
-                        };
-                        form.persistent_tailnet = worker.persistent_tailnet();
-                        super::profile::restore(self.root, &mut form, worker.profile_device());
-                        if worker.discovery() {
-                            form.enable_discovery();
-                        }
-                        return self.show(panel, host, View::Setup(Box::new(form)));
-                    }
+                    M::Sync => return self.open_setup(panel, host, false),
                     M::Home => return self.home(panel, host),
                     M::Light => return self.light_panel(panel, host),
                     M::Sleep => return self.sleep(panel, host),

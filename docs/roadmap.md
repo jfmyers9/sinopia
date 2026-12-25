@@ -38,6 +38,20 @@ account is needed. Keep manual sync and separate catalog credentials.
 | 34 | Reading, typography, navigation and dictionaries | Exercise touch and button controls without losing position or inflating reading time. |
 | 35 | Performance, memory and daily use | Bound repeated work and run offline stress, build, recovery and regression checks. Prepare one consolidated hardware checklist. |
 
+### Round 32 · BookOrbit OPDS
+
+The connected X4 images now offer **Browse OPDS books** on Home, including
+on a blank card. The reader reuses a saved network and BookOrbit origin,
+asks for separate OPDS credentials and waits for an explicit browse.
+Choose a catalog, select an EPUB and confirm **Add to Library**.
+See [catalog setup and limits](../platforms/esp32/x4-networking.md#download-books-from-bookorbit).
+
+Networking `e9aa185` streams both routes. Library `738db95` parses Atom
+in portable Rust. Hardware `e254498` validates the staged EPUB and
+publishes it under its content ID. Integration links the setup, worker,
+controls and shelf. A synthetic download went from empty card through
+cancel, confirm, page turn, restart and duplicate detection on each route.
+
 ## Round thirty-one · X4 Pro sync choices and optional Tailscale · integrated
 
 From local main `1faee3d`, three specialists started at `3a5d4d5`.

@@ -51,6 +51,20 @@ pub enum Outcome {
 }
 
 pub trait Reviewer {
+    #[cfg(feature = "catalog")]
+    fn start_catalog(
+        &mut self,
+        _form: Box<connect::Form>,
+        _path: alloc::string::String,
+        _epub: bool,
+        _root: &Path,
+    ) -> core::result::Result<(), Outcome> {
+        Err(Outcome::Unavailable)
+    }
+    #[cfg(feature = "catalog")]
+    fn poll_catalog(&mut self) -> Option<super::catalog::Reply> {
+        None
+    }
     /// Only a physical reader can offer device-specific obfuscation.
     /// This identifier is public. It is never a secret or proof of identity.
     fn profile_device(&self) -> Option<[u8; 6]> {
@@ -161,7 +175,7 @@ pub(super) fn correction(result: Outcome) -> Option<&'static str> {
 /// never an approval URL or a second copy of the credentials.
 pub(super) struct Pending {
     pub confirmed: Option<Transfer>,
-    login_visible: bool,
+    pub(super) login_visible: bool,
     guard_select: bool,
 }
 

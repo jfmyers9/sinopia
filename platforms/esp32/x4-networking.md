@@ -6,6 +6,32 @@ name and tap **Check progress**. Opening a book, closing it or viewing
 this screen leaves Wi-Fi off. Checking compares positions without
 changing either save.
 
+## Download books from BookOrbit
+
+On round 32 or later, open **Home → Browse OPDS books**. Use
+**x4-connected** for direct HTTPS or **x4-tailnet** for either route.
+An existing sync profile can supply the Wi-Fi details and BookOrbit
+server name. Enter your separate **OPDS username** and **OPDS password**.
+Choose **Remember → Passwords** only if you trust the SD card. The same
+reversible masking described below applies to `/Sinopia/x4opds.txt`.
+Forgetting one account leaves the other in place.
+
+Tap **Browse books** to connect. Open a catalog or page through the
+results, tap an EPUB and confirm **Add to Library**. Return to Home and
+open **Library**. Existing files are preserved. Opening a downloaded
+book later needs no network.
+
+This client reads OPDS 1 Atom under `/api/v1/opds` on the configured
+server. It follows supported relative links and rejects redirects.
+Search and arbitrary server paths are unavailable. Each feed can contain
+up to 64 KiB and 128 entries, with 24 KiB for returned text and paths.
+Back retains up to twelve paths and fetches the previous feed again.
+EPUBs up to 32 MiB stream to a temporary file in `/Sinopia/Books` in
+slices of at most 512 bytes. Cancellation is checked between slices and
+during validation. Only complete books that pass the embedded reader's
+checks appear on the shelf. A slow transfer can hit the connection
+deadline before reaching the size limit.
+
 ## First setup
 
 1. Tap **Wi-Fi network**, select a network and enter its password.
@@ -160,7 +186,7 @@ certificate bundle. It rejects redirects and never retries automatically.
 An exact comparison reports whether the remote passage is ahead, behind
 or the same. Missing records and unmapped positions are separate results.
 Only the selected service’s progress endpoint can receive a confirmed
-update. The PUT body is capped at 4 KiB. OPDS downloads remain unavailable.
+update. The PUT body is capped at 4 KiB. OPDS uses separate GET requests.
 
 ## How Sinopia keeps time
 
