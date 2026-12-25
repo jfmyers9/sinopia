@@ -66,6 +66,8 @@ you apply in Aa, which saves all four settings.
 Set SINOPIA_STATISTICS_DIR for reading history, or leave it empty for memory only.
 D selects words. Set SINOPIA_DICTIONARY to an uncompressed StarDict .ifo file
 or SINOPIA_DICTIONARIES to an ordered path list of up to eight .ifo files.
+T opens the table of contents. Up/down chooses a chapter, left/right pages,
+Enter jumps, and T or Escape closes.
 S in a folder shows saved statistics across all books. S while reading shows this book.
 Down shows this session and Up returns to book totals. S, Enter or Escape dismisses statistics.";
 

@@ -236,6 +236,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         self.reader.as_ref()?.dictionary_title()
     }
 
+    fn contents_title(&self) -> Option<String> {
+        self.reader.as_ref()?.contents_title()
+    }
+
     fn menu_open(&self) -> bool {
         self.actions.is_some()
             || self.overview.is_some()
@@ -273,7 +277,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         }
         if let Some(view) = &mut self.reader {
             return match key {
-                Shortcut::Statistics | Shortcut::Dictionary => view.shortcut(key, frame),
+                Shortcut::Statistics | Shortcut::Dictionary | Shortcut::Contents => {
+                    view.shortcut(key, frame)
+                }
                 _ => Change::None,
             };
         }
@@ -287,7 +293,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             Shortcut::FinishedFilter => self.catalog.toggle_filter(Mark::Finished),
             Shortcut::Order => self.catalog.cycle(),
             Shortcut::Rescan => self.catalog.rescan(),
-            Shortcut::Dictionary => return Change::None,
+            Shortcut::Dictionary | Shortcut::Contents => return Change::None,
         }
         Change::Redraw
     }

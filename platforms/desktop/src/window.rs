@@ -316,6 +316,9 @@ pub trait WindowView {
     fn dictionary_title(&self) -> Option<String> {
         None
     }
+    fn contents_title(&self) -> Option<String> {
+        None
+    }
     fn shortcut(&mut self, _key: Shortcut, _frame: &Frame) -> Change {
         Change::None
     }
@@ -348,6 +351,7 @@ pub enum Shortcut {
     FinishedFilter,
     Statistics,
     Dictionary,
+    Contents,
 }
 
 fn shortcut(key: &Key) -> Option<Shortcut> {
@@ -361,6 +365,7 @@ fn shortcut(key: &Key) -> Option<Shortcut> {
         Key::Character(k) if k.eq_ignore_ascii_case("v") => Some(Shortcut::Filter),
         Key::Character(k) if k.eq_ignore_ascii_case("s") => Some(Shortcut::Statistics),
         Key::Character(k) if k.eq_ignore_ascii_case("d") => Some(Shortcut::Dictionary),
+        Key::Character(k) if k.eq_ignore_ascii_case("t") => Some(Shortcut::Contents),
         _ => None,
     }
 }
@@ -502,6 +507,9 @@ pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> Stri
     if let Some(title) = view.dictionary_title() {
         return title;
     }
+    if let Some(title) = view.contents_title() {
+        return title;
+    }
     if let Some(title) = view.library_title() {
         return title;
     }
@@ -511,7 +519,7 @@ pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> Stri
     let view = view.content();
     if let Some(page) = view.page_number() {
         return format!(
-            "Page {page}  •  {}  •  A  Type  •  S  Stats  •  D  Dictionary",
+            "Page {page}  •  {}  •  A  Type  •  T  Contents  •  S  Stats  •  D  Dictionary",
             view.chapter_title().unwrap_or("Sinopia")
         );
     }
@@ -742,6 +750,8 @@ mod tests {
             ("V", Shortcut::Filter),
             ("s", Shortcut::Statistics),
             ("D", Shortcut::Dictionary),
+            ("t", Shortcut::Contents),
+            ("T", Shortcut::Contents),
         ] {
             let key = Key::Character(key.into());
             assert_eq!(key_command(&key), None);

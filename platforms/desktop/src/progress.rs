@@ -10,6 +10,7 @@ use crate::{
     window::{Shortcut, WindowView},
 };
 use sinopia_core::dictionary::{DictionaryOverlay, LookupError, StarDict};
+use sinopia_core::toc::{TocAction, TocOverlay};
 use sinopia_core::{
     BookId, Frame, ProgressStore, Publication, ReadingPosition, View,
     controls::{Cause, Change, Command, ReaderScreen, ReadingEvent},
@@ -272,6 +273,7 @@ pub struct ReadingView<'a, S, F> {
     summary: Option<Summary>,
     dictionary: Option<DictionaryChain>,
     overlay: DictionaryOverlay,
+    toc: TocOverlay,
 }
 
 impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
@@ -305,6 +307,7 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             summary: None,
             dictionary: None,
             overlay: DictionaryOverlay::default(),
+            toc: TocOverlay::default(),
         };
         // An explicit CLI start replaces the saved position before Open.
         // Only subsequent navigation uses the session's save_position effect.
@@ -341,6 +344,24 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
     fn overlay_changed(&mut self, change: Change) -> Change {
         let effects = self.session.changed(change);
         self.apply(change, effects)
+    }
+
+    fn jump_to_chapter(&mut self, index: usize) -> Change {
+        match self.screen.jump_to_chapter(index) {
+            Ok(true) => {
+                // Emit Jump and save position while still hidden so overlay
+                // time is excluded, then emit Shown to resume the reading clock.
+                let jump = self.session.jumped();
+                let close = self.session.changed(Change::Closed);
+                let _ = self.apply(Change::Closed, jump);
+                self.apply(Change::Closed, close)
+            }
+            Ok(false) => self.overlay_changed(Change::Closed),
+            Err(error) => {
+                eprintln!("sinopia: could not jump to chapter: {error}");
+                self.overlay_changed(Change::Closed)
+            }
+        }
     }
 
     fn open_dictionary(&mut self, selection: Option<DictionaryOverlay>, frame: &Frame) -> Change {
@@ -401,12 +422,33 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
         })
     }
 
+    fn contents_title(&self) -> Option<String> {
+        self.toc.is_open().then(|| {
+            let total = self.toc.chapter_count();
+            if total == 0 {
+                return "Contents  •  No chapters  •  Esc close".into();
+            }
+            let selected = self.toc.selected_chapter().unwrap_or(0) + 1;
+            format!(
+                "Contents  •  Chapter {selected}/{total}  •  ↑ / ↓ focus  •  ← / → page  •  Enter jump  •  Esc close"
+            )
+        })
+    }
+
     fn shortcut(&mut self, key: Shortcut, frame: &Frame) -> Change {
         if !self.session.accepts_input() {
             return Change::None;
         }
         match key {
             Shortcut::Statistics => self.toggle_statistics(),
+            Shortcut::Contents if self.toc.is_open() => {
+                let change = self.toc.close();
+                self.overlay_changed(change)
+            }
+            Shortcut::Contents if self.session.visible() => {
+                let change = self.toc.open(self.screen.reader());
+                self.overlay_changed(change)
+            }
             Shortcut::Dictionary if self.overlay.is_open() && !self.session.occluded() => {
                 let Some(chain) = &mut self.dictionary else {
                     return Change::None;
@@ -454,7 +496,10 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn menu_open(&self) -> bool {
-        self.summary.is_some() || self.screen.menu_open() || self.overlay.is_open()
+        self.summary.is_some()
+            || self.screen.menu_open()
+            || self.overlay.is_open()
+            || self.toc.is_open()
     }
 
     fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
@@ -462,7 +507,12 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
             return Change::None;
         }
         // A modal consumes even a missed row or an unsupported gesture.
-        let command = if self.overlay.is_open() {
+        let command = if self.toc.is_open() {
+            let Some(command) = self.toc.touch_command(frame, gesture) else {
+                return Change::None;
+            };
+            command
+        } else if self.overlay.is_open() {
             let Some(command) = self
                 .overlay
                 .touch_command(self.screen.reader(), frame, gesture)
@@ -515,6 +565,14 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
             }
             let change = summary.navigate(command);
             return self.overlay_changed(change);
+        }
+        if let Some(action) = self.toc.command(command, frame) {
+            return match action {
+                TocAction::None => Change::None,
+                TocAction::Redraw => self.overlay_changed(Change::Redraw),
+                TocAction::Closed => self.overlay_changed(Change::Closed),
+                TocAction::Jump(index) => self.jump_to_chapter(index),
+            };
         }
         if self.overlay.is_open()
             && command == Command::Select
@@ -580,6 +638,11 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn draw(&self, frame: &mut Frame) {
+        match self.toc.draw(self.screen.reader(), frame, DEFAULT_FONT) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => eprintln!("sinopia: could not draw contents: {error}"),
+        }
         match self.overlay.draw(self.screen.reader(), frame, DEFAULT_FONT) {
             Ok(true) => return,
             Ok(false) => {}
@@ -1620,5 +1683,278 @@ mod tests {
         assert_eq!(totals.turns, 1);
         // 7s visible before opening Dictionary + 3s after closing = 10s (33s hidden excluded).
         assert_eq!(totals.active_ms, 10_000);
+    }
+
+    #[test]
+    fn toc_shortcut_cancel_jump_statistics_and_resize_follow_overlay_contract() {
+        use crate::{
+            library::Browser,
+            window::{handle_key, title},
+        };
+        use sinopia_core::{PixelFormat, touch::Gesture};
+        use sinopia_statistics::FileStore;
+        use std::{cell::Cell, fs, time::Duration};
+        use winit::keyboard::{Key, NamedKey};
+
+        let temp = tempfile::tempdir().unwrap();
+        let epub_bytes = include_bytes!("../tests/fixtures/the-tide-clock.epub");
+        fs::write(temp.path().join("book.epub"), epub_bytes).unwrap();
+        let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let book = Publication::open(&epub_bytes[..]).unwrap();
+        let book_id = book.book_id();
+        let reader =
+            TextReader::from_publication(book.into(), 0, DEFAULT_FONT, &frame, TextStyle::new(24))
+                .unwrap();
+        let screen = ReaderScreen::new(reader, DEFAULT_FONT, 24);
+        let initial_anchor = screen.anchor();
+
+        let progress = temp.path().join("progress");
+        let history = temp.path().join("statistics");
+        let mut stats = statistics::Statistics::new(Some(history.clone()));
+        let mut log = Vec::new();
+        let seconds = Cell::new(0);
+        let start = Instant::now();
+        let mut view = ReadingView::new(
+            screen,
+            Some(FileProgressStore::new(&progress)),
+            false,
+            None,
+            |event: ReadingEvent| {
+                log.push((event.cause, event.elapsed.as_secs(), event.position));
+                stats.receive(event);
+            },
+        )
+        .unwrap();
+        view.now = Box::new(|| start + Duration::from_secs(seconds.get()));
+
+        let mut pending = Some(view);
+        let mut app = Browser::with_state(
+            temp.path().to_owned(),
+            None,
+            statistics::Statistics::new(None),
+            move |_, _, _| Ok((book_id, Box::new(pending.take().unwrap()))),
+        );
+
+        let t = Key::Character("t".into());
+        let big_t = Key::Character("T".into());
+        let s = Key::Character("s".into());
+        let d = Key::Character("d".into());
+        let a = Key::Character("a".into());
+        let enter = Key::Named(NamedKey::Enter);
+        let esc = Key::Named(NamedKey::Escape);
+        let down = Key::Named(NamedKey::ArrowDown);
+        let up = Key::Named(NamedKey::ArrowUp);
+
+        while app.advance() {}
+        // T in library view does nothing.
+        assert_eq!(handle_key(&mut app, &t, &frame), Change::None);
+        // Open book.
+        assert_eq!(handle_key(&mut app, &enter, &frame), Change::Redraw);
+        assert!(title("", &frame, &app).contains("T  Contents"));
+        app.draw(&mut frame);
+        let chapter0_pixels = frame.pixels().to_vec();
+
+        // Read for 5s, open TOC with 't', browse, fluid HiDPI resize while open, then cancel with Esc.
+        seconds.set(5);
+        assert_eq!(handle_key(&mut app, &t, &frame), Change::Opened);
+        assert!(app.menu_open());
+        let toc_title = title("", &frame, &app);
+        assert!(toc_title.contains("Contents") && toc_title.contains("Chapter 1/3"));
+        // Other overlays and page turns are blocked while TOC is open.
+        assert_eq!(handle_key(&mut app, &s, &frame), Change::None);
+        assert_eq!(handle_key(&mut app, &d, &frame), Change::None);
+        assert_eq!(handle_key(&mut app, &a, &frame), Change::None);
+        assert_eq!(
+            app.command(Command::Turn(Input::Next), &frame),
+            Change::None
+        );
+
+        assert_eq!(handle_key(&mut app, &down, &frame), Change::Redraw);
+        assert!(title("", &frame, &app).contains("Chapter 2/3"));
+        app.draw(&mut frame);
+        assert_ne!(frame.pixels(), chapter0_pixels);
+
+        // Fluid HiDPI resize while TOC is open: reflows via Session::resized(),
+        // keeps TOC open with the same selection, redraws cleanly at 2x scale,
+        // and keeps reading time paused without saving progress.
+        seconds.set(35);
+        let mut frame_2x = Frame::new(1280, 960, 1280 * 960).unwrap();
+        assert!(app.resize(&frame_2x, 200));
+        assert!(app.menu_open());
+        assert!(title("", &frame_2x, &app).contains("Chapter 2/3"));
+        app.draw(&mut frame_2x);
+        assert!(frame_2x.pixels().iter().any(|&p| p != 255));
+        assert!(!progress.exists());
+
+        // Resize back to the original 1x frame while TOC is still open, then cancel.
+        seconds.set(50);
+        assert!(app.resize(&frame, 100));
+        assert!(app.menu_open());
+        assert!(title("", &frame, &app).contains("Chapter 2/3"));
+
+        // Cancel after 60s in overlay: exact passage restored, no save, no turn.
+        seconds.set(65);
+        assert_eq!(handle_key(&mut app, &esc, &frame), Change::Closed);
+        assert!(!app.menu_open());
+        assert!(app.contents_title().is_none());
+        app.draw(&mut frame);
+        assert_eq!(frame.pixels(), chapter0_pixels);
+        assert!(!progress.exists());
+
+        // Toggle open & close with uppercase 'T' after 3s of reading.
+        seconds.set(68);
+        assert_eq!(handle_key(&mut app, &big_t, &frame), Change::Opened);
+        seconds.set(80);
+        assert_eq!(handle_key(&mut app, &big_t, &frame), Change::Closed);
+        assert!(!progress.exists());
+
+        // Read 2s, open TOC, select chapter 0 (already on page 1) -> no jump or save.
+        seconds.set(82);
+        assert_eq!(handle_key(&mut app, &t, &frame), Change::Opened);
+        seconds.set(90);
+        assert_eq!(handle_key(&mut app, &enter, &frame), Change::Closed);
+        assert!(!progress.exists());
+
+        // Read 4s, open TOC, move to chapter 3 (index 2), select -> Jump + save + Shown.
+        seconds.set(94);
+        assert_eq!(handle_key(&mut app, &t, &frame), Change::Opened);
+        assert_eq!(handle_key(&mut app, &down, &frame), Change::Redraw);
+        assert_eq!(handle_key(&mut app, &down, &frame), Change::Redraw);
+        assert_eq!(handle_key(&mut app, &down, &frame), Change::None);
+        assert_eq!(handle_key(&mut app, &up, &frame), Change::Redraw);
+        assert_eq!(handle_key(&mut app, &down, &frame), Change::Redraw);
+        assert!(title("", &frame, &app).contains("Chapter 3/3"));
+        seconds.set(120);
+        assert_eq!(handle_key(&mut app, &enter, &frame), Change::Closed);
+        assert!(!app.menu_open());
+        assert_eq!(app.content().chapter_title(), Some("The Other Key"));
+        assert!(title("", &frame, &app).contains("The Other Key"));
+        app.draw(&mut frame);
+        assert_ne!(frame.pixels(), chapter0_pixels);
+
+        let jumped_pos = ReadingPosition {
+            chapter: Some(2),
+            byte_offset: 0,
+        };
+        assert_eq!(
+            FileProgressStore::new(&progress).load(book_id).unwrap(),
+            Some(jumped_pos)
+        );
+
+        // Read 6s on chapter 3, open TOC and tap outside to cancel.
+        seconds.set(126);
+        assert_eq!(handle_key(&mut app, &t, &frame), Change::Opened);
+        seconds.set(140);
+        assert_eq!(app.touch(Gesture::Tap(2, 2), &frame), Change::Closed);
+
+        // Close book after 1 more second of reading.
+        seconds.set(141);
+        assert_eq!(handle_key(&mut app, &esc, &frame), Change::Redraw);
+        drop(app);
+
+        assert_eq!(
+            log,
+            [
+                (Cause::Open, 0, initial_anchor),
+                (Cause::Hidden, 5, initial_anchor),
+                (Cause::Reflow, 35, initial_anchor),
+                (Cause::Reflow, 50, initial_anchor),
+                (Cause::Shown, 65, initial_anchor),
+                (Cause::Hidden, 68, initial_anchor),
+                (Cause::Shown, 80, initial_anchor),
+                (Cause::Hidden, 82, initial_anchor),
+                (Cause::Shown, 90, initial_anchor),
+                (Cause::Hidden, 94, initial_anchor),
+                (Cause::Jump, 120, jumped_pos),
+                (Cause::Shown, 120, jumped_pos),
+                (Cause::Hidden, 126, jumped_pos),
+                (Cause::Shown, 140, jumped_pos),
+                (Cause::Close, 141, jumped_pos),
+            ]
+        );
+        let (saved, skipped) = FileStore::new(history).load(book_id).unwrap();
+        assert_eq!(skipped, 0);
+        let totals = saved.totals(None);
+        // Active reading intervals: 5 + 3 + 2 + 4 + 6 + 1 = 21 seconds, 0 turns, 1 session.
+        assert_eq!(
+            (totals.active_ms, totals.turns, totals.sessions),
+            (21_000, 0, 1)
+        );
+    }
+
+    #[test]
+    fn toc_handles_plain_text_occlusion_errors_and_zero_heap_navigation() {
+        use sinopia_core::{EpubLimits, PixelFormat};
+        let mut frame = Frame::with_format(800, 480, PixelFormat::Mono1, 48_000).unwrap();
+
+        // Plain text opens informational TOC modal, preserves passage and emits Hidden/Shown.
+        let mut plain = trace_view(&frame, false);
+        let anchor = plain.screen.anchor();
+        plain.lifecycle(Cause::Open);
+        plain.draw(&mut frame);
+        let original = frame.pixels().to_vec();
+        assert_eq!(plain.shortcut(Shortcut::Contents, &frame), Change::Opened);
+        assert_eq!(
+            plain.contents_title().as_deref(),
+            Some("Contents  •  No chapters  •  Esc close")
+        );
+        plain.draw(&mut frame);
+        assert_ne!(frame.pixels(), original);
+        assert_eq!(plain.command(Command::Down, &frame), Change::None);
+        assert_eq!(plain.command(Command::Select, &frame), Change::Closed);
+        plain.draw(&mut frame);
+        assert_eq!(frame.pixels(), original);
+        assert_eq!(plain.screen.anchor(), anchor);
+        assert!(plain.store.as_ref().unwrap().0.is_empty());
+        assert_eq!(
+            plain.events.log.iter().map(|e| e.cause).collect::<Vec<_>>(),
+            [Cause::Open, Cause::Hidden, Cause::Shown]
+        );
+
+        // EPUB with chapter limit error on chapter 1: failed jump restores page without saving.
+        let epub_bytes = include_bytes!("../tests/fixtures/the-tide-clock.epub");
+        let limits = EpubLimits {
+            chapter_bytes: 900,
+            ..EpubLimits::default()
+        };
+        let book = Publication::with_limits(&epub_bytes[..], limits).unwrap();
+        let reader =
+            TextReader::from_publication(book.into(), 0, DEFAULT_FONT, &frame, TextStyle::new(24))
+                .unwrap();
+        let mut view = ReadingView::new(
+            ReaderScreen::new(reader, DEFAULT_FONT, 24),
+            Some(Writes::default()),
+            false,
+            None,
+            TestSink::default(),
+        )
+        .unwrap();
+        let before = view.screen.anchor();
+        view.lifecycle(Cause::Open);
+        assert_eq!(view.shortcut(Shortcut::Contents, &frame), Change::Opened);
+        // Zero heap allocations for TOC focus navigation and closing/opening.
+        let usage = allocation_counter::measure(|| {
+            for _ in 0..128 {
+                assert_eq!(view.command(Command::Down, &frame), Change::Redraw);
+                assert_eq!(view.command(Command::Up, &frame), Change::Redraw);
+            }
+        });
+        assert_eq!(usage.count_total, 0);
+
+        // Move to oversize chapter 1 while occluded, select -> error closes modal cleanly
+        // without emitting Shown while occluded or saving progress.
+        assert_eq!(view.command(Command::Down, &frame), Change::Redraw);
+        view.lifecycle(Cause::Hidden);
+        assert_eq!(view.command(Command::Select, &frame), Change::Closed);
+        assert!(!view.session.visible());
+        assert_eq!(view.screen.anchor(), before);
+        assert!(view.store.as_ref().unwrap().0.is_empty());
+        // Unocclude resumes visibility once.
+        view.lifecycle(Cause::Shown);
+        assert!(view.session.visible());
+        assert_eq!(
+            view.events.log.iter().map(|e| e.cause).collect::<Vec<_>>(),
+            [Cause::Open, Cause::Hidden, Cause::Shown]
+        );
     }
 }
