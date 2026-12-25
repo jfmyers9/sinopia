@@ -1,9 +1,40 @@
-# Next X4 Pro trial
+# Combined X4 Pro trial
 
-**Pending.** Round 30 is the last installed build. One later `x4-tailnet`
-trial covers rounds 31 through 35. The checks below use the owner's
+**Installed.** The `x4-tailnet` build at `22316aa` combines rounds 31
+through 35 and the reading footer from PR #19. The checks use the owner's
 private BookOrbit server. Direct HTTPS and generic KOSync need separate
 endpoints and should be tracked separately.
+
+## Physical results
+
+The 3,206,016-byte application has SHA-256
+`3815f72a5b0a9c8c4adbf7e270ad7a92883ef32b75a44e3db8afff16b2f18cbb`.
+The full round 30 app slot matched before installation. The settings
+backup verified against flash. After the app write the full slot matched
+the expected image, and settings, bootloader, partition table and selector
+were unchanged. The CrossPoint restore rehearsal was offline.
+
+With USB connected, the card mounted and the hardware clock, touch and
+frontlight were available. Startup took 3,085 ms from reader open to ready,
+including a 2,050 ms full refresh. The owner confirmed the saved passage,
+chapter and book progress, battery, Home, cover and reading totals.
+
+**Home failed after switching books.** The owner opened another book
+and tried to go Home. The serial monitor recorded five stack overflows
+with the same backtrace and five restarts. Each restart reached reader
+ready. The trace ends in the allocator and does not identify the caller.
+The original Xtensa cover lookup used a 29,472-byte stack frame. Two
+nested JPEG Huffman functions use another 10,064 and 7,920 bytes. Those
+three frames alone leave just 1,696 bytes of the reader's 48 KiB stack.
+
+**Offline follow-up · `2e0e29f`.** The new build checks the compiled
+frames. It rejects the original ELF and accepts a separate constructor
+of 29,344 bytes and a lookup frame of 256 bytes. The release soak passed
+30 cycles over ten simulated boots. The 3,205,984-byte candidate passed
+the offline slot replacement and recovery rehearsal. Retest Home on the
+same book, then switch books and repeat to force a fresh cover load.
+Reading controls, live comparison, OPDS, unplugged wake and the optional
+write are still open for this trial.
 
 ## Before the trial
 

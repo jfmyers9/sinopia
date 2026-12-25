@@ -1,11 +1,11 @@
 # Feature parity by platform
 
-**Round 35 integrated locally. Round 30 is still on the X4 Pro.** The
-[next device trial](x4-trial.md) covers rounds 31–35 in one session.
+**The combined X4 Pro trial found a Home crash.** The
+[device checklist](x4-trial.md) covers rounds 31–35 and the reading footer.
 The [batch plan](roadmap.md#rounds-3235--x4-pro-batch-before-the-next-device-trial)
 and [test evidence](#x4-pro-evidence) distinguish host checks from physical results.
 
-Installed X4 Pro build `cfe5d04` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Installed X4 Pro build `22316aa` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **New in rounds 32–35.** On a connected build, **Home → Browse OPDS books**
 opens a [BookOrbit catalog](../platforms/esp32/x4-networking.md#download-books-from-bookorbit).
@@ -18,9 +18,9 @@ and SD load remain unverified.
 on **Check progress**. Compare two passages, choose which to keep and
 confirm the destination. **Cancel** keeps both saves. The same
 `x4-tailnet` image can use [direct HTTPS or Tailscale](../platforms/esp32/x4-networking.md#which-connection-should-i-use).
-Physical validation of this build is pending.
+The new comparison screens still need a live check.
 
-**Round 30 is installed.** On one X4 Pro, three confirmed BookOrbit sends
+**Round 30 live results.** On one X4 Pro, three confirmed BookOrbit sends
 each reused a single Wi-Fi association and Tailscale tunnel. The median
 send took 38.83 seconds. The initial comparison still takes a separate
 connection. Round 29 also demonstrated restore and wake on this reader.
@@ -75,6 +75,15 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+**Combined trial · `22316aa`.** The saved page, reading footer, Home
+and activity worked on the first book. After switching books, trying to
+go Home triggered five stack overflows and restarts. The reader returned
+to ready. [Trial details](x4-trial.md#physical-results) include recovery
+checks and the remaining steps. The follow-up build `2e0e29f` separates
+JPEG decoder construction from header parsing. The Xtensa cover lookup
+frame dropped from 29,472 to 256 bytes. The separate constructor still
+uses 29,344 bytes. These are compiler frame sizes, not measured headroom.
 
 **Round 35 · host reliability checks · `fb5b067`.** The
 [offline test](../platforms/esp32/tests/x4_daily_soak.rs) ran 30 reading

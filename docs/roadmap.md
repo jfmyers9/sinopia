@@ -49,10 +49,10 @@ shared the Home thumbnail, kept Home reachable after a rejected catalog
 refresh and added host-only allocation checks to CI.
 
 The [results](parity.md#x4-pro-evidence) cover simulated use, three
-firmware builds and offline recovery rehearsals. Round 30 stays installed.
-The [next device trial](x4-trial.md) combines rounds 31–35. Check the
-saved account, private OPDS downloads, navigation, reading controls,
-memory and unplugged wake before considering another deployment.
+firmware builds and offline recovery rehearsals. The [combined device
+trial](x4-trial.md) found a stack overflow returning Home after changing
+books. Recheck Home on the same book before continuing with reading
+controls, the saved account, private OPDS downloads and unplugged wake.
 
 ### Round 34 · Reading, type and navigation · integrated
 
