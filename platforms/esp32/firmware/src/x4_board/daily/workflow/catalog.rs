@@ -1,6 +1,6 @@
 use super::*;
 
-fn settle(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board) {
+pub(super) fn settle(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board) {
     assert!(reader.loading());
     let start = Instant::now();
     while reader.loading() {

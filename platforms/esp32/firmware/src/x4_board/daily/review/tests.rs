@@ -437,3 +437,33 @@ fn publish_on_route(tailnet: bool) {
         );
     }
 }
+
+/// Exercise an error after the last byte on the same stack as a normal
+/// catalog job. Faults and station traces are local to the worker thread.
+pub(super) fn failed_catalog_release_then_retry(root: &Path, private: bool) {
+    let fetch = |form: Box<Form>, fail| {
+        let root = root.to_owned();
+        let job = Job::start(move |stop| {
+            if fail {
+                network::fail_release();
+            }
+            let result = catalog::get(
+                form,
+                "/api/v1/opds/8/download".into(),
+                true,
+                &root,
+                &|| stop.load(Ordering::Acquire),
+                &|_| {},
+            );
+            network::assert_released(1, private);
+            result
+        })
+        .unwrap();
+        job.handle.join().unwrap()
+    };
+    let Reply::Failure(form, _) = fetch(account(true, "fixture", private), true) else {
+        panic!("station shutdown failure must invalidate the response");
+    };
+    assert_eq!(fs::read_dir(root.join("Sinopia/Books")).unwrap().count(), 1);
+    assert!(matches!(fetch(form, false), Reply::Duplicate));
+}
