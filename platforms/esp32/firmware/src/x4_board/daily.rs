@@ -1,10 +1,11 @@
 //! Physical peripherals for the shared daily reader. Own each handle on
 //! one task and drop the reader before unmounting or arming EXT1.
 use super::{Bus, Panel, power, touch};
-use sinopia_esp32::x4::daily::{Host, Input, Reader};
+use sinopia_esp32::x4::daily::{Host, Input, Reader, UsbSerial};
 use std::io;
 
 mod input;
+mod usb;
 pub(crate) use input::keyboard::Keyboard;
 #[cfg(feature = "x4-connected")]
 mod review;
@@ -13,6 +14,7 @@ pub(super) struct Board {
     // Drop (cancel and join) before the peripherals or mounted volume.
     #[cfg(feature = "x4-connected")]
     review: review::Worker,
+    usb: usb::Serial,
     lamp: Option<power::Light>,
     touch: Option<touch::Touch>,
 }
@@ -22,6 +24,7 @@ impl Board {
         Self {
             #[cfg(feature = "x4-connected")]
             review: review::Worker::default(),
+            usb: usb::Serial::default(),
             lamp: power::Light::open().ok(),
             touch: touch::Touch::open().ok(),
         }
@@ -40,6 +43,10 @@ impl Board {
 }
 
 impl Host for Board {
+    fn usb(&mut self) -> Option<&mut dyn UsbSerial> {
+        Some(&mut self.usb)
+    }
+
     #[cfg(not(test))]
     fn cover_memory_available(&self) -> bool {
         crate::memory::cover_memory_available()
@@ -147,10 +154,22 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
     );
     report(&reader, "start");
     crate::memory::checkpoint("daily-ready");
+    let mut next_input = 0;
     loop {
-        std::thread::sleep(std::time::Duration::from_millis(Buttons::POLL_MS));
+        let serial = board.usb.wait(reader.usb_active());
+        if !serial {
+            std::thread::sleep(std::time::Duration::from_millis(Buttons::POLL_MS));
+        }
         let now = panel.0.now_ms();
-        let action = match keyboard.next(sample(&mut board.touch)) {
+        // A USB interrupt may wake us several times per button interval.
+        // Keep touch and the fallback key debouncer at their normal rate.
+        let fresh = if !serial || now >= next_input {
+            next_input = now.saturating_add(Buttons::POLL_MS);
+            sample(&mut board.touch)
+        } else {
+            None
+        };
+        let action = match keyboard.next(fresh) {
             Some(action) => action,
             None if reader.loading() => Input::Reader(Event::Poll),
             None => continue,
@@ -199,7 +218,9 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
                     Input::Sleep => "sleep-blocked",
                 },
             );
-            crate::memory::checkpoint("daily-input");
+            if !reader.usb_active() {
+                crate::memory::checkpoint("daily-input");
+            }
         }
     }
 }
