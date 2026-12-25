@@ -5,15 +5,17 @@
 #[allow(dead_code)]
 #[path = "support/card.rs"]
 mod card;
+#[path = "x4_review_time/transfer.rs"]
+mod transfer;
 
-use sinopia_core::{Display, Frame, Input, ReadingPosition, touch::Gesture::Tap};
+use sinopia_core::{BookId, Display, Frame, Input, ReadingPosition, touch::Gesture::Tap};
 use sinopia_esp32::{
     checksum,
     waveshare::Button::{HoldMiddle, Middle, Page},
     x4::{
         Event::{Button, Poll, Touch},
         connect::Form,
-        daily::{Check, Host, Input as Action, Outcome, Reader, Reviewer},
+        daily::{Check, Host, Input as Action, Outcome, Reader, Reviewer, Transfer},
     },
 };
 use sinopia_storage::record;
@@ -50,6 +52,7 @@ struct Script {
     outcome: Option<Outcome>,
     polls: usize,
     cancelled: bool,
+    review: Option<transfer::Review>,
 }
 
 impl Host for Script {
@@ -93,14 +96,41 @@ impl Reviewer for Script {
         self.outcome
     }
 
+    fn upload(&self) -> Option<Transfer> {
+        (self.review.is_some() && self.polls > PENDING).then_some(Transfer::SetNow)
+    }
+
+    fn confirm(
+        &mut self,
+        action: Transfer,
+        path: &Path,
+        book: BookId,
+        position: ReadingPosition,
+    ) -> Result<(), Outcome> {
+        assert_eq!(action, Transfer::Restore);
+        assert_eq!(self.upload(), Some(Transfer::SetNow));
+        let review = self.review.take().unwrap();
+        assert_eq!((book, position), (review.book, review.local));
+        assert!(path.ends_with("Books/clock.epub"));
+        self.pending = Some(position);
+        self.polls = 0;
+        self.outcome = Some(Outcome::Restore(review.remote));
+        Ok(())
+    }
+
     fn take_login(&mut self) -> Option<Vec<u8>> {
         // Display-only fixture. Clock failure precedes any approval.
-        (self.polls == 2 && !matches!(self.outcome, Some(Outcome::Clock | Outcome::WifiOk)))
-            .then(|| b"https://login.tailscale.com/a/synthetic-test".to_vec())
+        (self.polls == 2
+            && !matches!(
+                self.outcome,
+                Some(Outcome::Clock | Outcome::WifiOk | Outcome::Restore(_))
+            ))
+        .then(|| b"https://login.tailscale.com/a/synthetic-test".to_vec())
     }
 
     fn cancel(&mut self) {
-        assert!(self.pending.take().is_some());
+        let held = self.review.take();
+        assert!(self.pending.take().is_some() || held.is_some());
         self.cancelled = true;
     }
 }
