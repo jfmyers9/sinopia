@@ -312,6 +312,8 @@ fn service_and_direction_guard_allow_only_one_canonical_put() {
         stage: Cell::new(network::Stage::Network),
         #[cfg(feature = "x4-tailnet")]
         approval: &Approval::default(),
+        #[cfg(feature = "x4-tailnet")]
+        resolved: Cell::default(),
     };
     let body = format!(
         r#"{{"document":"{DOC}","percentage":0.0,"progress":"{FIRST}","device":"fixture","device_id":"local"}}"#

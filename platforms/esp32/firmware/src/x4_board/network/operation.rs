@@ -24,7 +24,7 @@ pub(crate) struct Operation<'a> {
     #[cfg(feature = "x4-tailnet")]
     native: Option<native::Native<'a>>,
     #[cfg(feature = "x4-tailnet")]
-    resolved: String,
+    pub(super) resolved: String,
     expires: SystemTime,
     next: Next,
 }

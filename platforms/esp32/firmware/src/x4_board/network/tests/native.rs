@@ -269,6 +269,7 @@ fn run(cancel: &dyn Fn() -> bool, login: &dyn Fn(&str)) -> Result<Response> {
         &Budget::new(cancel),
         login,
     )
+    .map(|(response, _)| response)
 }
 
 pub(super) fn assert_demo_released(exchanges: usize) {
@@ -443,6 +444,7 @@ fn demo_worker_compares_the_real_saved_passage() {
                 &Budget::new(&|| false),
                 &|url| self.0.borrow_mut().push(url.to_owned()),
             )
+            .map(|(response, _)| response)
         }
     }
     let demo = Demo(RefCell::default());
@@ -569,7 +571,7 @@ fn both_providers_publish_and_verify_through_fresh_pinned_connections() {
                 );
                 put::check(&s.sent, "Books.fixture.ts.net:8443", service, &expected);
             });
-            result
+            result.map(|(response, _)| response)
         });
     }
 }
@@ -712,4 +714,26 @@ fn cancellation_after_upload_releases_reused_tunnel_without_readback() {
         assert!(!s.active);
         assert!(s.sent.ends_with(&put::put().body));
     });
+}
+
+#[test]
+fn detached_check_binds_short_label_before_another_session_starts() {
+    setup(Fault::Recalled);
+    let (_, origin) = fetch_tailnet(
+        "test",
+        "password",
+        "https://Books:8443",
+        request(),
+        &Budget::new(&|| false),
+        &|_| panic!(),
+    )
+    .unwrap();
+    assert_eq!(origin, ORIGIN);
+    released();
+
+    setup(Fault::ChangedName);
+    let budget = Budget::new(&|| false);
+    assert!(fetch_tailnet("test", "password", &origin, request(), &budget, &|_| {}).is_err());
+    SCRIPT.with_borrow(|s| assert!(s.connected.is_empty() && s.sent.is_empty()));
+    released();
 }
