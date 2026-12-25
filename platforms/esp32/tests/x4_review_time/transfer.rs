@@ -1,19 +1,80 @@
-//! Use two consecutive real pages. Restoring the first must make a turn
-//! back to the second count even though it was the last pre-sync anchor.
+//! Time and turn accounting during confirmed transfers on a disposable card.
 use super::*;
 
 pub(super) struct Review {
     pub book: BookId,
     pub local: ReadingPosition,
-    pub remote: ReadingPosition,
+    pub action: Transfer,
+    pub completion: Outcome,
 }
 
 const POLL: Action = Action::Reader(Poll);
+pub(super) const SEND_POLLS: usize = 800;
 
 fn send(reader: &mut Reader<'_>, panel: &mut Panel, host: &mut Script, input: Action) {
     assert!(!reader.step(panel, input, host).unwrap());
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum SendResult {
+    Cancel,
+    Unverified,
+    Published,
+}
+
+impl SendResult {
+    pub(super) fn review(self, book: BookId, local: ReadingPosition) -> Review {
+        Review {
+            book,
+            local,
+            action: Transfer::SetNow,
+            completion: match self {
+                Self::Unverified => Outcome::Unverified,
+                // Cancel races a potentially successful publication.
+                Self::Cancel | Self::Published => Outcome::Published,
+            },
+        }
+    }
+
+    pub(super) fn confirm(self, reader: &mut Reader<'_>, panel: &mut Panel, host: &mut Script) {
+        let paused = reader.app().session().tools().totals();
+        let local = reader.app().session().displayed().unwrap();
+        // Select Send, then move off Cancel and explicitly confirm.
+        for input in [NEXT, NEXT, SELECT, NEXT, SELECT] {
+            assert_eq!(host.upload(), Some(Transfer::SetNow));
+            assert!(!reader.is_page_turn(input));
+            send(reader, panel, host, input);
+        }
+        assert_eq!(host.upload(), None);
+        assert_eq!(host.pending, Some(local));
+        // A long poll sequence with a real monotonic gap. No assumptions
+        // about how quickly the host renders or polls the worker.
+        thread::sleep(Duration::from_millis(5));
+        for _ in 0..SEND_POLLS {
+            send(reader, panel, host, POLL);
+            assert!(reader.loading() && reader.app().sleeping());
+            assert_eq!(reader.app().session().tools().totals(), paused);
+        }
+        send(
+            reader,
+            panel,
+            host,
+            if self == Self::Cancel { SELECT } else { POLL },
+        );
+        assert!(host.pending.is_none());
+        // Cancellation and an ambiguous send both require a fresh check.
+        // Polls or page keys at the notice must never start another job.
+        for input in [POLL, NEXT, POLL] {
+            send(reader, panel, host, input);
+            assert!(!reader.loading() && reader.app().sleeping());
+            assert_eq!(reader.app().session().displayed(), Some(local));
+            assert_eq!(reader.app().session().tools().totals(), paused);
+        }
+    }
+}
+
+// Restoring the first page must make a turn back to the second count even
+// though it was the last pre-sync anchor.
 fn compare(restore: bool) {
     let card = card::Card::new();
     fs::create_dir(card.0.join("Books")).unwrap();
@@ -48,7 +109,8 @@ fn compare(restore: bool) {
     host.review = Some(Review {
         book,
         local,
-        remote,
+        action: Transfer::Restore,
+        completion: Outcome::Restore(remote),
     });
     host.outcome = Some(Outcome::Behind);
     send(&mut reader, &mut panel, &mut host, tap(364, 708));
@@ -119,12 +181,27 @@ fn compare(restore: bool) {
     assert_eq!((after.sessions, after.turns), (1, 2));
     check_visible_time(paused.active_ms, after.active_ms, resumed);
     assert_eq!(fs::read_to_string(&progress).unwrap(), saved);
-    assert!(reader.step(&mut panel, Action::Sleep, &mut host).unwrap());
+    restart(&card, reader, &mut panel, &mut host);
+}
+
+pub(super) fn restart(
+    card: &card::Card,
+    mut reader: Reader<'_>,
+    panel: &mut Panel,
+    host: &mut Script,
+) {
+    let local = reader.app().session().displayed().unwrap();
+    let page = panel.0;
+    let requests = (host.checks, host.confirmations);
+    assert!(reader.step(panel, Action::Sleep, host).unwrap());
     let asleep = reader.app().session().tools().totals();
     assert_eq!((asleep.sessions, asleep.turns), (1, 2));
     drop(reader);
-    let mut restart = Reader::open(&card.0, &mut host).unwrap();
-    restart.start(&mut panel).unwrap();
+    let mut restart = Reader::open(&card.0, host).unwrap();
+    restart.start(panel).unwrap();
+    assert!(restart.reading() && !restart.loading());
+    assert_eq!(panel.0, page);
+    assert_eq!((host.checks, host.confirmations), requests);
     assert_eq!(restart.app().session().displayed(), Some(local));
     assert_eq!(restart.app().session().tools().totals(), asleep);
 }
@@ -137,4 +214,14 @@ fn keep_reading_releases_the_review_without_changing_the_save() {
 #[test]
 fn confirmed_restore_only_counts_the_next_real_turn_and_survives_restart() {
     compare(true);
+}
+
+#[test]
+fn slow_sends_require_fresh_reviews_and_never_advance_reading() {
+    use SendResult::*;
+    run(&[
+        Exit::Send(Cancel),
+        Exit::Send(Unverified),
+        Exit::Send(Published),
+    ]);
 }

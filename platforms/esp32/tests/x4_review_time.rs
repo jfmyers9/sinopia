@@ -51,6 +51,8 @@ struct Script {
     pending: Option<ReadingPosition>,
     outcome: Option<Outcome>,
     polls: usize,
+    checks: usize,
+    confirmations: usize,
     cancelled: bool,
     review: Option<transfer::Review>,
 }
@@ -81,6 +83,7 @@ impl Reviewer for Script {
         assert_eq!(form.fields().2, "https://a.test");
         assert!(path.ends_with("Books/clock.epub"));
         assert!(self.pending.replace(position).is_none());
+        self.checks += 1;
         self.polls = 0;
         self.cancelled = false;
         Ok(())
@@ -89,8 +92,12 @@ impl Reviewer for Script {
     fn poll(&mut self) -> Option<Outcome> {
         assert!(self.pending.is_some());
         self.polls += 1;
-        if self.polls <= PENDING {
-            return None; // Waiting for interactive approval.
+        let delay = match self.outcome {
+            Some(Outcome::Published | Outcome::Unverified) => transfer::SEND_POLLS,
+            _ => PENDING,
+        };
+        if self.polls <= delay {
+            return None;
         }
         self.pending = None;
         self.outcome
@@ -107,25 +114,22 @@ impl Reviewer for Script {
         book: BookId,
         position: ReadingPosition,
     ) -> Result<(), Outcome> {
-        assert_eq!(action, Transfer::Restore);
         assert_eq!(self.upload(), Some(Transfer::SetNow));
         let review = self.review.take().unwrap();
         assert_eq!((book, position), (review.book, review.local));
         assert!(path.ends_with("Books/clock.epub"));
+        assert_eq!(action, review.action);
+        self.confirmations += 1;
         self.pending = Some(position);
         self.polls = 0;
-        self.outcome = Some(Outcome::Restore(review.remote));
+        self.outcome = Some(review.completion);
         Ok(())
     }
 
     fn take_login(&mut self) -> Option<Vec<u8>> {
         // Display-only fixture. Clock failure precedes any approval.
-        (self.polls == 2
-            && !matches!(
-                self.outcome,
-                Some(Outcome::Clock | Outcome::WifiOk | Outcome::Restore(_))
-            ))
-        .then(|| b"https://login.tailscale.com/a/synthetic-test".to_vec())
+        (self.polls == 2 && matches!(self.outcome, None | Some(Outcome::Ahead | Outcome::Behind)))
+            .then(|| b"https://login.tailscale.com/a/synthetic-test".to_vec())
     }
 
     fn cancel(&mut self) {
@@ -164,6 +168,7 @@ enum Exit {
     Cancel,
     Result,
     Sleep,
+    Send(transfer::SendResult),
 }
 
 fn check_visible_time(before: u64, after: u64, resumed: Instant) {
@@ -198,6 +203,8 @@ fn run(exits: &[Exit]) {
 
     let mut credited = reader.app().session().tools().totals().active_ms;
     for &exit in exits {
+        let checks = host.checks;
+        let confirmations = host.confirmations;
         assert!(!reader.step(&mut panel, SELECT, &mut host).unwrap());
         let paused = reader.app().session().tools().totals();
         check_visible_time(credited, paused.active_ms, resumed);
@@ -214,6 +221,7 @@ fn run(exits: &[Exit]) {
                 Exit::Wifi => Some(Outcome::WifiOk),
                 Exit::ClockFailure => Some(Outcome::Clock),
                 Exit::Result => Some(Outcome::Ahead),
+                Exit::Send(_) => Some(Outcome::Behind),
                 _ => None,
             };
             let submit = if exit == Exit::Wifi {
@@ -223,6 +231,9 @@ fn run(exits: &[Exit]) {
             };
             assert!(!reader.step(&mut panel, submit, &mut host).unwrap());
             assert_eq!(host.pending, Some(anchor));
+            if let Exit::Send(attempt) = exit {
+                host.review = Some(attempt.review(id, anchor));
+            }
             let checking = panel.0;
             // Exercise a nonzero monotonic interval without a latency threshold.
             thread::sleep(Duration::from_millis(3));
@@ -237,7 +248,10 @@ fn run(exits: &[Exit]) {
             assert_eq!(host.polls, PENDING);
             assert_eq!(
                 panel.0 != checking,
-                matches!(exit, Exit::Cancel | Exit::Sleep | Exit::Result)
+                matches!(
+                    exit,
+                    Exit::Cancel | Exit::Sleep | Exit::Result | Exit::Send(_)
+                )
             );
             if host.outcome.is_some() {
                 assert!(
@@ -246,6 +260,10 @@ fn run(exits: &[Exit]) {
                         .unwrap()
                 );
                 assert!(!reader.loading() && reader.app().sleeping());
+            }
+            if let Exit::Send(attempt) = exit {
+                attempt.confirm(&mut reader, &mut panel, &mut host);
+                assert_eq!(reader.app().session().tools().totals(), paused);
             }
         }
         resumed = Instant::now();
@@ -264,7 +282,18 @@ fn run(exits: &[Exit]) {
             };
             assert!(!reader.step(&mut panel, dismiss, &mut host).unwrap());
         }
-        assert_eq!(host.cancelled, matches!(exit, Exit::Cancel | Exit::Sleep));
+        assert_eq!(host.checks, checks + usize::from(exit != Exit::Setup));
+        assert_eq!(
+            host.confirmations,
+            confirmations + usize::from(matches!(exit, Exit::Send(_)))
+        );
+        assert_eq!(
+            host.cancelled,
+            matches!(
+                exit,
+                Exit::Cancel | Exit::Sleep | Exit::Send(transfer::SendResult::Cancel)
+            )
+        );
         assert!(host.pending.is_none());
         assert!(reader.reading() && !reader.loading());
         let session = reader.app().session();
@@ -290,6 +319,9 @@ fn run(exits: &[Exit]) {
     assert_eq!(after.turns, 2);
     assert_eq!(after.sessions, 1 + u64::from(exits.contains(&Exit::Sleep)));
     check_visible_time(credited, after.active_ms, resumed);
+    if matches!(exits.last(), Some(Exit::Send(_))) {
+        transfer::restart(&card, reader, &mut panel, &mut host);
+    }
 }
 
 #[test]
