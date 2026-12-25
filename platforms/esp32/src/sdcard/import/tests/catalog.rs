@@ -217,3 +217,198 @@ fn links_cannot_redirect_staging_discovery_or_publication() {
     assert_eq!(fs::read_dir(&other.0).unwrap().count(), 1);
     assert_eq!(fs::read(&target).unwrap(), EPUB);
 }
+
+fn acquisition(origin: &str, path: &str) -> Option<Acquisition> {
+    let mut form = crate::x4::connect::Form::tailnet();
+    assert!(form.restore("secret-wifi", origin, "secret-user", true));
+    Acquisition::new(&form, path)
+}
+
+const ORIGIN: &str = "https://reader.example";
+const URL: &str = "/api/v1/opds/8/download?fileId=3&variant=original";
+
+#[test]
+fn bounded_catalog_record_distinguishes_source_file_and_variant_without_urls() {
+    let card = scratch();
+    let key = acquisition(ORIGIN, URL).unwrap();
+    let path = staged(&card, EPUB)
+        .finish_catalog(Some(key), || false)
+        .unwrap();
+    let id = Publication::open(EPUB).unwrap().book_id();
+    assert_eq!(key.lookup(&card.0), Some(id));
+    let same = acquisition(
+        "https://READER.example:443/",
+        "/api/v1/opds/8/download?variant=original&fileId=3",
+    )
+    .unwrap();
+    assert_eq!(same.lookup(&card.0), Some(id));
+    for (origin, path) in [
+        ("https://reader", URL),
+        ("https://reader.example:8443", URL),
+        ("https://second.example", URL),
+        (ORIGIN, "/api/v1/opds/8/download?fileId=4&variant=original"),
+        (ORIGIN, "/api/v1/opds/8/download?fileId=3&variant=updated"),
+        (ORIGIN, "/api/v1/opds/9/download?fileId=3&variant=original"),
+    ] {
+        assert_eq!(acquisition(origin, path).unwrap().lookup(&card.0), None);
+    }
+    for missing in [
+        "/api/v1/opds/download",
+        "/api/v1/opds//download",
+        "/api/v1/opds/../download",
+        "/api/v1/opds/8/download?fileId=1&fileId=2",
+        "/api/v1/opds/8/download?signature=secret",
+    ] {
+        assert!(acquisition(ORIGIN, missing).is_none());
+    }
+    let dir = card.0.join("Sinopia/OPDS");
+    let slot = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+    let record = fs::read_to_string(&slot).unwrap();
+    assert!(record.len() <= 64 && record.contains(&format!("{id}")));
+    assert!(
+        !["secret", "reader", "original", "/", "fileId"]
+            .iter()
+            .any(|v| record.contains(v))
+    );
+    fs::remove_file(&path).unwrap();
+    assert_eq!(key.lookup(&card.0), None);
+    fs::write(path, EPUB).unwrap();
+    fs::write(&slot, &record[..record.len() - 1]).unwrap();
+    assert_eq!(key.lookup(&card.0), None);
+}
+
+#[test]
+fn verified_duplicate_recovers_legacy_association_and_changed_edition_keeps_both_files() {
+    let card = scratch();
+    let key = acquisition(ORIGIN, URL).unwrap();
+    let path = staged(&card, EPUB).finish(|| false).unwrap();
+    assert!(key.lookup(&card.0).is_none());
+    assert_eq!(
+        staged(&card, EPUB)
+            .finish_catalog(Some(key), || false)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::AlreadyExists
+    );
+    let first = key.lookup(&card.0).unwrap();
+    let new = card.0.join("edition");
+    another_epub(&path, &new);
+    let changed = fs::read(&new).unwrap();
+    assert!(
+        staged(&card, &changed)
+            .finish_catalog(Some(key), || true)
+            .is_err()
+    );
+    assert_eq!(key.lookup(&card.0), Some(first));
+    let second = staged(&card, &changed)
+        .finish_catalog(Some(key), || false)
+        .unwrap();
+    assert_ne!(key.lookup(&card.0).unwrap(), first);
+    assert_eq!(fs::read(path).unwrap(), EPUB);
+    assert_eq!(fs::read(second).unwrap(), changed);
+}
+
+#[test]
+fn duplicate_filename_alone_never_binds_a_different_publication() {
+    let card = scratch();
+    let key = acquisition(ORIGIN, URL).unwrap();
+    let path = staged(&card, EPUB).finish(|| false).unwrap();
+    let copy = card.0.join("old");
+    fs::rename(&path, &copy).unwrap();
+    another_epub(&copy, &path);
+    assert!(
+        staged(&card, EPUB)
+            .finish_catalog(Some(key), || false)
+            .is_err()
+    );
+    assert_eq!(key.lookup(&card.0), None);
+    let mut frame = Limits::embedded().frame(480, 800).unwrap();
+    let mut session =
+        Session::mounted(&card.0, &frame, crate::sdcard::three_button_labels).unwrap();
+    assert!(
+        !session
+            .open_download(
+                Publication::open(EPUB).unwrap().book_id(),
+                &mut frame,
+                &mut Panel,
+                None
+            )
+            .unwrap()
+    );
+}
+
+#[test]
+fn rejected_local_open_retains_the_active_book_and_last_selection() {
+    struct Reject;
+    impl Display for Reject {
+        type Error = io::Error;
+        fn present(&mut self, _: &Frame) -> io::Result<()> {
+            Err(io::Error::other("declined"))
+        }
+    }
+    let card = scratch();
+    let original = staged(&card, EPUB).finish(|| false).unwrap();
+    let mut frame = Limits::embedded().frame(480, 800).unwrap();
+    let mut session =
+        Session::mounted(&card.0, &frame, crate::sdcard::three_button_labels).unwrap();
+    session
+        .present_library(&mut frame, &mut Panel, &SHELF_LABELS)
+        .unwrap();
+    session.press(&mut frame, &mut Panel, Middle).unwrap();
+    session
+        .press(&mut frame, &mut Panel, Page(Input::Next))
+        .unwrap();
+    let anchor = session.displayed();
+    let selection = card.0.join("Sinopia/last.id");
+    let saved = fs::read(&selection).unwrap();
+    let other = card.0.join("other");
+    another_epub(&original, &other);
+    let key = acquisition(ORIGIN, URL).unwrap();
+    let path = staged(&card, &fs::read(other).unwrap())
+        .finish_catalog(Some(key), || false)
+        .unwrap();
+    let id = key.lookup(&card.0).unwrap();
+    session.suspend_reading();
+    assert!(
+        session
+            .open_download(id, &mut frame, &mut Reject, None)
+            .is_err()
+    );
+    assert_eq!(session.displayed(), anchor);
+    assert_eq!(session.path(), Some(original.as_path()));
+    assert_eq!(fs::read(&selection).unwrap(), saved);
+    assert!(
+        session
+            .open_download(id, &mut frame, &mut Panel, None)
+            .unwrap()
+    );
+    assert_eq!(session.path(), Some(path.as_path()));
+    assert_eq!(fs::read_to_string(selection).unwrap(), format!("{id}"));
+}
+
+#[cfg(unix)]
+#[test]
+fn index_and_book_links_do_not_escape_the_card() {
+    use std::os::unix::fs::symlink;
+    let card = scratch();
+    let key = acquisition(ORIGIN, URL).unwrap();
+    let path = staged(&card, EPUB)
+        .finish_catalog(Some(key), || false)
+        .unwrap();
+    let dir = card.0.join("Sinopia/OPDS");
+    let saved = card.0.join("saved");
+    fs::rename(&dir, &saved).unwrap();
+    symlink(&saved, &dir).unwrap();
+    assert!(key.lookup(&card.0).is_none());
+    fs::remove_file(&dir).unwrap();
+    fs::rename(&saved, &dir).unwrap();
+    fs::rename(&path, &saved).unwrap();
+    symlink(&saved, &path).unwrap();
+    assert!(key.lookup(&card.0).is_none());
+    assert!(
+        staged(&card, EPUB)
+            .finish_catalog(Some(key), || false)
+            .is_err()
+    );
+    assert_eq!(fs::read(saved).unwrap(), EPUB);
+}

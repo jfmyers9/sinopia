@@ -3,6 +3,12 @@
 //! stay under Sinopia. Only the marked host fixture can stage in /Books.
 #[cfg(feature = "catalog")]
 mod download;
+#[cfg(feature = "catalog")]
+mod index;
+#[cfg(feature = "catalog")]
+mod local;
+#[cfg(feature = "catalog")]
+pub use index::Acquisition;
 #[cfg(all(test, not(target_os = "espidf")))]
 mod tests;
 #[cfg(feature = "catalog")]
@@ -75,7 +81,14 @@ pub fn stage(
         left = left.checked_sub(n).ok_or(ErrorKind::FileTooLarge)?;
         pending.file_mut().write_all(&buf[..n])?;
     }
-    publish(root, &books, pending, &check, || fixture(root, &books))
+    publish(
+        root,
+        &books,
+        pending,
+        &check,
+        || fixture(root, &books),
+        |_, _| {},
+    )
 }
 
 fn publish(
@@ -84,6 +97,7 @@ fn publish(
     mut pending: Pending,
     check: &dyn Fn() -> io::Result<()>,
     verify_directory: impl FnOnce() -> io::Result<()>,
+    completed: impl FnOnce(sinopia_core::BookId, bool),
 ) -> io::Result<PathBuf> {
     check()?;
     pending.file_mut().sync_all()?;
@@ -98,19 +112,29 @@ fn publish(
     super::scan_dirs(&card, check)?;
     check()?;
     // Reject FAT case aliases even on a case-sensitive host.
+    let mut duplicate = false;
     for (i, entry) in fs::read_dir(books)?.enumerate() {
         check()?;
         if i >= 4096 {
             return Err(ErrorKind::InvalidData.into());
         }
         if entry?.file_name().eq_ignore_ascii_case(&filename) {
-            return Err(ErrorKind::AlreadyExists.into());
+            duplicate = true;
+            break;
         }
     }
     check()?;
+    if duplicate {
+        drop(pending);
+        completed(id, true);
+        return Err(ErrorKind::AlreadyExists.into());
+    }
     verify_directory()?;
     let destination = books.join(filename);
     pending.publish(&destination)?;
+    // Close the staging handle and remove the temporary host hard link.
+    drop(pending);
+    completed(id, false);
     Ok(destination)
 }
 

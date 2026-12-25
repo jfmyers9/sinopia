@@ -1,7 +1,10 @@
 //! Feed memory is released before returning the entries. For acquisitions
 //! release the network before EPUB validation and atomic SD publication.
 use super::{Form, Path, Reply, TransportError, network};
-use sinopia_esp32::{sdcard::import::Download, x4::daily::catalog::parse};
+use sinopia_esp32::{
+    sdcard::import::{Acquisition, Download},
+    x4::daily::catalog::parse,
+};
 use std::io::{self, ErrorKind};
 
 #[cfg(test)]
@@ -104,11 +107,12 @@ pub(super) fn get(
         if cancel() {
             return Reply::Stopped;
         }
+        let key = Acquisition::new(&form, &path);
         return match result {
             Err(Failure::Stopped) => Reply::Stopped,
             Err(Failure::Storage) => Reply::Failure(form, "Check SD space and book size."),
             Err(Failure::Network) => Reply::Failure(form, reason()),
-            Ok(()) => match file.finish(cancel) {
+            Ok(()) => match file.finish_catalog(key, cancel) {
                 Ok(_) => Reply::Imported,
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => Reply::Duplicate,
                 Err(_) if cancel() => Reply::Stopped,
