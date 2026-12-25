@@ -6,9 +6,9 @@ use super::{
     archive::{PayloadRead, Resource},
 };
 use alloc::{boxed::Box, vec};
-use miniz_oxide::{
-    DataFormat, MZFlush, MZStatus,
-    inflate::stream::{InflateState, inflate},
+use miniz_oxide::inflate::{
+    TINFLStatus,
+    core::{DecompressorOxide, TINFL_LZ_DICT_SIZE, decompress_with_limit, inflate_flags},
 };
 use tinyzip::Compression;
 
@@ -24,7 +24,9 @@ pub(super) struct EntryReader {
 }
 
 struct Deflate {
-    state: Box<InflateState>,
+    state: Box<DecompressorOxide>,
+    dictionary: Box<[u8]>,
+    output_at: usize,
     input: Box<[u8]>,
     start: usize,
     end: usize,
@@ -37,7 +39,11 @@ impl EntryReader {
             Compression::Stored if expanded != compressed => return Err(EpubError::Archive),
             Compression::Stored => None,
             Compression::Deflated => Some(Deflate {
-                state: InflateState::new_boxed(DataFormat::Raw),
+                // Allocate the history separately. InflateState::new_boxed
+                // can put the whole dictionary on a small reader stack first.
+                state: Box::default(),
+                dictionary: vec![0; TINFL_LZ_DICT_SIZE].into_boxed_slice(),
+                output_at: 0,
                 input: vec![0; BLOCK].into_boxed_slice(),
                 start: 0,
                 end: 0,
@@ -64,17 +70,29 @@ impl EntryReader {
                     self.at += d.end as u64;
                     d.start = 0;
                 }
-                let step = inflate(
+                let flags = if self.left > 0 {
+                    inflate_flags::TINFL_FLAG_HAS_MORE_INPUT
+                } else {
+                    0
+                };
+                let (status, consumed, produced) = decompress_with_limit(
                     &mut d.state,
                     &d.input[d.start..d.end],
-                    &mut out[written..],
-                    MZFlush::None,
+                    &mut d.dictionary,
+                    d.output_at,
+                    out.len() - written,
+                    flags,
                 );
-                d.start += step.bytes_consumed;
-                written += step.bytes_written;
-                match step.status {
-                    Ok(MZStatus::StreamEnd) if d.start == d.end && self.left == 0 => break true,
-                    Ok(MZStatus::Ok) if step.bytes_consumed + step.bytes_written > 0 => {
+                let end = d.output_at + produced;
+                out[written..written + produced].copy_from_slice(&d.dictionary[d.output_at..end]);
+                d.output_at = end % TINFL_LZ_DICT_SIZE;
+                d.start += consumed;
+                written += produced;
+                match status {
+                    TINFLStatus::Done if d.start == d.end && self.left == 0 => break true,
+                    TINFLStatus::HasMoreOutput | TINFLStatus::NeedsMoreInput
+                        if consumed > 0 || produced > 0 =>
+                    {
                         if written == out.len() {
                             break false;
                         }
@@ -98,5 +116,57 @@ impl EntryReader {
             return Err(EpubError::Archive);
         }
         Ok((written, done))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    #[test]
+    fn deflated_entry_wraps_history_and_rejects_inexact_streams() {
+        let mut seed = 1u32;
+        let history: Vec<_> = (0..20_000)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        let expected = history.repeat(4);
+        let compressed = miniz_oxide::deflate::compress_to_vec(&expected, 6);
+        assert!(compressed.len() > BLOCK && compressed.len() < expected.len());
+
+        let mut entry = Resource {
+            offset: 0,
+            compressed: compressed.len() as u64,
+            expanded: expected.len() as u64,
+            crc: crc32fast::hash(&expected),
+            compression: Compression::Deflated,
+        };
+        let mut data = compressed;
+        data.push(0);
+        let read = |at: u64, out: &mut [u8]| {
+            let start = at as usize;
+            out.copy_from_slice(&data[start..start + out.len()]);
+            Ok(())
+        };
+        let decode = |entry: &Resource| -> Result<Vec<u8>> {
+            let mut input = EntryReader::new(entry, expected.len())?;
+            let mut output = Vec::new();
+            let mut block = [0; 997];
+            loop {
+                let (n, done) = input.read(&read, &mut block)?;
+                output.extend_from_slice(&block[..n]);
+                if done {
+                    return Ok(output);
+                }
+            }
+        };
+        assert_eq!(decode(&entry).unwrap(), expected);
+        entry.compressed += 1;
+        assert!(matches!(decode(&entry), Err(EpubError::Archive)));
+        entry.compressed -= 2;
+        assert!(matches!(decode(&entry), Err(EpubError::Archive)));
     }
 }
