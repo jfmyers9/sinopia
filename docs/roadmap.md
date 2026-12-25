@@ -24,6 +24,38 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round twenty-nine · Bidirectional KOReader sync on X4 Pro · in progress
+
+Base `c216f77` on local main. The installed round 28 build compares only.
+**Check progress** stays read-only. Keep reading is the safe default.
+For the same EPUB and an exact mapping, offer to continue from the
+server or send this device's position. Explain which position changes
+and require separate confirmation. An empty server can receive a first
+save. Never overwrite an unmapped record or guess from a percentage.
+BookOrbit requires an explicit decision to set progress now when the
+reading time is unknown.
+
+Recheck the file, displayed passage and entire remote record before a
+change. A restore must render successfully before saving. Verify a send
+with a fresh GET. If delivery is uncertain, ask for another comparison
+and never retry a write automatically. Leave ordinary reading offline.
+
+| Session | Round ownership and acceptance |
+| --- | --- |
+| KOReader Compatibility | Standalone KOSync protocol, owned single-use review, stale checks, canonical PUT recognition and verified read-back for both providers. |
+| Networking | Firmware network module and tests. Bound GET and PUT over verified HTTPS on Wi-Fi and native Tailscale. Reject changed destinations and bad framing. |
+| Hardware | Firmware daily review worker. Carry one review across disconnected jobs, check the acknowledged anchor and report precise outcomes. |
+| Reader Experience | X4 daily transfer menu module. Touch and page-key parity, explicit direction, confirmation and safe defaults. |
+| Library | SD session restore and tests. Present an exact target before saving and preserve the previous position on failure. |
+| Reading Statistics | X4 review time scenarios. Exclude review and restore time from reading and avoid false page turns. |
+| Dictionaries | Constrained X4 lookup and transfer scenarios. Release resources and retain the correct passage after sync. |
+| Kindle | Independent firmware workflow tests with synthetic EPUB and service. Exercise confirmation, cancellation and repeated checks. |
+| Web | Independent cross-host protocol fixtures under tests/conformance. Compare representative X4 and Web wire behavior for both directions. |
+| Integration | X4 daily router and public review interface, combined worker and SD tests, build profiles, documentation and merges. |
+
+Only integration can install a separately authorized build. Use fixtures
+for all writes. A real account update requires its own explicit approval.
+
 ## Round twenty-eight · X4 Pro connected setup · integrated
 
 All nine sessions started at `3d09cc5` on local base `cb67173`.

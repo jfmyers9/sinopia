@@ -2,7 +2,7 @@
 //! pointers or server text are included in a result.
 use super::{Button, Event, Frame, Gesture, Path, Result, UI_FONT, connect, draw_list, touch};
 use alloc::boxed::Box;
-use sinopia_core::ReadingPosition;
+use sinopia_core::{BookId, ReadingPosition};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Check {
@@ -10,9 +10,22 @@ pub enum Check {
     Progress,
 }
 
+/// A single direction confirmed for the current exact review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transfer {
+    Restore,
+    Publish,
+    SetNow,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     WifiOk,
+    Restore(ReadingPosition),
+    Published,
+    Changed,
+    Unverified,
+    SaveFailed,
     Same,
     Ahead,
     Behind,
@@ -77,6 +90,33 @@ pub trait Reviewer {
         path: &Path,
         position: ReadingPosition,
     ) -> core::result::Result<(), Outcome>;
+    /// Include the acknowledged book identity for transfer-capable hosts.
+    fn begin_at(
+        &mut self,
+        check: Check,
+        form: Box<connect::Form>,
+        path: &Path,
+        book: BookId,
+        position: ReadingPosition,
+    ) -> core::result::Result<(), Outcome> {
+        let _ = book;
+        self.begin(check, form, path, position)
+    }
+    /// Some only while a single-use exact review is held. The host keeps
+    /// the form until confirmation or cancel, never an active connection.
+    fn upload(&self) -> Option<Transfer> {
+        None
+    }
+    fn confirm(
+        &mut self,
+        action: Transfer,
+        path: &Path,
+        book: BookId,
+        position: ReadingPosition,
+    ) -> core::result::Result<(), Outcome> {
+        let _ = (action, path, book, position);
+        Err(Outcome::Changed)
+    }
     /// Return a result only after releasing the file and radio.
     fn poll(&mut self) -> Option<Outcome>;
     /// Reuse the same masked form only while correcting a check or
@@ -114,6 +154,11 @@ pub(super) fn notice(frame: &mut Frame, result: Option<Outcome>) -> Result<()> {
     use Outcome::*;
     let (title, detail) = match result {
         None => ("Checking…", "Please wait"),
+        Some(Restore(_)) => ("Restore failed", "Check book"),
+        Some(Published) => ("Progress sent", "Server verified"),
+        Some(Changed) => ("Check again", "Progress changed"),
+        Some(Unverified) => ("Send uncertain", "Check again"),
+        Some(SaveFailed) => ("Restore failed", "Check SD card"),
         Some(WifiOk) => ("Wi-Fi test", "Address obtained"),
         Some(Same) => ("KOReader Sync", "Same passage"),
         Some(Ahead) => ("KOReader Sync", "Server is ahead"),

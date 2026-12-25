@@ -1,6 +1,10 @@
 # Feature parity by platform
 
-Round twenty-eight · Installed X4 Pro build `48f5b8a` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-nine in progress · Installed X4 Pro build `48f5b8a` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+
+**Round 29 target.** Compare, confirm, then restore or publish an exact
+passage on X4 Pro. Track host fixtures, firmware builds and physical
+evidence separately. The installed build has no transfer controls yet.
 
 **Round 28 is installed on the X4 Pro.** The [X4 setup guide](../platforms/esp32/x4-networking.md)
 covers **KOReader Sync**, password correction, optional saved passwords,

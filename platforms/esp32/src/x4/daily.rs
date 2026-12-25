@@ -5,7 +5,7 @@ mod home;
 mod review;
 use super::connect;
 use alloc::boxed::Box;
-pub use review::{Check, Outcome, Reviewer};
+pub use review::{Check, Outcome, Reviewer, Transfer};
 mod settings;
 use super::{App, Event, Result, ShelfLabels, State, UI_FONT, light, menu};
 use crate::waveshare::Button;
