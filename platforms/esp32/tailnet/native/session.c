@@ -22,6 +22,15 @@
 #endif
 
 #include "route.h"
+#include "peer.h"
+
+static selection_t selection;
+
+// Called only by the pinned upstream coordination task during this
+// station's lifetime. The returned pointer never outlives the parsed map.
+const void *sinopia_ml_map(const void *root) {
+    return select_peer(&selection, root);
+}
 
 typedef struct {
     microlink_t *ml;
@@ -49,15 +58,16 @@ int sinopia_ml_close(void *ctx) {
     return quarantine ? -1 : 0;
 }
 
-void *sinopia_ml_open(uint32_t peer) {
-    if (quarantine || (peer >> 22) != (0x64400000u >> 22)) return NULL;
+void *sinopia_ml_open(const char *host) {
+    if (quarantine || !host || !*host || strlen(host) >= sizeof(selection.query)) return NULL;
     session_t *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
-    s->peer = peer;
+    memset(&selection, 0, sizeof(selection));
+    strcpy(selection.query, host);
     microlink_config_t cfg = {
         .device_name = "sinopia-x4", .enable_derp = true,
         .enable_stun = true, .enable_disco = true,
-        .max_peers = 4, .priority_peer_ip = peer,
+        .max_peers = 4,
     };
     s->ml = microlink_init(&cfg);
     if (!s->ml || microlink_start(s->ml) != ESP_OK) {
@@ -65,6 +75,16 @@ void *sinopia_ml_open(uint32_t peer) {
         return NULL;
     }
     return s;
+}
+
+uint32_t sinopia_ml_resolve(void *ctx, char *out, size_t cap) {
+    session_t *s = ctx;
+    uint32_t ip = selection.address;
+    if (!s || !out || !ip || !microlink_is_connected(s->ml)
+        || strlen(selection.fqdn) >= cap) return 0;
+    strcpy(out, selection.fqdn);
+    s->peer = ip;
+    return ip;
 }
 
 int sinopia_ml_poll(void *ctx, char *url, size_t cap) {
@@ -89,13 +109,14 @@ static void snapshot(void *ctx) {
 }
 
 static bool route(session_t *s) {
-    return microlink_is_connected(s->ml) && ml_wg_mgr_peer_is_up(s->ml, s->peer)
+    return s->peer && s->peer == selection.address && microlink_is_connected(s->ml) && ml_wg_mgr_peer_is_up(s->ml, s->peer)
         && tcpip_callback_wait(snapshot, s) == ERR_OK && s->bound;
 }
 
 int sinopia_ml_connect(void *ctx, uint32_t peer, uint16_t port, const char *name) {
     session_t *s = ctx;
     if (!s || peer != s->peer || !port || !name || !*name || s->verified
+        || !peer || peer != selection.address || strcasecmp(name, selection.fqdn)
         || !microlink_is_connected(s->ml)) return -1;
     if (!s->requested) {
         esp_err_t rc = ml_wg_mgr_post_request(s->ml, ML_PEER_REQ_HANDSHAKE, peer);

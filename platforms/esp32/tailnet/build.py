@@ -34,6 +34,17 @@ def stage(source, tmp):
         }
     }
 """ + marker))
+    # Select from the authenticated, untruncated map on its owner task.
+    coord = dest / "src/ml_coord.c"
+    original = coord.read_text()
+    entry = "static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {"
+    enqueue = "        /* Allocate peer update (freed by wg_mgr after processing) */"
+    if original.count(entry) != 1 or original.count(enqueue) != 1:
+        raise SystemExit("Review upstream peer selection")
+    coord.write_text(original.replace(entry, entry + """
+    extern const void *sinopia_ml_map(const void *);
+    const void *chosen = sinopia_ml_map(root);
+""").replace(enqueue, "        if (peer != chosen) continue;\n" + enqueue))
     metadata = tmp / "components.toml"
     dirs = [str(dest), str(HERE / "native")]
     metadata.write_text("[[extra_components]]\ncomponent_dirs = " + json.dumps(dirs) + "\n")

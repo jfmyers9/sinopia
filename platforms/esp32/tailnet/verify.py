@@ -63,6 +63,9 @@ def main():
     idf = Path(env["IDF_PATH"]) / "tools/idf.py"
     with tempfile.TemporaryDirectory(prefix="sinopia-link-") as tmp:
         build = Path(tmp)
+        from build import stage
+        stage(source, build)
+        env["ML_COMPONENT"] = str(build / "microlink")
         fixture(build)
         subprocess.run([sys.executable, idf, "-C", HERE, "-B", build, "-D",
                         f"SDKCONFIG={build}/sdkconfig", "build"], env=env, check=True)

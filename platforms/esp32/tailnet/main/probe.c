@@ -112,6 +112,7 @@ static bool bind_check(void) {
 }
 
 #include "local_tls.h"
+#include "peer_test.h"
 
 static void sample(const char *phase) {
     unsigned internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
@@ -143,6 +144,6 @@ static bool offline_cycle(void) {
 void app_main(void) {
     bool ok = check() && bind_check() && esp_event_loop_create_default() == ESP_OK;
     for (int i = 0; ok && i < 10; ++i) ok = offline_cycle();
-    if (ok) ok = login_check() && tls_check();
+    if (ok) ok = peer_check() && login_check() && tls_check();
     puts(ok ? "SINOPIA ROUTE PASS" : "SINOPIA ROUTE FAIL");
 }
