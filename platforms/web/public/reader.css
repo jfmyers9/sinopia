@@ -139,13 +139,17 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
 
 #reset-book { color: var(--accent); padding: 0 0 0 18px }
 #export-position, #import-position, #sync, #sync-finish { margin-top: 8px; width: 100%; border: 1px solid var(--line) }
+#sync { justify-content: space-between; margin: 0 0 10px; background: var(--paper); font-weight: 600 }
+#sync-provider { color: var(--muted); font-weight: 400 }
 #sync-panel p, #sync-panel h3 { margin: 8px 0 }
 #sync-panel h3 { font-size: 1rem }
 #sync-panel label { display: block; margin-bottom: 8px }
 #sync-panel blockquote { margin: 6px 0; font: 1.07rem/1.45 Georgia, serif }
 #sync-session { margin-block: 10px }
 #sync-session label { display: flex; gap: 8px; align-items: center; min-height: 44px }
-#sync-logout { border: 1px solid var(--line) }
+.sync-password-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px }
+#sync-reveal, #sync-logout { border: 1px solid var(--line) }
+#sync-reveal { flex: none; min-width: 5em }
 #sync-confirm { background: var(--ink); color: var(--paper) }
 #sync-status { font-weight: 600 }
 #sync-cancel { scroll-margin-bottom: 8px }

@@ -84,6 +84,9 @@
             Statistics
           </button>
         </div>
+        <button id="sync" type="button" aria-label="KOReader Sync" aria-describedby="sync-provider" aria-haspopup="dialog" hidden>
+          KOReader Sync <span id="sync-provider">BookOrbit</span>
+        </button>
         <p id="reading-help" hidden>
           <span class="touch-help">Tap Aa to close. Swipe or tap either side to turn. Tap bottom center for Library. Hold a word to look it up.</span>
           <span class="key-help">Esc closes settings. On the page, use ← and → to turn and L for Library.</span>
@@ -103,7 +106,6 @@
           <input id="keep-text" type="checkbox">
           Cache EPUB text on this device
         </label>
-        <button id="sync" type="button" aria-label="BookOrbit progress" aria-haspopup="dialog" hidden>BookOrbit progress</button>
         <button id="sync-finish" type="button" aria-haspopup="dialog" hidden>Finish reading and sync</button>
         <button id="export-position" type="button" hidden disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
@@ -180,7 +182,7 @@
         <p id="orbit-account" class="library-hint"></p>
         <div id="orbit-setup">
           <p id="orbit-offline">Import a copy for offline reading. Import does not sync progress.</p>
-          <p class="library-hint">Open the EPUB and choose <strong>Reading settings (Aa)</strong> → BookOrbit progress to sign in separately or transfer a position by file.</p>
+          <p class="library-hint">Open the EPUB and choose <strong>Reading settings (Aa)</strong> → KOReader Sync to sign in separately. You can also transfer a position by file in settings.</p>
           <button class="library-add" type="button" id="orbit-connect" aria-describedby="orbit-endpoint orbit-account orbit-offline">Browse catalog</button>
         </div>
         <div id="orbit-login" hidden>
@@ -194,11 +196,15 @@
     <div id="statistics-panel" hidden></div>
     <div id="dictionary-panel" hidden></div>
     <div id="sync-panel" class="web-library" hidden>
-      <p>Sync only with a trusted server. <strong id="sync-server" dir="ltr"></strong></p>
+      <p>Sync only with a trusted BookOrbit server. <strong id="sync-server" dir="ltr"></strong></p>
       <div id="sync-login" hidden>
         <p id="sync-help">Use your KOReader sync account, separate from OPDS. Sign-in lasts in this tab until you sign out, reload or leave.</p>
         <label>Sync username<input id="sync-user" aria-describedby="sync-help sync-server" class="library-search" maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-        <label>Sync password<input id="sync-password" type="password" class="library-search" maxlength="256" autocomplete="off"></label>
+        <label for="sync-password">Sync password</label>
+        <div class="sync-password-row">
+          <input id="sync-password" type="password" class="library-search" maxlength="256" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+          <button id="sync-reveal" type="button" aria-controls="sync-password" aria-label="Show password">Show</button>
+        </div>
       </div>
       <div id="sync-session" hidden>
         <label><input type="checkbox" id="sync-auto" autocomplete="off" aria-describedby="sync-policy"> Automatic sync in this tab</label>

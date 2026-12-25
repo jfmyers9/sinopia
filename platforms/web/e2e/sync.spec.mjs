@@ -39,7 +39,7 @@ async function fixture(page, record) {
     if (!peer.ignorePush) peer.record = body;
     return route.fulfill({ json: { document: documentID, timestamp: 42 } });
   });
-  const dialog = page.getByRole('dialog', { name: 'BookOrbit progress' });
+  const dialog = page.getByRole('dialog', { name: 'KOReader Sync' });
   const button = name => page.getByRole('button', { name, exact: true });
   const status = dialog.locator('#sync-status');
   const saved = () => page.evaluate(key => localStorage.getItem(key), key);
@@ -47,7 +47,7 @@ async function fixture(page, record) {
     await page.locator('#file').setInputFiles({ name: 'fixture.epub', mimeType: 'application/epub+zip', buffer: epub });
     await expect(page.locator('#number')).toHaveText(/^Ch\. /);
   }
-  async function settings(action = 'BookOrbit progress') {
+  async function settings(action = 'KOReader Sync') {
     await button('Reading settings').click();
     await button(action).click();
     await expect(dialog).toBeVisible();
@@ -67,6 +67,69 @@ async function fixture(page, record) {
   expect(peer.calls).toEqual([]);
   return { peer, dialog, status, button, saved, open, settings, signIn };
 }
+
+test('keyboard password correction never submits until requested and resets on retry, sign-out and exit', async ({ page }) => {
+  const { dialog, status, button, peer, settings } = await fixture(page, exact);
+  const password = page.locator('#sync-password');
+  const username = dialog.getByLabel('Sync username');
+  async function expectReset() {
+    await expect(password).toHaveAttribute('type', 'password');
+    await expect(password).toHaveValue('');
+    await expect(button('Show password')).toBeVisible();
+  }
+  await settings();
+  await expect(dialog).toContainText('BookOrbit server');
+  await expectReset();
+  await username.fill(peer.user);
+  await page.keyboard.press('Tab');
+  await expect(password).toBeFocused();
+  await password.fill('sync-passworx');
+  await page.keyboard.press('Tab');
+  await expect(button('Show password')).toBeFocused();
+  await expect(button('Show password')).toHaveAttribute('aria-controls', 'sync-password');
+  await page.keyboard.press('Enter');
+  await expect(button('Hide password')).toBeFocused();
+  await expect(password).toHaveAttribute('type', 'text');
+  await page.keyboard.press('Shift+Tab');
+  await expect(password).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('d');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Space');
+  await expect(password).toHaveAttribute('type', 'password');
+  await expect(password).toHaveValue('sync-password');
+  await page.keyboard.press('Enter');
+  await expect(password).toHaveAttribute('type', 'text');
+  expect(peer.calls).toEqual([]);
+
+  peer.intercept = route => route.fulfill({ status: 401 });
+  await password.press('Enter');
+  await expect(status).toContainText('sign-in rejected');
+  await expectReset();
+  peer.intercept = undefined;
+  await username.fill(peer.user);
+  await password.fill('sync-password');
+  await button('Show password').press('Enter');
+  await button('Sign in and compare').press('Enter');
+  await expect(status).toContainText('positions differ');
+  await expect(password).toHaveAttribute('type', 'password');
+  await expect(password).toHaveValue('');
+  await button('Sign out').press('Enter');
+  await expectReset();
+
+  await password.fill('disposable-correction');
+  await button('Show password').press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(button('Reading settings')).toBeFocused();
+  await expect(password).toHaveAttribute('type', 'password');
+  await expect(password).toHaveValue('');
+  await settings();
+  await expectReset();
+  expect(peer.calls).toEqual(['GET ' + pull, 'GET ' + pull]);
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])))
+    .not.toMatch(/sync-passwor|disposable-correction|d513c70/);
+});
 
 test('review, exact restore, local undo and explicit publish use a separate tab-only account', async ({ page }) => {
   const { peer, dialog, status, button, saved, signIn, open, settings } = await fixture(page, exact);
@@ -447,7 +510,7 @@ test('no sync credentials on HTTP and rejected sync login never redirects or rev
   await page.goto('/?sample=epub');
   await expect(page.locator('#content')).toContainText('The Harbour Bell');
   await button('Reading settings').click();
-  await button('BookOrbit progress').click();
+  await button('KOReader Sync').click();
   await expect(dialog).toContainText('trusted BookOrbit HTTPS site');
   await expect(dialog.getByLabel('Sync username')).toBeHidden();
   await expect(button('Sign in and compare')).toHaveCount(0);
@@ -577,9 +640,27 @@ test.describe('touch review', () => {
     const content = page.locator('#content');
     const before = await content.textContent();
     await button('Reading settings').tap();
-    await button('BookOrbit progress').tap();
+    await expect(button('KOReader Sync')).toBeInViewport({ ratio: 1 });
+    await expect(button('KOReader Sync')).toHaveAccessibleDescription('BookOrbit');
+    await button('KOReader Sync').tap();
     await dialog.getByLabel('Sync username').fill('progress-only');
-    await dialog.getByLabel('Sync password').fill('sync-password');
+    const password = dialog.getByLabel('Sync password');
+    await password.fill('sync-password');
+    const toggle = button('Show password');
+    await expect(toggle).toBeInViewport({ ratio: 1 });
+    const { width, height } = await toggle.boundingBox();
+    expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+    await toggle.tap();
+    await expect(password).toHaveAttribute('type', 'text');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect(password).toHaveAttribute('type', 'password');
+    await expect(toggle).toBeVisible();
+    expect(peer.calls).toEqual([]);
     await button('Sign in and compare').tap();
     await expect(status).toContainText('positions differ');
     expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);

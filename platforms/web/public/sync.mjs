@@ -120,6 +120,7 @@ export function createSync({ get, current, layout, apply }) {
   const field = id => get('sync-' + id);
   const user = field('user');
   const password = field('password');
+  const reveal = field('reveal');
   const auto = field('auto');
   const status = field('status');
   const compare = field('compare');
@@ -149,10 +150,21 @@ export function createSync({ get, current, layout, apply }) {
     field('remote').textContent = field('passage').textContent = '';
   }
 
+  function showPassword(visible) {
+    password.type = visible ? 'text' : 'password';
+    reveal.textContent = visible ? 'Hide' : 'Show';
+    reveal.setAttribute('aria-label', reveal.textContent + ' password');
+  }
+
+  function clearLogin() {
+    showPassword(false);
+    user.value = password.value = '';
+  }
+
   function dismiss() {
     request?.abort();
     request = undefined;
-    user.value = password.value = '';
+    clearLogin();
     if (!account?.authenticated) account = undefined;
     clearReview();
   }
@@ -412,7 +424,7 @@ export function createSync({ get, current, layout, apply }) {
         if (login) {
           valid(server);
           account = { server, user: user.value, key: sync_key(password.value), device: crypto.randomUUID() };
-          user.value = password.value = '';
+          clearLogin();
         }
         await pull(mode, signal);
       }
@@ -460,15 +472,22 @@ export function createSync({ get, current, layout, apply }) {
     else if (!compare.hidden) compare.focus();
   }
 
+  reveal.onclick = () => {
+    if (dialog.open && !field('login').hidden) showPassword(password.type === 'password');
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && password.type === 'text') showPassword(false);
+  });
   compare.onclick = () => {
     if (!account && (!/^[\x21-\x7e]{1,128}$/.test(user.value) || !password.value)) {
+      showPassword(false);
       status.textContent = 'Enter a KOReader username without spaces and a password.';
       return;
     }
     run('compare');
   };
   field('login').onkeydown = event => {
-    if (event.key !== 'Enter' || event.isComposing) return;
+    if (event.key !== 'Enter' || event.isComposing || ![user, password].includes(event.target)) return;
     event.preventDefault();
     if (event.target === user) password.focus();
     else compare.click();
