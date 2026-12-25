@@ -1,5 +1,3 @@
-#[cfg(all(feature = "window", feature = "networking"))]
-mod bookorbit;
 #[cfg(feature = "window")]
 mod launcher;
 #[cfg(feature = "window")]
@@ -8,6 +6,8 @@ mod library;
 mod progress;
 #[cfg(all(test, feature = "window"))]
 mod reading_flow;
+#[cfg(all(feature = "window", feature = "networking"))]
+mod services;
 mod typography;
 #[cfg(feature = "window")]
 mod window;
@@ -79,9 +79,11 @@ T opens the table of contents. Up/down chooses a chapter, left/right pages,
 Enter jumps, and T or Escape closes.
 S in a folder shows saved statistics across all books. S while reading shows this book.
 Down shows this session and Up returns to book totals. S, Enter or Escape dismisses statistics.
-B opens BookOrbit (networking feature) to browse/search/download OPDS EPUBs into your library
-or review manual KOReader/BookOrbit reading progress sync. Server origin is saved in
-SINOPIA_SETTINGS_DIR/bookorbit.origin; OPDS and KOReader logins stay in memory only.";
+O opens OPDS catalog (networking feature) to browse, search and download EPUBs from any
+OPDS 1 feed into your library (feed URL saved in SINOPIA_SETTINGS_DIR/opds.url).
+K opens KOReader sync (networking feature) to review manual reading progress sync with
+Standard KOSync or BookOrbit servers (saved in SINOPIA_SETTINGS_DIR/koreader-sync.conf).
+OPDS and KOReader logins stay in memory only.";
 
 fn local_cache(export: bool) -> Option<FileCache> {
     let override_dir = env::var_os("SINOPIA_CACHE_DIR").or_else(|| env::var_os("RUSTLE_CACHE_DIR"));

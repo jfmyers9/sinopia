@@ -1,6 +1,6 @@
-//! OPDS catalog browsing, search, and Desktop EPUB import for BookOrbit.
+//! Protocol-first OPDS 1 Atom catalog browsing, search, and Desktop EPUB import.
 
-use super::config::opds_endpoint;
+use super::config::opds_url;
 use sinopia::networking::{
     Cancellation, Client, Error, Url,
     opds::{BasicAuth, Catalog, CatalogLimits, Entry, ImportTarget, Page},
@@ -65,13 +65,11 @@ fn redacted_error(error: Error) -> String {
         }
         Error::AccessDenied(_) => "Check your account's OPDS access.".into(),
         Error::Status(status) if status.is_server_error() => {
-            "BookOrbit is unavailable. Try again later.".into()
+            "OPDS catalog is unavailable. Try again later.".into()
         }
-        Error::InvalidFeed | Error::Status(_) => {
-            "Check the BookOrbit server and OPDS settings.".into()
-        }
+        Error::InvalidFeed | Error::Status(_) => "Check the OPDS feed URL and settings.".into(),
         Error::Unavailable | Error::Http => {
-            "Check the server address and network connection.".into()
+            "Check the OPDS feed address and network connection.".into()
         }
         Error::Tls => "Check the server's HTTPS certificate.".into(),
         Error::Timeout => "Connection timed out. Try again.".into(),
@@ -82,12 +80,12 @@ fn redacted_error(error: Error) -> String {
 impl CatalogSession {
     /// Read-only OPDS root fetch. `None` always means anonymous access.
     pub fn connect(
-        origin: &str,
+        feed_url: &str,
         credentials: Option<(&str, &str)>,
         cancel: &Cancellation,
     ) -> Result<Self, String> {
-        let start = opds_endpoint(origin).ok_or_else(|| {
-            "Use an HTTPS server without a path, or HTTP loopback with a port.".to_owned()
+        let start = opds_url(feed_url).ok_or_else(|| {
+            "Use an HTTPS OPDS feed URL, or HTTP loopback IP with a port.".to_owned()
         })?;
         cancel.check().map_err(redacted_error)?;
         let auth = credentials
@@ -254,7 +252,7 @@ pub fn available_name(
         return Err("Choose an existing library folder.".into());
     }
     const MAX_STEM: usize = 90;
-    let mut stem = String::from("BookOrbit");
+    let mut stem = String::from("OPDS");
     for word in title
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty())

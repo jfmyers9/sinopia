@@ -17,8 +17,8 @@ use self::{
     overview::AllBooks,
 };
 #[cfg(feature = "networking")]
-use crate::bookorbit::{
-    BookOrbitPanel, Effect as BookOrbitEffect, HostContext as BookOrbitContext,
+use crate::services::{
+    Effect as ServiceEffect, HostContext as ServiceContext, ServiceEntry, ServicesPanel,
     config::SessionConfig,
     sync::{ProgressDirs, SyncCandidate},
 };
@@ -54,9 +54,9 @@ pub struct Browser<'a, F> {
     active_book: Option<(PathBuf, String, BookId)>,
     window_hidden: bool,
     #[cfg(feature = "networking")]
-    bookorbit_config: SessionConfig,
+    services_config: SessionConfig,
     #[cfg(feature = "networking")]
-    bookorbit: Option<BookOrbitPanel>,
+    services: Option<ServicesPanel>,
     #[cfg(feature = "networking")]
     progress_dirs: Option<ProgressDirs>,
     #[cfg(feature = "networking")]
@@ -93,9 +93,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             active_book: None,
             window_hidden: false,
             #[cfg(feature = "networking")]
-            bookorbit_config: SessionConfig::load(None),
+            services_config: SessionConfig::load(None),
             #[cfg(feature = "networking")]
-            bookorbit: None,
+            services: None,
             #[cfg(feature = "networking")]
             progress_dirs,
             #[cfg(feature = "networking")]
@@ -110,7 +110,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         self.settings = settings.clone();
         #[cfg(feature = "networking")]
         {
-            self.bookorbit_config = SessionConfig::load(settings);
+            self.services_config = SessionConfig::load(settings);
         }
     }
 
@@ -123,13 +123,13 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     }
 
     #[cfg(all(test, feature = "networking"))]
-    pub(crate) fn bookorbit_config_mut(&mut self) -> &mut SessionConfig {
-        &mut self.bookorbit_config
+    pub(crate) fn services_config_mut(&mut self) -> &mut SessionConfig {
+        &mut self.services_config
     }
 
     #[cfg(all(test, feature = "networking"))]
-    pub(crate) fn bookorbit_panel_mut(&mut self) -> Option<&mut BookOrbitPanel> {
-        self.bookorbit.as_mut()
+    pub(crate) fn services_panel_mut(&mut self) -> Option<&mut ServicesPanel> {
+        self.services.as_mut()
     }
 
     pub(crate) fn set_folder_picker(&mut self, picker: impl FnMut() -> Picked + 'a) {
@@ -147,7 +147,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             return Change::Redraw;
         }
         #[cfg(feature = "networking")]
-        if let Some(mut panel) = self.bookorbit.take() {
+        if let Some(mut panel) = self.services.take() {
             panel.cancel_in_flight();
         }
         #[cfg(feature = "networking")]
@@ -170,7 +170,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     }
 
     #[cfg(feature = "networking")]
-    fn bookorbit_context(&self) -> BookOrbitContext {
+    fn services_context(&self) -> ServiceContext {
         let has_save = |id: Option<BookId>| {
             id.zip(self.progress_dirs.as_ref())
                 .is_some_and(|(id, dirs)| dirs.has_saved_book(id))
@@ -194,7 +194,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                 has_save: has_save(id),
             })
             .collect();
-        BookOrbitContext {
+        ServiceContext {
             library_dir: Some(self.catalog.root().to_path_buf()),
             active_book,
             library_epubs,
@@ -203,19 +203,19 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     }
 
     #[cfg(feature = "networking")]
-    fn open_bookorbit_panel(&mut self, panel: BookOrbitPanel) -> Change {
+    fn open_services_panel(&mut self, panel: ServicesPanel) -> Change {
         if let Some(view) = &mut self.reader
             && !self.window_hidden
         {
             view.lifecycle(Cause::Hidden);
         }
-        self.bookorbit = Some(panel);
+        self.services = Some(panel);
         Change::Opened
     }
 
     #[cfg(feature = "networking")]
-    fn close_bookorbit_panel(&mut self, resume_reader: bool) -> Change {
-        if let Some(mut panel) = self.bookorbit.take() {
+    fn close_services_panel(&mut self, resume_reader: bool) -> Change {
+        if let Some(mut panel) = self.services.take() {
             panel.cancel_in_flight();
             if resume_reader
                 && let Some(view) = &mut self.reader
@@ -256,15 +256,15 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     }
 
     #[cfg(feature = "networking")]
-    fn apply_bookorbit_effect(&mut self, effect: BookOrbitEffect, frame: Option<&Frame>) -> Change {
+    fn apply_services_effect(&mut self, effect: ServiceEffect, frame: Option<&Frame>) -> Change {
         match effect {
-            BookOrbitEffect::None => Change::None,
-            BookOrbitEffect::Redraw => Change::Redraw,
-            BookOrbitEffect::Closed => self.close_bookorbit_panel(true),
-            BookOrbitEffect::Downloaded { path, open_after } => {
+            ServiceEffect::None => Change::None,
+            ServiceEffect::Redraw => Change::Redraw,
+            ServiceEffect::Closed => self.close_services_panel(true),
+            ServiceEffect::Downloaded { path, open_after } => {
                 self.catalog.rescan();
                 if open_after {
-                    self.close_bookorbit_panel(false);
+                    self.close_services_panel(false);
                     if let Some(frame) = frame {
                         self.open_downloaded(&path, frame);
                     } else {
@@ -275,7 +275,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                     Change::Redraw
                 }
             }
-            BookOrbitEffect::Restored { book, position } => {
+            ServiceEffect::Restored { book, position } => {
                 if let Some(view) = &mut self.reader {
                     view.restore_position(book, position);
                 }
@@ -387,9 +387,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                     title: book.title.clone(),
                     has_save,
                 };
-                let ctx = self.bookorbit_context();
-                let panel = BookOrbitPanel::open_sync_for(target, ctx, &self.bookorbit_config);
-                self.open_bookorbit_panel(panel)
+                let ctx = self.services_context();
+                let panel = ServicesPanel::open_sync_for(target, ctx, &self.services_config);
+                self.open_services_panel(panel)
             }
             Action::SwitchFolder => match (self.pick_folder)() {
                 Picked::Path(dir) => self.switch_folder(dir),
@@ -424,7 +424,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 self.scale_percent = scale_percent;
             }
             #[cfg(feature = "networking")]
-            if !ok && self.bookorbit.is_some() && frame.width().min(frame.height()) >= 160 {
+            if !ok && self.services.is_some() && frame.width().min(frame.height()) >= 160 {
                 self.scale_percent = scale_percent;
                 return true;
             }
@@ -450,22 +450,22 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             }
         }
         #[cfg(feature = "networking")]
-        if let Some(panel) = &self.bookorbit {
-            panel.draw(frame, &self.bookorbit_config);
+        if let Some(panel) = &self.services {
+            panel.draw(frame, &self.services_config);
         }
     }
 
-    fn bookorbit_title(&self) -> Option<String> {
+    fn service_title(&self) -> Option<String> {
         #[cfg(feature = "networking")]
-        if let Some(panel) = &self.bookorbit {
-            return Some(panel.title(&self.bookorbit_config));
+        if let Some(panel) = &self.services {
+            return Some(panel.title(&self.services_config));
         }
         None
     }
 
     fn library_title(&self) -> Option<String> {
         #[cfg(feature = "networking")]
-        if self.bookorbit.is_some() {
+        if self.services.is_some() {
             return None;
         }
         (self.reader.is_none() && self.overview.is_none()).then(|| {
@@ -486,7 +486,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
 
     fn pending_work(&self) -> bool {
         #[cfg(feature = "networking")]
-        if let Some(panel) = &self.bookorbit {
+        if let Some(panel) = &self.services {
             return panel.pending_work();
         }
         false
@@ -494,9 +494,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
 
     fn advance(&mut self) -> bool {
         #[cfg(feature = "networking")]
-        if let Some(panel) = &mut self.bookorbit {
-            let effect = panel.advance(&mut self.bookorbit_config);
-            return self.apply_bookorbit_effect(effect, None) != Change::None;
+        if let Some(panel) = &mut self.services {
+            let effect = panel.advance(&mut self.services_config);
+            return self.apply_services_effect(effect, None) != Change::None;
         }
         // Hold the folder cursor and its current selection for the entire modal.
         if let Some(overview) = &mut self.overview {
@@ -512,9 +512,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 self.open_downloaded(&path, frame);
                 return true;
             }
-            if let Some(panel) = &mut self.bookorbit {
-                let effect = panel.advance(&mut self.bookorbit_config);
-                return self.apply_bookorbit_effect(effect, Some(frame)) != Change::None;
+            if let Some(panel) = &mut self.services {
+                let effect = panel.advance(&mut self.services_config);
+                return self.apply_services_effect(effect, Some(frame)) != Change::None;
             }
         }
         let _ = frame;
@@ -523,7 +523,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
 
     fn toggle_statistics(&mut self) -> Change {
         #[cfg(feature = "networking")]
-        if self.bookorbit.is_some() {
+        if self.services.is_some() {
             return Change::None;
         }
         if let Some(view) = &mut self.reader {
@@ -556,7 +556,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
 
     fn menu_open(&self) -> bool {
         #[cfg(feature = "networking")]
-        if self.bookorbit.is_some() {
+        if self.services.is_some() {
             return true;
         }
         self.actions.is_some()
@@ -571,7 +571,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             self.window_hidden = false;
         }
         #[cfg(feature = "networking")]
-        if let Some(panel) = &mut self.bookorbit {
+        if let Some(panel) = &mut self.services {
             if cause == Cause::Close {
                 panel.cancel_in_flight();
             }
@@ -586,7 +586,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
 
     fn search_focused(&self) -> bool {
         #[cfg(feature = "networking")]
-        if let Some(panel) = &self.bookorbit {
+        if let Some(panel) = &self.services {
             return panel.text_input_focused();
         }
         self.reader.is_none() && self.catalog.search.focused()
@@ -594,9 +594,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
 
     fn search_key(&mut self, key: &Key, frame: &Frame) -> Change {
         #[cfg(feature = "networking")]
-        if let Some(panel) = &mut self.bookorbit {
-            let effect = panel.text_key(key, &mut self.bookorbit_config);
-            return self.apply_bookorbit_effect(effect, Some(frame));
+        if let Some(panel) = &mut self.services {
+            let effect = panel.text_key(key, &mut self.services_config);
+            return self.apply_services_effect(effect, Some(frame));
         }
         match key {
             Key::Named(NamedKey::Escape) => return self.command(Command::Back, frame),
@@ -614,9 +614,11 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
 
     fn shortcut(&mut self, key: Shortcut, frame: &Frame) -> Change {
         #[cfg(feature = "networking")]
-        if self.bookorbit.is_some() {
-            return match key {
-                Shortcut::BookOrbit => self.close_bookorbit_panel(true),
+        if let Some(panel) = &self.services {
+            return match (key, panel.entry()) {
+                (Shortcut::Opds, ServiceEntry::Opds) | (Shortcut::Sync, ServiceEntry::Sync) => {
+                    self.close_services_panel(true)
+                }
                 _ => Change::None,
             };
         }
@@ -626,10 +628,16 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         if let Some(view) = &mut self.reader {
             return match key {
                 #[cfg(feature = "networking")]
-                Shortcut::BookOrbit if !view.menu_open() => {
-                    let ctx = self.bookorbit_context();
-                    let panel = BookOrbitPanel::open(ctx, &self.bookorbit_config);
-                    self.open_bookorbit_panel(panel)
+                Shortcut::Opds if !view.menu_open() => {
+                    let ctx = self.services_context();
+                    let panel = ServicesPanel::open_opds(ctx, &self.services_config);
+                    self.open_services_panel(panel)
+                }
+                #[cfg(feature = "networking")]
+                Shortcut::Sync if !view.menu_open() => {
+                    let ctx = self.services_context();
+                    let panel = ServicesPanel::open_sync(ctx, &self.services_config);
+                    self.open_services_panel(panel)
                 }
                 Shortcut::Statistics
                 | Shortcut::Dictionary
@@ -644,13 +652,19 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             Shortcut::Statistics => return self.toggle_statistics(),
             _ if self.overview.is_some() => return Change::None,
             #[cfg(feature = "networking")]
-            Shortcut::BookOrbit => {
-                let ctx = self.bookorbit_context();
-                let panel = BookOrbitPanel::open(ctx, &self.bookorbit_config);
-                return self.open_bookorbit_panel(panel);
+            Shortcut::Opds => {
+                let ctx = self.services_context();
+                let panel = ServicesPanel::open_opds(ctx, &self.services_config);
+                return self.open_services_panel(panel);
+            }
+            #[cfg(feature = "networking")]
+            Shortcut::Sync => {
+                let ctx = self.services_context();
+                let panel = ServicesPanel::open_sync(ctx, &self.services_config);
+                return self.open_services_panel(panel);
             }
             #[cfg(not(feature = "networking"))]
-            Shortcut::BookOrbit => return Change::None,
+            Shortcut::Opds | Shortcut::Sync => return Change::None,
             Shortcut::Search => self.catalog.search.focus(),
             Shortcut::Favourite => self.catalog.toggle_mark(Mark::Favourite, frame),
             Shortcut::Finished => self.catalog.toggle_mark(Mark::Finished, frame),
@@ -671,9 +685,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
 
     fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
         #[cfg(feature = "networking")]
-        if let Some(panel) = &mut self.bookorbit {
-            let effect = panel.touch(gesture, frame, &mut self.bookorbit_config);
-            return self.apply_bookorbit_effect(effect, Some(frame));
+        if let Some(panel) = &mut self.services {
+            let effect = panel.touch(gesture, frame, &mut self.services_config);
+            return self.apply_services_effect(effect, Some(frame));
         }
         if let Some(view) = &mut self.reader {
             let change = view.touch(gesture, frame);
@@ -739,9 +753,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
 
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
         #[cfg(feature = "networking")]
-        if let Some(panel) = &mut self.bookorbit {
-            let effect = panel.command(command, &mut self.bookorbit_config);
-            return self.apply_bookorbit_effect(effect, Some(frame));
+        if let Some(panel) = &mut self.services {
+            let effect = panel.command(command, &mut self.services_config);
+            return self.apply_services_effect(effect, Some(frame));
         }
         if let Some(menu) = &mut self.actions {
             let focus = menu.focus;
@@ -822,7 +836,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         match (self.open)(&path, frame, self.scale_percent) {
             Ok((id, mut view)) => {
                 #[cfg(feature = "networking")]
-                self.close_bookorbit_panel(false);
+                self.close_services_panel(false);
                 if let Some(mut old) = self.reader.take() {
                     old.lifecycle(Cause::Close);
                 }

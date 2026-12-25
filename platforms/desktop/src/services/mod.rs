@@ -1,5 +1,6 @@
-//! In-app BookOrbit overlay (OPDS browse/search/download + KOReader manual sync)
-//! for the standalone Desktop reader.
+//! Protocol-first OPDS Catalog (`O`) and KOReader Sync (`K`) overlays for the
+//! standalone Desktop reader, with an optional 1-step BookOrbit quick-setup
+//! preset.
 
 pub mod catalog;
 pub mod config;
@@ -15,7 +16,7 @@ use self::{
     sync::{ProgressDirs, ReviewSummary, SyncCandidate, SyncCommand, SyncEvent, WorkerRequest},
 };
 use crate::DEFAULT_FONT;
-use sinopia::networking::{Cancellation, Url};
+use sinopia::networking::{Cancellation, MAX_URL, Url};
 use sinopia_core::{
     BookId, Frame, ReadingPosition,
     controls::{Command, draw_list, move_focus},
@@ -32,7 +33,15 @@ use winit::keyboard::{Key, NamedKey};
 
 const PAGE_SIZE: usize = 7;
 
-/// Information supplied by the host (`Browser` or `Launcher`) when opening BookOrbit.
+/// Which top-level protocol surface opened the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceEntry {
+    Opds,
+    Sync,
+}
+
+/// Information supplied by the host (`Browser` or `Launcher`) when opening a
+/// service overlay.
 #[derive(Clone, Default)]
 pub struct HostContext {
     pub library_dir: Option<PathBuf>,
@@ -41,7 +50,7 @@ pub struct HostContext {
     pub progress_dirs: Option<ProgressDirs>,
 }
 
-/// Side effect returned by `BookOrbitPanel` for the host to apply.
+/// Side effect returned by `ServicesPanel` for the host to apply.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Effect {
     None,
@@ -72,6 +81,12 @@ impl AuthService {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PresetReturn {
+    OpdsSettings,
+    SyncSettings,
+}
+
 #[derive(Clone)]
 enum PendingTarget {
     None,
@@ -83,7 +98,6 @@ enum WorkerResult {
         user: String,
         password: String,
         result: Result<CatalogSession, String>,
-        after: PendingTarget,
     },
     SyncSignIn {
         user: String,
@@ -124,27 +138,62 @@ impl InFlight {
 }
 
 enum NoteNext {
-    Hub,
-    Settings,
+    Close,
+    OpdsSettings,
+    SyncSettings,
+    SyncPickBook,
     Catalog,
-    ServerInput(String),
+    OpdsUrlInput(String),
+    SyncServerInput {
+        value: String,
+        service: Service,
+        after: PendingTarget,
+    },
+    BookOrbitPresetInput {
+        value: String,
+        return_to: PresetReturn,
+        after: PendingTarget,
+    },
 }
 
 enum Screen {
-    Hub {
+    OpdsSettings {
         focus: usize,
     },
-    Settings {
-        focus: usize,
-    },
-    ServerInput {
+    OpdsUrlInput {
         field: TextField,
+        focus: usize,
+    },
+    OpdsUrlConfirm {
+        url: String,
+        focus: usize,
+    },
+    SyncSettings {
         focus: usize,
         after: PendingTarget,
     },
-    ServerConfirm {
+    SyncServerInput {
+        field: TextField,
+        service: Service,
+        focus: usize,
+        after: PendingTarget,
+    },
+    SyncServerConfirm {
+        origin: String,
+        service: Service,
+        focus: usize,
+        after: PendingTarget,
+    },
+    BookOrbitPresetInput {
+        field: TextField,
+        focus: usize,
+        return_to: PresetReturn,
+        after: PendingTarget,
+    },
+    BookOrbitPresetConfirm {
         origin: String,
         focus: usize,
+        return_to: PresetReturn,
         after: PendingTarget,
     },
     AuthUser {
@@ -238,33 +287,84 @@ impl RenderedList {
     }
 }
 
-pub struct BookOrbitPanel {
+pub struct ServicesPanel {
+    entry: ServiceEntry,
     context: HostContext,
     catalog: Option<CatalogSession>,
+    active_sync_title: Option<String>,
     screen: Screen,
     worker: Option<InFlight>,
-    sync_service: Service,
 }
 
-impl BookOrbitPanel {
-    pub fn open(context: HostContext, _config: &SessionConfig) -> Self {
-        Self {
+impl ServicesPanel {
+    /// Open the OPDS Catalog overlay directly: starts loading the configured
+    /// feed immediately, or opens OPDS setup if unconfigured.
+    pub fn open_opds(context: HostContext, config: &SessionConfig) -> Self {
+        let mut panel = Self {
+            entry: ServiceEntry::Opds,
             context,
             catalog: None,
-            screen: Screen::Hub { focus: 0 },
+            active_sync_title: None,
+            screen: Screen::OpdsSettings { focus: 0 },
             worker: None,
-            sync_service: Service::BookOrbit,
+        };
+        if config.opds_url.is_some() {
+            panel.spawn_open_catalog(config);
         }
+        panel
     }
 
+    /// Open KOReader Sync directly: reviews the currently open EPUB, opens the
+    /// library EPUB sync picker when configured, or opens sync setup if
+    /// unconfigured.
+    pub fn open_sync(context: HostContext, config: &SessionConfig) -> Self {
+        let active_book = context.active_book.clone();
+        let library_epubs = context.library_epubs.clone();
+        let mut panel = Self {
+            entry: ServiceEntry::Sync,
+            context,
+            catalog: None,
+            active_sync_title: None,
+            screen: Screen::SyncSettings {
+                focus: 0,
+                after: PendingTarget::None,
+            },
+            worker: None,
+        };
+        if let Some(book) = active_book {
+            panel.start_sync_flow(book, config);
+        } else if config.sync_origin.is_some() && !library_epubs.is_empty() {
+            panel.screen = Screen::SyncPickBook {
+                books: library_epubs,
+                focus: 0,
+            };
+        }
+        panel
+    }
+
+    /// Open KOReader Sync directly for one specific EPUB candidate.
     pub fn open_sync_for(
         target: SyncCandidate,
         context: HostContext,
         config: &SessionConfig,
     ) -> Self {
-        let mut panel = Self::open(context, config);
+        let mut panel = Self {
+            entry: ServiceEntry::Sync,
+            context,
+            catalog: None,
+            active_sync_title: None,
+            screen: Screen::SyncSettings {
+                focus: 0,
+                after: PendingTarget::None,
+            },
+            worker: None,
+        };
         panel.start_sync_flow(target, config);
         panel
+    }
+
+    pub fn entry(&self) -> ServiceEntry {
+        self.entry
     }
 
     pub fn cancel_in_flight(&mut self) {
@@ -280,28 +380,60 @@ impl BookOrbitPanel {
     pub fn text_input_focused(&self) -> bool {
         matches!(
             self.screen,
-            Screen::ServerInput { .. }
+            Screen::OpdsUrlInput { .. }
+                | Screen::SyncServerInput { .. }
+                | Screen::BookOrbitPresetInput { .. }
                 | Screen::AuthUser { .. }
                 | Screen::AuthPass { .. }
                 | Screen::CatalogSearch { .. }
         )
     }
 
+    fn prefix(&self) -> &'static str {
+        match self.entry {
+            ServiceEntry::Opds => "OPDS",
+            ServiceEntry::Sync => "KOReader sync",
+        }
+    }
+
     pub fn title(&self, config: &SessionConfig) -> String {
         match &self.screen {
-            Screen::Hub { .. } => {
-                let server = config.origin.as_deref().unwrap_or("Not configured");
-                format!("BookOrbit  •  {server}  •  ↑ ↓ select  •  Enter open  •  Esc close")
+            Screen::OpdsSettings { .. } => {
+                let feed = config.opds_url.as_deref().unwrap_or("Not configured");
+                let exit = if self.catalog.is_some() {
+                    "Esc back"
+                } else {
+                    "Esc close"
+                };
+                format!("OPDS catalog  •  {feed}  •  ↑ ↓ select  •  Enter open  •  {exit}")
             }
-            Screen::Settings { .. } => {
-                "BookOrbit settings  •  ↑ ↓ select  •  Enter open  •  Esc back".into()
-            }
-            Screen::ServerInput { field, .. } => format!(
-                "BookOrbit server “{}”  •  Enter continue  •  Ctrl+U clear  •  Esc cancel",
+            Screen::OpdsUrlInput { field, .. } => format!(
+                "OPDS feed URL “{}”  •  Enter continue  •  Ctrl+U clear  •  Esc cancel",
                 field.value()
             ),
-            Screen::ServerConfirm { origin, .. } => {
-                format!("BookOrbit  •  Save {origin}?  •  Enter select  •  Esc cancel")
+            Screen::OpdsUrlConfirm { url, .. } => {
+                format!("OPDS catalog  •  Save {url}?  •  Enter select  •  Esc cancel")
+            }
+            Screen::SyncSettings { .. } => {
+                let server = config.sync_origin.as_deref().unwrap_or("Not configured");
+                let mode = config::mode_label(config.sync_service);
+                format!(
+                    "KOReader sync  •  {server} ({mode})  •  ↑ ↓ select  •  Enter open  •  Esc close"
+                )
+            }
+            Screen::SyncServerInput { field, .. } => format!(
+                "Sync server “{}”  •  Enter continue  •  Ctrl+U clear  •  Esc cancel",
+                field.value()
+            ),
+            Screen::SyncServerConfirm { origin, .. } => {
+                format!("KOReader sync  •  Save {origin}?  •  Enter select  •  Esc cancel")
+            }
+            Screen::BookOrbitPresetInput { field, .. } => format!(
+                "Quick setup: BookOrbit “{}”  •  Enter continue  •  Ctrl+U clear  •  Esc cancel",
+                field.value()
+            ),
+            Screen::BookOrbitPresetConfirm { origin, .. } => {
+                format!("Quick setup: BookOrbit  •  Save {origin}?  •  Enter select  •  Esc cancel")
             }
             Screen::AuthUser { service, field, .. } => format!(
                 "{} username “{}”  •  Enter next  •  Ctrl+U clear  •  Esc cancel",
@@ -318,33 +450,31 @@ impl BookOrbitPanel {
             ),
             Screen::Catalog { .. } => {
                 let name = self.catalog.as_ref().map_or("OPDS Catalog", |c| c.title());
-                format!(
-                    "BookOrbit  •  {name}  •  ↑ ↓ select  •  ← → page  •  Enter open  •  Esc back"
-                )
+                format!("OPDS  •  {name}  •  ↑ ↓ select  •  ← → page  •  Enter open  •  Esc back")
             }
             Screen::CatalogSearch { field, .. } => format!(
-                "Search catalog “{}”  •  Enter search  •  Ctrl+U clear  •  Esc cancel",
+                "Search OPDS “{}”  •  Enter search  •  Ctrl+U clear  •  Esc cancel",
                 field.value()
             ),
             Screen::DownloadPrompt { title, .. } => {
                 format!("Download “{title}”  •  Enter select  •  Esc cancel")
             }
             Screen::SyncPickBook { .. } => {
-                "Review KOReader sync  •  Choose an EPUB  •  Enter check  •  Esc back".into()
+                "KOReader sync  •  Choose an EPUB  •  Enter check  •  Esc close".into()
             }
             Screen::SyncReview { summary, .. } => format!(
                 "KOReader sync  •  {}  •  ↑ ↓ select  •  Enter choose  •  Esc keep",
                 summary.book_title
             ),
             Screen::SyncConfirmPush { .. } => {
-                "Confirm BookOrbit upload  •  Enter select  •  Esc cancel".into()
+                "Confirm sync upload  •  Enter select  •  Esc cancel".into()
             }
             Screen::SyncUndo { book_title, .. } => {
                 format!("KOReader sync  •  {book_title} restored  •  Keep or Undo")
             }
-            Screen::Busy { title, .. } => format!("BookOrbit  •  {title}  •  Esc cancel"),
+            Screen::Busy { title, .. } => format!("{}  •  {title}  •  Esc cancel", self.prefix()),
             Screen::Note { title, .. } => {
-                format!("BookOrbit  •  {title}  •  Enter or Esc continue")
+                format!("{}  •  {title}  •  Enter or Esc continue", self.prefix())
             }
         }
     }
@@ -354,7 +484,7 @@ impl BookOrbitPanel {
         let (rows, focus) = view.visible_rows();
         let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
         if let Err(error) = draw_list(frame, DEFAULT_FONT, &view.title, &refs, focus) {
-            eprintln!("sinopia: cannot draw BookOrbit panel: {error}");
+            eprintln!("sinopia: cannot draw service panel: {error}");
         }
     }
 
@@ -374,7 +504,7 @@ impl BookOrbitPanel {
                     self.screen = Screen::Note {
                         title: "Operation interrupted".into(),
                         message: "The background request ended unexpectedly.".into(),
-                        next: NoteNext::Hub,
+                        next: self.fallback_note_next(),
                     };
                     Effect::Redraw
                 }
@@ -390,7 +520,7 @@ impl BookOrbitPanel {
                         self.screen = Screen::Note {
                             title: "Sync ended".into(),
                             message: "Sync review closed.".into(),
-                            next: NoteNext::Hub,
+                            next: self.sync_done_next(),
                         };
                         Effect::Redraw
                     } else {
@@ -410,7 +540,9 @@ impl BookOrbitPanel {
             _ => {}
         }
         let changed = match &mut self.screen {
-            Screen::ServerInput { field, .. }
+            Screen::OpdsUrlInput { field, .. }
+            | Screen::SyncServerInput { field, .. }
+            | Screen::BookOrbitPresetInput { field, .. }
             | Screen::AuthUser { field, .. }
             | Screen::AuthPass { field, .. }
             | Screen::CatalogSearch { field, .. } => field.edit(key),
@@ -449,11 +581,7 @@ impl BookOrbitPanel {
                 self.screen = Screen::Note {
                     title: "Cancelled".into(),
                     message: "Operation cancelled.".into(),
-                    next: if self.catalog.is_some() {
-                        NoteNext::Catalog
-                    } else {
-                        NoteNext::Hub
-                    },
+                    next: self.fallback_note_next(),
                 };
                 return Effect::Redraw;
             }
@@ -502,24 +630,85 @@ impl BookOrbitPanel {
         }
     }
 
+    fn fallback_note_next(&self) -> NoteNext {
+        match self.entry {
+            ServiceEntry::Opds => {
+                if self.catalog.is_some() {
+                    NoteNext::Catalog
+                } else {
+                    NoteNext::OpdsSettings
+                }
+            }
+            ServiceEntry::Sync => NoteNext::SyncSettings,
+        }
+    }
+
+    fn sync_done_next(&self) -> NoteNext {
+        if self.context.active_book.is_none() && !self.context.library_epubs.is_empty() {
+            NoteNext::SyncPickBook
+        } else {
+            NoteNext::Close
+        }
+    }
+
     fn go_back(&mut self, config: &mut SessionConfig) -> Effect {
         match &self.screen {
-            Screen::Hub { .. } => {
-                self.cancel_in_flight();
-                Effect::Closed
+            Screen::OpdsSettings { .. } => {
+                if self.catalog.is_some() {
+                    self.screen = Screen::Catalog { focus: 0 };
+                    Effect::Redraw
+                } else {
+                    self.cancel_in_flight();
+                    Effect::Closed
+                }
             }
-            Screen::Settings { .. }
-            | Screen::SyncPickBook { .. }
-            | Screen::ServerInput { .. }
-            | Screen::ServerConfirm { .. } => {
-                self.screen = Screen::Hub { focus: 0 };
+            Screen::OpdsUrlInput { .. } | Screen::OpdsUrlConfirm { .. } => {
+                self.screen = Screen::OpdsSettings { focus: 0 };
                 Effect::Redraw
             }
-            Screen::AuthUser { .. } | Screen::AuthPass { .. } | Screen::AuthConfirm { .. } => {
-                self.screen = if config.origin.is_some() {
-                    Screen::Settings { focus: 0 }
+            Screen::SyncSettings { .. } => {
+                if config.sync_origin.is_some()
+                    && self.context.active_book.is_none()
+                    && !self.context.library_epubs.is_empty()
+                {
+                    self.screen = Screen::SyncPickBook {
+                        books: self.context.library_epubs.clone(),
+                        focus: 0,
+                    };
+                    Effect::Redraw
                 } else {
-                    Screen::Hub { focus: 0 }
+                    self.cancel_in_flight();
+                    Effect::Closed
+                }
+            }
+            Screen::SyncServerInput { after, .. } | Screen::SyncServerConfirm { after, .. } => {
+                let after = after.clone();
+                self.screen = Screen::SyncSettings { focus: 0, after };
+                Effect::Redraw
+            }
+            Screen::BookOrbitPresetInput {
+                return_to, after, ..
+            }
+            | Screen::BookOrbitPresetConfirm {
+                return_to, after, ..
+            } => {
+                let return_to = *return_to;
+                let after = after.clone();
+                self.screen = match return_to {
+                    PresetReturn::OpdsSettings => Screen::OpdsSettings { focus: 0 },
+                    PresetReturn::SyncSettings => Screen::SyncSettings { focus: 0, after },
+                };
+                Effect::Redraw
+            }
+            Screen::AuthUser { service, .. }
+            | Screen::AuthPass { service, .. }
+            | Screen::AuthConfirm { service, .. } => {
+                self.screen = match service {
+                    AuthService::Opds => Screen::OpdsSettings { focus: 0 },
+                    AuthService::KoReader => Screen::SyncSettings {
+                        focus: 0,
+                        after: PendingTarget::None,
+                    },
                 };
                 Effect::Redraw
             }
@@ -528,60 +717,128 @@ impl BookOrbitPanel {
                     && session.go_back()
                 {
                     self.screen = Screen::Catalog { focus: 0 };
+                    Effect::Redraw
                 } else {
-                    self.screen = Screen::Hub { focus: 0 };
+                    self.cancel_in_flight();
+                    Effect::Closed
                 }
-                Effect::Redraw
             }
             Screen::CatalogSearch { .. } | Screen::DownloadPrompt { .. } => {
                 self.screen = if self.catalog.is_some() {
                     Screen::Catalog { focus: 0 }
                 } else {
-                    Screen::Hub { focus: 0 }
+                    Screen::OpdsSettings { focus: 0 }
                 };
                 Effect::Redraw
             }
-            Screen::SyncReview { .. } => {
+            Screen::SyncPickBook { .. } => {
+                self.cancel_in_flight();
+                Effect::Closed
+            }
+            Screen::SyncReview { .. } | Screen::SyncUndo { .. } => {
                 self.send_sync_command(SyncCommand::Keep);
                 self.worker = None;
-                self.screen = Screen::Hub { focus: 0 };
-                Effect::Redraw
+                if self.context.active_book.is_none() && !self.context.library_epubs.is_empty() {
+                    self.screen = Screen::SyncPickBook {
+                        books: self.context.library_epubs.clone(),
+                        focus: 0,
+                    };
+                    Effect::Redraw
+                } else {
+                    Effect::Closed
+                }
             }
             Screen::SyncConfirmPush { summary, .. } => {
                 let summary = summary.clone();
                 self.screen = Screen::SyncReview { summary, focus: 0 };
                 Effect::Redraw
             }
-            Screen::SyncUndo { .. } => {
-                self.send_sync_command(SyncCommand::Keep);
-                self.worker = None;
-                self.screen = Screen::Hub { focus: 0 };
-                Effect::Redraw
-            }
-            Screen::Note { next, .. } => {
-                self.screen = match next {
-                    NoteNext::Hub => Screen::Hub { focus: 0 },
-                    NoteNext::Settings => Screen::Settings { focus: 0 },
-                    NoteNext::Catalog if self.catalog.is_some() => Screen::Catalog { focus: 0 },
-                    NoteNext::Catalog => Screen::Hub { focus: 0 },
-                    NoteNext::ServerInput(value) => Screen::ServerInput {
-                        field: TextField::new(value.clone(), false, 256),
+            Screen::Note { next, .. } => match next {
+                NoteNext::Close => {
+                    self.cancel_in_flight();
+                    Effect::Closed
+                }
+                NoteNext::OpdsSettings => {
+                    self.screen = Screen::OpdsSettings { focus: 0 };
+                    Effect::Redraw
+                }
+                NoteNext::SyncSettings => {
+                    self.screen = Screen::SyncSettings {
                         focus: 0,
                         after: PendingTarget::None,
-                    },
-                };
-                Effect::Redraw
-            }
+                    };
+                    Effect::Redraw
+                }
+                NoteNext::SyncPickBook => {
+                    if !self.context.library_epubs.is_empty() {
+                        self.screen = Screen::SyncPickBook {
+                            books: self.context.library_epubs.clone(),
+                            focus: 0,
+                        };
+                    } else {
+                        self.screen = Screen::SyncSettings {
+                            focus: 0,
+                            after: PendingTarget::None,
+                        };
+                    }
+                    Effect::Redraw
+                }
+                NoteNext::Catalog => {
+                    self.screen = if self.catalog.is_some() {
+                        Screen::Catalog { focus: 0 }
+                    } else {
+                        Screen::OpdsSettings { focus: 0 }
+                    };
+                    Effect::Redraw
+                }
+                NoteNext::OpdsUrlInput(value) => {
+                    self.screen = Screen::OpdsUrlInput {
+                        field: TextField::new(value.clone(), false, MAX_URL),
+                        focus: 0,
+                    };
+                    Effect::Redraw
+                }
+                NoteNext::SyncServerInput {
+                    value,
+                    service,
+                    after,
+                } => {
+                    self.screen = Screen::SyncServerInput {
+                        field: TextField::new(value.clone(), false, 512),
+                        service: *service,
+                        focus: 0,
+                        after: after.clone(),
+                    };
+                    Effect::Redraw
+                }
+                NoteNext::BookOrbitPresetInput {
+                    value,
+                    return_to,
+                    after,
+                } => {
+                    self.screen = Screen::BookOrbitPresetInput {
+                        field: TextField::new(value.clone(), false, 512),
+                        focus: 0,
+                        return_to: *return_to,
+                        after: after.clone(),
+                    };
+                    Effect::Redraw
+                }
+            },
             Screen::Busy { .. } => Effect::None,
         }
     }
 
     fn current_focus(&self) -> usize {
         match &self.screen {
-            Screen::Hub { focus }
-            | Screen::Settings { focus }
-            | Screen::ServerInput { focus, .. }
-            | Screen::ServerConfirm { focus, .. }
+            Screen::OpdsSettings { focus }
+            | Screen::OpdsUrlInput { focus, .. }
+            | Screen::OpdsUrlConfirm { focus, .. }
+            | Screen::SyncSettings { focus, .. }
+            | Screen::SyncServerInput { focus, .. }
+            | Screen::SyncServerConfirm { focus, .. }
+            | Screen::BookOrbitPresetInput { focus, .. }
+            | Screen::BookOrbitPresetConfirm { focus, .. }
             | Screen::AuthUser { focus, .. }
             | Screen::AuthPass { focus, .. }
             | Screen::AuthConfirm { focus, .. }
@@ -598,10 +855,14 @@ impl BookOrbitPanel {
 
     fn set_focus(&mut self, value: usize) {
         match &mut self.screen {
-            Screen::Hub { focus }
-            | Screen::Settings { focus }
-            | Screen::ServerInput { focus, .. }
-            | Screen::ServerConfirm { focus, .. }
+            Screen::OpdsSettings { focus }
+            | Screen::OpdsUrlInput { focus, .. }
+            | Screen::OpdsUrlConfirm { focus, .. }
+            | Screen::SyncSettings { focus, .. }
+            | Screen::SyncServerInput { focus, .. }
+            | Screen::SyncServerConfirm { focus, .. }
+            | Screen::BookOrbitPresetInput { focus, .. }
+            | Screen::BookOrbitPresetConfirm { focus, .. }
             | Screen::AuthUser { focus, .. }
             | Screen::AuthPass { focus, .. }
             | Screen::AuthConfirm { focus, .. }
@@ -622,20 +883,75 @@ impl BookOrbitPanel {
 
     fn submit_text_field(&mut self) -> Effect {
         match &self.screen {
-            Screen::ServerInput { field, after, .. } => {
+            Screen::OpdsUrlInput { field, .. } => {
                 let raw = field.value().trim().to_owned();
+                if let Some(url) = config::normalize_opds_url(&raw) {
+                    self.screen = Screen::OpdsUrlConfirm { url, focus: 0 };
+                } else {
+                    self.screen = Screen::Note {
+                        title: "Check OPDS URL".into(),
+                        message: "Use an https:// feed URL or http://127.0.0.1:port/….".into(),
+                        next: NoteNext::OpdsUrlInput(raw),
+                    };
+                }
+                Effect::Redraw
+            }
+            Screen::SyncServerInput {
+                field,
+                service,
+                after,
+                ..
+            } => {
+                let raw = field.value().trim().to_owned();
+                let service = *service;
                 let after = after.clone();
                 if let Some(origin) = config::normalize_origin(&raw) {
-                    self.screen = Screen::ServerConfirm {
+                    self.screen = Screen::SyncServerConfirm {
                         origin,
+                        service,
                         focus: 0,
                         after,
                     };
                 } else {
                     self.screen = Screen::Note {
-                        title: "Check server address".into(),
+                        title: "Check sync server".into(),
                         message: "Use bare https://host[:port] or http://127.0.0.1:port.".into(),
-                        next: NoteNext::ServerInput(raw),
+                        next: NoteNext::SyncServerInput {
+                            value: raw,
+                            service,
+                            after,
+                        },
+                    };
+                }
+                Effect::Redraw
+            }
+            Screen::BookOrbitPresetInput {
+                field,
+                return_to,
+                after,
+                ..
+            } => {
+                let raw = field.value().trim().to_owned();
+                let return_to = *return_to;
+                let after = after.clone();
+                if let Some(origin) = config::normalize_origin(&raw)
+                    && config::bookorbit_opds_url(&origin).is_some()
+                {
+                    self.screen = Screen::BookOrbitPresetConfirm {
+                        origin,
+                        focus: 0,
+                        return_to,
+                        after,
+                    };
+                } else {
+                    self.screen = Screen::Note {
+                        title: "Check BookOrbit address".into(),
+                        message: "Use bare https://host[:port] or http://127.0.0.1:port.".into(),
+                        next: NoteNext::BookOrbitPresetInput {
+                            value: raw,
+                            return_to,
+                            after,
+                        },
                     };
                 }
                 Effect::Redraw
@@ -653,7 +969,10 @@ impl BookOrbitPanel {
                     self.screen = Screen::Note {
                         title: "Username required".into(),
                         message: "Enter a valid username for this service.".into(),
-                        next: NoteNext::Settings,
+                        next: match service {
+                            AuthService::Opds => NoteNext::OpdsSettings,
+                            AuthService::KoReader => NoteNext::SyncSettings,
+                        },
                     };
                 } else {
                     self.screen = Screen::AuthPass {
@@ -681,7 +1000,10 @@ impl BookOrbitPanel {
                     self.screen = Screen::Note {
                         title: "Password required".into(),
                         message: "Enter the password for this service.".into(),
-                        next: NoteNext::Settings,
+                        next: match service {
+                            AuthService::Opds => NoteNext::OpdsSettings,
+                            AuthService::KoReader => NoteNext::SyncSettings,
+                        },
                     };
                 } else {
                     self.screen = Screen::AuthConfirm {
@@ -709,9 +1031,11 @@ impl BookOrbitPanel {
 
     fn activate(&mut self, index: usize, config: &mut SessionConfig) -> Effect {
         match &self.screen {
-            Screen::Hub { .. } => self.activate_hub(index, config),
-            Screen::Settings { .. } => self.activate_settings(index, config),
-            Screen::ServerInput { .. }
+            Screen::OpdsSettings { .. } => self.activate_opds_settings(index, config),
+            Screen::SyncSettings { .. } => self.activate_sync_settings(index, config),
+            Screen::OpdsUrlInput { .. }
+            | Screen::SyncServerInput { .. }
+            | Screen::BookOrbitPresetInput { .. }
             | Screen::AuthUser { .. }
             | Screen::AuthPass { .. }
             | Screen::CatalogSearch { .. } => {
@@ -721,32 +1045,136 @@ impl BookOrbitPanel {
                     self.go_back(config)
                 }
             }
-            Screen::ServerConfirm { origin, after, .. } => {
+            Screen::OpdsUrlConfirm { url, .. } => {
+                let url = url.clone();
+                match index {
+                    0 => {
+                        if let Some(dir) = config.settings_dir() {
+                            if let Err(error) = config::save_opds_url(dir, &url) {
+                                eprintln!("sinopia: could not save opds.url: {error}");
+                                self.screen = Screen::Note {
+                                    title: "OPDS URL not saved".into(),
+                                    message: "Could not write opds.url in settings.".into(),
+                                    next: NoteNext::OpdsSettings,
+                                };
+                                return Effect::Redraw;
+                            }
+                            config.set_opds(url, true);
+                        } else {
+                            config.set_opds(url, false);
+                        }
+                        self.catalog = None;
+                        self.screen = Screen::OpdsSettings { focus: 0 };
+                        Effect::Redraw
+                    }
+                    1 => {
+                        config.set_opds(url, false);
+                        self.catalog = None;
+                        self.screen = Screen::OpdsSettings { focus: 0 };
+                        Effect::Redraw
+                    }
+                    _ => self.go_back(config),
+                }
+            }
+            Screen::SyncServerConfirm {
+                origin,
+                service,
+                after,
+                ..
+            } => {
                 let origin = origin.clone();
+                let service = *service;
                 let after = after.clone();
                 match index {
                     0 => {
                         if let Some(dir) = config.settings_dir() {
-                            if let Err(error) = config::save_origin(dir, &origin) {
-                                eprintln!("sinopia: could not save bookorbit.origin: {error}");
+                            if let Err(error) = config::save_sync_config(dir, &origin, service) {
+                                eprintln!("sinopia: could not save koreader-sync.conf: {error}");
                                 self.screen = Screen::Note {
-                                    title: "Server not saved".into(),
-                                    message: "Could not write bookorbit.origin in settings.".into(),
-                                    next: NoteNext::Hub,
+                                    title: "Sync server not saved".into(),
+                                    message: "Could not write koreader-sync.conf in settings."
+                                        .into(),
+                                    next: NoteNext::SyncSettings,
                                 };
                                 return Effect::Redraw;
                             }
-                            config.set_server(origin, true);
+                            config.set_sync(origin, service, true);
                         } else {
-                            config.set_server(origin, false);
+                            config.set_sync(origin, service, false);
                         }
-                        self.catalog = None;
-                        self.finish_pending(after, config)
+                        self.finish_sync_pending(after, config)
                     }
                     1 => {
-                        config.set_server(origin, false);
+                        config.set_sync(origin, service, false);
+                        self.finish_sync_pending(after, config)
+                    }
+                    _ => self.go_back(config),
+                }
+            }
+            Screen::BookOrbitPresetConfirm {
+                origin,
+                return_to,
+                after,
+                ..
+            } => {
+                let origin = origin.clone();
+                let return_to = *return_to;
+                let after = after.clone();
+                match index {
+                    0 => {
+                        let Some(opds) = config::bookorbit_opds_url(&origin) else {
+                            self.screen = Screen::Note {
+                                title: "Check BookOrbit address".into(),
+                                message: "Server address is too long for BookOrbit paths.".into(),
+                                next: match return_to {
+                                    PresetReturn::OpdsSettings => NoteNext::OpdsSettings,
+                                    PresetReturn::SyncSettings => NoteNext::SyncSettings,
+                                },
+                            };
+                            return Effect::Redraw;
+                        };
+                        if let Some(dir) = config.settings_dir() {
+                            if let Err(error) = config::save_opds_url(dir, &opds) {
+                                eprintln!("sinopia: could not save opds.url: {error}");
+                                self.screen = Screen::Note {
+                                    title: "BookOrbit not saved".into(),
+                                    message: "Could not write opds.url in settings.".into(),
+                                    next: match return_to {
+                                        PresetReturn::OpdsSettings => NoteNext::OpdsSettings,
+                                        PresetReturn::SyncSettings => NoteNext::SyncSettings,
+                                    },
+                                };
+                                return Effect::Redraw;
+                            }
+                            if let Err(error) =
+                                config::save_sync_config(dir, &origin, Service::BookOrbit)
+                            {
+                                eprintln!("sinopia: could not save koreader-sync.conf: {error}");
+                                config.set_opds(opds, true);
+                                self.catalog = None;
+                                self.screen = Screen::Note {
+                                    title: "Sync server not saved".into(),
+                                    message:
+                                        "Saved OPDS URL, but could not write koreader-sync.conf."
+                                            .into(),
+                                    next: match return_to {
+                                        PresetReturn::OpdsSettings => NoteNext::OpdsSettings,
+                                        PresetReturn::SyncSettings => NoteNext::SyncSettings,
+                                    },
+                                };
+                                return Effect::Redraw;
+                            }
+                            config.apply_bookorbit_preset(origin, true);
+                        } else {
+                            config.apply_bookorbit_preset(origin, false);
+                        }
                         self.catalog = None;
-                        self.finish_pending(after, config)
+                        self.finish_preset_pending(return_to, after, config)
+                    }
+                    1 => {
+                        config.apply_bookorbit_preset(origin, false);
+                        self.catalog = None;
+                        self.finish_preset_pending(return_to, after, config)
                     }
                     _ => self.go_back(config),
                 }
@@ -788,8 +1216,15 @@ impl BookOrbitPanel {
                 if let Some(book) = books.get(index).cloned() {
                     self.start_sync_flow(book, config);
                     Effect::Redraw
+                } else if index == books.len() {
+                    self.screen = Screen::SyncSettings {
+                        focus: 0,
+                        after: PendingTarget::None,
+                    };
+                    Effect::Redraw
                 } else {
-                    self.go_back(config)
+                    self.cancel_in_flight();
+                    Effect::Closed
                 }
             }
             Screen::SyncReview { summary, .. } => {
@@ -803,7 +1238,7 @@ impl BookOrbitPanel {
                         self.screen = Screen::Note {
                             title: "KOReader sync".into(),
                             message: "Kept both positions unchanged.".into(),
-                            next: NoteNext::Hub,
+                            next: self.sync_done_next(),
                         };
                         Effect::Redraw
                     }
@@ -831,7 +1266,7 @@ impl BookOrbitPanel {
                 if index == 1 {
                     self.send_sync_command(SyncCommand::Apply(choice));
                     self.screen = Screen::Busy {
-                        title: "Updating BookOrbit…".into(),
+                        title: "Updating remote sync…".into(),
                         message: "Rechecking server and pushing local position.".into(),
                     };
                     Effect::Redraw
@@ -854,7 +1289,7 @@ impl BookOrbitPanel {
                     self.screen = Screen::Note {
                         title: "KOReader sync".into(),
                         message: "Saved the remote position locally.".into(),
-                        next: NoteNext::Hub,
+                        next: self.sync_done_next(),
                     };
                     Effect::Redraw
                 }
@@ -864,40 +1299,39 @@ impl BookOrbitPanel {
         }
     }
 
-    fn hub_actions(&self, config: &SessionConfig) -> Vec<HubAction> {
-        if config.origin.is_none() {
-            return vec![HubAction::SetupServer, HubAction::Close];
+    fn opds_settings_actions(&self, config: &SessionConfig) -> Vec<OpdsSettingsAction> {
+        if config.opds_url.is_none() {
+            return vec![
+                OpdsSettingsAction::EditUrl,
+                OpdsSettingsAction::BookOrbitPreset,
+                OpdsSettingsAction::BackOrClose,
+            ];
         }
-        let mut actions = Vec::new();
-        if self.context.library_dir.is_some() {
-            actions.push(HubAction::BrowseCatalog);
+        let mut actions = vec![
+            OpdsSettingsAction::BrowseCatalog,
+            if config.opds_auth.is_some() {
+                OpdsSettingsAction::SignOutOpds
+            } else {
+                OpdsSettingsAction::SignInOpds
+            },
+            OpdsSettingsAction::EditUrl,
+        ];
+        if (!config.opds_remembered || config.opds_from_legacy) && config.settings_dir().is_some() {
+            actions.push(OpdsSettingsAction::RememberUrl);
         }
-        if let Some(book) = &self.context.active_book {
-            actions.push(HubAction::SyncBook(book.clone()));
-        }
-        if self.context.library_dir.is_some() {
-            actions.push(HubAction::PickSyncBook);
-        }
-        actions.push(HubAction::Settings);
-        actions.push(HubAction::Close);
+        actions.push(OpdsSettingsAction::ForgetUrl);
+        actions.push(OpdsSettingsAction::BookOrbitPreset);
+        actions.push(OpdsSettingsAction::BackOrClose);
         actions
     }
 
-    fn activate_hub(&mut self, index: usize, config: &mut SessionConfig) -> Effect {
-        let actions = self.hub_actions(config);
-        let Some(action) = actions.get(index).cloned() else {
+    fn activate_opds_settings(&mut self, index: usize, config: &mut SessionConfig) -> Effect {
+        let actions = self.opds_settings_actions(config);
+        let Some(action) = actions.get(index).copied() else {
             return Effect::None;
         };
         match action {
-            HubAction::SetupServer => {
-                self.screen = Screen::ServerInput {
-                    field: TextField::new("", false, 256),
-                    focus: 0,
-                    after: PendingTarget::None,
-                };
-                Effect::Redraw
-            }
-            HubAction::BrowseCatalog => {
+            OpdsSettingsAction::BrowseCatalog => {
                 if self.catalog.is_some() {
                     self.screen = Screen::Catalog { focus: 0 };
                 } else {
@@ -905,67 +1339,7 @@ impl BookOrbitPanel {
                 }
                 Effect::Redraw
             }
-            HubAction::SyncBook(book) => {
-                self.start_sync_flow(book, config);
-                Effect::Redraw
-            }
-            HubAction::PickSyncBook => {
-                if self.context.library_epubs.is_empty() {
-                    self.screen = Screen::Note {
-                        title: "No local EPUBs".into(),
-                        message: "Download or add an EPUB to your library folder first.".into(),
-                        next: NoteNext::Hub,
-                    };
-                } else {
-                    self.screen = Screen::SyncPickBook {
-                        books: self.context.library_epubs.clone(),
-                        focus: 0,
-                    };
-                }
-                Effect::Redraw
-            }
-            HubAction::Settings => {
-                self.screen = Screen::Settings { focus: 0 };
-                Effect::Redraw
-            }
-            HubAction::Close => {
-                self.cancel_in_flight();
-                Effect::Closed
-            }
-        }
-    }
-
-    fn settings_actions(&self, config: &SessionConfig) -> Vec<SettingsAction> {
-        let mut actions = vec![
-            if config.opds.is_some() {
-                SettingsAction::SignOutOpds
-            } else {
-                SettingsAction::SignInOpds
-            },
-            if config.sync.is_some() {
-                SettingsAction::SignOutSync
-            } else {
-                SettingsAction::SignInSync
-            },
-            SettingsAction::ChangeServer,
-        ];
-        if !config.remembered && config.origin.is_some() && config.settings_dir().is_some() {
-            actions.push(SettingsAction::RememberServer);
-        }
-        if config.origin.is_some() {
-            actions.push(SettingsAction::ForgetServer);
-        }
-        actions.push(SettingsAction::Back);
-        actions
-    }
-
-    fn activate_settings(&mut self, index: usize, config: &mut SessionConfig) -> Effect {
-        let actions = self.settings_actions(config);
-        let Some(action) = actions.get(index).copied() else {
-            return Effect::None;
-        };
-        match action {
-            SettingsAction::SignInOpds => {
+            OpdsSettingsAction::SignInOpds => {
                 self.screen = Screen::AuthUser {
                     service: AuthService::Opds,
                     field: TextField::new("", false, 256),
@@ -974,99 +1348,288 @@ impl BookOrbitPanel {
                 };
                 Effect::Redraw
             }
-            SettingsAction::SignOutOpds => {
+            OpdsSettingsAction::SignOutOpds => {
                 config.sign_out_opds();
                 self.catalog = None;
                 self.screen = Screen::Note {
                     title: "OPDS signed out".into(),
                     message: "Cleared in-memory OPDS credentials.".into(),
-                    next: NoteNext::Settings,
+                    next: NoteNext::OpdsSettings,
                 };
                 Effect::Redraw
             }
-            SettingsAction::SignInSync => {
-                self.screen = Screen::AuthUser {
-                    service: AuthService::KoReader,
-                    field: TextField::new("", false, 256),
+            OpdsSettingsAction::EditUrl => {
+                let current = config.opds_url.clone().unwrap_or_default();
+                self.screen = Screen::OpdsUrlInput {
+                    field: TextField::new(current, false, MAX_URL),
                     focus: 0,
-                    after: PendingTarget::None,
                 };
                 Effect::Redraw
             }
-            SettingsAction::SignOutSync => {
-                config.sign_out_sync();
-                self.screen = Screen::Note {
-                    title: "KOReader signed out".into(),
-                    message: "Cleared in-memory KOReader credentials.".into(),
-                    next: NoteNext::Settings,
-                };
-                Effect::Redraw
-            }
-            SettingsAction::ChangeServer => {
-                let current = config.origin.clone().unwrap_or_default();
-                self.screen = Screen::ServerInput {
-                    field: TextField::new(current, false, 256),
-                    focus: 0,
-                    after: PendingTarget::None,
-                };
-                Effect::Redraw
-            }
-            SettingsAction::RememberServer => {
-                if let (Some(dir), Some(origin)) = (config.settings_dir(), config.origin.clone()) {
-                    match config::save_origin(dir, &origin) {
+            OpdsSettingsAction::RememberUrl => {
+                if let (Some(dir), Some(url)) = (config.settings_dir(), config.opds_url.clone()) {
+                    match config::save_opds_url(dir, &url) {
                         Ok(_) => {
-                            config.remembered = true;
+                            config.opds_remembered = true;
+                            config.opds_from_legacy = false;
                             self.screen = Screen::Note {
-                                title: "Server remembered".into(),
-                                message: "Saved server origin in bookorbit.origin.".into(),
-                                next: NoteNext::Settings,
+                                title: "OPDS URL saved".into(),
+                                message: "Saved OPDS feed URL in opds.url.".into(),
+                                next: NoteNext::OpdsSettings,
                             };
                         }
                         Err(_) => {
                             self.screen = Screen::Note {
-                                title: "Server unchanged".into(),
-                                message: "Could not save bookorbit.origin.".into(),
-                                next: NoteNext::Settings,
+                                title: "OPDS URL unchanged".into(),
+                                message: "Could not save opds.url.".into(),
+                                next: NoteNext::OpdsSettings,
                             };
                         }
                     }
                 }
                 Effect::Redraw
             }
-            SettingsAction::ForgetServer => {
-                let failed = config
-                    .settings_dir()
-                    .is_some_and(|dir| config::forget_origin(dir).is_err());
-                config.clear_server();
+            OpdsSettingsAction::ForgetUrl => {
+                let mut failed = false;
+                if let Some(dir) = config.settings_dir().map(PathBuf::from) {
+                    if config::forget_opds_url(&dir).is_err() {
+                        failed = true;
+                    }
+                    if config.opds_from_legacy {
+                        if config.sync_from_legacy
+                            && config.sync_remembered
+                            && let Some(origin) = config.sync_origin.clone()
+                        {
+                            if config::save_sync_config(&dir, &origin, config.sync_service).is_ok()
+                            {
+                                config.sync_from_legacy = false;
+                            } else {
+                                failed = true;
+                            }
+                        }
+                        if !failed && config::forget_legacy_bookorbit_origin(&dir).is_err() {
+                            failed = true;
+                        }
+                    }
+                }
+                config.clear_opds();
                 self.catalog = None;
+                self.screen = Screen::Note {
+                    title: if failed {
+                        "OPDS cleared"
+                    } else {
+                        "OPDS URL forgotten"
+                    }
+                    .into(),
+                    message: if failed {
+                        "Cleared session OPDS settings, but could not remove saved file."
+                    } else {
+                        "Removed saved OPDS URL and cleared in-memory OPDS login."
+                    }
+                    .into(),
+                    next: NoteNext::OpdsSettings,
+                };
+                Effect::Redraw
+            }
+            OpdsSettingsAction::BookOrbitPreset => {
+                self.screen = Screen::BookOrbitPresetInput {
+                    field: TextField::new("", false, 512),
+                    focus: 0,
+                    return_to: PresetReturn::OpdsSettings,
+                    after: PendingTarget::None,
+                };
+                Effect::Redraw
+            }
+            OpdsSettingsAction::BackOrClose => self.go_back(config),
+        }
+    }
+
+    fn sync_settings_actions(&self, config: &SessionConfig) -> Vec<SyncSettingsAction> {
+        if config.sync_origin.is_none() {
+            return vec![
+                SyncSettingsAction::EditServer,
+                SyncSettingsAction::ToggleMode,
+                SyncSettingsAction::BookOrbitPreset,
+                SyncSettingsAction::BackOrClose,
+            ];
+        }
+        let mut actions = Vec::new();
+        if let Some(book) = &self.context.active_book {
+            actions.push(SyncSettingsAction::SyncBook(book.clone()));
+        } else if !self.context.library_epubs.is_empty() {
+            actions.push(SyncSettingsAction::PickBook);
+        }
+        actions.push(if config.sync_auth.is_some() {
+            SyncSettingsAction::SignOutSync
+        } else {
+            SyncSettingsAction::SignInSync
+        });
+        actions.push(SyncSettingsAction::ToggleMode);
+        actions.push(SyncSettingsAction::EditServer);
+        if (!config.sync_remembered || config.sync_from_legacy) && config.settings_dir().is_some() {
+            actions.push(SyncSettingsAction::RememberServer);
+        }
+        actions.push(SyncSettingsAction::ForgetServer);
+        actions.push(SyncSettingsAction::BookOrbitPreset);
+        actions.push(SyncSettingsAction::BackOrClose);
+        actions
+    }
+
+    fn activate_sync_settings(&mut self, index: usize, config: &mut SessionConfig) -> Effect {
+        let after = match &self.screen {
+            Screen::SyncSettings { after, .. } => after.clone(),
+            _ => PendingTarget::None,
+        };
+        let actions = self.sync_settings_actions(config);
+        let Some(action) = actions.get(index).cloned() else {
+            return Effect::None;
+        };
+        match action {
+            SyncSettingsAction::SyncBook(book) => {
+                self.start_sync_flow(book, config);
+                Effect::Redraw
+            }
+            SyncSettingsAction::PickBook => {
+                self.screen = Screen::SyncPickBook {
+                    books: self.context.library_epubs.clone(),
+                    focus: 0,
+                };
+                Effect::Redraw
+            }
+            SyncSettingsAction::SignInSync => {
+                self.screen = Screen::AuthUser {
+                    service: AuthService::KoReader,
+                    field: TextField::new("", false, 256),
+                    focus: 0,
+                    after,
+                };
+                Effect::Redraw
+            }
+            SyncSettingsAction::SignOutSync => {
+                config.sign_out_sync();
+                self.screen = Screen::Note {
+                    title: "KOReader signed out".into(),
+                    message: "Cleared in-memory KOReader credentials.".into(),
+                    next: NoteNext::SyncSettings,
+                };
+                Effect::Redraw
+            }
+            SyncSettingsAction::ToggleMode => {
+                let next_service = config::other_service(config.sync_service);
+                if let (Some(dir), Some(origin)) =
+                    (config.settings_dir(), config.sync_origin.clone())
+                    && config.sync_remembered
+                {
+                    if config::save_sync_config(dir, &origin, next_service).is_ok() {
+                        config.set_sync(origin, next_service, true);
+                    } else {
+                        self.screen = Screen::Note {
+                            title: "Mode unchanged".into(),
+                            message: "Could not update koreader-sync.conf.".into(),
+                            next: NoteNext::SyncSettings,
+                        };
+                        return Effect::Redraw;
+                    }
+                } else {
+                    config.set_sync_service(next_service);
+                }
+                Effect::Redraw
+            }
+            SyncSettingsAction::EditServer => {
+                let current = config.sync_origin.clone().unwrap_or_default();
+                self.screen = Screen::SyncServerInput {
+                    field: TextField::new(current, false, 512),
+                    service: config.sync_service,
+                    focus: 0,
+                    after,
+                };
+                Effect::Redraw
+            }
+            SyncSettingsAction::RememberServer => {
+                if let (Some(dir), Some(origin)) =
+                    (config.settings_dir(), config.sync_origin.clone())
+                {
+                    match config::save_sync_config(dir, &origin, config.sync_service) {
+                        Ok(_) => {
+                            config.sync_remembered = true;
+                            config.sync_from_legacy = false;
+                            self.screen = Screen::Note {
+                                title: "Sync server saved".into(),
+                                message: "Saved sync server in koreader-sync.conf.".into(),
+                                next: NoteNext::SyncSettings,
+                            };
+                        }
+                        Err(_) => {
+                            self.screen = Screen::Note {
+                                title: "Sync server unchanged".into(),
+                                message: "Could not save koreader-sync.conf.".into(),
+                                next: NoteNext::SyncSettings,
+                            };
+                        }
+                    }
+                }
+                Effect::Redraw
+            }
+            SyncSettingsAction::ForgetServer => {
+                let mut failed = false;
+                if let Some(dir) = config.settings_dir().map(PathBuf::from) {
+                    if config::forget_sync_config(&dir).is_err() {
+                        failed = true;
+                    }
+                    if config.sync_from_legacy {
+                        if config.opds_from_legacy
+                            && config.opds_remembered
+                            && let Some(url) = config.opds_url.clone()
+                        {
+                            if config::save_opds_url(&dir, &url).is_ok() {
+                                config.opds_from_legacy = false;
+                            } else {
+                                failed = true;
+                            }
+                        }
+                        if !failed && config::forget_legacy_bookorbit_origin(&dir).is_err() {
+                            failed = true;
+                        }
+                    }
+                }
+                config.clear_sync();
                 self.screen = Screen::Note {
                     title: if failed {
                         "Signed out"
                     } else {
-                        "Server forgotten"
+                        "Sync server forgotten"
                     }
                     .into(),
                     message: if failed {
-                        "Cleared session logins, but could not remove bookorbit.origin."
+                        "Cleared session login, but could not remove saved sync config."
                     } else {
-                        "Removed saved server origin and cleared in-memory logins."
+                        "Removed saved sync server and cleared in-memory login."
                     }
                     .into(),
-                    next: NoteNext::Hub,
+                    next: NoteNext::SyncSettings,
                 };
                 Effect::Redraw
             }
-            SettingsAction::Back => {
-                self.screen = Screen::Hub { focus: 0 };
+            SyncSettingsAction::BookOrbitPreset => {
+                self.screen = Screen::BookOrbitPresetInput {
+                    field: TextField::new("", false, 512),
+                    focus: 0,
+                    return_to: PresetReturn::SyncSettings,
+                    after,
+                };
                 Effect::Redraw
             }
+            SyncSettingsAction::BackOrClose => self.go_back(config),
         }
     }
 
-    fn finish_pending(&mut self, after: PendingTarget, config: &SessionConfig) -> Effect {
+    fn finish_sync_pending(&mut self, after: PendingTarget, config: &SessionConfig) -> Effect {
         match after {
             PendingTarget::None => {
-                self.screen = Screen::Settings { focus: 0 };
+                self.screen = Screen::SyncSettings {
+                    focus: 0,
+                    after: PendingTarget::None,
+                };
                 Effect::Redraw
             }
             PendingTarget::StartSync(book) => {
@@ -1076,16 +1639,39 @@ impl BookOrbitPanel {
         }
     }
 
+    fn finish_preset_pending(
+        &mut self,
+        return_to: PresetReturn,
+        after: PendingTarget,
+        config: &SessionConfig,
+    ) -> Effect {
+        match after {
+            PendingTarget::StartSync(book) => {
+                self.start_sync_flow(book, config);
+                Effect::Redraw
+            }
+            PendingTarget::None => {
+                self.screen = match return_to {
+                    PresetReturn::OpdsSettings => Screen::OpdsSettings { focus: 0 },
+                    PresetReturn::SyncSettings => Screen::SyncSettings {
+                        focus: 0,
+                        after: PendingTarget::None,
+                    },
+                };
+                Effect::Redraw
+            }
+        }
+    }
+
     fn start_sync_flow(&mut self, book: SyncCandidate, config: &SessionConfig) {
-        if config.origin.is_none() {
-            self.screen = Screen::ServerInput {
-                field: TextField::new("", false, 256),
+        if config.sync_origin.is_none() {
+            self.screen = Screen::SyncSettings {
                 focus: 0,
                 after: PendingTarget::StartSync(book),
             };
             return;
         }
-        if config.sync.is_none() {
+        if config.sync_auth.is_none() {
             self.screen = Screen::AuthUser {
                 service: AuthService::KoReader,
                 field: TextField::new("", false, 256),
@@ -1098,19 +1684,20 @@ impl BookOrbitPanel {
             self.screen = Screen::Note {
                 title: "Progress unavailable".into(),
                 message: "Cannot locate desktop progress directory.".into(),
-                next: NoteNext::Hub,
+                next: NoteNext::SyncSettings,
             };
             return;
         };
-        let origin = config.origin.clone().unwrap();
-        let credentials = config.sync.clone().unwrap();
+        let origin = config.sync_origin.clone().unwrap();
+        let credentials = config.sync_auth.clone().unwrap();
         let device_id = config.device_id();
-        let service = self.sync_service;
+        let service = config.sync_service;
         let cancel = Cancellation::default();
         let (tx_event, rx_event) = mpsc::channel();
         let (tx_cmd, rx_cmd) = mpsc::channel();
         let worker_cancel = cancel.clone();
         let title = book.title.clone();
+        self.active_sync_title = Some(title.clone());
         let path = book.path;
         thread::spawn(move || {
             sync::run_review_worker(
@@ -1135,7 +1722,7 @@ impl BookOrbitPanel {
         });
         self.screen = Screen::Busy {
             title: "Checking KOReader sync…".into(),
-            message: "Connecting to BookOrbit…".into(),
+            message: format!("Connecting to {}…", config::mode_label(service)),
         };
     }
 
@@ -1147,46 +1734,53 @@ impl BookOrbitPanel {
         after: PendingTarget,
         config: &SessionConfig,
     ) {
-        let Some(origin) = config.origin.clone() else {
-            self.screen = Screen::Hub { focus: 0 };
-            return;
-        };
         let cancel = Cancellation::default();
         let worker_cancel = cancel.clone();
-        let sync_service = self.sync_service;
         let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let reply = match service {
-                AuthService::Opds => {
+        match service {
+            AuthService::Opds => {
+                let Some(feed_url) = config.opds_url.clone() else {
+                    self.screen = Screen::OpdsSettings { focus: 0 };
+                    return;
+                };
+                thread::spawn(move || {
                     let result = CatalogSession::connect(
-                        &origin,
+                        &feed_url,
                         Some((user.as_str(), password.as_str())),
                         &worker_cancel,
                     );
-                    WorkerResult::OpdsSignIn {
+                    let _ = tx.send(WorkerResult::OpdsSignIn {
                         user,
                         password,
                         result,
-                        after,
-                    }
-                }
-                AuthService::KoReader => {
+                    });
+                });
+            }
+            AuthService::KoReader => {
+                let Some(origin) = config.sync_origin.clone() else {
+                    self.screen = Screen::SyncSettings {
+                        focus: 0,
+                        after: PendingTarget::None,
+                    };
+                    return;
+                };
+                let sync_service = config.sync_service;
+                thread::spawn(move || {
                     let result = sync::check_credentials(
                         &origin,
                         sync_service,
                         (user.as_str(), password.as_str()),
                         &worker_cancel,
                     );
-                    WorkerResult::SyncSignIn {
+                    let _ = tx.send(WorkerResult::SyncSignIn {
                         user,
                         password,
                         result,
                         after,
-                    }
-                }
-            };
-            let _ = tx.send(reply);
-        });
+                    });
+                });
+            }
+        }
         self.worker = Some(InFlight::Task { cancel, rx });
         self.screen = Screen::Busy {
             title: format!("Signing in to {}…", service.label()),
@@ -1195,36 +1789,39 @@ impl BookOrbitPanel {
     }
 
     fn spawn_open_catalog(&mut self, config: &SessionConfig) {
-        let Some(origin) = config.origin.clone() else {
-            self.screen = Screen::Hub { focus: 0 };
+        let Some(feed_url) = config.opds_url.clone() else {
+            self.screen = Screen::OpdsSettings { focus: 0 };
             return;
         };
-        let creds = config.opds.clone();
+        let creds = config.opds_auth.clone();
         let cancel = Cancellation::default();
         let worker_cancel = cancel.clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let pair = creds.as_ref().map(|(u, p)| (u.as_str(), p.as_str()));
-            let result = CatalogSession::connect(&origin, pair, &worker_cancel);
+            let result = CatalogSession::connect(&feed_url, pair, &worker_cancel);
             let _ = tx.send(WorkerResult::CatalogOpened(result));
         });
         self.worker = Some(InFlight::Task { cancel, rx });
         self.screen = Screen::Busy {
             title: "Connecting…".into(),
-            message: "Loading BookOrbit OPDS catalog…".into(),
+            message: "Loading OPDS catalog…".into(),
         };
     }
 
     fn activate_catalog(&mut self, index: usize) -> Effect {
         let Some(session) = &self.catalog else {
-            self.screen = Screen::Hub { focus: 0 };
+            self.screen = Screen::OpdsSettings { focus: 0 };
             return Effect::Redraw;
         };
         let items = session.items();
-        let Some(item) = items.get(index).cloned() else {
-            // Final row is "Menu" (return to BookOrbit hub).
-            self.screen = Screen::Hub { focus: 0 };
+        if index == items.len() {
+            self.screen = Screen::OpdsSettings { focus: 0 };
             return Effect::Redraw;
+        }
+        let Some(item) = items.get(index).cloned() else {
+            self.cancel_in_flight();
+            return Effect::Closed;
         };
         match item {
             CatalogItem::Search => {
@@ -1348,16 +1945,14 @@ impl BookOrbitPanel {
                 user,
                 password,
                 result,
-                after,
             } => match result {
                 Ok(session) => {
-                    config.opds = Some((user, password));
+                    config.opds_auth = Some((user, password));
                     self.catalog = Some(session);
-                    let _ = after;
                     self.screen = Screen::Note {
                         title: "OPDS connected".into(),
                         message: "Signed in for this session.".into(),
-                        next: NoteNext::Settings,
+                        next: NoteNext::OpdsSettings,
                     };
                     Effect::Redraw
                 }
@@ -1365,7 +1960,7 @@ impl BookOrbitPanel {
                     self.screen = Screen::Note {
                         title: "OPDS sign-in failed".into(),
                         message: error,
-                        next: NoteNext::Settings,
+                        next: NoteNext::OpdsSettings,
                     };
                     Effect::Redraw
                 }
@@ -1377,16 +1972,16 @@ impl BookOrbitPanel {
                 after,
             } => match result {
                 Ok(()) => {
-                    config.sync = Some((user, password));
+                    config.sync_auth = Some((user, password));
                     match after {
                         PendingTarget::StartSync(book) => {
                             self.start_sync_flow(book, config);
                         }
-                        _ => {
+                        PendingTarget::None => {
                             self.screen = Screen::Note {
                                 title: "KOReader connected".into(),
                                 message: "Signed in for this session.".into(),
-                                next: NoteNext::Settings,
+                                next: NoteNext::SyncSettings,
                             };
                         }
                     }
@@ -1396,7 +1991,7 @@ impl BookOrbitPanel {
                     self.screen = Screen::Note {
                         title: "KOReader sign-in failed".into(),
                         message: error,
-                        next: NoteNext::Settings,
+                        next: NoteNext::SyncSettings,
                     };
                     Effect::Redraw
                 }
@@ -1411,7 +2006,7 @@ impl BookOrbitPanel {
                     self.screen = Screen::Note {
                         title: "Catalog unavailable".into(),
                         message: error,
-                        next: NoteNext::Hub,
+                        next: NoteNext::OpdsSettings,
                     };
                     Effect::Redraw
                 }
@@ -1482,10 +2077,9 @@ impl BookOrbitPanel {
             }
             SyncEvent::Applied { book, position } => {
                 let book_title = self
-                    .context
-                    .active_book
-                    .as_ref()
-                    .map(|b| b.title.clone())
+                    .active_sync_title
+                    .clone()
+                    .or_else(|| self.context.active_book.as_ref().map(|b| b.title.clone()))
                     .unwrap_or_else(|| "Book".into());
                 self.worker = Some(InFlight::Sync { cancel, tx, rx });
                 self.screen = Screen::SyncUndo {
@@ -1498,7 +2092,7 @@ impl BookOrbitPanel {
                 self.screen = Screen::Note {
                     title: "KOReader sync".into(),
                     message: "Restored the previous local position.".into(),
-                    next: NoteNext::Hub,
+                    next: self.sync_done_next(),
                 };
                 Effect::Restored { book, position }
             }
@@ -1506,7 +2100,7 @@ impl BookOrbitPanel {
                 self.screen = Screen::Note {
                     title: "KOReader sync".into(),
                     message,
-                    next: NoteNext::Hub,
+                    next: self.sync_done_next(),
                 };
                 Effect::Redraw
             }
@@ -1514,7 +2108,7 @@ impl BookOrbitPanel {
                 self.screen = Screen::Note {
                     title: "KOReader sync failed".into(),
                     message,
-                    next: NoteNext::Hub,
+                    next: NoteNext::SyncSettings,
                 };
                 Effect::Redraw
             }
@@ -1529,104 +2123,221 @@ impl BookOrbitPanel {
 
     fn build_view(&self, config: &SessionConfig) -> RenderedList {
         match &self.screen {
-            Screen::Hub { focus } => {
+            Screen::OpdsSettings { focus } => {
                 let mut info = Vec::new();
-                if let Some(origin) = &config.origin {
-                    let scope = if config.remembered {
-                        "saved"
+                if let Some(url) = &config.opds_url {
+                    info.push(truncate_line(url, 44));
+                    let scope = if config.opds_from_legacy {
+                        "From bookorbit.origin"
+                    } else if config.opds_remembered {
+                        "Saved in opds.url"
                     } else {
-                        "session"
+                        "Session only"
                     };
-                    info.push(truncate_line(&format!("{origin} ({scope})"), 44));
-                    let opds = if config.opds.is_some() {
+                    let auth = if config.opds_auth.is_some() {
                         "Signed in"
                     } else {
                         "Anonymous"
                     };
-                    let sync = if config.sync.is_some() {
-                        "Signed in"
-                    } else {
-                        "Signed out"
-                    };
-                    info.push(format!("OPDS: {opds} · KOReader: {sync}"));
+                    info.push(format!("{scope} · Auth: {auth}"));
                 } else {
-                    info.push("No server configured".into());
+                    info.push("No OPDS feed URL configured".into());
+                    info.push("Works with any OPDS 1 Atom catalog".into());
                 }
-                let actions = self
-                    .hub_actions(config)
+                let back_label = if self.catalog.is_some() {
+                    "Back"
+                } else {
+                    "Close"
+                };
+                let actions: Vec<String> = self
+                    .opds_settings_actions(config)
                     .into_iter()
                     .map(|action| match action {
-                        HubAction::SetupServer => "Set up server…".into(),
-                        HubAction::BrowseCatalog => "Browse OPDS catalog".into(),
-                        HubAction::SyncBook(book) => {
-                            truncate_line(&format!("Sync · {}", book.title), 40)
+                        OpdsSettingsAction::BrowseCatalog => "Browse OPDS catalog".into(),
+                        OpdsSettingsAction::SignInOpds => "OPDS · Sign in".into(),
+                        OpdsSettingsAction::SignOutOpds => "OPDS · Sign out".into(),
+                        OpdsSettingsAction::EditUrl if config.opds_url.is_some() => {
+                            "Change OPDS URL…".into()
                         }
-                        HubAction::PickSyncBook => "Review KOReader sync…".into(),
-                        HubAction::Settings => "Server & accounts…".into(),
-                        HubAction::Close => "Close".into(),
+                        OpdsSettingsAction::EditUrl => "Set OPDS feed URL…".into(),
+                        OpdsSettingsAction::RememberUrl => "Remember OPDS URL".into(),
+                        OpdsSettingsAction::ForgetUrl => "Forget OPDS URL".into(),
+                        OpdsSettingsAction::BookOrbitPreset => "Quick setup: BookOrbit…".into(),
+                        OpdsSettingsAction::BackOrClose => back_label.into(),
                     })
                     .collect();
+                let sel = (*focus).min(actions.len().saturating_sub(1));
+                let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
                 RenderedList {
-                    title: "BookOrbit".into(),
+                    title: if config.opds_url.is_some() {
+                        "OPDS settings"
+                    } else {
+                        "OPDS catalog"
+                    }
+                    .into(),
                     info,
                     actions,
-                    selected: Some(*focus),
-                    page_start: 0,
+                    selected: Some(sel),
+                    page_start,
                 }
             }
-            Screen::Settings { focus } => {
-                let mut info = Vec::new();
-                if let Some(origin) = &config.origin {
-                    info.push(truncate_line(origin, 44));
-                    info.push(
-                        if config.remembered {
-                            "Origin saved in bookorbit.origin"
-                        } else {
-                            "Origin kept for this session only"
-                        }
-                        .into(),
-                    );
-                }
-                let actions = self
-                    .settings_actions(config)
-                    .into_iter()
-                    .map(|action| match action {
-                        SettingsAction::SignInOpds => "OPDS · Sign in".into(),
-                        SettingsAction::SignOutOpds => "OPDS · Sign out".into(),
-                        SettingsAction::SignInSync => "KOReader · Sign in".into(),
-                        SettingsAction::SignOutSync => "KOReader · Sign out".into(),
-                        SettingsAction::ChangeServer => "Change server…".into(),
-                        SettingsAction::RememberServer => "Remember server".into(),
-                        SettingsAction::ForgetServer => "Forget server".into(),
-                        SettingsAction::Back => "Back".into(),
-                    })
-                    .collect();
-                RenderedList {
-                    title: "BookOrbit settings".into(),
-                    info,
-                    actions,
-                    selected: Some(*focus),
-                    page_start: 0,
-                }
-            }
-            Screen::ServerInput { field, focus, .. } => RenderedList {
-                title: "BookOrbit server".into(),
+            Screen::OpdsUrlInput { field, focus } => RenderedList {
+                title: "OPDS feed URL".into(),
                 info: vec![
-                    "Enter bare https://host[:port]".into(),
+                    "Enter full https://… OPDS feed URL".into(),
                     format!("URL: {}", field.display()),
                 ],
                 actions: vec!["Continue".into(), "Cancel".into()],
                 selected: Some(*focus),
                 page_start: 0,
             },
-            Screen::ServerConfirm { origin, focus, .. } => RenderedList {
-                title: "Trust this server?".into(),
+            Screen::OpdsUrlConfirm { url, focus } => RenderedList {
+                title: "Trust this OPDS catalog?".into(),
                 info: vec![
-                    truncate_line(origin, 44),
+                    truncate_line(url, 44),
                     "Passwords stay in memory only.".into(),
                 ],
                 actions: vec![
-                    "Remember server".into(),
+                    "Remember OPDS URL".into(),
+                    "Use for this session".into(),
+                    "Cancel".into(),
+                ],
+                selected: Some(*focus),
+                page_start: 0,
+            },
+            Screen::SyncSettings { focus, .. } => {
+                let mut info = Vec::new();
+                let mode = config::mode_label(config.sync_service);
+                if let Some(origin) = &config.sync_origin {
+                    info.push(truncate_line(origin, 44));
+                    let scope = if config.sync_from_legacy {
+                        "legacy"
+                    } else if config.sync_remembered {
+                        "saved"
+                    } else {
+                        "session"
+                    };
+                    let auth = if config.sync_auth.is_some() {
+                        "Signed in"
+                    } else {
+                        "Signed out"
+                    };
+                    info.push(format!("{mode} ({scope}) · {auth}"));
+                } else {
+                    info.push("No sync server configured".into());
+                    info.push(format!("Protocol mode: {mode}"));
+                }
+                let other_mode = config::mode_label(config::other_service(config.sync_service));
+                let back_label = if config.sync_origin.is_some()
+                    && self.context.active_book.is_none()
+                    && !self.context.library_epubs.is_empty()
+                {
+                    "Back"
+                } else {
+                    "Close"
+                };
+                let actions: Vec<String> = self
+                    .sync_settings_actions(config)
+                    .into_iter()
+                    .map(|action| match action {
+                        SyncSettingsAction::SyncBook(book) => {
+                            truncate_line(&format!("Sync · {}", book.title), 40)
+                        }
+                        SyncSettingsAction::PickBook => "Review EPUB sync…".into(),
+                        SyncSettingsAction::SignInSync => "KOReader · Sign in".into(),
+                        SyncSettingsAction::SignOutSync => "KOReader · Sign out".into(),
+                        SyncSettingsAction::ToggleMode if config.sync_origin.is_some() => {
+                            format!("Switch to {other_mode}")
+                        }
+                        SyncSettingsAction::ToggleMode => format!("Mode: {mode} (switch)"),
+                        SyncSettingsAction::EditServer if config.sync_origin.is_some() => {
+                            "Change sync server…".into()
+                        }
+                        SyncSettingsAction::EditServer => "Set sync server…".into(),
+                        SyncSettingsAction::RememberServer => "Remember sync server".into(),
+                        SyncSettingsAction::ForgetServer => "Forget sync server".into(),
+                        SyncSettingsAction::BookOrbitPreset => "Quick setup: BookOrbit…".into(),
+                        SyncSettingsAction::BackOrClose => back_label.into(),
+                    })
+                    .collect();
+                let sel = (*focus).min(actions.len().saturating_sub(1));
+                let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
+                RenderedList {
+                    title: if config.sync_origin.is_some() {
+                        "KOReader sync settings"
+                    } else {
+                        "KOReader sync"
+                    }
+                    .into(),
+                    info,
+                    actions,
+                    selected: Some(sel),
+                    page_start,
+                }
+            }
+            Screen::SyncServerInput {
+                field,
+                service,
+                focus,
+                ..
+            } => RenderedList {
+                title: "KOReader sync server".into(),
+                info: vec![
+                    format!(
+                        "Mode: {} · bare https://host[:port]",
+                        config::mode_label(*service)
+                    ),
+                    format!("URL: {}", field.display()),
+                ],
+                actions: vec!["Continue".into(), "Cancel".into()],
+                selected: Some(*focus),
+                page_start: 0,
+            },
+            Screen::SyncServerConfirm {
+                origin,
+                service,
+                focus,
+                ..
+            } => RenderedList {
+                title: "Trust this sync server?".into(),
+                info: vec![
+                    truncate_line(origin, 44),
+                    format!(
+                        "{} · Passwords stay in memory.",
+                        config::mode_label(*service)
+                    ),
+                ],
+                actions: vec![
+                    "Remember sync server".into(),
+                    "Use for this session".into(),
+                    "Cancel".into(),
+                ],
+                selected: Some(*focus),
+                page_start: 0,
+            },
+            Screen::BookOrbitPresetInput { field, focus, .. } => RenderedList {
+                title: "Quick setup: BookOrbit".into(),
+                info: vec![
+                    "Enter bare https://host[:port]".into(),
+                    "Sets OPDS (/api/v1/opds) & KOReader sync".into(),
+                    format!("URL: {}", field.display()),
+                ],
+                actions: vec!["Continue".into(), "Cancel".into()],
+                selected: Some(*focus),
+                page_start: 0,
+            },
+            Screen::BookOrbitPresetConfirm { origin, focus, .. } => RenderedList {
+                title: "Quick setup: BookOrbit".into(),
+                info: vec![
+                    truncate_line(
+                        &format!("OPDS: {origin}{}", config::BOOKORBIT_OPDS_PATH),
+                        44,
+                    ),
+                    truncate_line(&format!("Sync: {origin} (BookOrbit)"), 44),
+                    "Passwords stay in memory only.".into(),
+                ],
+                actions: vec![
+                    "Remember both".into(),
                     "Use for this session".into(),
                     "Cancel".into(),
                 ],
@@ -1657,22 +2368,28 @@ impl BookOrbitPanel {
                 selected: Some(*focus),
                 page_start: 0,
             },
-            Screen::AuthConfirm { service, focus, .. } => RenderedList {
-                title: format!("{} sign-in", service.label()),
-                info: vec![
-                    truncate_line(config.origin.as_deref().unwrap_or(""), 44),
-                    "Read-only check. Password stays in memory.".into(),
-                ],
-                actions: vec!["Test and sign in".into(), "Cancel".into()],
-                selected: Some(*focus),
-                page_start: 0,
-            },
+            Screen::AuthConfirm { service, focus, .. } => {
+                let target = match service {
+                    AuthService::Opds => config.opds_url.as_deref().unwrap_or(""),
+                    AuthService::KoReader => config.sync_origin.as_deref().unwrap_or(""),
+                };
+                RenderedList {
+                    title: format!("{} sign-in", service.label()),
+                    info: vec![
+                        truncate_line(target, 44),
+                        "Read-only check. Password stays in memory.".into(),
+                    ],
+                    actions: vec!["Test and sign in".into(), "Cancel".into()],
+                    selected: Some(*focus),
+                    page_start: 0,
+                }
+            }
             Screen::Catalog { focus } => {
                 let Some(session) = &self.catalog else {
                     return RenderedList {
                         title: "OPDS Catalog".into(),
                         info: vec!["Catalog not loaded.".into()],
-                        actions: vec!["Menu".into()],
+                        actions: vec!["OPDS settings…".into(), "Close".into()],
                         selected: Some(0),
                         page_start: 0,
                     };
@@ -1682,7 +2399,8 @@ impl BookOrbitPanel {
                     .into_iter()
                     .map(|item| truncate_line(&item.label(), 44))
                     .collect();
-                actions.push("Menu".into());
+                actions.push("OPDS settings…".into());
+                actions.push("Close".into());
                 let sel = (*focus).min(actions.len().saturating_sub(1));
                 let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
                 let pages = actions.len().div_ceil(PAGE_SIZE).max(1);
@@ -1741,14 +2459,15 @@ impl BookOrbitPanel {
                         truncate_line(&format!("[{tag}] {}", book.title), 44)
                     })
                     .collect();
-                actions.push("Back".into());
+                actions.push("Sync settings…".into());
+                actions.push("Close".into());
                 let sel = (*focus).min(actions.len().saturating_sub(1));
                 let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
                 let pages = actions.len().div_ceil(PAGE_SIZE).max(1);
                 let title = if pages > 1 {
-                    format!("Sync EPUB ({}/{})", sel / PAGE_SIZE + 1, pages)
+                    format!("KOReader sync ({}/{})", sel / PAGE_SIZE + 1, pages)
                 } else {
-                    "Review KOReader sync".into()
+                    "KOReader sync".into()
                 };
                 RenderedList {
                     title,
@@ -1782,7 +2501,7 @@ impl BookOrbitPanel {
                             Choice::KeepLocal => "Keep",
                             Choice::UseRemote => "Use remote",
                             Choice::JumpNear => "Jump near this % locally",
-                            Choice::SetNow => "Set BookOrbit to local now",
+                            Choice::SetNow => "Set remote to local now",
                             Choice::PushLocal => "Push local",
                         }
                         .to_owned()
@@ -1802,7 +2521,7 @@ impl BookOrbitPanel {
                 focus,
             } => {
                 let label = if *choice == Choice::SetNow {
-                    "Set BookOrbit to local now"
+                    "Set remote to local now"
                 } else {
                     "Push local"
                 };
@@ -1811,7 +2530,7 @@ impl BookOrbitPanel {
                     info: vec![
                         truncate_line(&summary.book_title, 44),
                         truncate_line(&summary.local_line, 44),
-                        "Replace BookOrbit progress with local?".into(),
+                        "Replace remote progress with local?".into(),
                     ],
                     actions: vec!["Cancel".into(), label.into()],
                     selected: Some(*focus),
@@ -1846,26 +2565,30 @@ impl BookOrbitPanel {
     }
 }
 
-#[derive(Clone)]
-enum HubAction {
-    SetupServer,
-    BrowseCatalog,
-    SyncBook(SyncCandidate),
-    PickSyncBook,
-    Settings,
-    Close,
-}
-
 #[derive(Clone, Copy)]
-enum SettingsAction {
+enum OpdsSettingsAction {
+    BrowseCatalog,
     SignInOpds,
     SignOutOpds,
+    EditUrl,
+    RememberUrl,
+    ForgetUrl,
+    BookOrbitPreset,
+    BackOrClose,
+}
+
+#[derive(Clone)]
+enum SyncSettingsAction {
+    SyncBook(SyncCandidate),
+    PickBook,
     SignInSync,
     SignOutSync,
-    ChangeServer,
+    ToggleMode,
+    EditServer,
     RememberServer,
     ForgetServer,
-    Back,
+    BookOrbitPreset,
+    BackOrClose,
 }
 
 fn truncate_line(text: &str, max_chars: usize) -> String {

@@ -403,7 +403,7 @@ pub trait WindowView {
     fn contents_title(&self) -> Option<String> {
         None
     }
-    fn bookorbit_title(&self) -> Option<String> {
+    fn service_title(&self) -> Option<String> {
         None
     }
     fn shortcut(&mut self, _key: Shortcut, _frame: &Frame) -> Change {
@@ -458,7 +458,8 @@ pub enum Shortcut {
     Statistics,
     Dictionary,
     Contents,
-    BookOrbit,
+    Opds,
+    Sync,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -485,7 +486,8 @@ fn shortcut(key: &Key) -> Option<Shortcut> {
         Key::Character(k) if k.eq_ignore_ascii_case("s") => Some(Shortcut::Statistics),
         Key::Character(k) if k.eq_ignore_ascii_case("d") => Some(Shortcut::Dictionary),
         Key::Character(k) if k.eq_ignore_ascii_case("t") => Some(Shortcut::Contents),
-        Key::Character(k) if k.eq_ignore_ascii_case("b") => Some(Shortcut::BookOrbit),
+        Key::Character(k) if k.eq_ignore_ascii_case("o") => Some(Shortcut::Opds),
+        Key::Character(k) if k.eq_ignore_ascii_case("k") => Some(Shortcut::Sync),
         _ => None,
     }
 }
@@ -638,7 +640,7 @@ impl App<'_> {
 }
 
 pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
-    if let Some(title) = view.bookorbit_title() {
+    if let Some(title) = view.service_title() {
         return title;
     }
     if let Some(summary) = view.statistics_title() {
@@ -945,8 +947,10 @@ mod tests {
             ("D", Shortcut::Dictionary),
             ("t", Shortcut::Contents),
             ("T", Shortcut::Contents),
-            ("b", Shortcut::BookOrbit),
-            ("B", Shortcut::BookOrbit),
+            ("o", Shortcut::Opds),
+            ("O", Shortcut::Opds),
+            ("k", Shortcut::Sync),
+            ("K", Shortcut::Sync),
         ] {
             let key = Key::Character(key.into());
             assert_eq!(key_command(&key), None);

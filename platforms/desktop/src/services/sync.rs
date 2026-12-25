@@ -1,6 +1,7 @@
-//! KOReader / BookOrbit manual progress sync for standalone Desktop.
-//! Reuses `sinopia_kosync`, `sinopia_reader::sync::manual`, and Desktop's
-//! progress store with guarded GET/PUT rechecks, read-back verification, and undo.
+//! KOReader Sync (Standard KOSync & BookOrbit) manual progress sync for
+//! standalone Desktop. Reuses `sinopia_kosync`, `sinopia_reader::sync::manual`,
+//! and Desktop's progress store with guarded GET/PUT rechecks, read-back
+//! verification, and undo.
 
 use crate::progress::LocalProgress;
 use sinopia::networking::{Cancellation, kosync};
@@ -26,7 +27,7 @@ use std::{
 const MAX_EPUB_BYTES: usize = 64 * 1024 * 1024;
 const SECTOR: usize = 512;
 
-/// One local EPUB candidate that can be reviewed against BookOrbit / KOReader.
+/// One local EPUB candidate that can be reviewed against a KOReader Sync server.
 #[derive(Clone, Debug)]
 pub struct SyncCandidate {
     pub path: PathBuf,
@@ -88,15 +89,15 @@ impl ProgressDirs {
     }
 }
 
-/// Read-only KOReader/BookOrbit credential check (`GET .../users/auth`).
+/// Read-only KOReader Sync credential check (`GET .../users/auth`).
 pub fn check_credentials(
     origin: &str,
     service: Service,
     credentials: (&str, &str),
     cancel: &Cancellation,
 ) -> Result<(), String> {
-    let sender = kosync::sender(origin, cancel.clone())
-        .map_err(|_| "Check the BookOrbit server address.")?;
+    let sender = kosync::sender(origin, service, cancel.clone())
+        .map_err(|_| "Check the KOReader sync server address.")?;
     let mut client = Client::loopback(
         sender,
         1,
@@ -114,11 +115,11 @@ fn auth_failure(error: Error) -> String {
     match error {
         Error::Credentials => "Check the KOReader username and password.".into(),
         Error::Transport(TransportError::Cancelled) => "Sign-in check cancelled.".into(),
-        Error::Transport(TransportError::Timeout) => "BookOrbit sign-in timed out.".into(),
+        Error::Transport(TransportError::Timeout) => "KOReader sync sign-in timed out.".into(),
         Error::Transport(TransportError::Offline) => {
-            "Could not reach BookOrbit. Check the server address and connection.".into()
+            "Could not reach the sync server. Check the server address and connection.".into()
         }
-        _ => "BookOrbit could not confirm the KOReader account.".into(),
+        _ => "The sync server could not confirm this KOReader account.".into(),
     }
 }
 
@@ -130,7 +131,7 @@ fn sync_failure(error: Error) -> String {
         }
         Error::Transport(TransportError::Timeout) => "Sync timed out. Try again.".into(),
         Error::Transport(TransportError::Offline) => {
-            "Could not reach BookOrbit. Check the server address and connection.".into()
+            "Could not reach the sync server. Check the server address and connection.".into()
         }
         Error::WrongDocument => "The server returned a different document.".into(),
         Error::Pending => "Still pending. Review again before retrying.".into(),
@@ -523,11 +524,11 @@ pub fn run_review_worker(
         cancel,
     } = request;
 
-    let sender = match kosync::sender(&origin, cancel.clone()) {
+    let sender = match kosync::sender(&origin, service, cancel.clone()) {
         Ok(sender) => sender,
         Err(_) => {
             let _ = events.send(SyncEvent::Failed(
-                "Check the BookOrbit server address.".into(),
+                "Check the KOReader sync server address.".into(),
             ));
             return;
         }
@@ -643,7 +644,7 @@ pub fn run_review_worker(
     }
     .to_owned();
     let note = if choices.contains(&Choice::SetNow) {
-        Some("Set now replaces BookOrbit progress after confirmation.".into())
+        Some("Set remote to local now replaces server progress after confirmation.".into())
     } else if review.status() == Status::Approximate {
         Some("Estimated from percentage. Upload disabled.".into())
     } else if !snapshot.had_prior_save && choices.contains(&Choice::UseRemote) {
@@ -716,9 +717,9 @@ pub fn run_review_worker(
                         .and_then(|after| after.remote().and_then(|r| r.progress.clone()))
                         .is_some_and(|ptr| Some(ptr) == expected_pointer);
                     let message = if verified {
-                        "Updated BookOrbit progress (verified).".into()
+                        "Updated remote sync progress (verified).".into()
                     } else {
-                        "BookOrbit acknowledged the update; review again to verify.".into()
+                        "Sync server acknowledged the update; review again to verify.".into()
                     };
                     let _ = events.send(SyncEvent::Done(message));
                 }

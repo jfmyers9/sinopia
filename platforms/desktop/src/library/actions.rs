@@ -42,7 +42,7 @@ impl Actions {
             path.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
         }) {
-            rows.push(("Sync progress…", Action::SyncProgress));
+            rows.push(("KOReader sync…", Action::SyncProgress));
         }
         rows.push(("Back", Action::Back));
         Self {
@@ -80,7 +80,10 @@ impl Actions {
             ("Rescan folder", Action::Shortcut(Shortcut::Rescan)),
         ];
         #[cfg(feature = "networking")]
-        rows.push(("BookOrbit…", Action::Shortcut(Shortcut::BookOrbit)));
+        {
+            rows.push(("OPDS catalog…", Action::Shortcut(Shortcut::Opds)));
+            rows.push(("KOReader sync…", Action::Shortcut(Shortcut::Sync)));
+        }
         rows.push(("Switch library folder…", Action::SwitchFolder));
         rows.push(("Back", Action::Back));
         Self {
