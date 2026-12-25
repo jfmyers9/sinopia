@@ -7,6 +7,8 @@ use crate::{
 use ab_glyph::{Font, FontRef, ScaleFont};
 use alloc::{format, string::String};
 
+mod typography;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Menu,
@@ -336,7 +338,11 @@ impl<'a> ReaderScreen<'a> {
             Mode::SizeOnly(_) => 1,
             Mode::Full(_) => 4,
         };
-        let i = crate::touch::list_row(frame, fields + 2, x, y)?;
+        let i = if fields == 4 && typography::portrait(frame) {
+            typography::row(x, y)?
+        } else {
+            crate::touch::list_row(frame, fields + 2, x, y)?
+        };
         menu.touch_focus_changed = menu.focus != i;
         menu.focus = i;
         Some(if i == fields + 1 {
@@ -462,6 +468,9 @@ impl<'a> ReaderScreen<'a> {
         if let Some(menu) = &self.menu {
             let style = menu.draft.style;
             if let Mode::Full(catalog) = self.mode {
+                if typography::portrait(frame) {
+                    return typography::draw(frame, ui_font, menu, catalog, labels);
+                }
                 let title = match menu.error {
                     Some(TextError::InvalidFont) => String::from("Font unavailable"),
                     Some(_) => String::from("Text does not fit"),
