@@ -29,7 +29,7 @@ remains available for individual sessions.
 All nine sessions started at `76437f0` from local main `c216f77`.
 Integration `1a2be90` passed the [offline checks](parity.md#x4-pro-evidence).
 The [firmware guide](../platforms/esp32/x4-networking.md#choose-which-passage-to-keep)
-covers both directions. The installed round 28 build compares only.
+covers both directions. The same build passed a live BookOrbit trial.
 
 **Check progress** stays read-only. **Resume reading** is the safe default.
 For the same EPUB and an exact mapping, offer to continue from the
@@ -57,17 +57,22 @@ and never retry a write automatically. Leave ordinary reading offline.
 | Web | Independent cross-host protocol fixtures under tests/conformance. Compare representative X4 and Web wire behavior for both directions. |
 | Integration | X4 daily router and public review interface, combined worker and SD tests, build profiles, documentation and merges. |
 
-**Next device trial.** With separate installation approval, verify that
-the saved Tailscale identity survives the update. First compare a known
-EPUB, choose **Use server position**, confirm the passage visually and
-reopen it after sleep. Test the other direction on a disposable server
-record only with explicit authorization. Confirm from a second client.
-Record elapsed time and minimum free memory across the full sequence.
-Each request currently reconnects. Keep automatic sync out of this milestone.
+**Physical trial.** The X4 Pro reused Tailscale authorization after the
+update. A restored passage returned after sleep and wake. The tester
+turned one page, sent that position to BookOrbit and saw **Server verified**.
+The [measurements](parity.md#x4-pro-evidence) cover one book on USB.
 
-**Still open.** Measure live transfer cost and failure recovery. Validate
-identity expiry, revocation and sign-out, and network time bootstrap on a
-blank clock. OPDS import on the physical reader remains separate work.
+**Next priority.** Reduce the 79-second send and protect internal memory.
+The three exchanges each started a new connection. Investigate reusing
+the authorized connection within one confirmed operation. Keep the fresh
+comparison and read-back, verify the destination on each request and
+release the radio when finished. Measure repeated checks and interrupted
+transfers against the observed 2,335-byte free internal heap minimum.
+
+**Still open.** Verify the uploaded passage on a second client and exercise
+more EPUBs. Check battery operation, authorization expiry, revocation,
+local sign-out and network time bootstrap on a blank clock. Automatic
+sync and physical OPDS import remain separate work.
 
 ## Round twenty-eight · X4 Pro connected setup · integrated
 
@@ -123,7 +128,7 @@ The earlier connection failure did not recur with the new TLS allocator.
 3. Verify network clock setup on a blank reader independently of reading
    a running calendar.
 
-**Round 28 scope.** The installed firmware compares positions only. Round
+**Round 28 scope.** This earlier firmware compared positions only. Round
 29 adds confirmed restore and upload. Neither build syncs on ordinary
 opens or closes.
 
