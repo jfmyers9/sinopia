@@ -239,6 +239,7 @@ size is 24 panel pixels on X4 Pro and the ESP32-S3 reader, 42 on PW5 and 44 on P
 | Drag and drop | Drop a folder to switch and remember your library, or drop an EPUB/TXT file to open it directly. |
 | S | Show [reading statistics](#reading-statistics) for this book or, from the folder, all saved books. Set `SINOPIA_STATISTICS_DIR` to an empty string to keep history in memory only. |
 | D | Use arrows to select a word. Enter opens a definition or returns to the word. D switches sources and Esc closes. [Configure one dictionary or up to eight in search order](docs/dictionaries.md#desktop-configuration). |
+| B | Open BookOrbit (requires the `networking` feature) from a library or while reading an EPUB to browse, search and download OPDS EPUBs into your library folder or review manual KOReader/BookOrbit reading progress sync. Also reachable from Library options (**BookOrbit…**) and EPUB book actions (**Sync progress…**). Only the bare server origin is saved (`SINOPIA_SETTINGS_DIR/bookorbit.origin`); OPDS and KOReader logins remain in memory only. |
 
 By default, Aa changes apply across books. Start with `--book-settings`
 to save the font, size, margins and line spacing for each book separately.
