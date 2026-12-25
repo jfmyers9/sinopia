@@ -3,12 +3,16 @@ use super::*;
 
 #[test]
 fn bookorbit_restore_requires_confirmation_and_survives_restart() {
-    check_epub(false, Finish::Restore);
+    for &server in SERVERS {
+        check_epub(false, Finish::Restore, server);
+    }
 }
 
 #[test]
 fn standard_kosync_restore_requires_confirmation_and_survives_restart() {
-    check_epub(true, Finish::Restore);
+    for &server in SERVERS {
+        check_epub(true, Finish::Restore, server);
+    }
 }
 
 struct RestorePanel {

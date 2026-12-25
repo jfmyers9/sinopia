@@ -175,17 +175,6 @@ impl Menu {
         };
         page.center(418, 23, detail)?;
         page.button(Target::Confirm, button, self.focus == 1)?;
-        if self.result != Outcome::Missing {
-            page.center(
-                630,
-                24,
-                if restore {
-                    "This replaces the save on this reader."
-                } else {
-                    "This replaces the save on the server."
-                },
-            )?;
-        }
         page.button(Target::Cancel, "Cancel", self.focus == 0)
     }
 

@@ -7,6 +7,13 @@ use std::{
     time::SystemTime,
 };
 
+// Reviewed 480 × 800 Mono1 status frames, including the Resume reading
+// button. Compare what reached the panel, even if the worker finished
+// before a cancellation or lost its receipt.
+const POSITION_SAVED: u32 = 0x4f83_9bf9;
+const SAVE_NOT_CONFIRMED: u32 = 0x29d1_2168;
+const ALREADY_IN_SYNC: u32 = 0xa5c3_0342;
+
 #[derive(Debug, PartialEq)]
 struct Checkpoint {
     frame: u32,
@@ -89,16 +96,11 @@ impl<'a> Session<'a> {
         assert!(self.board.review.take_login().is_none());
     }
 
-    fn configure(&mut self, account: &str, standard: bool) {
+    fn configure(&mut self, account: &str, standard: bool, server: &str) {
         self.press([tap(240, 400), tap(360, 720)]);
         if standard {
             self.press([tap(350, 590)]);
         }
-        let server = if cfg!(feature = "x4-tailnet") {
-            "reader"
-        } else {
-            "reader.example"
-        };
         for (index, field) in ["demo", "password", server, account, "fixture-pass"]
             .iter()
             .enumerate()
@@ -131,11 +133,8 @@ impl<'a> Session<'a> {
         assert!(self.board.review.upload().is_none());
     }
 
-    fn resume(&mut self, title: &str, detail: &str) {
-        let mut result = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
-        result.clear();
-        draw_list(&mut result, UI_FONT, title, &[detail, "Resume reading"], 1).unwrap();
-        assert_eq!(self.panel.0, checksum(&result), "{title}");
+    fn resume(&mut self, expected_frame: u32) {
+        assert_eq!(self.panel.0, expected_frame, "unexpected sync result");
         let worker = &mut self.board.review;
         assert!(worker.ready().is_ok());
         assert!(worker.take_login().is_none() && worker.take_form().is_none());
@@ -151,43 +150,49 @@ fn explicit_send_requires_confirmation_and_verified_readback() {
         ("send", true, true),
         ("uncertain", false, false),
     ] {
-        let card = card(account);
-        let mut session = Session::open(&card);
-        for attempt in 0..2 {
-            let before = session.checkpoint();
-            if attempt == 0 {
-                session.configure(account, standard);
-            } else {
-                session.recheck();
+        for &server in SERVERS {
+            send_twice(account, standard, verified, server);
+        }
+    }
+}
+
+fn send_twice(account: &str, standard: bool, verified: bool, server: &str) {
+    let card = card(account);
+    let mut session = Session::open(&card);
+    for attempt in 0..2 {
+        let before = session.checkpoint();
+        if attempt == 0 {
+            session.configure(account, standard, server);
+        } else {
+            session.recheck();
+        }
+        session.send();
+        if attempt == 0 && verified {
+            // Cancel after the worker completed the PUT and read-back
+            // but before the UI polled it. A queued success is discarded.
+            let start = Instant::now();
+            let job = session.board.review.review.as_ref().unwrap();
+            while !job.handle.is_finished() {
+                assert!(start.elapsed() < Duration::from_secs(15));
+                std::thread::yield_now();
             }
-            session.send();
-            if attempt == 0 && verified {
-                // Cancel after the worker completed the PUT and read-back
-                // but before the UI polled it. A queued success is discarded.
-                let start = Instant::now();
-                let job = session.board.review.review.as_ref().unwrap();
-                while !job.handle.is_finished() {
-                    assert!(start.elapsed() < Duration::from_secs(15));
-                    std::thread::yield_now();
-                }
-                session.press([tap(240, 448), Input::Reader(Event::Poll)]);
-            } else {
-                session.settle();
-            }
-            if attempt == 1 && verified {
-                session.resume("Progress sent", "Server verified");
-            } else {
-                session.resume("Send uncertain", "Check again");
-            }
-            assert_eq!(session.checkpoint(), before);
-            if attempt == 0 {
-                // The stateless wire fixture starts each job at The Green
-                // Buoy. Move past it before explicitly comparing again.
-                session.press([NEXT]);
-                assert_eq!(session.reader.app().session().displayed(), Some(GREEN_BUOY));
-                session.press([NEXT]);
-                assert_eq!(session.checkpoint().turns, before.turns + 2);
-            }
+            session.press([tap(240, 448), Input::Reader(Event::Poll)]);
+        } else {
+            session.settle();
+        }
+        if attempt == 1 && verified {
+            session.resume(POSITION_SAVED);
+        } else {
+            session.resume(SAVE_NOT_CONFIRMED);
+        }
+        assert_eq!(session.checkpoint(), before);
+        if attempt == 0 {
+            // The stateless wire fixture starts each job at The Green
+            // Buoy. Move past it before explicitly comparing again.
+            session.press([NEXT]);
+            assert_eq!(session.reader.app().session().displayed(), Some(GREEN_BUOY));
+            session.press([NEXT]);
+            assert_eq!(session.checkpoint().turns, before.turns + 2);
         }
     }
 }
@@ -229,18 +234,18 @@ fn lost_receipts_recover_with_one_read_and_no_resend() {
         for turn in [NEXT, PREVIOUS] {
             let before = session.checkpoint();
             if turn == NEXT {
-                session.configure("lost", standard);
+                session.configure("lost", standard, SERVERS[0]);
             } else {
                 session.recheck();
             }
             assert_eq!(peer.lock().unwrap().methods, ["GET"]);
             session.send();
             session.settle();
-            session.resume("Send uncertain", "Check again");
+            session.resume(SAVE_NOT_CONFIRMED);
             assert_eq!(session.checkpoint(), before);
             assert_eq!(peer.lock().unwrap().methods, ["GET", "GET", "PUT"]);
             session.recheck();
-            session.resume("KOReader Sync", "Same passage");
+            session.resume(ALREADY_IN_SYNC);
             assert_eq!(Arc::strong_count(&peer), 2); // Board and test only.
             assert_eq!(session.checkpoint(), before);
             session.press([turn]);

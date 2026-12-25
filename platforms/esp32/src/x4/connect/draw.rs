@@ -170,12 +170,11 @@ impl<'a> Page<'a> {
                     )?;
                 }
             }
-            self.center(240, 462, 24, "Compare positions for this book.")?;
-            self.center(240, 498, 22, "You choose whether to update.")?;
+            self.center(240, 466, 24, "Checking won’t change either save.")?;
         } else {
             self.center(240, 42, 36, "Connection")?;
-            self.center(240, 123, 23, "Use Direct Wi-Fi for a public server.")?;
-            self.center(240, 160, 23, "Use Tailscale for a private device.")?;
+            self.center(240, 123, 23, "Direct Wi-Fi uses a web address.")?;
+            self.center(240, 160, 23, "Tailscale uses a private device name.")?;
             if !form.fields().2.is_empty() {
                 self.center(240, 580, 22, "Changing connection clears the server")?;
                 self.center(240, 612, 22, "and sync password in this form.")?;

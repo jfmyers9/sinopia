@@ -219,6 +219,10 @@ impl Reviewer for Worker {
         self.pending.as_ref().map(|offer| offer.upload())
     }
 
+    fn passages(&self) -> Option<(&str, Option<&str>)> {
+        self.pending.as_deref().map(Offer::passages)
+    }
+
     fn confirm(
         &mut self,
         action: Transfer,

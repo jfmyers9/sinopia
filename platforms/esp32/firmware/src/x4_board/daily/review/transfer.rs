@@ -96,6 +96,10 @@ impl Channel<'_> {
 }
 
 impl Offer {
+    pub(super) fn passages(&self) -> (&str, Option<&str>) {
+        self.pending.passages()
+    }
+
     pub(super) fn outcome(&self) -> Outcome {
         classify(self.pending.comparison())
     }

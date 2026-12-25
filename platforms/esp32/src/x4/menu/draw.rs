@@ -47,13 +47,20 @@ impl Page<'_> {
         } = target;
         let cy = y + height / 2;
         let cx = x + 46;
+        // The connected footer shares the button treatment above it.
+        // Keep the offline Home row full-width and unchanged.
+        if width < 432 {
+            for top in [y, y + height - 2] {
+                self.bar(x, top, width, 2);
+            }
+            for left in [x, x + width - 2] {
+                self.bar(left, y, 2, height);
+            }
+        }
         let title = match action {
             Action::Home => {
                 self.chevron(x + 26, cy, false);
                 self.text(x + 49, cy, 30, "Home")?;
-                if width < 432 {
-                    self.bar(x + width + 7, y + 8, 1, height - 16);
-                }
                 return Ok(());
             }
             Action::Sync => {
@@ -76,12 +83,6 @@ impl Page<'_> {
                 "Frontlight"
             }
             Action::Sleep | Action::Close => {
-                for top in [y, y + height - 2] {
-                    self.bar(x, top, width, 2);
-                }
-                for left in [x, x + width - 2] {
-                    self.bar(left, y, 2, height);
-                }
                 return if action == Action::Sleep {
                     self.disk(x + 58, cy, 17, BLACK);
                     self.disk(x + 66, cy - 7, 16, WHITE);

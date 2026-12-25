@@ -164,10 +164,17 @@ fn incompatible_frames_are_rejected_without_painting() {
 }
 
 #[test]
-fn bookorbit_is_an_explicit_host_capability_and_keeps_home_reachable() {
+fn sync_and_home_have_separate_visible_button_bounds_when_connected() {
     let mut menu = Menu::new(true);
     let mut screen = frame();
     menu.draw(&mut screen).unwrap();
+    for button in &CONNECTED[6..] {
+        for x in button.x..button.x + button.width {
+            assert_eq!(screen.gray_at(x, button.y), 0);
+            assert_eq!(screen.gray_at(x, button.y + button.height - 1), 0);
+        }
+    }
+    assert_eq!(screen.gray_at(256, 720), 255);
     assert_eq!(menu.input(tap(240, 720)), Action::Home);
     assert_eq!(menu.input(tap(256, 720)), Action::None);
     assert_eq!(menu.input(tap(360, 720)), Action::Sync);

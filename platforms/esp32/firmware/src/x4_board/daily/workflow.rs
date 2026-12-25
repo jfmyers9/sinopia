@@ -1,15 +1,12 @@
 //! Real portrait controls, SD session, worker, EPUB mapper and request
 //! serialization. The station and server are in-memory firmware fixtures.
 use super::super::Board;
-use sinopia_core::{
-    Display, Frame, Input as Page, PixelFormat, ReadingPosition, controls::draw_list,
-    touch::Gesture,
-};
+use sinopia_core::{Display, Frame, Input as Page, ReadingPosition, touch::Gesture};
 use sinopia_esp32::{
     checksum,
     waveshare::Button,
     x4::{
-        Event, UI_FONT,
+        Event,
         daily::{Input, Reader, Reviewer},
     },
 };
@@ -21,6 +18,14 @@ use std::{
 
 #[path = "workflow/restore.rs"]
 mod restore;
+
+// The combined image must handle both kinds of server through the same UI.
+// A short name is only valid inside the authenticated peer map.
+const SERVERS: &[&str] = &[
+    "reader.example",
+    #[cfg(feature = "x4-tailnet")]
+    "reader",
+];
 
 const NEXT: Input = Input::Reader(Event::Button(Button::Page(Page::Next)));
 const PREVIOUS: Input = Input::Reader(Event::Button(Button::Page(Page::Previous)));
@@ -78,7 +83,9 @@ fn enter(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, index: u
 #[test]
 fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
     for standard in [false, true] {
-        check_epub(standard, Finish::Forget);
+        for &server in SERVERS {
+            check_epub(standard, Finish::Forget, server);
+        }
     }
 }
 
@@ -88,7 +95,7 @@ enum Finish {
     Restore,
 }
 
-fn check_epub(standard: bool, finish: Finish) {
+fn check_epub(standard: bool, finish: Finish, server: &str) {
     let root = std::env::temp_dir().join(format!(
         "sinopia-board-review-{}-{standard}-{finish:?}",
         std::process::id()
@@ -135,18 +142,9 @@ fn check_epub(standard: bool, finish: Finish) {
         reader.step(&mut panel, tap(350, 590), &mut board).unwrap();
     }
     let user = if standard { "standard" } else { "fixture" };
-    for (i, text) in [
-        "demo",
-        "password",
-        #[cfg(not(feature = "x4-tailnet"))]
-        "reader.example",
-        #[cfg(feature = "x4-tailnet")]
-        "reader",
-        user,
-        "fixture-pass",
-    ]
-    .iter()
-    .enumerate()
+    for (i, text) in ["demo", "password", server, user, "fixture-pass"]
+        .iter()
+        .enumerate()
     {
         enter(&mut reader, &mut panel, &mut board, i as u16, text);
     }
@@ -179,35 +177,26 @@ fn check_epub(standard: bool, finish: Finish) {
         assert!(start.elapsed() < Duration::from_secs(10));
         std::thread::yield_now();
     }
-    let mut result = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();
     #[cfg(feature = "x4-tailnet")]
     {
+        let mut result =
+            Frame::with_format(480, 800, sinopia_core::PixelFormat::Mono1, 48000).unwrap();
         sinopia_esp32::x4::connect::draw_login(&mut result, "https://login.tailscale.com/a/demo")
             .unwrap();
-        assert!(login_frames.contains(&checksum(&result)));
+        assert_eq!(
+            login_frames.contains(&checksum(&result)),
+            server == "reader"
+        );
     }
-    result.clear();
-    draw_list(
-        &mut result,
-        UI_FONT,
-        "KOReader Sync",
-        &["Server is ahead", "Resume reading"],
-        1,
-    )
-    .unwrap();
     let compared = panel.0;
-    // Row 1 remains Resume in both the four-row transfer menu and
-    // the two-row comparison-only notice.
-    let resume = if board.review.upload().is_some() {
-        tap(240, 400)
-    } else {
-        assert_eq!(compared, checksum(&result));
-        tap(240, 448)
-    };
+    let (local, remote) = board.review.passages().expect("expected an exact review");
+    assert!(local.starts_with("The Harbour Bell"));
+    assert!(remote.unwrap().starts_with("The Green Buoy"));
+    let resume = SELECT;
     assert!(board.review.review.is_none());
     reader.step(&mut panel, resume, &mut board).unwrap();
     assert!(reader.reading());
-    assert!(board.review.upload().is_none());
+    assert!(board.review.upload().is_none() && board.review.passages().is_none());
     assert_eq!(fs::read(&save).unwrap(), b"2:0:0");
     assert_eq!(fs::metadata(&save).unwrap().modified().unwrap(), modified);
     assert_eq!(panel.0, page);
@@ -231,9 +220,14 @@ fn check_epub(standard: bool, finish: Finish) {
     reader.start(&mut panel).unwrap();
     assert_eq!(panel.0, page);
     assert_eq!(reader.app().session().tools().totals().turns, turns);
-    for input in [tap(240, 400), tap(360, 720), tap(364, 708)] {
+    for input in [tap(240, 400), tap(360, 720)] {
         reader.step(&mut panel, input, &mut board).unwrap();
     }
+    // Loading the saved account is local. Checking still takes one explicit
+    // action and never needs another trip through the keyboard.
+    assert!(!reader.loading() && board.review.review.is_none());
+    assert_ne!(panel.0, setup);
+    reader.step(&mut panel, SELECT, &mut board).unwrap();
     assert!(reader.loading() && board.review.review.is_some());
     let start = Instant::now();
     while reader.loading() {
@@ -249,7 +243,14 @@ fn check_epub(standard: bool, finish: Finish) {
     if matches!(finish, Finish::Restore) {
         return restore::confirmed(&card, reader, board, panel, save, target);
     }
-    for input in [resume, tap(240, 400), tap(360, 720), tap(70, 590)] {
+    // Edit setup, then turn off password storage.
+    for input in [
+        resume,
+        tap(240, 400),
+        tap(360, 720),
+        tap(240, 590),
+        tap(70, 590),
+    ] {
         reader.step(&mut panel, input, &mut board).unwrap();
     }
     assert!(!profile.exists());

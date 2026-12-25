@@ -445,11 +445,13 @@ impl<'a> Reader<'a> {
             && matches!(outcome, Outcome::Ahead | Outcome::Behind | Outcome::Missing)
             && let Some(upload @ (Transfer::Publish | Transfer::SetNow)) = worker.upload()
         {
-            return self.show(
-                panel,
-                host,
-                View::Review(transfer::Menu::new(outcome, upload)),
-            );
+            let mut menu = transfer::Menu::new(outcome, upload);
+            // Both excerpts belong to the same detached review. Rendering
+            // never reopens the book or contacts the server.
+            if let Some((reader, server)) = worker.passages() {
+                menu = menu.with_passages(reader, server);
+            }
+            return self.show(panel, host, View::Review(menu));
         }
         // A plain check can never move the reader. While checking, all
         // book navigation is suspended and only the worker can read the file.
