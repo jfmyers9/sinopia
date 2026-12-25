@@ -6,8 +6,11 @@
 #[path = "support/card.rs"]
 mod card;
 
+#[path = "x4_review_lookup/transfer.rs"]
+mod transfer;
+
 use sinopia_core::{
-    Display, Frame, Input, ReadingPosition,
+    BookId, Display, Frame, Input, ReadingPosition,
     controls::Command,
     dictionary::DictionaryOverlay,
     touch::Gesture::{Hold, Tap},
@@ -17,7 +20,7 @@ use sinopia_esp32::{
     waveshare::Button,
     x4::{
         Event, connect,
-        daily::{self, Check, Outcome, Reviewer},
+        daily::{self, Check, Outcome, Reviewer, Transfer},
     },
 };
 use sinopia_fonts::SERIF;
@@ -30,6 +33,7 @@ use std::{
 };
 
 const NEXT: Event = Event::Button(Button::Page(Input::Next));
+const PREVIOUS: Event = Event::Button(Button::Page(Input::Previous));
 const GREEN: Event = Event::Touch(Hold(110, 50));
 const DISMISS: Event = tap(240, 448);
 const MENU: Event = tap(240, 400);
@@ -51,6 +55,9 @@ struct Worker {
     testing_wifi: bool,
     book: Option<File>,
     requested: Option<ReadingPosition>,
+    plan: Option<(BookId, Transfer, Outcome)>,
+    held_form: Option<Box<connect::Form>>,
+    confirmed: Option<Outcome>,
     polls: usize,
     cancelled: usize,
 }
@@ -82,9 +89,35 @@ impl Reviewer for Worker {
             return Ok(());
         }
         assert!(origin == "https://a.test" && user == "a" && password == "2");
+        if self.plan.is_some() {
+            assert!(self.held_form.replace(form).is_none());
+        }
         self.book = Some(File::open(path).unwrap());
         self.requested = Some(position);
         self.polls = 0;
+        Ok(())
+    }
+
+    fn upload(&self) -> Option<Transfer> {
+        // Only an exact, completed comparison offers the Send action.
+        (self.held_form.is_some() && self.book.is_none()).then_some(Transfer::Publish)
+    }
+
+    fn confirm(
+        &mut self,
+        action: Transfer,
+        path: &Path,
+        book: BookId,
+        position: ReadingPosition,
+    ) -> Result<(), Outcome> {
+        assert_eq!(self.upload(), Some(Transfer::Publish));
+        let (id, expected, outcome) = self.plan.take().unwrap();
+        assert_eq!((book, action), (id, expected));
+        assert_eq!(self.requested.take(), Some(position));
+        self.held_form = None;
+        assert!(path.ends_with("Books/clock.epub"));
+        self.book = Some(File::open(path).unwrap());
+        self.confirmed = Some(outcome);
         Ok(())
     }
 
@@ -94,6 +127,10 @@ impl Reviewer for Worker {
         }
         assert!(self.book.is_some());
         self.polls += 1;
+        if let Some(outcome) = self.confirmed.take() {
+            self.book = None;
+            return Some(outcome);
+        }
         if self.polls < 3 {
             return None;
         }
@@ -105,7 +142,8 @@ impl Reviewer for Worker {
         if std::mem::take(&mut self.scanning) {
             return;
         }
-        assert!(self.book.take().is_some());
+        let held = self.held_form.take();
+        assert!(self.book.take().is_some() || held.is_some());
         self.cancelled += 1;
     }
 }
@@ -159,6 +197,7 @@ enum Attempt {
     Wifi,
     CancelReview,
     Retry,
+    Sync(Transfer),
 }
 
 struct Rig<'a> {
@@ -226,8 +265,9 @@ impl Rig<'_> {
         );
     }
 
-    fn attempt(&mut self, attempt: Attempt, book: &Path, anchor: ReadingPosition) {
+    fn attempt(&mut self, attempt: Attempt, book: &Path, progress: &Path, anchor: ReadingPosition) {
         match attempt {
+            Attempt::Sync(action) => self.transfer(action, book, progress, anchor),
             Attempt::NoFrame => {
                 // The host cannot admit a second frame. No partial menu
                 // should swallow the next hold or suspend the book.
@@ -355,6 +395,22 @@ fn review_and_lookup_release_the_card_before_returning_to_reading() {
     );
 }
 
+#[test]
+fn restore_then_lookup_on_the_confirmed_page() {
+    exercise(
+        "restore_then_lookup_on_the_confirmed_page",
+        &[(Attempt::Sync(Transfer::Restore), "Restored passage")],
+    );
+}
+
+#[test]
+fn uncertain_send_then_lookup_on_the_local_page() {
+    exercise(
+        "uncertain_send_then_lookup_on_the_local_page",
+        &[(Attempt::Sync(Transfer::Publish), "Local passage")],
+    );
+}
+
 fn exercise(_name: &str, attempts: &[(Attempt, &str)]) {
     // Give only this test process a low descriptor ceiling, independent of
     // the runner's inherited handles. Never lower the parent harness limit.
@@ -401,7 +457,6 @@ fn exercise(_name: &str, attempts: &[(Attempt, &str)]) {
     assert!(session.reader().page_text().starts_with("The Green Buoy"));
     let anchor = session.displayed().unwrap();
     let page = rig.panel.last;
-    let pixels = rig.reader.app().frame().pixels().as_ptr();
     let progress = state.join(format!("{}.position", session.reader().book_id()));
 
     // Leave just enough space for the index and data alongside the reader.
@@ -425,13 +480,29 @@ fn exercise(_name: &str, attempts: &[(Attempt, &str)]) {
     for &(attempt, body) in attempts {
         install(&state, 0, body);
         let saved = fs::read(&progress).unwrap();
-        rig.attempt(attempt, &book, anchor);
+        if matches!(attempt, Attempt::Sync(Transfer::Restore)) {
+            // Keep a known good target and definition hit point, then
+            // start the comparison from a different acknowledged passage.
+            rig.send(PREVIOUS, 1);
+            turns += 1;
+            assert_ne!(rig.panel.last, page);
+            assert_ne!(fs::read(&progress).unwrap(), saved);
+        }
+        let before = rig.reader.app().frame().pixels().as_ptr();
+        rig.attempt(attempt, &book, &progress, anchor);
         assert!(!rig.worker.scanning && !rig.worker.testing_wifi);
-        assert!(rig.worker.book.is_none() && rig.reader.reading());
+        assert!(rig.worker.book.is_none() && rig.worker.held_form.is_none());
+        assert!(rig.reader.reading());
         assert_eq!(rig.worker.frames_left.get(), 0);
         assert_eq!(rig.panel.last, page);
+        assert_eq!(rig.reader.app().session().displayed(), Some(anchor));
+        assert_eq!(fs::read(&progress).unwrap(), saved);
         check_spare(&book, 2);
         let polls = rig.worker.polls;
+        let pixels = rig.reader.app().frame().pixels().as_ptr();
+        if !matches!(attempt, Attempt::Sync(Transfer::Restore)) {
+            assert_eq!(pixels, before);
+        }
 
         // No idle poll between returning from review and the first lookup,
         // or between dismissing that definition and turning the page.
@@ -451,7 +522,7 @@ fn exercise(_name: &str, attempts: &[(Attempt, &str)]) {
         assert_ne!(rig.reader.app().session().displayed().unwrap(), anchor);
         assert_eq!(rig.reader.app().session().tools().totals().turns, turns + 1);
         assert_eq!(rig.worker.polls, polls);
-        rig.send(Event::Button(Button::Page(Input::Previous)), 1);
+        rig.send(PREVIOUS, 1);
         turns += 2;
         assert_eq!(rig.panel.last, page);
     }
