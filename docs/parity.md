@@ -1,9 +1,12 @@
 # Feature parity by platform
 
-**Round 36 in progress.** [Global settings and X4 Pro usability](roadmap.md#round-36--global-settings-connectivity-and-x4-pro-usability)
-targets device-wide accounts, shared Wi-Fi, explicit private routing,
-mixed-folder paging, local catalog copies, covers and sync diagnostics.
-Physical evidence below applies to the previously installed build.
+**Round 36 · integrated locally, awaiting device validation.** The
+[full X4 Pro app](../platforms/esp32/README.md#physical-x4-pro) puts
+reading defaults, Wi-Fi, Tailscale, OPDS and KOReader Sync in Home →
+Settings. It adds TTFs, book overrides, justification, one Library across
+folders and local opening for recognized OPDS downloads. See the
+[roadmap](roadmap.md#round-36-results) and [validation](#round-36-validation).
+The installed reader still runs the preceding build.
 
 **The X4 Pro passed the Home retest and eight page turns.** The
 [device checklist](x4-trial.md) covers rounds 31–35 and the reading footer.
@@ -82,6 +85,31 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+### Round 36 validation
+
+The production code at `b96260a` and [full build command](../platforms/esp32/build_x4.py)
+at `d4e20d7` produced a 3,287,920-byte app. Image validation, bundled-font
+counts and the offline app-slot replacement and CrossPoint restore rehearsal
+passed. The compiled cover cache and decoder frames were 240 and 29,344
+bytes. These are individual compiler frames. Runtime stack headroom and
+PSRAM with custom fonts, SD and Wi-Fi still require measurement.
+
+| Area | Verified locally | Still open on the reader |
+| --- | --- | --- |
+| [Settings](../platforms/esp32/tests/x4_global.rs) | Distinct service logins, preferred visible network across services, canceled scan, private and direct routes, off after restart, damaged switch stays off | Migration on the existing card and switching locations |
+| [Reading](../platforms/esp32/tests/x4_appearance.rs) | A Liberation TTF fixture on a virtual card, defaults, book override, reset, exact passage and turn count after restart | Bookerly and Literata files, legibility and memory under load |
+| [Shelf and artwork](../platforms/esp32/src/x4/daily/cover.rs) | 12 + 1 EPUBs as 5/5/3, supported wrapper around a declared JPEG, private fallback codes for missing or unsupported art | Actual problem books. PNG and progressive JPEG still use an illustration |
+| [Catalog](../platforms/esp32/src/x4/daily/catalog.rs) | Recognized acquisitions offer Open and Download again. Local opening checks identity and retains progress without a new request | Live catalog after a new import. Older and ambiguous entries can require another download |
+| [Manual sync](../platforms/esp32/src/x4/daily/review.rs) | Separate missing record, unsupported passage and timeout results. Synthetic restore, upload, cancellation and retry | Repeat three read-only comparisons and measure memory recovery on one EPUB |
+
+The full profile passed 134 host firmware tests and 23 release review
+tests. The desktop simulator passed 150 tests. The daily replay passed
+13 non-window checks. The native window case was skipped. ESP32 and
+Kindle frame checks, shared Rust tests, portable target checks and
+architecture checks passed. The physical results below predate round 36.
+
+### Earlier X4 Pro evidence
 
 **Physical retest · `2e0e29f`.** Home worked on the previously failing book
 and after switching away and back. Eight consecutive turns included a full
@@ -637,7 +665,7 @@ measurement includes SDMMC and the panel driver. It excludes quick settings. **K
 Yes means the workflow is implemented on that host. “SD” means the
 portrait profile inherits the SD implementation. See the evidence below
 for the subset exercised specifically at portrait size. The X4 column
-describes simulation unless a firmware profile is named. For physical
+describes simulation unless a firmware profile is named. A dash means unassessed. For physical
 results see [X4 Pro evidence](#x4-pro-evidence).
 
 | Workflow | Web | Desktop | Kindle PW5/PW6 simulator | Waveshare SD simulator | X4 Pro profile |
@@ -663,9 +691,11 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | Approximate local jump after confirmation | Yes | CLI | Yes | Yes | Yes |
 | Optional sync for a reading session | [Opt in per tab, explicit Finish](../platforms/web/README.md#optional-automatic-sync) | [`sync --read`](sync.md#read-on-desktop) | Read with sync | Read with sync | Read with sync |
 | Standalone KOSync | File exchange | CLI | Host CLI | Host CLI | Host CLI and experimental firmware comparison, restore and send |
-| [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import or BookOrbit through `x4-tailnet` |
+| [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import or optional Tailscale in the full app |
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | All four in daily firmware, host tested |
-| User-installed fonts | No | Yes | No | No | No |
+| User-installed fonts | No | Yes | No | No | Daily firmware and daily simulator · up to four user TTFs in `/Sinopia/Fonts` |
+| Reading defaults and per-book reset | — | — | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
+| Justified paragraphs | — | — | — | — | Opt-in on the daily reader. Other hosts have not been evaluated for this row |
 | [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |
 
 ## What the checks establish

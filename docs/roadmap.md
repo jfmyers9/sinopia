@@ -26,11 +26,12 @@ remains available for individual sessions.
 
 ## Round 36 · Global settings, connectivity and X4 Pro usability
 
-Base `49d889a`. The [manual trial feedback](#follow-up-from-the-x4-pro-trial)
+Integrated locally from `49d889a`. The [manual trial feedback](#follow-up-from-the-x4-pro-trial)
 defines acceptance. Round-specific ownership below supersedes the default
 ESP32 assignment. Use separate branches, virtual cards and synthetic services.
-Only integration changes the daily reader dispatch, service forms, routing
-and integration tests. No hardware or live account access this round.
+Integration owns the daily reader dispatch, service forms and routing.
+After integration commit `4663e32`, Hardware updated the firmware replay
+and Networking covered global settings on virtual cards. No hardware or live account access this round.
 
 | Owner | Scope and acceptance |
 | --- | --- |
@@ -44,11 +45,36 @@ and integration tests. No hardware or live account access this round.
 | Reading Statistics | X4 reading defaults, book overrides, appearance editor and persistence under `sdcard/appearance.rs`. Preserve passage and statistics. |
 | Integration | Settings navigation, independent setup, explicit on-demand Tailscale and direct routes, migration, host tests and release builds. |
 
-Reading preferences are global unless the reader chooses a book override.
-Support user-supplied TTFs, size, margin, line gap and justification. Reuse
-the shared renderer and protect existing per-book preferences. Test missing
-and malformed fonts, reflow, reset to defaults and restart. Broad KOReader
-customization remains a longer-term goal.
+### Round 36 results
+
+- **One X4 Pro app.** [Build the full reader](../platforms/esp32/README.md#physical-x4-pro).
+  Keep smaller profiles for diagnostics. Home → Settings works before
+  opening a book. Reading stays offline until an explicit network action.
+- **Connected reading.** Five saved Wi-Fi networks serve both accounts.
+  Existing private accounts retain their route. Tailscale defaults off on
+  a fresh card. Disabling it pauses private services. Comparisons and
+  browsing start from their reading actions. Known OPDS downloads open
+  locally after identity verification.
+- **Library and reading.** One shelf spans folders. Home drops Sleep and
+  resolves more JPEG jackets, including supported wrappers. The shared
+  renderer justifies wrapped paragraphs and keeps word lookup aligned.
+  The X4 Pro loads user-supplied TTFs and applies reading defaults unless
+  a book has its own settings. Resetting a book restores inheritance.
+- **Screen design.** Keep titles, values and actions visible. Leave out
+  permanent instruction footers and subtitles that repeat the controls.
+  Reserve extra copy for a decision, risk or actionable error.
+
+[Host and firmware checks](parity.md#round-36-validation) passed.
+The next physical trial should check existing setup migration, moving
+between networks, three read-only comparisons on the same EPUB, opening
+a known download, mixed-folder pagination and covers. Test a user-supplied
+font across reflow, lookup, chapter navigation and wake while measuring
+memory with the network active. No device write is part of this round.
+
+**Further typography work.** Compare real books with KOReader before
+extending font families and weights, dictionary-based hyphenation,
+independent margins and paragraph spacing. Carry the same reading
+defaults and overrides to the other hosts as their adapters adopt them.
 
 ## Rounds 32–35 · X4 Pro batch before the next device trial
 
@@ -81,7 +107,7 @@ books. The Home fix passed the physical retest on `2e0e29f`.
 
 ### Follow-up from the X4 Pro trial
 
-These are proposed changes after testing `2e0e29f`. The installed
+These were the acceptance criteria after testing `2e0e29f`. The installed
 firmware still has the behavior described in the [trial](x4-trial.md).
 
 - **Show one Library across folders.** A virtual card with 12 distinct
