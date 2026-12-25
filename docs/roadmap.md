@@ -38,6 +38,14 @@ account is needed. Keep manual sync and separate catalog credentials.
 | 34 | Reading, typography, navigation and dictionaries | Exercise touch and button controls without losing position or inflating reading time. |
 | 35 | Performance, memory and daily use | Bound repeated work and run offline stress, build, recovery and regression checks. Prepare one consolidated hardware checklist. |
 
+### Round 33 · Home and Library · in progress
+
+Base `b95d4ae`. Library owns bounded EPUB cover extraction in core.
+Reader Experience owns X4 Home and the portable portrait shelf drawing.
+Reading Statistics owns a current-book activity view in the device layer.
+Integration owns image decoding, display wiring, saved-book tests and
+build verification. Missing or unsupported art must leave reading usable.
+
 ### Round 32 · BookOrbit OPDS
 
 The connected X4 images now offer **Browse OPDS books** on Home, including
