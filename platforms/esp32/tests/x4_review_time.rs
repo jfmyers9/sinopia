@@ -21,7 +21,7 @@ use sinopia_esp32::{
 use sinopia_storage::record;
 use std::{
     fs, io,
-    path::Path,
+    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
@@ -29,6 +29,10 @@ use std::{
 const SELECT: Action = Action::Reader(Button(Middle));
 const NEXT: Action = Action::Reader(Button(Page(Input::Next)));
 const PENDING: usize = 16;
+const NO_BOOK: ReadingPosition = ReadingPosition {
+    chapter: None,
+    byte_offset: 0,
+};
 
 const fn tap(x: u16, y: u16) -> Action {
     Action::Reader(Touch(Tap(x, y)))
@@ -49,6 +53,8 @@ impl Display for Panel {
 #[derive(Default)]
 struct Script {
     pending: Option<ReadingPosition>,
+    wifi_root: Option<PathBuf>,
+    wifi_form: Option<Box<Form>>,
     outcome: Option<Outcome>,
     polls: usize,
     checks: usize,
@@ -72,6 +78,14 @@ impl Host for Script {
 }
 
 impl Reviewer for Script {
+    fn profile_device(&self) -> Option<[u8; 6]> {
+        self.wifi_root.as_ref().map(|_| [2, 4, 6, 8, 10, 12])
+    }
+
+    fn take_form(&mut self) -> Option<Box<Form>> {
+        self.wifi_form.take()
+    }
+
     fn begin(
         &mut self,
         check: Check,
@@ -80,8 +94,16 @@ impl Reviewer for Script {
         position: ReadingPosition,
     ) -> Result<(), Outcome> {
         assert_eq!(check == Check::Wifi, self.outcome == Some(Outcome::WifiOk));
-        assert_eq!(form.fields().2, "https://a.test");
-        assert!(path.ends_with("Books/clock.epub"));
+        if check == Check::Wifi {
+            assert_eq!(Some(path), self.wifi_root.as_deref());
+            assert_eq!(position, NO_BOOK);
+            assert!(form.fields() == ("1", "11111111", "", "", ""));
+            assert!(!form.uses_tailnet());
+            self.wifi_form = Some(form);
+        } else {
+            assert_eq!(form.fields().2, "https://a.test");
+            assert!(path.ends_with("Books/clock.epub"));
+        }
         assert!(self.pending.replace(position).is_none());
         self.checks += 1;
         self.polls = 0;
@@ -140,13 +162,19 @@ impl Reviewer for Script {
 }
 
 fn fill_form(reader: &mut Reader<'_>, panel: &mut Panel, host: &mut Script) {
+    let wifi = host.wifi_root.is_some();
     let mut press = |input| assert!(!reader.step(panel, input, host).unwrap());
-    press(tap(360, 720)); // KOReader Sync
+    let fields: &[&str] = if wifi {
+        press(tap(352, 660)); // Settings
+        press(tap(240, 317)); // Wi-Fi
+        press(tap(240, 143)); // Add network
+        &["1", "11111111"]
+    } else {
+        press(tap(360, 720)); // KOReader Sync
+        &["1", "11111111", "a.test", "a", "1"]
+    };
     let rows = ["1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.-_"];
-    for (index, text) in ["1", "11111111", "a.test", "a", "1"]
-        .into_iter()
-        .enumerate()
-    {
+    for (index, text) in fields.iter().enumerate() {
         press(tap(190, 138 + index as u16 * 90));
         for c in text.chars() {
             let (row, col) = rows
@@ -183,7 +211,10 @@ fn run(exits: &[Exit]) {
     fs::create_dir(card.0.join("Books")).unwrap();
     fs::write(card.0.join("Books/clock.epub"), card::EPUB).unwrap();
     let mut panel = Panel::default();
-    let mut host = Script::default();
+    let mut host = Script {
+        wifi_root: exits.contains(&Exit::Wifi).then(|| card.0.clone()),
+        ..Script::default()
+    };
     let mut reader = Reader::open(&card.0, &mut host).unwrap();
     reader.start(&mut panel).unwrap();
     let mut resumed = Instant::now();
@@ -205,7 +236,12 @@ fn run(exits: &[Exit]) {
     for &exit in exits {
         let checks = host.checks;
         let confirmations = host.confirmations;
-        assert!(!reader.step(&mut panel, SELECT, &mut host).unwrap());
+        let menu = if exit == Exit::Wifi {
+            Action::Home
+        } else {
+            SELECT
+        };
+        assert!(!reader.step(&mut panel, menu, &mut host).unwrap());
         let paused = reader.app().session().tools().totals();
         check_visible_time(credited, paused.active_ms, resumed);
         assert_eq!((paused.sessions, paused.turns), (1, 1));
@@ -230,7 +266,10 @@ fn run(exits: &[Exit]) {
                 tap(364, 708)
             };
             assert!(!reader.step(&mut panel, submit, &mut host).unwrap());
-            assert_eq!(host.pending, Some(anchor));
+            assert_eq!(
+                host.pending,
+                Some(if exit == Exit::Wifi { NO_BOOK } else { anchor })
+            );
             if let Exit::Send(attempt) = exit {
                 host.review = Some(attempt.review(id, anchor));
             }
@@ -274,6 +313,12 @@ fn run(exits: &[Exit]) {
             drop(reader);
             reader = Reader::open(&card.0, &mut host).unwrap();
             reader.start(&mut panel).unwrap();
+        } else if exit == Exit::Wifi {
+            assert!(host.wifi_form.is_none());
+            assert!(!card.0.join("Sinopia/x4wifi.txt").exists());
+            for input in [Action::Home, tap(240, 528)] {
+                assert!(!reader.step(&mut panel, input, &mut host).unwrap());
+            }
         } else {
             let dismiss = if exit == Exit::Setup {
                 Action::Reader(Button(HoldMiddle))
