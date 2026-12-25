@@ -595,6 +595,40 @@ mod tests {
     }
 
     #[test]
+    fn portrait_back_releases_a_missing_source_and_change_word_reuses_the_open_index() {
+        use sinopia_core::touch::Gesture::{Hold, Tap};
+        let files = Fixture::new();
+        let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let reader = TextReader::new("First Reader’s", FONT, &frame, TextStyle::new(24)).unwrap();
+        let anchor = reader.position();
+        let mut tools = Tools::new(Some(&files.0));
+        let mut touch = |tools: &mut Tools, gesture| {
+            let change = tools.touch(gesture, &reader, &frame, FONT);
+            assert_eq!(
+                tools.draw(&reader, &mut frame, FONT).unwrap(),
+                tools.active()
+            );
+            change
+        };
+        assert_eq!(touch(&mut tools, Hold(115, 45)), Change::Opened);
+        assert!(tools.overlay.selected_word(&reader).is_none());
+        // Guidance has one full-width Back button, even on the left.
+        assert_eq!(touch(&mut tools, Tap(120, 750)), Change::Closed);
+        files.install(&[("first", b"Entry")]);
+        assert_eq!(touch(&mut tools, Hold(115, 45)), Change::Opened);
+        assert_eq!(tools.overlay.selected_word(&reader), Some("Reader’s"));
+        assert_eq!(touch(&mut tools, Tap(120, 750)), Change::Redraw);
+        assert_eq!(touch(&mut tools, Tap(140, 400)), Change::Redraw);
+        assert_eq!(tools.overlay.selected_word(&reader), Some("First"));
+        assert_eq!(touch(&mut tools, Tap(320, 450)), Change::Redraw);
+        assert!(tools.lexicon.ready.is_some() && !tools.loading());
+        assert_eq!(touch(&mut tools, Tap(350, 750)), Change::Closed);
+        assert!(tools.lexicon.ready.is_none() && !tools.active());
+        assert_eq!(reader.position(), anchor);
+        assert_eq!(tools.totals().turns, 0);
+    }
+
+    #[test]
     fn held_heading_survives_choice_and_batches_then_opens_the_chosen_definition() {
         use sinopia_core::{
             Publication,

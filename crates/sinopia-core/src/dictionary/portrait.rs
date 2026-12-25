@@ -1,0 +1,403 @@
+//! The X4 portrait surface. Drawing and hit testing share logical pixels.
+//! Other sizes retain the scalable panel and its compact hints.
+use super::{
+    Command, Font, FontRef, Frame, Panel, PxScaleFont, ScaleFont, TextError, draw_line, line_len,
+};
+use core::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
+
+type Face<'a> = PxScaleFont<FontRef<'a>>;
+
+pub(super) fn matches(frame: &Frame) -> bool {
+    (frame.width(), frame.height()) == (480, 800)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Rect {
+    x: usize,
+    y: usize,
+    pub(super) width: usize,
+    pub(super) height: usize,
+}
+
+impl Rect {
+    const fn new(x: usize, y: usize, width: usize, height: usize) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    fn contains(self, x: u16, y: u16) -> bool {
+        (self.x..self.x + self.width).contains(&usize::from(x))
+            && (self.y..self.y + self.height).contains(&usize::from(y))
+    }
+
+    fn box_outline(self, frame: &mut Frame) {
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let edge = x < 2 || y < 2 || x + 2 >= self.width || y + 2 >= self.height;
+                frame.set_gray(self.x + x, self.y + y, if edge { 0 } else { 255 });
+            }
+        }
+    }
+
+    // Cut long headwords only on a grapheme boundary. Never allocate or
+    // measure the remainder of a page-sized word just to center its label.
+    fn label(self, frame: &mut Frame, font: &Face<'_>, label: &str) {
+        let width = self.width - 12;
+        let truncated = line_len(font, label, width as f32) < label.len();
+        let ellipsis = if truncated {
+            (font.h_advance(font.glyph_id('…')) as usize)
+                .saturating_add(2)
+                .min(width)
+        } else {
+            0
+        };
+        let available = width.saturating_sub(ellipsis);
+        let text = if truncated {
+            &label[..line_len(font, label, available as f32)]
+        } else {
+            label
+        };
+        let advance = text
+            .chars()
+            .map(|c| font.h_advance(font.glyph_id(c)))
+            .sum::<f32>() as usize;
+        let x = self.x + 6 + available.saturating_sub(advance) / 2;
+        let baseline = self.y as f32 + (self.height as f32 - font.height()) / 2.0 + font.ascent();
+        let end = self.x + self.width - 6;
+        draw_line(frame, font, x, baseline, text, Some(end - ellipsis));
+        if truncated {
+            draw_line(frame, font, end - ellipsis, baseline, "…", Some(end));
+        }
+    }
+
+    fn button(self, frame: &mut Frame, font: &Face<'_>, label: &str, primary: bool) {
+        self.box_outline(frame);
+        self.label(frame, font, label);
+        if primary {
+            for y in self.y + 2..self.y + self.height - 2 {
+                for x in self.x + 2..self.x + self.width - 2 {
+                    frame.set_gray(x, y, 255 - frame.gray_at(x, y));
+                }
+            }
+        }
+    }
+}
+
+// Fit inside the smallest two-row source/validation dialog. Those dialogs
+// paint over a pending held selection in the same frame.
+const PICKER: Rect = Rect::new(44, 300, 392, 200);
+const PREVIOUS: Rect = Rect::new(64, 375, 170, 48);
+const NEXT: Rect = Rect::new(246, 375, 170, 48);
+const CANCEL: Rect = Rect::new(64, 432, 170, 48);
+const LOOKUP: Rect = Rect::new(246, 432, 170, 48);
+
+pub(super) fn picker_contains(x: u16, y: u16) -> bool {
+    PICKER.contains(x, y)
+}
+
+pub(super) fn picker_command(x: u16, y: u16) -> Option<Command> {
+    [
+        (PREVIOUS, Command::Up),
+        (NEXT, Command::Down),
+        (CANCEL, Command::Back),
+        (LOOKUP, Command::Select),
+    ]
+    .into_iter()
+    .find_map(|(area, cmd)| area.contains(x, y).then_some(cmd))
+}
+
+pub(super) fn picker(
+    frame: &mut Frame,
+    ui_font: &[u8],
+    page: &str,
+    word: &Range<usize>,
+) -> Result<(), TextError> {
+    let font = FontRef::try_from_slice(ui_font)
+        .map_err(|_| TextError::InvalidFont)?
+        .into_scaled(38.0);
+    // Separate the border from the text underneath it.
+    for y in PICKER.y..PICKER.y + PICKER.height {
+        for x in PICKER.x..PICKER.x + PICKER.width {
+            frame.set_gray(x, y, 255);
+        }
+    }
+    Rect::new(52, 308, 376, 184).box_outline(frame);
+    Rect::new(64, 313, 352, 56).label(frame, &font, &page[word.clone()]);
+    let font = font.with_scale(26.0);
+    let previous = page[..word.start].unicode_words().next().is_some();
+    let next = page[word.end..].unicode_words().next().is_some();
+    if previous {
+        PREVIOUS.button(frame, &font, "Previous word", false);
+    } else if next {
+        PREVIOUS.label(frame, &font, "First word");
+    }
+    if next {
+        NEXT.button(frame, &font, "Next word", false);
+    } else if previous {
+        NEXT.label(frame, &font, "Last word");
+    } else {
+        Rect::new(64, 375, 352, 48).label(frame, &font, "Only word on this page");
+    }
+    CANCEL.button(frame, &font, "Back to book", false);
+    LOOKUP.button(frame, &font, "Look up", true);
+    Ok(())
+}
+
+pub(super) const BODY: Rect = Rect::new(80, 128, 320, 580);
+const UP: Rect = Rect::new(12, 372, 48, 64);
+const DOWN: Rect = Rect::new(420, 372, 48, 64);
+const CHANGE: Rect = Rect::new(20, 724, 212, 60);
+const BACK: Rect = Rect::new(248, 724, 212, 60);
+const DISMISS: Rect = Rect::new(20, 724, 440, 60);
+
+pub(super) fn definition_command(x: u16, y: u16, has_word: bool) -> Option<Command> {
+    if has_word && CHANGE.contains(x, y) {
+        return Some(Command::Select);
+    }
+    if BACK.contains(x, y) || (!has_word && DISMISS.contains(x, y)) {
+        return Some(Command::Back);
+    }
+    if UP.contains(x, y) {
+        return Some(Command::Up);
+    }
+    if DOWN.contains(x, y) {
+        return Some(Command::Down);
+    }
+    if !(40..440).contains(&x) || !(120..784).contains(&y) {
+        return Some(Command::Back);
+    }
+    if y >= 720 {
+        return None;
+    }
+    Some(match x {
+        ..160 => Command::Up,
+        320.. => Command::Down,
+        _ => Command::Back,
+    })
+}
+
+pub(super) fn definition(
+    frame: &mut Frame,
+    panel: Panel<'_>,
+    word: Option<&str>,
+    body: &str,
+    first: usize,
+    setup: bool,
+) {
+    frame.clear();
+    let below = {
+        let mut lines = panel.lines(body).skip(first);
+        for (row, line) in lines.by_ref().take(panel.rows).enumerate() {
+            draw_line(
+                frame,
+                &panel.font,
+                BODY.x,
+                (BODY.y + row * panel.step) as f32 + panel.font.ascent(),
+                line,
+                Some(BODY.x + BODY.width),
+            );
+        }
+        lines.next().is_some()
+    };
+    let above = first != 0;
+    // Reuse one parsed font for every label on the constrained reader.
+    let small = panel.font.with_scale(23.0);
+    let context = if word.is_none() {
+        "Word lookup"
+    } else {
+        "Dictionary"
+    };
+    draw_line(frame, &small, 24, 17.0 + small.ascent(), context, Some(220));
+    if above || below {
+        let state = if below { "More" } else { "End" };
+        let page = alloc::format!("Page {}  ·  {state}", first / panel.rows + 1);
+        Rect::new(260, 8, 212, 42).label(frame, &small, &page);
+    }
+    let title = small.with_scale(42.0);
+    Rect::new(18, 48, 444, 60).label(
+        frame,
+        &title,
+        word.unwrap_or(if setup {
+            "Dictionary unavailable"
+        } else {
+            "Dictionary"
+        }),
+    );
+    for x in 20..460 {
+        frame.set_gray(x, 112, 0);
+        frame.set_gray(x, 113, 0);
+    }
+    let arrow = title.with_scale(36.0);
+    if above {
+        UP.button(frame, &arrow, "↑", false);
+    }
+    if below {
+        DOWN.button(frame, &arrow, "↓", false);
+    }
+    let button = arrow.with_scale(28.0);
+    if word.is_some() {
+        CHANGE.button(frame, &button, "Change word", true);
+        BACK.button(frame, &button, "Back to book", false);
+    } else {
+        DISMISS.button(frame, &button, "Back to book", true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        PixelFormat, TextReader, TextStyle,
+        controls::Change,
+        dictionary::{DictionaryOverlay, State},
+        touch::Gesture::{Hold, Tap},
+    };
+
+    const FONT: &[u8] = include_bytes!("../../tests/fixtures/LiberationSerif-Regular.ttf");
+
+    #[test]
+    fn picker_buttons_cover_text_hits_and_keep_the_unicode_word_on_a_miss() {
+        let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let source = "One Cafe\u{301} three\n".repeat(22);
+        let reader = TextReader::new(source.as_str(), FONT, &frame, TextStyle::new(24)).unwrap();
+        let anchor = reader.position();
+        let mut overlay = DictionaryOverlay::default();
+        overlay.open(&reader);
+        let tap = |overlay: &mut DictionaryOverlay, x, y| {
+            overlay.touch_command(&reader, &frame, Tap(x, y))
+        };
+        // This point is on a real word behind the card. Neither its title
+        // nor a long press on a button can accidentally submit a lookup.
+        assert!(reader.page_byte_at(53, 342).is_some());
+        assert_eq!(tap(&mut overlay, 53, 342), None);
+        assert_eq!(overlay.touch_command(&reader, &frame, Hold(330, 450)), None);
+        assert_eq!(tap(&mut overlay, 330, 400), Some(Command::Down));
+        assert_eq!(
+            overlay.command(Command::Down, &reader, &frame, FONT, |_| unreachable!()),
+            Some(Change::Redraw)
+        );
+        assert_eq!(overlay.selected_word(&reader), Some("Cafe\u{301}"));
+        assert_eq!(tap(&mut overlay, 140, 400), Some(Command::Up));
+        assert_eq!(tap(&mut overlay, 330, 450), Some(Command::Select));
+        overlay.draw(&reader, &mut frame, FONT).unwrap();
+        let picker = frame.pixels().to_vec();
+        for reply in [None, Some("  \n".into())] {
+            overlay.lookup_selected(&reader, |word| {
+                assert_eq!(word, "Cafe\u{301}");
+                Ok(reply)
+            });
+            assert!(
+                matches!(&overlay.state, Some(State::Definition { body, .. }) if body.starts_with("No definition found."))
+            );
+            overlay.draw(&reader, &mut frame, FONT).unwrap();
+            assert!(frame.pixels() != picker);
+            assert_eq!(
+                overlay.touch_command(&reader, &frame, Tap(120, 740)),
+                Some(Command::Select)
+            );
+            overlay.command(Command::Select, &reader, &frame, FONT, |_| unreachable!());
+            overlay.draw(&reader, &mut frame, FONT).unwrap();
+            assert!(frame.pixels() == picker);
+        }
+        assert_eq!(
+            overlay.touch_command(&reader, &frame, Tap(140, 450)),
+            Some(Command::Back)
+        );
+        assert_eq!(
+            overlay.command(Command::Back, &reader, &frame, FONT, |_| unreachable!()),
+            Some(Change::Closed)
+        );
+        assert_eq!(reader.position(), anchor);
+    }
+
+    #[test]
+    fn scroll_controls_follow_only_available_pages_and_round_trip_exactly() {
+        for (format, size) in [(PixelFormat::Mono1, 24), (PixelFormat::Gray8, 48)] {
+            let mut frame = Frame::with_format(480, 800, format, usize::MAX).unwrap();
+            let reader = TextReader::new("A longword", FONT, &frame, TextStyle::new(size)).unwrap();
+            let mut overlay = DictionaryOverlay::default();
+            overlay.open(&reader);
+            let rows = Panel::new(&frame, FONT, size).unwrap().rows;
+            overlay.lookup_selected(&reader, |_| Ok(Some("Line\n".repeat(2 * rows + 1))));
+            let mut first = None;
+            for (page, x, change) in [
+                (0, 445, Change::Redraw),
+                (1, 445, Change::Redraw),
+                (2, 445, Change::None),
+                (2, 36, Change::Redraw),
+                (1, 36, Change::Redraw),
+                (0, 36, Change::None),
+            ] {
+                overlay.draw(&reader, &mut frame, FONT).unwrap();
+                assert_eq!(frame.gray_at(12, 372) == 0, page > 0);
+                assert_eq!(frame.gray_at(420, 372) == 0, page < 2);
+                assert!(
+                    matches!(overlay.state, Some(State::Definition {first_line, ..}) if first_line == page * rows)
+                );
+                if page == 0 {
+                    assert!(frame.pixels() == first.get_or_insert_with(|| frame.pixels().to_vec()));
+                }
+                let cmd = overlay.touch_command(&reader, &frame, Tap(x, 400)).unwrap();
+                assert_eq!(
+                    overlay.command(cmd, &reader, &frame, FONT, |_| unreachable!()),
+                    Some(change)
+                );
+            }
+            assert_eq!(overlay.touch_command(&reader, &frame, Tap(240, 750)), None);
+            assert_eq!(overlay.touch_command(&reader, &frame, Hold(350, 750)), None);
+            assert_eq!(
+                overlay.touch_command(&reader, &frame, Tap(350, 750)),
+                Some(Command::Back)
+            );
+        }
+    }
+
+    #[test]
+    fn a_shortened_heading_never_truncates_the_query_or_changes_word_boundaries() {
+        let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let word = "Cafe\u{301}".repeat(30);
+        let reader = TextReader::new(word.as_str(), FONT, &frame, TextStyle::new(24)).unwrap();
+        let mut overlay = DictionaryOverlay::default();
+        assert_eq!(overlay.open_at(&reader, 42, 45), Change::Opened);
+        overlay.draw(&reader, &mut frame, FONT).unwrap();
+        for command in [Command::Up, Command::Down] {
+            assert_eq!(
+                overlay.command(command, &reader, &frame, FONT, |_| unreachable!()),
+                Some(Change::None)
+            );
+        }
+        assert_eq!(
+            overlay.lookup_selected(&reader, |query| {
+                assert_eq!(query, word);
+                Ok(None)
+            }),
+            Change::Redraw
+        );
+        overlay.draw(&reader, &mut frame, FONT).unwrap();
+        assert_eq!(overlay.selected_range(&reader), Some(0..word.len()));
+        assert!((48..108).all(|y| (456..480).all(|x| frame.gray_at(x, y) == 255)));
+    }
+
+    #[test]
+    fn compact_panel_keeps_both_actions_and_touch_paging() {
+        let mut frame = Frame::with_format(144, 144, PixelFormat::Mono1, 2592).unwrap();
+        let reader = TextReader::new("Word", FONT, &frame, TextStyle::new(16)).unwrap();
+        let mut overlay = DictionaryOverlay::default();
+        overlay.open(&reader);
+        overlay.lookup_selected(&reader, |_| Ok(Some("Test\n".repeat(12))));
+        overlay.draw(&reader, &mut frame, FONT).unwrap();
+        for (point, cmd) in [
+            (Tap(110, 80), Command::Down),
+            (Tap(35, 80), Command::Up),
+            (Tap(35, 126), Command::Select),
+            (Tap(110, 126), Command::Back),
+        ] {
+            assert_eq!(overlay.touch_command(&reader, &frame, point), Some(cmd));
+        }
+    }
+}
