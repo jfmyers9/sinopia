@@ -20,7 +20,7 @@ LOCAL = {
     "sinopia-statistics": {"sinopia-core"},
     "sinopia-storage": {"sinopia-core", "sinopia-tinyzip"},
     "sinopia-device": {"sinopia-core", "sinopia-fonts", "sinopia-statistics", "sinopia-storage"},
-    "sinopia": {"sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-statistics", "sinopia-storage"},
+    "sinopia": {"sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-statistics", "sinopia-storage", "sinopia-kosync"},
     "sinopia-web": {"sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-statistics", "sinopia-storage"},
     "sinopia-esp32": {"sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-storage", "sinopia-device"},
     "sinopia-kindle": {"sinopia-core", "sinopia-reader", "sinopia-storage", "sinopia-device"},
@@ -79,6 +79,9 @@ def check_package(package, paths):
             if not dep.get("optional") or package["features"].get("default"):
                 yield "sinopia-s3: keep the BookOrbit adapter opt-in"
         kind = dep["kind"] or "normal"
+        if name == "sinopia" and target == "sinopia-kosync" and kind == "normal":
+            if not dep.get("optional"):
+                yield "sinopia: keep sinopia-kosync optional behind networking"
         edge = f"{name} -> {target} ({kind})"
         if name in ("sinopia-esp32", "sinopia-kindle") and target == "sinopia-reader":
             if dep["features"]:

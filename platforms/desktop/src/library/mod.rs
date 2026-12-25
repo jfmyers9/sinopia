@@ -16,6 +16,12 @@ use self::{
     marks::Mark,
     overview::AllBooks,
 };
+#[cfg(feature = "networking")]
+use crate::bookorbit::{
+    BookOrbitPanel, Effect as BookOrbitEffect, HostContext as BookOrbitContext,
+    config::SessionConfig,
+    sync::{ProgressDirs, SyncCandidate},
+};
 use crate::{
     Result,
     launcher::{self, Picked},
@@ -45,6 +51,16 @@ pub struct Browser<'a, F> {
     overview: Option<AllBooks>,
     actions: Option<Actions>,
     reader: Option<Box<dyn WindowView + 'a>>,
+    active_book: Option<(PathBuf, String, BookId)>,
+    window_hidden: bool,
+    #[cfg(feature = "networking")]
+    bookorbit_config: SessionConfig,
+    #[cfg(feature = "networking")]
+    bookorbit: Option<BookOrbitPanel>,
+    #[cfg(feature = "networking")]
+    progress_dirs: Option<ProgressDirs>,
+    #[cfg(feature = "networking")]
+    pending_download_open: Option<PathBuf>,
     scale_percent: u16,
     open: F,
     pick_folder: Box<dyn FnMut() -> Picked + 'a>,
@@ -53,7 +69,7 @@ pub struct Browser<'a, F> {
 impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     pub fn new(root: PathBuf, open: F) -> Self {
         let mut browser = Self::with_state(root, state::directory(), Statistics::local(), open);
-        browser.settings = typography::settings_dir();
+        browser.set_settings(typography::settings_dir());
         browser
     }
 
@@ -63,6 +79,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         statistics: Statistics,
         open: F,
     ) -> Self {
+        #[cfg(feature = "networking")]
+        let progress_dirs = crate::progress::progress_dirs()
+            .map(|(current, previous)| ProgressDirs { current, previous });
         Self {
             catalog: Catalog::new(root, state.clone()),
             state,
@@ -71,6 +90,16 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             overview: None,
             actions: None,
             reader: None,
+            active_book: None,
+            window_hidden: false,
+            #[cfg(feature = "networking")]
+            bookorbit_config: SessionConfig::load(None),
+            #[cfg(feature = "networking")]
+            bookorbit: None,
+            #[cfg(feature = "networking")]
+            progress_dirs,
+            #[cfg(feature = "networking")]
+            pending_download_open: None,
             scale_percent: 100,
             open,
             pick_folder: Box::new(launcher::pick_folder),
@@ -78,7 +107,29 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     }
 
     pub(crate) fn set_settings(&mut self, settings: Option<PathBuf>) {
-        self.settings = settings;
+        self.settings = settings.clone();
+        #[cfg(feature = "networking")]
+        {
+            self.bookorbit_config = SessionConfig::load(settings);
+        }
+    }
+
+    #[cfg(all(test, feature = "networking"))]
+    pub(crate) fn set_progress_dir(&mut self, dir: PathBuf) {
+        self.progress_dirs = Some(ProgressDirs {
+            current: dir,
+            previous: None,
+        });
+    }
+
+    #[cfg(all(test, feature = "networking"))]
+    pub(crate) fn bookorbit_config_mut(&mut self) -> &mut SessionConfig {
+        &mut self.bookorbit_config
+    }
+
+    #[cfg(all(test, feature = "networking"))]
+    pub(crate) fn bookorbit_panel_mut(&mut self) -> Option<&mut BookOrbitPanel> {
+        self.bookorbit.as_mut()
     }
 
     pub(crate) fn set_folder_picker(&mut self, picker: impl FnMut() -> Picked + 'a) {
@@ -95,9 +146,18 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             self.catalog.message = Some("Choose an existing folder".into());
             return Change::Redraw;
         }
+        #[cfg(feature = "networking")]
+        if let Some(mut panel) = self.bookorbit.take() {
+            panel.cancel_in_flight();
+        }
+        #[cfg(feature = "networking")]
+        {
+            self.pending_download_open = None;
+        }
         if let Some(mut view) = self.reader.take() {
             view.lifecycle(Cause::Close);
         }
+        self.active_book = None;
         self.actions = None;
         self.overview = None;
         if let Some(settings) = &self.settings
@@ -107,6 +167,121 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         }
         self.catalog = Catalog::new(dir, self.state.clone());
         Change::Redraw
+    }
+
+    #[cfg(feature = "networking")]
+    fn bookorbit_context(&self) -> BookOrbitContext {
+        let has_save = |id: Option<BookId>| {
+            id.zip(self.progress_dirs.as_ref())
+                .is_some_and(|(id, dirs)| dirs.has_saved_book(id))
+        };
+        let active_book = self.active_book.as_ref().and_then(|(path, title, id)| {
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
+                .then(|| SyncCandidate {
+                    path: path.clone(),
+                    title: title.clone(),
+                    has_save: has_save(Some(*id)),
+                })
+        });
+        let library_epubs = self
+            .catalog
+            .epub_books()
+            .into_iter()
+            .map(|(path, title, id)| SyncCandidate {
+                path,
+                title,
+                has_save: has_save(id),
+            })
+            .collect();
+        BookOrbitContext {
+            library_dir: Some(self.catalog.root().to_path_buf()),
+            active_book,
+            library_epubs,
+            progress_dirs: self.progress_dirs.clone(),
+        }
+    }
+
+    #[cfg(feature = "networking")]
+    fn open_bookorbit_panel(&mut self, panel: BookOrbitPanel) -> Change {
+        if let Some(view) = &mut self.reader
+            && !self.window_hidden
+        {
+            view.lifecycle(Cause::Hidden);
+        }
+        self.bookorbit = Some(panel);
+        Change::Opened
+    }
+
+    #[cfg(feature = "networking")]
+    fn close_bookorbit_panel(&mut self, resume_reader: bool) -> Change {
+        if let Some(mut panel) = self.bookorbit.take() {
+            panel.cancel_in_flight();
+            if resume_reader
+                && let Some(view) = &mut self.reader
+                && !self.window_hidden
+            {
+                view.lifecycle(Cause::Shown);
+            }
+            Change::Closed
+        } else {
+            Change::None
+        }
+    }
+
+    #[cfg(feature = "networking")]
+    fn open_downloaded(&mut self, path: &Path, frame: &Frame) -> Change {
+        match (self.open)(path, frame, self.scale_percent) {
+            Ok((id, mut view)) => {
+                if let Some(mut old) = self.reader.take() {
+                    old.lifecycle(Cause::Close);
+                }
+                let title = path
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                self.catalog.opened(path, id);
+                view.lifecycle(Cause::Open);
+                self.active_book = Some((path.to_owned(), title, id));
+                self.reader = Some(view);
+                Change::Redraw
+            }
+            Err(error) => {
+                eprintln!("sinopia: cannot open {}: {error}", path.display());
+                self.catalog.message = Some("Downloaded, but cannot open book".into());
+                Change::Redraw
+            }
+        }
+    }
+
+    #[cfg(feature = "networking")]
+    fn apply_bookorbit_effect(&mut self, effect: BookOrbitEffect, frame: Option<&Frame>) -> Change {
+        match effect {
+            BookOrbitEffect::None => Change::None,
+            BookOrbitEffect::Redraw => Change::Redraw,
+            BookOrbitEffect::Closed => self.close_bookorbit_panel(true),
+            BookOrbitEffect::Downloaded { path, open_after } => {
+                self.catalog.rescan();
+                if open_after {
+                    self.close_bookorbit_panel(false);
+                    if let Some(frame) = frame {
+                        self.open_downloaded(&path, frame);
+                    } else {
+                        self.pending_download_open = Some(path);
+                    }
+                    Change::Closed
+                } else {
+                    Change::Redraw
+                }
+            }
+            BookOrbitEffect::Restored { book, position } => {
+                if let Some(view) = &mut self.reader {
+                    view.restore_position(book, position);
+                }
+                Change::Redraw
+            }
+        }
     }
 
     fn select(&mut self, frame: &Frame) -> Change {
@@ -145,6 +320,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                 if let Some(mut view) = self.reader.take() {
                     view.lifecycle(Cause::Close);
                 }
+                self.active_book = None;
             }
             Route::Exit => return Change::Exit,
             Route::Stay
@@ -162,6 +338,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         let Some(book) = self.catalog.selected() else {
             return;
         };
+        let title = book.title.clone();
         // A stale path or damaged chapter in one copy needn't prevent
         // reading another. Re-check the key before accepting a replacement.
         for path in &book.locations {
@@ -170,6 +347,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                     let path = path.clone();
                     self.catalog.opened(&path, id);
                     view.lifecycle(Cause::Open);
+                    self.active_book = Some((path, title, id));
                     self.reader = Some(view);
                     return;
                 }
@@ -184,6 +362,35 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         let mut menu = self.actions.take().unwrap();
         match menu.rows.swap_remove(index).1 {
             Action::Shortcut(key) => self.shortcut(key, frame),
+            #[cfg(feature = "networking")]
+            Action::SyncProgress => {
+                let Some(book) = self.catalog.selected() else {
+                    return Change::Closed;
+                };
+                let Some(path) = book
+                    .locations
+                    .iter()
+                    .find(|p| {
+                        p.extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
+                    })
+                    .cloned()
+                else {
+                    return Change::Closed;
+                };
+                let has_save = book
+                    .id
+                    .zip(self.progress_dirs.as_ref())
+                    .is_some_and(|(id, dirs)| dirs.has_saved_book(id));
+                let target = SyncCandidate {
+                    path,
+                    title: book.title.clone(),
+                    has_save,
+                };
+                let ctx = self.bookorbit_context();
+                let panel = BookOrbitPanel::open_sync_for(target, ctx, &self.bookorbit_config);
+                self.open_bookorbit_panel(panel)
+            }
             Action::SwitchFolder => match (self.pick_folder)() {
                 Picked::Path(dir) => self.switch_folder(dir),
                 Picked::Cancelled => {
@@ -216,6 +423,11 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             if ok {
                 self.scale_percent = scale_percent;
             }
+            #[cfg(feature = "networking")]
+            if !ok && self.bookorbit.is_some() && frame.width().min(frame.height()) >= 160 {
+                self.scale_percent = scale_percent;
+                return true;
+            }
             return ok;
         }
         // Library drawing requires unit = min(w, h) / 20 >= 8 to fit five rows.
@@ -237,9 +449,25 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 actions.draw(frame);
             }
         }
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &self.bookorbit {
+            panel.draw(frame, &self.bookorbit_config);
+        }
+    }
+
+    fn bookorbit_title(&self) -> Option<String> {
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &self.bookorbit {
+            return Some(panel.title(&self.bookorbit_config));
+        }
+        None
     }
 
     fn library_title(&self) -> Option<String> {
+        #[cfg(feature = "networking")]
+        if self.bookorbit.is_some() {
+            return None;
+        }
         (self.reader.is_none() && self.overview.is_none()).then(|| {
             if self.actions.is_some() {
                 return "Tap an action   •   ↑ ↓ focus   •   Enter select   •   Esc cancel".into();
@@ -256,7 +484,20 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         })
     }
 
+    fn pending_work(&self) -> bool {
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &self.bookorbit {
+            return panel.pending_work();
+        }
+        false
+    }
+
     fn advance(&mut self) -> bool {
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &mut self.bookorbit {
+            let effect = panel.advance(&mut self.bookorbit_config);
+            return self.apply_bookorbit_effect(effect, None) != Change::None;
+        }
         // Hold the folder cursor and its current selection for the entire modal.
         if let Some(overview) = &mut self.overview {
             return overview.advance();
@@ -264,7 +505,27 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         self.reader.is_none() && self.actions.is_none() && self.catalog.advance()
     }
 
+    fn advance_with_frame(&mut self, frame: &Frame) -> bool {
+        #[cfg(feature = "networking")]
+        {
+            if let Some(path) = self.pending_download_open.take() {
+                self.open_downloaded(&path, frame);
+                return true;
+            }
+            if let Some(panel) = &mut self.bookorbit {
+                let effect = panel.advance(&mut self.bookorbit_config);
+                return self.apply_bookorbit_effect(effect, Some(frame)) != Change::None;
+            }
+        }
+        let _ = frame;
+        self.advance()
+    }
+
     fn toggle_statistics(&mut self) -> Change {
+        #[cfg(feature = "networking")]
+        if self.bookorbit.is_some() {
+            return Change::None;
+        }
         if let Some(view) = &mut self.reader {
             return view.toggle_statistics();
         }
@@ -294,22 +555,49 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn menu_open(&self) -> bool {
+        #[cfg(feature = "networking")]
+        if self.bookorbit.is_some() {
+            return true;
+        }
         self.actions.is_some()
             || self.overview.is_some()
             || self.reader.as_ref().is_some_and(|view| view.menu_open())
     }
 
     fn lifecycle(&mut self, cause: Cause) {
+        if cause == Cause::Hidden {
+            self.window_hidden = true;
+        } else if cause == Cause::Shown {
+            self.window_hidden = false;
+        }
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &mut self.bookorbit {
+            if cause == Cause::Close {
+                panel.cancel_in_flight();
+            }
+            if matches!(cause, Cause::Hidden | Cause::Shown) {
+                return;
+            }
+        }
         if let Some(view) = &mut self.reader {
             view.lifecycle(cause);
         }
     }
 
     fn search_focused(&self) -> bool {
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &self.bookorbit {
+            return panel.text_input_focused();
+        }
         self.reader.is_none() && self.catalog.search.focused()
     }
 
     fn search_key(&mut self, key: &Key, frame: &Frame) -> Change {
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &mut self.bookorbit {
+            let effect = panel.text_key(key, &mut self.bookorbit_config);
+            return self.apply_bookorbit_effect(effect, Some(frame));
+        }
         match key {
             Key::Named(NamedKey::Escape) => return self.command(Command::Back, frame),
             Key::Named(NamedKey::Enter | NamedKey::Tab) => {
@@ -325,11 +613,24 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn shortcut(&mut self, key: Shortcut, frame: &Frame) -> Change {
+        #[cfg(feature = "networking")]
+        if self.bookorbit.is_some() {
+            return match key {
+                Shortcut::BookOrbit => self.close_bookorbit_panel(true),
+                _ => Change::None,
+            };
+        }
         if self.actions.is_some() {
             return Change::None;
         }
         if let Some(view) = &mut self.reader {
             return match key {
+                #[cfg(feature = "networking")]
+                Shortcut::BookOrbit if !view.menu_open() => {
+                    let ctx = self.bookorbit_context();
+                    let panel = BookOrbitPanel::open(ctx, &self.bookorbit_config);
+                    self.open_bookorbit_panel(panel)
+                }
                 Shortcut::Statistics
                 | Shortcut::Dictionary
                 | Shortcut::Contents
@@ -342,6 +643,14 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         match key {
             Shortcut::Statistics => return self.toggle_statistics(),
             _ if self.overview.is_some() => return Change::None,
+            #[cfg(feature = "networking")]
+            Shortcut::BookOrbit => {
+                let ctx = self.bookorbit_context();
+                let panel = BookOrbitPanel::open(ctx, &self.bookorbit_config);
+                return self.open_bookorbit_panel(panel);
+            }
+            #[cfg(not(feature = "networking"))]
+            Shortcut::BookOrbit => return Change::None,
             Shortcut::Search => self.catalog.search.focus(),
             Shortcut::Favourite => self.catalog.toggle_mark(Mark::Favourite, frame),
             Shortcut::Finished => self.catalog.toggle_mark(Mark::Finished, frame),
@@ -361,6 +670,11 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &mut self.bookorbit {
+            let effect = panel.touch(gesture, frame, &mut self.bookorbit_config);
+            return self.apply_bookorbit_effect(effect, Some(frame));
+        }
         if let Some(view) = &mut self.reader {
             let change = view.touch(gesture, frame);
             return match change {
@@ -424,6 +738,11 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &mut self.bookorbit {
+            let effect = panel.command(command, &mut self.bookorbit_config);
+            return self.apply_bookorbit_effect(effect, Some(frame));
+        }
         if let Some(menu) = &mut self.actions {
             let focus = menu.focus;
             return match command {
@@ -501,13 +820,21 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             return Change::None;
         }
         match (self.open)(&path, frame, self.scale_percent) {
-            Ok((_id, mut view)) => {
+            Ok((id, mut view)) => {
+                #[cfg(feature = "networking")]
+                self.close_bookorbit_panel(false);
                 if let Some(mut old) = self.reader.take() {
                     old.lifecycle(Cause::Close);
                 }
                 self.actions = None;
                 self.overview = None;
+                let title = path
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
                 view.lifecycle(Cause::Open);
+                self.active_book = Some((path, title, id));
                 self.reader = Some(view);
                 Change::Redraw
             }

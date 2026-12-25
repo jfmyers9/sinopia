@@ -2,6 +2,7 @@
 //! when integrating them into an interactive reader.
 
 mod import;
+pub mod kosync;
 pub mod opds;
 mod tailscale;
 mod terminal;

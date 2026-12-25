@@ -403,11 +403,30 @@ pub trait WindowView {
     fn contents_title(&self) -> Option<String> {
         None
     }
+    fn bookorbit_title(&self) -> Option<String> {
+        None
+    }
     fn shortcut(&mut self, _key: Shortcut, _frame: &Frame) -> Change {
         Change::None
     }
     /// Process one pending batch between input events. Stop polling when idle.
     fn advance(&mut self) -> bool {
+        false
+    }
+    /// Process one pending batch with frame access (for actions that may open a book).
+    fn advance_with_frame(&mut self, _frame: &Frame) -> bool {
+        self.advance()
+    }
+    /// Whether a background worker is still running and needs periodic polling.
+    fn pending_work(&self) -> bool {
+        false
+    }
+    #[cfg(feature = "networking")]
+    fn restore_position(
+        &mut self,
+        _book: sinopia_core::BookId,
+        _position: sinopia_core::ReadingPosition,
+    ) -> bool {
         false
     }
     fn search_focused(&self) -> bool {
@@ -439,6 +458,7 @@ pub enum Shortcut {
     Statistics,
     Dictionary,
     Contents,
+    BookOrbit,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -465,6 +485,7 @@ fn shortcut(key: &Key) -> Option<Shortcut> {
         Key::Character(k) if k.eq_ignore_ascii_case("s") => Some(Shortcut::Statistics),
         Key::Character(k) if k.eq_ignore_ascii_case("d") => Some(Shortcut::Dictionary),
         Key::Character(k) if k.eq_ignore_ascii_case("t") => Some(Shortcut::Contents),
+        Key::Character(k) if k.eq_ignore_ascii_case("b") => Some(Shortcut::BookOrbit),
         _ => None,
     }
 }
@@ -570,6 +591,7 @@ struct App<'a> {
     pointer: Pointer,
     scroll: ScrollWheel,
     more_batches: bool,
+    next_poll: Option<Instant>,
     modifiers: ModifiersState,
     error: Option<Box<dyn std::error::Error>>,
 }
@@ -616,6 +638,9 @@ impl App<'_> {
 }
 
 pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
+    if let Some(title) = view.bookorbit_title() {
+        return title;
+    }
     if let Some(summary) = view.statistics_title() {
         return summary;
     }
@@ -646,12 +671,33 @@ pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> Stri
 }
 
 impl ApplicationHandler for App<'_> {
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         if self.more_batches
             && self.pointer.active.is_none()
             && let Some(screen) = &self.screen
         {
+            self.next_poll = None;
+            events.set_control_flow(ControlFlow::Wait);
             screen.window.request_redraw();
+        } else if self.view.pending_work()
+            && self.pointer.active.is_none()
+            && let Some(screen) = &self.screen
+        {
+            let now = Instant::now();
+            match self.next_poll {
+                Some(when) if now < when => {
+                    events.set_control_flow(ControlFlow::WaitUntil(when));
+                }
+                _ => {
+                    let when = now + Duration::from_millis(40);
+                    self.next_poll = Some(when);
+                    events.set_control_flow(ControlFlow::WaitUntil(when));
+                    screen.window.request_redraw();
+                }
+            }
+        } else {
+            self.next_poll = None;
+            events.set_control_flow(ControlFlow::Wait);
         }
     }
 
@@ -736,8 +782,12 @@ impl ApplicationHandler for App<'_> {
                 // Advance just before presenting, never between display and
                 // input, or while a contact targets a row of the current page.
                 if self.pointer.active.is_none() {
-                    self.more_batches = self.view.advance();
+                    let was_searching = self.view.search_focused();
+                    self.more_batches = self.view.advance_with_frame(&self.frame);
                     if self.more_batches {
+                        if was_searching != self.view.search_focused() {
+                            screen.window.set_ime_allowed(self.view.search_focused());
+                        }
                         self.view.draw(&mut self.frame);
                         screen
                             .window
@@ -850,6 +900,7 @@ pub fn run(
         pointer: Pointer::default(),
         scroll: ScrollWheel::default(),
         more_batches: false,
+        next_poll: None,
         modifiers: ModifiersState::empty(),
         error: None,
     };
@@ -894,6 +945,8 @@ mod tests {
             ("D", Shortcut::Dictionary),
             ("t", Shortcut::Contents),
             ("T", Shortcut::Contents),
+            ("b", Shortcut::BookOrbit),
+            ("B", Shortcut::BookOrbit),
         ] {
             let key = Key::Character(key.into());
             assert_eq!(key_command(&key), None);
@@ -1377,7 +1430,7 @@ mod tests {
                 assert_eq!(view.shortcuts.pop(), Some(expected));
             }
             // Cmd/Ctrl with single-key shortcuts must NOT fire them.
-            for ch in ["a", "s", "d", "t", "f", "r", "/"] {
+            for ch in ["a", "b", "s", "d", "t", "f", "r", "/"] {
                 assert_eq!(
                     handle_key_with_modifiers(
                         &mut view,

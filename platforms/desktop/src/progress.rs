@@ -166,6 +166,16 @@ pub struct LocalProgress {
     previous: Option<FileProgressStore>,
 }
 
+impl LocalProgress {
+    #[cfg(feature = "networking")]
+    pub fn from_dirs(current: PathBuf, previous: Option<PathBuf>) -> Self {
+        Self {
+            current: FileProgressStore::new(current),
+            previous: previous.map(FileProgressStore::new),
+        }
+    }
+}
+
 impl ProgressStore for LocalProgress {
     type Error = io::Error;
 
@@ -196,19 +206,21 @@ fn configured(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-pub fn local_store() -> Option<LocalProgress> {
+pub fn progress_dirs() -> Option<(PathBuf, Option<PathBuf>)> {
     if let Some(dir) =
         configured("SINOPIA_PROGRESS_DIR").or_else(|| configured("RUSTLE_PROGRESS_DIR"))
     {
-        return Some(LocalProgress {
-            current: FileProgressStore::new(dir),
-            previous: None,
-        });
+        return Some((dir, None));
     }
     let (current, previous) = state_dirs()?;
+    Some((current.join("progress"), Some(previous.join("progress"))))
+}
+
+pub fn local_store() -> Option<LocalProgress> {
+    let (current, previous) = progress_dirs()?;
     Some(LocalProgress {
-        current: FileProgressStore::new(current.join("progress")),
-        previous: Some(FileProgressStore::new(previous.join("progress"))),
+        current: FileProgressStore::new(current),
+        previous: previous.map(FileProgressStore::new),
     })
 }
 
@@ -669,6 +681,21 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     fn lifecycle(&mut self, cause: Cause) {
         if let Some(event) = self.session.lifecycle(cause) {
             self.emit(event);
+        }
+    }
+
+    #[cfg(feature = "networking")]
+    fn restore_position(&mut self, book: BookId, position: ReadingPosition) -> bool {
+        if self.screen.reader().book_id() != book {
+            return false;
+        }
+        match self.screen.restore(position) {
+            Ok(true) => true,
+            Ok(false) => false,
+            Err(error) => {
+                eprintln!("sinopia: could not restore synced position: {error}");
+                false
+            }
         }
     }
 
