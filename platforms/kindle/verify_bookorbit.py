@@ -3,16 +3,102 @@
 cargo build --locked --offline -p sinopia --bin sinopia --example simulator
 python3 -B platforms/kindle/verify_bookorbit.py -v
 """
+from contextlib import contextmanager
 import unittest
 
 from verify_handoff import PaperwhiteCase, SIZE
-from bookorbit import AUTH, LOCAL, PULL, REVIEW, Service, trial
+from verify import records as card_records
+from bookorbit import AUTH, CATALOG, LOCAL, PULL, REVIEW, Service, trial
+import setup
 from simulator import passage
+from touch import replay
+from x4_daily import LIBRARY, OPEN
 from x4_resume import WORD, desktop, records
 
 
 USE_REMOTE = REVIEW + " down select down select"
 READS = [("GET", AUTH), ("GET", PULL), ("GET", PULL)]
+
+
+class SetupRecovery(PaperwhiteCase):
+    def test_independent_setup_and_offline_resume(self):
+        # Daily has no network reviewer in the desktop simulator. Open
+        # the same card in the X4 Pro setup UI between two Daily boots.
+        with trial("x4-pro") as x4:
+            first = replay(x4.card, "x4-daily", [LIBRARY, OPEN, "right"],
+                           frames=x4.card.parent / "first")[-1]
+            self.assertEqual(x4.save.read_text(), "2:1:0")
+            with self.configured(x4, setup.ACCOUNTS[:2], CATALOG):
+                frozen = card_records(x4.state)
+                x4.server.calls.clear()
+                for profile, offset in [("pw5", 504), ("pw6", 510)]:
+                    with self.subTest(profile=profile), trial(profile) as pw:
+                        self.check_paperwhite(pw, offset)
+                        self.assertEqual(card_records(x4.state), frozen)
+                        self.assertEqual(x4.server.calls, [])
+            cold, = replay(x4.card, "x4-daily", [], frames=x4.card.parent / "cold")
+            self.assertTrue(cold.read_bytes() == first.read_bytes())
+            self.assertEqual(x4.save.read_text(), "2:1:0")
+            self.assertEqual(x4.turns(), 1)
+
+    def check_paperwhite(self, pw, offset):
+        # Same EPUB, separate servers and cards. Reach the passage by
+        # turning pages without copying any record.
+        replay(pw.card, pw.device, [])
+        size = pw.state / SIZE
+        size.parent.mkdir(exist_ok=True)
+        size.write_text("60")
+        replay(pw.card, pw.device, ["select", "right", "right", "right"])
+        self.assertEqual(pw.save.read_text(), f"2:1:{offset}")
+        # Opening a page can advance reading time.
+        def local_records():
+            return {p: data for p, data in card_records(pw.state).items()
+                    if p.parts[0] != "statistics"}
+
+        local = local_records()
+        with self.configured(pw, setup.ACCOUNTS[2:], AUTH):
+            page = self.kindle(pw.card, pw.device, "select", [("Open", offset), ("Close", offset)])
+            self.assertTrue(page == desktop(pw.device, 60, 4))
+            self.assertEqual(pw.turns(), 3)
+        self.assertEqual(local_records(), local)
+
+    @contextmanager
+    def configured(self, session, credentials, route):
+        # The shared driver checks the virtual card and both output
+        # streams for passwords, account names and derived credentials.
+        run = setup.Setup().replay
+        origin = session.args[-1]
+        pref = session.state / "bookorbit.origin"
+        account = "down " if route == AUTH else ""
+        saved = records(session.state)
+        modified = session.save.stat().st_mtime_ns
+        turns = session.turns()
+
+        # Cancel after entering both fields with a session-only origin.
+        cancel = setup.START + "select " + account + "select input select input select back"
+        self.assertEqual(run(session, cancel, [origin, *credentials]), [])
+        self.assertFalse(pref.exists())
+        self.assertEqual(records(session.state), saved)
+
+        # Retry and remember only this server. A fresh process must ask
+        # for credentials again, even with synthetic launch variables.
+        login = setup.REMEMBER + account + setup.LOGIN
+        self.assertEqual(run(session, login, [origin, *credentials]), [("GET", route)])
+        self.assertFalse(session.server.bad_auth)
+        self.assertEqual(pref.read_text(), f"Sinopia BookOrbit v1\n{origin}\n")
+        self.assertEqual(records(session.state), saved)
+        if route == AUTH:
+            self.assertEqual(run(session, REVIEW + " back", ambient=True), [])
+        else:
+            self.assertEqual(run(session, "connect select back", ambient=True), [("GET", CATALOG)])
+            self.assertEqual(session.server.credentials, [False])
+        yield
+        forget = setup.SETTINGS + "down " * 5 + "select down select"
+        self.assertEqual(run(session, forget), [])
+        self.assertFalse(pref.exists())
+        self.assertEqual(records(session.state), saved)
+        self.assertEqual(session.save.stat().st_mtime_ns, modified)
+        self.assertEqual(session.turns(), turns)
 
 
 class ExpiringPeer(Service):

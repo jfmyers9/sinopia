@@ -83,6 +83,19 @@ key” despite an incorrect percentage. Enlarging the type by one pixel
 moves the word to the next page. The offline host must reopen at the
 same source byte with no extra turn. Each review uses only GET requests.
 
+The same command checks setup cancellation and retry on independent cards.
+The X4 Pro simulator remembers a catalog server while each Paperwhite
+sets up a separate KOReader login, restarts, reads offline and forgets its
+server. The test checks that passwords and login names stay out of logs
+and card files, and that setup leaves each reader's save and turn count
+intact. Each reader reaches its passage by turning pages. No saves are
+copied in this check.
+
+The desktop `x4-daily` host runs offline. The test uses the X4 Pro
+simulator's BookOrbit setup between two Daily boots and compares the
+resumed frames. The firmware Wi-Fi and provider form needs separate
+verification.
+
 ## Paperwhite simulator gestures
 
 The [desktop simulator](../../docs/simulator.md) sends logical framebuffer
