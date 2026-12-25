@@ -56,8 +56,10 @@ release to look it up with an installed dictionary.
 **Round 27 · Wi-Fi discovery · `8983cf6`.** The 2,723,440-byte
 `x4-tailnet` image passed the offline recovery rehearsal and 76 board
 host tests. The full app slot and boot metadata verified before and
-after the app-only installation. The serial monitor did not confirm startup.
-On-device discovery remains unverified.
+after the app-only installation. The owner confirmed the picker showed
+their network. Full refreshes during typing, masked password entry and
+manual UTC and peer address fields interrupted the trial. Discovery
+alone does not confirm association, enrollment or BookOrbit access.
 The [network picker](../platforms/esp32/x4-networking.md) supports
 selection, rescanning, cancellation and manual entry. Discovery runs
 only when the reader selects the Wi-Fi name or requests a rescan.
@@ -256,7 +258,7 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | Same-page Power sleep and resume confirmed on battery twice with `124e1be` and once with `7d7fb87`. The 15-minute timeout, battery reading and frontlight output remain unconfirmed. |
 | Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. A saved passage reopened. Sudden power loss unverified. |
 | Board and recovery | [Eight profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests. Fast, connected and tailnet release images passed the recovery rehearsal. | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
-| Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown | Client lifecycle, private route guards, approval transition and TLS hostname rejection. No enrolled peer. | Initial native build booted. Discovery build installed. Enrollment unverified. |
+| Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown | Client lifecycle, private route guards, approval transition and TLS hostname rejection. No enrolled peer. | Wi-Fi discovery confirmed on `8983cf6`. Enrollment unverified. |
 | Manual BookOrbit sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) compared simulated progress and cancelled safely. | Synthetic GET over local TLS | Live comparison unverified. No progress transfer in this build. |
 | OPDS acquisition | [Staging tests](../platforms/esp32/src/sdcard/import/tests.rs) on marked disposable cards with bounded reads, cancellation and collision checks | No download | No import. Saves remain under `/Sinopia`. |
 | Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,280 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,752 B main stack free. | At round 25 offline startup, the minimum free heap fell by 78,944 B internally and 140,068 B in PSRAM from baseline. Reader stack had 12,088 B free at the ready checkpoint. This excludes networking and sustained use. Energy unmeasured. |
