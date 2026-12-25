@@ -508,7 +508,9 @@ impl Form {
                     self.recalled[self.focus] = false;
                     self.values[self.focus] = committed;
                 }
-                if self.mode == Mode::Network && self.focus == 1 {
+                if (self.mode == Mode::Network && self.focus == 1)
+                    || (self.mode != Mode::Session && self.focus == 4)
+                {
                     self.focus = CHECK;
                 } else if self.focus + 1 < count {
                     self.focus += 1;

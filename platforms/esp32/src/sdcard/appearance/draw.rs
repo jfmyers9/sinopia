@@ -18,14 +18,13 @@ impl Editor {
                 .map_err(io::Error::other)?,
         };
         page.frame.clear();
-        let (title, scope) = if self.book {
-            ("This book", "Apply changes to this book only")
+        let title = if self.book {
+            "This book"
         } else {
-            ("Reading defaults", "For books without their own settings")
+            "Reading defaults"
         };
         page.label(240, 54, 40, title)?;
-        page.label(240, 100, 25, scope)?;
-        for row in page.frame.rows_mut().skip(134).take(2) {
+        for row in page.frame.rows_mut().skip(100).take(2) {
             row[3..57].fill(0);
         }
 
@@ -65,13 +64,7 @@ impl Editor {
             page.label(240, RESET, 28, "Use reading defaults")?;
             page.button(LEFT, RIGHT - LEFT, RESET, self.focus == Defaults);
         }
-        page.label(240, 710, 23, "Hold both page keys to switch rows")?;
-        let keys = if self.focus == Defaults {
-            "Hold next to reset or previous to cancel"
-        } else {
-            "Hold next to apply or previous to cancel"
-        };
-        page.label(240, 748, 23, keys)
+        Ok(())
     }
 }
 

@@ -163,6 +163,10 @@ impl Form {
     pub(super) fn commit_wifi_name(&mut self, name: Value) {
         if !self.values[0].0.is_empty() && name.0 != self.values[0].0 {
             self.values[1].truncate(0);
+            self.recalled[1] = false;
+            if self.mode == super::Mode::Network {
+                self.saved = false;
+            }
         }
         self.values[0] = name;
     }

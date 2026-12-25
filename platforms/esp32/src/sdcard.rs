@@ -586,6 +586,7 @@ fn check_state_paths(root: &Path) -> io::Result<()> {
         &state.join("statistics"),
         &state.join("library"),
         &state.join("typography"),
+        &state.join("appearance"),
         &state.join("last.txt"),
     ] {
         match path.symlink_metadata() {
@@ -838,7 +839,22 @@ fn open_epub(
     let book = Rc::new(book);
     let size = card.load_size(id);
     let settings = typography::load(&card.root.join("Sinopia"), id, size);
-    let open = |chapter| open_chapter(&book, frame, chapter, settings, size, bottom_inset);
+    let daily = (bottom_inset != 0).then(|| {
+        let fonts = appearance::catalog(card.root);
+        (
+            fonts,
+            appearance::load(card.root, Some(id), fonts, settings),
+        )
+    });
+    let open = |chapter| {
+        if let Some((fonts, prefs)) = daily {
+            match appearance::open(&book, frame, chapter, prefs, fonts, bottom_inset) {
+                Err(EpubError::Layout(_)) => (),
+                other => return other,
+            }
+        }
+        open_chapter(&book, frame, chapter, settings, size, bottom_inset)
+    };
     // Start at the saved spine item without paginating preceding chapters.
     match card.progress.load(id) {
         Ok(Some(pos)) => {

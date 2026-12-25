@@ -56,6 +56,7 @@ struct Station {
     progress: Option<Box<Form>>,
     requests: usize,
     signouts: usize,
+    sync_outcome: Option<Outcome>,
 }
 
 impl Host for Station {
@@ -136,7 +137,7 @@ impl Reviewer for Station {
     fn poll(&mut self) -> Option<Outcome> {
         // A private lookup failure must never retry via the direct route.
         assert!(self.progress.take().is_some());
-        Some(Outcome::Peer)
+        Some(self.sync_outcome.take().unwrap_or(Outcome::Peer))
     }
     fn cancel(&mut self) {
         self.scanning = false;
@@ -239,6 +240,7 @@ fn saved_services_share_preferred_visible_networks_but_keep_their_own_logins() {
 
     device.station.visible = Some(&["other", "desk"]);
     device.press([SELECT, SYNC, POLL]);
+    device.station.sync_outcome = Some(Outcome::Same);
     let sync = device.station.progress.as_ref().unwrap();
     assert!(sync.uses_tailnet());
     assert!(sync.fields() == ("desk", "desk-pass", "https://buoy", "sync", "sync-pass"));
@@ -247,6 +249,9 @@ fn saved_services_share_preferred_visible_networks_but_keep_their_own_logins() {
     assert_eq!(device.reader.app().session().displayed(), page);
     assert_eq!((device.station.scans, device.station.requests), (2, 2));
 
+    // Both are visible again. Prefer the last successful connection
+    // across services even if the previous preference is listed first.
+    device.station.visible = Some(&["travel", "desk"]);
     // Pause private sync without signing out. The explicit direct catalog
     // remains usable, with the visible network's own password.
     device.press([
@@ -352,6 +357,14 @@ fn private_name_cannot_enable_tailscale_and_off_survives_restart() {
     assert_eq!(device.station.signouts, 1);
     assert!(state.join("x4opds.txt").exists());
     assert_eq!(device.station.requests, 1);
+    drop(device);
+
+    fs::write(state.join("x4route.bak"), "on\n").unwrap();
+    fs::write(state.join("x4route.txt"), "damaged").unwrap();
+    let mut device = Device::open(&card);
+    device.station.visible = Some(&["travel"]);
+    device.press([BROWSE, POLL]);
+    assert_eq!((device.station.scans, device.station.requests), (0, 0));
 }
 
 #[test]

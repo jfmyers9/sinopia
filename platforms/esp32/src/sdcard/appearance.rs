@@ -11,8 +11,11 @@ use sinopia_core::{
 };
 
 mod draw;
+mod layout;
+pub(super) use layout::open;
+pub(crate) use layout::{catalog, defaults};
 mod records;
-pub(crate) use records::{load, reset, store};
+pub(crate) use records::{load, overrides, reset, store};
 #[cfg(test)]
 mod tests;
 

@@ -47,7 +47,8 @@ class Daily(unittest.TestCase):
         self.assertTrue(frames[6] != frames[2] and frames[13] != frames[6])
         self.assertEqual((self.state / "last.id").read_text(), ID)
         self.assertEqual((self.state / f"{ID}.position").read_text(), "2:1:0")
-        self.assertEqual((self.state / f"sizes/{ID}.txt").read_text(), "25")
+        prefs = (self.state / f"appearance/{ID}.txt").read_text().split()
+        self.assertEqual((prefs[1], prefs[3]), (ID, "25"))
         self.assertEqual((self.state / "frontlight.txt").read_text(), "v1 50 100\n")
         self.assertTrue(self.capture("restart", [])[0] == frames[-1])
         counts = (self.state / f"statistics/{ID}.txt").read_text().split()
@@ -84,7 +85,7 @@ class Daily(unittest.TestCase):
 
     def test_home_shelf_and_settings_do_not_open_a_book(self):
         home, settings, closed, shelf, back = self.capture("empty", [
-            SETTINGS, CLOSE, LIBRARY, HOME,
+            SETTINGS, tap(240, 724), LIBRARY, HOME,
         ])
         self.assertEqual(home, closed)
         self.assertEqual(home, back)
@@ -129,7 +130,7 @@ class Daily(unittest.TestCase):
     def test_home_returns_to_the_current_book_from_reader_or_shelf(self):
         frames = self.capture("home", [
             LIBRARY, OPEN, "right", MENU, tap(240, 720),
-            SETTINGS, CLOSE, CONTINUE, MENU, tap(240, 720),
+            SETTINGS, tap(240, 724), CONTINUE, MENU, tap(240, 720),
             LIBRARY, HOME, tap(240, 240),
         ])
         self.assertEqual(len(frames), 14)
@@ -151,7 +152,7 @@ class Daily(unittest.TestCase):
         # sleep request. This cannot simulate a reset during an SD write.
         frames = self.capture("before", [LIBRARY, OPEN, "right", MENU, TYPE, tap(350, 304)])
         self.assertEqual(self.capture("restart", []), [frames[3]])
-        self.assertFalse((self.state / f"sizes/{ID}.txt").exists())
+        self.assertFalse((self.state / f"appearance/{ID}.txt").exists())
 
     def test_home_pad_and_power_are_global(self):
         frames = self.capture("controls", [
@@ -176,7 +177,7 @@ class Daily(unittest.TestCase):
         self.assertEqual(len(frames), 21)
         self.assertTrue(frames[2] == frames[7] == frames[14])
         self.assertTrue(frames[11] == frames[17] == frames[20])
-        self.assertFalse((self.state / f"sizes/{ID}.txt").exists())
+        self.assertFalse((self.state / f"appearance/{ID}.txt").exists())
 
     def test_fifty_consecutive_turns_and_ten_cold_wakes(self):
         # Use only two known pages. Compare every acknowledged frame to an

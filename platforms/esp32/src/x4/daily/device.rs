@@ -109,15 +109,19 @@ impl Panel {
 const ROUTE: &str = "Sinopia/x4route.txt";
 fn enabled(root: &Path, device: [u8; 6]) -> io::Result<bool> {
     let path = root.join(ROUTE);
-    if let Some(choice) = fat::load(&path, |line| match line {
-        "on\n" => Some(true),
-        "off\n" => Some(false),
-        _ => None,
-    })? {
-        return Ok(choice);
+    // Only the current, complete file can enable private networking. An
+    // interrupted toggle must never resurrect the previous "on" backup.
+    if profile::inspect(&path, false, false)? {
+        use std::io::Read;
+        let mut file = fs::File::open(&path)?;
+        if file.metadata()?.len() != 3 {
+            return Ok(false);
+        }
+        let mut value = [0; 3];
+        file.read_exact(&mut value)?;
+        return Ok(&value == b"on\n");
     }
-    // Never reinterpret a damaged explicit switch as permission to connect.
-    if path.try_exists()? || path.with_extension("bak").try_exists()? {
+    if path.with_extension("bak").try_exists()? || path.with_extension("new").try_exists()? {
         return Ok(false);
     }
     // Old profiles only encoded the route through their saved endpoint.
@@ -149,6 +153,18 @@ fn id(host: &mut impl Host) -> Result<[u8; 6]> {
         .ok_or("device settings unavailable".into())
 }
 
+// Re-read the committed list. A changed or forgotten credential must never
+// be copied back from a detached service request.
+pub(super) fn promote(root: &Path, device: Option<[u8; 6]>, name: &str) {
+    if let Some(device) = device
+        && let Ok(saved) = wifi::load(root, device)
+        && saved.names().next() != Some(name)
+        && let Some(password) = saved.password(name)
+    {
+        let _ = wifi::save(root, device, name, password);
+    }
+}
+
 impl Reader<'_> {
     pub(super) fn preferences(
         &mut self,
@@ -161,12 +177,12 @@ impl Reader<'_> {
         menu.add(Item::Light, "Frontlight & battery")?;
         menu.add(Item::Reading, "Reading defaults")?;
         let catalog = host.has_catalog();
-        if let Some(worker) = host.reviewer() {
-            if worker.profile_device().is_some() {
-                menu.add(Item::Networks, "Wi-Fi")?;
-                if worker.tailnet() {
-                    menu.add(Item::Private, "Tailscale")?;
-                }
+        if let Some(worker) = host.reviewer()
+            && worker.profile_device().is_some()
+        {
+            menu.add(Item::Networks, "Wi-Fi")?;
+            if worker.tailnet() {
+                menu.add(Item::Private, "Tailscale")?;
             }
             if catalog {
                 menu.add(Item::Account(true), "OPDS books")?;
@@ -193,7 +209,7 @@ impl Reader<'_> {
                 if menu.rows.len() < 5 {
                     menu.add(Item::Add, "Add network")?;
                 }
-                menu.note = note.or(Some("Choose a network to edit or prefer it."));
+                menu.note = note;
             }
             Err(_) => menu.note = Some("Cannot read networks. Check SD card."),
         }
@@ -218,11 +234,7 @@ impl Reader<'_> {
         if host.reviewer().is_some_and(|w| w.persistent_tailnet()) {
             menu.add(Item::SignOut, "Sign out of Tailscale")?;
         }
-        menu.note = note.or(Some(if on {
-            "On · Connects only when needed"
-        } else {
-            "Off · Private services paused"
-        }));
+        menu.note = note;
         self.show(panel, host, View::Device(menu))
     }
 
@@ -262,7 +274,7 @@ impl Reader<'_> {
         };
         match item {
             Item::Light => self.light_panel(panel, host),
-            Item::Reading => self.preferences(panel, host, None),
+            Item::Reading => self.appearance(panel, host, false),
             Item::Networks => self.networks(panel, host, None),
             Item::Private => self.private(panel, host, None),
             Item::Account(catalog) => self.account(panel, host, catalog, false, event),
@@ -279,7 +291,6 @@ impl Reader<'_> {
                 let mut confirm = Panel::new(Page::SignOut)?;
                 confirm.add(Item::Confirm, "Confirm sign out")?;
                 confirm.focus = 1;
-                confirm.note = Some("Your service logins stay saved.");
                 self.show(panel, host, View::Device(confirm))
             }
             Item::Add | Item::Network(_) => {
@@ -407,18 +418,18 @@ impl Reader<'_> {
                 });
                 return self.redraw(panel);
             }
-            if let Some(resume) = self.resume_service.take() {
-                self.overlay.as_mut().unwrap().view = View::Setup(resume);
-                return self.run_service(panel, host, event);
+            if let Some(mut resume) = self.resume_service.take() {
+                // Honor an explicit choice even for a hidden network.
+                resume.set_network(name, password)?;
+                self.overlay.as_mut().ok_or("missing setup")?.view = View::Setup(resume);
+                self.pending_network = None;
+                return self.start_request(panel, host, event, super::Check::Progress);
             }
             return self.networks(panel, host, Some("Network saved."));
         }
         if form.remember() {
             form.set_network("", "")?;
-            if wifi::materialize(self.root, device)
-                .and_then(|_| profile::save_form(self.root, form, Some(device)))
-                .is_err()
-            {
+            if profile::save_form(self.root, form, Some(device)).is_err() {
                 form.message = Some("Could not save account. Check card.");
                 return self.redraw(panel);
             }
@@ -494,6 +505,13 @@ impl Reader<'_> {
         let View::Setup(form) = &mut overlay.view else {
             return Ok(false);
         };
+        self.pending_network = None;
+        if saved.names().next() != Some(name) && !form.catalog {
+            let mut pending = String::new();
+            pending.try_reserve_exact(name.len())?;
+            pending.push_str(name);
+            self.pending_network = Some(pending);
+        }
         form.set_network(name, saved.password(name).ok_or("missing saved network")?)?;
         self.start_request(panel, host, event, super::Check::Progress)
     }

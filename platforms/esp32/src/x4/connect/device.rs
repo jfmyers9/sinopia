@@ -22,6 +22,10 @@ impl Form {
             self.focus = 0;
         } else {
             self.focus = ORIGIN;
+            // A suggested catalog address is not a saved service choice.
+            if !self.saved && self.uses_tailnet() != enabled {
+                self.values[ORIGIN].truncate(0);
+            }
             if self.values[ORIGIN].0.is_empty() {
                 self.route = if enabled {
                     Route::Tailscale

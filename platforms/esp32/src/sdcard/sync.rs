@@ -153,7 +153,7 @@ impl Session<'_> {
         Ok(())
     }
 
-    fn checked_book(&self) -> Result<Publication<'static>> {
+    pub(super) fn checked_book(&self) -> Result<Publication<'static>> {
         let path = self.path().ok_or("No mounted book")?;
         #[cfg(not(target_os = "espidf"))]
         if !path.symlink_metadata()?.is_file() {
@@ -182,14 +182,29 @@ impl Session<'_> {
         }
         let book = Rc::new(self.checked_book()?);
         let settings = self.screen.settings();
-        let mut next = open_chapter(
-            &book,
-            frame,
-            chapter,
-            settings,
-            settings.style.font_size,
-            self.bottom_inset,
-        )?;
+        let mut next = if self.bottom_inset != 0 {
+            let root = self.card.as_ref().ok_or("No mounted card")?.root;
+            super::appearance::open(
+                &book,
+                frame,
+                chapter,
+                super::appearance::Preferences {
+                    settings,
+                    justified: self.reader().justified(),
+                },
+                super::appearance::catalog(root),
+                self.bottom_inset,
+            )?
+        } else {
+            open_chapter(
+                &book,
+                frame,
+                chapter,
+                settings,
+                settings.style.font_size,
+                self.bottom_inset,
+            )?
+        };
         // Startup can skip empty items or use a fallback layout. Explicit
         // navigation must reach the requested byte with the current type.
         if next.settings() != settings

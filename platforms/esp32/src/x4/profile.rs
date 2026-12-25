@@ -103,7 +103,7 @@ fn decode(bytes: &[u8]) -> Option<(&str, &str, &str, bool)> {
 
 // The mount is single-writer. FAT has no links and ESP-IDF need not
 // implement lstat. On virtual cards reject both redirects and aliases.
-fn inspect(path: &Path, directory: bool, writing: bool) -> io::Result<bool> {
+pub(super) fn inspect(path: &Path, directory: bool, writing: bool) -> io::Result<bool> {
     #[cfg(not(target_os = "espidf"))]
     let result = path.symlink_metadata();
     #[cfg(target_os = "espidf")]

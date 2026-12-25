@@ -5,6 +5,8 @@
 pub mod catalog;
 mod cover;
 mod device;
+mod reading;
+use crate::sdcard::appearance;
 pub(crate) mod footer;
 mod home;
 mod review;
@@ -65,6 +67,7 @@ pub fn sleep_screen(host: &impl Host) -> Result<Frame> {
 
 enum View {
     Device(device::Panel),
+    Appearance(appearance::Editor, bool),
     Finding(Box<connect::Form>),
     Home(home::Home),
     Statistics,
@@ -120,6 +123,8 @@ pub struct Reader<'a> {
     battery_turns: u8,
     in_settings: bool,
     resume_service: Option<Box<connect::Form>>,
+    // Never hold the password after handing the request to the worker.
+    pending_network: Option<alloc::string::String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +183,7 @@ impl<'a> Reader<'a> {
             battery_turns: 0,
             in_settings: false,
             resume_service: None,
+            pending_network: None,
         })
     }
 
@@ -322,6 +328,9 @@ impl<'a> Reader<'a> {
     fn redraw(&mut self, panel: &mut impl Display<Error = io::Error>) -> Result<bool> {
         let overlay = self.overlay.as_mut().ok_or("missing overlay")?;
         match &mut overlay.view {
+            View::Appearance(editor, _) => {
+                editor.draw(&mut overlay.frame, appearance::catalog(self.root))?
+            }
             View::Device(menu) => menu.draw(&mut overlay.frame)?,
             View::Finding(_) => {
                 let mut page = review::screen::Screen::new(&mut overlay.frame, "Wi-Fi")?;
@@ -392,6 +401,7 @@ impl<'a> Reader<'a> {
     ) -> Result<bool> {
         self.in_settings = false;
         self.resume_service = None;
+        self.pending_network = None;
         let session = self.app.session();
         let has_book = session.displayed().is_some();
         let cover = session.path().filter(|_| has_book).and_then(|path| {
@@ -529,6 +539,9 @@ impl<'a> Reader<'a> {
             unreachable!("only setup starts a check");
         };
         let session = self.app.session();
+        if check == Check::Wifi {
+            self.pending_network = None;
+        }
         let start = match (host.reviewer(), session.path(), session.displayed()) {
             (Some(worker), _, _) if check == Check::Wifi => worker.begin(
                 Check::Wifi,
@@ -547,7 +560,7 @@ impl<'a> Reader<'a> {
         if let Err(failure) = start {
             return self.show(panel, host, View::Result(failure));
         }
-        return Ok(false);
+        Ok(false)
     }
 
     fn show_wait(
@@ -599,6 +612,20 @@ impl<'a> Reader<'a> {
         confirmed: Option<Transfer>,
     ) -> Result<bool> {
         let worker = host.reviewer().ok_or("review host unavailable")?;
+        if let Some(name) = self.pending_network.take()
+            && matches!(
+                outcome,
+                Outcome::Same
+                    | Outcome::Ahead
+                    | Outcome::Behind
+                    | Outcome::Missing
+                    | Outcome::MissingPointer
+                    | Outcome::Unmapped
+                    | Outcome::LocalUnmapped
+            )
+        {
+            device::promote(self.root, worker.profile_device(), &name);
+        }
         if confirmed.is_none()
             && matches!(outcome, Outcome::Ahead | Outcome::Behind | Outcome::Missing)
             && let Some(upload @ (Transfer::Publish | Transfer::SetNow)) = worker.upload()
@@ -713,6 +740,7 @@ impl<'a> Reader<'a> {
                     };
                 }
                 Input::Home | Input::Sleep | Input::Reader(Event::Sleep) => worker.cancel(),
+                Input::Settings => return Ok(false),
                 Input::Reader(Event::Button(Button::HoldMiddle | Button::Middle)) => {
                     worker.cancel();
                     return self.close(panel, host);
@@ -861,6 +889,7 @@ impl<'a> Reader<'a> {
                     Ok(false)
                 };
             }
+            Some((View::Appearance(_, _), _)) => return self.reading_input(panel, host, event),
             Some((View::Device(_), _)) => return self.device_input(panel, host, event),
             Some((View::Finding(_), _)) => return Ok(false),
             Some((View::Setup(form), _)) => {
@@ -1036,7 +1065,7 @@ impl<'a> Reader<'a> {
                     M::Light => return self.light_panel(panel, host),
                     M::Sleep => return self.sleep(panel, host),
                     M::Library => Button::HoldMiddle,
-                    M::Typography => Button::Middle,
+                    M::Typography => return self.appearance(panel, host, true),
                     M::Tools => Button::Tools,
                 };
                 self.replace(panel, next)?;

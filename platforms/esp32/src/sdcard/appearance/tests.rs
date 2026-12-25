@@ -248,6 +248,11 @@ fn monochrome_editor_has_distinct_scopes_visible_focus_and_bounded_labels() {
     let mut editor = Editor::new(sample(0), false);
     editor.draw(&mut frame, &catalog).unwrap();
     let global = checksum(&frame);
+    assert!(
+        frame.pixels()[570 * frame.stride()..]
+            .iter()
+            .all(|&b| b == 255)
+    );
     assert_eq!(frame.gray_at(64, 304), 0);
     assert_eq!(frame.gray_at(64, 352), 255);
     assert_eq!(frame.gray_at(56, 628), 255);
@@ -259,6 +264,11 @@ fn monochrome_editor_has_distinct_scopes_visible_focus_and_bounded_labels() {
     book.draw(&mut frame, &catalog).unwrap();
     assert_ne!(checksum(&frame), global);
     assert_eq!(frame.gray_at(56, 628), 0);
+    assert!(
+        frame.pixels()[655 * frame.stride()..]
+            .iter()
+            .all(|&b| b == 255)
+    );
     let mut wrong = Frame::with_format(800, 480, PixelFormat::Mono1, 48000).unwrap();
     assert!(book.draw(&mut wrong, &catalog).is_err());
 }

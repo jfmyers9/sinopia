@@ -10,13 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-// Temporary until the device catalog supplies its stable face IDs.
-fn face_id(catalog: &dyn TypeCatalog, index: usize) -> Option<u64> {
-    let bytes = catalog.font_bytes(index)?;
-    Some(bytes.iter().fold(0xcbf29ce484222325u64, |id, b| {
-        (id ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-    }))
-}
+use sinopia_device::typography::face_id;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Record {
@@ -151,6 +145,23 @@ fn resolve(record: Record, catalog: &dyn TypeCatalog) -> Option<Preferences> {
     })
 }
 
+pub(crate) fn overrides(root: &Path, id: BookId) -> bool {
+    if let Some(record) = read(root, Some(id)) {
+        return record.value.is_some();
+    }
+    legacy_override(root, id, DEFAULT_SIZE).is_some()
+}
+
+fn legacy_override(root: &Path, id: BookId, default: u16) -> Option<TypeSettings> {
+    let state = root.join("Sinopia");
+    let size = fat::load(&state.join(format!("sizes/{id}.txt")), decode_size)
+        .ok()
+        .flatten();
+    let saved = sinopia_device::typography::load(&state, id, size.unwrap_or(default));
+    (size.is_some() || saved.font != 0 || saved.style != TextStyle::new(saved.style.font_size))
+        .then_some(saved)
+}
+
 pub(crate) fn load(
     root: &Path,
     book: Option<BookId>,
@@ -173,24 +184,11 @@ pub(crate) fn load(
                 font: 0,
                 style: TextStyle::new(size),
             };
-        } else {
-            let size = fat::load(&state.join(format!("sizes/{id}.txt")), decode_size)
-                .ok()
-                .flatten();
-            let saved = sinopia_device::typography::load(
-                &state,
-                id,
-                size.unwrap_or(legacy.style.font_size),
-            );
-            if size.is_some()
-                || saved.font != 0
-                || saved.style != TextStyle::new(saved.style.font_size)
-            {
-                return Preferences {
-                    settings: saved,
-                    justified: false,
-                };
-            }
+        } else if let Some(settings) = legacy_override(root, id, legacy.style.font_size) {
+            return Preferences {
+                settings,
+                justified: false,
+            };
         }
     }
     read(root, None)

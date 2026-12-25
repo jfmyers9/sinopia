@@ -364,6 +364,13 @@ impl Reader<'_> {
                         return self.show(panel, host, View::Result(super::Outcome::Unavailable));
                     }
                     Reply::Feed(form, entries) => {
+                        if form.mode == connect::Mode::Run {
+                            super::device::promote(
+                                self.root,
+                                worker.profile_device(),
+                                form.fields().0,
+                            );
+                        }
                         browser.form = Some(form);
                         browser.entries = entries;
                         browser.identify(self.root);

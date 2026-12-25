@@ -1,0 +1,89 @@
+use super::{Display, Event, Host, Reader, Result, State, View, appearance, io};
+use appearance::{Action, Editor, Preferences};
+
+impl Reader<'_> {
+    pub(super) fn appearance(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+        book: bool,
+    ) -> Result<bool> {
+        let prefs = if book {
+            let session = self.app.session();
+            Preferences {
+                settings: session.screen().settings(),
+                justified: session.reader().justified(),
+            }
+        } else {
+            appearance::defaults(self.root)
+        };
+        self.show(
+            panel,
+            host,
+            View::Appearance(Editor::new(prefs, book), book),
+        )
+    }
+
+    pub(super) fn reading_input(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        event: Event,
+    ) -> Result<bool> {
+        let root = self.root;
+        let fonts = appearance::catalog(root);
+        let plain = self.plain_page();
+        let overlay = self.overlay.as_mut().ok_or("Missing editor")?;
+        let View::Appearance(editor, book) = &mut overlay.view else {
+            return Ok(false);
+        };
+        let book = *book;
+        let action = editor.input(event, fonts);
+        let prefs = match action {
+            Action::None => return Ok(false),
+            Action::Redraw => return self.redraw(panel),
+            Action::Cancel if book => return self.close(panel, host),
+            Action::Cancel => return self.preferences(panel, host, None),
+            Action::Apply(prefs) => prefs,
+            Action::Reset => appearance::defaults(root),
+        };
+        let session = &mut self.app.session;
+        let id = session.reader().book_id();
+        let save = || -> Result<()> {
+            if action == Action::Reset {
+                appearance::reset(root, id)?;
+            } else {
+                appearance::store(root, book.then_some(id), fonts, prefs)?;
+            }
+            Ok(())
+        };
+        let affected = book || (session.displayed().is_some() && !appearance::overrides(root, id));
+        let result = if affected {
+            session.restyle(&mut overlay.frame, prefs, |frame| {
+                if book {
+                    panel.present(frame)?;
+                }
+                save()
+            })
+        } else {
+            save()
+        };
+        if result.is_err() {
+            return self.show(
+                panel,
+                host,
+                View::Warning("Could not apply reading settings"),
+            );
+        }
+        if affected && plain {
+            core::mem::swap(&mut self.app.frame, &mut overlay.frame);
+        }
+        if book {
+            self.overlay = None;
+            self.app.state = State::Awake;
+            self.app.session.resume_reading();
+            return Ok(false);
+        }
+        self.preferences(panel, host, Some("Reading defaults saved."))
+    }
+}

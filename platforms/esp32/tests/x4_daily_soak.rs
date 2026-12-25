@@ -101,8 +101,11 @@ impl Passage {
         send(reader, panel, SELECT);
         send(reader, panel, tap(240, 276)); // Typography
         send(reader, panel, NEXT);
-        let draft = reader.app().session().screen().menu_draft().unwrap().0;
-        assert_ne!(draft, settings);
+        let draft = panel.0;
+        assert_ne!(draft, menu);
+        assert_eq!(reader.app().session().screen().settings(), settings);
+        send(reader, panel, PREVIOUS);
+        assert_ne!(panel.0, draft);
         send(reader, panel, BACK);
         assert_eq!(reader.app().session().screen().settings(), settings);
         self.check(reader, panel);
