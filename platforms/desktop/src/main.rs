@@ -1,4 +1,6 @@
 #[cfg(feature = "window")]
+mod launcher;
+#[cfg(feature = "window")]
 mod library;
 #[cfg(feature = "window")]
 mod progress;
@@ -51,10 +53,15 @@ Sinopia desktop reader
     --output PATH                       Export binary PGM (use - for stdout)
 
 Windowed reading resumes locally unless --chapter or --page is supplied.
+Launching without a path opens your remembered library folder or the welcome launcher.
+Use --card to open calibration cards directly. Drop a folder or EPUB/TXT onto the window
+to switch libraries or open a book; switching via the UI remembers the folder in library-v1.
 Exports ignore saved progress and typography. Set SINOPIA_PROGRESS_DIR to choose the local directory.
 Set SINOPIA_CACHE_DIR for the EPUB cache, or set it to an empty string to disable caching.
-Left/right arrows or click either half to turn pages or switch cards.
-Library: up/down selects, left/right pages, Enter opens, Tab sorts and R rescans.
+Left/right arrows, scroll wheel/trackpad, or click either half to turn pages or switch cards.
+Cmd/Ctrl + +/= or - adjusts reading font size by 2 px and Cmd/Ctrl + 0 resets to default.
+Library: up/down selects, left/right or scroll pages, Enter opens, Tab sorts and R rescans.
+Tap the heading or footer for library options, including Switch library folder….
 / searches title, author and filename. Enter returns to results. Esc clears search.
 F toggles a favourite and X toggles Finished. V and C filter by those marks.
 Escape returns from a book to its library, or exits from the list.
@@ -277,7 +284,7 @@ fn run() -> Result<()> {
     }
 
     #[cfg(feature = "window")]
-    let mode = if output.is_none() && book.is_some() && profile.is_none() && budget.is_none() {
+    let mode = if output.is_none() && card.is_none() && profile.is_none() && budget.is_none() {
         window::WindowMode::Fluid
     } else {
         window::WindowMode::Fixed
@@ -331,12 +338,40 @@ fn run() -> Result<()> {
     let Some(path) = book else {
         #[cfg(feature = "window")]
         if output.is_none() {
-            return window::run(_profile_label, mode, &mut card.unwrap_or_default(), frame);
+            if let Some(mut card) = card {
+                return window::run(_profile_label, mode, &mut card, frame);
+            }
+            let settings = typography::settings_dir();
+            let typography =
+                typography::Typography::load(&frame, default_size, types, settings.clone())?;
+            let options = library::reader::Options {
+                typography: &typography,
+                limits,
+            };
+            let open = |file: &std::path::Path, panel: &Frame, scale: u16| {
+                options.open_scaled(
+                    file,
+                    panel,
+                    scale,
+                    progress::local_store(),
+                    || local_cache(false),
+                    progress::statistics::Statistics::local(),
+                )
+            };
+            if let Some(dir) = settings
+                .as_deref()
+                .and_then(library::state::load_library_dir)
+            {
+                let mut browser = library::Browser::new(dir, open);
+                return window::run(_profile_label, mode, &mut browser, frame);
+            }
+            let mut launcher = launcher::Launcher::welcome(settings, open);
+            return window::run(_profile_label, mode, &mut launcher, frame);
         }
         return export(&card.unwrap_or_default(), frame);
     };
     let settings = output.is_none().then(typography::settings_dir).flatten();
-    let typography = typography::Typography::load(&frame, default_size, types, settings)?;
+    let typography = typography::Typography::load(&frame, default_size, types, settings.clone())?;
     if path.is_dir() {
         if output.is_some() || epub.is_some() || chapter.is_some() || page.is_some() {
             return Err("directory mode requires a window and no file-specific options".into());
@@ -414,14 +449,30 @@ fn run() -> Result<()> {
     #[cfg(feature = "window")]
     if output.is_none() {
         let screen = open_screen(reader, &typography, page)?;
-        let mut view = progress::ReadingView::new(
+        let view = progress::ReadingView::new(
             screen,
             store,
             explicit_start,
             resume,
             progress::statistics::Statistics::local(),
-        )?;
-        return window::run(_profile_label, mode, &mut view, frame);
+        )?
+        .with_default_size(typography.default_size());
+        let options = library::reader::Options {
+            typography: &typography,
+            limits,
+        };
+        let mut launcher =
+            launcher::Launcher::single_book(Box::new(view), settings, move |file, panel, scale| {
+                options.open_scaled(
+                    file,
+                    panel,
+                    scale,
+                    progress::local_store(),
+                    || local_cache(false),
+                    progress::statistics::Statistics::local(),
+                )
+            });
+        return window::run(_profile_label, mode, &mut launcher, frame);
     }
     seek_page(&mut reader, page.unwrap_or(1))?;
     export(&reader, frame)

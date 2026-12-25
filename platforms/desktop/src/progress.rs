@@ -28,6 +28,7 @@ use std::{
 };
 
 const MAX_DICTIONARIES: usize = 8;
+const DEFAULT_ZOOM_SIZE: u16 = 24;
 type FileDictionary = StarDict<FileReader, FileReader>;
 
 fn load_dictionary(path: &Path) -> Result<FileDictionary, LookupError> {
@@ -265,6 +266,7 @@ impl<F: FnMut(ReadingEvent)> EventSink for F {
 
 pub struct ReadingView<'a, S, F> {
     screen: ReaderScreen<'a>,
+    default_size: u16,
     store: Option<S>,
     events: F,
     started: Option<Instant>,
@@ -299,6 +301,7 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
         }
         let mut view = Self {
             screen,
+            default_size: DEFAULT_ZOOM_SIZE,
             store,
             events,
             started: None,
@@ -315,6 +318,60 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             view.save();
         }
         Ok(view)
+    }
+
+    pub fn with_default_size(mut self, size: u16) -> Self {
+        self.default_size = size.max(1);
+        self
+    }
+
+    fn zoom(&mut self, key: Shortcut, frame: &Frame) -> Change {
+        if !self.session.visible() || self.menu_open() {
+            return Change::None;
+        }
+        let current = self.screen.size();
+        let target = match key {
+            Shortcut::ZoomIn => current.saturating_add(2),
+            Shortcut::ZoomOut => current.saturating_sub(2).max(1),
+            Shortcut::ZoomReset => self.default_size,
+            _ => return Change::None,
+        };
+        if target == current {
+            return Change::None;
+        }
+        if !matches!(self.screen.handle(Command::Menu, frame), Ok(Change::Opened)) {
+            return Change::None;
+        }
+        let step = if target > current {
+            Command::Right
+        } else {
+            Command::Left
+        };
+        for _ in 0..current.abs_diff(target) {
+            if self.screen.handle(step, frame).is_err() {
+                let _ = self.screen.handle(Command::Back, frame);
+                return Change::None;
+            }
+        }
+        match self.screen.handle(Command::Select, frame) {
+            Ok(Change::Reflow) => {
+                let effects = self.session.changed(Change::Reflow);
+                self.apply(Change::Reflow, effects)
+            }
+            Ok(_) => {
+                if self.screen.menu_open() {
+                    let _ = self.screen.handle(Command::Back, frame);
+                }
+                Change::None
+            }
+            Err(error) => {
+                if self.screen.menu_open() {
+                    let _ = self.screen.handle(Command::Back, frame);
+                }
+                eprintln!("sinopia: could not resize text: {error}");
+                Change::None
+            }
+        }
     }
 
     fn save(&mut self) {
@@ -466,6 +523,7 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
                 }
             }
             Shortcut::Dictionary if self.session.visible() => self.open_dictionary(None, frame),
+            Shortcut::ZoomIn | Shortcut::ZoomOut | Shortcut::ZoomReset => self.zoom(key, frame),
             _ => Change::None,
         }
     }
@@ -1956,5 +2014,223 @@ mod tests {
             view.events.log.iter().map(|e| e.cause).collect::<Vec<_>>(),
             [Cause::Open, Cause::Hidden, Cause::Shown]
         );
+    }
+
+    #[test]
+    fn keyboard_zoom_reflows_preserves_anchor_clamps_and_persists_settings() {
+        use crate::typography::{Overrides, Typography};
+        use std::fs;
+
+        let fixture = DictionaryFixture::new();
+        let frame = Frame::new(480, 800, 384_000).unwrap();
+        let epub_bytes: &'static [u8] = include_bytes!("../tests/fixtures/the-tide-clock.epub");
+
+        for per_book in [false, true] {
+            let settings_dir = fixture
+                .root()
+                .join(if per_book { "per-book" } else { "global" });
+            let types = Typography::load(
+                &frame,
+                24,
+                Overrides {
+                    per_book,
+                    ..Default::default()
+                },
+                Some(settings_dir.clone()),
+            )
+            .unwrap();
+            let (font, style) = types.layout();
+            let publication = Publication::open(epub_bytes).unwrap();
+            let book_id = publication.book_id();
+            let reader =
+                TextReader::from_publication(publication.into(), 1, font, &frame, style).unwrap();
+            let screen = types.screen(reader);
+
+            let mut trace = Vec::new();
+            let mut view =
+                ReadingView::new(screen, Some(Writes::default()), false, None, |event| {
+                    trace.push(event)
+                })
+                .unwrap()
+                .with_default_size(types.default_size());
+
+            view.lifecycle(Cause::Open);
+            assert_eq!(view.command(Command::Right, &frame), Change::Turned);
+            let anchor = view.screen.anchor();
+            assert_eq!(view.store.as_ref().unwrap().0.len(), 1);
+            let record_path = if per_book {
+                settings_dir
+                    .join("books")
+                    .join(book_id.to_string())
+                    .join("typography-v1")
+            } else {
+                settings_dir.join("typography-v1")
+            };
+
+            // Zoom in (+2 -> 26px) preserves anchor, persists, emits Reflow without extra turn/save.
+            assert_eq!(view.shortcut(Shortcut::ZoomIn, &frame), Change::Reflow);
+            assert_eq!(view.screen.size(), 26);
+            assert_eq!(view.screen.anchor(), anchor);
+            assert!(
+                view.screen
+                    .reader()
+                    .page_range()
+                    .contains(&(anchor.byte_offset as usize))
+            );
+            assert_eq!(view.store.as_ref().unwrap().0.len(), 1);
+            assert!(fs::read_to_string(&record_path).unwrap().starts_with("26 "));
+            if per_book {
+                assert!(!settings_dir.join("typography-v1").exists());
+            }
+
+            // Zoom out (-2 -> 24px, -2 -> 22px) preserves anchor and persists.
+            assert_eq!(view.shortcut(Shortcut::ZoomOut, &frame), Change::Reflow);
+            assert_eq!(view.screen.size(), 24);
+            assert_eq!(view.shortcut(Shortcut::ZoomOut, &frame), Change::Reflow);
+            assert_eq!(view.screen.size(), 22);
+            assert_eq!(view.screen.anchor(), anchor);
+            assert!(fs::read_to_string(&record_path).unwrap().starts_with("22 "));
+
+            // Reset (Cmd/Ctrl+0 -> 24px) restores default size and persists.
+            assert_eq!(view.shortcut(Shortcut::ZoomReset, &frame), Change::Reflow);
+            assert_eq!(view.screen.size(), 24);
+            assert_eq!(view.screen.anchor(), anchor);
+            assert!(fs::read_to_string(&record_path).unwrap().starts_with("24 "));
+            // Already at default -> Change::None.
+            assert_eq!(view.shortcut(Shortcut::ZoomReset, &frame), Change::None);
+
+            // Blocked while Aa modal or occlusion is active.
+            assert_eq!(view.command(Command::Menu, &frame), Change::Opened);
+            assert_eq!(view.shortcut(Shortcut::ZoomIn, &frame), Change::None);
+            assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+            view.lifecycle(Cause::Hidden);
+            assert_eq!(view.shortcut(Shortcut::ZoomIn, &frame), Change::None);
+            view.lifecycle(Cause::Shown);
+
+            // Clamps cleanly at >= 1px.
+            while view.screen.size() > 1 {
+                assert_eq!(view.shortcut(Shortcut::ZoomOut, &frame), Change::Reflow);
+            }
+            assert_eq!(view.screen.size(), 1);
+            assert_eq!(view.shortcut(Shortcut::ZoomOut, &frame), Change::None);
+            assert_eq!(view.screen.anchor(), anchor);
+
+            // Reset back to 24px and verify no spurious turns or hidden events from zoom.
+            assert_eq!(view.shortcut(Shortcut::ZoomReset, &frame), Change::Reflow);
+            assert_eq!(view.screen.size(), 24);
+            assert_eq!(view.store.as_ref().unwrap().0.len(), 1);
+            let turns = trace.iter().filter(|e| e.cause == Cause::Turn).count();
+            let reflows = trace.iter().filter(|e| e.cause == Cause::Reflow).count();
+            assert_eq!(turns, 1);
+            assert!(reflows >= 4);
+        }
+    }
+
+    #[test]
+    fn keyboard_zoom_respects_hidpi_scale_and_persists_logical_size() {
+        use crate::typography::{Overrides, Typography};
+        use std::fs;
+
+        let fixture = DictionaryFixture::new();
+        let settings_dir = fixture.root().join("hidpi-settings");
+        let frame_1x = Frame::new(640, 860, 640 * 860).unwrap();
+        let frame_2x = Frame::new(1280, 1720, 1280 * 1720).unwrap();
+        let epub_bytes: &'static [u8] = include_bytes!("../tests/fixtures/the-tide-clock.epub");
+
+        let types = Typography::load(
+            &frame_1x,
+            24,
+            Overrides::default(),
+            Some(settings_dir.clone()),
+        )
+        .unwrap();
+        let (font, style) = types.layout_scaled(200);
+        let publication = Publication::open(epub_bytes).unwrap();
+        let reader =
+            TextReader::from_publication(publication.into(), 1, font, &frame_2x, style).unwrap();
+        let screen = types.screen_scaled(reader, 200);
+
+        let mut view = ReadingView::new(screen, Some(Writes::default()), false, None, |_| {})
+            .unwrap()
+            .with_default_size(types.default_size());
+        view.lifecycle(Cause::Open);
+        assert_eq!(view.command(Command::Right, &frame_2x), Change::Turned);
+        let anchor = view.screen.anchor();
+        assert_eq!(view.screen.scale_percent(), 200);
+        assert_eq!(view.screen.size(), 24);
+        assert_eq!(view.screen.reader().font_size(), 48);
+
+        // Zoom in at 200% Retina: logical +2px -> 26px, physical +4px -> 52px, persists logical 26.
+        assert_eq!(view.shortcut(Shortcut::ZoomIn, &frame_2x), Change::Reflow);
+        assert_eq!(view.screen.size(), 26);
+        assert_eq!(view.screen.reader().font_size(), 52);
+        assert_eq!(view.screen.anchor(), anchor);
+        assert!(
+            view.screen
+                .reader()
+                .page_range()
+                .contains(&(anchor.byte_offset as usize))
+        );
+        assert!(
+            fs::read_to_string(settings_dir.join("typography-v1"))
+                .unwrap()
+                .starts_with("26 ")
+        );
+
+        // Zoom out at 200% Retina: logical -2px -> 24px, physical -> 48px.
+        assert_eq!(view.shortcut(Shortcut::ZoomOut, &frame_2x), Change::Reflow);
+        assert_eq!(view.screen.size(), 24);
+        assert_eq!(view.screen.reader().font_size(), 48);
+        assert_eq!(view.screen.anchor(), anchor);
+
+        // Zoom in twice (-> 28px logical / 56px physical), then reset -> 24px logical / 48px physical.
+        assert_eq!(view.shortcut(Shortcut::ZoomIn, &frame_2x), Change::Reflow);
+        assert_eq!(view.shortcut(Shortcut::ZoomIn, &frame_2x), Change::Reflow);
+        assert_eq!(view.screen.size(), 28);
+        assert_eq!(view.screen.reader().font_size(), 56);
+        assert_eq!(
+            view.shortcut(Shortcut::ZoomReset, &frame_2x),
+            Change::Reflow
+        );
+        assert_eq!(view.screen.size(), 24);
+        assert_eq!(view.screen.reader().font_size(), 48);
+        assert_eq!(view.screen.anchor(), anchor);
+        assert!(
+            fs::read_to_string(settings_dir.join("typography-v1"))
+                .unwrap()
+                .starts_with("24 ")
+        );
+    }
+
+    #[test]
+    fn keyboard_zoom_recovers_cleanly_when_larger_size_does_not_fit() {
+        use crate::typography::{Overrides, Typography};
+
+        let fixture = DictionaryFixture::new();
+        let tiny = Frame::new(120, 120, 14_400).unwrap();
+        let types = Typography::load(
+            &tiny,
+            24,
+            Overrides {
+                size: Some(24),
+                margin: Some(10),
+                line_gap: Some(2),
+                ..Default::default()
+            },
+            Some(fixture.root().join("settings")),
+        )
+        .unwrap();
+        let (font, style) = types.layout();
+        let reader = TextReader::new("Hello world from Sinopia.", font, &tiny, style).unwrap();
+        let mut view =
+            ReadingView::new(types.screen(reader), None::<Writes>, false, None, |_| {}).unwrap();
+        view.lifecycle(Cause::Open);
+        // Zoom in until it stops fitting; menu must never remain stuck open.
+        while view.shortcut(Shortcut::ZoomIn, &tiny) == Change::Reflow {}
+        assert!(!view.menu_open());
+        let max_size = view.screen.size();
+        assert_eq!(view.shortcut(Shortcut::ZoomIn, &tiny), Change::None);
+        assert!(!view.menu_open());
+        assert_eq!(view.screen.size(), max_size);
     }
 }
