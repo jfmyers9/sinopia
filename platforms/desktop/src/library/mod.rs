@@ -8,7 +8,7 @@ pub mod reader;
 mod recent;
 mod render;
 mod search;
-mod state;
+pub(crate) mod state;
 
 use self::{
     actions::{Action, Actions},
@@ -18,7 +18,9 @@ use self::{
 };
 use crate::{
     Result,
+    launcher::{self, Picked},
     progress::statistics::Statistics,
+    typography,
     window::{Shortcut, WindowView},
 };
 use sinopia_core::{
@@ -37,17 +39,22 @@ const CANNOT_OPEN: &str = "Cannot open. R to rescan";
 
 pub struct Browser<'a, F> {
     catalog: Catalog,
+    state: Option<PathBuf>,
+    settings: Option<PathBuf>,
     statistics: Statistics,
     overview: Option<AllBooks>,
     actions: Option<Actions>,
     reader: Option<Box<dyn WindowView + 'a>>,
     scale_percent: u16,
     open: F,
+    pick_folder: Box<dyn FnMut() -> Picked + 'a>,
 }
 
 impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     pub fn new(root: PathBuf, open: F) -> Self {
-        Self::with_state(root, state::directory(), Statistics::local(), open)
+        let mut browser = Self::with_state(root, state::directory(), Statistics::local(), open);
+        browser.settings = typography::settings_dir();
+        browser
     }
 
     pub(crate) fn with_state(
@@ -57,14 +64,49 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         open: F,
     ) -> Self {
         Self {
-            catalog: Catalog::new(root, state),
+            catalog: Catalog::new(root, state.clone()),
+            state,
+            settings: None,
             statistics,
             overview: None,
             actions: None,
             reader: None,
             scale_percent: 100,
             open,
+            pick_folder: Box::new(launcher::pick_folder),
         }
+    }
+
+    pub(crate) fn set_settings(&mut self, settings: Option<PathBuf>) {
+        self.settings = settings;
+    }
+
+    pub(crate) fn set_folder_picker(&mut self, picker: impl FnMut() -> Picked + 'a) {
+        self.pick_folder = Box::new(picker);
+    }
+
+    pub(crate) fn set_scale_percent(&mut self, scale_percent: u16) {
+        self.scale_percent = scale_percent;
+    }
+
+    fn switch_folder(&mut self, dir: PathBuf) -> Change {
+        let dir = std::path::absolute(&dir).unwrap_or(dir);
+        if !dir.is_dir() {
+            self.catalog.message = Some("Choose an existing folder".into());
+            return Change::Redraw;
+        }
+        if let Some(mut view) = self.reader.take() {
+            view.lifecycle(Cause::Close);
+        }
+        self.actions = None;
+        self.overview = None;
+        if let Some(settings) = &self.settings
+            && let Err(error) = state::save_library_dir(settings, &dir)
+        {
+            eprintln!("sinopia: could not save library folder: {error}");
+        }
+        self.catalog = Catalog::new(dir, self.state.clone());
+        Change::Redraw
     }
 
     fn select(&mut self, frame: &Frame) -> Change {
@@ -142,6 +184,17 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         let mut menu = self.actions.take().unwrap();
         match menu.rows.swap_remove(index).1 {
             Action::Shortcut(key) => self.shortcut(key, frame),
+            Action::SwitchFolder => match (self.pick_folder)() {
+                Picked::Path(dir) => self.switch_folder(dir),
+                Picked::Cancelled => {
+                    self.catalog.message = Some("Folder switch cancelled".into());
+                    Change::Redraw
+                }
+                Picked::Unavailable => {
+                    self.catalog.message = Some("Drop a folder onto the window".into());
+                    Change::Redraw
+                }
+            },
             Action::Open => self.command(Command::Select, frame),
             Action::Clear => self.command(Command::Back, frame),
             Action::Back => Change::Closed,
@@ -426,6 +479,39 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             }
         }
         Change::Redraw
+    }
+    fn open_path(&mut self, path: PathBuf, frame: &Frame) -> Change {
+        if path.is_dir() {
+            return self.switch_folder(path);
+        }
+        if !launcher::is_supported_book(&path) {
+            if self.reader.is_none() {
+                self.catalog.message = Some("Drop a folder, EPUB or TXT".into());
+                return Change::Redraw;
+            }
+            return Change::None;
+        }
+        match (self.open)(&path, frame, self.scale_percent) {
+            Ok((_id, mut view)) => {
+                if let Some(mut old) = self.reader.take() {
+                    old.lifecycle(Cause::Close);
+                }
+                self.actions = None;
+                self.overview = None;
+                view.lifecycle(Cause::Open);
+                self.reader = Some(view);
+                Change::Redraw
+            }
+            Err(error) => {
+                eprintln!("sinopia: cannot open {}: {error}", path.display());
+                if self.reader.is_none() {
+                    self.catalog.message = Some("Cannot open dropped book".into());
+                    Change::Redraw
+                } else {
+                    Change::None
+                }
+            }
+        }
     }
 }
 

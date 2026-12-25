@@ -7,6 +7,7 @@ use sinopia_core::{
 use softbuffer::{Context, Surface};
 use std::{
     num::NonZeroU32,
+    path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -338,6 +339,9 @@ pub trait WindowView {
     fn menu_open(&self) -> bool {
         false
     }
+    fn open_path(&mut self, _path: PathBuf, _frame: &Frame) -> Change {
+        Change::None
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -635,6 +639,11 @@ impl ApplicationHandler for App<'_> {
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
                 return;
+            }
+            WindowEvent::DroppedFile(path) => {
+                self.pointer.cancel();
+                self.attempted_viewport = None;
+                self.view.open_path(path, &self.frame)
             }
             WindowEvent::Ime(Ime::Commit(text)) if searching => self
                 .view
