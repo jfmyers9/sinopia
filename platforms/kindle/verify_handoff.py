@@ -136,13 +136,25 @@ class Handoff(PaperwhiteCase):
             x4, daily, [tap(240, 400), tap(240, 276), tap(130, 304), tap(240, 496), "right", "right"],
             frames=root / "x4-turn-failed", fail=6,
         )
-        self.check_save(sd, returned, 27, 3)
+        # A daily override leaves the legacy profile and its settings intact.
+        self.check_save(sd, returned, 28, 3)
+        override = sd / "appearance" / f"{ID}.txt"
+        saved = override.read_bytes()
+        self.assertEqual(saved.decode().split()[3], "27")
         reboot, = replay(x4, daily, [], frames=root / "x4-restart")
         self.assertTrue(reboot.read_bytes() == moved.read_bytes(), "Daily restart changed the page")
-        self.check_save(sd, returned, 27, 3)
+        self.check_save(sd, returned, 28, 3)
+        self.assertEqual(override.read_bytes(), saved)
         self.assertEqual((sd / POSITION).stat().st_mtime_ns, before)
-        plain, = replay(x4, X4, [], frames=root / "x4-after")
+        # Compare at matching geometry with the independent plain-profile
+        # controls. Its own explicit reflow must also preserve the anchor.
+        cold, _, _, plain = replay(x4, X4, ["select", "up", "select"],
+                                   frames=root / "x4-after")
+        self.assertTrue(cold.read_bytes() == opening.read_bytes())
         self.assertTrue(plain.read_bytes() == desktop(X4, 27, 4))
+        self.assertEqual(override.read_bytes(), saved)
+        self.assertEqual((sd / POSITION).stat().st_mtime_ns, before)
+        self.check_save(sd, returned, 27, 3)
         replay(x4, daily, ["right"])
         self.check_save(sd, "2:2:0", 27, 4)
         self.assertEqual((sd / POSITION).with_suffix(".bak").read_text(), returned)
