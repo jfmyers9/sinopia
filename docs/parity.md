@@ -1,8 +1,8 @@
 # Feature parity by platform
 
-**[Round 37 · USB font installation](roadmap.md#round-37--usb-device-management) in progress.**
-Desktop sender and X4 Pro receiver under development. No physical transfer
-has been attempted.
+**[Round 37 · USB font installation](usb.md) passed virtual serial testing.**
+The desktop command and X4 reader installed and selected Literata on a
+temporary card. [Physical USB testing is pending](#round-37-validation).
 
 **Round 36 · installed on the X4 Pro.** The
 [full X4 Pro app](../platforms/esp32/README.md#physical-x4-pro) puts
@@ -89,6 +89,28 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+### Round 37 validation
+
+The full X4 Pro app built from `8930862` is 3,309,376 bytes. Its image
+checksum, validation hash, bundled font counts and offline CrossPoint
+restore rehearsal passed. The physical reader remains on round 36.
+
+| Check | Evidence | Still open |
+| --- | --- | --- |
+| [Desktop to X4](../platforms/desktop/tests/usb_font.rs) | Real CLI over a macOS pseudo-terminal, fragmented reads and unrelated console lines. A bundled font fixture and a 319,964-byte Literata Regular TTF both survived a simulated cold start, selection and a duplicate upload under a different name. Passage and turns matched. | Physical USB timing and detection, Linux serial hardware, Bookerly and actual panel output |
+| [Transfer lifecycle](../platforms/esp32/tests/x4_usb.rs) | Touch and key entry, cancel, Home, Power, lost connection, rejected display and per-book isolation. Packet tests cover offsets, integrity, timeouts and missing final receipt. | Board input during upload, cable loss and return to console logging |
+| [Storage](../crates/sinopia-device/src/typography/installed/install/tests.rs) | Temporary cards, checksum and renderer rejection, duplicate and capacity checks, staged readback and no replacement | Real FAT behavior on interruption and available PSRAM with a book and fonts loaded |
+
+The [allocation test](../platforms/esp32/src/x4/daily/usb/receive/tests.rs)
+limits the maximum-size reservation and cancellation path to 1.5 MiB
+plus 4 KiB of incremental Rust heap and checks that it is released.
+This excludes the active reader, driver, stack, font parser and final card
+write. The firmware host suites passed 65 fast, 124 connected, 140 full
+and 23 full release review tests. The desktop simulator passed 150 tests.
+The daily replay passed 13 tests and skipped the native window case because
+it required a display. The regular simulator has no serial port. The USB
+test supplies one through the same daily reader host interface.
 
 ### Round 36 validation
 
@@ -698,6 +720,7 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import or optional Tailscale in the full app |
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | All four in daily firmware, host tested |
 | User-installed fonts | No | Yes | No | No | Daily firmware and daily simulator · up to four user TTFs in `/Sinopia/Fonts` |
+| [USB font installation](usb.md) | No | macOS/Linux sender | No | No | Reading defaults → Install via USB · virtual serial verified, physical trial pending |
 | Reading defaults and per-book reset | — | — | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
 | Justified paragraphs | — | — | — | — | Opt-in on the daily reader. Other hosts have not been evaluated for this row |
 | [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |

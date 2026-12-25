@@ -387,7 +387,13 @@ the passage. **Use reading defaults** clears the override, including
 an older per-book size. Press both page keys to switch rows, use either
 key to adjust, hold Next to apply or hold Previous to cancel.
 
-**Install fonts.** With the reader off, copy standalone TrueType files
+**Install fonts.** From round 37, choose **Home → Settings → Reading
+defaults → Install via USB** and run [`sinopia install-font`](../../docs/usb.md)
+on a Mac or Linux computer. Choose **Sleep to load font**, wake with Power
+and select the new face in Reading defaults. USB has been tested on a
+virtual serial port. Physical transfer is pending.
+
+You can also turn off the reader and copy standalone TrueType files
 you have permission to use into `/Sinopia/Fonts/` on the card. Reinsert
 the card and restart. The filename appears in the font selector.
 The reader tries up to 12 TTFs in filename order within the first 128

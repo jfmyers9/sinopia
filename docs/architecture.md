@@ -183,6 +183,23 @@ the existing global or per-book preferences. Older preferences use Serif
 and the original narrow margins. Layout changes keep the normalized
 source byte even when the new page begins before it.
 
+The [X4 USB installer](usb.md) runs only inside Reading defaults. The
+desktop and device share filename, size, table and checksum checks in
+`sinopia_storage::font_file`. Each uses the reader parser too. The board
+owns USB Serial/JTAG and the reader retains exclusive card access. Each
+input poll takes at most four 512-byte reads. One fallible allocation
+holds up to 1.5 MiB of font data alongside a 1,100-byte line buffer.
+The driver uses 2,048 RX and 512 TX bytes plus its own overhead.
+
+Cancellation is available between polls until END. That final step
+checks length and CRC, validates the font, inspects up to 128 directory
+entries and reads up to 2 MiB of existing fonts to detect duplicates.
+The device writes a new temporary file, syncs it, compares its contents
+using a 1 KiB buffer and publishes it under a free name in the same
+directory. The font scan ignores leftover TMP files.
+The catalog borrows immutable bytes for a whole boot. Sleep and wake
+rebuild it so a transfer cannot invalidate a live reader's font.
+
 `TextStyle` sets the em size, margin and interline gap in panel pixels.
 The font's ascent and descent determine the line box. Both wrapping and
 drawing use the same glyph advances and pair kerning. Breaks prefer spaces

@@ -25,8 +25,9 @@ On X4 Pro, press **S** to sleep and **W** to wake.
 [Compare the simulator and firmware](docs/simulator.md#try-sleep-and-wake)
 without connecting a device. Other profiles are `waveshare`, `pw5` and `pw6`.
 Physical Kindle support still needs device bring-up. For the X4 Pro,
-see the [offline reader](platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
-and the [experimental native Tailscale check](platforms/esp32/x4-networking.md).
+see the [offline reader](platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily),
+[USB font installation](docs/usb.md) and
+[experimental native Tailscale check](platforms/esp32/x4-networking.md).
 
 In the simulator, click **BookOrbit** or press **C** → **Set up BookOrbit**. Enter the
 server address, then sign in to OPDS for books or KOReader for progress.

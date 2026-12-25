@@ -26,10 +26,11 @@ remains available for individual sessions.
 
 ## Round 37 · USB device management
 
-Base `a1d666b`. Start with a single TrueType font sent from the desktop
-to the X4 Pro over USB serial. Require an explicit action in Reading
-defaults. Leave storage mounted only on the reader. No serial commands
-while reading, browsing, sleeping or using connected services.
+Integrated from `a1d666b`, including the intervening main changes through
+`e053de7`. [Install via USB](usb.md) sends a single TrueType font from a
+Mac or Linux computer to the X4 Pro. Only **Home → Settings → Reading
+defaults → Install via USB** enables the receiver. The reader retains
+control of its microSD card throughout.
 
 | Owner | Round-specific scope and acceptance |
 | --- | --- |
@@ -38,11 +39,21 @@ while reading, browsing, sleeping or using connected services.
 | Device typography (Kindle session) | `sinopia-device/src/typography` and its module file. Validate with the boot parser, respect catalog limits, stage and verify without replacing files. Exercise disposable cards. |
 | Integration | Desktop CLI entry, manifests, serial contract, X4 settings and lifecycle, receiver, end-to-end simulator, builds, documentation and merge. |
 
-Exercise the same desktop command and receiver on a virtual connection,
-then reopen the card and apply the face at the saved passage. Test
-cancellation, damage, capacity and restart. Do not use the physical reader
-during development. Leave removal, larger file types and hot reload for
-later work. Keep a single full reader build.
+### Round 37 results
+
+Hardware `9e8354e`, device typography `78003aa` and Networking `de6f46f`
+landed with the receiver, settings screen and shared validation in
+`8930862`. The [virtual serial test](../platforms/desktop/tests/usb_font.rs)
+installed Literata, reloaded it after simulated sleep and wake, preserved
+the passage and turn count and rejected a renamed duplicate. The full
+firmware passed the [offline checks](parity.md#round-37-validation).
+
+**Next physical trial.** With a separately authorized firmware update,
+check cancellation, transfer a trusted TTF with the monitor closed, wake,
+select it and verify the same passage. Confirm buttons, touch, memory
+headroom and console recovery. Try a second face on the same card.
+The reader still runs round 36. Defer removal, live catalog reload and
+other file types until that path works on hardware.
 
 ## Round 36 · Global settings, connectivity and X4 Pro usability
 
@@ -84,12 +95,13 @@ and Networking covered global settings on virtual cards. No hardware or live acc
   permanent instruction footers and subtitles that repeat the controls.
   Reserve extra copy for a decision, risk or actionable error.
 
-[Host and firmware checks](parity.md#round-36-validation) passed.
-The next physical trial should check existing setup migration, moving
-between networks, three read-only comparisons on the same EPUB, opening
-a known download, mixed-folder pagination and covers. Test a user-supplied
-font across reflow, lookup, chapter navigation and wake while measuring
-memory with the network active. No device write is part of this round.
+[Host and firmware checks](parity.md#round-36-validation) passed. The
+subsequent device trial confirmed the two bundled faces and returning to
+global defaults at the saved passage. Still open are setup migration,
+moving between networks, three read-only comparisons on the same EPUB,
+opening a known download, mixed-folder pagination and covers. Test a
+user-supplied font across reflow, lookup, chapter navigation and wake
+while measuring memory with the network active.
 
 **Further typography work.** Compare real books with KOReader before
 extending font families and weights, dictionary-based hyphenation,
