@@ -143,6 +143,29 @@ struct Line {
     heading: bool,
     blockquote: bool,
     centered: bool,
+    // A streamed page snapshot can end halfway through a paragraph.
+    soft_wrap: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Placement {
+    left: usize,
+    extra: f32,
+}
+
+// One stretchable gap per run of ordinary spaces between words. Callers
+// trim the end of the line. Preserve indentation and non-breaking spaces.
+#[derive(Default)]
+struct Gaps {
+    after_word: bool,
+}
+
+impl Gaps {
+    fn starts_gap(&mut self, ch: char) -> bool {
+        let gap = self.after_word && ch == ' ';
+        self.after_word = !ch.is_whitespace();
+        gap
+    }
 }
 
 struct StyledFaces<'a> {
@@ -179,12 +202,24 @@ pub struct TextReader<'a> {
     page_ends: Vec<usize>,
     page: usize,
     visible: Vec<Line>,
+    justified: bool,
 }
 
 impl<'a> TextReader<'a> {
     /// Applied body size in panel pixels for accessible reading overlays.
     pub fn font_size(&self) -> u16 {
         self.metrics.font_size
+    }
+
+    /// Stretch word spaces on wrapped body lines. This is a paint setting,
+    /// so changing it preserves page breaks, cached indexes and source offsets.
+    pub fn set_justified(&mut self, enabled: bool) {
+        self.justified = enabled;
+    }
+
+    /// Paragraph justification is off by default.
+    pub fn justified(&self) -> bool {
+        self.justified
     }
 
     /// Use the same panel dimensions for layout and subsequent renders.
@@ -344,6 +379,7 @@ impl<'a> TextReader<'a> {
             page_ends: Vec::new(),
             page: 0,
             visible: Vec::new(),
+            justified: false,
         })
     }
 
@@ -369,6 +405,7 @@ impl<'a> TextReader<'a> {
             page_ends: Vec::new(),
             page: 0,
             visible: Vec::new(),
+            justified: false,
         };
         reader.layout(0);
         Ok(reader)
@@ -443,6 +480,7 @@ impl<'a> TextReader<'a> {
             if !next.try_restore_position(anchor)? {
                 return Ok(false);
             }
+            next.justified = self.justified;
             *self = next;
             return Ok(true);
         }
@@ -630,19 +668,30 @@ impl<'a> TextReader<'a> {
         }
     }
 
-    fn line_left(&self, line: &Line, from: usize, text: &str, spans: &[StyleSpan]) -> usize {
-        let base_left = self.metrics.margin
-            + if line.blockquote {
-                self.metrics.quote_indent
-            } else {
-                0
-            };
-        if !line.centered {
-            return base_left;
+    fn placement(&self, line: &Line, from: usize, text: &str, spans: &[StyleSpan]) -> Placement {
+        let mut place = Placement {
+            left: self.metrics.margin
+                + if line.blockquote {
+                    self.metrics.quote_indent
+                } else {
+                    0
+                },
+            extra: 0.0,
+        };
+        if !line.centered
+            && (!self.justified || !line.soft_wrap || line.heading || !text.contains(' '))
+        {
+            return place;
         }
         let avail = self.metrics.line_width(line.blockquote);
-        let measured = self.metrics.measure_line(line.heading, from, text, spans);
-        base_left + ((avail - measured).max(0.0) * 0.5) as usize
+        let (measured, gaps) = self.metrics.measure_line(line.heading, from, text, spans);
+        let spare = (avail - measured).max(0.0);
+        if line.centered {
+            place.left += (spare * 0.5) as usize;
+        } else if gaps > 0 {
+            place.extra = spare / gaps as f32;
+        }
+        place
     }
 
     /// Page-relative UTF-8 byte under a pixel. Use the rendered line box
@@ -662,12 +711,12 @@ impl<'a> TextReader<'a> {
         let from = if i == 0 { start } else { lines[i - 1].end };
         let text = self.source.text()[from..line.end].trim_end();
         let spans = self.source.spans();
-        let left = self.line_left(line, from, text, spans);
-        let x = usize::from(x).checked_sub(left)? as f32 + 0.5;
+        let place = self.placement(line, from, text, spans);
+        let x = usize::from(x).checked_sub(place.left)? as f32 + 0.5;
         if x >= self.metrics.line_width(line.blockquote) {
             return None;
         }
-        if !self.metrics.has_distinct_faces() {
+        if !self.metrics.has_distinct_faces() && place.extra == 0.0 {
             let mut pen = Pen::default();
             for (at, ch) in text.char_indices() {
                 if let Some((_, origin)) = pen.advance(font, ch)
@@ -677,7 +726,7 @@ impl<'a> TextReader<'a> {
                 }
             }
         } else {
-            let mut pen = StyledPen::default();
+            let mut pen = StyledPen::spaced(place.extra);
             let mut cursor = SpanCursor::new(spans, from);
             for (at, ch) in text.char_indices() {
                 let flags = cursor.flags_at(from + at);
@@ -724,14 +773,14 @@ impl<'a> TextReader<'a> {
                     }
                 }
             }
-            let left = self.line_left(line, start, text, spans);
-            if self.metrics.styled.is_none() {
-                draw_line(frame, font, left, baseline, text, None);
+            let place = self.placement(line, start, text, spans);
+            if self.metrics.styled.is_none() && place.extra == 0.0 {
+                draw_line(frame, font, place.left, baseline, text, None);
             } else {
                 self.metrics.draw_styled_line(
                     frame,
                     line.heading,
-                    left,
+                    place,
                     baseline,
                     start,
                     text,
@@ -743,13 +792,13 @@ impl<'a> TextReader<'a> {
                 let from = word.start.saturating_sub(relative);
                 let to = word.end.saturating_sub(relative).min(text.len());
                 if from < to {
-                    if !self.metrics.has_distinct_faces() {
-                        underline(frame, font, left, top, text, from..to);
+                    if !self.metrics.has_distinct_faces() && place.extra == 0.0 {
+                        underline(frame, font, place.left, top, text, from..to);
                     } else {
                         self.metrics.underline_styled(
                             frame,
                             line.heading,
-                            left,
+                            place,
                             top,
                             start,
                             text,
@@ -1229,23 +1278,36 @@ impl<'a> Metrics<'a> {
         }
     }
 
-    fn measure_line(&self, heading: bool, base: usize, text: &str, spans: &[StyleSpan]) -> f32 {
+    // Measure only the visible line. Count gaps in the same pass so there
+    // is no per-word allocation or extra source access for streamed pages.
+    fn measure_line(
+        &self,
+        heading: bool,
+        base: usize,
+        text: &str,
+        spans: &[StyleSpan],
+    ) -> (f32, usize) {
+        let mut gaps = Gaps::default();
+        let mut count = 0;
+        let chars = text.char_indices().inspect(|&(_, ch)| {
+            count += usize::from(gaps.starts_gap(ch));
+        });
         if !self.has_distinct_faces() {
             let font = self.typeface(heading);
             let mut pen = Pen::default();
-            for ch in text.chars() {
+            for (_, ch) in chars {
                 pen.advance(font, ch);
             }
-            return pen.x;
+            return (pen.x, count);
         }
         let mut pen = StyledPen::default();
         let mut cursor = SpanCursor::new(spans, base);
-        for (offset, ch) in text.char_indices() {
+        for (offset, ch) in chars {
             let flags = cursor.flags_at(base + offset);
             let (face, face_id, _, _) = self.resolve_face(heading, flags);
             pen.advance(face, face_id, ch);
         }
-        pen.x
+        (pen.x, count)
     }
 
     fn line_len_styled(
@@ -1294,13 +1356,13 @@ impl<'a> Metrics<'a> {
         &self,
         frame: &mut Frame,
         heading: bool,
-        left: usize,
+        place: Placement,
         baseline: f32,
         base: usize,
         text: &str,
         spans: &[StyleSpan],
     ) {
-        let mut pen = StyledPen::default();
+        let mut pen = StyledPen::spaced(place.extra);
         let mut cursor = SpanCursor::new(spans, base);
         let bold_dx = (usize::from(self.font_size) / 24).max(1) as i32;
         for (offset, ch) in text.char_indices() {
@@ -1313,7 +1375,7 @@ impl<'a> Metrics<'a> {
                 PixelFormat::Gray8 => x,
                 PixelFormat::Mono1 => (x + 0.5f32.copysign(x)) as i32 as f32,
             };
-            let position = point(left as f32 + x, baseline);
+            let position = point(place.left as f32 + x, baseline);
             let glyph = id.with_scale_and_position(font.scale(), position);
             if let Some(outline) = font.outline_glyph(glyph) {
                 let corner = outline.px_bounds().min;
@@ -1340,14 +1402,14 @@ impl<'a> Metrics<'a> {
         &self,
         frame: &mut Frame,
         heading: bool,
-        left: usize,
+        place: Placement,
         top: usize,
         base: usize,
         text: &str,
         spans: &[StyleSpan],
         word: Range<usize>,
     ) {
-        let mut pen = StyledPen::default();
+        let mut pen = StyledPen::spaced(place.extra);
         let mut cursor = SpanCursor::new(spans, base);
         let mut start = None;
         for (at, ch) in text[..word.end].char_indices() {
@@ -1359,8 +1421,8 @@ impl<'a> Metrics<'a> {
             }
         }
         let Some(start) = start else { return };
-        let end = (left + (pen.x + 0.5) as usize).min(frame.width());
-        let start = (left as f32 + start) as usize;
+        let end = (place.left + (pen.x + 0.5) as usize).min(frame.width());
+        let start = (place.left as f32 + start) as usize;
         let y = (top + self.typeface(heading).height() as usize).min(frame.height() - 1);
         for x in start..end {
             frame.set_gray(x, y, 0);
@@ -1421,6 +1483,8 @@ impl<'a> Metrics<'a> {
                 heading,
                 blockquote,
                 centered,
+                soft_wrap: at < chapter_end
+                    && !text[..at].ends_with(['\n', '\r', '\u{2028}', '\u{2029}']),
             })
         })
     }
@@ -1544,10 +1608,24 @@ impl Pen {
 struct StyledPen {
     x: f32,
     previous: Option<(u8, GlyphId)>,
+    extra: f32,
+    gaps: Gaps,
 }
 
 impl StyledPen {
+    // All justified lines, even single-face text, use this same pen for
+    // drawing, hit testing and underlining. Wrapping uses natural advances.
+    fn spaced(extra: f32) -> Self {
+        Self {
+            extra,
+            ..Self::default()
+        }
+    }
+
     fn advance(&mut self, font: &Typeface<'_>, face_id: u8, ch: char) -> Option<(GlyphId, f32)> {
+        if self.extra > 0.0 && self.gaps.starts_gap(ch) {
+            self.x += self.extra;
+        }
         if ch == '\t' {
             self.x += 4.0 * font.h_advance(font.glyph_id(' '));
             self.previous = None;
@@ -1632,6 +1710,7 @@ pub(crate) fn line_len(font: &Typeface<'_>, text: &str, width: f32) -> usize {
 
 #[cfg(test)]
 mod tests {
+    mod justification;
     use super::*;
     const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
 
