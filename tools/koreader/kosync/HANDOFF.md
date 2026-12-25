@@ -32,20 +32,34 @@ Using remote returns a review warning because the mapping is synthetic.
 Pushing sends a second GET, then one PUT to the in-memory BookOrbit fixture.
 A final pull shows the same position. No invocation persists any state.
 
-## Read-only BookOrbit check
+## Read-only KOSync and BookOrbit checks
 
 On explicit request, call
-`sinopia_kosync::compare_at_cancellable(sender, &mut file, displayed, username, password, cancelled)`.
+`sinopia_kosync::compare_service_at_cancellable(sender, &mut file, displayed, service, username, password, cancelled)`.
 Supply the acknowledged position and a stable, seekable EPUB. The check
-restores the cursor on return. It takes no progress store. The shorter
-`compare_at` wrapper omits the last argument and disables local polling.
+restores the cursor on return and takes no progress store. Existing
+`compare_at_cancellable` and `compare_at` callers retain BookOrbit.
+`compare_at` disables local polling.
 
-The sender receives one empty-body GET for
-`http://127.0.0.1:1/api/v1/koreader/syncs/progress/<32 lowercase hex digits>`.
-Treat this as a placeholder. Only remap that exact route to the trusted
-HTTPS origin. Preserve `accept: application/json`, `x-auth-user` and
-`x-auth-key`. Never log credentials or follow redirects. The sender owns
-timeouts, cancellation, response limits and connection teardown.
+The sender receives one empty-body GET at the literal placeholder
+`http://127.0.0.1:1`. Each provider requires its own path and Accept value.
+
+| Service | Path | Accept |
+| --- | --- | --- |
+| `Service::KoSync` | `/syncs/progress/<digest>` | `application/vnd.koreader.v1+json` |
+| `Service::BookOrbit` | `/api/v1/koreader/syncs/progress/<digest>` | `application/json` |
+
+Before connecting, require `progress_request(&request)` to return
+`Some((selected_service, digest))` with the service equal to the user's
+selection. Reject mismatches without retrying another profile. The helper
+borrows the digest and checks the raw URL and exactly three ordered headers
+(`accept`, `x-auth-user`, `x-auth-key`). The username must be nonblank, at most
+256 UTF-8 bytes and free of control characters. The digest and key must
+each be 32 lowercase hex digits. This checks their format only.
+Rebuild the route on the configured trusted HTTPS origin, preserving
+the corresponding media type and credentials. Never log credentials or
+follow redirects. The sender owns timeouts, cancellation, response limits
+and connection teardown.
 
 - `Comparison::Missing` means the service returned an empty object.
 - `Unmapped` means the record lacks a unique supported text XPointer.
@@ -74,8 +88,8 @@ next poll.
 Run `cargo test --locked --offline --test protocol -- compare:: x4::enrollment seekable::large_file --nocapture`.
 The [approval tests](tests/protocol/seekable/x4/enrollment.rs) use scripted
 pending steps, the real request builder and a disposable X4 FAT save.
-They cover cancellation, expiry, credentials, changed files and exact
-word ordering on one page. No real enrollment or network is involved.
+They cover both providers, cancellation, expiry, credentials, changed files
+and exact word ordering on one page. No real enrollment or network is involved.
 The [comparison tests](tests/protocol/compare.rs) replay recorded crengine
 positions through a synthetic sender. The large fixture below also checks
 that the comparison stays under 192 KiB of additional Rust heap.

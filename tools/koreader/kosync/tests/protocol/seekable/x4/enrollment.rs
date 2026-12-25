@@ -5,7 +5,8 @@ use super::{
 };
 use sinopia_core::{Publication, ReadingPosition};
 use sinopia_kosync::{
-    Comparison, Document, Request, Response, TransportError, compare_at_cancellable,
+    Comparison, Document, Request, Response, Service, TransportError,
+    compare_service_at_cancellable, progress_request,
 };
 use std::{
     cell::Cell,
@@ -32,6 +33,7 @@ enum Wait {
 }
 
 struct Enrollment<'a, F> {
+    service: Service,
     wait: Wait,
     cancelled: &'a Cell<bool>,
     pending: usize,
@@ -44,6 +46,7 @@ struct Enrollment<'a, F> {
 impl<F: FnMut()> Sender for &mut Enrollment<'_, F> {
     fn send(&mut self, request: Request) -> Result<Response, TransportError> {
         assert_eq!(self.pending, 0, "unexpected retry");
+        assert_eq!(progress_request(&request), Some((self.service, DIGEST)));
         // Deterministic ticks replace the provider's interactive approval wait.
         for tick in 1..=3 {
             self.pending += 1;
@@ -61,15 +64,19 @@ impl<F: FnMut()> Sender for &mut Enrollment<'_, F> {
         }
         self.released += 1;
         // X4 accepts exactly these ordered fields on the placeholder origin.
+        let (prefix, media) = match self.service {
+            Service::KoSync => ("", "application/vnd.koreader.v1+json"),
+            Service::BookOrbit => ("/api/v1/koreader", "application/json"),
+        };
         assert_eq!(request.method, "GET");
         assert_eq!(
             request.url,
-            format!("http://127.0.0.1:1/api/v1/koreader/syncs/progress/{DIGEST}")
+            format!("http://127.0.0.1:1{prefix}/syncs/progress/{DIGEST}")
         );
         assert_eq!(
             request.headers,
             [
-                ("accept".into(), "application/json".into()),
+                ("accept".into(), media.into()),
                 ("x-auth-user".into(), "fixture".into()),
                 (
                     "x-auth-key".into(),
@@ -96,6 +103,7 @@ impl<F: FnMut()> Sender for &mut Enrollment<'_, F> {
 fn compare(
     file: &mut File,
     position: ReadingPosition,
+    service: Service,
     wait: Wait,
     status: u16,
     body: &str,
@@ -103,6 +111,7 @@ fn compare(
 ) -> Result<Comparison, Error> {
     let cancelled = Cell::new(false);
     let mut sender = Enrollment {
+        service,
         wait,
         cancelled: &cancelled,
         pending: 0,
@@ -112,10 +121,11 @@ fn compare(
         body,
     };
     file.seek(SeekFrom::Start(89)).unwrap();
-    let result = compare_at_cancellable(
+    let result = compare_service_at_cancellable(
         &mut sender,
         file,
         position,
+        service,
         "fixture",
         "fixture-pass",
         || cancelled.get(),
@@ -152,6 +162,14 @@ fn delayed_approval_and_explicit_retry_preserve_the_reflowed_fat_passage() {
         (Wait::CancelOnReturn, 200, &exact, cancelled()),
         (Wait::Approve, 401, &exact, Err(Error::Credentials)),
         (Wait::Approve, 403, "{}", Err(Error::Credentials)),
+        (Wait::Approve, 404, "{}", Err(Error::Http(404))),
+        (Wait::Approve, 200, "{}", Ok(Comparison::Missing)),
+        (
+            Wait::Approve,
+            200,
+            &reply(DIGEST, 999),
+            Ok(Comparison::Unmapped),
+        ),
         (
             Wait::Approve,
             200,
@@ -172,15 +190,18 @@ fn delayed_approval_and_explicit_retry_preserve_the_reflowed_fat_passage() {
         ),
         (Wait::Approve, 200, &exact, Ok(Comparison::Same)),
     ] {
-        assert_eq!(
-            compare(&mut file, position, wait, status, body, || {}),
-            expected
-        );
-        assert_eq!(fs::read(&progress).unwrap(), saved);
-        assert_eq!(
-            FileProgressStore::on_fat(&state).load(id).unwrap(),
-            Some(SAVED)
-        );
+        for service in [Service::KoSync, Service::BookOrbit] {
+            assert_eq!(
+                compare(&mut file, position, service, wait, status, body, || {}),
+                expected,
+                "{service:?}"
+            );
+            assert_eq!(fs::read(&progress).unwrap(), saved);
+            assert_eq!(
+                FileProgressStore::on_fat(&state).load(id).unwrap(),
+                Some(SAVED)
+            );
+        }
     }
     check_restart(root, id);
 }
@@ -224,7 +245,15 @@ fn reply_for_book_before_approval_cannot_describe_a_changed_file() {
             let mut file = File::open(&path).unwrap();
             let edit = || fs::write(&path, &changed).unwrap();
             assert_eq!(
-                compare(&mut file, SAVED, Wait::Approve, 200, &body, edit),
+                compare(
+                    &mut file,
+                    SAVED,
+                    Service::BookOrbit,
+                    Wait::Approve,
+                    200,
+                    &body,
+                    edit
+                ),
                 Err(Error::WrongDocument)
             );
         }

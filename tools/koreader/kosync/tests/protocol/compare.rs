@@ -1,7 +1,10 @@
 //! Real crengine positions, fixture credentials and a scripted sender only.
 use super::{BOOK, DIGEST, Fake, REMOTE, Reply, json, record, response};
 use sinopia_core::ReadingPosition;
-use sinopia_kosync::{Comparison, Error, TransportError, compare_at};
+use sinopia_kosync::{
+    Comparison, Error, Request, Service, TransportError, compare_at,
+    compare_service_at_cancellable, progress_request,
+};
 use std::cell::Cell;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
@@ -41,6 +44,10 @@ fn check(position: ReadingPosition, reply: Reply) -> Result<Comparison, Error> {
     assert_eq!(fake.methods(), ["GET"]);
     let request = &fake.sent[0];
     assert_eq!(
+        progress_request(request),
+        Some((Service::BookOrbit, DIGEST))
+    );
+    assert_eq!(
         request.url,
         format!("http://127.0.0.1:1/api/v1/koreader/syncs/progress/{DIGEST}")
     );
@@ -53,6 +60,81 @@ fn check(position: ReadingPosition, reply: Reply) -> Result<Comparison, Error> {
         assert!(request.headers.contains(&(name.into(), value.into())));
     }
     result
+}
+
+#[test]
+fn only_the_selected_progress_route_and_ordered_headers_can_be_forwarded() {
+    fn reject(original: &Request, change: impl FnOnce(&mut Request)) {
+        let mut request = Request {
+            method: original.method,
+            url: original.url.clone(),
+            headers: original.headers.clone(),
+            body: original.body.clone(),
+        };
+        change(&mut request);
+        assert!(progress_request(&request).is_none());
+    }
+
+    for service in [Service::KoSync, Service::BookOrbit] {
+        let mut fake = Fake::default();
+        fake.replies.push_back(record(REMOTE, 0));
+        assert_eq!(
+            compare_service_at_cancellable(
+                &mut fake,
+                &mut Cursor::new(BOOK),
+                SEA,
+                service,
+                "fixture",
+                "fixture-pass",
+                || false,
+            ),
+            Ok(Comparison::Same)
+        );
+        let [request] = fake.sent.as_slice() else {
+            panic!("expected one GET")
+        };
+        assert_eq!(progress_request(request), Some((service, DIGEST)));
+        let other_media = match service {
+            Service::KoSync => "application/json",
+            Service::BookOrbit => "application/vnd.koreader.v1+json",
+        };
+        reject(request, |r| r.headers[0].1 = other_media.into());
+        reject(request, |r| r.headers[0].1.push_str("; charset=utf-8"));
+        reject(request, |r| r.method = "PUT");
+        reject(request, |r| r.body.push(0));
+        reject(request, |r| r.headers.swap(1, 2));
+        reject(request, |r| r.headers.truncate(2));
+        reject(request, |r| r.headers.push(r.headers[1].clone()));
+        for index in 0..3 {
+            reject(request, |r| r.headers[index].0.make_ascii_uppercase());
+        }
+        for user in ["", "  ", "a\r\nb", "a\0b", &"é".repeat(129)] {
+            reject(request, |r| r.headers[1].1 = user.into());
+        }
+        for invalid in [
+            DIGEST.to_uppercase(),
+            "g".repeat(32),
+            "0".repeat(31),
+            "0".repeat(33),
+        ] {
+            reject(request, |r| r.url = r.url.replace(DIGEST, &invalid));
+            reject(request, |r| r.headers[2].1 = invalid);
+        }
+        for (part, replacement) in [
+            ("http:", "https:"),
+            ("127.0.0.1:1", "localhost:1"),
+            ("127.0.0.1:1", "127.0.0.1:10"),
+            ("127.0.0.1:1", "user@127.0.0.1:1"),
+            ("/syncs/", "/other/../syncs/"),
+            ("/syncs/", "/%73yncs/"),
+            ("/syncs/", "//syncs/"),
+        ] {
+            reject(request, |r| r.url = r.url.replace(part, replacement));
+        }
+        for suffix in ["/", "?more", "#fragment"] {
+            reject(request, |r| r.url.push_str(suffix));
+        }
+    }
 }
 
 #[test]
@@ -220,7 +302,7 @@ fn storage_loss_after_get_is_an_error_even_if_percentage_matches() {
 
 #[test]
 fn cancellation_on_either_side_of_get_preserves_the_cursor_and_stops_reads() {
-    use sinopia_kosync::{Request, Sender, compare_at_cancellable};
+    use sinopia_kosync::{Sender, compare_at_cancellable};
 
     #[derive(Clone, Copy)]
     enum Stop {
