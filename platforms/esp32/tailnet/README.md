@@ -2,7 +2,7 @@
 
 The `x4-tailnet` reader and the isolated QEMU probe use ESP-IDF 5.5.5
 and the same pinned [MicroLink revision](https://github.com/CamM2325/microlink/tree/ebfd26ac770422f84492756efc298a11363d0f30).
-The reader offers [one manual BookOrbit check](../x4-networking.md).
+The reader offers [one manual KOReader Sync comparison](../x4-networking.md).
 The standalone probe has its own partition layout. **Never install the
 probe on hardware.**
 
@@ -33,7 +33,9 @@ cargo test --locked --offline --manifest-path platforms/esp32/firmware/Cargo.tom
 
 [build.py](build.py) checks the pin, copies the component to a temporary
 directory and assigns a free lwIP interface index before publication on
-the TCP/IP task. The original checkout stays unchanged. The ELF goes
+the TCP/IP task. A checked hook selects one peer from the authenticated
+map on the coordination task, before hostname truncation and queueing.
+The verifier stages the same changes. The original checkout stays unchanged. The ELF goes
 under `platforms/esp32/firmware/target/tailnet/xtensa-esp32s3-espidf/release/`.
 No enrollment key, Wi-Fi configuration or service credential belongs
 in the build. The firmware uses RAM for the station and leaves NVS
@@ -43,6 +45,11 @@ shutting down Wi-Fi. A stop timeout blocks new clients until reboot.
 
 ## What passes
 
+* [Synthetic maps](main/peer_test.h) exercise full and short names,
+  a peer after the first four entries, ambiguity, removal, expiry and
+  non-tailnet addresses. Resolution takes one pass through an already
+  decoded map with fixed extra storage. No system lookup of the private
+  hostname occurs.
 * The [probe](main/probe.c) rejects an absent or down interface, an
   address mismatch and duplicate interface indices. It attaches a
   temporary driverless interface to lwIP, binds a TCP socket with
@@ -67,8 +74,8 @@ shutting down Wi-Fi. A stop timeout blocks new clients until reboot.
 
 The [provider bridge](native/session.c) depends on private MicroLink
 interfaces. Review those and [ESP-TLS binding](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp-tls/esp_tls.c)
-before changing either pin. It reserves one of four peer slots for the
-chosen IPv4 address and checks the WireGuard interface before each I/O.
+before changing either pin. It admits only the selected peer to the
+four-slot provider and checks the WireGuard interface before each I/O.
 The standalone probe never joins a tailnet. Its offline lifecycle samples
 exclude the reader, live peer map, Wi-Fi and TLS exchange. Measure actual
 direct and relay paths, cancellation, power, free memory and same-page

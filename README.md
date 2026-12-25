@@ -277,7 +277,7 @@ Reading stays local by default. To pick up an EPUB from KOReader,
 open **BookOrbit → Read with sync** in the simulator and choose the
 same file. If both readers have different saves, use **Review KOReader
 sync** to compare the passages. On Web, choose **Reading settings →
-BookOrbit progress** on a trusted BookOrbit HTTPS site. On Desktop,
+KOReader Sync** on a trusted BookOrbit HTTPS site. On Desktop,
 use [`sync --read`](docs/sync.md#read-on-desktop). Supported EPUB
 locations work without a mapping file. Only progress travels between
 readers. [Try a disposable server](docs/bookorbit.md#try-it-without-an-account).

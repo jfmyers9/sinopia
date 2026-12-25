@@ -1,43 +1,67 @@
-# X4 Pro on-demand BookOrbit check
+# KOReader Sync on the X4 Pro
 
-The daily `x4-fast` build stays offline. Two experimental profiles
-offer a manual, read-only check. `x4-connected` uses ordinary HTTPS
-and rejects `ts.net` before starting the radio. [Build `x4-tailnet`](tailnet/README.md)
-for native, interactive Tailscale enrollment. It has no ordinary BookOrbit
-dialer. Both profiles leave the radio off during normal reading.
+Open a local EPUB and tap **page center → KOReader Sync**. This guide
+covers the round 28 experimental firmware. Seeing **Current time** or
+**Tailnet peer IPv4** means the reader still has an earlier version.
+
+* Use [x4-tailnet](tailnet/README.md) for a private Tailscale server.
+  The reader uses its own connection, independent of a computer.
+* Use **x4-connected** for a server reachable directly over Wi-Fi with a
+  trusted HTTPS certificate. It rejects short names and `ts.net` hosts.
+* **x4-fast** stays offline. Neither connected build starts Wi-Fi during
+  ordinary reading.
 
 ## One private comparison
 
-1. Open a local EPUB and tap **page center → BookOrbit**. Use the same
-   edition as your other reader. Tap **Wi-Fi name → Find nearby networks**,
-   select your network and enter its password. Keep all credentials on
-   the reader. Use **Enter manually** for hidden networks.
-2. Use the full HTTPS origin of the BookOrbit machine, for example
-   `https://reader.example.ts.net`, and its Tailscale IPv4 address in
-   the separate peer field. A non-default port belongs in the origin.
-   The name identifies the certificate. The address selects the tunnel
-   peer. There is no MagicDNS lookup or LAN fallback.
-3. Enter current UTC and tap **Check progress**. Open the private
-   approval address on a trusted phone or computer. Only approve the
-   expected **sinopia-x4** node on the intended tailnet. Never share a
-   screenshot of that screen. Cancel if the address or device looks wrong.
-4. Wait for **BookOrbit** and the comparison. Choose **Resume reading**.
-   Check that your page is unchanged. A sign-in failure is separate from
-   an unreachable peer or a failed certificate check.
-5. Remove the temporary reader from your Tailscale administration console
-   after the trial, including after a failed check if enrollment succeeded.
-   The client keeps no reusable identity across checks. Ending the local
-   session does not remove the server-side device entry.
+1. Tap **Wi-Fi name**, select a network and enter its password. Use
+   **Enter manually** for a hidden network. **Test Wi-Fi** is optional.
+   It returns to the same form with your entries intact.
+2. **Provider** starts on **BookOrbit**. Tap it to switch to **Standard
+   KOSync** if you use a standalone KOReader sync server.
+3. Tap **Sync server**. The keyboard supplies `https://`. On Tailscale,
+   type just the machine name, for example `reader`, or the full MagicDNS
+   name, for example `reader.example.ts.net`. Include a custom port if
+   required. Leave out paths such as `/api/v1/koreader`.
+4. Enter the sync username and password. Both password fields start
+   masked. Tap **Show password** to check the spelling, then **Hide
+   password** or **Done**. Dots between visible characters mark spaces.
+   Use **Del** to correct the end of a field. **Discard edit** cancels
+   the draft.
+5. Optionally enable **Remember**. Tap **Check progress** to start a
+   single comparison. If a Tailscale approval link appears, open it on a
+   trusted phone or computer. Only approve the expected **sinopia-x4**
+   on your intended tailnet. Keep the link and credentials private.
+6. Choose **Resume reading** after the comparison. If a check fails,
+   correct the setup details and retry or cancel to read
+   offline. Use the same EPUB edition on both readers.
+7. Remove the temporary device from the Tailscale administration console
+   after the trial, including after a failed check if approval succeeded.
+   The client releases its identity after each check. Another check can
+   require a fresh approval.
 
-## Controls in the experimental build
+## What the reader remembers
 
-Open an EPUB, tap the center of the page and choose **BookOrbit**.
-Use the on-screen keyboard or the side keys to enter ASCII text.
-On discovery builds, selecting the Wi-Fi name starts a single scan.
-Choose **Cancel** to go back, **Enter manually** to stop scanning and
-type a name, or **Scan again** to refresh the results. Changing a
-previously selected network clears the Wi-Fi password. Other fields
-stay intact. The earlier `d86a102` image uses manual entry only.
+**Remember** defaults to off. When enabled, **Check progress** writes the
+network name, server address, sync username and provider in plaintext to
+`/Sinopia/x4sync.txt` on the card, even if the network request fails.
+Turning Remember off on a recalled setup removes the record and its
+recovery copies immediately. Verify the server address on a shared card.
+
+Wi-Fi and sync passwords stay in memory for the current form, including
+a Wi-Fi test or correction after an error. Changing the network clears
+its password. Changing the server, account or provider clears the sync
+password. Leaving setup drops the form. The card never stores passwords,
+Tailscale keys or approval links.
+
+## Input and connection limits
+
+Use the touch keyboard or move with the page buttons. Hold Next to select
+and hold Previous to go back. Ordinary typing uses differential refresh
+with a full cleanup after five partial updates. A visible password uses
+full refreshes. Both paths can buffer up to eight inputs during panel
+waits and combine consecutive edits into one redraw. An optional 48,000
+byte PSRAM frame stages a burst. Sensitive transitions always redraw in
+full and discard trailing input from the previous screen.
 
 The worker inspects up to 32 access points in descending signal order
 and keeps up to 18 distinct printable ASCII names on three pages. The
@@ -47,19 +71,19 @@ worker polls for cancellation every 20 ms during the scan, stops waiting
 after ten seconds and releases the driver before showing results.
 Scanning alone does not join a network. Two buttons submit the form.
 
-* **Test Wi-Fi** uses just the network name and 8–63 character personal
-  passphrase (WPA2 or WPA3). It requests an IPv4 address and shuts down
-  the station without contacting BookOrbit.
-* **Check progress** also needs a bare HTTPS origin with a DNS name,
-  the KOReader sync username and password, and the current UTC date and
-  time as `YYYYMMDDhhmm` (2024–2099). The clock is set from this value
-  for certificate validation. Use a trusted clock. The catalog account
-  is separate. The reader requests the matching EPUB's progress once.
+* **Test Wi-Fi** requests only an IPv4 address using a personal network
+  name and 8–63 character passphrase. It then shuts down the station.
+* **Check progress** uses the existing clock if it is in range. When
+  unset, it requires agreeing time samples from `time.cloudflare.com`
+  and `time.google.com` within ten seconds. DNS or UDP port 123 filtering
+  can prevent setup. These samples are unauthenticated. HTTPS still
+  verifies certificate dates, the full server name and the chain.
+* On **x4-tailnet**, the server must match a unique machine in the
+  authenticated peer map. A short name uses the reader's own tailnet
+  suffix. The full hostname goes to TLS and HTTP. The reader never
+  retries a private request through ordinary DNS or a LAN connection.
 
-Passwords are masked. The reader uses RAM-only station settings and
-discards the form when the job ends or the reader leaves setup. Each
-action needs a fresh form. **Cancel** or Back stops the check. Home and
-Power also cancel and wait for the worker to exit before moving on.
+**Cancel** stops a pending check. Home and Power wait for worker cleanup.
 Ordinary HTTPS has a 40-second budget. The native profile allows up to
 40 seconds to start, 180 seconds from the first approval prompt, then
 40 seconds to establish the peer connection and read the response.

@@ -2,14 +2,12 @@
 
 Round twenty-eight · Installed X4 Pro build `8983cf6` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
-**Round 28 is in progress.** The next check covers keyboard responsiveness,
-password correction, provider selection, automatic time and private server
-lookup. Wi-Fi discovery is the last confirmed step on the physical reader.
-
-**Round 27 added an experimental [native Tailscale build](../platforms/esp32/x4-networking.md).**
-The installed reader starts offline. A manual check can request approval
-and compare a BookOrbit position. Live enrollment and server access
-remain unverified.
+**Round 28 is integrated locally.** The [X4 setup guide](../platforms/esp32/x4-networking.md)
+covers **KOReader Sync**, password correction, optional saved defaults,
+automatic time and MagicDNS lookup. BookOrbit and standard KOSync support
+one manual, read-only comparison in the experimental firmware.
+**The reader still runs round 27.** Wi-Fi discovery is the last confirmed
+physical step. Keyboard speed, enrollment and live progress remain unverified.
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
@@ -57,6 +55,26 @@ release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
+**Round 28 · host and firmware · `b0bce6e`.** The [board workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow.rs)
+ran both providers against synthetic replies, retained the form after
+Test Wi-Fi, saved and forgot public defaults, and returned to the same
+passage without a turn. All eight mock profiles passed, including 85
+native-profile and 78 ordinary HTTPS tests. The release images passed
+font, image and offline app replacement and CrossPoint restore checks.
+
+| X4 image | Bytes | Manual comparison |
+| --- | ---: | --- |
+| `x4-fast` | 1,929,792 | Offline |
+| `x4-connected` | 2,726,192 | Ordinary HTTPS |
+| `x4-tailnet` | 2,766,496 | Authenticated tailnet peer only |
+
+**Round 28 · isolated ESP32-S3.** The [627,936-byte QEMU probe](../platforms/esp32/tailnet/README.md)
+passed full and short name selection, ambiguity, removal and expiry
+fixtures, ten client lifecycles, a local TLS GET and wrong-name rejection.
+The largest free internal block stayed at or above 196,608 bytes in the
+lifecycle samples. These exclude live Wi-Fi, the TLS exchange and reader.
+No physical installation or enrollment was part of this check.
+
 **Round 27 · Wi-Fi discovery · `8983cf6`.** The 2,723,440-byte
 `x4-tailnet` image passed the offline recovery rehearsal and 76 board
 host tests. The full app slot and boot metadata verified before and
@@ -83,7 +101,7 @@ host suite passed 75 tests, including form entry, private approval,
 one read-only comparison and return to the original frame. The host
 supplied a simulated peer and server.
 
-**Virtual board.** The [624,560-byte probe](../platforms/esp32/tailnet/README.md)
+**Round 27 · virtual board.** The [624,560-byte probe](../platforms/esp32/tailnet/README.md)
 passed ten offline MicroLink lifecycles. Internal free heap fell by up
 to 53,144 bytes and PSRAM by 21,824 bytes during those samples, before
 the TLS test. The smallest sampled largest free internal block was
@@ -262,8 +280,9 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | Suspend and wake | Ignored input, retained overlay, failed wake, retry and [paused statistics](../crates/sinopia-device/src/history.rs) | Ignored a page key while suspended and repainted the retained page on wake | Same-page Power sleep and resume confirmed on battery twice with `124e1be` and once with `7d7fb87`. The 15-minute timeout, battery reading and frontlight output remain unconfirmed. |
 | Storage and resume | [Interrupted FAT writes](../platforms/esp32/tests/x4_storage.rs), backup recovery, renamed books and [X4 Pro/PW6 reflow](../tests/conformance/x4_resume.py) | [Two boots](../platforms/esp32/README.md#persistent-virtual-reader) matched the simulator at chapter index 1, byte 628, size 25, two turns and panel CRC `4cd460d0`. Brightness 35 and warmth 70 survived restart. A bad marker left the volume untouched. | [SDMMC](../platforms/esp32/firmware/src/x4_board/card.rs) mounted a personal card and read an EPUB. A saved passage reopened. Sudden power loss unverified. |
 | Board and recovery | [Eight profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests. Fast, connected and tailnet release images passed the recovery rehearsal. | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
-| Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown | Client lifecycle, private route guards, approval transition and TLS hostname rejection. No enrolled peer. | Wi-Fi discovery confirmed on `8983cf6`. Enrollment unverified. |
-| Manual BookOrbit sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) compared simulated progress and cancelled safely. | Synthetic GET over local TLS | Live comparison unverified. No progress transfer in this build. |
+| [Connected setup](../platforms/esp32/x4-networking.md) | Buffered keyboard bursts, sensitive full refreshes, scan and manual entry, forgotten and damaged profiles, cancelled approval and two-source time fixtures | No panel or public time service | Round 27 scan succeeded. Round 28 typing, clock and card defaults await a trial. |
+| Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/tailnet.rs) with synthetic streams, wrong-peer rejection and teardown | Synthetic MagicDNS maps, client lifecycle, private route guards, approval transition and TLS hostname rejection. No enrolled peer. | Wi-Fi discovery confirmed on `8983cf6`. Enrollment unverified. |
+| Manual KOReader Sync | [Exact transfer](../tools/koreader/kosync/src/manual.rs) with stale checks, restore candidate and publish read-back. [Firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) compared simulated standard KOSync and BookOrbit progress and cancelled safely. | Synthetic GET over local TLS | Live comparison unverified. No progress transfer in this build. |
 | OPDS acquisition | [Staging tests](../platforms/esp32/src/sdcard/import/tests.rs) on marked disposable cards with bounded reads, cancellation and collision checks | No download | No import. Saves remain under `/Sinopia`. |
 | Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,280 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,752 B main stack free. | At round 25 offline startup, the minimum free heap fell by 78,944 B internally and 140,068 B in PSRAM from baseline. Reader stack had 12,088 B free at the ready checkpoint. This excludes networking and sustained use. Energy unmeasured. |
 
@@ -275,7 +294,9 @@ measurement includes SDMMC and the panel driver. It excludes quick settings. **K
 
 Yes means the workflow is implemented on that host. “SD” means the
 portrait profile inherits the SD implementation. See the evidence below
-for the subset exercised specifically at portrait size.
+for the subset exercised specifically at portrait size. The X4 column
+describes simulation unless a firmware profile is named. For physical
+results see [X4 Pro evidence](#x4-pro-evidence).
 
 | Workflow | Web | Desktop | Kindle PW5/PW6 simulator | Waveshare SD simulator | X4 Pro profile |
 | --- | --- | --- | --- | --- | --- |
@@ -294,11 +315,11 @@ for the subset exercised specifically at portrait size.
 | BookOrbit text entry | Browser fields | CLI | On-screen keyboard | On-screen keyboard | On-screen keyboard |
 | [BookOrbit OPDS](bookorbit.md) · browse and import | Same-origin Web library | CLI | BookOrbit | BookOrbit | BookOrbit |
 | Search advertised OPDS feeds | No | CLI | BookOrbit | BookOrbit | BookOrbit |
-| [BookOrbit KOReader progress](sync.md) · compare | Reading settings | CLI | BookOrbit | BookOrbit | BookOrbit |
+| [BookOrbit KOReader progress](sync.md) · compare | Reading settings → KOReader Sync | CLI | BookOrbit | BookOrbit | BookOrbit in simulator, KOReader Sync in experimental firmware |
 | Exact restore, local undo and push | In app | CLI | In app | In app | In app |
 | Approximate local jump after confirmation | Yes | CLI | Yes | Yes | Yes |
 | Optional sync for a reading session | [Opt in per tab, explicit Finish](../platforms/web/README.md#optional-automatic-sync) | [`sync --read`](sync.md#read-on-desktop) | Read with sync | Read with sync | Read with sync |
-| Standalone KOSync | File exchange | CLI | Host CLI | Host CLI | Host CLI |
+| Standalone KOSync | File exchange | CLI | Host CLI | Host CLI | Host CLI and experimental firmware comparison |
 | [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import path only |
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | Size verified, rest via SD |
 | User-installed fonts | No | Yes | No | No | No |

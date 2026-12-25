@@ -24,9 +24,14 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
-## Round twenty-eight · X4 Pro connected setup · in progress
+## Round twenty-eight · X4 Pro connected setup · integrated
 
-Base `cb67173`. Start with a book, choose **KOReader Sync**, select Wi-Fi,
+All nine sessions started at `3d09cc5` on local base `cb67173`.
+Integration `b0bce6e` includes upstream `dc6497a`. See the
+[setup guide](../platforms/esp32/x4-networking.md) and
+[verification record](parity.md#x4-pro-evidence).
+
+Start with a book, choose **KOReader Sync**, select Wi-Fi,
 choose a provider and enter the server name and credentials. Use a full
 MagicDNS hostname or a unique short name. Keep the verified HTTPS name
 throughout the request. No clock or IP entry, LAN fallback for private
@@ -45,10 +50,25 @@ names, automatic checks during reading or remote progress writes.
 | kindle | Test the simplified X4 setup from an independent host harness alongside Paperwhite offline handoff. Confirm setup never changes the shared save. |
 | Integration | Daily reader, menu and worker routing, native peer lookup, transport wiring, combined replay, builds and evidence. |
 
-The form, provider contract, profile and clock land before the combined
-firmware test. Integration will review the lifetime of login and credential
-data before permitting reuse. Never store passwords or device keys in
-plaintext on the card. A new physical trial needs explicit approval.
+**What shipped locally.** Five setup fields, a choice of BookOrbit or
+standard KOSync, password reveal and buffered keyboard input. Test Wi-Fi
+returns to the draft. The worker checks time after association and resolves
+private names against the authenticated peer map. Remember stores four
+optional defaults under `/Sinopia`. Credentials stay in the active form.
+On Web, Reading settings → KOReader Sync identifies BookOrbit as the
+same-origin provider.
+
+**Next device trial.** After separate write approval, use the native image
+to test rapid typing, corrections and ghosting with a disposable password.
+Verify Test Wi-Fi preserves the form and Remember restores only public
+fields after reboot. With approval for a temporary enrollment, check the
+server by short name, compare a known EPUB and return to the saved passage.
+Measure clock setup, tunnel memory, teardown, power and offline resume.
+Keep approval links, account data and device logs out of Git.
+
+**Still open.** The firmware compares positions only. Secure identity reuse
+across checks, confirmed restore and upload, and OPDS import remain separate
+work. No automatic sync on ordinary opens or closes.
 
 ## Round twenty-seven · Native Tailscale enrollment and BookOrbit · integrated
 

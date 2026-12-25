@@ -302,8 +302,8 @@ Neither the model name nor an NVS record can authorize the display sequence.
 | `x4-touch` | Offline build with GT911 touch and Home. A failed touch bus leaves button controls available. |
 | `x4-daily` | Ordinary FAT card, Home, touch and page keys, frontlight, battery and Power wake. Full refreshes. |
 | `x4-fast` | Daily reader with experimental differential page turns on an identified QY panel. |
-| `x4-connected` | Experimental fast build with [one-shot Wi-Fi and BookOrbit comparison](x4-networking.md). No native Tailscale. |
-| `x4-tailnet` | Experimental [native enrollment build](tailnet/README.md) for a private, read-only BookOrbit check. |
+| `x4-connected` | Experimental fast build with [Wi-Fi and manual KOReader Sync comparison](x4-networking.md). No native Tailscale. |
+| `x4-tailnet` | Experimental [native enrollment build](tailnet/README.md) for a private, read-only KOSync or BookOrbit check. |
 
 Keep the physical build separate from the virtual features, Waveshare and
 `dump-frame`. The compiler rejects inspection combined with a writable

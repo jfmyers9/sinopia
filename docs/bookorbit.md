@@ -180,7 +180,7 @@ confirmed **Set BookOrbit to local now** action without these variables.
 
 Serve the reader and BookOrbit from the same trusted HTTPS origin.
 Use **Library → BookOrbit → Browse catalog** for OPDS. Open the EPUB,
-tap the center and select **BookOrbit progress**. Enter the separate
+tap the center and select **KOReader Sync**. Enter the separate
 KOReader credentials and choose **Sign in and compare**. Review the
 excerpts or enable **Automatic sync in this tab**. Use **Finish reading
 and sync** before leaving. Closing a tab does not send progress. See
