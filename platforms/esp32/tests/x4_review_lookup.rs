@@ -31,6 +31,7 @@ use std::{
     io,
     path::Path,
 };
+use transfer::Exit;
 
 const NEXT: Event = Event::Button(Button::Page(Input::Next));
 const PREVIOUS: Event = Event::Button(Button::Page(Input::Previous));
@@ -51,6 +52,7 @@ const fn tap(x: u16, y: u16) -> Event {
 #[derive(Default)]
 struct Worker {
     frames_left: Cell<usize>,
+    native: bool,
     scanning: bool,
     testing_wifi: bool,
     book: Option<File>,
@@ -63,6 +65,10 @@ struct Worker {
 }
 
 impl Reviewer for Worker {
+    fn tailnet(&self) -> bool {
+        self.native
+    }
+
     fn discovery(&self) -> bool {
         true
     }
@@ -88,7 +94,12 @@ impl Reviewer for Worker {
             self.testing_wifi = true;
             return Ok(());
         }
-        assert!(origin == "https://a.test" && user == "a" && password == "2");
+        let expected = if self.native {
+            "https://buoy"
+        } else {
+            "https://a.test"
+        };
+        assert!(origin == expected && user == "a" && password == "2");
         if self.plan.is_some() {
             assert!(self.held_form.replace(form).is_none());
         }
@@ -118,6 +129,7 @@ impl Reviewer for Worker {
         assert!(path.ends_with("Books/clock.epub"));
         self.book = Some(File::open(path).unwrap());
         self.confirmed = Some(outcome);
+        self.polls = 0;
         Ok(())
     }
 
@@ -127,15 +139,12 @@ impl Reviewer for Worker {
         }
         assert!(self.book.is_some());
         self.polls += 1;
-        if let Some(outcome) = self.confirmed.take() {
-            self.book = None;
-            return Some(outcome);
-        }
+        // Both jobs retain a real file until the third poll or cancellation.
         if self.polls < 3 {
             return None;
         }
         self.book = None;
-        Some(Outcome::Ahead)
+        Some(self.confirmed.take().unwrap_or(Outcome::Ahead))
     }
 
     fn cancel(&mut self) {
@@ -144,6 +153,9 @@ impl Reviewer for Worker {
         }
         let held = self.held_form.take();
         assert!(self.book.take().is_some() || held.is_some());
+        self.requested = None;
+        self.plan = None;
+        self.confirmed = None;
         self.cancelled += 1;
     }
 }
@@ -197,7 +209,7 @@ enum Attempt {
     Wifi,
     CancelReview,
     Retry,
-    Sync(Transfer),
+    Sync { exit: Exit, native: bool },
 }
 
 struct Rig<'a> {
@@ -249,7 +261,8 @@ impl Rig<'_> {
 
     fn review(&mut self) {
         self.manual_wifi();
-        for (i, value) in [(2, "a.test"), (3, "a"), (4, "1")] {
+        let host = if self.worker.native { "buoy" } else { "a.test" };
+        for (i, value) in [(2, host), (3, "a"), (4, "1")] {
             self.send(field(i), 1);
             self.type_text(value);
             self.send(DONE, 1);
@@ -267,7 +280,10 @@ impl Rig<'_> {
 
     fn attempt(&mut self, attempt: Attempt, book: &Path, progress: &Path, anchor: ReadingPosition) {
         match attempt {
-            Attempt::Sync(action) => self.transfer(action, book, progress, anchor),
+            Attempt::Sync { exit, native } => {
+                self.worker.native = native;
+                self.transfer(exit, book, progress, anchor);
+            }
             Attempt::NoFrame => {
                 // The host cannot admit a second frame. No partial menu
                 // should swallow the next hold or suspend the book.
@@ -376,7 +392,7 @@ fn check_spare(_: &Path, _: usize) {}
 fn setup_returns_directly_to_lookup() {
     exercise(
         "setup_returns_directly_to_lookup",
-        &[
+        [
             (Attempt::NoFrame, "No overlay memory"),
             (Attempt::CancelEdit, "Cancelled draft"),
             (Attempt::Wifi, "After Wi-Fi test"),
@@ -388,7 +404,7 @@ fn setup_returns_directly_to_lookup() {
 fn review_and_lookup_release_the_card_before_returning_to_reading() {
     exercise(
         "review_and_lookup_release_the_card_before_returning_to_reading",
-        &[
+        [
             (Attempt::CancelReview, "A buoy colour"),
             (Attempt::Retry, "A fresh definition"),
         ],
@@ -399,19 +415,38 @@ fn review_and_lookup_release_the_card_before_returning_to_reading() {
 fn restore_then_lookup_on_the_confirmed_page() {
     exercise(
         "restore_then_lookup_on_the_confirmed_page",
-        &[(Attempt::Sync(Transfer::Restore), "Restored passage")],
+        [(
+            Attempt::Sync {
+                exit: Exit::Restore,
+                native: false,
+            },
+            "Restored passage",
+        )],
     );
 }
 
 #[test]
-fn uncertain_send_then_lookup_on_the_local_page() {
+fn repeated_sync_exits_return_to_lookup_on_the_local_page() {
+    // One reader and one descriptor reservation throughout. Keep just the
+    // current outcome, frame checksum and counters even on longer release runs.
+    let passes = if cfg!(debug_assertions) { 2 } else { 6 };
+    let visits = (0..passes).flat_map(|pass| {
+        let native = pass % 2 == 1;
+        [
+            (Exit::CancelDecision, "Declined before sending"),
+            (Exit::CancelSend, "Stopped during send"),
+            (Exit::Unverified, "Delivery uncertain"),
+            (Exit::Published, "Published and verified"),
+        ]
+        .map(|(exit, body)| (Attempt::Sync { exit, native }, body))
+    });
     exercise(
-        "uncertain_send_then_lookup_on_the_local_page",
-        &[(Attempt::Sync(Transfer::Publish), "Local passage")],
+        "repeated_sync_exits_return_to_lookup_on_the_local_page",
+        visits,
     );
 }
 
-fn exercise(_name: &str, attempts: &[(Attempt, &str)]) {
+fn exercise(_name: &str, attempts: impl IntoIterator<Item = (Attempt, &'static str)>) {
     // Give only this test process a low descriptor ceiling, independent of
     // the runner's inherited handles. Never lower the parent harness limit.
     #[cfg(unix)]
@@ -476,11 +511,17 @@ fn exercise(_name: &str, attempts: &[(Attempt, &str)]) {
     check_spare(&book, 2);
     assert_eq!(rig.panel.last, page);
 
+    let saved = fs::read(&progress).unwrap();
     let mut turns = 1;
-    for &(attempt, body) in attempts {
-        install(&state, 0, body);
-        let saved = fs::read(&progress).unwrap();
-        if matches!(attempt, Attempt::Sync(Transfer::Restore)) {
+    for (attempt, body) in attempts {
+        let exit = match attempt {
+            Attempt::Sync { exit, .. } => Some(exit),
+            _ => None,
+        };
+        let restore = exit == Some(Exit::Restore);
+        let batched = exit == Some(Exit::CancelSend);
+        install(&state, if batched { 128 } else { 0 }, body);
+        if restore {
             // Keep a known good target and definition hit point, then
             // start the comparison from a different acknowledged passage.
             rig.send(PREVIOUS, 1);
@@ -492,6 +533,8 @@ fn exercise(_name: &str, attempts: &[(Attempt, &str)]) {
         rig.attempt(attempt, &book, &progress, anchor);
         assert!(!rig.worker.scanning && !rig.worker.testing_wifi);
         assert!(rig.worker.book.is_none() && rig.worker.held_form.is_none());
+        assert!(rig.worker.requested.is_none() && rig.worker.plan.is_none());
+        assert!(rig.worker.confirmed.is_none());
         assert!(rig.reader.reading());
         assert_eq!(rig.worker.frames_left.get(), 0);
         assert_eq!(rig.panel.last, page);
@@ -500,13 +543,22 @@ fn exercise(_name: &str, attempts: &[(Attempt, &str)]) {
         check_spare(&book, 2);
         let polls = rig.worker.polls;
         let pixels = rig.reader.app().frame().pixels().as_ptr();
-        if !matches!(attempt, Attempt::Sync(Transfer::Restore)) {
+        if !restore {
             assert_eq!(pixels, before);
         }
 
         // No idle poll between returning from review and the first lookup,
         // or between dismissing that definition and turning the page.
         rig.send(GREEN, 1);
+        if batched {
+            // Reuse both released slots across three validation batches,
+            // without polling a stale transfer or disturbing the passage.
+            for updates in [0, 0, 1] {
+                assert!(rig.reader.loading());
+                check_spare(&book, 0);
+                rig.send(Event::Poll, updates);
+            }
+        }
         assert!(!rig.reader.loading());
         assert_eq!(rig.reader.app().frame().pixels().as_ptr(), pixels);
         check_spare(&book, 0);
@@ -525,5 +577,8 @@ fn exercise(_name: &str, attempts: &[(Attempt, &str)]) {
         rig.send(PREVIOUS, 1);
         turns += 2;
         assert_eq!(rig.panel.last, page);
+        assert_eq!(rig.reader.app().session().displayed(), Some(anchor));
+        assert_eq!(fs::read(&progress).unwrap(), saved);
+        check_spare(&book, 2);
     }
 }
