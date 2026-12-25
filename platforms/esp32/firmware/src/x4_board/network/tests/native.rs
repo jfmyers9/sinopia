@@ -30,6 +30,9 @@ enum Fault {
     Missing,
     WrongName,
     InjectPort,
+    ChangedIp,
+    ChangedName,
+    Disconnect,
     Connect,
     Unverified,
     Expired,
@@ -43,6 +46,9 @@ struct Script {
     opened: Vec<u32>,
     polls: usize,
     connected: Vec<(u32, u16, Vec<u8>)>,
+    active: bool,
+    handshakes: usize,
+    disconnects: usize,
     writes: usize,
     sent: Vec<u8>,
     reads: usize,
@@ -130,6 +136,7 @@ unsafe extern "C" fn sinopia_ml_resolve(_: *mut c_void, out: *mut c_char, cap: u
         let name: &[u8] = match s.fault {
             Fault::Missing => return 0,
             Fault::WrongName => b"other.fixture.ts.net\0",
+            Fault::ChangedName => b"Books.other.ts.net\0",
             Fault::InjectPort => b"Books.fixture.ts.net:9443\0",
             _ if ip == u32::from(DEMO) => b"reader.fixture.ts.net\0",
             _ => b"Books.fixture.ts.net\0",
@@ -137,7 +144,11 @@ unsafe extern "C" fn sinopia_ml_resolve(_: *mut c_void, out: *mut c_char, cap: u
         assert!(name.len() <= cap);
         // SAFETY: Checked against the exclusive output capacity.
         unsafe { ptr::copy_nonoverlapping(name.as_ptr(), out.cast(), name.len()) };
-        ip
+        if s.fault == Fault::ChangedIp {
+            ip + 1
+        } else {
+            ip
+        }
     })
 }
 
@@ -151,6 +162,14 @@ unsafe extern "C" fn sinopia_ml_connect(
     // SAFETY: The provider supplies a NUL-terminated name for this call.
     let name = unsafe { CStr::from_ptr(name) }.to_bytes().to_owned();
     SCRIPT.with_borrow_mut(|s| {
+        if !s.active {
+            s.active = true;
+            s.handshakes += 1;
+            s.sent.clear();
+            s.reads = 0;
+            s.writes = 0;
+            s.received = 0;
+        }
         if s.opened == [u32::from(DEMO)] {
             return if address == u32::from(DEMO) && port == 443 && name == b"reader.fixture.ts.net"
             {
@@ -177,7 +196,11 @@ unsafe extern "C" fn sinopia_ml_connect(
 #[unsafe(no_mangle)]
 extern "C" fn sinopia_ml_verified(_: *mut c_void) -> c_int {
     SCRIPT.with_borrow(|s| {
-        i32::from(s.fault != Fault::Unverified && !(s.fault == Fault::Expired && s.writes != 0))
+        i32::from(
+            s.active
+                && s.fault != Fault::Unverified
+                && !(s.fault == Fault::Expired && s.writes != 0),
+        )
     })
 }
 
@@ -219,6 +242,17 @@ unsafe extern "C" fn sinopia_ml_read(_: *mut c_void, bytes: *mut u8, len: usize)
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn sinopia_ml_disconnect(_: *mut c_void) -> c_int {
+    SCRIPT.with_borrow_mut(|s| {
+        if !std::mem::take(&mut s.active) {
+            return -1;
+        }
+        s.disconnects += 1;
+        if s.fault == Fault::Disconnect { -1 } else { 0 }
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn sinopia_ml_close(_: *mut c_void) -> c_int {
     SCRIPT.with_borrow_mut(|s| {
         s.closed.push(TRACE.get());
@@ -235,6 +269,16 @@ fn run(cancel: &dyn Fn() -> bool, login: &dyn Fn(&str)) -> Result<Response> {
         &Budget::new(cancel),
         login,
     )
+}
+
+pub(super) fn assert_demo_released(exchanges: usize) {
+    SCRIPT.with_borrow(|s| {
+        assert_eq!(s.opened, [u32::from(DEMO)]);
+        assert_eq!(s.closed, [(1, 0, 0)]);
+        assert_eq!(s.handshakes, exchanges);
+        assert_eq!(s.disconnects, exchanges);
+        assert!(!s.active);
+    });
 }
 
 fn released() {
@@ -597,4 +641,75 @@ fn cancel_a_partial_put_or_pending_receipt_without_replay() {
         });
         released();
     }
+}
+
+#[test]
+fn changed_route_or_failed_tls_shutdown_stops_the_operation() {
+    use sinopia_kosync::Sender;
+    for fault in [
+        Fault::ChangedIp,
+        Fault::ChangedName,
+        Fault::Missing,
+        Fault::Certificate,
+        Fault::Unverified,
+        Fault::Disconnect,
+    ] {
+        setup(Fault::Recalled);
+        let budget = Budget::new(&|| false);
+        with_operation(
+            "test",
+            "password",
+            "https://Books:8443",
+            &budget,
+            Some(&|_| panic!()),
+            |op| {
+                assert!(op.send(request()).is_ok());
+                SCRIPT.with_borrow_mut(|s| s.fault = fault);
+                assert!(op.send(put::put()).is_err());
+                assert!(op.send(put::put()).is_err());
+                assert!(op.send(request()).is_err());
+            },
+        )
+        .unwrap();
+        released();
+        let changed = matches!(
+            fault,
+            Fault::ChangedIp | Fault::ChangedName | Fault::Missing
+        );
+        SCRIPT.with_borrow(|s| {
+            let attempts = if changed { 1 } else { 2 };
+            assert_eq!((s.handshakes, s.disconnects), (attempts, attempts));
+            assert!(!s.active);
+            assert_eq!(s.sent.starts_with(b"PUT "), fault == Fault::Disconnect);
+        });
+        if changed {
+            assert!(budget.stage.get() == Stage::Peer);
+        }
+    }
+}
+
+#[test]
+fn cancellation_after_upload_releases_reused_tunnel_without_readback() {
+    use sinopia_kosync::Sender;
+    setup(Fault::Recalled);
+    let cancel = || SCRIPT.with_borrow(|s| s.handshakes == 2 && s.reads > 0);
+    let result = with_operation(
+        "test",
+        "password",
+        ORIGIN,
+        &Budget::new(&cancel),
+        Some(&|_| panic!()),
+        |op| {
+            op.send(request()).unwrap();
+            assert_eq!(op.send(put::put()).err(), Some(Error::Cancelled));
+            assert!(op.send(put::put()).is_err());
+        },
+    );
+    assert_eq!(result, Err(Error::Cancelled));
+    released();
+    SCRIPT.with_borrow(|s| {
+        assert_eq!((s.handshakes, s.disconnects), (2, 2));
+        assert!(!s.active);
+        assert!(s.sent.ends_with(&put::put().body));
+    });
 }

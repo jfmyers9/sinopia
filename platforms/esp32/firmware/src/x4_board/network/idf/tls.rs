@@ -55,6 +55,21 @@ impl<'a> Socket<'a> {
         Ok(socket)
     }
 
+    pub(super) fn close(&mut self) -> Result<()> {
+        let handle = std::mem::replace(&mut self.handle, std::ptr::null_mut());
+        if handle.is_null() {
+            return Ok(());
+        }
+        // SAFETY: Sole owner. The SDK consumes the context even if closing
+        // the underlying socket fails, including after partial connect.
+        if unsafe { sys::esp_tls_conn_destroy(handle) } != 0 {
+            println!("X4 sync tls-stop-failed");
+            return Err(Error::Offline);
+        }
+        println!("X4 sync tls-released");
+        Ok(())
+    }
+
     fn io(&self, mut operation: impl FnMut() -> isize) -> Result<usize> {
         loop {
             self.budget.check()?;
@@ -89,7 +104,6 @@ impl Stream for Socket<'_> {
 
 impl Drop for Socket<'_> {
     fn drop(&mut self) {
-        // SAFETY: Sole owner, including on partial connect and cancellation.
-        unsafe { sys::esp_tls_conn_destroy(self.handle) };
+        let _ = self.close();
     }
 }

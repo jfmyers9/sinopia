@@ -1,7 +1,8 @@
 //! A detached review keeps the exact snapshot and the original destination.
 //! No open book, protocol client or network resources survive the job.
 use super::{
-    BookId, Channel, Error, Form, Http, Outcome, Path, ReadingPosition, Report, Transfer, classify,
+    BookId, Channel, Error, Form, Http, Outcome, Path, ReadingPosition, Report, Sender, Transfer,
+    classify, network,
 };
 use sinopia_kosync::{
     Client, Comparison, FileSource,
@@ -38,9 +39,11 @@ impl Channel<'_> {
         form: &'a Form,
         device_id: &str,
         publish: bool,
+        operation: Option<&'a mut dyn Sender>,
     ) -> Result<Client<Http<'a>>, Outcome> {
         let (_, _, _, user, key) = form.fields();
-        let sender = Http::new(self, form, publish);
+        let mut sender = Http::new(self, form, publish);
+        sender.operation = operation;
         let service = sender.service;
         Client::loopback(sender, 1, service, user, key, "Sinopia X4 Pro", device_id)
             .map_err(|error| self.failure(error))
@@ -63,7 +66,7 @@ impl Channel<'_> {
         let inspect = || {
             let file = File::open(&path).map_err(|_| Outcome::NoBook)?;
             let source = FileSource(RefCell::new(file));
-            let mut client = self.client(&form, &device_id, false)?;
+            let mut client = self.client(&form, &device_id, false, None)?;
             client
                 .manual_at(&source, anchor, || self.cancelled())
                 .map(|review| review.detach())
@@ -128,19 +131,43 @@ impl Offer {
             return Outcome::Changed;
         };
         let publish = !matches!(confirmation, Confirmation::Restore);
-        let mut client = match channel.client(&self.form, &self.device_id, publish) {
-            Ok(client) => client,
-            Err(outcome) => return outcome,
-        };
-        // validate checked the live acknowledged anchor before launch. The
-        // daily checking overlay blocks local changes until the job joins.
-        let result = self.pending.confirm(
-            &mut client,
-            confirmation,
-            &FileSource(RefCell::new(file)),
-            || Some(self.anchor),
-            || channel.cancelled(),
+        let cancel = || channel.cancelled();
+        let budget = network::Budget::new(&cancel);
+        let (ssid, password, origin, _, _) = self.form.fields();
+        let mut attempted = false;
+        let transfer = network::with_operation(
+            ssid,
+            password,
+            origin,
+            &budget,
+            #[cfg(feature = "x4-tailnet")]
+            Some(&|link| channel.approval.publish(link)),
+            |operation| {
+                let mut client =
+                    channel.client(&self.form, &self.device_id, publish, Some(operation))?;
+                // The daily overlay serializes local changes through the join.
+                // The first send follows all local and request preflight checks.
+                let result = self.pending.confirm(
+                    &mut client,
+                    confirmation,
+                    &FileSource(RefCell::new(file)),
+                    || Some(self.anchor),
+                    cancel,
+                );
+                attempted = matches!(
+                    result,
+                    Ok(manual::Outcome::Published { .. }) | Err(TransferError::Unverified(_))
+                );
+                Ok(result)
+            },
         );
+        channel.stage.set(budget.stage.get());
+        let result = match transfer {
+            Ok(Ok(result)) => result,
+            Ok(Err(outcome)) => return outcome,
+            Err(_) if attempted => return Outcome::Unverified,
+            Err(error) => return channel.failure(Error::Transport(error)),
+        };
         match result {
             Ok(manual::Outcome::RestoreCandidate { target, previous })
                 if previous == self.anchor.position =>

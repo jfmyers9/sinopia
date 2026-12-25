@@ -340,6 +340,7 @@ struct Http<'a> {
     form: &'a Form,
     service: sync::Service,
     allow_put: bool,
+    operation: Option<&'a mut dyn Sender>,
 }
 
 impl<'a> Http<'a> {
@@ -354,6 +355,7 @@ impl<'a> Http<'a> {
             form,
             service,
             allow_put,
+            operation: None,
         }
     }
 
@@ -377,8 +379,10 @@ impl Sender for Http<'_> {
         if let Some(fixture) = self.channel.fixture {
             return fixture.lock().unwrap().send(request);
         }
-        // Each exchange owns a fresh station and (optionally) tunnel.
-        // Share cancellation across recheck, one PUT and read-back only.
+        if let Some(operation) = &mut self.operation {
+            return operation.send(request);
+        }
+        // Initial comparisons release everything before offering a choice.
         let cancel = || self.channel.cancelled();
         let budget = network::Budget::new(&cancel);
         let (ssid, password, origin, _, _) = self.form.fields();

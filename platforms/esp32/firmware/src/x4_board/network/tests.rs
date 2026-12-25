@@ -13,11 +13,38 @@ mod server;
 mod tailnet;
 
 thread_local! {
+    static CLOCKS: Cell<usize> = const { Cell::new(0) };
+    static ADDRESSES: Cell<usize> = const { Cell::new(0) };
+    static SOCKETS_CLOSED: Cell<usize> = const { Cell::new(0) };
+    static STOP_FAILURE: Cell<bool> = const { Cell::new(false) };
     static BAD_TIME: Cell<bool> = const {Cell::new(false)};
+}
+
+// A review or confirmation gets a fresh worker thread. Count actual
+// resource boundaries independently of request count and connect polls.
+pub(crate) fn assert_released(exchanges: usize) {
+    assert_eq!(CLOCKS.get(), 1);
+    #[cfg(not(feature = "x4-tailnet"))]
+    {
+        assert_eq!(TRACE.get(), (1, exchanges, 1));
+        assert_eq!(ADDRESSES.get(), 1);
+        assert_eq!(SOCKETS_CLOSED.get(), exchanges);
+    }
+    #[cfg(feature = "x4-tailnet")]
+    {
+        assert_eq!(TRACE.get(), (1, 0, 1));
+        assert_eq!(ADDRESSES.get(), 0);
+        native::assert_demo_released(exchanges);
+    }
+}
+
+pub(crate) fn fail_release() {
+    STOP_FAILURE.set(true);
 }
 
 pub(super) fn ensure_clock(budget: &Budget<'_>) -> Result<()> {
     budget.check()?;
+    CLOCKS.set(CLOCKS.get() + 1);
     let (start, _, end) = TRACE.get();
     assert_eq!(start, end + 1);
     if BAD_TIME.get() {
@@ -131,12 +158,22 @@ impl Station for Mock {
     fn close(&mut self) -> Result<()> {
         let (a, b, c) = TRACE.get();
         TRACE.set((a, b, c + 1));
-        if self.fail_stop {
+        if self.fail_stop || STOP_FAILURE.get() {
             Err(Error::Offline)
         } else {
             Ok(())
         }
     }
+}
+
+pub(super) fn exclusive<T>(operation: impl FnOnce(&mut dyn Station) -> Result<T>) -> Result<T> {
+    operation(&mut Mock::default())
+}
+
+pub(super) fn address(_: &str, budget: &Budget<'_>) -> Result<std::net::Ipv4Addr> {
+    budget.check()?;
+    ADDRESSES.set(ADDRESSES.get() + 1);
+    Ok(std::net::Ipv4Addr::new(192, 0, 2, 1))
 }
 
 pub(super) fn run<T>(
@@ -163,7 +200,19 @@ fn demo_get(sent: &[u8], host: &str) -> bool {
      })
 }
 
-pub(super) fn send(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> {
+pub(super) fn send(
+    target: &Target<'_>,
+    address: std::net::Ipv4Addr,
+    budget: &Budget<'_>,
+) -> Result<Response> {
+    struct Connection;
+    impl Drop for Connection {
+        fn drop(&mut self) {
+            SOCKETS_CLOSED.set(SOCKETS_CLOSED.get() + 1);
+        }
+    }
+    let _socket = Connection;
+    assert_eq!(address.octets(), [192, 0, 2, 1]);
     let (a, b, c) = TRACE.get();
     TRACE.set((a, b + 1, c));
     if target.host == "reader.example" && target.port == 9443 {

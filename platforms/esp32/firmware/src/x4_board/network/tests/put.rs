@@ -264,3 +264,67 @@ fn bounded_put_uses_borrowed_chunks_and_stops_on_interrupted_tls() {
     req.body.push(b' ');
     assert!(preflight(&req, &Budget::new(&|| false)).is_err());
 }
+
+#[test]
+fn preflight_before_association_and_no_replay_after_rejection() {
+    TRACE.set((0, 0, 0));
+    let budget = Budget::new(&|| false);
+    let run = |f: fn(&mut dyn Sender)| {
+        with_operation(
+            "test",
+            "password",
+            ORIGIN,
+            &budget,
+            #[cfg(feature = "x4-tailnet")]
+            None,
+            |op| f(op),
+        )
+        .unwrap();
+    };
+    run(|op| {
+        assert!(op.send(put()).is_err());
+        assert!(op.send(request()).is_err());
+    });
+    run(|op| {
+        let mut bad = request();
+        bad.url.push('?');
+        assert!(op.send(bad).is_err());
+    });
+    assert_eq!(TRACE.get(), (0, 0, 0));
+    run(|op| {
+        op.send(request()).unwrap();
+        let mut other = put();
+        other.body = String::from_utf8(other.body)
+            .unwrap()
+            .replace(DOC, DIGEST)
+            .into_bytes();
+        assert!(sinopia_kosync::progress_put(&other).is_some());
+        assert!(op.send(other).is_err());
+        assert!(op.send(put()).is_err());
+    });
+    assert_eq!(TRACE.get(), (1, 1, 1));
+    assert_eq!(SOCKETS_CLOSED.get(), 1);
+}
+
+#[test]
+fn first_send_starts_the_deadline_and_later_steps_never_extend_it() {
+    TRACE.set((0, 0, 0));
+    let budget = Budget::new(&|| false);
+    budget.deadline.set(Instant::now()); // simulate a long EPUB recheck
+    let result = with_operation(
+        "test",
+        "password",
+        ORIGIN,
+        &budget,
+        #[cfg(feature = "x4-tailnet")]
+        None,
+        |op| {
+            op.send(request()).unwrap();
+            budget.deadline.set(Instant::now());
+            assert_eq!(op.send(put()).err(), Some(Error::Timeout));
+        },
+    );
+    assert_eq!(result, Err(Error::Timeout));
+    assert_eq!(TRACE.get(), (1, 1, 1));
+    assert_eq!(SOCKETS_CLOSED.get(), 1);
+}

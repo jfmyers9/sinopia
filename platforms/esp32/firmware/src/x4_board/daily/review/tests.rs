@@ -28,17 +28,16 @@ fn path() -> &'static Path {
 }
 
 fn form(orbit: bool) -> Box<Form> {
+    account(orbit, if orbit { "fixture" } else { "standard" })
+}
+
+fn account(orbit: bool, user: &str) -> Box<Form> {
     let (mut form, origin) = if cfg!(feature = "x4-tailnet") {
         (Form::tailnet(), "https://reader")
     } else {
         (Form::default(), "https://reader.example")
     };
-    assert!(form.restore(
-        "demo",
-        origin,
-        if orbit { "fixture" } else { "standard" },
-        orbit
-    ));
+    assert!(form.restore("demo", origin, user, orbit));
     let tap = |x, y| Event::Touch(Gesture::Tap(x, y));
     for (y, value) in [(228, "password"), (498, "fixture-pass")] {
         form.input(tap(190, y));
@@ -372,4 +371,43 @@ fn behind_can_restore_but_a_missing_record_cannot() {
     );
     assert_eq!(worker.upload(), None);
     assert_eq!(script.lock().unwrap().methods, ["GET"; 3]);
+}
+
+#[test]
+fn detached_review_and_confirmation_release_before_reporting() {
+    for (orbit, failure) in [(false, false), (true, false), (true, true)] {
+        let mut worker = Worker::default();
+        let form = account(orbit, if orbit { "publish" } else { "send" });
+        worker
+            .spawn(move |channel| {
+                let result =
+                    channel.review(form, path().to_owned(), book(), LOCAL, [2, 4, 6, 8, 10, 12]);
+                network::assert_released(1);
+                result
+            })
+            .unwrap();
+        assert_eq!(wait(&mut worker), Outcome::Ahead);
+        let offer = worker.pending.take().unwrap();
+        let action = offer
+            .validate(offer.upload(), path(), book(), LOCAL)
+            .unwrap();
+        worker
+            .spawn(move |channel| {
+                if failure {
+                    network::fail_release();
+                }
+                let result = offer.confirm(channel, action);
+                network::assert_released(3);
+                Report::Confirmed(result)
+            })
+            .unwrap();
+        assert_eq!(
+            wait(&mut worker),
+            if failure {
+                Outcome::Unverified
+            } else {
+                Outcome::Published
+            }
+        );
+    }
 }
