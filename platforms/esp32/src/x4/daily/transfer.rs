@@ -1,7 +1,9 @@
 //! A comparison offers directions, never an immediate write. The host owns
 //! the exact review and must recheck both saves before acting on Confirm.
-use super::{Button, Event, Frame, Gesture, Outcome, Result, Transfer, UI_FONT, draw_list, touch};
-use sinopia_core::{Input, PixelFormat};
+use super::review::screen::{Screen, Target, portrait};
+use super::{Button, Event, Frame, Gesture, Outcome, Result, Transfer};
+use alloc::string::String;
+use sinopia_core::Input;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(super) enum Action {
@@ -11,12 +13,53 @@ pub(super) enum Action {
     Confirm(Transfer),
 }
 
+#[derive(Clone, Copy)]
+enum Stage {
+    Compare,
+    Confirm(Transfer),
+    Done,
+}
+
 pub(super) struct Menu {
     result: Outcome,
     upload: Transfer,
-    pending: Option<Transfer>,
+    reader: String,
+    server: String,
+    stage: Stage,
     focus: usize,
     presented: bool,
+}
+
+// Limit the input scan as well as the retained bytes. Drop directional
+// overrides and collapse separators so book text cannot add UI lines.
+fn excerpt(source: &str) -> String {
+    const LIMIT: usize = 192;
+    let mut text = String::new();
+    if source.is_empty() || text.try_reserve_exact(LIMIT + '…'.len_utf8()).is_err() {
+        return text;
+    }
+    let mut gap = false;
+    for (at, ch) in source.char_indices() {
+        if at + ch.len_utf8() > LIMIT {
+            if !text.is_empty() {
+                text.push('…');
+            }
+            break;
+        }
+        if ch.is_whitespace() {
+            gap = !text.is_empty();
+        } else if !ch.is_control()
+            && !matches!(ch, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' |
+                '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+        {
+            if gap {
+                text.push(' ');
+            }
+            gap = false;
+            text.push(ch);
+        }
+    }
+    text
 }
 
 impl Menu {
@@ -24,94 +67,126 @@ impl Menu {
         Self {
             result,
             upload,
-            pending: None,
-            focus: 1,
+            reader: String::new(),
+            server: String::new(),
+            stage: Stage::Compare,
+            focus: 0,
             presented: false,
         }
     }
 
-    // The comparison starts at Resume. On confirmation only the final
-    // two rows are actionable, with Cancel first. The last row sits below
-    // all initial choices so a repeated tap cannot authorize a change.
-    fn actions(&self) -> (usize, usize) {
-        if self.pending.is_some() {
-            return (4, 5);
+    pub(super) fn with_passages(mut self, reader: &str, server: Option<&str>) -> Self {
+        self.presented = false;
+        self.reader = excerpt(reader);
+        if self.result != Outcome::Missing {
+            self.server = excerpt(server.unwrap_or_default());
         }
-        match (self.result, self.upload) {
-            (Outcome::Ahead | Outcome::Behind, Transfer::Publish | Transfer::SetNow) => (1, 3),
-            (Outcome::Missing, Transfer::Publish | Transfer::SetNow) => (1, 2),
-            _ => (1, 1), // Defensive fallback for an ineligible review.
+        self
+    }
+
+    fn targets(&self) -> &'static [Target] {
+        use Target::*;
+        match self.stage {
+            Stage::Done => &[],
+            Stage::Confirm(_) => &[Cancel, Confirm],
+            Stage::Compare => match (self.result, self.upload) {
+                (Outcome::Ahead | Outcome::Behind, Transfer::Publish | Transfer::SetNow) => {
+                    &[Cancel, Server, Reader]
+                }
+                (Outcome::Missing, Transfer::Publish | Transfer::SetNow) => &[Cancel, Reader],
+                _ => &[Cancel],
+            },
         }
     }
 
-    fn status(&self) -> &'static str {
-        match self.result {
-            Outcome::Ahead => "Server is ahead",
-            Outcome::Behind => "Reader is ahead",
-            Outcome::Missing => "No server save",
-            _ => "Check again",
-        }
-    }
-
-    fn confirmation(&self, action: Transfer) -> (&'static str, [&'static str; 6]) {
-        let status = self.status();
-        let send = "Send reader position?";
-        match action {
-            Transfer::Restore => {
-                let direction = if self.result == Outcome::Behind {
-                    "back to the server save."
+    fn compare(&self, frame: &mut Frame) -> Result<()> {
+        let title = if self.result == Outcome::Missing {
+            "KOReader Sync"
+        } else {
+            "Choose a position"
+        };
+        let mut page = Screen::new(frame, title)?;
+        let selected = self.targets()[self.focus];
+        if self.targets().len() == 1 {
+            page.center(320, 28, "Check progress again.")?;
+        } else {
+            if self.result == Outcome::Missing {
+                page.center(186, 31, "No server position yet")?;
+                page.center(244, 24, "Save this reader’s position to sync")?;
+                page.center(278, 24, "this book with other devices.")?;
+            } else {
+                let server = if self.result == Outcome::Ahead {
+                    "The server is ahead"
                 } else {
-                    "up to the server save."
+                    "Server"
                 };
-                (
-                    "Use server position?",
-                    [
-                        status,
-                        "This reader will move",
-                        direction,
-                        "Server unchanged.",
-                        "Cancel",
-                        "Replace reader save",
-                    ],
-                )
+                page.center(126, 30, server)?;
+                page.passage(211, &self.server)?;
+                page.button(
+                    Target::Server,
+                    "Use server position",
+                    selected == Target::Server,
+                )?;
             }
-            Transfer::Publish => {
-                let (effect, confirm) = match self.result {
-                    Outcome::Missing => ("Set server progress", "Create server save"),
-                    Outcome::Ahead => ("Move the server back", "Replace server save"),
-                    _ => ("Move the server ahead", "Replace server save"),
-                };
-                (
-                    send,
-                    [
-                        status,
-                        effect,
-                        "to this passage.",
-                        "No remote undo.",
-                        "Cancel",
-                        confirm,
-                    ],
-                )
-            }
-            Transfer::SetNow => {
-                let effect = match self.result {
-                    Outcome::Missing => "Create a server save.",
-                    Outcome::Ahead => "Move the server back.",
-                    _ => "Move the server ahead.",
-                };
-                (
-                    send,
-                    [
-                        status,
-                        effect,
-                        "Reading time unknown.",
-                        "Use current time?",
-                        "Cancel",
-                        "Set BookOrbit now",
-                    ],
-                )
-            }
+            page.rule(388);
+            let reader = if self.result == Outcome::Behind {
+                "This reader is ahead"
+            } else {
+                "This reader"
+            };
+            page.center(434, 30, reader)?;
+            page.passage(516, &self.reader)?;
+            page.button(
+                Target::Reader,
+                "Use reader position",
+                selected == Target::Reader,
+            )?;
         }
+        page.button(Target::Cancel, "Cancel", selected == Target::Cancel)
+    }
+
+    fn confirm(&self, frame: &mut Frame, action: Transfer) -> Result<()> {
+        let restore = action == Transfer::Restore;
+        let (title, source) = if restore {
+            ("Use server position?", &self.server)
+        } else {
+            ("Use reader position?", &self.reader)
+        };
+        let (effect, button) = match (restore, self.result) {
+            (true, Outcome::Behind) => ("This reader will move back.", "Replace reader position"),
+            (true, _) => ("This reader will move forward.", "Replace reader position"),
+            (false, Outcome::Missing) => ("Create a new server save.", "Save to server"),
+            (false, Outcome::Ahead) => {
+                ("The server save will move back.", "Replace server position")
+            }
+            (false, _) => (
+                "The server save will move forward.",
+                "Replace server position",
+            ),
+        };
+        let mut page = Screen::new(frame, title)?;
+        page.passage(191, source)?;
+        page.rule(300);
+        page.center(358, 26, effect)?;
+        let detail = if restore {
+            "The server position will stay the same."
+        } else {
+            "Your position here will stay the same."
+        };
+        page.center(418, 23, detail)?;
+        page.button(Target::Confirm, button, self.focus == 1)?;
+        if self.result != Outcome::Missing {
+            page.center(
+                630,
+                24,
+                if restore {
+                    "This replaces the save on this reader."
+                } else {
+                    "This replaces the save on the server."
+                },
+            )?;
+        }
+        page.button(Target::Cancel, "Cancel", self.focus == 0)
     }
 
     pub(super) fn present(
@@ -121,30 +196,10 @@ impl Menu {
     ) -> Result<()> {
         // A rendered prompt may never have reached the physical display.
         self.presented = false;
-        if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
-            return Err("Expected X4 Pro frame".into());
-        }
-        frame.clear();
-        let (_, last) = self.actions();
-        if let Some(action) = self.pending {
-            let (title, rows) = self.confirmation(action);
-            draw_list(frame, UI_FONT, title, &rows, self.focus)?;
-        } else {
-            let upload = if self.upload == Transfer::SetNow {
-                "Send to BookOrbit"
-            } else {
-                "Send reader position"
-            };
-            let mut rows = [
-                self.status(),
-                "Resume reading",
-                "Use server position",
-                upload,
-            ];
-            if self.result == Outcome::Missing {
-                rows[2] = upload;
-            }
-            draw_list(frame, UI_FONT, "KOReader Sync", &rows[..=last], self.focus)?;
+        match self.stage {
+            Stage::Compare => self.compare(frame)?,
+            Stage::Confirm(action) => self.confirm(frame, action)?,
+            Stage::Done => return Err("Review already closed".into()),
         }
         present(frame)?;
         self.presented = true;
@@ -152,240 +207,60 @@ impl Menu {
     }
 
     pub(super) fn input(&mut self, frame: &Frame, event: Event) -> Action {
-        let (first, last) = self.actions();
-        let row = match event {
-            Event::Button(Button::HoldMiddle) => return Action::Keep,
+        if event == Event::Button(Button::HoldMiddle) {
+            self.presented = false;
+            self.stage = Stage::Done;
+            return Action::Keep;
+        }
+        if !self.presented || !portrait(frame) {
+            return Action::None;
+        }
+        let targets = self.targets();
+        let target = match event {
             Event::Button(Button::Page(key)) => {
-                let old = self.focus;
-                self.focus = match key {
-                    Input::Previous => old.saturating_sub(1).max(first),
-                    Input::Next => (old + 1).min(last),
+                let next = match key {
+                    Input::Previous => self.focus.saturating_sub(1),
+                    Input::Next => (self.focus + 1).min(targets.len() - 1),
                 };
-                return if self.focus == old {
-                    Action::None
-                } else {
-                    Action::Redraw
-                };
+                if self.focus == next {
+                    return Action::None;
+                }
+                self.focus = next;
+                self.presented = false;
+                return Action::Redraw;
             }
-            Event::Button(Button::Middle) => self.focus,
+            Event::Button(Button::Middle) => targets[self.focus],
             Event::Touch(Gesture::Tap(x, y)) => {
-                let Some(row) = touch::list_row(frame, last + 1, x, y) else {
+                let Some(&target) = targets.iter().find(|t| t.contains(x, y)) else {
                     return Action::None;
                 };
-                row
+                target
             }
             _ => return Action::None,
         };
-        if !self.presented || row < first || row > last {
-            return Action::None;
-        }
-        if row == first {
-            return Action::Keep;
-        }
         self.presented = false;
-        if let Some(action) = self.pending {
-            return Action::Confirm(action);
+        match (self.stage, target) {
+            (_, Target::Cancel) => {
+                self.stage = Stage::Done;
+                Action::Keep
+            }
+            (Stage::Confirm(action), Target::Confirm) => {
+                self.stage = Stage::Done;
+                Action::Confirm(action)
+            }
+            (Stage::Compare, Target::Reader | Target::Server) => {
+                self.stage = Stage::Confirm(if target == Target::Reader {
+                    self.upload
+                } else {
+                    Transfer::Restore
+                });
+                self.focus = 0;
+                Action::Redraw
+            }
+            _ => Action::None,
         }
-        self.pending = Some(if row == last {
-            self.upload
-        } else {
-            Transfer::Restore
-        });
-        self.focus = self.actions().0;
-        Action::Redraw
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use Outcome::{Ahead, Behind, Missing};
-    use Transfer::{Publish, Restore, SetNow};
-
-    const SELECT: Event = Event::Button(Button::Middle);
-    const BACK: Event = Event::Button(Button::HoldMiddle);
-    const PREV: Event = Event::Button(Button::Page(Input::Previous));
-    const NEXT: Event = Event::Button(Button::Page(Input::Next));
-
-    fn frame() -> Frame {
-        Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap()
-    }
-
-    fn tap(y: u16) -> Event {
-        Event::Touch(Gesture::Tap(240, y))
-    }
-
-    #[test]
-    fn resume_and_cancel_are_the_defaults() {
-        let mut frame = frame();
-        for (result, y) in [(Ahead, 400), (Behind, 400), (Missing, 424)] {
-            for exit in [SELECT, BACK, tap(y)] {
-                let mut menu = Menu::new(result, Publish);
-                menu.present(&mut frame, |_| Ok(())).unwrap();
-                assert_eq!(menu.input(&frame, PREV), Action::None);
-                assert_eq!(menu.input(&frame, exit), Action::Keep);
-            }
-            for exit in [SELECT, BACK, tap(496)] {
-                let mut menu = Menu::new(result, SetNow);
-                menu.present(&mut frame, |_| Ok(())).unwrap();
-                assert_eq!(menu.input(&frame, tap(y + 48)), Action::Redraw);
-                menu.present(&mut frame, |_| Ok(())).unwrap();
-                assert_eq!(menu.input(&frame, PREV), Action::None);
-                assert_eq!(menu.input(&frame, exit), Action::Keep);
-            }
-        }
-    }
-
-    #[test]
-    fn touch_and_keys_agree_on_both_directions_and_first_upload() {
-        let mut frame = frame();
-        for upload in [Publish, SetNow] {
-            for (result, y, expected) in [
-                (Ahead, 448, Restore),
-                (Behind, 448, Restore),
-                (Ahead, 496, upload),
-                (Behind, 496, upload),
-                (Missing, 472, upload),
-            ] {
-                for keys in [false, true] {
-                    let mut menu = Menu::new(result, upload);
-                    menu.present(&mut frame, |_| Ok(())).unwrap();
-                    if keys {
-                        for _ in 0..if y == 496 { 2 } else { 1 } {
-                            assert_eq!(menu.input(&frame, NEXT), Action::Redraw);
-                        }
-                        if expected != Restore {
-                            assert_eq!(menu.input(&frame, NEXT), Action::None);
-                        }
-                        menu.present(&mut frame, |_| Ok(())).unwrap();
-                    }
-                    assert_eq!(
-                        menu.input(&frame, if keys { SELECT } else { tap(y) }),
-                        Action::Redraw
-                    );
-                    assert_eq!(menu.input(&frame, tap(544)), Action::None);
-                    menu.present(&mut frame, |_| Ok(())).unwrap();
-                    if keys {
-                        assert_eq!(menu.input(&frame, NEXT), Action::Redraw);
-                        assert_eq!(menu.input(&frame, NEXT), Action::None);
-                        menu.present(&mut frame, |_| Ok(())).unwrap();
-                    }
-                    let confirm = if keys { SELECT } else { tap(544) };
-                    assert_eq!(menu.input(&frame, confirm), Action::Confirm(expected));
-                    assert_eq!(menu.input(&frame, confirm), Action::None);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn shared_list_boundaries_and_repeated_taps_are_safe() {
-        let mut frame = frame();
-        for (result, count) in [(Ahead, 4), (Missing, 3)] {
-            let mut menu = Menu::new(result, Publish);
-            menu.present(&mut frame, |_| Ok(())).unwrap();
-            for rows in [count, 6] {
-                for x in [0, 71, 408, 479, u16::MAX] {
-                    assert_eq!(
-                        menu.input(&frame, Event::Touch(Gesture::Tap(x, 544))),
-                        Action::None
-                    );
-                }
-                assert_eq!(
-                    menu.input(&frame, Event::Touch(Gesture::Hold(240, 544))),
-                    Action::None
-                );
-                assert_eq!(menu.input(&frame, Event::Poll), Action::None);
-                if rows == count {
-                    let y = if count == 4 { 496 } else { 472 };
-                    assert_eq!(menu.input(&frame, tap(y)), Action::Redraw);
-                    menu.present(&mut frame, |_| Ok(())).unwrap();
-                }
-            }
-            for y in 0..800 {
-                if touch::list_row(&frame, count, 240, y).is_some_and(|row| row >= 2) {
-                    assert!(!matches!(menu.input(&frame, tap(y)), Action::Confirm(_)));
-                }
-            }
-            assert_eq!(menu.input(&frame, NEXT), Action::Redraw);
-            assert_eq!(menu.input(&frame, BACK), Action::Keep);
-        }
-    }
-
-    #[test]
-    fn confirmation_warnings_fit_and_set_now_requires_explicit_time_consent() {
-        use sinopia_core::{TextReader, TextStyle};
-        // draw_list gives a row 12 units of 24 px, with a 30 px font.
-        let line = Frame::with_format(292, 48, PixelFormat::Mono1, 1776).unwrap();
-        let style = TextStyle {
-            font_size: 30,
-            margin: 2,
-            line_gap: 48,
-        };
-        for result in [Ahead, Behind, Missing] {
-            let menu = Menu::new(result, Publish);
-            for action in [Restore, Publish, SetNow] {
-                if result == Missing && action == Restore {
-                    continue;
-                }
-                let (title, rows) = menu.confirmation(action);
-                for label in core::iter::once(title).chain(rows) {
-                    assert!(
-                        TextReader::new(label, UI_FONT, &line, style)
-                            .unwrap()
-                            .is_last(),
-                        "{label}"
-                    );
-                }
-                assert_eq!(rows[4], "Cancel");
-                assert_eq!(rows.contains(&"Use current time?"), action == SetNow);
-                if action == SetNow {
-                    assert_eq!(rows[5], "Set BookOrbit now");
-                    assert!(rows.contains(&"Reading time unknown."));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn rejected_panel_refresh_cannot_arm_a_send() {
-        let mut frame = frame();
-        let mut menu = Menu::new(Ahead, SetNow);
-        menu.present(&mut frame, |_| Ok(())).unwrap();
-        assert_eq!(menu.input(&frame, tap(496)), Action::Redraw);
-        assert!(
-            menu.present(&mut frame, |_| Err(std::io::Error::other("panel")))
-                .is_err()
-        );
-        assert_eq!(menu.input(&frame, tap(544)), Action::None);
-        assert_eq!(menu.input(&frame, NEXT), Action::Redraw);
-        assert_eq!(menu.input(&frame, SELECT), Action::None);
-        assert_eq!(menu.input(&frame, BACK), Action::Keep);
-    }
-
-    #[test]
-    fn failed_draw_or_ineligible_review_cannot_authorize_a_transfer() {
-        let mut frame = frame();
-        for (result, upload) in [
-            (Outcome::Unmapped, Publish),
-            (Outcome::Same, SetNow),
-            (Ahead, Restore),
-        ] {
-            let mut menu = Menu::new(result, upload);
-            menu.present(&mut frame, |_| Ok(())).unwrap();
-            assert_eq!(menu.input(&frame, tap(496)), Action::None);
-            assert_eq!(menu.input(&frame, NEXT), Action::None);
-            assert_eq!(menu.input(&frame, SELECT), Action::Keep);
-        }
-        let mut menu = Menu::new(Ahead, Publish);
-        menu.present(&mut frame, |_| Ok(())).unwrap();
-        assert_eq!(menu.input(&frame, tap(496)), Action::Redraw);
-        menu.present(&mut frame, |_| Ok(())).unwrap();
-        assert_eq!(menu.input(&frame, NEXT), Action::Redraw);
-        let mut wrong = Frame::with_format(800, 480, PixelFormat::Mono1, 48000).unwrap();
-        assert!(menu.present(&mut wrong, |_| Ok(())).is_err());
-        assert_eq!(menu.input(&frame, tap(544)), Action::None);
-        assert_eq!(menu.input(&frame, SELECT), Action::None);
-        assert_eq!(menu.input(&frame, BACK), Action::Keep);
-    }
-}
+mod tests;

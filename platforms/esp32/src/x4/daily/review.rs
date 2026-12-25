@@ -1,7 +1,9 @@
 //! The host owns the single in-flight request. No credentials, remote
 //! pointers or server text are included in a result.
-use super::{Button, Event, Frame, Gesture, Path, Result, UI_FONT, connect, draw_list, touch};
+use super::{Button, Event, Frame, Gesture, Path, Result, UI_FONT, connect};
+pub(super) mod screen;
 use alloc::boxed::Box;
+use screen::{Screen, Target};
 use sinopia_core::{BookId, ReadingPosition};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -107,6 +109,11 @@ pub trait Reviewer {
     fn upload(&self) -> Option<Transfer> {
         None
     }
+    /// Local book excerpts for the held comparison, in reader, server
+    /// order. Never supply server response text or credentials here.
+    fn passages(&self) -> Option<(&str, Option<&str>)> {
+        None
+    }
     fn confirm(
         &mut self,
         action: Transfer,
@@ -170,16 +177,15 @@ impl Pending {
     }
 
     pub fn draw(&self, frame: &mut Frame) -> Result<()> {
-        let title = match self.confirmed {
-            None => "Checking…",
-            Some(Transfer::Restore) => "Restoring…",
-            Some(Transfer::Publish | Transfer::SetNow) => "Sending…",
+        let (title, detail) = match self.confirmed {
+            None => ("Checking…", "This may take a minute."),
+            Some(Transfer::Restore) => ("Updating this reader…", "Checking the server position."),
+            Some(Transfer::Publish | Transfer::SetNow) => (
+                "Updating the server…",
+                "Checking that your position is saved.",
+            ),
         };
-        // draw_list only clears its own bounds. Erase any larger
-        // confirmation dialog or private approval link first.
-        frame.clear();
-        draw_list(frame, UI_FONT, title, &["Please wait", "Cancel"], 1)?;
-        Ok(())
+        status(frame, title, detail, "Cancel")
     }
 
     pub fn should_cancel(&self, frame: &Frame, event: Event) -> bool {
@@ -209,45 +215,55 @@ impl Pending {
     }
 }
 
+fn status(frame: &mut Frame, title: &str, detail: &str, button: &str) -> Result<()> {
+    let mut page = Screen::new(frame, "KOReader Sync")?;
+    page.center(270, 35, title)?;
+    page.center(335, 24, detail)?;
+    page.button(Target::Dismiss, button, true)
+}
+
 pub(super) fn notice(frame: &mut Frame, result: Outcome) -> Result<()> {
     use Outcome::*;
     let (title, detail) = match result {
-        Restore(_) => ("Restore failed", "Check book"),
-        Published => ("Progress sent", "Server verified"),
-        Changed => ("Check again", "Progress changed"),
-        Unverified => ("Send uncertain", "Check again"),
-        SaveFailed => ("Restore failed", "Check SD card"),
-        WifiOk => ("Wi-Fi test", "Address obtained"),
-        Same => ("KOReader Sync", "Same passage"),
-        Ahead => ("KOReader Sync", "Server is ahead"),
-        Behind => ("KOReader Sync", "Reader is ahead"),
-        Missing => ("KOReader Sync", "No remote save"),
-        Unmapped => ("KOReader Sync", "No exact match"),
-        NoBook => ("Check failed", "Check EPUB"),
-        Credentials => ("Sign-in failed", "Check login"),
-        Clock => ("Time sync failed", "Try again later"),
-        Peer => ("No match", "Check server"),
-        Identity => ("Tailscale", "Storage error"),
-        TailnetLogin => ("Tailscale", "Sign-in failed"),
-        Tunnel => ("Tailscale", "Route failed"),
-        SecureConnection => ("HTTPS failed", "Check server"),
-        Certificate => ("HTTPS failed", "Untrusted server"),
-        Transfer => ("Check failed", "Transfer failed"),
-        Disconnect => ("Tailscale", "Restart reader"),
-        Unavailable => ("No connection", "Check network"),
-        Timeout => ("Timed out", "Try again later"),
-        InvalidReply => ("Check failed", "Invalid response"),
-        Busy => ("Check failed", "Reader busy"),
+        Restore(_) => ("Couldn’t open position", "Check the book on this reader."),
+        Published => ("Position saved", "The server confirmed your position."),
+        Changed => ("Position changed", "Check again before syncing."),
+        Unverified => ("Save not confirmed", "Check progress before trying again."),
+        SaveFailed => ("Couldn’t save position", "Check the SD card."),
+        WifiOk => ("Wi-Fi connected", "Ready to check progress."),
+        Same => ("Already in sync", "Both positions match."),
+        Ahead => ("The server is ahead", "Your position here is unchanged."),
+        Behind => ("This reader is ahead", "Your position here is unchanged."),
+        Missing => ("No server position", "This book has no save on the server."),
+        Unmapped => ("No matching passage", "Check both copies of this book."),
+        NoBook => ("Book unavailable", "Check the book on this reader."),
+        Credentials => ("Sign-in failed", "Check your username and password."),
+        Clock => ("Time sync failed", "Check your connection and try again."),
+        Peer => ("Server not found", "Check the Tailscale server name."),
+        Identity => (
+            "Tailscale sign-in failed",
+            "Couldn’t save the device identity.",
+        ),
+        TailnetLogin => ("Tailscale sign-in failed", "Try signing in again."),
+        Tunnel => ("Tailscale unavailable", "Couldn’t reach the server."),
+        SecureConnection => ("Connection failed", "Couldn’t connect securely."),
+        Certificate => ("Untrusted certificate", "Check the server address."),
+        Transfer => ("Sync failed", "Check the server and try again."),
+        Disconnect => ("Tailscale is still running", "Restart this reader."),
+        Unavailable => ("Connection failed", "Check Wi-Fi and the server address."),
+        Timeout => ("Connection timed out", "Check your network and try again."),
+        InvalidReply => ("Unexpected response", "Check your sync settings."),
+        Busy => ("Reader busy", "Try again in a moment."),
     };
-    frame.clear();
-    draw_list(frame, UI_FONT, title, &[detail, "Resume reading"], 1)?;
-    Ok(())
+    status(frame, title, detail, "Resume reading")
 }
 
 pub(super) fn dismiss(frame: &Frame, event: Event) -> bool {
     match event {
         Event::Button(Button::Middle | Button::HoldMiddle) => true,
-        Event::Touch(Gesture::Tap(x, y)) => touch::list_row(frame, 2, x, y) == Some(1),
+        Event::Touch(Gesture::Tap(x, y)) => {
+            screen::portrait(frame) && Target::Dismiss.contains(x, y)
+        }
         _ => false,
     }
 }

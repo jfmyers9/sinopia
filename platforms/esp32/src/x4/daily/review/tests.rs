@@ -239,7 +239,7 @@ fn rejected_approval_choice_or_wait_releases_the_job_or_offer() {
                 _ => {
                     worker.outcome = Some(Outcome::Behind);
                     send(reader, panel, worker, POLL);
-                    send(reader, panel, worker, tap(496));
+                    send(reader, panel, worker, tap(624));
                     tap(544)
                 }
             };
@@ -254,4 +254,70 @@ fn rejected_approval_choice_or_wait_releases_the_job_or_offer() {
             assert!(reader.reading());
         }
     });
+}
+
+#[test]
+fn status_copy_fits_and_only_the_visible_button_dismisses() {
+    use Outcome::*;
+    let mut frame = Frame::with_format(480, 800, sinopia_core::PixelFormat::Mono1, 48000).unwrap();
+    for result in [
+        WifiOk,
+        Restore(ReadingPosition {
+            chapter: None,
+            byte_offset: 0,
+        }),
+        Published,
+        Changed,
+        Unverified,
+        SaveFailed,
+        Same,
+        Ahead,
+        Behind,
+        Missing,
+        Unmapped,
+        NoBook,
+        Credentials,
+        Clock,
+        Peer,
+        TailnetLogin,
+        Tunnel,
+        SecureConnection,
+        Certificate,
+        Transfer,
+        Disconnect,
+        Identity,
+        Unavailable,
+        Timeout,
+        InvalidReply,
+        Busy,
+    ] {
+        notice(&mut frame, result).unwrap_or_else(|e| panic!("{result:?} {e}"));
+    }
+    for action in [
+        None,
+        Some(super::Transfer::Restore),
+        Some(super::Transfer::Publish),
+        Some(super::Transfer::SetNow),
+    ] {
+        let job = Pending::new(action, Event::Button(Button::Middle));
+        job.draw(&mut frame).unwrap();
+        assert!(!job.should_cancel(&frame, Event::Button(Button::Middle)));
+        assert!(job.should_cancel(&frame, Event::Button(Button::HoldMiddle)));
+        for (x, y, inside) in [
+            (240, 448, true),
+            (72, 424, true),
+            (407, 471, true),
+            (71, 448, false),
+            (408, 448, false),
+            (240, 423, false),
+            (240, 472, false),
+            (240, 544, false),
+            (240, 270, false),
+        ] {
+            assert_eq!(
+                job.should_cancel(&frame, Event::Touch(Gesture::Tap(x, y))),
+                inside
+            );
+        }
+    }
 }
