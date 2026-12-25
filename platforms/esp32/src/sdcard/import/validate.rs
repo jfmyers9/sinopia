@@ -16,6 +16,7 @@ const PAGE_LIMIT: usize = 16_384;
 
 struct Source<'a> {
     probe: Probe<'a>,
+    length: u64,
     check: &'a dyn Fn() -> io::Result<()>,
     failed: &'a Cell<Option<ErrorKind>>,
 }
@@ -24,7 +25,7 @@ impl ReadAt for Source<'_> {
     type Error = io::Error;
 
     fn size(&self) -> io::Result<u64> {
-        self.probe.size()
+        Ok(self.length)
     }
 
     fn read_exact_at(&self, at: u64, buf: &mut [u8]) -> io::Result<()> {
@@ -32,6 +33,12 @@ impl ReadAt for Source<'_> {
         // cancellation or failed card read must still abort publication.
         if let Some(kind) = self.failed.get() {
             return Err(kind.into());
+        }
+        // A seek past EOF on a writable FatFs handle can extend the file.
+        // Never seek outside the synced response, even for malformed ZIPs.
+        if at > self.length || buf.len() as u64 > self.length - at {
+            self.failed.set(Some(ErrorKind::InvalidData));
+            return Err(ErrorKind::InvalidData.into());
         }
         (self.check)()
             .and_then(|()| self.probe.read_exact_at(at, buf))
@@ -43,8 +50,10 @@ pub(super) fn book(file: &File, check: &dyn Fn() -> io::Result<()>) -> io::Resul
     let remaining = Cell::new(Some(READ_BUDGET));
     let failed = Cell::new(None);
     let source = Source {
+        length: file.metadata()?.len(),
         probe: Probe {
-            file: ReadSeekReader::new(file.try_clone()?),
+            // ESP-IDF FAT has no dup. Borrow the one seekable staging handle.
+            file: ReadSeekReader::new(file),
             remaining: &remaining,
         },
         check,

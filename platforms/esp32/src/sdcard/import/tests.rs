@@ -195,6 +195,17 @@ fn damaged_later_spine_item_fails_even_with_valid_first_page() {
     for body in [b"error".as_slice(), &EPUB[..100], &bytes] {
         let err = stage(&card.0, body, None, MAX_BYTES, || false).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidData);
+        #[cfg(feature = "catalog")]
+        {
+            let mut download = Download::start(&card.0).unwrap();
+            download.append(body).unwrap();
+            let err = download.finish(|| false).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::InvalidData);
+            assert_eq!(
+                fs::read_dir(card.0.join("Sinopia/Books")).unwrap().count(),
+                0
+            );
+        }
     }
     assert_eq!(fs::read_dir(card.0.join("Books")).unwrap().count(), 0);
 }
@@ -204,8 +215,8 @@ fn fat_rename_checks_the_final_path_and_keeps_completed_bytes() {
     let card = card();
     let books = card.0.join("Books");
     let mut pending = Pending::create(&books).unwrap();
-    pending.file.write_all(EPUB).unwrap();
-    pending.file.sync_all().unwrap();
+    pending.file_mut().write_all(EPUB).unwrap();
+    pending.file_mut().sync_all().unwrap();
     let occupied = books.join("taken.epub");
     fs::write(&occupied, b"preserve").unwrap();
     assert_eq!(
@@ -237,7 +248,7 @@ fn redirected_root_books_marker_and_replaced_staging_are_rejected() {
     fs::remove_file(&marker).unwrap();
     fs::rename(&other, &marker).unwrap();
     let books = card.0.join("Books");
-    let pending = Pending::create(&books).unwrap();
+    let mut pending = Pending::create(&books).unwrap();
     fs::remove_file(&pending.path).unwrap();
     fs::write(&pending.path, b"replacement").unwrap();
     assert!(pending.publish(&books.join("book.epub")).is_err());
@@ -251,3 +262,6 @@ fn redirected_root_books_marker_and_replaced_staging_are_rejected() {
     assert!(import(&card).is_err());
     assert_eq!(fs::read_dir(other).unwrap().count(), 1);
 }
+
+#[cfg(feature = "catalog")]
+mod catalog;
