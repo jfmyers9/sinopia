@@ -492,9 +492,15 @@ impl<'a> TextReader<'a> {
     /// decompression. The caller must separately bound decoded pixels.
     /// Plain text and eager EPUBs have no backing archive and return None.
     pub fn cover_jpeg(&self, max_bytes: usize) -> Option<Vec<u8>> {
+        self.try_cover_jpeg(max_bytes).ok()
+    }
+
+    /// As `cover_jpeg`, with a fixed diagnostic code on failure. The
+    /// code never contains publication text, a path or an I/O message.
+    pub fn try_cover_jpeg(&self, max_bytes: usize) -> Result<Vec<u8>, &'static str> {
         match &self.source {
             Source::Stream(book, _) => book.cover_jpeg(max_bytes),
-            _ => None,
+            _ => Err("absent"),
         }
     }
 

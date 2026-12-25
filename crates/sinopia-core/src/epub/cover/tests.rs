@@ -44,11 +44,27 @@ fn archive(
     deflate: bool,
     encrypted: &str,
 ) -> (Vec<u8>, Range<usize>) {
+    with_wrapper(meta, manifest, art, deflate, encrypted, "", "")
+}
+
+fn with_wrapper(
+    meta: &str,
+    manifest: &str,
+    art: &[u8],
+    deflate: bool,
+    encrypted: &str,
+    guide: &str,
+    doc: &str,
+) -> (Vec<u8>, Range<usize>) {
     let opf = format!("<package><metadata><creator>A &amp; B</creator>{meta}</metadata>
         <manifest>{manifest}<item id='c' media-type='application/xhtml+xml' href='chapter.xhtml'/></manifest>
-        <spine><itemref idref='c'/></spine></package>");
+        <spine><itemref idref='c'/></spine>{guide}</package>");
     let chapter = format!("<html><body><p>{}</p></body></html>", "sea ".repeat(1024));
-    let encryption = format!("<encryption><CipherReference URI='{encrypted}'/></encryption>");
+    let encryption = if encrypted.is_empty() {
+        String::from("<encryption/>")
+    } else {
+        format!("<encryption><CipherReference URI='{encrypted}'/></encryption>")
+    };
     let mut file = Vec::new();
     let mut directory = Vec::new();
     let mut payload = 0..0;
@@ -59,9 +75,10 @@ fn archive(
         ("META-INF/encryption.xml", encryption.as_bytes()),
         ("OPS/pkg/chapter.xhtml", chapter.as_bytes()),
     ];
-    for (name, source) in entries {
+    let wrapper = (!doc.is_empty()).then_some(("OPS/pkg/cover.xhtml", doc.as_bytes()));
+    for (name, source) in entries.into_iter().chain(wrapper) {
         let offset = file.len();
-        let compress = deflate && name == IMAGE;
+        let compress = deflate && (name == IMAGE || name == "OPS/pkg/cover.xhtml");
         let packed;
         let data = if compress {
             packed = miniz_oxide::deflate::compress_to_vec(source, 6);
@@ -90,7 +107,11 @@ fn archive(
     let start = file.len();
     file.extend_from_slice(&directory);
     file.extend_from_slice(b"PK\x05\x06\0\0\0\0");
-    file.extend((entries.len() as u16).to_le_bytes().repeat(2));
+    file.extend(
+        ((entries.len() + usize::from(wrapper.is_some())) as u16)
+            .to_le_bytes()
+            .repeat(2),
+    );
     file.extend((directory.len() as u32).to_le_bytes());
     file.extend((start as u32).to_le_bytes());
     file.extend([0; 2]);
@@ -168,7 +189,7 @@ fn bad_or_ambiguous_art_is_optional() {
     let image = jpeg();
     let broken = |bytes: &[u8]| {
         let book = Publication::open(bytes).unwrap();
-        assert_eq!(book.cover_jpeg(image.len()), None);
+        assert!(book.cover_jpeg(image.len()).is_err());
         assert!(book.open_chapter(0).unwrap().is_some());
     };
     for (meta, item) in [
@@ -220,7 +241,7 @@ fn reading_paths_keep_priority_under_the_package_string_cap() {
         };
         let book = Publication::with_limits(bytes.as_slice(), limits).unwrap();
         assert!(book.open_chapter(0).unwrap().is_some());
-        assert_eq!(book.cover_jpeg(65536).is_some(), extra == IMAGE.len());
+        assert_eq!(book.cover_jpeg(65536).is_ok(), extra == IMAGE.len());
     }
 }
 
@@ -236,4 +257,137 @@ fn eager_books_and_plain_text_have_no_backing_art() {
     let plain = TextReader::new("text", FONT, &frame, style).unwrap();
     assert_eq!(plain.author(), None);
     assert_eq!(plain.cover_jpeg(65536), None);
+}
+
+#[test]
+fn declared_and_guide_wrappers_require_one_local_manifest_jpeg_and_are_lazy() {
+    let image = jpeg();
+    let manifest =
+        format!("{ITEM}<item id='page' href='cover.xhtml' media-type='application/xhtml+xml'/>");
+    let guide = "<guide><reference type='cover' href='cover.xhtml#top'/></guide>";
+    let legacy = "<meta name='cover' content='page'/>";
+    let local = "<html><body><img src='../art/a%20b.jpg'/></body></html>";
+    for (meta, hint, html, encrypted, expected) in [
+        ("", guide, local, "", Ok(())),
+        (legacy, "", local, "", Ok(())),
+        (
+            legacy,
+            "",
+            "<html><svg><image href='../art/a%20b.jpg'/></svg></html>",
+            "",
+            Ok(()),
+        ),
+        (
+            legacy,
+            "",
+            "<img src='https://private.test/cover.jpg'/>",
+            "",
+            Err("wrapper"),
+        ),
+        (legacy, "", "<img src='missing.jpg'/>", "", Err("wrapper")),
+        (
+            legacy,
+            "",
+            "<html><img src='../art/a%20b.jpg'/><img src='other.jpg'/></html>",
+            "",
+            Err("wrapper"),
+        ),
+        (legacy, "", local, "OPS/pkg/cover.xhtml", Err("encrypted")),
+        (legacy, "", local, "OPS/art/a%20b.jpg", Err("encrypted")),
+        (legacy, "", &" ".repeat(8193), "", Err("limit")),
+    ] {
+        let (bytes, range) = with_wrapper(meta, &manifest, &image, true, encrypted, hint, html);
+        let read = Cell::new(0);
+        let trace = Trace {
+            bytes: &bytes,
+            range,
+            read: &read,
+        };
+        let book = Publication::with_limits(trace, EpubLimits::embedded()).unwrap();
+        assert_eq!(read.get(), 0);
+        assert_eq!(
+            book.cover_jpeg(image.len())
+                .map(|jpeg| assert_eq!(jpeg, image)),
+            expected
+        );
+        assert_eq!(read.get() != 0, expected.is_ok());
+        assert!(book.open_chapter(0).unwrap().is_some());
+    }
+    let bytes = with_wrapper(legacy, &manifest, &image, true, "", "", local).0;
+    let limits = EpubLimits {
+        collected_chapter_bytes: local.len() - 1,
+        ..EpubLimits::embedded()
+    };
+    let book = Publication::with_limits(bytes.as_slice(), limits).unwrap();
+    assert_eq!(book.cover_jpeg(image.len()), Err("limit"));
+    let multiple = format!("{manifest}<item id='other' media-type='image/jpeg' href='other.jpg'/>");
+    let bytes = with_wrapper(legacy, &multiple, &image, false, "font.ttf", "", local).0;
+    assert_eq!(
+        Publication::open(bytes.as_slice())
+            .unwrap()
+            .cover_jpeg(image.len()),
+        Err("wrapper")
+    );
+}
+
+#[test]
+fn diagnostics_never_include_paths_or_metadata_and_legacy_aliases_work() {
+    let image = jpeg();
+    let code = |meta: &str, item: &str, art: &[u8], limit: usize| {
+        let bytes = fixture(meta, item, art, false).0;
+        let book = Publication::open(bytes.as_slice()).unwrap();
+        let frame = Frame::new(240, 320, 76800).unwrap();
+        let reader =
+            TextReader::from_publication(Rc::new(book), 0, FONT, &frame, TextStyle::new(20))
+                .unwrap();
+        let anchor = reader.position();
+        let result = reader.try_cover_jpeg(limit);
+        assert_eq!(reader.position(), anchor);
+        assert_eq!(result.as_ref().ok(), reader.cover_jpeg(limit).as_ref());
+        result.map(|bytes| assert_eq!(bytes, image))
+    };
+    let max = image.len();
+    for media in ["image/jpg", "IMAGE/JPEG", "image/pjpeg"] {
+        assert_eq!(
+            code(
+                "<meta name='cover' content=' art '/>",
+                &ITEM.replace("image/jpeg", media),
+                &image,
+                max
+            ),
+            Ok(())
+        );
+    }
+    assert_eq!(code("", ITEM, &image, max), Err("absent"));
+    assert_eq!(
+        code("<meta name='cover' content='other'/>", MODERN, &image, max),
+        Err("conflict")
+    );
+    assert_eq!(
+        code(
+            LEGACY,
+            &ITEM.replace("image/jpeg", "image/png"),
+            &image,
+            max
+        ),
+        Err("png")
+    );
+    assert_eq!(code("", MODERN, b"\x89PNG\r\n\x1a\n", max), Err("png"));
+    assert_eq!(code("", MODERN, &image, max - 1), Err("limit"));
+    assert_eq!(
+        code(
+            "",
+            &MODERN.replace("a%20b.jpg", "private-name.jpg"),
+            &image,
+            max
+        ),
+        Err("read")
+    );
+    assert_eq!(code(LEGACY, "", &image, max), Err("metadata"));
+    let (mut bytes, range) = fixture(LEGACY, ITEM, &image, false);
+    bytes[range.start + 12] ^= 1;
+    assert_eq!(
+        Publication::open(bytes.as_slice()).unwrap().cover_jpeg(max),
+        Err("read")
+    );
 }
