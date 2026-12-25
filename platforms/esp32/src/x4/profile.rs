@@ -1,7 +1,9 @@
 //! Opt-in X4 setup defaults. The caller owns consent and must still verify
-//! the destination on every connection. These plaintext fields are hints.
+//! the destination on every connection. Version 1 contains public fields.
+//! Version 2 adds both passwords with reversible, device-specific masking.
 //! CRC-32 detects card damage, not tampering. Never serialize a whole form.
-use alloc::string::String;
+use super::connect::Form;
+use alloc::{string::String, vec::Vec};
 use core::fmt::Write as _;
 use std::{
     fs::{self, File},
@@ -12,17 +14,40 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-pub(super) struct Profile {
+struct Profile {
     pub ssid: String,
     pub origin: String,
     pub user: String,
     pub bookorbit: bool,
+    passwords: Option<Passwords>,
 }
 
 // One FAT 8.3 stem reserved for this record. The normal 64-byte FAT helper
 // cannot fit all four fields in one atomic update.
 const FILE: &str = "x4sync.txt";
 const MAX: usize = 512;
+const HEADER: &[u8] = b"x4sync2\0";
+// Header, provider, five separators, bounded ASCII fields and CRC.
+const FULL_MAX: usize = HEADER.len() + 1 + 5 + 1023 + 4;
+
+// Like CrossPoint, hide values from a casual glance at a card. The device
+// address is public. Anyone with the card should be considered able to
+// read or modify these fields. Never use this for a Tailscale identity.
+fn mask(body: &mut [u8], device: [u8; 6]) {
+    let pattern = crc32fast::hash(&device).to_le_bytes();
+    for (byte, part) in body.iter_mut().zip(pattern.iter().cycle()) {
+        *byte ^= part | 0x80;
+    }
+}
+
+struct Passwords([String; 2]);
+impl Drop for Passwords {
+    fn drop(&mut self) {
+        for password in &mut self.0 {
+            core::mem::take(password).into_bytes().fill(0);
+        }
+    }
+}
 
 fn valid_origin(origin: &str) -> bool {
     if origin.len() > 160 {
@@ -100,20 +125,65 @@ fn record(root: &Path, writing: bool) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-fn read(path: &Path) -> io::Result<Option<Profile>> {
+fn read(path: &Path, device: Option<[u8; 6]>) -> io::Result<Option<Profile>> {
     if !inspect(path, false, false)? {
         return Ok(None);
     }
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
-    if len > MAX as u64 {
+    if len > FULL_MAX as u64 {
         return Ok(None);
     }
-    let mut buf = [0; MAX];
+    let mut buf = [0; FULL_MAX];
     let bytes = &mut buf[..len as usize];
     file.read_exact(bytes)?;
-    let Some((ssid, origin, user, bookorbit)) = decode(bytes) else {
-        return Ok(None);
+    let result = parse(bytes, device);
+    bytes.fill(0);
+    result
+}
+
+fn decode_saved(data: &[u8]) -> Option<(&str, &str, &str, bool, &str, &str)> {
+    let mut fields = core::str::from_utf8(data).ok()?.split('\n');
+    let provider = match fields.next()? {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    let (ssid, origin, user) = (fields.next()?, fields.next()?, fields.next()?);
+    let (wifi, sync) = (fields.next()?, fields.next()?);
+    (fields.next().is_none()
+        && valid(ssid, origin, user)
+        && (8..=63).contains(&wifi.len())
+        && (1..=512).contains(&sync.len())
+        && wifi
+            .bytes()
+            .chain(sync.bytes())
+            .all(|b| (32..=126).contains(&b)))
+    .then_some((ssid, origin, user, provider, wifi, sync))
+}
+
+fn parse(bytes: &mut [u8], device: Option<[u8; 6]>) -> io::Result<Option<Profile>> {
+    let (ssid, origin, user, bookorbit, secrets) = if bytes.starts_with(HEADER) {
+        let Some(id) = device else {
+            return Err(ErrorKind::Unsupported.into());
+        };
+        let body = &mut bytes[HEADER.len()..];
+        mask(body, id);
+        let Some((data, checksum)) = body.split_last_chunk::<4>() else {
+            return Ok(None);
+        };
+        if crc32fast::hash(data).to_le_bytes() != *checksum {
+            return Ok(None);
+        }
+        let Some((ssid, origin, user, bookorbit, wifi, sync)) = decode_saved(data) else {
+            return Ok(None);
+        };
+        (ssid, origin, user, bookorbit, Some([wifi, sync]))
+    } else {
+        let Some((ssid, origin, user, bookorbit)) = decode(bytes) else {
+            return Ok(None);
+        };
+        (ssid, origin, user, bookorbit, None)
     };
     let copy = |s: &str| -> io::Result<String> {
         let mut value = String::new();
@@ -128,17 +198,90 @@ fn read(path: &Path) -> io::Result<Option<Profile>> {
         origin: copy(origin)?,
         user: copy(user)?,
         bookorbit,
+        passwords: match secrets {
+            Some([wifi, sync]) => Some(Passwords([copy(wifi)?, copy(sync)?])),
+            None => None,
+        },
     }))
+}
+
+#[cfg(test)]
+fn load(root: &Path) -> io::Result<Option<Profile>> {
+    load_for(root, None)
 }
 
 /// Read committed records only. A reset between renames leaves the old
 /// record in .bak. Missing or damaged defaults give an empty form.
-pub(super) fn load(root: &Path) -> io::Result<Option<Profile>> {
+fn load_for(root: &Path, device: Option<[u8; 6]>) -> io::Result<Option<Profile>> {
     let path = record(root, false)?;
-    match read(&path)? {
-        None => read(&path.with_extension("bak")),
+    match read(&path, device)? {
+        None => read(&path.with_extension("bak"), device),
         found => Ok(found),
     }
+}
+
+pub(super) fn restore(root: &Path, form: &mut Form, device: Option<[u8; 6]>) {
+    form.can_save_passwords = device.is_some();
+    match load_for(root, device) {
+        Ok(Some(p)) => {
+            if let Some(Passwords([wifi, sync])) = &p.passwords {
+                form.recall([&p.ssid, wifi, &p.origin, &p.user, sync], p.bookorbit);
+            } else {
+                form.restore(&p.ssid, &p.origin, &p.user, p.bookorbit);
+            }
+        }
+        Err(_) => form.message = Some("Could not read saved setup."),
+        Ok(None) => {}
+    }
+}
+
+pub(super) fn save_form(root: &Path, form: &Form, device: Option<[u8; 6]>) -> io::Result<()> {
+    if !form.remember() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let (ssid, wifi, origin, user, sync) = form.fields();
+    if !form.save_passwords {
+        return save(root, ssid, origin, user, form.bookorbit());
+    }
+    if !valid(ssid, origin, user)
+        || !(8..=63).contains(&wifi.len())
+        || !(1..=512).contains(&sync.len())
+    {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let id = device.ok_or(ErrorKind::Unsupported)?;
+    let path = record(root, true)?;
+    let primary = read(&path, Some(id))?;
+    if primary.as_ref().is_some_and(|p| {
+        p.ssid == ssid
+            && p.origin == origin
+            && p.user == user
+            && p.bookorbit == form.bookorbit()
+            && p.passwords
+                .as_ref()
+                .is_some_and(|v| v.0[0] == wifi && v.0[1] == sync)
+    }) {
+        return cleanup(&path);
+    }
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(FULL_MAX)
+        .map_err(|_| ErrorKind::OutOfMemory)?;
+    bytes.extend_from_slice(HEADER);
+    bytes.push(if form.bookorbit() { b'1' } else { b'0' });
+    for field in [ssid, origin, user, wifi, sync] {
+        bytes.push(b'\n');
+        bytes.extend_from_slice(field.as_bytes());
+    }
+    let crc = crc32fast::hash(&bytes[HEADER.len()..]);
+    bytes.extend_from_slice(&crc.to_le_bytes());
+    mask(&mut bytes[HEADER.len()..], id);
+    publish(root, &path, &bytes, primary.is_some())
+}
+
+fn cleanup(path: &Path) -> io::Result<()> {
+    remove(&path.with_extension("new"))?;
+    remove(&path.with_extension("bak"))
 }
 
 fn remove(path: &Path) -> io::Result<()> {
@@ -150,25 +293,16 @@ fn remove(path: &Path) -> io::Result<()> {
 
 /// Call only when Remember was selected. Sync before rotating the last
 /// valid record. Retire the previous identity once publication succeeds.
-pub(super) fn save(
-    root: &Path,
-    ssid: &str,
-    origin: &str,
-    user: &str,
-    bookorbit: bool,
-) -> io::Result<()> {
+fn save(root: &Path, ssid: &str, origin: &str, user: &str, bookorbit: bool) -> io::Result<()> {
     if !valid(ssid, origin, user) {
         return Err(ErrorKind::InvalidInput.into());
     }
     let path = record(root, true)?;
-    let staged = path.with_extension("new");
-    let backup = path.with_extension("bak");
-    let primary = read(&path)?;
+    let primary = read(&path, None)?;
     if primary.as_ref().is_some_and(|p| {
         p.ssid == ssid && p.origin == origin && p.user == user && p.bookorbit == bookorbit
     }) {
-        remove(&staged)?;
-        return remove(&backup);
+        return cleanup(&path);
     }
     let mut text = String::new();
     text.try_reserve_exact(MAX)
@@ -181,19 +315,33 @@ pub(super) fn save(
     .unwrap();
     let crc = crc32fast::hash(text.as_bytes());
     writeln!(text, "\n{crc:08x}").unwrap();
+    publish(root, &path, text.as_bytes(), primary.is_some())
+}
+
+fn publish(root: &Path, path: &Path, bytes: &[u8], rotate: bool) -> io::Result<()> {
+    let staged = path.with_extension("new");
+    let backup = path.with_extension("bak");
     let dir = root.join("Sinopia");
     if !dir.try_exists()? {
         fs::create_dir(&dir)?;
     }
     let mut file = File::create(&staged)?;
-    file.write_all(text.as_bytes())?;
+    file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    if primary.is_some() {
+    // Verify the staged bytes before retiring a working profile.
+    let mut check = [0; FULL_MAX];
+    let mut file = File::open(&staged)?;
+    file.read_exact(&mut check[..bytes.len()])?;
+    if check[..bytes.len()] != *bytes || file.metadata()?.len() != bytes.len() as u64 {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    drop(file);
+    if rotate {
         remove(&backup)?;
-        fs::rename(&path, &backup)?;
+        fs::rename(path, &backup)?;
     } else {
-        remove(&path)?;
+        remove(path)?;
     }
     fs::rename(staged, path)?;
     remove(&backup)
@@ -203,7 +351,6 @@ pub(super) fn save(
 /// cannot reappear through recovery. Never create a directory on opt-out.
 pub(super) fn forget(root: &Path) -> io::Result<()> {
     let path = record(root, true)?;
-    remove(&path.with_extension("new"))?;
-    remove(&path.with_extension("bak"))?;
+    cleanup(&path)?;
     remove(&path)
 }

@@ -83,6 +83,11 @@ fn target<'a>(origin: &'a str, request: &'a Request) -> Option<Target<'a>> {
     })
 }
 
+#[cfg(not(test))]
+pub(super) fn profile_device() -> Option<[u8; 6]> {
+    idf::profile_device()
+}
+
 fn clock(budget: &Budget<'_>) -> Result<()> {
     budget.stage.set(Stage::Clock);
     backend::ensure_clock(budget)?;

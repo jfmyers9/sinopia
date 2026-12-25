@@ -101,6 +101,17 @@ impl Worker {
 }
 
 impl Reviewer for Worker {
+    fn profile_device(&self) -> Option<[u8; 6]> {
+        #[cfg(test)]
+        {
+            Some([2, 4, 6, 8, 10, 12])
+        }
+        #[cfg(not(test))]
+        {
+            network::profile_device()
+        }
+    }
+
     fn discovery(&self) -> bool {
         true
     }

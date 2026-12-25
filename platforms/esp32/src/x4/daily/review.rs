@@ -1,5 +1,5 @@
 //! The host owns the single in-flight request. No credentials, remote
-//! pointers or server text are included in a result or written to the card.
+//! pointers or server text are included in a result.
 use super::{Button, Event, Frame, Gesture, Path, Result, UI_FONT, connect, draw_list, touch};
 use alloc::boxed::Box;
 use sinopia_core::ReadingPosition;
@@ -29,6 +29,12 @@ pub enum Outcome {
 }
 
 pub trait Reviewer {
+    /// Only a physical reader can offer device-specific obfuscation.
+    /// This identifier is public. It is never a secret or proof of identity.
+    fn profile_device(&self) -> Option<[u8; 6]> {
+        None
+    }
+
     /// Discovery never receives a form, credentials or book handle.
     fn discovery(&self) -> bool {
         false

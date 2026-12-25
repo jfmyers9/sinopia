@@ -169,21 +169,39 @@ fn check_epub(standard: bool) {
     assert_eq!(fs::read(card.0.join("book.epub")).unwrap(), book);
     assert!(!card.0.join("Sinopia/bookorbit.origin").exists());
 
-    // Even a completed job must be discarded if Power wins before Poll.
-    for input in [tap(240, 400), tap(360, 720)] {
+    // A new worker and reader can check again without either password
+    // being typed. The removable card has no literal password fields.
+    let profile = card.0.join("Sinopia/x4sync.txt");
+    let saved = fs::read(&profile).unwrap();
+    assert!(saved.starts_with(b"x4sync2\0"));
+    for field in ["demo", user, "password", "fixture-pass"] {
+        assert!(!saved.windows(field.len()).any(|w| w == field.as_bytes()));
+    }
+    drop(reader);
+    drop(board);
+    let mut board = Board::open();
+    let mut reader = Reader::open(&card.0, &mut board).unwrap();
+    reader.start(&mut panel).unwrap();
+    for input in [tap(240, 400), tap(360, 720), tap(364, 708)] {
         reader.step(&mut panel, input, &mut board).unwrap();
     }
-    let profile = card.0.join("Sinopia/x4sync.txt");
-    let saved = fs::read_to_string(&profile).unwrap();
-    assert!(saved.contains("demo") && saved.contains(user));
-    assert!(!saved.contains("password") && !saved.contains("fixture-pass"));
-    // A reopened profile needs passwords again. Forget it immediately,
-    // keeping the current SSID available for this last Wi-Fi test.
-    reader.step(&mut panel, tap(184, 710), &mut board).unwrap();
-    assert!(!reader.loading());
-    reader.step(&mut panel, tap(70, 590), &mut board).unwrap();
+    assert!(reader.loading() && board.review.review.is_some());
+    let start = Instant::now();
+    while reader.loading() {
+        reader
+            .step(&mut panel, Input::Reader(Event::Poll), &mut board)
+            .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::yield_now();
+    }
+    assert_eq!(panel.0, checksum(&result));
+    assert_eq!(saved, fs::read(&profile).unwrap());
+    for input in [tap(240, 448), tap(240, 400), tap(360, 720), tap(70, 590)] {
+        reader.step(&mut panel, input, &mut board).unwrap();
+    }
     assert!(!profile.exists());
-    enter(&mut reader, &mut panel, &mut board, 1, "password");
+    // Forget removes all persisted copies. The open form remains usable
+    // until closed. Power must discard even a completed Wi-Fi job.
     reader.step(&mut panel, tap(184, 710), &mut board).unwrap();
     assert!(reader.loading() && board.review.review.is_some());
     assert!(reader.step(&mut panel, Input::Sleep, &mut board).unwrap());

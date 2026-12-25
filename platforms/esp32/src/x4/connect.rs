@@ -1,5 +1,5 @@
 //! Read-only KOReader Sync setup. The host handles opt-in profile storage,
-//! discovery, time and network I/O. Passwords belong to this session only.
+//! discovery, time and network I/O. Saving passwords requires a separate, explicit choice.
 use super::Event;
 use crate::waveshare::Button;
 use alloc::vec::Vec;
@@ -79,6 +79,9 @@ pub struct Form {
     standard: bool,
     pub(super) remember: bool,
     pub(super) saved: bool,
+    pub(super) can_save_passwords: bool,
+    pub(super) save_passwords: bool,
+    recalled: [bool; 5],
     tailnet: bool,
     discovery: bool,
     picker: Option<scan::Picker>,
@@ -138,6 +141,7 @@ impl Form {
         let mut next = Self {
             tailnet: self.tailnet,
             discovery: self.discovery,
+            can_save_passwords: self.can_save_passwords,
             standard: !bookorbit,
             remember: true,
             saved: true,
@@ -157,6 +161,35 @@ impl Form {
             }
             bytes.extend_from_slice(text.as_bytes());
         }
+        *self = next;
+        true
+    }
+
+    /// Only a complete, validated profile can supply previously saved passwords.
+    pub(super) fn recall(&mut self, fields: [&str; 5], bookorbit: bool) -> bool {
+        let [ssid, wifi, server, user, sync] = fields;
+        let mut next = Self {
+            tailnet: self.tailnet,
+            discovery: self.discovery,
+            can_save_passwords: self.can_save_passwords,
+            ..Self::default()
+        };
+        if !self.can_save_passwords || !next.restore(ssid, server, user, bookorbit) {
+            return false;
+        }
+        for (i, text) in [(1, wifi), (4, sync)] {
+            if text.len() > LIMIT[i]
+                || !text.bytes().all(|b| (32..=126).contains(&b))
+                || invalid(i, text, self.tailnet).is_some()
+                || next.values[i].0.try_reserve_exact(text.len()).is_err()
+            {
+                return false;
+            }
+            next.values[i].0.extend_from_slice(text.as_bytes());
+            next.recalled[i] = true;
+        }
+        next.save_passwords = true;
+        next.focus = CHECK;
         *self = next;
         true
     }
@@ -247,7 +280,14 @@ impl Form {
             REMEMBER | PROVIDER => {
                 self.focus = index;
                 if index == REMEMBER {
-                    self.remember = !self.remember;
+                    // Legacy profiles only opted in to names. Saving passwords
+                    // always needs a fresh selection on this reader.
+                    if self.can_save_passwords {
+                        self.save_passwords = !self.save_passwords;
+                        self.remember = self.save_passwords;
+                    } else {
+                        self.remember = !self.remember;
+                    }
                 } else {
                     self.standard = !self.standard;
                     if !self.values[4].0.is_empty() {
@@ -285,7 +325,10 @@ impl Form {
             self.message = Some(MEMORY_ERROR);
             return Action::Redraw;
         }
-        draft.0.extend_from_slice(&self.values[index].0);
+        // A saved password can be replaced, never revealed in an editor.
+        if !self.recalled[index] {
+            draft.0.extend_from_slice(&self.values[index].0);
+        }
         if index == ORIGIN && draft.0.is_empty() {
             draft.0.extend_from_slice(PREFIX.as_bytes());
         }
@@ -332,6 +375,7 @@ impl Form {
                     if matches!(self.focus, ORIGIN | 3) && !old.is_empty() && *old != committed.0 {
                         self.values[4].truncate(0);
                     }
+                    self.recalled[self.focus] = false;
                     self.values[self.focus] = committed;
                 }
                 if self.focus + 1 < count {

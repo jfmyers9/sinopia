@@ -177,6 +177,8 @@ impl<'a> Page<'a> {
             self.left(x + 12, y + 19, 20, LABELS[i])?;
             if value.0.is_empty() {
                 self.left(x + 12, y + h - 22, 25, hints[i])?;
+            } else if form.recalled[i] {
+                self.left(x + 12, y + h - 22, 25, "Saved · Tap to replace")?;
             } else if secret(i) {
                 self.left(x + 12, y + h - 22, 25, "••••••••")?;
             } else {
@@ -197,7 +199,15 @@ impl<'a> Page<'a> {
             (
                 REMEMBER,
                 "Remember",
-                if form.remember() { "On" } else { "Off" },
+                if form.save_passwords {
+                    "Passwords"
+                } else if form.can_save_passwords && form.remember() {
+                    "Names only"
+                } else if form.remember() {
+                    "On"
+                } else {
+                    "Off"
+                },
             ),
             (
                 PROVIDER,
@@ -223,7 +233,11 @@ impl<'a> Page<'a> {
             240,
             649,
             20,
-            if form.remember() {
+            if form.save_passwords {
+                "Save both passwords on SD · Not secure"
+            } else if form.can_save_passwords {
+                "Tap Remember to save both passwords."
+            } else if form.remember() {
                 "Save Wi-Fi name, server, user and provider."
             } else {
                 "Remember is off · Passwords are never saved."
@@ -452,7 +466,7 @@ impl<'a> Page<'a> {
             message.unwrap_or(if i == 1 {
                 "Test Wi-Fi keeps these fields open."
             } else {
-                "Passwords are never saved."
+                "Done returns to setup."
             }),
         )
     }

@@ -645,3 +645,35 @@ fn a_changed_server_or_account_requires_a_new_sync_password() {
         assert_eq!(f.focus, 4);
     }
 }
+
+#[test]
+fn recalled_passwords_are_replace_only_and_bound_to_the_original_destination() {
+    let mut f = Form::tailnet();
+    f.can_save_passwords = true;
+    let fields = ["demo", "password", "https://reader", "user", "fixture"];
+    assert!(f.recall(fields, true));
+    f.draw(&mut frame()).unwrap();
+    assert_eq!(f.input(SELECT), Action::Check);
+    for i in [1, 4] {
+        advance(&mut f, tap(190, 138 + 90 * i));
+        assert!(f.edit.as_ref().unwrap().draft.0.is_empty());
+        advance(&mut f, BACK);
+    }
+    assert_eq!(f.fields().1, "password");
+    assert_eq!(f.fields().4, "fixture");
+    for field in [0, 2, 3] {
+        assert!(f.recall(fields, true));
+        type_text(&mut f, field, "x");
+        advance(&mut f, DONE);
+        assert_eq!(f.fields().1.is_empty(), field == 0);
+        assert_eq!(f.fields().4.is_empty(), field != 0);
+    }
+    assert!(f.recall(fields, true));
+    advance(&mut f, tap(350, 590));
+    assert!(f.fields().4.is_empty());
+    assert_eq!(f.fields().1, "password");
+    type_text(&mut f, 4, "new");
+    advance(&mut f, DONE);
+    assert_eq!(f.fields().4, "new");
+    assert!(!f.recalled[4]);
+}

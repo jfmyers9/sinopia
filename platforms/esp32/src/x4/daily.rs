@@ -505,6 +505,7 @@ impl<'a> Reader<'a> {
                         }
                         Err(_) => {
                             form.remember = true;
+                            form.save_passwords = form.can_save_passwords;
                             form.message = Some("Could not forget setup. Check card.");
                         }
                     }
@@ -527,10 +528,8 @@ impl<'a> Reader<'a> {
                     Action::Check => Check::Progress,
                 };
                 if check == Check::Progress && form.remember() {
-                    let (ssid, _, origin, user, _) = form.fields();
-                    if super::profile::save(self.root, ssid, origin, user, form.bookorbit())
-                        .is_err()
-                    {
+                    let device = host.reviewer().and_then(|w| w.profile_device());
+                    if super::profile::save_form(self.root, form, device).is_err() {
                         form.message = Some("Check card or turn off Remember.");
                         return self.redraw(panel);
                     }
@@ -596,9 +595,7 @@ impl<'a> Reader<'a> {
                         } else {
                             connect::Form::default()
                         };
-                        if let Ok(Some(p)) = super::profile::load(self.root) {
-                            form.restore(&p.ssid, &p.origin, &p.user, p.bookorbit);
-                        }
+                        super::profile::restore(self.root, &mut form, worker.profile_device());
                         if worker.discovery() {
                             form.enable_discovery();
                         }

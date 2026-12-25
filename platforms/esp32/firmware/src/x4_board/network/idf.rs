@@ -84,6 +84,13 @@ pub(super) fn ensure_clock(budget: &Budget<'_>) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn profile_device() -> Option<[u8; 6]> {
+    let mut id = [0; 6];
+    // SAFETY: IDF reads the factory address into exactly six writable bytes.
+    ok(unsafe { sys::esp_efuse_mac_get_default(id.as_mut_ptr()) }).ok()?;
+    (id != [0; 6] && id != [255; 6]).then_some(id)
+}
+
 pub(super) fn scan(budget: &Budget<'_>) -> Result<super::Networks> {
     let _guard = EXCLUSIVE.try_lock().map_err(|_| Error::Offline)?;
     super::with_scanner(&mut station::Station::default(), budget)

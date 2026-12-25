@@ -263,3 +263,55 @@ fn redirected_records_and_staging_aliases_cannot_damage_other_files() {
         fs::remove_file(&staged).unwrap();
     }
 }
+
+#[test]
+fn saved_passwords_require_consent_and_survive_a_failed_check_or_torn_write() {
+    use super::super::{Event, connect::Action};
+    use sinopia_core::touch::Gesture;
+    let card = Card::new();
+    let id = Some([2, 3, 4, 5, 6, 7]);
+    let mut f = Form::tailnet();
+    card.save();
+    restore(&card.0, &mut f, id);
+    assert!(f.remember() && !f.save_passwords);
+    assert_eq!(f.fields().1, "");
+    assert_eq!(f.input(Event::Touch(Gesture::Tap(70, 590))), Action::Redraw);
+    assert!(f.save_passwords);
+    assert!(save_form(&card.0, &f, id).is_err());
+    card.check();
+    let wifi = "w".repeat(63);
+    let sync = "s".repeat(512);
+    let user = "u".repeat(256);
+    let host = format!("https://{}.{}.ts.net:65535", "a".repeat(63), "b".repeat(63));
+    let name = "n".repeat(32);
+    assert!(f.recall([&name, &wifi, &host, &user, &sync], false));
+    assert!(save_form(&card.0, &f, None).is_err());
+    save_form(&card.0, &f, id).unwrap();
+    let path = card.file();
+    let bytes = fs::read(&path).unwrap();
+    assert!(bytes.len() <= FULL_MAX);
+    assert!(
+        bytes[HEADER.len()..bytes.len() - 4]
+            .iter()
+            .all(|b| *b >= 128)
+    );
+    let mut other = Form::tailnet();
+    restore(&card.0, &mut other, Some([2, 3, 4, 5, 6, 8]));
+    assert!(!other.remember());
+    assert!(other.fields().1.is_empty() && other.fields().4.is_empty());
+    for n in 0..bytes.len() {
+        let mut truncated = bytes[..n].to_vec();
+        assert!(parse(&mut truncated, id).unwrap().is_none());
+    }
+    fs::rename(&path, path.with_extension("bak")).unwrap();
+    fs::write(&path, &bytes[..100]).unwrap();
+    let mut after = Form::tailnet();
+    restore(&card.0, &mut after, id);
+    assert!(after.save_passwords && !after.bookorbit());
+    assert_eq!(after.fields(), f.fields());
+    save_form(&card.0, &after, id).unwrap();
+    assert_eq!(bytes, fs::read(&path).unwrap());
+    assert!(!path.with_extension("bak").exists());
+    forget(&card.0).unwrap();
+    assert!(load_for(&card.0, id).unwrap().is_none());
+}
