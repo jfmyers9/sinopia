@@ -215,6 +215,11 @@ fn daily_footer_pages_once_and_actions_capture_the_whole_screen() {
         let flags = marks::load(&card.0.join("Sinopia"), book.id.unwrap()).unwrap();
         assert_eq!(flags.favourite, index == 4);
     }
+    // Refresh from Home must retain the browsing focus independently of
+    // the active file, even when they are in different windows.
+    let focused = shelf.selected().unwrap().id;
+    assert!(session.refresh_shelf(&mut frame, &DAILY).unwrap());
+    assert_eq!(session.shelf().unwrap().selected().unwrap().id, focused);
     let before = panel.0;
     touch(&mut session, &mut frame, &mut panel, Tap(400, 764));
     assert_eq!(panel.0, before + 1);

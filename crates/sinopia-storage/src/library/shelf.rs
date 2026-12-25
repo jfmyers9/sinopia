@@ -53,7 +53,9 @@ fn publication(path: &Path) -> io::Result<Publication<'static>> {
 // Replaying the same prefix on rewind keeps file offsets and page counts
 // consistent. Only the specific promoted paths are skipped, never all copies.
 struct ShelfFiles {
-    files: EpubFiles,
+    directories: Arc<[PathBuf]>,
+    next_directory: usize,
+    files: Option<EpubFiles>,
     recent: Option<Arc<Recent>>,
     index: usize,
 }
@@ -62,25 +64,37 @@ impl Iterator for ShelfFiles {
     type Item = io::Result<PathBuf>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let Some(recent) = &self.recent else {
-            return self.files.next();
-        };
-        while let Some(path) = recent.promoted.get(self.index) {
-            self.index += 1;
-            if path.symlink_metadata().is_ok_and(|m| m.is_file()) {
-                return Some(Ok(path.clone()));
+        if let Some(recent) = &self.recent {
+            while let Some(path) = recent.promoted.get(self.index) {
+                self.index += 1;
+                if path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                    return Some(Ok(path.clone()));
+                }
             }
         }
-        self.files
-            .find(|file| !matches!(file, Ok(path) if recent.promoted.contains(path)))
+        loop {
+            if let Some(file) = self.files.as_mut()?.find(|file| {
+                !matches!((&self.recent, file), (Some(recent), Ok(path)) if recent.promoted.contains(path))
+            }) {
+                return Some(file);
+            }
+            // Cross a directory boundary without holding two FAT cursors.
+            self.files = None;
+            let dir = self.directories.get(self.next_directory)?;
+            self.next_directory += 1;
+            match EpubFiles::open(dir) {
+                Ok(files) => self.files = Some(files),
+                Err(error) => return Some(Err(error)),
+            }
+        }
     }
 }
 
 /// One window of up to N files, including copies and unreadable entries.
-/// Identical publications within a window share a row. A copy in another
-/// window still has the same progress key. No global set of paths or IDs.
+/// Copies in the same directory and window share a row. Copies elsewhere
+/// still have the same progress key. No global set of file paths or IDs.
 pub struct EpubShelf<const N: usize> {
-    directory: PathBuf,
+    directories: Arc<[PathBuf]>,
     cursor: Option<Peekable<ShelfFiles>>,
     recent: Option<Arc<Recent>>,
     library: Library<PathBuf>,
@@ -92,7 +106,14 @@ pub struct EpubShelf<const N: usize> {
 impl<const N: usize> EpubShelf<N> {
     /// Locate the current window by filename alone before inspecting metadata.
     pub fn open(directory: &Path, current: Option<&Path>) -> io::Result<Self> {
-        Self::start(directory, current, None)
+        Self::start(Arc::from([directory.to_owned()]), current, None)
+    }
+
+    /// Page across a nonempty, caller-bounded list of distinct directories
+    /// in the supplied order. Keep one directory open and read metadata only
+    /// for the selected window. Rewind and focus lookup replay names alone.
+    pub fn open_folders(directories: Vec<PathBuf>, current: Option<&Path>) -> io::Result<Self> {
+        Self::start(directories.into(), current, None)
     }
 
     /// Promote one file per recent BookId, newest first, then use native
@@ -101,7 +122,11 @@ impl<const N: usize> EpubShelf<N> {
     /// once, one at a time. Reopen to rescan after changes to the directory.
     pub fn open_recent(directory: &Path, state: &Path) -> io::Result<Self> {
         let recent = Recent::resolve(directory, state)?;
-        Self::start(directory, None, Some(Arc::new(recent)))
+        Self::start(
+            Arc::from([directory.to_owned()]),
+            None,
+            Some(Arc::new(recent)),
+        )
     }
 
     /// Call after successful display. Only updates the next open's order.
@@ -114,8 +139,14 @@ impl<const N: usize> EpubShelf<N> {
     }
 
     fn cursor(&self) -> io::Result<Peekable<ShelfFiles>> {
+        let first = self
+            .directories
+            .first()
+            .ok_or(io::ErrorKind::InvalidInput)?;
         Ok(ShelfFiles {
-            files: EpubFiles::open(&self.directory)?,
+            directories: self.directories.clone(),
+            next_directory: 1,
+            files: Some(EpubFiles::open(first)?),
             recent: self.recent.clone(),
             index: 0,
         }
@@ -123,13 +154,13 @@ impl<const N: usize> EpubShelf<N> {
     }
 
     fn start(
-        directory: &Path,
+        directories: Arc<[PathBuf]>,
         current: Option<&Path>,
         recent: Option<Arc<Recent>>,
     ) -> io::Result<Self> {
         assert!(N > 0);
         let mut shelf = Self {
-            directory: directory.to_owned(),
+            directories,
             cursor: None,
             recent,
             library: Library::default(),
@@ -204,10 +235,10 @@ impl<const N: usize> EpubShelf<N> {
     pub fn next_window(&mut self) -> io::Result<Self> {
         if !self.more {
             self.cursor = None;
-            return Self::start(&self.directory, None, self.recent.clone());
+            return Self::start(self.directories.clone(), None, self.recent.clone());
         }
         let mut next = Self {
-            directory: self.directory.clone(),
+            directories: self.directories.clone(),
             cursor: self.cursor.take(),
             recent: self.recent.clone(),
             library: Library::default(),
@@ -240,7 +271,8 @@ impl<const N: usize> EpubShelf<N> {
         };
         let mut files = match self.cursor.take() {
             Some(files) if input == Input::Next => files,
-            _ => {
+            old => {
+                drop(old);
                 let mut files = self.cursor()?;
                 for file in files.by_ref().take(page * N) {
                     file?;
@@ -271,6 +303,16 @@ impl<const N: usize> EpubShelf<N> {
         self.library = Library::default();
         let mut scan = Scan::default();
         for path in paths {
+            // Preserve separate file choices across folders, even when the
+            // same publication now straddles a boundary inside this window.
+            if scan
+                .preview
+                .books
+                .last()
+                .is_some_and(|book: &Book<PathBuf>| book.locations[0].parent() != path.parent())
+            {
+                scan.ids.clear();
+            }
             let name = path.file_name().unwrap().to_string_lossy();
             let filename = name[..name.floor_char_boundary(LABEL_BYTES)].to_owned();
             match publication(&path) {

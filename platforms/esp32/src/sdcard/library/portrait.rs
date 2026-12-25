@@ -4,15 +4,15 @@ use super::{Browser, Card, Current, FONT, Shelf, ShelfLabels};
 use alloc::format;
 use sinopia_core::{
     Frame, Input, TextError,
-    controls::{PortraitLibrary, PortraitRow},
+    controls::{Change, PortraitLibrary, PortraitRow},
 };
 
 impl Browser {
-    fn can_page(&self, shelf: &Shelf, direction: Input) -> bool {
+    fn can_page(shelf: &Shelf, direction: Input) -> bool {
         !shelf.books().is_empty()
             && match direction {
-                Input::Previous => shelf.page_number() > 1 || self.folder > 0,
-                Input::Next => shelf.has_next_page() || self.folder + 1 < self.folders.len(),
+                Input::Previous => shelf.page_number() > 1,
+                Input::Next => shelf.has_next_page(),
             }
     }
 
@@ -23,35 +23,24 @@ impl Browser {
         current: Current<'_>,
         labels: &ShelfLabels,
     ) -> bool {
-        let Some(shelf) = &self.shelf else {
+        let Some(shelf) = &mut self.shelf else {
             return false;
         };
-        if !self.can_page(shelf, direction) {
+        if !Self::can_page(shelf, direction) {
             return false;
         }
-        let previous = (self.folder, shelf.page_number());
+        let previous = shelf.page_number();
         // Advance once from the window edge, never presenting or opening
         // an intervening row. Roll back temporary focus on a failed scan.
-        let result = match direction {
-            Input::Next if !shelf.has_next_page() => self.adjacent(direction),
-            Input::Previous if shelf.page_number() == 1 => self.adjacent(direction),
-            _ => {
-                let shelf = self.shelf.as_mut().unwrap();
-                let focus = shelf.focus();
-                shelf.focus_row(match direction {
-                    Input::Next => shelf.books().len() - 1,
-                    Input::Previous => 0,
-                });
-                let result = shelf.step(direction);
-                if !matches!(result, Ok(true)) {
-                    shelf.focus_row(focus);
-                }
-                result
-            }
-        };
-        if matches!(result, Ok(true)) {
-            self.after_navigation(previous, true, card, current)
+        let focus = shelf.focus();
+        shelf.focus_row(match direction {
+            Input::Next => shelf.books().len() - 1,
+            Input::Previous => 0,
+        });
+        if matches!(shelf.step(direction), Ok(true)) {
+            self.after_navigation(previous, Change::Redraw, card, current)
         } else {
+            shelf.focus_row(focus);
             self.message = Some(labels.scan_error);
             true
         }
@@ -86,11 +75,6 @@ impl Browser {
                 None,
             );
         };
-        let folder = if self.folders.len() > 1 {
-            format!("{}/{}", self.folder + 1, self.folders.len())
-        } else {
-            Default::default()
-        };
         let page = format!("Page {}", shelf.page_number());
         let mut rows = [PortraitRow::default(); super::WINDOW];
         for (i, book) in shelf.books().iter().enumerate() {
@@ -103,15 +87,15 @@ impl Browser {
             };
         }
         PortraitLibrary {
-            folder: &folder,
+            folder: "",
             page: &page,
             hint: if failed_row.is_some() {
                 labels.open_error
             } else {
                 self.message.unwrap_or(labels.browse)
             },
-            previous: self.can_page(shelf, Input::Previous),
-            next: self.can_page(shelf, Input::Next),
+            previous: Self::can_page(shelf, Input::Previous),
+            next: Self::can_page(shelf, Input::Next),
         }
         .draw(
             frame,
@@ -134,13 +118,24 @@ impl super::Session<'_> {
         if !self.library_open() || self.shelf_actions_open() {
             return Ok(false);
         }
+        // A new file can shift later windows. Re-find the focused path even
+        // when the retained reader is in a different folder.
+        let focus = self
+            .shelf()
+            .and_then(Shelf::selected)
+            .and_then(|book| book.locations.first())
+            .cloned();
         // Release the old cursor and five metadata slots before scanning.
         self.browser = None;
         let current = Current {
             path: self.path(),
             id: self.reader().book_id(),
         };
-        let browser = Browser::open(self.card.as_ref(), current);
+        let browser = Browser::open(
+            self.card.as_ref(),
+            current,
+            focus.as_deref().or(current.path),
+        );
         self.browser.insert(browser).render(frame, labels, None)?;
         Ok(true)
     }

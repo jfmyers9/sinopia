@@ -269,6 +269,67 @@ fn bounded_shelf_groups_only_the_visible_copies_and_recovers_a_missing_selection
 }
 
 #[test]
+fn mixed_windows_replay_names_across_empty_folders_and_group_copies_per_folder() {
+    let temp = TempDir::new();
+    let dirs = ["A", "empty", "B", "C"].map(|name| temp.0.join(name));
+    for (dir, count) in dirs.iter().zip([2, 0, 2, 2]) {
+        fs::create_dir(dir).unwrap();
+        for n in 0..count {
+            fs::write(dir.join(format!("{n}.epub")), SAMPLE).unwrap();
+        }
+    }
+    let paths: Vec<_> = dirs.iter().flat_map(|dir| files(dir)).collect();
+    let mut shelf = EpubShelf::<5>::open_folders(dirs.to_vec(), Some(&paths[3])).unwrap();
+    assert_eq!((shelf.page_number(), shelf.focus()), (1, 1));
+    assert_eq!(shelf.books().len(), 3);
+    assert_eq!(shelf.books()[0].locations, paths[..2]);
+    assert_eq!(shelf.books()[1].locations, paths[2..4]);
+    assert_eq!(shelf.books()[2].locations, paths[4..5]);
+
+    // Lookahead only cached a name. The next window sees the revised book.
+    let changed = revision(&paths[5], 1234);
+    let mut next = shelf.next_window().unwrap();
+    assert_eq!(next.selected().unwrap().id, Some(changed));
+    assert_eq!(next.page_number(), 2);
+    assert!(!next.has_next_page());
+    let wrap = next.next_window().unwrap();
+    assert_eq!(wrap.books(), shelf.books());
+    drop(wrap);
+    // A cancelled scan has taken the cursor. Navigation must replay the
+    // same global offset across all folders, including the empty one.
+    assert!(shelf.step(Input::Next).unwrap());
+    assert!(shelf.step(Input::Next).unwrap());
+    assert_eq!(shelf.selected().unwrap().id, Some(changed));
+    assert!(shelf.step(Input::Previous).unwrap());
+    assert_eq!(shelf.selected().unwrap().locations, paths[4..5]);
+}
+
+#[test]
+fn missing_folder_mid_window_preserves_the_previous_page_and_retries_from_its_edge() {
+    let temp = TempDir::new();
+    let primary = temp.0.join("Books");
+    let secondary = temp.0.join("More");
+    fs::create_dir(&primary).unwrap();
+    for i in 0..6 {
+        fs::write(primary.join(format!("{i}.epub")), SAMPLE).unwrap();
+    }
+    // Only the sixth name needs to be known to display page one.
+    let mut shelf = EpubShelf::<5>::open_folders(vec![primary, secondary.clone()], None).unwrap();
+    let page = shelf.selected().unwrap().locations.clone();
+    assert!(shelf.step(Input::Next).is_err());
+    assert_eq!(shelf.page_number(), 1);
+    assert_eq!(shelf.selected().unwrap().locations, page);
+    fs::create_dir(&secondary).unwrap();
+    let last = secondary.join("last.epub");
+    fs::write(&last, SAMPLE).unwrap();
+    assert!(shelf.step(Input::Next).unwrap());
+    assert_eq!(shelf.page_number(), 2);
+    assert_eq!(shelf.books()[1].locations, [last]);
+    assert!(shelf.step(Input::Previous).unwrap());
+    assert_eq!(shelf.selected().unwrap().locations, page);
+}
+
+#[test]
 fn shelf_defers_metadata_until_entry_and_does_not_read_chapters() {
     let temp = TempDir::new();
     let dir = temp.0.join("Books");
