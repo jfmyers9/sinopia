@@ -420,6 +420,27 @@ impl<'a> TextReader<'a> {
         (!title.is_empty()).then_some(title)
     }
 
+    /// Borrow the first creator from the package without additional I/O.
+    pub fn author(&self) -> Option<&str> {
+        let author = match &self.source {
+            Source::Plain(_) => return None,
+            Source::Stream(book, _) => book.author(),
+            Source::Epub(book) => book.author(),
+        }
+        .trim();
+        (!author.is_empty()).then_some(author)
+    }
+
+    /// Read the declared JPEG on demand, up to `max_bytes` after ZIP
+    /// decompression. The caller must separately bound decoded pixels.
+    /// Plain text and eager EPUBs have no backing archive and return None.
+    pub fn cover_jpeg(&self, max_bytes: usize) -> Option<Vec<u8>> {
+        match &self.source {
+            Source::Stream(book, _) => book.cover_jpeg(max_bytes),
+            _ => None,
+        }
+    }
+
     /// Compute the local content key at most once per layout, on demand.
     pub fn book_id(&self) -> BookId {
         *self.id.get_or_init(|| match &self.source {

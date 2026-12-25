@@ -1,6 +1,7 @@
 //! Text-first reflow for EPUB 2/3, independent of filesystems and browser APIs.
 mod archive;
 mod blocks;
+mod cover;
 mod inflate;
 mod limits;
 mod publication;
@@ -79,6 +80,7 @@ pub struct Epub {
     title: String,
     author: String,
     nav: Option<String>,
+    cover: Option<String>,
     text: String,
     chapters: Vec<Chapter>,
     spans: Vec<StyleSpan>,
@@ -90,6 +92,7 @@ impl Epub {
             title: String::new(),
             author: String::new(),
             nav: None,
+            cover: None,
             text: String::new(),
             chapters: Vec::new(),
             spans: Vec::new(),
@@ -110,6 +113,8 @@ impl Epub {
 
     fn parse<R: ReadAt<Error: fmt::Display>>(mut files: Files<'_, R>) -> Result<Self> {
         let (mut book, spine) = Self::metadata(&mut files)?;
+        // The eager reader releases its archive and cannot fetch artwork.
+        book.cover = None;
         for name in spine {
             let start = book.text.len();
             let label = xhtml::append(
@@ -182,9 +187,14 @@ impl Epub {
                 if let Event::Open(tag) = event
                     && tag.name == "CipherReference"
                     && let Some(uri) = tag.attr("URI")
-                    && reading_files.contains(resolve("", uri)?.as_str())
                 {
-                    return Err(EpubError::Encrypted);
+                    let path = resolve("", uri)?;
+                    if reading_files.contains(path.as_str()) {
+                        return Err(EpubError::Encrypted);
+                    }
+                    if book.cover.as_deref() == Some(path.as_str()) {
+                        book.cover = None;
+                    }
                 }
                 Ok(())
             })?;
@@ -241,6 +251,7 @@ impl Epub {
         let mut order = Vec::new();
         let mut field = None;
         let mut layout = String::new();
+        let mut cover = cover::Selection::default();
         parse(&mut |event| {
             match event {
                 Event::Open(tag) => match (tag.parent, tag.name) {
@@ -251,28 +262,33 @@ impl Epub {
                         layout.clear();
                         field = Some("meta")
                     }
+                    ("metadata", "meta") if tag.attr("name") == Some("cover") => {
+                        cover.mark(tag.attr("content"));
+                    }
                     ("manifest", "item") => {
                         if manifest.len() >= limits.manifest_items {
                             return Err(EpubError::Limit);
                         }
                         let id = tag.attr("id").ok_or(EpubError::Package)?;
                         let href = tag.attr("href").ok_or(EpubError::Package)?;
-                        let xhtml = matches!(
-                            tag.attr("media-type"),
-                            Some("application/xhtml+xml" | "text/html")
-                        );
-                        if xhtml
-                            && tag
-                                .attr("properties")
-                                .is_some_and(|p| p.split_ascii_whitespace().any(|v| v == "nav"))
-                        {
+                        let media = tag.attr("media-type");
+                        let xhtml = matches!(media, Some("application/xhtml+xml" | "text/html"));
+                        let jpeg = media.is_some_and(|m| m.eq_ignore_ascii_case("image/jpeg"));
+                        let has = |key| {
+                            tag.attr("properties")
+                                .is_some_and(|p| p.split_ascii_whitespace().any(|v| v == key))
+                        };
+                        if has("cover-image") {
+                            cover.mark(Some(id));
+                        }
+                        if xhtml && has("nav") {
                             self.nav = resolve(path, href).ok();
                             if let Some(nav) = &self.nav {
                                 strings.charge(nav.len())?;
                             }
                         }
                         manifest.try_reserve(1).map_err(|_| EpubError::Limit)?;
-                        manifest.push((strings.copy(id)?, strings.copy(href)?, xhtml));
+                        manifest.push((strings.copy(id)?, strings.copy(href)?, xhtml, jpeg));
                     }
                     ("spine", "itemref") if ALL_REFS || tag.attr("linear") != Some("no") => {
                         if order.len() >= limits.spine_items {
@@ -315,12 +331,23 @@ impl Epub {
             let i = manifest
                 .binary_search_by(|item| item.0.cmp(&id))
                 .map_err(|_| EpubError::Package)?;
-            let (_, href, xhtml) = &manifest[i];
+            let (_, href, xhtml, _) = &manifest[i];
             if *xhtml {
                 let resolved = resolve(path, href)?;
                 strings.charge(resolved.len())?;
                 spine.push(resolved);
             }
+        }
+        // A cover may use only the budget left after all reading paths.
+        if let Some(id) = cover.id()
+            && let Ok(i) = manifest.binary_search_by(|item| item.0.as_str().cmp(id))
+            && let (_, href, _, true) = &manifest[i]
+            && let Ok(name) = resolve(path, href)
+            && strings.charge(name.len()).is_ok()
+            && !spine.contains(&name)
+            && self.nav.as_ref() != Some(&name)
+        {
+            self.cover = Some(name);
         }
         Ok(spine)
     }

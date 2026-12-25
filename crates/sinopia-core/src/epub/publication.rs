@@ -51,6 +51,7 @@ impl Section {
 pub struct Publication<'a> {
     title: String,
     author: String,
+    cover: Option<Resource>,
     spine: Vec<SpineItem>,
     id: BookId,
     pub(super) read_at: Box<PayloadRead<'a>>,
@@ -101,10 +102,17 @@ impl<'a> Publication<'a> {
                 empty: Cell::new(false),
             });
         }
+        // Resolve the ZIP descriptor while the directory is live. A bad
+        // local header disables art without affecting the reading spine.
+        let cover = package
+            .cover
+            .as_deref()
+            .and_then(|path| files.resource(path).ok());
         drop(files);
         Ok(Self {
             title: package.title,
             author: package.author,
+            cover,
             spine,
             id,
             read_at: Box::new(move |at, buf| {
@@ -130,6 +138,9 @@ impl<'a> Publication<'a> {
     }
     pub fn author(&self) -> &str {
         &self.author
+    }
+    pub(crate) fn cover_jpeg(&self, max_bytes: usize) -> Option<Vec<u8>> {
+        super::cover::read(self.cover.as_ref()?, &self.read_at, max_bytes)
     }
     pub fn spine(&self) -> &[SpineItem] {
         &self.spine
@@ -493,6 +504,7 @@ mod streaming_tests {
         Publication {
             title: String::new(),
             author: String::new(),
+            cover: None,
             spine: vec![SpineItem {
                 title: "Chapter 1".into(),
                 resource,
