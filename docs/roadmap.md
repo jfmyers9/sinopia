@@ -35,9 +35,10 @@ build, one Tailscale tunnel across a fresh comparison, at most one PUT and
 a verification GET. Each exchange opens its own verified TLS connection.
 An ambiguous write still requires a fresh manual check.
 
-The firmware now measures each operation independently. The
-[offline results](parity.md#x4-pro-evidence) cover cleanup and memory use
-in specific fixtures. The physical speed and heap targets remain open.
+The [physical trial](parity.md#x4-pro-evidence) confirmed reuse across
+three BookOrbit sends. The median send took 38.83 seconds. A separate
+check still took 24–37 seconds. Measure Tailscale setup first when
+investigating the remaining delay.
 
 Round-specific ownership under `platforms/esp32/` included the following
 assignments. Integration also owned the native TLS allocator setting.
@@ -55,10 +56,26 @@ assignments. Integration also owned the native TLS allocator setting.
 | Web | `tests/conformance/x4_sync*`. Check repeated X4 and Web handoffs with a synthetic peer, including a changed record. |
 | Integration | Worker memory instrumentation, trace analysis, cross-feature review, build and recovery checks, documentation and local main. |
 
-**Next physical check.** Run [repeated check and send pairs](../platforms/esp32/x4-networking.md#remaining-physical-measurements)
-on a test book, compare elapsed time and heap headroom with round 29,
-then check sleep and offline reading after an interrupted transfer.
-Use a second client to verify the saved passage before expanding the trial.
+**Next physical check.** Repeat the [transfer measurements](../platforms/esp32/x4-networking.md#remaining-physical-measurements)
+with an idle sample after network cleanup. Free internal memory at the
+result screen fell 848 bytes over three sends. Check for recovery or
+continued loss over a longer session. Test sleep and offline reading after
+an interruption and verify the passage on a second client.
+
+**Sync usability feedback · proposed.** Once configured, go straight to
+the saved positions. Show the passage on this reader and the one on the
+server. Put a clearly outlined action beside each and keep Cancel distinct.
+Use a short confirmation naming the save that will change. Hide provider
+names and timestamp mechanics during ordinary sync. The current “Reading
+time unknown” refers to the missing page-turn timestamp and can sound
+like a problem with reading statistics.
+
+Move server type (standard KOReader or BookOrbit) and connection
+(direct HTTPS or Tailscale) to setup. Suggest Tailscale for a MagicDNS
+name and remember the choice per server. Never try a private address over
+ordinary DNS after a failed tunnel. The current firmware still selects
+the route at build time. Test both paths and memory use before combining
+them in a single build.
 
 ## Round twenty-nine · Bidirectional KOReader sync on X4 Pro · integrated
 
