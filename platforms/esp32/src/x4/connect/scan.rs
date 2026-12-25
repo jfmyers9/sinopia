@@ -18,6 +18,10 @@ pub(super) fn row(index: usize) -> Rect {
 pub struct Networks(Vec<Value>);
 
 impl Networks {
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.0.iter().any(|value| value.text() == name)
+    }
+
     /// Input is the name without the terminating NUL. Skip names we
     /// cannot show faithfully. Preserve case and internal spaces.
     pub fn add(&mut self, name: &[u8]) -> std::io::Result<()> {

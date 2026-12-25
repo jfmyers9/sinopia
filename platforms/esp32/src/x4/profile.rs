@@ -1,6 +1,7 @@
 //! Opt-in X4 setup defaults. The caller owns consent and must still verify
 //! the destination on every connection. Version 1 contains public fields.
-//! Version 2 adds both passwords with reversible, device-specific masking.
+//! Version 2 masks passwords per device. An empty SSID and Wi-Fi password
+//! together indicate a service login independent of the shared Wi-Fi list.
 //! CRC-32 detects card damage, not tampering. Never serialize a whole form.
 use super::connect::{Form, Route};
 use alloc::{string::String, vec::Vec};
@@ -13,6 +14,7 @@ use std::{
 
 #[cfg(test)]
 mod tests;
+pub(crate) mod wifi;
 
 struct Profile {
     pub ssid: String,
@@ -54,15 +56,30 @@ fn valid_origin(origin: &str) -> bool {
     origin.len() <= 160 && Route::for_origin(origin).is_some()
 }
 
+fn printable(text: &str) -> bool {
+    text.bytes().all(|b| (32..=126).contains(&b))
+}
+
+fn valid_name(ssid: &str) -> bool {
+    (1..=32).contains(&ssid.len()) && printable(ssid) && !ssid.trim().is_empty()
+}
+
 fn valid(ssid: &str, origin: &str, user: &str) -> bool {
-    let printable = |s: &str| s.bytes().all(|b| (32..=126).contains(&b));
-    (1..=32).contains(&ssid.len())
-        && printable(ssid)
-        && !ssid.trim().is_empty()
-        && valid_origin(origin)
+    valid_name(ssid) && valid_service(origin, user)
+}
+
+fn valid_service(origin: &str, user: &str) -> bool {
+    valid_origin(origin)
         && (1..=256).contains(&user.len())
         && printable(user)
         && user.trim() == user
+}
+
+fn valid_fields(ssid: &str, wifi: &str, origin: &str, user: &str, sync: &str) -> bool {
+    ((ssid.is_empty() && wifi.is_empty()) || wifi::valid(ssid, wifi))
+        && valid_service(origin, user)
+        && (1..=512).contains(&sync.len())
+        && printable(sync)
 }
 
 fn decode(bytes: &[u8]) -> Option<(&str, &str, &str, bool)> {
@@ -109,11 +126,15 @@ fn inspect(path: &Path, directory: bool, writing: bool) -> io::Result<bool> {
 }
 
 fn record(root: &Path, writing: bool, catalog: bool) -> io::Result<PathBuf> {
+    record_path(root, writing, if catalog { "x4opds.txt" } else { FILE })
+}
+
+fn record_path(root: &Path, writing: bool, filename: &str) -> io::Result<PathBuf> {
     #[cfg(not(target_os = "espidf"))]
     inspect(root, true, false)?;
     let dir = root.join("Sinopia");
     inspect(&dir, true, writing)?;
-    let path = dir.join(if catalog { "x4opds.txt" } else { FILE });
+    let path = dir.join(filename);
     if writing {
         for ext in ["txt", "bak", "new"] {
             inspect(&path.with_extension(ext), false, true)?;
@@ -157,15 +178,8 @@ fn decode_saved(data: &[u8]) -> Option<(&str, &str, &str, bool, &str, &str)> {
     };
     let (ssid, origin, user) = (fields.next()?, fields.next()?, fields.next()?);
     let (wifi, sync) = (fields.next()?, fields.next()?);
-    (fields.next().is_none()
-        && valid(ssid, origin, user)
-        && (8..=63).contains(&wifi.len())
-        && (1..=512).contains(&sync.len())
-        && wifi
-            .bytes()
-            .chain(sync.bytes())
-            .all(|b| (32..=126).contains(&b)))
-    .then_some((ssid, origin, user, provider, wifi, sync))
+    (fields.next().is_none() && valid_fields(ssid, wifi, origin, user, sync))
+        .then_some((ssid, origin, user, provider, wifi, sync))
 }
 
 fn parse(bytes: &mut [u8], device: Option<[u8; 6]>) -> io::Result<Option<Profile>> {
@@ -269,13 +283,13 @@ pub(super) fn save_form(root: &Path, form: &Form, device: Option<[u8; 6]>) -> io
         }
         return save(root, ssid, origin, user, form.bookorbit());
     }
-    if !valid(ssid, origin, user)
-        || !(8..=63).contains(&wifi.len())
-        || !(1..=512).contains(&sync.len())
-    {
+    if !valid_fields(ssid, wifi, origin, user, sync) {
         return Err(ErrorKind::InvalidInput.into());
     }
     let id = device.ok_or(ErrorKind::Unsupported)?;
+    if ssid.is_empty() {
+        wifi::materialize(root, id)?;
+    }
     let path = record(root, true, form.catalog)?;
     let primary = read(&path, Some(id))?;
     if primary.as_ref().is_some_and(|p| {
