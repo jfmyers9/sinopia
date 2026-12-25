@@ -699,6 +699,44 @@ pub struct PortraitRow<'a> {
     pub status: &'a str,
 }
 
+impl PortraitRow<'_> {
+    // Imported books use a canonical local BookId as the filename. It can
+    // appear in either field when the EPUB does not supply a title.
+    fn labels(&self) -> (&str, &str) {
+        fn stem(name: &str) -> &str {
+            if let Some((base, ext)) = name.rsplit_once('.')
+                && ext.eq_ignore_ascii_case("epub")
+            {
+                return base;
+            }
+            name
+        }
+        let title = self.title.trim();
+        let filename = self.filename.trim();
+        let author = self.author.trim();
+        let generated = |s: &str| crate::BookId::from_key(stem(s)).is_some();
+        let primary = if title.is_empty() || generated(title) {
+            if filename.is_empty() || generated(filename) {
+                "Untitled book"
+            } else {
+                stem(filename)
+            }
+        } else if title == filename {
+            stem(title)
+        } else {
+            title
+        };
+        let secondary = if !author.is_empty() {
+            author
+        } else if generated(filename) || stem(filename) == primary {
+            ""
+        } else {
+            filename
+        };
+        (primary, secondary)
+    }
+}
+
 impl PortraitLibrary<'_> {
     /// Draw into the existing framebuffer without allocating a line buffer.
     pub fn draw(
@@ -756,8 +794,21 @@ impl PortraitLibrary<'_> {
                 frame.set_gray(x, y, 0);
             }
         };
+        let outline = |frame: &mut Frame, left: usize, top: usize, width: usize, height: usize| {
+            for y in [top, top + 1, top + height - 2, top + height - 1] {
+                for x in left..left + width {
+                    frame.set_gray(x, y, 0);
+                }
+            }
+            for x in [left, left + 1, left + width - 2, left + width - 1] {
+                for y in top..top + height {
+                    frame.set_gray(x, y, 0);
+                }
+            }
+        };
         frame.clear();
-        line(frame, 30.0, "‹ Home", 0, 112, 32, true);
+        outline(frame, 8, 7, 102, 50);
+        line(frame, 28.0, "‹ Home", 10, 108, 32, true);
         line(frame, 43.0, "Library", 112, 368, 32, true);
         if !self.folder.is_empty() {
             // Small tabbed folder distinguishes its index from the page count.
@@ -777,37 +828,57 @@ impl PortraitLibrary<'_> {
             if i != 0 {
                 rule(frame, y);
             }
+            let (title, secondary) = row.labels();
             let status = row.status;
-            let status_width = width(&face.clone().into_scaled(23.0), status).min(192);
-            let status_x = 452 - status_width;
-            let end = if status.is_empty() {
-                452
+            let details = !secondary.is_empty() || !status.is_empty();
+            // Keep the full row width for the title. Spend a second line
+            // on longer titles before shortening them at a grapheme boundary.
+            let large = face.clone().into_scaled(36.0);
+            let long = crate::text::line_len(&large, title, 424.0) < title.len();
+            if long {
+                let compact = face.clone().into_scaled(31.0);
+                let cut = crate::text::line_len(&compact, title, 424.0);
+                let rest = title[cut..].trim_start();
+                let middle = if details { 45 } else { 62 };
+                let offset = if rest.is_empty() { 0 } else { 17 };
+                line(
+                    frame,
+                    31.0,
+                    title[..cut].trim_end(),
+                    28,
+                    452,
+                    y + middle - offset,
+                    false,
+                );
+                if !rest.is_empty() {
+                    line(frame, 31.0, rest, 28, 452, y + middle + offset, false);
+                }
             } else {
-                status_x - 16
-            };
-            let secondary = if !row.author.is_empty() {
-                row.author
-            } else {
-                row.filename
-            };
-            let title_size =
-                if crate::text::line_len(&face.clone().into_scaled(35.0), row.title, 424.0)
-                    < row.title.len()
-                {
-                    30.0
-                } else {
-                    35.0
-                };
-            if secondary.is_empty() && status.is_empty() {
-                line(frame, title_size, row.title, 28, 452, y + 62, false);
-            } else {
-                line(frame, title_size, row.title, 28, 452, y + 42, false);
+                line(
+                    frame,
+                    36.0,
+                    title,
+                    28,
+                    452,
+                    y + if details { 41 } else { 62 },
+                    false,
+                );
+            }
+            let cy = y + if long { 96 } else { 85 };
+            let mut end = 452;
+            if !status.is_empty() {
+                let w = width(&face.clone().into_scaled(24.0), status).min(192);
+                let x = 452 - w;
+                line(frame, 24.0, status, x, 454, cy, false);
                 if !secondary.is_empty() {
-                    line(frame, 25.0, secondary, 28, end, y + 84, false);
+                    for dy in cy - 10..cy + 11 {
+                        frame.set_gray(x - 14, dy, 0);
+                    }
+                    end = x - 28;
                 }
-                if !status.is_empty() {
-                    line(frame, 23.0, status, status_x, 454, y + 84, false);
-                }
+            }
+            if !secondary.is_empty() {
+                line(frame, 26.0, secondary, 28, end, cy, false);
             }
             if focus == Some(i) {
                 invert_row(frame, 12, 468, y + 4, ROW_PITCH - 8);
@@ -824,21 +895,15 @@ impl PortraitLibrary<'_> {
         {
             if enabled {
                 line(frame, 29.0, caption, left, left + 136, PAGER_TOP + 32, true);
-                for x in left..left + 136 {
-                    for dy in [4, 5, 58, 59] {
-                        frame.set_gray(x, PAGER_TOP + dy, 0);
-                    }
-                }
-                for y in PAGER_TOP + 4..PAGER_TOP + 60 {
-                    for dx in [0, 1, 134, 135] {
-                        frame.set_gray(left + dx, y, 0);
-                    }
-                }
+                outline(frame, left, PAGER_TOP + 4, 136, 56);
             }
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod portrait_tests;
 
 #[cfg(test)]
 mod tests {
