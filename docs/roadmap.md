@@ -39,7 +39,16 @@ and integration tests. No hardware or live account access this round.
 | Hardware | Shared Wi-Fi store and discovery selection. Migrate existing networks, exercise two locations, update and forget. |
 | Reader Experience | Home controls and cover handling. Remove Home Sleep, bound artwork work and diagnose fallback without leaking metadata. |
 | KOReader Compatibility | Exact passage resolution diagnostics and X4 review outcomes. Distinguish missing and unsupported pointers without changing either save. |
+| Dictionaries | Shared text layout and lookup hit-testing. Opt-in justified paragraphs with matching word selection. |
+| Kindle | Constrained device font catalog in `sinopia-device`. Bounded user-installed TTFs and stable font identifiers. |
+| Reading Statistics | X4 reading defaults, book overrides, appearance editor and persistence under `sdcard/appearance.rs`. Preserve passage and statistics. |
 | Integration | Settings navigation, independent setup, explicit on-demand Tailscale and direct routes, migration, host tests and release builds. |
+
+Reading preferences are global unless the reader chooses a book override.
+Support user-supplied TTFs, size, margin, line gap and justification. Reuse
+the shared renderer and protect existing per-book preferences. Test missing
+and malformed fonts, reflow, reset to defaults and restart. Broad KOReader
+customization remains a longer-term goal.
 
 ## Rounds 32–35 · X4 Pro batch before the next device trial
 
