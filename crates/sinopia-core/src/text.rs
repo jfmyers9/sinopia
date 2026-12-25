@@ -1137,6 +1137,39 @@ fn parse_face(font_bytes: &[u8], font_size: u16) -> Result<(FontRef<'_>, f32), T
     Ok((face, scale))
 }
 
+impl<'a> StyledFaces<'a> {
+    // Keep the optional face parser's stack frame out of regular-only
+    // layout, including UI labels and the cold shelf's empty reader.
+    #[inline(never)]
+    fn load(fonts: FontFamily<'a>, font_size: u16, height: usize) -> Result<Box<Self>, TextError> {
+        let load_variant = |bytes: Option<&'a [u8]>| -> Result<
+            (Option<Typeface<'a>>, Option<Typeface<'a>>),
+            TextError,
+        > {
+            let Some(bytes) = bytes else {
+                return Ok((None, None));
+            };
+            let (variant, vscale) = parse_face(bytes, font_size)?;
+            let heading = variant
+                .clone()
+                .into_scaled((vscale * 1.35).min(height as f32));
+            Ok((Some(variant.into_scaled(vscale)), Some(heading)))
+        };
+        let (italic, heading_italic) = load_variant(fonts.italic)?;
+        let (bold, heading_bold) = load_variant(fonts.bold)?;
+        let (bold_italic, heading_bold_italic) = load_variant(fonts.bold_italic)?;
+        Ok(Box::new(Self {
+            italic,
+            bold,
+            bold_italic,
+            heading_italic,
+            heading_bold,
+            heading_bold_italic,
+            synthetic: fonts.synthetic_styles,
+        }))
+    }
+}
+
 impl<'a> Metrics<'a> {
     fn new(
         fonts: FontFamily<'a>,
@@ -1168,31 +1201,7 @@ impl<'a> Metrics<'a> {
                 || fonts.bold_italic.is_some()
                 || fonts.synthetic_styles)
         {
-            let load_variant = |bytes: Option<&'a [u8]>| -> Result<
-                (Option<Typeface<'a>>, Option<Typeface<'a>>),
-                TextError,
-            > {
-                let Some(bytes) = bytes else {
-                    return Ok((None, None));
-                };
-                let (variant, vscale) = parse_face(bytes, style.font_size)?;
-                let heading = variant
-                    .clone()
-                    .into_scaled((vscale * 1.35).min(height as f32));
-                Ok((Some(variant.into_scaled(vscale)), Some(heading)))
-            };
-            let (italic, heading_italic) = load_variant(fonts.italic)?;
-            let (bold, heading_bold) = load_variant(fonts.bold)?;
-            let (bold_italic, heading_bold_italic) = load_variant(fonts.bold_italic)?;
-            Some(Box::new(StyledFaces {
-                italic,
-                bold,
-                bold_italic,
-                heading_italic,
-                heading_bold,
-                heading_bold_italic,
-                synthetic: fonts.synthetic_styles,
-            }))
+            Some(StyledFaces::load(fonts, style.font_size, height)?)
         } else {
             None
         };
