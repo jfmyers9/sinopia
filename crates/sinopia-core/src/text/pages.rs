@@ -167,6 +167,14 @@ impl Pages {
         self.index.count
     }
 
+    pub fn total_pages(&self) -> Option<usize> {
+        self.index.complete.then_some(self.index.count)
+    }
+
+    pub fn total_bytes(&self) -> Option<usize> {
+        self.index.complete.then_some(self.index.end)
+    }
+
     pub fn last(&self) -> bool {
         self.index.complete && self.visible.number + 1 == self.index.count
     }

@@ -81,6 +81,17 @@ impl<'a> From<&'a [u8]> for FontFamily<'a> {
     }
 }
 
+/// Reading progress for the visible page without whole-book decompression.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReadingProgress {
+    /// One-based page within the current chapter (or document for plain text).
+    pub page: usize,
+    /// Total pages in the current chapter once pagination reached its end.
+    pub chapter_pages: Option<usize>,
+    /// Whole-book progress in permille (0..=1000).
+    pub book_permille: u16,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextError {
     InvalidFont,
@@ -156,6 +167,7 @@ struct Metrics<'a> {
     heading_font: Option<Box<Typeface<'a>>>,
     styled: Option<Box<StyledFaces<'a>>>,
     first_inset: usize,
+    bottom_inset: usize,
 }
 
 /// Owns or borrows text and borrows the font. Streamed chapters retain
@@ -248,7 +260,35 @@ impl<'a> TextReader<'a> {
         frame: &Frame,
         style: TextStyle,
     ) -> Result<Self, EpubError> {
-        Self::open_chapter(book, chapter, fonts, (frame.width(), frame.height()), style)
+        Self::open_chapter(
+            book,
+            chapter,
+            fonts,
+            (frame.width(), frame.height()),
+            style,
+            0,
+        )
+    }
+
+    /// Open directly at a spine item while reserving a minimum bottom inset
+    /// (in physical pixels) for a host-drawn status bar. Preserved across
+    /// reflows and chapter changes.
+    pub fn from_publication_with_inset(
+        book: Rc<Publication<'a>>,
+        chapter: usize,
+        font_bytes: &'a [u8],
+        frame: &Frame,
+        style: TextStyle,
+        bottom_inset: u16,
+    ) -> Result<Self, EpubError> {
+        Self::open_chapter(
+            book,
+            chapter,
+            FontFamily::regular(font_bytes),
+            (frame.width(), frame.height()),
+            style,
+            bottom_inset,
+        )
     }
 
     fn open_chapter(
@@ -257,6 +297,7 @@ impl<'a> TextReader<'a> {
         fonts: FontFamily<'a>,
         panel: (usize, usize),
         style: TextStyle,
+        bottom_inset: u16,
     ) -> Result<Self, EpubError> {
         if chapter >= book.spine().len() {
             return Err(EpubError::Chapter);
@@ -264,7 +305,8 @@ impl<'a> TextReader<'a> {
         let section = book
             .first_readable(chapter..book.spine().len())?
             .ok_or(EpubError::Empty)?;
-        let mut metrics = Metrics::new(fonts, panel, style, 0, true).map_err(EpubError::Layout)?;
+        let mut metrics =
+            Metrics::new(fonts, panel, style, 0, bottom_inset, true).map_err(EpubError::Layout)?;
         if book.cache.is_some() {
             // Page breaks depend on the actual fonts, even at identical em sizes.
             let mut id = BookId(u64::from(crc32fast::hash(fonts.regular)));
@@ -287,6 +329,10 @@ impl<'a> TextReader<'a> {
                 style.line_gap.into(),
             ] {
                 id.feed(&(value as u64).to_le_bytes());
+            }
+            if bottom_inset != 0 {
+                id.feed(b"bottom");
+                id.feed(&u64::from(bottom_inset).to_le_bytes());
             }
             metrics.layout_id = id.0;
         }
@@ -313,6 +359,7 @@ impl<'a> TextReader<'a> {
             (frame.width(), frame.height()),
             style,
             inset,
+            0,
             !matches!(source, Source::Plain(_)),
         )?;
         let mut reader = Self {
@@ -366,10 +413,11 @@ impl<'a> TextReader<'a> {
         fonts: FontFamily<'a>,
         style: TextStyle,
     ) -> Result<bool, EpubError> {
-        let margins = 2 * self.metrics.margin;
         let panel = (
-            self.metrics.width as usize + margins,
-            self.metrics.height + margins,
+            self.metrics.width as usize + 2 * self.metrics.margin,
+            self.metrics.height
+                + self.metrics.margin
+                + self.metrics.margin.max(self.metrics.bottom_inset),
         );
         self.reflow(fonts, panel, style, self.position())
     }
@@ -381,9 +429,17 @@ impl<'a> TextReader<'a> {
         style: TextStyle,
         anchor: ReadingPosition,
     ) -> Result<bool, EpubError> {
+        let bottom_inset = u16::try_from(self.metrics.bottom_inset).unwrap_or(u16::MAX);
         if let Source::Stream(book, pages) = &self.source {
             // Only commit once all fallible reads for the new page succeed.
-            let mut next = Self::open_chapter(book.clone(), pages.chapter, fonts, panel, style)?;
+            let mut next = Self::open_chapter(
+                book.clone(),
+                pages.chapter,
+                fonts,
+                panel,
+                style,
+                bottom_inset,
+            )?;
             if !next.try_restore_position(anchor)? {
                 return Ok(false);
             }
@@ -401,6 +457,7 @@ impl<'a> TextReader<'a> {
             panel,
             style,
             self.metrics.first_inset as u16,
+            bottom_inset,
             matches!(self.source, Source::Epub(_)),
         )
         .map_err(EpubError::Layout)?;
@@ -861,6 +918,78 @@ impl<'a> TextReader<'a> {
         true
     }
 
+    /// Chapter page count and whole-book progress without extra I/O.
+    /// Streamed EPUBs weight chapters by their uncompressed spine byte sizes.
+    pub fn progress(&self) -> ReadingProgress {
+        let page = self.page_number().unwrap_or(1);
+        let (chapter_pages, book_permille) = match &self.source {
+            Source::Stream(book, pages) => {
+                let chapter_pages = pages.total_pages();
+                let permille = if self.is_last() {
+                    1000
+                } else {
+                    let spine = book.spine();
+                    let total: u128 = spine.iter().map(|s| u128::from(s.expanded())).sum();
+                    if total == 0 {
+                        1000
+                    } else {
+                        let before: u128 = spine[..pages.chapter]
+                            .iter()
+                            .map(|s| u128::from(s.expanded()))
+                            .sum();
+                        let current = u128::from(spine[pages.chapter].expanded());
+                        let end = pages.visible.range.end as u128;
+                        let in_chapter = match pages.total_bytes() {
+                            Some(len) if len > 0 => current * end / (len as u128),
+                            _ => end.min(current),
+                        };
+                        ((before + in_chapter) * 1000 / total).min(1000) as u16
+                    }
+                };
+                (chapter_pages, permille)
+            }
+            Source::Epub(book) => {
+                let text = book.text();
+                let range = self.page_range();
+                let index = book.chapter_at(range.start);
+                let ch_start = book.chapters()[index].start;
+                let ch_end = book
+                    .chapters()
+                    .get(index + 1)
+                    .map_or(text.len(), |c| c.start);
+                let first_page = self.page_ends.partition_point(|&e| e <= ch_start);
+                let chapter_pages = (self.page_ends.last().copied().unwrap_or(0) >= ch_end)
+                    .then(|| self.page_ends.partition_point(|&e| e < ch_end) + 1 - first_page);
+                let page_in_chapter = self.page.saturating_sub(first_page) + 1;
+                let permille = if self.is_last() || text.is_empty() {
+                    1000
+                } else {
+                    (range.end as u128 * 1000 / text.len() as u128).min(1000) as u16
+                };
+                return ReadingProgress {
+                    page: page_in_chapter,
+                    chapter_pages,
+                    book_permille: permille,
+                };
+            }
+            Source::Plain(text) => {
+                let chapter_pages =
+                    (self.page_ends.last() == Some(&text.len())).then_some(self.page_ends.len());
+                let permille = if self.is_last() || text.is_empty() {
+                    1000
+                } else {
+                    (self.page_range().end as u128 * 1000 / text.len() as u128).min(1000) as u16
+                };
+                (chapter_pages, permille)
+            }
+        };
+        ReadingProgress {
+            page,
+            chapter_pages,
+            book_permille,
+        }
+    }
+
     /// Number of pages already available for direct selection in this layout.
     pub fn indexed_pages(&self) -> usize {
         match &self.source {
@@ -938,6 +1067,7 @@ impl<'a> Metrics<'a> {
         panel: (usize, usize),
         style: TextStyle,
         inset: u16,
+        bottom_inset: u16,
         epub: bool,
     ) -> Result<Self, TextError> {
         if style.font_size == 0 {
@@ -946,8 +1076,10 @@ impl<'a> Metrics<'a> {
         let (face, scale) = parse_face(fonts.regular, style.font_size)?;
 
         let margin = usize::from(style.margin);
+        let bottom_inset = usize::from(bottom_inset);
+        let bottom = margin.max(bottom_inset);
         let width = panel.0.saturating_sub(2 * margin);
-        let height = panel.1.saturating_sub(2 * margin);
+        let height = panel.1.saturating_sub(margin.saturating_add(bottom));
         let first_inset = usize::from(inset);
         if width == 0 || (height.saturating_sub(first_inset) as f32) < scale {
             return Err(TextError::PageTooSmall);
@@ -1005,6 +1137,7 @@ impl<'a> Metrics<'a> {
             heading_font,
             styled,
             first_inset,
+            bottom_inset,
         })
     }
 
@@ -1901,6 +2034,64 @@ Café, ÄÖÜ. To AV fi — 123";
                 TextReader::from_epub_with_fonts(italic.clone(), bad, &panel, style).err(),
                 Some(TextError::InvalidFont)
             );
+        }
+    }
+
+    #[test]
+    fn bottom_inset_reserves_footer_space_and_tracks_book_progress() {
+        const SAMPLE: &[u8] = include_bytes!("../tests/fixtures/the-tide-clock.epub");
+        let book = Rc::new(Publication::open(SAMPLE).unwrap());
+        let mut panel = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let style = TextStyle {
+            font_size: 24,
+            margin: 12,
+            line_gap: 6,
+        };
+        let mut reader =
+            TextReader::from_publication_with_inset(book, 0, FONT, &panel, style, 54).unwrap();
+        let mut seen = Vec::new();
+        loop {
+            let _ = reader.try_index_more(64);
+            let p = reader.progress();
+            assert!(p.chapter_pages.is_some_and(|n| p.page <= n));
+            assert!(p.book_permille <= 1000);
+            if let Some(&prev) = seen.last() {
+                assert!(p.book_permille >= prev);
+            }
+            seen.push(p.book_permille);
+            reader.render(&mut panel);
+            // Book text must never paint inside the reserved bottom 54 px band.
+            for y in 746..800 {
+                for x in 0..480 {
+                    assert_eq!(panel.gray_at(x, y), 255, "ink in footer at ({x}, {y})");
+                }
+            }
+            if !reader.try_turn(Input::Next).unwrap() {
+                break;
+            }
+        }
+        assert_eq!(seen.last(), Some(&1000));
+        // Reflowing preserves the bottom inset even at minimal margins.
+        let anchor = reader.position();
+        assert!(
+            reader
+                .try_reflow(
+                    FONT,
+                    &panel,
+                    TextStyle {
+                        font_size: 22,
+                        margin: 8,
+                        line_gap: 4,
+                    },
+                    anchor,
+                )
+                .unwrap()
+        );
+        reader.render(&mut panel);
+        for y in 746..800 {
+            for x in 0..480 {
+                assert_eq!(panel.gray_at(x, y), 255, "reflow ink at ({x}, {y})");
+            }
         }
     }
 }

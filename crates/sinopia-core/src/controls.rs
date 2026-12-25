@@ -275,6 +275,11 @@ impl<'a> ReaderScreen<'a> {
         &self.reader
     }
 
+    /// Bounded lookahead within the active chapter without moving the anchor.
+    pub fn index_chapter(&mut self, limit: usize) -> Option<usize> {
+        self.reader.index_more(limit)
+    }
+
     pub fn anchor(&self) -> ReadingPosition {
         self.anchor
     }

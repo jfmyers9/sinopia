@@ -1,6 +1,7 @@
 //! Offline X4 Pro controls shared by the desktop device simulator and ESP-IDF.
 //! A menu suspends reading while retaining the acknowledged frame. Deep
 //! sleep is a host effect. The next boot opens a new reader from the card.
+pub(crate) mod footer;
 mod home;
 mod review;
 mod transfer;
@@ -96,6 +97,8 @@ pub struct Reader<'a> {
     overlay: Option<Overlay>,
     levels: (u8, u8),
     saved: (u8, u8),
+    battery: Option<(u8, bool)>,
+    battery_turns: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,11 +122,14 @@ impl Input {
 
 impl<'a> Reader<'a> {
     pub fn open(root: &'a Path, host: &mut impl Host) -> Result<Self> {
-        let app = App::mounted(root, frame(host)?, || TypeLabels {
-            smaller: "−",
-            larger: "+",
-            apply: "Apply",
-            cancel: "Cancel",
+        let battery = host.battery();
+        let app = App::mounted_daily(root, frame(host)?, footer::BOTTOM_INSET, battery, || {
+            TypeLabels {
+                smaller: "−",
+                larger: "+",
+                apply: "Apply",
+                cancel: "Cancel",
+            }
         })?;
         let levels = light::load(root).unwrap_or(light::DEFAULT);
         if levels != light::DEFAULT && host.light(levels.0, levels.1).is_err() {
@@ -146,6 +152,8 @@ impl<'a> Reader<'a> {
             overlay,
             levels,
             saved: levels,
+            battery,
+            battery_turns: 0,
         })
     }
 
@@ -321,6 +329,9 @@ impl<'a> Reader<'a> {
             if switching || nested {
                 self.replace(panel, Button::HoldMiddle)?;
             } else {
+                if !library && self.app.session.set_battery(self.battery) {
+                    self.app.session.refresh_footer(&mut self.app.frame)?;
+                }
                 self.app.step(panel, Event::Wake, &LABELS)?;
             }
         }
@@ -343,9 +354,11 @@ impl<'a> Reader<'a> {
         panel: &mut impl Display<Error = io::Error>,
         host: &mut impl Host,
     ) -> Result<bool> {
+        let battery = host.battery();
+        self.battery = battery;
         let view = View::Light(
             settings::Settings::new(self.levels.0, self.levels.1),
-            host.battery(),
+            battery,
         );
         self.show(panel, host, view)
     }
@@ -364,6 +377,9 @@ impl<'a> Reader<'a> {
         }
         if self.overlay.as_ref().is_some_and(|o| o.from_home) {
             return self.home(panel, host);
+        }
+        if self.plain_page() && self.app.session.set_battery(self.battery) {
+            self.app.session.refresh_footer(&mut self.app.frame)?;
         }
         self.app.step(panel, Event::Wake, &LABELS)?;
         self.overlay = None;
@@ -767,6 +783,13 @@ impl<'a> Reader<'a> {
                 return Ok(false);
             }
         };
+        if self.is_page_turn(Input::Reader(event)) {
+            self.battery_turns = self.battery_turns.wrapping_add(1);
+            if self.battery_turns.is_multiple_of(8) {
+                self.battery = host.battery();
+                self.app.session.set_battery(self.battery);
+            }
+        }
         self.app.step(panel, event, &LABELS)?;
         Ok(false)
     }

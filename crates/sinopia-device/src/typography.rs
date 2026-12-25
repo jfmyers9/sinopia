@@ -25,12 +25,32 @@ impl Fonts<'_> {
         saved: TypeSettings,
         default_size: u16,
     ) -> Result<ReaderScreen<'a>, EpubError> {
+        self.open_with_inset(book, chapter, frame, saved, default_size, 0)
+    }
+
+    /// Open the requested spine item while reserving a minimum bottom inset
+    /// for a host-drawn reading footer.
+    pub fn open_with_inset<'a>(
+        &'a self,
+        book: &Rc<Publication<'a>>,
+        chapter: usize,
+        frame: &Frame,
+        saved: TypeSettings,
+        default_size: u16,
+        bottom_inset: u16,
+    ) -> Result<ReaderScreen<'a>, EpubError> {
         let layout = |settings: TypeSettings| {
             let font = self
                 .font_bytes(settings.font)
                 .ok_or(EpubError::Layout(TextError::InvalidFont))?;
-            let reader =
-                TextReader::from_publication(book.clone(), chapter, font, frame, settings.style)?;
+            let reader = TextReader::from_publication_with_inset(
+                book.clone(),
+                chapter,
+                font,
+                frame,
+                settings.style,
+                bottom_inset,
+            )?;
             Ok(ReaderScreen::with_typography(reader, self, settings))
         };
         let mut settings = saved;
