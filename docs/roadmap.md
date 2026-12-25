@@ -51,8 +51,24 @@ refresh and added host-only allocation checks to CI.
 The [results](parity.md#x4-pro-evidence) cover simulated use, three
 firmware builds and offline recovery rehearsals. The [combined device
 trial](x4-trial.md) found a stack overflow returning Home after changing
-books. Recheck Home on the same book before continuing with reading
-controls, the saved account, private OPDS downloads and unplugged wake.
+books. The Home fix passed the physical retest on `2e0e29f`.
+
+### Follow-up from the X4 Pro trial
+
+- **Show which OPDS books are on the device.** Retrying the same download
+  took about 68 seconds to report **Already downloaded**. Record a bounded
+  association between the catalog source, a stable acquisition identifier
+  and the local book after a successful import. Avoid storing credentials
+  or signed URLs. Verify the local file still exists before showing
+  **On device** and offering **Open** directly from the catalog. Keep
+  **Download again** explicit. Do not infer a match from title alone.
+  Test removal, changed editions and missing identifiers. Opening a known
+  copy should preserve the passage without another download. Keep the
+  content check for uncertain matches.
+- **Explain sync failures.** Distinguish a private connection timeout,
+  an absent server position and a position the EPUB mapper cannot resolve.
+  Keep both saves intact and log only the reason. Repeat three identical
+  read-only comparisons to measure memory recovery on the same book.
 
 ### Round 34 · Reading, type and navigation · integrated
 
@@ -122,10 +138,10 @@ uses Tailscale for short names and MagicDNS addresses. No fallback
 between routes. [Host tests and firmware builds](parity.md#x4-pro-evidence)
 passed. The offline and direct-only builds remain available.
 
-**Next device check.** Verify the saved private account opens without
-retyping, review the excerpts and cancel, then check resume after sleep.
-Measure heap and latency on both routes with suitable test accounts.
-Use a disposable save for a confirmed write. This trial is still pending.
+**Device follow-up.** The [combined trial](x4-trial.md#physical-results)
+confirmed a private comparison after unplugged wake without another
+sign-in. One other book had no matching passage. Direct HTTPS needs a
+separate endpoint. Reserve a confirmed write for an approved disposable save.
 
 ## Round thirty · X4 Pro connection reuse and memory stability · integrated
 

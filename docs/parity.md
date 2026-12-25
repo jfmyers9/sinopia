@@ -1,24 +1,26 @@
 # Feature parity by platform
 
-**The combined X4 Pro trial found a Home crash.** The
+**The X4 Pro passed the Home retest and eight page turns.** The
 [device checklist](x4-trial.md) covers rounds 31–35 and the reading footer.
 The [batch plan](roadmap.md#rounds-3235--x4-pro-batch-before-the-next-device-trial)
 and [test evidence](#x4-pro-evidence) distinguish host checks from physical results.
 
-Installed X4 Pro build `22316aa` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Installed X4 Pro build `2e0e29f` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **New in rounds 32–35.** On a connected build, **Home → Browse OPDS books**
 opens a [BookOrbit catalog](../platforms/esp32/x4-networking.md#download-books-from-bookorbit).
 The daily reader adds book art, reading activity, chapter navigation and
 clearer type and dictionary controls. Host tests cover interrupted downloads
-and repeated reading sessions. Live downloads and memory under real radio
-and SD load remain unverified.
+and repeated reading sessions. The physical reader downloaded an EPUB and
+kept the same copy and passage after a duplicate request. The duplicate
+check still required downloading and validating the whole EPUB again.
 
 **Round 31 passed host tests and firmware builds.** A saved setup opens
 on **Check progress**. Compare two passages, choose which to keep and
 confirm the destination. **Cancel** keeps both saves. The same
 `x4-tailnet` image can use [direct HTTPS or Tailscale](../platforms/esp32/x4-networking.md#which-connection-should-i-use).
-The new comparison screens still need a live check.
+On the X4 Pro, BookOrbit comparison worked on a previously synced book.
+Another returned **No matching passage** after a successful HTTP read.
 
 **Round 30 live results.** On one X4 Pro, three confirmed BookOrbit sends
 each reused a single Wi-Fi association and Tailscale tunnel. The median
@@ -76,6 +78,19 @@ release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
+**Physical retest · `2e0e29f`.** Home worked on the previously failing book
+and after switching away and back. Eight consecutive turns included a full
+refresh on turn six. The screen stayed clear and battery readings agreed.
+The reader reported at least 9,692 bytes of unused stack through the turn
+test. See the [combined trial](x4-trial.md#physical-results) for timing.
+The owner opened Contents by touch and key. Cancelling and applying
+type changes preserved the passage. Reading totals counted only the
+eight turns. No installed dictionary was available for lookup.
+With USB disconnected, Power restored the page and light level.
+The same book compared over Tailscale after wake without a new sign-in.
+One earlier connection timed out before a response. The successful
+comparisons do not establish a fix for the other book's unmapped save.
+
 **Combined trial · `22316aa`.** The saved page, reading footer, Home
 and activity worked on the first book. After switching books, trying to
 go Home triggered five stack overflows and restarts. The reader returned
@@ -115,8 +130,8 @@ a [return-to-Home check](../platforms/esp32/src/x4/daily/catalog/tests.rs).
 | `x4-tailnet` | 3,195,376 | Direct HTTPS and Tailscale |
 
 Each release image passed the offline slot replacement and CrossPoint
-restore rehearsal. Route coverage used host fixtures. No round 35 app
-was installed. See the [combined trial](x4-trial.md).
+restore rehearsal. Route coverage used host fixtures. The later
+[combined trial](x4-trial.md) included the footer and Home fix.
 
 **Round 34 · chapter navigation and reading controls.** The
 [daily simulator](simulator.md#try-the-x4-pro-daily-firmware-controls)
@@ -131,15 +146,17 @@ single-scan JPEG cover from a streamed EPUB. A desktop fixture exercised
 the JPEG, missing-art and low-memory paths, book and session totals,
 touch and keys, and return to the same page on a 48 KiB release thread.
 The shelf uses text metadata. No per-row artwork is decoded. See the
-[image budgets](architecture.md#x4-pro-application). Actual decode time
-and stack and PSRAM use on the reader remain unmeasured.
+[image budgets](architecture.md#x4-pro-application). The physical retest
+above measured task headroom across Home and reading. It did not isolate
+the decoder's time or memory use.
 
 **Round 32 · BookOrbit OPDS.** The [board workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow/catalog.rs)
 tested both direct and private downloads using simulated stations and
 servers. The reader opened the downloaded book offline and resumed
 after restart. Host tests also cover rejected URLs, malformed framing,
-aborted writes, stale files, duplicates and damaged EPUBs. Real server
-compatibility, SD timing and power interruption remain unverified.
+aborted writes, stale files, duplicates and damaged EPUBs. For live catalog results see the
+[combined trial](x4-trial.md#physical-results). Power interruption during
+download is still untested on hardware.
 
 **Round 31 · offline verification · `d80a124`.** The
 [firmware workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow.rs)
@@ -602,8 +619,8 @@ does not verify a full-chip replacement or automatic OTA rollback.
 | Board and recovery | [Eight profiles](../platforms/esp32/README.md#physical-x4-pro) passed mock-bus tests. Fast, connected and tailnet release images passed the recovery rehearsal. | The daily profile also stopped on an unidentified panel. Restoring the CrossPoint app reproduced the disposable image byte for byte. | ESP32-S3, 16 MiB flash, 8 MiB PSRAM. USB app restoration verified against the backup. |
 | [Connected setup](../platforms/esp32/x4-networking.md) | Buffered keyboard bursts, sensitive full refreshes, scan and manual entry, forgotten and damaged profiles, cancelled approval and two-source time fixtures | Loopback DNS and two synthetic time samples. No public time service. | Saved passwords survived reboot. Hardware UTC accepted. Network time bootstrap still unverified. |
 | Native Tailscale | [Pinned HTTPS](../platforms/esp32/firmware/src/x4_board/network/tests/native.rs) with one tunnel per confirmed send, rejection of changed peers and teardown. Recalled identity still requires a live map. | Identity across restart, local sign-out, storage failure, synthetic MagicDNS, private route guards, three TLS exchanges and hostname rejection. | Authorization survived deep sleep on `48f5b8a` and app updates. Three sends each used one tunnel on `cfe5d04`. |
-| Manual KOReader Sync | [Passage comparison](../platforms/esp32/src/x4/daily/transfer.rs) and [firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) tested restore, send, cancel and read-back for both server types on both routes. | Synthetic GET over local TLS | Live BookOrbit restore, wake and send on `1a2be90`. Three verified sends on `cfe5d04`. New screens and route selection pending. |
-| OPDS acquisition | [BookOrbit workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow/catalog.rs) on direct Wi-Fi and Tailscale. [Validation and publication](../platforms/esp32/src/sdcard/import/tests/catalog.rs) in `/Sinopia/Books`. | No download | Pending. |
+| Manual KOReader Sync | [Passage comparison](../platforms/esp32/src/x4/daily/transfer.rs) and [firmware worker](../platforms/esp32/firmware/src/x4_board/daily/review.rs) tested restore, send, cancel and read-back for both server types on both routes. | Synthetic GET over local TLS | Live BookOrbit restore, wake and send on `1a2be90`. Three verified sends on `cfe5d04`. With Tailscale on `2e0e29f`, one book compared correctly and another had no matching passage. Direct HTTPS is still untested on hardware. |
+| OPDS acquisition | [BookOrbit workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow/catalog.rs) on direct Wi-Fi and Tailscale. [Validation and publication](../platforms/esp32/src/sdcard/import/tests/catalog.rs) in `/Sinopia/Books`. | No download | On `2e0e29f` over Tailscale, browsing, Cancel, import and repeat download worked. One copy remained at the saved page and the sync profile survived. |
 | Resource use | [Dictionary](../platforms/esp32/tests/x4_dictionary.rs) cancellation between 64-record batches and [manual sync](../tools/koreader/kosync/HANDOFF.md#desktop-and-simulator-manual-review) with 512-byte reads | Persistent replay peaked at 66,176 B additional internal heap and 126,640 B PSRAM, with 15,280 B reader stack free. The seven-step diagnostic used 14,728 B and 92,168 B respectively, with 11,752 B main stack free. | At round 25 offline startup, the minimum free heap fell by 78,944 B internally and 140,068 B in PSRAM from baseline. Reader stack had 12,088 B free at the ready checkpoint. This excludes networking and sustained use. Energy unmeasured. |
 
 These measurements exclude startup allocations and radio. Only the physical
