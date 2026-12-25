@@ -119,6 +119,50 @@ fn dates_label_intervals_without_changing_monotonic_time_or_idle_budget() {
 }
 
 #[test]
+fn automatic_time_corrections_during_a_suspended_retry_never_earn_reading_time() {
+    let open = trace().next().unwrap();
+    let mut session = Session::start(1, open, IDLE_MS).unwrap();
+    // The first check fails to get a date. During the retry the date
+    // becomes available, then moves backwards while approval is pending.
+    for (elapsed_ms, cause, day) in [
+        (1_500, Suspend, None),
+        (60_000, Clock, None),
+        (61_000, Resume, None),
+        (61_250, Suspend, None),
+        (70_000, Clock, Some(23_000)),
+        (80_000, Clock, Some(20_000)),
+        (900_000, Resume, Some(20_000)),
+    ] {
+        session.apply(Event {
+            elapsed_ms,
+            cause,
+            day,
+            ..open
+        });
+    }
+    assert_eq!(session.record().active_ms(), 1_750);
+    assert_eq!(session.record().position(), open.position);
+    assert_eq!(session.record().turns(), 0);
+
+    let mut next = Event {
+        elapsed_ms: 902_000,
+        cause: Turn,
+        day: Some(20_000),
+        ..open
+    };
+    next.position.byte_offset += 100;
+    session.apply(next);
+    let mut history = History::new(open.book);
+    history.insert(session.record());
+    let totals = history.totals(Some(20_000));
+    assert_eq!((totals.sessions, totals.turns), (1, 1));
+    assert_eq!(totals.active_ms, 3_750);
+    assert_eq!(totals.undated_ms, 1_750);
+    assert_eq!(totals.today_ms, Some(2_000));
+    assert_eq!(history.totals(Some(23_000)).today_ms, Some(0));
+}
+
+#[test]
 fn new_monotonic_origins_and_session_numbers_are_local_to_each_open_and_book() {
     let open = trace().next().unwrap();
     let other = Event {
