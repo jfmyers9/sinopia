@@ -1,4 +1,4 @@
-//! Built-in faces and optional read-only device fonts.
+//! Built-in faces, the boot catalog and offline device font installation.
 //! Saving belongs to the adapter after a successful display acknowledgement.
 use sinopia_core::{
     EpubError, Frame, Publication, TextError, TextReader, TextStyle,
@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 mod installed;
 mod records;
-pub use installed::{face_id, installed};
+pub use installed::{InstallError, face_id, install, installed, valid_filename};
 pub use records::{load, save};
 
 pub const SANS: &[u8] = sinopia_fonts::SANS;

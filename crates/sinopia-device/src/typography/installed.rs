@@ -1,7 +1,7 @@
 //! Immutable font bytes live for the boot, so changing chapters or books
 //! neither reopens the card nor copies the active font.
 use super::{Fonts, Frame, TextReader, TextStyle, TypeCatalog, TypeSettings};
-use sinopia_core::PixelFormat;
+use sinopia_core::{FrameError, PixelFormat};
 use std::{
     fs::{self, File},
     io::Read,
@@ -9,6 +9,9 @@ use std::{
     ptr,
     sync::OnceLock,
 };
+
+mod install;
+pub use install::{InstallError, install, valid_filename};
 
 const MAX_FACES: usize = 4;
 const MAX_FILE: usize = 1536 * 1024;
@@ -59,7 +62,11 @@ pub fn installed(root: &Path, primary: &'static [u8]) -> &'static dyn TypeCatalo
 
 // FNV-1a over the complete file. A local preference key, not an integrity check.
 fn identity(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf29ce484222325, |hash, &byte| {
+    update_id(0xcbf29ce484222325, bytes)
+}
+
+fn update_id(seed: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(seed, |hash, &byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     })
 }
@@ -150,6 +157,15 @@ impl Catalog {
     }
 }
 
+fn candidate(name: &str) -> bool {
+    name.len() <= 128
+        && !name.starts_with('.')
+        && !name.chars().any(char::is_control)
+        && Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf"))
+}
+
 // Bound directory work and close the iterator before opening any font.
 // Take the alphabetically first candidates within the scan window.
 fn candidates(dir: &Path) -> Vec<String> {
@@ -168,14 +184,7 @@ fn candidates(dir: &Path) -> Vec<String> {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if name.len() > 128
-            || name.starts_with('.')
-            || name.chars().any(char::is_control)
-            || !Path::new(&name)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf"))
-            || !entry.file_type().is_ok_and(|kind| kind.is_file())
-        {
+        if !candidate(&name) || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
             continue;
         }
         let i = names.partition_point(|n| n < &name);
@@ -200,14 +209,25 @@ fn read_face(path: &Path, remaining: usize, read_budget: &mut usize) -> Option<V
     bytes.resize(len, 0);
     *read_budget -= len;
     file.read_exact(&mut bytes).ok()?;
-    if file.read(&mut [0]).ok()? != 0 || !true_type(&bytes) {
+    if file.read(&mut [0]).ok()? != 0 {
         return None;
     }
-
-    // Use the reader's actual font parser and metrics before exposing a face.
-    let frame = Frame::with_format(96, 64, PixelFormat::Mono1, 768).ok()?;
-    TextReader::new("Aa", &bytes, &frame, TextStyle::new(16)).ok()?;
+    validate(&bytes).ok()?;
     Some(bytes)
+}
+
+fn validate(bytes: &[u8]) -> Result<(), InstallError> {
+    if !true_type(bytes) {
+        return Err(InstallError::Invalid);
+    }
+    // Use the reader's actual font parser and metrics before exposing a face.
+    let frame =
+        Frame::with_format(96, 64, PixelFormat::Mono1, 768).map_err(|error| match error {
+            FrameError::AllocationFailed => InstallError::Memory,
+            _ => InstallError::Invalid,
+        })?;
+    TextReader::new("Aa", bytes, &frame, TextStyle::new(16)).map_err(|_| InstallError::Invalid)?;
+    Ok(())
 }
 
 // The metrics parser alone accepts fonts whose outlines were truncated.
@@ -262,10 +282,10 @@ mod tests {
     use sinopia_fonts::{SANS, SERIF};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct Card(PathBuf);
+    pub(super) struct Card(pub(super) PathBuf);
 
     impl Card {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let root = std::env::temp_dir().join(format!(
                 "sinopia-fonts-{}-{}",
@@ -276,13 +296,13 @@ mod tests {
             Self(root)
         }
 
-        fn fonts(&self) -> PathBuf {
+        pub(super) fn fonts(&self) -> PathBuf {
             let dir = self.0.join("Fonts");
             fs::create_dir_all(&dir).unwrap();
             dir
         }
 
-        fn padded(&self, name: &str, size: usize) {
+        pub(super) fn padded(&self, name: &str, size: usize) {
             use std::io::Write;
             let mut file = File::create(self.fonts().join(name)).unwrap();
             file.write_all(SERIF).unwrap();
