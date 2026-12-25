@@ -1,5 +1,26 @@
+use super::super::Networks;
 use super::{Budget, Error, Result, ok, sys, wait};
-use std::ptr;
+use std::{
+    ptr,
+    sync::atomic::{AtomicU8, Ordering},
+};
+
+// The station owns the default event loop exclusively until close(). A
+// static flag avoids lending stack data to IDF during cancellation.
+static SCAN: AtomicU8 = AtomicU8::new(0);
+const DONE: i32 = sys::wifi_event_t_WIFI_EVENT_SCAN_DONE as i32;
+unsafe extern "C" fn scanned(
+    _: *mut core::ffi::c_void,
+    _: sys::esp_event_base_t,
+    _: i32,
+    data: *mut core::ffi::c_void,
+) {
+    // SAFETY: Only registered for WIFI_EVENT_SCAN_DONE, whose event data
+    // is valid for this callback. No SSID, BSSID or credentials are logged.
+    let success =
+        !data.is_null() && unsafe { (*data.cast::<sys::wifi_event_sta_scan_done_t>()).status == 0 };
+    SCAN.store(if success { 1 } else { 2 }, Ordering::Release);
+}
 
 // Mirror WIFI_INIT_CONFIG_DEFAULT from the pinned SDK, except no NVS.
 fn config() -> sys::wifi_init_config_t {
@@ -43,8 +64,8 @@ pub(super) struct Station {
     logging: Option<sys::esp_log_level_t>,
 }
 
-impl super::super::Station for Station {
-    fn start(&mut self, ssid: &str, password: &str, budget: &Budget<'_>) -> Result<()> {
+impl Station {
+    fn init(&mut self, budget: &Budget<'_>) -> Result<()> {
         budget.check()?;
         // SAFETY: Exclusive station guard, static IDF config pointers, checked
         // handles. IDF copies the temporary station and driver settings.
@@ -77,6 +98,72 @@ impl super::super::Station for Station {
                 sys::wifi_storage_t_WIFI_STORAGE_RAM,
             ))?;
             ok(sys::esp_wifi_set_mode(sys::wifi_mode_t_WIFI_MODE_STA))?;
+        }
+        Ok(())
+    }
+}
+
+impl super::super::Station for Station {
+    fn discover(&mut self, budget: &Budget<'_>) -> Result<Networks> {
+        self.init(budget)?;
+        budget.check()?;
+        // SAFETY: The exclusive station guard owns the driver and event
+        // loop. The callback has static storage and never blocks. No
+        // connection configuration is supplied to a scan-only station.
+        unsafe {
+            SCAN.store(0, Ordering::Release);
+            ok(sys::esp_event_handler_register(
+                sys::WIFI_EVENT,
+                DONE,
+                Some(scanned),
+                ptr::null_mut(),
+            ))?;
+            ok(sys::esp_wifi_start())?;
+            self.started = true;
+            ok(sys::esp_wifi_scan_start(ptr::null(), false))?;
+            let result = wait(budget, 10, || match SCAN.load(Ordering::Acquire) {
+                0 => Ok(false),
+                1 => Ok(true),
+                _ => Err(Error::Offline),
+            });
+            if let Err(error) = result {
+                sys::esp_wifi_scan_stop();
+                sys::esp_wifi_clear_ap_list();
+                return Err(error);
+            }
+            // Driver returns strongest first and releases its entire scan
+            // list on success. At most 32 AP records on the worker stack.
+            let mut records = [sys::wifi_ap_record_t::default(); 32];
+            let mut count = records.len() as u16;
+            if let Err(err) = ok(sys::esp_wifi_scan_get_ap_records(
+                &mut count,
+                records.as_mut_ptr(),
+            )) {
+                sys::esp_wifi_clear_ap_list();
+                return Err(err);
+            }
+            let mut names = Networks::default();
+            for ap in records.iter().take(usize::from(count)) {
+                budget.check()?;
+                if matches!(
+                    ap.authmode,
+                    sys::wifi_auth_mode_t_WIFI_AUTH_WPA2_PSK
+                        | sys::wifi_auth_mode_t_WIFI_AUTH_WPA_WPA2_PSK
+                        | sys::wifi_auth_mode_t_WIFI_AUTH_WPA3_PSK
+                        | sys::wifi_auth_mode_t_WIFI_AUTH_WPA2_WPA3_PSK
+                ) {
+                    let end = ap.ssid.iter().position(|b| *b == 0).unwrap_or(32);
+                    names.add(&ap.ssid[..end]).map_err(|_| Error::TooLarge)?;
+                }
+            }
+            Ok(names)
+        }
+    }
+
+    fn start(&mut self, ssid: &str, password: &str, budget: &Budget<'_>) -> Result<()> {
+        self.init(budget)?;
+        // SAFETY: IDF copies the bounded credentials before returning.
+        unsafe {
             let mut sta = sys::wifi_sta_config_t::default();
             sta.ssid[..ssid.len()].copy_from_slice(ssid.as_bytes());
             sta.password[..password.len()].copy_from_slice(password.as_bytes());

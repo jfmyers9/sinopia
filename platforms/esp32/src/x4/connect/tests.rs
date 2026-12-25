@@ -577,3 +577,82 @@ fn private_login_is_complete_or_fails_closed_with_the_daily_cancel_target() {
         assert!(screen.pixels() == failure.pixels());
     }
 }
+
+#[test]
+fn discovery_paginates_exact_names_and_forgets_old_wifi_passwords() {
+    let mut f = Form::tailnet();
+    f.enable_discovery();
+    let mut screen = frame();
+    f.draw(&mut screen).unwrap();
+    assert_eq!(f.input(SELECT), Action::Scan);
+    assert!(f.scanning());
+    f.draw(&mut screen).unwrap();
+    let mut networks = Networks::default();
+    for name in [
+        &b""[..],
+        b" ",
+        b"wrong\nname",
+        b"bad\xff",
+        &[b'a'; 33],
+        b"Home Network",
+        b"Home Network",
+        &[b'W'; 32],
+    ] {
+        networks.add(name).unwrap();
+    }
+    for i in 2..25 {
+        networks
+            .add(alloc::format!("Wi-Fi {i}").as_bytes())
+            .unwrap();
+    }
+    f.finish_scan(Some(networks));
+    let list = f.picker.as_ref().unwrap();
+    assert_eq!(list.pages(), 3);
+    assert_eq!(list.visible()[0].text(), "Home Network");
+    assert_eq!(list.visible()[1].text(), "W".repeat(32));
+    f.draw(&mut screen).unwrap();
+    assert_eq!(f.input(tap(390, 570)), Action::Redraw);
+    assert_eq!(f.input(tap(390, 570)), Action::Redraw);
+    f.draw(&mut screen).unwrap();
+    assert_eq!(f.input(tap(100, 495)), Action::Redraw);
+    assert_eq!(f.fields().0, "Wi-Fi 17");
+    type_text(&mut f, 1, "password");
+    assert_eq!(f.input(DONE), Action::Redraw);
+    type_text(&mut f, 3, "reader");
+    assert_eq!(f.input(DONE), Action::Redraw);
+    for (name, pass) in [(b"Wi-Fi 17".as_slice(), "password"), (b"New Home", "")] {
+        assert_eq!(f.input(tap(190, 133)), Action::Scan);
+        let mut results = Networks::default();
+        results.add(name).unwrap();
+        f.finish_scan(Some(results));
+        assert_eq!(f.input(SELECT), Action::Redraw);
+        assert_eq!(f.fields().0.as_bytes(), name);
+        assert_eq!(f.fields().1, pass);
+        assert_eq!(f.fields().3, "reader");
+    }
+}
+
+#[test]
+fn empty_failed_cancelled_and_manual_scan_paths() {
+    let mut f = Form::default();
+    f.enable_discovery();
+    let mut screen = frame();
+    assert_eq!(f.input(SELECT), Action::Scan);
+    assert_eq!(f.input(BACK), Action::Redraw);
+    assert!(!f.scanning());
+    f.finish_scan(Some(Networks::default()));
+    assert!(f.picker.is_none());
+    assert_eq!(f.input(SELECT), Action::Scan);
+    f.finish_scan(None);
+    f.draw(&mut screen).unwrap();
+    assert_eq!(f.input(tap(80, 735)), Action::Scan);
+    f.finish_scan(Some(Networks::default()));
+    f.draw(&mut screen).unwrap();
+    assert_eq!(f.input(NEXT), Action::Redraw);
+    assert_eq!(f.input(SELECT), Action::Scan);
+    assert_eq!(f.input(tap(210, 655)), Action::Redraw);
+    assert!(!f.scanning());
+    assert_eq!(f.input(tap(33, 386)), Action::Redraw);
+    assert_eq!(f.input(DONE), Action::Redraw);
+    assert_eq!(f.fields().0, "q");
+}

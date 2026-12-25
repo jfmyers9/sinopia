@@ -44,6 +44,11 @@ fn wait(budget: &Budget<'_>, seconds: u64, mut poll: impl FnMut() -> Result<bool
     }
 }
 
+pub(super) fn scan(budget: &Budget<'_>) -> Result<super::Networks> {
+    let _guard = EXCLUSIVE.try_lock().map_err(|_| Error::Offline)?;
+    super::with_scanner(&mut station::Station::default(), budget)
+}
+
 pub(super) fn run<T>(
     ssid: &str,
     password: &str,

@@ -1,5 +1,6 @@
 //! One explicit, read-only BookOrbit progress check. No arbitrary URLs,
 //! proxy, redirect, retry or ambient credentials. The worker owns all I/O.
+use sinopia_esp32::x4::connect::Networks;
 use sinopia_kosync::{Request, Response, TransportError as Error};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -98,6 +99,7 @@ fn valid_clock(now: SystemTime) -> bool {
 }
 
 trait Station {
+    fn discover(&mut self, budget: &Budget<'_>) -> Result<Networks>;
     fn start(&mut self, ssid: &str, password: &str, budget: &Budget<'_>) -> Result<()>;
     fn close(&mut self) -> Result<()>;
 }
@@ -122,6 +124,25 @@ fn with_station<T>(
         budget.check()?;
         operation()
     })();
+    let cleanup = station.close();
+    budget.check()?;
+    cleanup?;
+    result
+}
+
+/// Scanning is a separate operation. It never loads credentials, associates
+/// with an AP, sets the clock or starts a Tailscale session.
+pub(super) fn scan(cancelled: &dyn Fn() -> bool) -> Result<Networks> {
+    let budget = Budget::new(cancelled);
+    budget
+        .deadline
+        .set(Instant::now() + Duration::from_secs(12));
+    backend::scan(&budget)
+}
+
+fn with_scanner(station: &mut impl Station, budget: &Budget<'_>) -> Result<Networks> {
+    budget.check()?;
+    let result = station.discover(budget);
     let cleanup = station.close();
     budget.check()?;
     cleanup?;

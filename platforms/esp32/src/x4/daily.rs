@@ -159,7 +159,24 @@ impl<'a> Reader<'a> {
     }
 
     pub fn loading(&self) -> bool {
-        self.checking() || (self.overlay.is_none() && self.app.session().tools().loading())
+        self.checking()
+            || self.scanning()
+            || (self.overlay.is_none() && self.app.session().tools().loading())
+    }
+
+    fn scanning(&self) -> bool {
+        matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Setup(form)) if form.scanning())
+    }
+
+    fn finish_scan(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        networks: Option<connect::Networks>,
+    ) -> Result<bool> {
+        if let Some(View::Setup(form)) = self.overlay.as_mut().map(|o| &mut o.view) {
+            form.finish_scan(networks);
+        }
+        self.redraw(panel)
     }
 
     fn checking(&self) -> bool {
@@ -338,6 +355,19 @@ impl<'a> Reader<'a> {
         use home::Action as H;
         use menu::Action as M;
         use settings::Action as L;
+        if self.scanning() {
+            let worker = host.reviewer().ok_or("missing Wi-Fi scanner")?;
+            match input {
+                Input::Reader(Event::Poll) => {
+                    return match worker.poll_scan() {
+                        None => Ok(false),
+                        Some(result) => self.finish_scan(panel, result.ok()),
+                    };
+                }
+                Input::Home | Input::Sleep | Input::Reader(Event::Sleep) => worker.cancel(),
+                _ => {}
+            }
+        }
         // Never access saved state, leave the overlay or drop the card
         // while the worker may still be reading the selected EPUB.
         if self.checking() {
@@ -444,7 +474,19 @@ impl<'a> Reader<'a> {
             }
             Some(View::Setup(form)) => {
                 use connect::Action;
-                let check = match form.input(event) {
+                let was_scanning = form.scanning();
+                let action = form.input(event);
+                if was_scanning && !form.scanning() {
+                    host.reviewer().ok_or("missing Wi-Fi scanner")?.cancel();
+                }
+                let check = match action {
+                    Action::Scan => {
+                        self.redraw(panel)?;
+                        if host.reviewer().is_some_and(|w| w.start_scan().is_ok()) {
+                            return Ok(false);
+                        }
+                        return self.finish_scan(panel, None);
+                    }
                     Action::None => return Ok(false),
                     Action::Redraw => return self.redraw(panel),
                     Action::Close => return self.close(panel, host),
@@ -505,11 +547,15 @@ impl<'a> Reader<'a> {
                     M::Redraw => return self.redraw(panel),
                     M::Close => return self.close(panel, host),
                     M::BookOrbit => {
-                        let form = if host.reviewer().is_some_and(|w| w.tailnet()) {
+                        let worker = host.reviewer().ok_or("missing review host")?;
+                        let mut form = if worker.tailnet() {
                             connect::Form::tailnet()
                         } else {
                             connect::Form::default()
                         };
+                        if worker.discovery() {
+                            form.enable_discovery();
+                        }
                         return self.show(panel, host, View::Setup(Box::new(form)));
                     }
                     M::Home => return self.home(panel, host),

@@ -36,6 +36,17 @@ struct Mock {
 }
 
 impl Station for Mock {
+    fn discover(&mut self, budget: &Budget<'_>) -> Result<Networks> {
+        budget.check()?;
+        let (a, b, c) = TRACE.get();
+        TRACE.set((a, b + 1, c));
+        if self.fail_start {
+            return Err(Error::Timeout);
+        }
+        let mut names = Networks::default();
+        names.add(b"demo").unwrap();
+        Ok(names)
+    }
     fn start(&mut self, _: &str, _: &str, _: &Budget<'_>) -> Result<()> {
         let (a, b, c) = TRACE.get();
         TRACE.set((a + 1, b, c));
@@ -300,4 +311,27 @@ fn deadline_and_cancellation_stop_the_stream() {
     );
     assert!(!stream.sent.is_empty());
     assert!(!stream.reply.is_empty());
+}
+
+pub(super) fn scan(budget: &Budget<'_>) -> Result<Networks> {
+    with_scanner(&mut Mock::default(), budget)
+}
+
+#[test]
+fn scans_close_without_association_even_on_timeout_or_cancellation() {
+    for (fail_start, fail_stop, cancel) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        TRACE.set((0, 0, 0));
+        let mut radio = Mock {
+            fail_start,
+            fail_stop,
+        };
+        let result = with_scanner(&mut radio, &Budget::new(&|| cancel && TRACE.get().1 > 0));
+        assert_eq!(result.is_ok(), !(fail_start || fail_stop || cancel));
+        assert_eq!(TRACE.get(), (0, 1, 1));
+    }
 }

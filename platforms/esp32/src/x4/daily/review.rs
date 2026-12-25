@@ -28,6 +28,18 @@ pub enum Outcome {
 }
 
 pub trait Reviewer {
+    /// Discovery never receives a form, credentials or book handle.
+    fn discovery(&self) -> bool {
+        false
+    }
+    fn start_scan(&mut self) -> core::result::Result<(), Outcome> {
+        Err(Outcome::Unavailable)
+    }
+    /// Publish only after releasing the station. Cancel joins either job.
+    fn poll_scan(&mut self) -> Option<core::result::Result<connect::Networks, Outcome>> {
+        None
+    }
+
     /// Require the private peer field only on the native tunnel profile.
     fn tailnet(&self) -> bool {
         false

@@ -9,8 +9,9 @@ dialer. Both profiles leave the radio off during normal reading.
 ## One private comparison
 
 1. Open a local EPUB and tap **page center → BookOrbit**. Use the same
-   edition as your other reader. Enter Wi-Fi and sync credentials only
-   on the device.
+   edition as your other reader. Tap **Wi-Fi name → Find nearby networks**,
+   select your network and enter its password. Keep all credentials on
+   the reader. Use **Enter manually** for hidden networks.
 2. Use the full HTTPS origin of the BookOrbit machine, for example
    `https://reader.example.ts.net`, and its Tailscale IPv4 address in
    the separate peer field. A non-default port belongs in the origin.
@@ -32,7 +33,19 @@ dialer. Both profiles leave the radio off during normal reading.
 
 Open an EPUB, tap the center of the page and choose **BookOrbit**.
 Use the on-screen keyboard or the side keys to enter ASCII text.
-There are two independent actions.
+On discovery builds, selecting the Wi-Fi name starts a single scan.
+Choose **Cancel** to go back, **Enter manually** to stop scanning and
+type a name, or **Scan again** to refresh the results. Changing a
+previously selected network clears the Wi-Fi password. Other fields
+stay intact. The earlier `d86a102` image uses manual entry only.
+
+The worker inspects up to 32 access points in descending signal order
+and keeps up to 18 distinct printable ASCII names on three pages. The
+picker is limited to 2.4 GHz WPA2/WPA3 personal networks. Driver memory
+for the initial scan is separate from these application limits. The
+worker polls for cancellation every 20 ms during the scan, stops waiting
+after ten seconds and releases the driver before showing results.
+Scanning alone does not join a network. Two buttons submit the form.
 
 * **Test Wi-Fi** uses just the network name and 8–63 character personal
   passphrase (WPA2 or WPA3). It requests an IPv4 address and shuts down

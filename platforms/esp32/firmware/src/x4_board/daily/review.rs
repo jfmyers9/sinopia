@@ -3,7 +3,7 @@
 use super::super::network;
 use sinopia_core::ReadingPosition;
 use sinopia_esp32::x4::{
-    connect::Form,
+    connect::{Form, Networks},
     daily::{Check, Outcome, Reviewer},
 };
 use sinopia_kosync::{self as sync, Comparison, Error, Request, Response, Sender, TransportError};
@@ -40,21 +40,20 @@ impl Approval {
 }
 
 #[derive(Default)]
-pub(super) struct Worker(Option<Job>, #[cfg(feature = "x4-tailnet")] Arc<Approval>);
-
-struct Job {
-    stop: Arc<AtomicBool>,
-    handle: thread::JoinHandle<Outcome>,
+pub(super) struct Worker {
+    review: Option<Job<Outcome>>,
+    scan: Option<Job<Result<Networks, Outcome>>>,
+    #[cfg(feature = "x4-tailnet")]
+    approval: Arc<Approval>,
 }
 
-impl Worker {
-    fn spawn(
-        &mut self,
-        run: impl FnOnce(&AtomicBool) -> Outcome + Send + 'static,
-    ) -> Result<(), Outcome> {
-        if self.0.is_some() {
-            return Err(Outcome::Busy);
-        }
+struct Job<T> {
+    stop: Arc<AtomicBool>,
+    handle: thread::JoinHandle<T>,
+}
+
+impl<T: Send + 'static> Job<T> {
+    fn start(run: impl FnOnce(&AtomicBool) -> T + Send + 'static) -> Result<Self, Outcome> {
         let stop = Arc::new(AtomicBool::new(false));
         let token = Arc::clone(&stop);
         // Match the device reader's 48 KiB EPUB stack. Unoptimized host
@@ -73,19 +72,62 @@ impl Worker {
                 outcome
             })
             .map_err(|_| Outcome::Busy)?;
-        self.0 = Some(Job { stop, handle });
+        Ok(Self { stop, handle })
+    }
+    fn cancel(self) {
+        self.stop.store(true, Ordering::Release);
+        let _ = self.handle.join();
+    }
+}
+
+impl Worker {
+    fn ready(&self) -> Result<(), Outcome> {
+        if self.review.is_some() || self.scan.is_some() {
+            return Err(Outcome::Busy);
+        }
+        Ok(())
+    }
+    fn spawn(
+        &mut self,
+        run: impl FnOnce(&AtomicBool) -> Outcome + Send + 'static,
+    ) -> Result<(), Outcome> {
+        self.ready()?;
+        self.review = Some(Job::start(run)?);
         Ok(())
     }
 }
 
 impl Reviewer for Worker {
+    fn discovery(&self) -> bool {
+        true
+    }
+    fn start_scan(&mut self) -> Result<(), Outcome> {
+        self.ready()?;
+        self.scan = Some(Job::start(|stop| {
+            network::scan(&|| stop.load(Ordering::Acquire)).map_err(transport)
+        })?);
+        Ok(())
+    }
+    fn poll_scan(&mut self) -> Option<Result<Networks, Outcome>> {
+        if !self.scan.as_ref()?.handle.is_finished() {
+            return None;
+        }
+        Some(
+            self.scan
+                .take()?
+                .handle
+                .join()
+                .unwrap_or(Err(Outcome::Unavailable)),
+        )
+    }
+
     fn tailnet(&self) -> bool {
         cfg!(feature = "x4-tailnet")
     }
 
     #[cfg(feature = "x4-tailnet")]
     fn take_login(&mut self) -> Option<Vec<u8>> {
-        self.1.0.lock().unwrap().take()
+        self.approval.0.lock().unwrap().take()
     }
 
     fn begin(
@@ -97,7 +139,7 @@ impl Reviewer for Worker {
     ) -> Result<(), Outcome> {
         let path = path.to_owned();
         #[cfg(feature = "x4-tailnet")]
-        let approval = self.1.clone();
+        let approval = self.approval.clone();
         self.spawn(move |stop| {
             let cancel = || stop.load(Ordering::Acquire);
             let (ssid, password, origin, user, key) = form.fields();
@@ -129,21 +171,28 @@ impl Reviewer for Worker {
     }
 
     fn poll(&mut self) -> Option<Outcome> {
-        if !self.0.as_ref()?.handle.is_finished() {
+        if !self.review.as_ref()?.handle.is_finished() {
             return None;
         }
-        let result = self.0.take()?.handle.join().unwrap_or(Outcome::Unavailable);
+        let result = self
+            .review
+            .take()?
+            .handle
+            .join()
+            .unwrap_or(Outcome::Unavailable);
         #[cfg(feature = "x4-tailnet")]
-        self.1.clear();
+        self.approval.clear();
         Some(result)
     }
 
     fn cancel(&mut self) {
-        if let Some(job) = self.0.take() {
-            job.stop.store(true, Ordering::Release);
-            let _ = job.handle.join();
+        if let Some(job) = self.scan.take() {
+            job.cancel();
+        }
+        if let Some(job) = self.review.take() {
+            job.cancel();
             #[cfg(feature = "x4-tailnet")]
-            self.1.clear();
+            self.approval.clear();
         }
     }
 }

@@ -39,6 +39,19 @@ fn enter(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, index: u
     let mut press = |input| assert!(!reader.step(panel, input, board).unwrap());
     let stride = if cfg!(feature = "x4-tailnet") { 76 } else { 90 };
     press(tap(190, 138 + stride * index));
+    if index == 0 {
+        assert!(reader.loading());
+        let start = Instant::now();
+        while reader.loading() {
+            reader
+                .step(panel, Input::Reader(Event::Poll), board)
+                .unwrap();
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        reader.step(panel, tap(220, 120), board).unwrap();
+        return;
+    }
     let keys = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_";
     for c in text.chars() {
         if index == 6 && c == '.' {
@@ -72,6 +85,14 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
     for input in [tap(240, 400), tap(360, 720)] {
         reader.step(&mut panel, input, &mut board).unwrap();
     }
+    // A result already waiting on the worker must not be applied when
+    // the user goes back before polling, even on a fast scan.
+    let setup = panel.0;
+    reader.step(&mut panel, tap(190, 138), &mut board).unwrap();
+    assert!(reader.loading() && board.review.scan.is_some());
+    reader.step(&mut panel, tap(350, 730), &mut board).unwrap();
+    assert!(!reader.loading() && board.review.scan.is_none());
+    assert_eq!(panel.0, setup);
     for (i, text) in [
         "demo",
         "password",
@@ -90,7 +111,7 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
     {
         enter(&mut reader, &mut panel, &mut board, i as u16, text);
     }
-    assert!(board.review.0.is_none());
+    assert!(board.review.review.is_none());
     reader.step(&mut panel, tap(364, 708), &mut board).unwrap();
     assert!(reader.loading());
     let start = Instant::now();
@@ -124,7 +145,7 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
     )
     .unwrap();
     assert_eq!(panel.0, checksum(&result));
-    assert!(board.review.0.is_none());
+    assert!(board.review.review.is_none());
     reader.step(&mut panel, tap(240, 448), &mut board).unwrap();
     assert!(reader.reading());
     assert_eq!(panel.0, page);
@@ -140,12 +161,18 @@ fn manual_board_check_reads_one_epub_and_resumes_the_unchanged_page() {
     enter(&mut reader, &mut panel, &mut board, 0, "demo");
     enter(&mut reader, &mut panel, &mut board, 1, "password");
     reader.step(&mut panel, tap(184, 710), &mut board).unwrap();
-    assert!(reader.loading() && board.review.0.is_some());
+    assert!(reader.loading() && board.review.review.is_some());
     assert!(reader.step(&mut panel, Input::Sleep, &mut board).unwrap());
-    assert!(board.review.0.is_none());
+    assert!(board.review.review.is_none());
     drop(reader);
     let mut resumed = Reader::open(&card.0, &mut board).unwrap();
     resumed.start(&mut panel).unwrap();
     assert_eq!(panel.0, page);
     assert_eq!(resumed.app().session().displayed(), Some(position));
+    for input in [tap(240, 400), tap(360, 720), tap(190, 138)] {
+        resumed.step(&mut panel, input, &mut board).unwrap();
+    }
+    assert!(resumed.loading() && board.review.scan.is_some());
+    assert!(resumed.step(&mut panel, Input::Sleep, &mut board).unwrap());
+    assert!(board.review.scan.is_none());
 }

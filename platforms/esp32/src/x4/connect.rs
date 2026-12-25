@@ -8,8 +8,10 @@ use std::{io, net::Ipv4Addr};
 
 mod draw;
 mod keyboard;
+mod scan;
 pub use draw::draw_login;
 use keyboard::{Key, Keyboard, Layout};
+pub use scan::Networks;
 #[cfg(test)]
 mod tests;
 
@@ -18,6 +20,7 @@ pub enum Action {
     None,
     Redraw,
     Close,
+    Scan,
     /// Test the network using only the first two fields. No sync or time change.
     Wifi,
     /// Check the calendar date before setting UTC and requesting a read-only review.
@@ -76,6 +79,8 @@ impl Drop for Value {
 pub struct Form {
     values: [Value; 7],
     tailnet: bool,
+    discovery: bool,
+    picker: Option<scan::Picker>,
     focus: usize,
     edit: Option<Editor>,
     message: Option<&'static str>,
@@ -157,6 +162,9 @@ impl Form {
         if event == Event::Sleep {
             return self.close();
         }
+        if self.picker.is_some() {
+            return self.choose(event);
+        }
         if let Some(editor) = &mut self.edit {
             let key = editor.keyboard.input(event, Layout::for_field(self.focus));
             return self.edit_key(key);
@@ -189,6 +197,7 @@ impl Form {
     fn close(&mut self) -> Action {
         *self = Self {
             tailnet: self.tailnet,
+            discovery: self.discovery,
             ..Self::default()
         };
         Action::Close
@@ -213,25 +222,28 @@ impl Form {
                     Action::Check
                 }
             }
-            _ => {
-                self.focus = index;
-                let mut draft = Value::default();
-                if draft.0.try_reserve_exact(LIMIT[index]).is_err() {
-                    self.message = Some(MEMORY_ERROR);
-                    return Action::Redraw;
-                }
-                draft.0.extend_from_slice(&self.values[index].0);
-                if index == ORIGIN && draft.0.is_empty() {
-                    draft.0.extend_from_slice(PREFIX.as_bytes());
-                }
-                self.edit = Some(Editor {
-                    draft,
-                    keyboard: Keyboard::default(),
-                    overflow: false,
-                });
-                Action::Redraw
-            }
+            0 if self.discovery => self.scan(),
+            _ => self.open_editor(index),
         }
+    }
+
+    fn open_editor(&mut self, index: usize) -> Action {
+        self.focus = index;
+        let mut draft = Value::default();
+        if draft.0.try_reserve_exact(LIMIT[index]).is_err() {
+            self.message = Some(MEMORY_ERROR);
+            return Action::Redraw;
+        }
+        draft.0.extend_from_slice(&self.values[index].0);
+        if index == ORIGIN && draft.0.is_empty() {
+            draft.0.extend_from_slice(PREFIX.as_bytes());
+        }
+        self.edit = Some(Editor {
+            draft,
+            keyboard: Keyboard::default(),
+            overflow: false,
+        });
+        Action::Redraw
     }
 
     fn edit_key(&mut self, key: Key) -> Action {
@@ -253,8 +265,13 @@ impl Form {
                     self.message = Some(message);
                     return Action::Redraw;
                 }
-                self.values[self.focus] = core::mem::take(value);
+                let committed = core::mem::take(value);
                 self.edit = None;
+                if self.focus == 0 {
+                    self.commit_wifi_name(committed);
+                } else {
+                    self.values[self.focus] = committed;
+                }
                 if self.focus + 1 < count {
                     self.focus += 1;
                 }

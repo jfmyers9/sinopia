@@ -9,7 +9,9 @@ use std::io;
 
 pub(super) fn paint(form: &Form, frame: &mut Frame) -> io::Result<()> {
     let mut page = Page::new(frame).map_err(io::Error::other)?;
-    if let Some(editor) = &form.edit {
+    if let Some(picker) = &form.picker {
+        page.networks(picker)
+    } else if let Some(editor) = &form.edit {
         page.editor(form.focus, editor, form.message, form.tailnet)
     } else {
         page.summary(form)
@@ -80,6 +82,70 @@ impl<'a> Page<'a> {
         self.center(240, 502, 21, "Hold Previous or Next to cancel")
     }
 
+    fn networks(&mut self, picker: &super::scan::Picker) -> io::Result<()> {
+        use super::scan::*;
+        self.center(240, 32, 34, "Choose Wi-Fi")?;
+        self.center(240, 68, 21, "2.4 GHz · WPA2 or WPA3 Personal")?;
+        if picker.pending {
+            self.center(240, 290, 29, "Searching nearby…")?;
+        } else if picker.visible().is_empty() {
+            self.center(
+                240,
+                290,
+                26,
+                if picker.failed {
+                    "Wi-Fi scan failed"
+                } else {
+                    "No compatible networks found"
+                },
+            )?;
+        } else {
+            for (i, name) in picker.visible().iter().enumerate() {
+                let area = row(i);
+                let text = name.text();
+                if line(&self.strip, text, 28)?.is_last() {
+                    self.left(34, area.1 + 35, 25, text)?;
+                } else {
+                    let (a, b) = text.split_at(16.min(text.len()));
+                    self.left(34, area.1 + 20, 21, a)?;
+                    if !b.is_empty() {
+                        self.left(34, area.1 + 49, 21, b)?;
+                    }
+                }
+                if picker.selected(i) {
+                    self.invert(area);
+                } else {
+                    self.outline(area);
+                }
+            }
+            if picker.pages() > 1 {
+                self.button(PREV, "Previous", 23, false)?;
+                self.center(
+                    240,
+                    573,
+                    23,
+                    &format!("{} / {}", picker.page() + 1, picker.pages()),
+                )?;
+                self.button(NEXT, "Next", 23, false)?;
+            }
+        }
+        self.button(
+            MANUAL,
+            "Enter manually",
+            25,
+            picker.manual() && !picker.pending,
+        )?;
+        if !picker.pending {
+            self.button(AGAIN, "Scan again", 24, picker.again())?;
+        }
+        self.button(
+            BACK,
+            if picker.pending { "Cancel" } else { "Back" },
+            24,
+            picker.back(),
+        )
+    }
+
     fn summary(&mut self, form: &Form) -> io::Result<()> {
         self.left(20, 26, 36, "BookOrbit")?;
         self.center(362, 26, 22, "Read-only check")?;
@@ -96,7 +162,11 @@ impl<'a> Page<'a> {
         )?;
         self.left(21, 87, 21, "One use · Credentials are never saved")?;
         let hints = [
-            "Enter network name",
+            if form.discovery {
+                "Find nearby networks"
+            } else {
+                "Enter network name"
+            },
             "8–63 characters",
             "https://",
             "Enter username",
