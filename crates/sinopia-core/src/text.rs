@@ -2,7 +2,7 @@
 //! plain text or normalized EPUB text, including consumed whitespace.
 use crate::{
     BookId, Epub, EpubError, Frame, Input, PixelFormat, Publication, ReadingPosition, View,
-    epub::Window,
+    epub::{StyleFlags, StyleSpan, Window, flags_at},
 };
 mod pages;
 use ab_glyph::{Font, FontRef, GlyphId, PxScaleFont, ScaleFont, point};
@@ -27,6 +27,57 @@ impl TextStyle {
             margin: font_size.saturating_add(font_size / 4),
             line_gap: font_size / 4,
         }
+    }
+}
+
+/// Optional italic and bold faces paired with a primary regular typeface.
+/// Missing variants fall back to the regular face, or to synthetic slant
+/// and overstrike bold when `with_synthetic_styles` is enabled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FontFamily<'a> {
+    pub regular: &'a [u8],
+    pub italic: Option<&'a [u8]>,
+    pub bold: Option<&'a [u8]>,
+    pub bold_italic: Option<&'a [u8]>,
+    pub synthetic_styles: bool,
+}
+
+impl<'a> FontFamily<'a> {
+    pub const fn regular(font: &'a [u8]) -> Self {
+        Self {
+            regular: font,
+            italic: None,
+            bold: None,
+            bold_italic: None,
+            synthetic_styles: false,
+        }
+    }
+
+    pub const fn with_italic(mut self, font: &'a [u8]) -> Self {
+        self.italic = Some(font);
+        self
+    }
+
+    pub const fn with_bold(mut self, font: &'a [u8]) -> Self {
+        self.bold = Some(font);
+        self
+    }
+
+    pub const fn with_bold_italic(mut self, font: &'a [u8]) -> Self {
+        self.bold_italic = Some(font);
+        self
+    }
+
+    /// Synthesize slant and bold strokes when an italic or bold face is absent.
+    pub const fn with_synthetic_styles(mut self) -> Self {
+        self.synthetic_styles = true;
+        self
+    }
+}
+
+impl<'a> From<&'a [u8]> for FontFamily<'a> {
+    fn from(font: &'a [u8]) -> Self {
+        Self::regular(font)
     }
 }
 
@@ -65,12 +116,32 @@ impl Source<'_> {
             Self::Stream(_, pages) => &pages.visible.text,
         }
     }
+
+    fn spans(&self) -> &[StyleSpan] {
+        match self {
+            Self::Plain(_) => &[],
+            Self::Epub(book) => book.spans(),
+            Self::Stream(_, pages) => &pages.visible.spans,
+        }
+    }
 }
 
 struct Line {
     end: usize,
     top: usize,
     heading: bool,
+    blockquote: bool,
+    centered: bool,
+}
+
+struct StyledFaces<'a> {
+    italic: Option<Typeface<'a>>,
+    bold: Option<Typeface<'a>>,
+    bold_italic: Option<Typeface<'a>>,
+    heading_italic: Option<Typeface<'a>>,
+    heading_bold: Option<Typeface<'a>>,
+    heading_bold_italic: Option<Typeface<'a>>,
+    synthetic: bool,
 }
 
 struct Metrics<'a> {
@@ -81,7 +152,9 @@ struct Metrics<'a> {
     width: f32,
     height: usize,
     gap: usize,
+    quote_indent: usize,
     heading_font: Option<Box<Typeface<'a>>>,
+    styled: Option<Box<StyledFaces<'a>>>,
     first_inset: usize,
 }
 
@@ -120,7 +193,13 @@ impl<'a> TextReader<'a> {
         style: TextStyle,
         inset: u16,
     ) -> Result<Self, TextError> {
-        Self::build(Source::Plain(text.into()), font_bytes, frame, style, inset)
+        Self::build(
+            Source::Plain(text.into()),
+            FontFamily::regular(font_bytes),
+            frame,
+            style,
+            inset,
+        )
     }
 
     /// Reuse the parsed publication across font and viewport changes.
@@ -130,7 +209,17 @@ impl<'a> TextReader<'a> {
         frame: &Frame,
         style: TextStyle,
     ) -> Result<Self, TextError> {
-        Self::build(Source::Epub(book), font_bytes, frame, style, 0)
+        Self::from_epub_with_fonts(book, FontFamily::regular(font_bytes), frame, style)
+    }
+
+    /// Reuse the parsed publication with optional italic and bold faces.
+    pub fn from_epub_with_fonts(
+        book: Rc<Epub>,
+        fonts: FontFamily<'a>,
+        frame: &Frame,
+        style: TextStyle,
+    ) -> Result<Self, TextError> {
+        Self::build(Source::Epub(book), fonts, frame, style, 0)
     }
 
     /// Open directly at a spine item. Pagination and byte ranges are local
@@ -142,19 +231,30 @@ impl<'a> TextReader<'a> {
         frame: &Frame,
         style: TextStyle,
     ) -> Result<Self, EpubError> {
-        Self::open_chapter(
+        Self::from_publication_with_fonts(
             book,
             chapter,
-            font_bytes,
-            (frame.width(), frame.height()),
+            FontFamily::regular(font_bytes),
+            frame,
             style,
         )
+    }
+
+    /// Open directly at a spine item with optional italic and bold faces.
+    pub fn from_publication_with_fonts(
+        book: Rc<Publication<'a>>,
+        chapter: usize,
+        fonts: FontFamily<'a>,
+        frame: &Frame,
+        style: TextStyle,
+    ) -> Result<Self, EpubError> {
+        Self::open_chapter(book, chapter, fonts, (frame.width(), frame.height()), style)
     }
 
     fn open_chapter(
         book: Rc<Publication<'a>>,
         chapter: usize,
-        font_bytes: &'a [u8],
+        fonts: FontFamily<'a>,
         panel: (usize, usize),
         style: TextStyle,
     ) -> Result<Self, EpubError> {
@@ -164,12 +264,21 @@ impl<'a> TextReader<'a> {
         let section = book
             .first_readable(chapter..book.spine().len())?
             .ok_or(EpubError::Empty)?;
-        let mut metrics =
-            Metrics::new(font_bytes, panel, style, 0, true).map_err(EpubError::Layout)?;
+        let mut metrics = Metrics::new(fonts, panel, style, 0, true).map_err(EpubError::Layout)?;
         if book.cache.is_some() {
-            // Page breaks depend on the actual font, even at identical em sizes.
-            let mut id = BookId(u64::from(crc32fast::hash(font_bytes)));
-            id.feed(b"layout-v1");
+            // Page breaks depend on the actual fonts, even at identical em sizes.
+            let mut id = BookId(u64::from(crc32fast::hash(fonts.regular)));
+            id.feed(b"layout-v2");
+            for extra in [fonts.italic, fonts.bold, fonts.bold_italic] {
+                match extra {
+                    Some(bytes) => {
+                        id.feed(&[1]);
+                        id.feed(&crc32fast::hash(bytes).to_le_bytes());
+                    }
+                    None => id.feed(&[0]),
+                }
+            }
+            id.feed(&[u8::from(fonts.synthetic_styles)]);
             for value in [
                 panel.0,
                 panel.1,
@@ -194,13 +303,13 @@ impl<'a> TextReader<'a> {
 
     fn build(
         source: Source<'a>,
-        font_bytes: &'a [u8],
+        fonts: FontFamily<'a>,
         frame: &Frame,
         style: TextStyle,
         inset: u16,
     ) -> Result<Self, TextError> {
         let metrics = Metrics::new(
-            font_bytes,
+            fonts,
             (frame.width(), frame.height()),
             style,
             inset,
@@ -227,7 +336,18 @@ impl<'a> TextReader<'a> {
         style: TextStyle,
         anchor: ReadingPosition,
     ) -> Result<bool, EpubError> {
-        self.reflow(font_bytes, (frame.width(), frame.height()), style, anchor)
+        self.try_reflow_with_fonts(FontFamily::regular(font_bytes), frame, style, anchor)
+    }
+
+    /// Rebuild the layout around a source position with styled faces.
+    pub fn try_reflow_with_fonts(
+        &mut self,
+        fonts: FontFamily<'a>,
+        frame: &Frame,
+        style: TextStyle,
+        anchor: ReadingPosition,
+    ) -> Result<bool, EpubError> {
+        self.reflow(fonts, (frame.width(), frame.height()), style, anchor)
     }
 
     /// Apply a book's preferred style before the host restores progress.
@@ -237,25 +357,33 @@ impl<'a> TextReader<'a> {
         font_bytes: &'a [u8],
         style: TextStyle,
     ) -> Result<bool, EpubError> {
+        self.try_restyle_with_fonts(FontFamily::regular(font_bytes), style)
+    }
+
+    /// Apply a book's preferred style and styled faces without a frame buffer.
+    pub fn try_restyle_with_fonts(
+        &mut self,
+        fonts: FontFamily<'a>,
+        style: TextStyle,
+    ) -> Result<bool, EpubError> {
         let margins = 2 * self.metrics.margin;
         let panel = (
             self.metrics.width as usize + margins,
             self.metrics.height + margins,
         );
-        self.reflow(font_bytes, panel, style, self.position())
+        self.reflow(fonts, panel, style, self.position())
     }
 
     fn reflow(
         &mut self,
-        font_bytes: &'a [u8],
+        fonts: FontFamily<'a>,
         panel: (usize, usize),
         style: TextStyle,
         anchor: ReadingPosition,
     ) -> Result<bool, EpubError> {
         if let Source::Stream(book, pages) = &self.source {
             // Only commit once all fallible reads for the new page succeed.
-            let mut next =
-                Self::open_chapter(book.clone(), pages.chapter, font_bytes, panel, style)?;
+            let mut next = Self::open_chapter(book.clone(), pages.chapter, fonts, panel, style)?;
             if !next.try_restore_position(anchor)? {
                 return Ok(false);
             }
@@ -269,7 +397,7 @@ impl<'a> TextReader<'a> {
             return Ok(false);
         }
         self.metrics = Metrics::new(
-            font_bytes,
+            fonts,
             panel,
             style,
             self.metrics.first_inset as u16,
@@ -424,12 +552,26 @@ impl<'a> TextReader<'a> {
         }
     }
 
+    fn line_left(&self, line: &Line, from: usize, text: &str, spans: &[StyleSpan]) -> usize {
+        let base_left = self.metrics.margin
+            + if line.blockquote {
+                self.metrics.quote_indent
+            } else {
+                0
+            };
+        if !line.centered {
+            return base_left;
+        }
+        let avail = self.metrics.line_width(line.blockquote);
+        let measured = self.metrics.measure_line(line.heading, from, text, spans);
+        base_left + ((avail - measured).max(0.0) * 0.5) as usize
+    }
+
     /// Page-relative UTF-8 byte under a pixel. Use the rendered line box
     /// and glyph advances, so spaces between lines and after text miss.
     pub(crate) fn page_byte_at(&self, x: u16, y: u16) -> Option<usize> {
-        let x = usize::from(x).checked_sub(self.metrics.margin)? as f32 + 0.5;
         let y = usize::from(y).checked_sub(self.metrics.margin)?;
-        if x >= self.metrics.width || y >= self.metrics.height {
+        if y >= self.metrics.height {
             return None;
         }
         let (start, lines) = self.visible_lines();
@@ -441,12 +583,32 @@ impl<'a> TextReader<'a> {
         }
         let from = if i == 0 { start } else { lines[i - 1].end };
         let text = self.source.text()[from..line.end].trim_end();
-        let mut pen = Pen::default();
-        for (at, ch) in text.char_indices() {
-            if let Some((_, origin)) = pen.advance(font, ch)
-                && (origin..pen.x).contains(&x)
-            {
-                return Some(from - start + at);
+        let spans = self.source.spans();
+        let left = self.line_left(line, from, text, spans);
+        let x = usize::from(x).checked_sub(left)? as f32 + 0.5;
+        if x >= self.metrics.line_width(line.blockquote) {
+            return None;
+        }
+        if !self.metrics.has_distinct_faces() {
+            let mut pen = Pen::default();
+            for (at, ch) in text.char_indices() {
+                if let Some((_, origin)) = pen.advance(font, ch)
+                    && (origin..pen.x).contains(&x)
+                {
+                    return Some(from - start + at);
+                }
+            }
+        } else {
+            let mut pen = StyledPen::default();
+            let mut cursor = SpanCursor::new(spans, from);
+            for (at, ch) in text.char_indices() {
+                let flags = cursor.flags_at(from + at);
+                let (face, face_id, _, _) = self.metrics.resolve_face(line.heading, flags);
+                if let Some((_, origin)) = pen.advance(face, face_id, ch)
+                    && (origin..pen.x).contains(&x)
+                {
+                    return Some(from - start + at);
+                }
             }
         }
         None
@@ -457,20 +619,66 @@ impl<'a> TextReader<'a> {
         frame.clear();
         let (mut start, lines) = self.visible_lines();
         let page_start = start;
-        for line in lines {
+        let spans = self.source.spans();
+        for (i, line) in lines.iter().enumerate() {
             let end = line.end;
             let font = self.metrics.typeface(line.heading);
-            let left = self.metrics.margin;
             let top = self.metrics.margin + line.top;
             let baseline = top as f32 + font.ascent();
             let text = self.source.text()[start..end].trim_end();
-            draw_line(frame, font, left, baseline, text, None);
+            if line.blockquote && self.metrics.quote_indent > 0 {
+                let bar_x = self.metrics.margin + self.metrics.quote_indent / 4;
+                let bar_w = (usize::from(self.metrics.font_size) / 12).clamp(1, 3);
+                let line_bottom = top + font.height() as usize;
+                let bar_bottom = if lines.get(i + 1).is_some_and(|next| next.blockquote) {
+                    self.metrics.margin + lines[i + 1].top
+                } else {
+                    line_bottom
+                }
+                .min(frame.height());
+                let gray = match frame.format() {
+                    PixelFormat::Gray8 => 140,
+                    PixelFormat::Mono1 => 0,
+                };
+                for y in top.min(frame.height())..bar_bottom {
+                    for x in bar_x..(bar_x + bar_w).min(frame.width()) {
+                        frame.set_gray(x, y, gray);
+                    }
+                }
+            }
+            let left = self.line_left(line, start, text, spans);
+            if self.metrics.styled.is_none() {
+                draw_line(frame, font, left, baseline, text, None);
+            } else {
+                self.metrics.draw_styled_line(
+                    frame,
+                    line.heading,
+                    left,
+                    baseline,
+                    start,
+                    text,
+                    spans,
+                );
+            }
             if let Some(word) = &selection {
                 let relative = start - page_start;
                 let from = word.start.saturating_sub(relative);
                 let to = word.end.saturating_sub(relative).min(text.len());
                 if from < to {
-                    underline(frame, font, left, top, text, from..to);
+                    if !self.metrics.has_distinct_faces() {
+                        underline(frame, font, left, top, text, from..to);
+                    } else {
+                        self.metrics.underline_styled(
+                            frame,
+                            line.heading,
+                            left,
+                            top,
+                            start,
+                            text,
+                            spans,
+                            from..to,
+                        );
+                    }
                 }
             }
             start = end;
@@ -515,8 +723,20 @@ impl<'a> TextReader<'a> {
         Ok(true)
     }
 
-    /// Direct spine navigation does not lay out earlier chapters.
+    /// Direct chapter navigation. Streamed books jump without laying out earlier
+    /// chapters. Eager EPUBs index forward only up to the target chapter start.
     pub fn go_to_chapter(&mut self, index: usize) -> Result<bool, EpubError> {
+        if let Source::Epub(book) = &self.source {
+            let start = book.chapters().get(index).ok_or(EpubError::Chapter)?.start;
+            while self.page_ends.last().is_some_and(|&end| end <= start) {
+                if !self.index_next() {
+                    return Ok(false);
+                }
+            }
+            return Ok(self
+                .page_at(start)
+                .is_some_and(|page| self.go_to_page(page)));
+        }
         let Source::Stream(book, current) = &self.source else {
             return Err(EpubError::Chapter);
         };
@@ -571,6 +791,32 @@ impl<'a> TextReader<'a> {
         }
     }
 
+    /// Number of chapters in the linear XHTML spine or eager chapter list.
+    /// Returns 0 for plain text.
+    pub fn chapter_count(&self) -> usize {
+        match &self.source {
+            Source::Plain(_) => 0,
+            Source::Stream(book, _) => book.spine().len(),
+            Source::Epub(book) => book.chapters().len(),
+        }
+    }
+
+    /// Read-only chapter label without archive I/O. Uses the decoded heading
+    /// or document title for the active streamed chapter when available.
+    pub fn chapter_label(&self, index: usize) -> Option<&str> {
+        match &self.source {
+            Source::Plain(_) => None,
+            Source::Stream(book, section) => {
+                if index == section.chapter {
+                    Some(&section.title)
+                } else {
+                    book.spine().get(index).map(|item| item.title.as_str())
+                }
+            }
+            Source::Epub(book) => book.chapters().get(index).map(|c| c.title.as_str()),
+        }
+    }
+
     fn start_of(&self, page: usize) -> usize {
         if page == 0 {
             0
@@ -589,10 +835,9 @@ impl<'a> TextReader<'a> {
         let end = book
             .and_then(|b| b.chapters().get(b.chapter_at(at) + 1))
             .map_or(text.len(), |c| c.start);
+        let spans = book.map_or(&[][..], |b| b.spans());
         self.metrics
-            .lines(&text[..end], at, book.is_some(), move |i| {
-                book.is_some_and(|b| b.is_heading(i))
-            })
+            .lines(&text[..end], at, book.is_some(), 0, spans)
     }
 
     // The caller has either indexed this page or reached it via Next.
@@ -677,9 +922,19 @@ impl<'a> TextReader<'a> {
     }
 }
 
+fn parse_face(font_bytes: &[u8], font_size: u16) -> Result<(FontRef<'_>, f32), TextError> {
+    let face = FontRef::try_from_slice(font_bytes).map_err(|_| TextError::InvalidFont)?;
+    let em = face.units_per_em().ok_or(TextError::InvalidFont)?;
+    let scale = f32::from(font_size) * face.height_unscaled() / em;
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(TextError::InvalidFont);
+    }
+    Ok((face, scale))
+}
+
 impl<'a> Metrics<'a> {
     fn new(
-        font_bytes: &'a [u8],
+        fonts: FontFamily<'a>,
         panel: (usize, usize),
         style: TextStyle,
         inset: u16,
@@ -688,12 +943,7 @@ impl<'a> Metrics<'a> {
         if style.font_size == 0 {
             return Err(TextError::InvalidSize);
         }
-        let face = FontRef::try_from_slice(font_bytes).map_err(|_| TextError::InvalidFont)?;
-        let em = face.units_per_em().ok_or(TextError::InvalidFont)?;
-        let scale = f32::from(style.font_size) * face.height_unscaled() / em;
-        if !scale.is_finite() || scale <= 0.0 {
-            return Err(TextError::InvalidFont);
-        }
+        let (face, scale) = parse_face(fonts.regular, style.font_size)?;
 
         let margin = usize::from(style.margin);
         let width = panel.0.saturating_sub(2 * margin);
@@ -704,6 +954,45 @@ impl<'a> Metrics<'a> {
         }
         let heading_font =
             epub.then(|| Box::new(face.clone().into_scaled((scale * 1.35).min(height as f32))));
+        let styled = if epub
+            && (fonts.italic.is_some()
+                || fonts.bold.is_some()
+                || fonts.bold_italic.is_some()
+                || fonts.synthetic_styles)
+        {
+            let load_variant = |bytes: Option<&'a [u8]>| -> Result<
+                (Option<Typeface<'a>>, Option<Typeface<'a>>),
+                TextError,
+            > {
+                let Some(bytes) = bytes else {
+                    return Ok((None, None));
+                };
+                let (variant, vscale) = parse_face(bytes, style.font_size)?;
+                let heading = variant
+                    .clone()
+                    .into_scaled((vscale * 1.35).min(height as f32));
+                Ok((Some(variant.into_scaled(vscale)), Some(heading)))
+            };
+            let (italic, heading_italic) = load_variant(fonts.italic)?;
+            let (bold, heading_bold) = load_variant(fonts.bold)?;
+            let (bold_italic, heading_bold_italic) = load_variant(fonts.bold_italic)?;
+            Some(Box::new(StyledFaces {
+                italic,
+                bold,
+                bold_italic,
+                heading_italic,
+                heading_bold,
+                heading_bold_italic,
+                synthetic: fonts.synthetic_styles,
+            }))
+        } else {
+            None
+        };
+        let quote_indent = if epub && width > 24 {
+            (usize::from(style.font_size) * 3 / 4).max(8).min(width / 3)
+        } else {
+            0
+        };
         Ok(Self {
             layout_id: 0,
             font_size: style.font_size,
@@ -712,7 +1001,9 @@ impl<'a> Metrics<'a> {
             width: width as f32,
             height,
             gap: usize::from(style.line_gap),
+            quote_indent,
             heading_font,
+            styled,
             first_inset,
         })
     }
@@ -724,12 +1015,211 @@ impl<'a> Metrics<'a> {
         &self.font
     }
 
+    fn has_distinct_faces(&self) -> bool {
+        self.styled
+            .as_ref()
+            .is_some_and(|s| s.italic.is_some() || s.bold.is_some() || s.bold_italic.is_some())
+    }
+
+    fn line_width(&self, blockquote: bool) -> f32 {
+        if blockquote {
+            (self.width - self.quote_indent as f32).max(1.0)
+        } else {
+            self.width
+        }
+    }
+
+    fn resolve_face(&self, heading: bool, flags: StyleFlags) -> (&Typeface<'a>, u8, bool, bool) {
+        let want_italic = flags.contains(StyleFlags::ITALIC);
+        let want_bold = flags.contains(StyleFlags::BOLD);
+        if (!want_italic && !want_bold) || self.styled.is_none() {
+            return (self.typeface(heading), 0, false, false);
+        }
+        let s = self.styled.as_deref().unwrap();
+        let (italic, bold, bold_italic) = if heading {
+            (
+                s.heading_italic.as_ref(),
+                s.heading_bold.as_ref(),
+                s.heading_bold_italic.as_ref(),
+            )
+        } else {
+            (s.italic.as_ref(), s.bold.as_ref(), s.bold_italic.as_ref())
+        };
+        match (want_italic, want_bold) {
+            (true, true) => {
+                if let Some(f) = bold_italic {
+                    (f, 3, false, false)
+                } else if let Some(f) = bold {
+                    (f, 2, s.synthetic, false)
+                } else if let Some(f) = italic {
+                    (f, 1, false, s.synthetic)
+                } else {
+                    (self.typeface(heading), 0, s.synthetic, s.synthetic)
+                }
+            }
+            (true, false) => {
+                if let Some(f) = italic {
+                    (f, 1, false, false)
+                } else {
+                    (self.typeface(heading), 0, s.synthetic, false)
+                }
+            }
+            (false, true) => {
+                if let Some(f) = bold {
+                    (f, 2, false, false)
+                } else {
+                    (self.typeface(heading), 0, false, s.synthetic)
+                }
+            }
+            (false, false) => (self.typeface(heading), 0, false, false),
+        }
+    }
+
+    fn measure_line(&self, heading: bool, base: usize, text: &str, spans: &[StyleSpan]) -> f32 {
+        if !self.has_distinct_faces() {
+            let font = self.typeface(heading);
+            let mut pen = Pen::default();
+            for ch in text.chars() {
+                pen.advance(font, ch);
+            }
+            return pen.x;
+        }
+        let mut pen = StyledPen::default();
+        let mut cursor = SpanCursor::new(spans, base);
+        for (offset, ch) in text.char_indices() {
+            let flags = cursor.flags_at(base + offset);
+            let (face, face_id, _, _) = self.resolve_face(heading, flags);
+            pen.advance(face, face_id, ch);
+        }
+        pen.x
+    }
+
+    fn line_len_styled(
+        &self,
+        heading: bool,
+        base: usize,
+        text: &str,
+        width: f32,
+        spans: &[StyleSpan],
+    ) -> usize {
+        let mut pen = StyledPen::default();
+        let mut cursor = SpanCursor::new(spans, base);
+        let mut wrap = None;
+        let mut has_word = false;
+        for (at, cluster) in text.grapheme_indices(true) {
+            if matches!(cluster, "\n" | "\r" | "\r\n" | "\u{2028}" | "\u{2029}") {
+                return at + cluster.len();
+            }
+            for (ch_off, ch) in cluster.char_indices() {
+                let flags = cursor.flags_at(base + at + ch_off);
+                let (face, face_id, _, _) = self.resolve_face(heading, flags);
+                pen.advance(face, face_id, ch);
+            }
+            let space = cluster.trim().is_empty() && !matches!(cluster, "\u{a0}" | "\u{202f}");
+            if space {
+                if has_word {
+                    wrap = Some(at + cluster.len());
+                } else if pen.x > width {
+                    return at + cluster.len();
+                }
+                continue;
+            }
+            if pen.x > width && at > 0 {
+                return wrap.unwrap_or(at);
+            }
+            has_word = true;
+            if cluster == "-" {
+                wrap = Some(at + 1);
+            }
+        }
+        text.len()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_styled_line(
+        &self,
+        frame: &mut Frame,
+        heading: bool,
+        left: usize,
+        baseline: f32,
+        base: usize,
+        text: &str,
+        spans: &[StyleSpan],
+    ) {
+        let mut pen = StyledPen::default();
+        let mut cursor = SpanCursor::new(spans, base);
+        let bold_dx = (usize::from(self.font_size) / 24).max(1) as i32;
+        for (offset, ch) in text.char_indices() {
+            let flags = cursor.flags_at(base + offset);
+            let (font, face_id, faux_italic, faux_bold) = self.resolve_face(heading, flags);
+            let Some((id, x)) = pen.advance(font, face_id, ch) else {
+                continue;
+            };
+            let x = match frame.format() {
+                PixelFormat::Gray8 => x,
+                PixelFormat::Mono1 => (x + 0.5f32.copysign(x)) as i32 as f32,
+            };
+            let position = point(left as f32 + x, baseline);
+            let glyph = id.with_scale_and_position(font.scale(), position);
+            if let Some(outline) = font.outline_glyph(glyph) {
+                let corner = outline.px_bounds().min;
+                outline.draw(|dx, dy, coverage| {
+                    let py = corner.y as i32 + dy as i32;
+                    let shear = if faux_italic {
+                        let shift = (baseline - py as f32) * 0.20;
+                        (shift + 0.5f32.copysign(shift)) as i32
+                    } else {
+                        0
+                    };
+                    let px = corner.x as i32 + dx as i32 + shear;
+                    frame.blend_black(px, py, coverage);
+                    if faux_bold {
+                        frame.blend_black(px + bold_dx, py, coverage);
+                    }
+                });
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn underline_styled(
+        &self,
+        frame: &mut Frame,
+        heading: bool,
+        left: usize,
+        top: usize,
+        base: usize,
+        text: &str,
+        spans: &[StyleSpan],
+        word: Range<usize>,
+    ) {
+        let mut pen = StyledPen::default();
+        let mut cursor = SpanCursor::new(spans, base);
+        let mut start = None;
+        for (at, ch) in text[..word.end].char_indices() {
+            let flags = cursor.flags_at(base + at);
+            let (face, face_id, _, _) = self.resolve_face(heading, flags);
+            let glyph = pen.advance(face, face_id, ch);
+            if at == word.start {
+                start = Some(glyph.map_or(pen.x, |(_, x)| x));
+            }
+        }
+        let Some(start) = start else { return };
+        let end = (left + (pen.x + 0.5) as usize).min(frame.width());
+        let start = (left as f32 + start) as usize;
+        let y = (top + self.typeface(heading).height() as usize).min(frame.height() - 1);
+        for x in start..end {
+            frame.set_gray(x, y, 0);
+        }
+    }
+
     fn lines<'b>(
         &'b self,
         text: &'b str,
         mut at: usize,
         epub: bool,
-        is_heading: impl Fn(usize) -> bool + 'b,
+        span_base: usize,
+        spans: &'b [StyleSpan],
     ) -> impl Iterator<Item = Line> + 'b {
         let mut top = if at == 0 { self.first_inset } else { 0 };
         let chapter_end = text.len();
@@ -737,7 +1227,14 @@ impl<'a> Metrics<'a> {
             if at >= chapter_end {
                 return None;
             }
-            let heading = is_heading(at);
+            let flags = if epub {
+                flags_at(spans, span_base + at)
+            } else {
+                StyleFlags::NONE
+            };
+            let heading = flags.contains(StyleFlags::HEADING);
+            let blockquote = flags.contains(StyleFlags::BLOCKQUOTE);
+            let centered = flags.contains(StyleFlags::CENTER);
             let font = self.typeface(heading);
             let scale = font.height();
             if (self.height.saturating_sub(top) as f32) < scale {
@@ -746,7 +1243,18 @@ impl<'a> Metrics<'a> {
             let y = top;
             let whole = scale as usize;
             top += whole + usize::from(scale > whole as f32) + self.gap;
-            at += line_len(font, &text[at..chapter_end], self.width);
+            let width = self.line_width(blockquote);
+            at += if epub && self.has_distinct_faces() {
+                self.line_len_styled(
+                    heading,
+                    span_base + at,
+                    &text[at..chapter_end],
+                    width,
+                    spans,
+                )
+            } else {
+                line_len(font, &text[at..chapter_end], width)
+            };
             // Paragraph spacing at a page boundary belongs to the previous page.
             if epub && (self.height.saturating_sub(top) as f32) < self.font.height() {
                 while at < chapter_end && text.as_bytes()[at] == b'\n' {
@@ -757,6 +1265,8 @@ impl<'a> Metrics<'a> {
                 end: at,
                 top: y,
                 heading,
+                blockquote,
+                centered,
             })
         })
     }
@@ -873,6 +1383,61 @@ impl Pen {
         self.x += font.h_advance(id);
         self.previous = Some(id);
         Some((id, origin))
+    }
+}
+
+#[derive(Default)]
+struct StyledPen {
+    x: f32,
+    previous: Option<(u8, GlyphId)>,
+}
+
+impl StyledPen {
+    fn advance(&mut self, font: &Typeface<'_>, face_id: u8, ch: char) -> Option<(GlyphId, f32)> {
+        if ch == '\t' {
+            self.x += 4.0 * font.h_advance(font.glyph_id(' '));
+            self.previous = None;
+            return None;
+        }
+        if ch.is_control() || ch == '\u{feff}' {
+            return None;
+        }
+        let id = font.glyph_id(ch);
+        if let Some((prev_face, prev_id)) = self.previous
+            && prev_face == face_id
+        {
+            self.x += font.kern(prev_id, id);
+        }
+        let origin = self.x;
+        self.x += font.h_advance(id);
+        self.previous = Some((face_id, id));
+        Some((id, origin))
+    }
+}
+
+struct SpanCursor<'a> {
+    spans: &'a [StyleSpan],
+    index: usize,
+}
+
+impl<'a> SpanCursor<'a> {
+    fn new(spans: &'a [StyleSpan], start: usize) -> Self {
+        let index = spans.partition_point(|s| s.range.end <= start);
+        Self { spans, index }
+    }
+
+    fn flags_at(&mut self, at: usize) -> StyleFlags {
+        while self
+            .spans
+            .get(self.index)
+            .is_some_and(|s| s.range.end <= at)
+        {
+            self.index += 1;
+        }
+        self.spans
+            .get(self.index)
+            .filter(|s| s.range.contains(&at))
+            .map_or(StyleFlags::NONE, |s| s.flags)
     }
 }
 
@@ -1160,5 +1725,182 @@ Café, ÄÖÜ. To AV fi — 123";
         assert_eq!(error(b"invalid", 20), Some(TextError::InvalidFont));
         assert_eq!(error(FONT, 0), Some(TextError::InvalidSize));
         assert_eq!(error(FONT, u16::MAX), Some(TextError::PageTooSmall));
+    }
+
+    fn epub_with_body(body: &str) -> Rc<Epub> {
+        use alloc::format;
+        let opf = "<package><manifest><item id='c' href='c.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='c'/></spine></package>";
+        let html = format!("<html><body>{body}</body></html>");
+        let mut file = Vec::new();
+        let mut directory = Vec::new();
+        for (name, data) in [
+            (
+                "META-INF/container.xml",
+                "<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>",
+            ),
+            ("book.opf", opf),
+            ("c.xhtml", html.as_str()),
+        ] {
+            let offset = file.len();
+            file.extend_from_slice(b"PK\x03\x04\x14\0\0\0\0\0\0\0\0\0");
+            file.extend(crc32fast::hash(data.as_bytes()).to_le_bytes());
+            file.extend((data.len() as u32).to_le_bytes().repeat(2));
+            file.extend((name.len() as u16).to_le_bytes());
+            file.extend([0; 2]);
+            directory.extend_from_slice(b"PK\x01\x02\x14\0");
+            directory.extend_from_slice(&file[offset + 4..]);
+            directory.extend([0; 10]);
+            directory.extend((offset as u32).to_le_bytes());
+            directory.extend_from_slice(name.as_bytes());
+            file.extend_from_slice(name.as_bytes());
+            file.extend_from_slice(data.as_bytes());
+        }
+        let start = file.len() as u32;
+        file.extend_from_slice(&directory);
+        file.extend_from_slice(b"PK\x05\x06\0\0\0\0\x03\0\x03\0");
+        file.extend((directory.len() as u32).to_le_bytes());
+        file.extend(start.to_le_bytes());
+        file.extend([0; 2]);
+        Rc::new(Epub::load(&file).unwrap())
+    }
+
+    #[test]
+    fn blockquote_renders_indent_and_rule_in_gray8_and_mono1_with_accurate_hit_testing() {
+        let book = epub_with_body(
+            "<p>Normal line</p><blockquote><p>Quoted alpha beta</p><p>Second quoted</p></blockquote><p>After line</p>",
+        );
+        let style = TextStyle::new(24);
+        for format in [PixelFormat::Gray8, PixelFormat::Mono1] {
+            let mut panel = Frame::with_format(480, 400, format, 480 * 400).unwrap();
+            let reader = TextReader::from_epub(book.clone(), FONT, &panel, style).unwrap();
+            reader.render(&mut panel);
+
+            let bar_x = usize::from(style.margin) + reader.metrics.quote_indent / 4;
+            let quoted_line = reader.visible.iter().find(|l| l.blockquote).unwrap();
+            let normal_line = &reader.visible[0];
+            assert!(!normal_line.blockquote);
+
+            let bar_y = usize::from(style.margin) + quoted_line.top + 8;
+            let expected_gray = match format {
+                PixelFormat::Gray8 => 140,
+                PixelFormat::Mono1 => 0,
+            };
+            assert_eq!(panel.gray_at(bar_x, bar_y), expected_gray, "{format:?}");
+            // No vertical rule on the blank line above the blockquote.
+            let before_y = usize::from(style.margin) + reader.visible[1].top + 4;
+            assert_eq!(panel.gray_at(bar_x, before_y), 255, "{format:?}");
+
+            // Tapping the vertical bar must not hit text; tapping the indented word hits "Quoted".
+            assert_eq!(reader.page_byte_at(bar_x as u16, bar_y as u16), None);
+            let word_x = (usize::from(style.margin) + reader.metrics.quote_indent + 6) as u16;
+            let hit = reader.page_byte_at(word_x, bar_y as u16).unwrap();
+            assert!(reader.page_text()[hit..].starts_with("Quoted"));
+        }
+    }
+
+    #[test]
+    fn scene_break_centers_horizontally_in_gray8_and_mono1() {
+        let book = epub_with_body("<p>Above</p><hr/><p>Below</p>");
+        let style = TextStyle::new(24);
+        for format in [PixelFormat::Gray8, PixelFormat::Mono1] {
+            let mut panel = Frame::with_format(480, 300, format, 480 * 300).unwrap();
+            let reader = TextReader::from_epub(book.clone(), FONT, &panel, style).unwrap();
+            reader.render(&mut panel);
+
+            let hr_line = reader.visible.iter().find(|l| l.centered).unwrap();
+            let y_top = usize::from(style.margin) + hr_line.top;
+            let y_bot = (y_top + reader.metrics.font.height() as usize).min(panel.height());
+            let mut min_x = usize::MAX;
+            let mut max_x = 0usize;
+            for y in y_top..y_bot {
+                for x in 0..panel.width() {
+                    if panel.gray_at(x, y) < 255 {
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                    }
+                }
+            }
+            assert!(min_x < max_x, "{format:?}");
+            let left_pad = min_x;
+            let right_pad = panel.width() - 1 - max_x;
+            assert!(
+                left_pad.abs_diff(right_pad) <= 12,
+                "{format:?}: left={left_pad}, right={right_pad}"
+            );
+        }
+    }
+
+    #[test]
+    fn inline_emphasis_and_strong_preserve_default_pixels_and_style_when_enabled() {
+        let plain = epub_with_body("<p>Harbour</p>");
+        let italic = epub_with_body("<p><em>Harbour</em></p>");
+        let bold = epub_with_body("<p><strong>Harbour</strong></p>");
+        let bold_italic = epub_with_body("<p><strong><em>Harbour</em></strong></p>");
+        let style = TextStyle::new(24);
+
+        for format in [PixelFormat::Gray8, PixelFormat::Mono1] {
+            let mut p1 = Frame::with_format(240, 120, format, 240 * 120).unwrap();
+            let mut p2 = Frame::with_format(240, 120, format, 240 * 120).unwrap();
+
+            // Default single-font rendering stays byte-identical to plain text.
+            TextReader::from_epub(plain.clone(), FONT, &p1, style)
+                .unwrap()
+                .render(&mut p1);
+            TextReader::from_epub(italic.clone(), FONT, &p2, style)
+                .unwrap()
+                .render(&mut p2);
+            assert_eq!(p1.pixels(), p2.pixels(), "default {format:?}");
+
+            // Opt-in synthetic styles differentiate italic, bold, and bold-italic.
+            let synth = FontFamily::regular(FONT).with_synthetic_styles();
+            let render_synth = |book: &Rc<Epub>| {
+                let mut f = Frame::with_format(240, 120, format, 240 * 120).unwrap();
+                TextReader::from_epub_with_fonts(book.clone(), synth, &f, style)
+                    .unwrap()
+                    .render(&mut f);
+                f.pixels().to_vec()
+            };
+            let reg_px = render_synth(&plain);
+            let ital_px = render_synth(&italic);
+            let bold_px = render_synth(&bold);
+            let bi_px = render_synth(&bold_italic);
+            assert_ne!(reg_px, ital_px, "italic {format:?}");
+            assert_ne!(reg_px, bold_px, "bold {format:?}");
+            assert_ne!(ital_px, bold_px, "italic vs bold {format:?}");
+            assert_ne!(bold_px, bi_px, "bold vs bold_italic {format:?}");
+        }
+
+        // Explicit style face slices support layout, hit-testing, selection, and reflow.
+        let mut panel = frame(240, 120);
+        let full_family = FontFamily::regular(FONT)
+            .with_italic(FONT)
+            .with_bold(FONT)
+            .with_bold_italic(FONT);
+        let mixed =
+            epub_with_body("<p>One <em>two</em> <strong>three</strong> <b><i>four</i></b></p>");
+        let mut styled_reader =
+            TextReader::from_epub_with_fonts(mixed.clone(), full_family, &panel, style).unwrap();
+        styled_reader.render_selection(&mut panel, Some(4..7));
+        let hit_y = (usize::from(style.margin) + 8) as u16;
+        let hit_x = (usize::from(style.margin) + 6) as u16;
+        assert_eq!(styled_reader.page_byte_at(hit_x, hit_y), Some(0));
+        let anchor = styled_reader.position();
+        assert!(
+            styled_reader
+                .try_reflow_with_fonts(full_family, &panel, TextStyle::new(20), anchor)
+                .unwrap()
+        );
+
+        // Invalid optional font slices are rejected cleanly.
+        for bad in [
+            FontFamily::regular(FONT).with_italic(b"bad"),
+            FontFamily::regular(FONT).with_bold(b"bad"),
+            FontFamily::regular(FONT).with_bold_italic(b"bad"),
+        ] {
+            assert_eq!(
+                TextReader::from_epub_with_fonts(italic.clone(), bad, &panel, style).err(),
+                Some(TextError::InvalidFont)
+            );
+        }
     }
 }

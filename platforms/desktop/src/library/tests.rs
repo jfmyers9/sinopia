@@ -38,7 +38,7 @@ impl LibraryDir {
         self.0.join("books")
     }
 
-    fn browser<'a>(&'a self) -> Browser<'a, impl FnMut(&Path, &Frame) -> Result<Opened<'a>>> {
+    fn browser<'a>(&'a self) -> Browser<'a, impl FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> {
         let progress = self.0.join("progress");
         Browser {
             catalog: Catalog::new(self.books(), Some(self.0.join("state"))),
@@ -46,14 +46,16 @@ impl LibraryDir {
             overview: None,
             actions: None,
             reader: None,
-            open: move |path: &Path, frame: &Frame| {
+            scale_percent: 100,
+            open: move |path: &Path, frame: &Frame, scale: u16| {
                 reader::Options {
                     typography: &self.1,
                     limits: EpubLimits::default(),
                 }
-                .open(
+                .open_scaled(
                     path,
                     frame,
+                    scale,
                     Some(FileProgressStore::new(&progress)),
                     || None,
                     Statistics::new(Some(self.0.join("statistics"))),
@@ -622,10 +624,10 @@ fn focused_search_edits_unicode_and_consumes_library_shortcuts() {
     assert_eq!(press(&mut app, "/", &frame), Change::Redraw);
     assert!(app.search_focused());
     assert!(draw(&app, &mut frame) != initial);
-    for key in ["f", "V", "x", "C", "r", "s", "d", "a", "/"] {
+    for key in ["f", "V", "x", "C", "r", "s", "d", "t", "a", "/"] {
         press(&mut app, key, &frame);
     }
-    assert_eq!(app.catalog.search.query(), "fVxCrsda/");
+    assert_eq!(app.catalog.search.query(), "fVxCrsdta/");
     assert!(!app.catalog.scanning);
     assert!(app.catalog.order == Order::Continue);
     assert!(!app.catalog.favourites_only && !app.catalog.finished_only);
@@ -895,4 +897,41 @@ fn finished_filter_and_search_do_not_change_a_saved_passage_or_count_turns() {
         "{title}"
     );
     app.lifecycle(Cause::Close);
+}
+
+#[test]
+fn fluid_resize_scales_library_and_opens_books_at_active_display_scale() {
+    let temp = LibraryDir::new();
+    fs::write(temp.books().join("book.epub"), EPUB).unwrap();
+    let mut app = temp.browser();
+    while app.advance() {}
+
+    // Tiny frames that cannot hold five library rows are rejected cleanly.
+    let tiny = Frame::new(150, 400, 150 * 400).unwrap();
+    assert!(!app.resize(&tiny, 200));
+    assert_eq!(app.scale_percent, 100);
+
+    // Resizing to a 2x Retina viewport updates library rendering and scale.
+    let mut retina = Frame::new(1280, 1720, 1280 * 1720).unwrap();
+    assert!(app.resize(&retina, 200));
+    assert_eq!(app.scale_percent, 200);
+    app.draw(&mut retina);
+
+    // Opening a book from the Retina library lays it out directly at 200% scale.
+    assert_eq!(app.command(Select, &retina), Change::Redraw);
+    assert!(app.reader.is_some());
+    app.draw(&mut retina);
+    let retina_pixels = retina.pixels().to_vec();
+
+    // Dragging to a 1x landscape viewport reflows the open book and preserves library return.
+    let mut standard = Frame::new(900, 680, 900 * 680).unwrap();
+    assert!(app.resize(&standard, 100));
+    assert_eq!(app.scale_percent, 100);
+    app.draw(&mut standard);
+    assert_ne!(standard.pixels().len(), retina_pixels.len());
+
+    // Returning to the library renders cleanly at the 1x viewport size.
+    assert_eq!(app.command(Back, &standard), Change::Redraw);
+    assert!(app.reader.is_none());
+    app.draw(&mut standard);
 }

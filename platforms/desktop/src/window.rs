@@ -1,6 +1,6 @@
 use crate::Result;
 use sinopia_core::{
-    Card, Display, Frame, Input, View,
+    Card, Display, Frame, Input, PixelFormat, View,
     controls::{Cause, Change, Command},
     touch::{self, Gesture, PageAction},
 };
@@ -12,12 +12,33 @@ use std::{
 };
 use winit::{
     application::ApplicationHandler,
-    dpi::{PhysicalPosition, PhysicalSize},
+    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{ElementState, Ime, MouseButton, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, ModifiersState, NamedKey},
     window::{Window, WindowId},
 };
+
+pub const FLUID_INITIAL_WIDTH: u16 = 640;
+pub const FLUID_INITIAL_HEIGHT: u16 = 860;
+const FLUID_MIN_WIDTH: f64 = 320.0;
+const FLUID_MIN_HEIGHT: f64 = 400.0;
+pub const MAX_FLUID_FRAME_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowMode {
+    /// Fixed panel geometry (e.g. `--profile`, `--frame-budget`, calibration cards).
+    Fixed,
+    /// Fluid desktop viewport that reflows to physical window pixels and display scale.
+    Fluid,
+}
+
+pub(crate) fn scale_percent(scale_factor: f64) -> u16 {
+    if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        return 100;
+    }
+    (scale_factor * 100.0).round().clamp(50.0, 400.0) as u16
+}
 
 struct Screen {
     window: Rc<Window>,
@@ -26,13 +47,27 @@ struct Screen {
 }
 
 impl Screen {
-    fn open(events: &ActiveEventLoop, title: &str, frame: &Frame) -> Result<Self> {
-        let attrs = Window::default_attributes()
-            .with_title(title)
-            .with_inner_size(PhysicalSize::new(
-                frame.width() as u32,
-                frame.height() as u32,
-            ));
+    fn open(
+        events: &ActiveEventLoop,
+        title: &str,
+        mode: WindowMode,
+        frame: &Frame,
+    ) -> Result<Self> {
+        let attrs = match mode {
+            WindowMode::Fixed => Window::default_attributes()
+                .with_title(title)
+                .with_inner_size(PhysicalSize::new(
+                    frame.width() as u32,
+                    frame.height() as u32,
+                )),
+            WindowMode::Fluid => Window::default_attributes()
+                .with_title(title)
+                .with_inner_size(LogicalSize::new(
+                    f64::from(FLUID_INITIAL_WIDTH),
+                    f64::from(FLUID_INITIAL_HEIGHT),
+                ))
+                .with_min_inner_size(LogicalSize::new(FLUID_MIN_WIDTH, FLUID_MIN_HEIGHT)),
+        };
         let window = Rc::new(events.create_window(attrs)?);
         let context = Context::new(window.clone())?;
         let surface = Surface::new(&context, window.clone())?;
@@ -97,6 +132,17 @@ impl Viewport {
 
 fn blit(frame: &Frame, output: &mut [u32], width: usize, height: usize) -> Viewport {
     let (fw, fh) = (frame.width(), frame.height());
+    if fw == width && fh == height && frame.format() == PixelFormat::Gray8 {
+        for (dst, &gray) in output.iter_mut().zip(frame.pixels()) {
+            *dst = u32::from(gray) * 0x010101;
+        }
+        return Viewport {
+            left: 0,
+            top: 0,
+            w: width,
+            h: height,
+        };
+    }
     let w = width.min(height * fw / fh).max(1);
     let h = height.min(width * fh / fw).max(1);
     let (left, top) = ((width - w) / 2, (height - h) / 2);
@@ -255,6 +301,11 @@ pub trait WindowView {
     fn draw(&self, frame: &mut Frame) {
         self.content().render(frame);
     }
+    /// Reflow for a fluid viewport size and display scale percentage.
+    /// Return `false` to retain the previous frame (scaled cleanly by the host).
+    fn resize(&mut self, _frame: &Frame, _scale_percent: u16) -> bool {
+        false
+    }
     fn lifecycle(&mut self, _cause: Cause) {}
     fn toggle_statistics(&mut self) -> Change {
         Change::None
@@ -263,6 +314,9 @@ pub trait WindowView {
         None
     }
     fn dictionary_title(&self) -> Option<String> {
+        None
+    }
+    fn contents_title(&self) -> Option<String> {
         None
     }
     fn shortcut(&mut self, _key: Shortcut, _frame: &Frame) -> Change {
@@ -297,6 +351,7 @@ pub enum Shortcut {
     FinishedFilter,
     Statistics,
     Dictionary,
+    Contents,
 }
 
 fn shortcut(key: &Key) -> Option<Shortcut> {
@@ -310,6 +365,7 @@ fn shortcut(key: &Key) -> Option<Shortcut> {
         Key::Character(k) if k.eq_ignore_ascii_case("v") => Some(Shortcut::Filter),
         Key::Character(k) if k.eq_ignore_ascii_case("s") => Some(Shortcut::Statistics),
         Key::Character(k) if k.eq_ignore_ascii_case("d") => Some(Shortcut::Dictionary),
+        Key::Character(k) if k.eq_ignore_ascii_case("t") => Some(Shortcut::Contents),
         _ => None,
     }
 }
@@ -391,8 +447,11 @@ fn editing_key(key: Key, text: Option<Key>, modifiers: ModifiersState) -> Option
 
 struct App<'a> {
     profile: String,
+    mode: WindowMode,
     view: &'a mut dyn WindowView,
     frame: Frame,
+    scale_percent: u16,
+    attempted_viewport: Option<(u32, u32, u16)>,
     screen: Option<Screen>,
     pointer: Pointer,
     more_batches: bool,
@@ -400,11 +459,55 @@ struct App<'a> {
     error: Option<Box<dyn std::error::Error>>,
 }
 
+impl App<'_> {
+    fn sync_fluid_frame(&mut self) -> bool {
+        if self.mode != WindowMode::Fluid {
+            return false;
+        }
+        let Some(screen) = &self.screen else {
+            return false;
+        };
+        let size = screen.window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return false;
+        }
+        let scale = scale_percent(screen.window.scale_factor());
+        let target = (size.width, size.height, scale);
+        if self.attempted_viewport == Some(target) {
+            return false;
+        }
+        self.attempted_viewport = Some(target);
+        if usize::try_from(size.width).ok() == Some(self.frame.width())
+            && usize::try_from(size.height).ok() == Some(self.frame.height())
+            && scale == self.scale_percent
+        {
+            return false;
+        }
+        let (Ok(w), Ok(h)) = (u16::try_from(size.width), u16::try_from(size.height)) else {
+            return false;
+        };
+        let Ok(mut next) = Frame::with_format(w, h, self.frame.format(), MAX_FLUID_FRAME_BYTES)
+        else {
+            return false;
+        };
+        if !self.view.resize(&next, scale) {
+            return false;
+        }
+        self.view.draw(&mut next);
+        self.frame = next;
+        self.scale_percent = scale;
+        true
+    }
+}
+
 pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
     if let Some(summary) = view.statistics_title() {
         return summary;
     }
     if let Some(title) = view.dictionary_title() {
+        return title;
+    }
+    if let Some(title) = view.contents_title() {
         return title;
     }
     if let Some(title) = view.library_title() {
@@ -416,7 +519,7 @@ pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> Stri
     let view = view.content();
     if let Some(page) = view.page_number() {
         return format!(
-            "Page {page}  •  {}  •  A  Type  •  S  Stats  •  D  Dictionary",
+            "Page {page}  •  {}  •  A  Type  •  T  Contents  •  S  Stats  •  D  Dictionary",
             view.chapter_title().unwrap_or("Sinopia")
         );
     }
@@ -450,10 +553,18 @@ impl ApplicationHandler for App<'_> {
             match Screen::open(
                 events,
                 &title(&self.profile, &self.frame, self.view),
+                self.mode,
                 &self.frame,
             ) {
                 Ok(screen) => {
                     self.screen = Some(screen);
+                    if self.sync_fluid_frame()
+                        && let Some(screen) = &self.screen
+                    {
+                        screen
+                            .window
+                            .set_title(&title(&self.profile, &self.frame, self.view));
+                    }
                     self.view.lifecycle(Cause::Open);
                 }
                 Err(error) => {
@@ -494,6 +605,16 @@ impl ApplicationHandler for App<'_> {
                 return screen.window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
+                if self.sync_fluid_frame()
+                    && let Some(screen) = &self.screen
+                {
+                    screen
+                        .window
+                        .set_title(&title(&self.profile, &self.frame, self.view));
+                }
+                let Some(screen) = &mut self.screen else {
+                    return;
+                };
                 // Advance just before presenting, never between display and
                 // input, or while a contact targets a row of the current page.
                 if self.pointer.active.is_none() {
@@ -548,6 +669,11 @@ impl ApplicationHandler for App<'_> {
         match change {
             Change::None => return,
             Change::Exit => return events.exit(),
+            Change::Reflow | Change::Closed | Change::Opened => {
+                // Re-check fluid fit after font changes or switching between
+                // reader and library in case a previously too-small viewport fits.
+                self.attempted_viewport = None;
+            }
             _ => {}
         }
         if searching != self.view.search_focused() {
@@ -563,14 +689,22 @@ impl ApplicationHandler for App<'_> {
     }
 }
 
-pub fn run(profile: String, view: &mut dyn WindowView, mut frame: Frame) -> Result<()> {
+pub fn run(
+    profile: String,
+    mode: WindowMode,
+    view: &mut dyn WindowView,
+    mut frame: Frame,
+) -> Result<()> {
     let events = EventLoop::new()?;
     events.set_control_flow(ControlFlow::Wait);
     view.draw(&mut frame);
     let mut app = App {
         profile,
+        mode,
         view,
         frame,
+        scale_percent: 100,
+        attempted_viewport: None,
         screen: None,
         pointer: Pointer::default(),
         more_batches: false,
@@ -616,6 +750,8 @@ mod tests {
             ("V", Shortcut::Filter),
             ("s", Shortcut::Statistics),
             ("D", Shortcut::Dictionary),
+            ("t", Shortcut::Contents),
+            ("T", Shortcut::Contents),
         ] {
             let key = Key::Character(key.into());
             assert_eq!(key_command(&key), None);
@@ -835,5 +971,38 @@ mod tests {
         assert_eq!(send(click(ElementState::Released), true), expected);
         assert_eq!(send(finger(TouchPhase::Started), true), None);
         assert_eq!(send(finger(TouchPhase::Ended), true), expected);
+    }
+
+    #[test]
+    fn scale_percent_rounds_clamps_and_handles_invalid_factors() {
+        assert_eq!(scale_percent(1.0), 100);
+        assert_eq!(scale_percent(2.0), 200);
+        assert_eq!(scale_percent(1.25), 125);
+        assert_eq!(scale_percent(1.5), 150);
+        assert_eq!(scale_percent(0.0), 100);
+        assert_eq!(scale_percent(-2.0), 100);
+        assert_eq!(scale_percent(f64::NAN), 100);
+        assert_eq!(scale_percent(f64::INFINITY), 100);
+        assert_eq!(scale_percent(0.25), 50);
+        assert_eq!(scale_percent(8.0), 400);
+    }
+
+    #[test]
+    fn blit_fast_path_matches_exact_gray8_pixels_at_native_size() {
+        let mut frame = Frame::new(4, 3, 12).unwrap();
+        for y in 0..3 {
+            for x in 0..4 {
+                frame.set_gray(x, y, (y * 4 + x) as u8 * 17);
+            }
+        }
+        let mut output = vec![0; 12];
+        let viewport = blit(&frame, &mut output, 4, 3);
+        assert_eq!(
+            (viewport.left, viewport.top, viewport.w, viewport.h),
+            (0, 0, 4, 3)
+        );
+        for (i, &pixel) in output.iter().enumerate() {
+            assert_eq!(pixel, (i as u32 * 17) * 0x010101);
+        }
     }
 }

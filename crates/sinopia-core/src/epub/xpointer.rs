@@ -399,7 +399,7 @@ impl Scan {
     // It can be a source position only when it actually survived.
     fn feed(&mut self, event: Event<'_, '_>) -> Result<()> {
         self.output.text.clear();
-        self.output.headings.clear();
+        self.output.spans.clear();
         if self.pending_space
             && matches!(&event, Event::Text(s) if s.as_bytes().first().is_some_and(u8::is_ascii_whitespace))
         {

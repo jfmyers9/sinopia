@@ -44,7 +44,7 @@ Sinopia desktop reader
     --margin PX                         Set all four page margins
     --line-gap PX                       Extra pixels between lines
     --page N                            Open or export whole-book page N (from 1)
-    --profile x4-pro|waveshare|pw5|pw6   Panel geometry (default x4-pro)
+    --profile x4-pro|waveshare|pw5|pw6   Lock panel geometry (default fluid window, x4-pro for exports)
     --card cover|resolution             Initial image (default cover)
     --pixel-format gray8|mono1          Frame encoding (default gray8)
     --frame-budget BYTES                Maximum frame size in bytes
@@ -66,6 +66,8 @@ you apply in Aa, which saves all four settings.
 Set SINOPIA_STATISTICS_DIR for reading history, or leave it empty for memory only.
 D selects words. Set SINOPIA_DICTIONARY to an uncompressed StarDict .ifo file
 or SINOPIA_DICTIONARIES to an ordered path list of up to eight .ifo files.
+T opens the table of contents. Up/down chooses a chapter, left/right pages,
+Enter jumps, and T or Escape closes.
 S in a folder shows saved statistics across all books. S while reading shows this book.
 Down shows this session and Up returns to book totals. S, Enter or Escape dismisses statistics.";
 
@@ -187,7 +189,7 @@ fn run() -> Result<()> {
             return run_catalog(endpoint, &directory, &cancel, target, tailscale);
         }
     }
-    let mut profile = "x4-pro".to_owned();
+    let mut profile = None;
     let mut card = None;
     let mut book = None;
     let mut epub = None;
@@ -209,7 +211,9 @@ fn run() -> Result<()> {
                 println!("{HELP}");
                 return Ok(());
             }
-            Some("--profile") => profile = value()?.into_string().map_err(|_| "invalid profile")?,
+            Some("--profile") => {
+                profile = Some(value()?.into_string().map_err(|_| "invalid profile")?)
+            }
             Some("--text" | "--epub") => {
                 epub = Some(arg == "--epub");
                 if book.is_some() {
@@ -272,14 +276,42 @@ fn run() -> Result<()> {
         return Err("reading options require a book".into());
     }
 
-    let (width, height, default_size) = match profile.as_str() {
-        "x4-pro" => (480, 800, 24),
-        "waveshare" => (800, 480, 24),
-        "pw5" => (1236, 1648, 42),
-        "pw6" => (1264, 1680, 44),
-        _ => return Err(format!("unknown profile {profile} (see --help)").into()),
+    #[cfg(feature = "window")]
+    let mode = if output.is_none() && book.is_some() && profile.is_none() && budget.is_none() {
+        window::WindowMode::Fluid
+    } else {
+        window::WindowMode::Fixed
     };
-    let frame = Frame::with_format(width, height, format, budget.unwrap_or(usize::MAX))?;
+    #[cfg(feature = "window")]
+    let fluid = mode == window::WindowMode::Fluid;
+    #[cfg(not(feature = "window"))]
+    let fluid = false;
+
+    let (_profile_label, width, height, default_size, default_budget) = if fluid {
+        #[cfg(feature = "window")]
+        {
+            (
+                "desktop".to_owned(),
+                window::FLUID_INITIAL_WIDTH,
+                window::FLUID_INITIAL_HEIGHT,
+                24,
+                window::MAX_FLUID_FRAME_BYTES,
+            )
+        }
+        #[cfg(not(feature = "window"))]
+        unreachable!()
+    } else {
+        let name = profile.unwrap_or_else(|| "x4-pro".to_owned());
+        let (width, height, default_size) = match name.as_str() {
+            "x4-pro" => (480, 800, 24),
+            "waveshare" => (800, 480, 24),
+            "pw5" => (1236, 1648, 42),
+            "pw6" => (1264, 1680, 44),
+            _ => return Err(format!("unknown profile {name} (see --help)").into()),
+        };
+        (name, width, height, default_size, usize::MAX)
+    };
+    let frame = Frame::with_format(width, height, format, budget.unwrap_or(default_budget))?;
     #[cfg(feature = "window")]
     let mut store = output.is_none().then(progress::local_store).flatten();
     #[cfg(feature = "window")]
@@ -299,7 +331,7 @@ fn run() -> Result<()> {
     let Some(path) = book else {
         #[cfg(feature = "window")]
         if output.is_none() {
-            return window::run(profile, &mut card.unwrap_or_default(), frame);
+            return window::run(_profile_label, mode, &mut card.unwrap_or_default(), frame);
         }
         return export(&card.unwrap_or_default(), frame);
     };
@@ -315,16 +347,17 @@ fn run() -> Result<()> {
                 typography: &typography,
                 limits,
             };
-            let mut browser = library::Browser::new(path, |file, panel| {
-                options.open(
+            let mut browser = library::Browser::new(path, |file, panel, scale| {
+                options.open_scaled(
                     file,
                     panel,
+                    scale,
                     progress::local_store(),
                     || local_cache(false),
                     progress::statistics::Statistics::local(),
                 )
             });
-            return window::run(profile, &mut browser, frame);
+            return window::run(_profile_label, mode, &mut browser, frame);
         }
         #[cfg(not(feature = "window"))]
         return Err("directory mode requires the window feature".into());
@@ -388,7 +421,7 @@ fn run() -> Result<()> {
             resume,
             progress::statistics::Statistics::local(),
         )?;
-        return window::run(profile, &mut view, frame);
+        return window::run(_profile_label, mode, &mut view, frame);
     }
     seek_page(&mut reader, page.unwrap_or(1))?;
     export(&reader, frame)

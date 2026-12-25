@@ -206,7 +206,7 @@ the top for statistics or the bottom to return to the folder. Hold a word
 to look it up. In a folder, tap a row to open it, hold for book actions,
 swipe vertically to change pages or tap the heading or footer for options.
 Search accepts keyboard text. **Esc** closes a panel, returns to the
-library or quits. Resizing scales the preview while keeping the panel fixed. The window title shows the page within the current EPUB chapter.
+library or quits. Resizing reflows the page at native display scale while preserving your passage; pass `--profile` or `--frame-budget` to lock a fixed e-ink panel preview instead. The window title shows the page within the current EPUB chapter.
 Use `--chapter N` to jump directly to a linear XHTML spine item. Use
 `--page N` for a page across the whole book. Sinopia reuses available
 chapter indexes and paginates the remaining text as needed. Both start at 1. Pagination depends on the font, size and profile.
@@ -225,6 +225,7 @@ size is 24 panel pixels on X4 Pro and the ESP32-S3 reader, 42 on PW5 and 44 on P
 | F / V | F toggles a favourite. V filters by favourites. |
 | X / C | X toggles Finished. C filters by finished books. Combine with V and search to narrow the list. |
 | A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. |
+| T | Open the table of contents. Use ↑ / ↓ to choose a chapter, ← / → to change pages, Enter to jump, or T or Esc to close. |
 | S | Show [reading statistics](#reading-statistics) for this book or, from the folder, all saved books. Set `SINOPIA_STATISTICS_DIR` to an empty string to keep history in memory only. |
 | D | Use arrows to select a word. Enter opens a definition or returns to the word. D switches sources and Esc closes. [Configure one dictionary or up to eight in search order](docs/dictionaries.md#desktop-configuration). |
 

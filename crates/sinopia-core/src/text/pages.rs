@@ -1,7 +1,10 @@
 //! Chapter pagination over a sliding input window. The committed page owns
 //! its text so indexing, seeking and failed reads cannot disturb the display.
 use super::{Line, Metrics};
-use crate::{CacheKey, EpubError, Publication, epub::Window};
+use crate::{
+    CacheKey, EpubError, Publication,
+    epub::{StyleSpan, Window, slice_spans},
+};
 use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -129,6 +132,7 @@ pub(super) struct Page {
     pub range: Range<usize>,
     pub text: String,
     pub lines: Vec<Line>,
+    pub spans: Vec<StyleSpan>,
 }
 
 pub(super) struct Pages {
@@ -191,7 +195,7 @@ impl Pages {
                 if let Some(dst) = &mut lines {
                     dst.clear();
                 }
-                for line in metrics.lines(&text[..safe], 0, true, |i| w.heading(offset + i)) {
+                for line in metrics.lines(&text[..safe], 0, true, offset, w.spans()) {
                     end = line.end;
                     if let Some(dst) = &mut lines {
                         dst.push(line);
@@ -239,12 +243,15 @@ impl Pages {
             }
         }
         if show {
-            let text = &w.section.text()[start - w.base..end - w.base];
+            let local = start - w.base..end - w.base;
+            let text = &w.section.text()[local.clone()];
+            let spans = slice_spans(w.spans(), local);
             self.visible = Page {
                 number: page,
                 range: start..end,
                 text: text.into(),
                 lines,
+                spans,
             };
         }
         if self.title != w.section.title() {

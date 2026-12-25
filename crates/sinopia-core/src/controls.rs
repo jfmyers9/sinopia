@@ -100,6 +100,15 @@ enum Mode<'a> {
     Full(&'a dyn TypeCatalog),
 }
 
+impl<'a> Mode<'a> {
+    fn font_bytes(self, index: usize) -> Option<&'a [u8]> {
+        match self {
+            Mode::SizeOnly(font) => Some(font),
+            Mode::Full(catalog) => catalog.font_bytes(index),
+        }
+    }
+}
+
 struct Aa {
     draft: TypeSettings,
     focus: usize,
@@ -158,10 +167,28 @@ pub struct TypeLabels<'a> {
     pub cancel: &'a str,
 }
 
+/// Scale logical typography pixels by a percentage (100 = 1.0x, 200 = 2.0x).
+/// Keeps `font_size` at least 1 and saturates on `u16` overflow.
+pub fn scale_style(style: TextStyle, scale_percent: u16) -> TextStyle {
+    if scale_percent == 100 || scale_percent == 0 {
+        return style;
+    }
+    let scale = |value: u16| -> u16 {
+        let scaled = (u32::from(value) * u32::from(scale_percent) + 50) / 100;
+        u16::try_from(scaled).unwrap_or(u16::MAX)
+    };
+    TextStyle {
+        font_size: scale(style.font_size).max(1),
+        margin: scale(style.margin),
+        line_gap: scale(style.line_gap),
+    }
+}
+
 pub struct ReaderScreen<'a> {
     reader: TextReader<'a>,
     mode: Mode<'a>,
     settings: TypeSettings,
+    scale_percent: u16,
     // The visible page may begin before this byte after resume or reflow.
     anchor: ReadingPosition,
     menu: Option<Aa>,
@@ -178,6 +205,7 @@ impl<'a> ReaderScreen<'a> {
                 font: 0,
                 style: TextStyle::new(size),
             },
+            scale_percent: 100,
             menu: None,
         }
     }
@@ -188,17 +216,59 @@ impl<'a> ReaderScreen<'a> {
         catalog: &'a dyn TypeCatalog,
         settings: TypeSettings,
     ) -> Self {
+        Self::with_typography_scaled(reader, catalog, settings, 100)
+    }
+
+    /// Opt in to the full Aa menu with an initial display scale percentage.
+    /// `settings` stays in logical pixels while `reader` is laid out at
+    /// `scale_style(settings.style, scale_percent)`.
+    pub fn with_typography_scaled(
+        reader: TextReader<'a>,
+        catalog: &'a dyn TypeCatalog,
+        settings: TypeSettings,
+        scale_percent: u16,
+    ) -> Self {
         Self {
             anchor: reader.position(),
             reader,
             mode: Mode::Full(catalog),
             settings,
+            scale_percent: if scale_percent == 0 {
+                100
+            } else {
+                scale_percent
+            },
             menu: None,
         }
     }
 
     pub fn settings(&self) -> TypeSettings {
         self.settings
+    }
+
+    pub fn scale_percent(&self) -> u16 {
+        self.scale_percent
+    }
+
+    /// Reflow into a new viewport or display scale while preserving logical
+    /// typography settings and the current reading anchor. On failure, keeps
+    /// the previous layout and scale intact.
+    pub fn resize(&mut self, frame: &Frame, scale_percent: u16) -> Result<bool, EpubError> {
+        let scale = if scale_percent == 0 {
+            100
+        } else {
+            scale_percent
+        };
+        let bytes = self
+            .mode
+            .font_bytes(self.settings.font)
+            .ok_or(EpubError::Layout(TextError::InvalidFont))?;
+        let style = scale_style(self.settings.style, scale);
+        let reflowed = self.reader.try_reflow(bytes, frame, style, self.anchor)?;
+        if reflowed {
+            self.scale_percent = scale;
+        }
+        Ok(reflowed)
     }
 
     pub fn reader(&self) -> &TextReader<'a> {
@@ -243,6 +313,16 @@ impl<'a> ReaderScreen<'a> {
             self.anchor = position;
         }
         Ok(restored)
+    }
+
+    /// Jump directly to a chapter by zero-based index, updating the anchor
+    /// only when the visible passage changes.
+    pub fn jump_to_chapter(&mut self, index: usize) -> Result<bool, EpubError> {
+        let moved = self.reader.go_to_chapter(index)?;
+        if moved {
+            self.anchor = self.reader.position();
+        }
+        Ok(moved)
     }
 
     /// Target the visible Aa row without intermediate redraws. Route the
@@ -324,16 +404,12 @@ impl<'a> ReaderScreen<'a> {
                 let draft = menu.draft;
                 let changed = draft != self.settings;
                 if changed {
-                    let font = match self.mode {
-                        Mode::SizeOnly(font) => Some(font),
-                        Mode::Full(catalog) => catalog.font_bytes(draft.font),
-                    };
-                    let result = font
+                    let style = scale_style(draft.style, self.scale_percent);
+                    let result = self
+                        .mode
+                        .font_bytes(draft.font)
                         .ok_or(EpubError::Layout(TextError::InvalidFont))
-                        .and_then(|bytes| {
-                            self.reader
-                                .try_reflow(bytes, frame, draft.style, self.anchor)
-                        });
+                        .and_then(|bytes| self.reader.try_reflow(bytes, frame, style, self.anchor));
                     match result {
                         Ok(true) => self.settings = draft,
                         Ok(false) => return Ok(Change::None),
@@ -895,5 +971,109 @@ mod tests {
         assert_eq!(screen.anchor(), saved);
         assert_eq!(screen.handle(Back, &frame), Ok(Change::Closed));
         assert_eq!(screen.handle(Left, &frame), Ok(Change::Turned));
+    }
+
+    #[test]
+    fn scale_style_rounds_and_bounds_values() {
+        let base = TextStyle {
+            font_size: 24,
+            margin: 30,
+            line_gap: 6,
+        };
+        assert_eq!(scale_style(base, 100), base);
+        assert_eq!(scale_style(base, 0), base);
+        assert_eq!(
+            scale_style(base, 200),
+            TextStyle {
+                font_size: 48,
+                margin: 60,
+                line_gap: 12,
+            }
+        );
+        assert_eq!(
+            scale_style(base, 125),
+            TextStyle {
+                font_size: 30,
+                margin: 38,
+                line_gap: 8,
+            }
+        );
+        let tiny = TextStyle {
+            font_size: 1,
+            margin: 0,
+            line_gap: 0,
+        };
+        assert_eq!(scale_style(tiny, 10).font_size, 1);
+        let huge = TextStyle {
+            font_size: u16::MAX,
+            margin: u16::MAX,
+            line_gap: u16::MAX,
+        };
+        assert_eq!(scale_style(huge, 200), huge);
+    }
+
+    #[test]
+    fn resize_reflows_with_display_scale_and_keeps_logical_settings() {
+        use core::cell::Cell;
+        struct Catalog {
+            applied: Cell<Option<TypeSettings>>,
+        }
+        impl TypeCatalog for Catalog {
+            fn font_count(&self) -> usize {
+                1
+            }
+            fn font_name(&self, _: usize) -> &str {
+                "Book"
+            }
+            fn font_bytes(&self, index: usize) -> Option<&[u8]> {
+                (index == 0).then_some(FONT)
+            }
+            fn applied(&self, settings: TypeSettings) {
+                self.applied.set(Some(settings));
+            }
+        }
+        let catalog = Catalog {
+            applied: Cell::new(None),
+        };
+        let frame_1x = Frame::new(480, 800, 480 * 800).unwrap();
+        let initial = open(&frame_1x);
+        let logical = initial.settings();
+        let mut screen = ReaderScreen::with_typography(initial.reader, &catalog, logical);
+        assert_eq!(screen.handle(Right, &frame_1x), Ok(Change::Turned));
+        let anchor = screen.anchor();
+
+        // Resize to a 2x Retina viewport: physical font size doubles, logical stays 24.
+        let frame_2x = Frame::new(1280, 1720, 1280 * 1720).unwrap();
+        assert_eq!(screen.resize(&frame_2x, 200), Ok(true));
+        assert_eq!(screen.scale_percent(), 200);
+        assert_eq!(screen.settings(), logical);
+        assert_eq!(screen.reader().font_size(), 48);
+        assert_eq!(screen.anchor(), anchor);
+        assert!(
+            screen
+                .reader()
+                .page_range()
+                .contains(&(anchor.byte_offset as usize))
+        );
+        assert_eq!(catalog.applied.get(), None);
+
+        // Applying Aa +1 px saves logical 25 and lays out physical 50.
+        assert_eq!(screen.handle(Menu, &frame_2x), Ok(Change::Opened));
+        assert_eq!(screen.handle(Right, &frame_2x), Ok(Change::Redraw));
+        assert_eq!(screen.handle(Select, &frame_2x), Ok(Change::Reflow));
+        assert_eq!(screen.size(), 25);
+        assert_eq!(screen.reader().font_size(), 50);
+        assert_eq!(catalog.applied.get().unwrap().style.font_size, 25);
+        assert_eq!(screen.anchor(), anchor);
+
+        // Shrinking too small fails cleanly without losing scale, layout or anchor.
+        let tiny = Frame::new(80, 80, 80 * 80).unwrap();
+        assert_eq!(
+            screen.resize(&tiny, 200),
+            Err(EpubError::Layout(TextError::PageTooSmall))
+        );
+        assert_eq!(screen.scale_percent(), 200);
+        assert_eq!(screen.reader().font_size(), 50);
+        assert_eq!(screen.anchor(), anchor);
     }
 }

@@ -3,7 +3,7 @@
 use crate::{DEFAULT_FONT, Result};
 use sinopia_core::{
     BookId, Frame, TextReader, TextStyle,
-    controls::{TypeCatalog, TypeSettings},
+    controls::{TypeCatalog, TypeSettings, scale_style},
 };
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -324,12 +324,27 @@ impl Typography {
     /// Initial layout before the book identity is known. Never inherits a
     /// previous book's size, spacing or font.
     pub fn layout(&self) -> (&[u8], TextStyle) {
+        self.layout_scaled(100)
+    }
+
+    #[cfg(feature = "window")]
+    pub fn layout_scaled(&self, scale_percent: u16) -> (&[u8], TextStyle) {
         let current = self.global.get();
         // Both startup and Apply load and validate before committing a font.
         (
             self.font_bytes(current.font)
                 .expect("active font is loaded"),
-            current.style,
+            scale_style(current.style, scale_percent),
+        )
+    }
+
+    #[cfg(not(feature = "window"))]
+    fn layout_scaled(&self, scale_percent: u16) -> (&[u8], TextStyle) {
+        let current = self.global.get();
+        (
+            self.font_bytes(current.font)
+                .expect("active font is loaded"),
+            scale_style(current.style, scale_percent),
         )
     }
 
@@ -338,6 +353,16 @@ impl Typography {
     #[cfg(feature = "window")]
     #[must_use]
     pub fn prepare<'a>(&'a self, reader: &mut TextReader<'a>) -> TypeSettings {
+        self.prepare_scaled(reader, 100)
+    }
+
+    #[cfg(feature = "window")]
+    #[must_use]
+    pub fn prepare_scaled<'a>(
+        &'a self,
+        reader: &mut TextReader<'a>,
+        scale_percent: u16,
+    ) -> TypeSettings {
         use sinopia_core::{EpubError, TextError};
         let global = self.global.get();
         let Some(books) = &self.books else {
@@ -375,7 +400,7 @@ impl Typography {
             let bytes = self
                 .font_bytes(settings.font)
                 .ok_or(EpubError::Layout(TextError::InvalidFont))?;
-            reader.try_restyle(bytes, settings.style)
+            reader.try_restyle(bytes, scale_style(settings.style, scale_percent))
         };
         let mut result = restyle(reader, settings);
         if matches!(result, Err(EpubError::Layout(TextError::InvalidFont))) {
@@ -421,10 +446,24 @@ impl Typography {
     #[cfg(feature = "window")]
     pub fn screen<'a>(
         &'a self,
-        mut reader: TextReader<'a>,
+        reader: TextReader<'a>,
     ) -> sinopia_core::controls::ReaderScreen<'a> {
-        let settings = self.prepare(&mut reader);
-        sinopia_core::controls::ReaderScreen::with_typography(reader, self, settings)
+        self.screen_scaled(reader, 100)
+    }
+
+    #[cfg(feature = "window")]
+    pub fn screen_scaled<'a>(
+        &'a self,
+        mut reader: TextReader<'a>,
+        scale_percent: u16,
+    ) -> sinopia_core::controls::ReaderScreen<'a> {
+        let settings = self.prepare_scaled(&mut reader, scale_percent);
+        sinopia_core::controls::ReaderScreen::with_typography_scaled(
+            reader,
+            self,
+            settings,
+            scale_percent,
+        )
     }
 
     fn save(&self, dir: &Path, settings: TypeSettings) {

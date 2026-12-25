@@ -325,7 +325,7 @@ mod tests {
             <ul><li>item<img alt='a > b'/></li></ul><p hidden=''>invisible</p>\
             <pre>  \r\n<![CDATA[É & <text> ]]]]></pre></body></html>";
         let mut expected = Output::default();
-        let label = xhtml::append(doc, &mut expected.text, &mut expected.headings).unwrap();
+        let label = xhtml::append(doc, &mut expected.text, &mut expected.spans).unwrap();
         for i in 0..=doc.len() {
             let mut xml = Fragments::default();
             let mut out = Output::default();
@@ -338,7 +338,35 @@ mod tests {
             flow.finish().unwrap();
             assert_eq!(flow.label(), label.as_deref(), "split at {i}");
             assert_eq!(out.text, expected.text, "split at {i}");
-            assert_eq!(out.headings, expected.headings, "split at {i}");
+            assert_eq!(out.spans, expected.spans, "split at {i}");
+        }
+    }
+
+    #[test]
+    fn rich_formatting_spans_are_independent_of_fragment_splits() {
+        let doc = "<html><body>\
+            <h1>Title <em>one</em></h1>\
+            <ol start='4'><li>Four<ul><li>Nested <strong>bold</strong></li></ul></li><li>Five</li></ol>\
+            <hr/>\
+            <blockquote><p>Quoted <i>italic</i></p><p><b>Bold</b> line</p></blockquote>\
+            <dl><dt>Term</dt><dd>Def</dd></dl>\
+            <figure><img alt='Map'/><figcaption>Caption</figcaption></figure>\
+            </body></html>";
+        let mut expected = Output::default();
+        let label = xhtml::append(doc, &mut expected.text, &mut expected.spans).unwrap();
+        for i in 0..=doc.len() {
+            let mut xml = Fragments::default();
+            let mut out = Output::default();
+            let mut flow = Flow::default();
+            let (left, right) = doc.as_bytes().split_at(i);
+            for (bytes, done) in [(left, false), (right, true)] {
+                xml.feed(bytes, done, |event| flow.event(&mut out, event))
+                    .unwrap();
+            }
+            flow.finish().unwrap();
+            assert_eq!(flow.label(), label.as_deref(), "split at {i}");
+            assert_eq!(out.text, expected.text, "split at {i}");
+            assert_eq!(out.spans, expected.spans, "split at {i}");
         }
     }
 
