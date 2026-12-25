@@ -33,14 +33,52 @@ pub fn checkpoint(stage: &str) {
     }
 }
 
+// Connected firmware scopes the global IDF monitor to the exclusive
+// station lifetime. Otherwise a low mark from a previous send masks
+// whether the next send recovered. The worker stack is already allocated.
+#[cfg(feature = "x4-connected")]
+pub struct SyncWindow {
+    started: std::time::Instant,
+    monitoring: bool,
+}
+
+#[cfg(feature = "x4-connected")]
+pub fn sync_window() -> SyncWindow {
+    // SAFETY: Only the worker holding the station lock starts a window.
+    let monitoring =
+        unsafe { sys::heap_caps_monitor_local_minimum_free_size_start() == sys::ESP_OK };
+    SyncWindow {
+        started: std::time::Instant::now(),
+        monitoring,
+    }
+}
+
+#[cfg(feature = "x4-connected")]
+impl Drop for SyncWindow {
+    fn drop(&mut self) {
+        let elapsed = self.started.elapsed().as_millis();
+        // SAFETY: Stop only our successful start, after sync-released
+        // captured the final local minima and before unlocking the station.
+        let measured = self.monitoring
+            && unsafe { sys::heap_caps_monitor_local_minimum_free_size_stop() == sys::ESP_OK };
+        println!("X4 sync-window ms={elapsed} measured={measured}");
+    }
+}
+
 /// Scope the heap low-water marks to this run, excluding startup.
 pub fn measure<T>(run: impl FnOnce() -> T) -> T {
+    #[cfg(not(feature = "x4-connected"))]
     // SAFETY: This single-threaded diagnostic is the only owner of the IDF
     // monitor. Pair start and stop even when the closure returns an error.
-    unsafe { sys::esp!(sys::heap_caps_monitor_local_minimum_free_size_start()).unwrap() };
+    unsafe {
+        sys::esp!(sys::heap_caps_monitor_local_minimum_free_size_start()).unwrap()
+    };
     checkpoint("baseline");
     let result = run();
     checkpoint("released");
-    unsafe { sys::esp!(sys::heap_caps_monitor_local_minimum_free_size_stop()).unwrap() };
+    #[cfg(not(feature = "x4-connected"))]
+    unsafe {
+        sys::esp!(sys::heap_caps_monitor_local_minimum_free_size_stop()).unwrap()
+    };
     result
 }

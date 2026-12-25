@@ -13,6 +13,6 @@ CONFIG_ML_ENABLE_CONFIG_HTTPD=n
 CONFIG_ML_SUBNET_ROUTER=n
 CONFIG_ML_LOG_LEVEL_WARN=y
 CONFIG_ML_STOP_TIMEOUT_MS=3000
-# Use the board allocator. Large TLS buffers can use PSRAM, preserving
-# internal memory for the radio, DMA and task stacks.
-CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y
+# This board requires PSRAM. Place even small mbedTLS allocations there
+# so handshake peaks do not compete with radio buffers and task stacks.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
