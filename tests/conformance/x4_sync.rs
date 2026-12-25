@@ -58,17 +58,35 @@ fn main() {
         "x4",
     )
     .unwrap();
+    // Keep the same client alive across reviews, including rejected decisions.
+    let mut command = String::new();
+    while io::stdin().read_line(&mut command).unwrap() != 0 {
+        let (action, offset, timestamp): (&str, u64, u64) = serde_json::from_str(&command).unwrap();
+        transfer(&mut client, service, action, offset, timestamp);
+        println!("done");
+        io::stdout().flush().unwrap();
+        command.clear();
+    }
+}
+
+fn transfer(
+    client: &mut Client<Pipe>,
+    service: Service,
+    action: &str,
+    offset: u64,
+    timestamp: u64,
+) {
     let epub = include_bytes!("../../examples/the-tide-clock.epub").as_slice();
     let local = Anchor {
         book: BookId::from_key("9ad7e5a436520384").unwrap(),
         position: ReadingPosition {
             chapter: Some(1),
-            byte_offset: 439,
+            byte_offset: offset,
         },
         modified: 0,
     };
     let review = client.manual_at(&epub, local, || false).unwrap();
-    if args[2] == "send" {
+    if action == "first-send" {
         assert!(review.remote().is_none());
     } else {
         assert!(
@@ -80,12 +98,13 @@ fn main() {
         );
     }
     let send = match service {
-        Service::BookOrbit => Confirmation::SetBookOrbitNow(123),
+        Service::BookOrbit => Confirmation::SetBookOrbitNow(timestamp),
         Service::KoSync => Confirmation::Publish,
     };
     let stale = Err(TransferError::Rejected(Error::Changed));
-    let (decision, expected) = match args[2].as_str() {
-        "send" => (send, Ok(Outcome::Published { timestamp: 123 })),
+    let (decision, expected) = match action {
+        "first-send" | "send" => (send, Ok(Outcome::Published { timestamp })),
+        "uncertain" => (send, Err(TransferError::Unverified(Error::Changed))),
         "stale-send" => (send, stale),
         "stale-restore" => (Confirmation::Restore, stale),
         "restore" => (
@@ -102,7 +121,7 @@ fn main() {
     };
     let pending = review.detach();
     assert_eq!(
-        pending.confirm(&mut client, decision, &epub, || Some(local), || false),
+        pending.confirm(client, decision, &epub, || Some(local), || false),
         expected
     );
 }
