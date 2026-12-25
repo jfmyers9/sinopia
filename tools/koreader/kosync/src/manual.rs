@@ -87,9 +87,10 @@ impl Pending {
         current: impl Fn() -> Option<Anchor>,
         cancelled: impl Fn() -> bool,
     ) -> Result<Outcome, TransferError> {
-        if client.identity() != self.identity {
+        if client.identity != self.identity {
             return Err(Error::Changed.into());
         }
+        drop(self.identity);
         Review {
             client,
             anchor: self.anchor,
@@ -107,22 +108,25 @@ fn check(cancelled: &impl Fn() -> bool) -> Result<(), Error> {
     }
 }
 
-// Repeat the same bounded derivation on a freshly opened source at confirmation.
-// Never send a new fingerprint under an earlier review.
-fn inspect(
-    client: &mut Client<impl Sender>,
-    source: &impl ReadAt,
-    anchor: Anchor,
-    prior: Option<&Snapshot<'_>>,
-    cancelled: &impl Fn() -> bool,
-) -> Result<Snapshot<'static>, Error> {
-    let limits = EpubLimits {
+fn limits() -> EpubLimits {
+    EpubLimits {
         collected_chapter_bytes: 0,
         ..EpubLimits::embedded()
-    };
+    }
+}
+
+// Repeat the same bounded derivation on a freshly opened source at confirmation.
+// Never send a new fingerprint under an earlier review.
+fn inspect<'a>(
+    source: &'a impl ReadAt,
+    anchor: Anchor,
+    prior: Option<&Document>,
+    cancelled: &'a impl Fn() -> bool,
+) -> Result<(Publication<'a>, Local, Passage), Error> {
+    let limits = limits();
     let fail = || epub::stopped(cancelled);
     let document = Document::fingerprint_at(source, cancelled)?;
-    if prior.is_some_and(|snapshot| snapshot.local.document != document) {
+    if prior.is_some_and(|previous| previous != &document) {
         return Err(Error::WrongDocument);
     }
     let book = Publication::with_limits(xpointer::bounded(source, cancelled), limits)
@@ -130,52 +134,42 @@ fn inspect(
     if book.book_id() != anchor.book {
         return Err(Error::WrongDocument);
     }
-    let outgoing = epub::outgoing(&book, source, limits, cancelled, anchor.position)?
+    let mut outgoing = epub::outgoing(&book, source, limits, cancelled, anchor.position)?
         .ok_or(Error::ReviewOnly)?;
+    // The encoder reserves a full 1 KiB path even for a short pointer.
+    outgoing.pointer.shrink_to_fit();
     let local = Local {
         document,
         position: anchor.position,
         modified: anchor.modified,
         whole_book_fraction: location::fraction(&book, anchor.position).ok_or_else(fail)?,
     };
-    let mut get = || {
-        check(cancelled)?;
-        let result = client.get(&local.document);
-        check(cancelled)?;
-        result
-    };
-    let resolve = |remote: &Option<crate::Remote>| {
-        remote
-            .as_ref()
-            .map(|record| {
-                epub::exact_incoming(&book, source, limits, cancelled, record)?
-                    .map(Cow::Owned)
-                    .ok_or(Error::ReviewOnly)
-            })
-            .transpose()
-    };
-    let (remote, incoming) = match prior {
-        None => {
-            let remote = get()?;
-            let incoming = resolve(&remote)?;
-            (remote, incoming)
-        }
-        Some(previous) => {
-            // Repeat expensive chapter work before the final GET. The caller
-            // compares the full remote record before using this mapping.
-            let incoming = resolve(&previous.remote)?;
-            drop(book);
-            (get()?, incoming)
-        }
-    };
+    Ok((book, local, outgoing))
+}
+
+fn get(
+    client: &mut Client<impl Sender>,
+    document: &Document,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Option<crate::Remote>, Error> {
     check(cancelled)?;
-    Ok(Snapshot {
-        local,
-        remote,
-        book: Some(anchor.book),
-        outgoing: Some(Cow::Owned(outgoing)),
-        incoming,
-    })
+    let result = client.get(document);
+    check(cancelled)?;
+    result
+}
+
+fn resolve(
+    book: &Publication<'_>,
+    source: &impl ReadAt,
+    remote: Option<&crate::Remote>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Option<Passage>, Error> {
+    remote
+        .map(|record| {
+            epub::exact_incoming(book, source, limits(), cancelled, record)?
+                .ok_or(Error::ReviewOnly)
+        })
+        .transpose()
 }
 
 impl<S: Sender> Client<S> {
@@ -188,7 +182,17 @@ impl<S: Sender> Client<S> {
         cancelled: impl Fn() -> bool,
     ) -> Result<Review<'_, S>, Error> {
         let cancelled = crate::compare::latch(cancelled);
-        let snapshot = inspect(self, source, anchor, None, &cancelled)?;
+        let (book, local, outgoing) = inspect(source, anchor, None, &cancelled)?;
+        let remote = get(self, &local.document, &cancelled)?;
+        let incoming = resolve(&book, source, remote.as_ref(), &cancelled)?;
+        check(&cancelled)?;
+        let snapshot = Snapshot {
+            local,
+            remote,
+            book: Some(anchor.book),
+            outgoing: Some(Cow::Owned(outgoing)),
+            incoming: incoming.map(Cow::Owned),
+        };
         Ok(Review {
             client: self,
             anchor,
@@ -201,7 +205,7 @@ impl<S: Sender> Review<'_, S> {
     /// Release the client while the reader decides. No further I/O occurs.
     pub fn detach(self) -> Pending {
         Pending {
-            identity: self.client.identity(),
+            identity: self.client.identity.clone(),
             anchor: self.anchor,
             snapshot: self.snapshot,
         }
@@ -235,13 +239,14 @@ impl<S: Sender> Review<'_, S> {
         let (decision, timestamp) = match confirmation {
             Confirmation::Restore => (Decision::UseRemote, self.anchor.modified),
             Confirmation::Publish
-                if self.client.service == Service::BookOrbit && self.anchor.modified == 0 =>
+                if self.client.identity.service == Service::BookOrbit
+                    && self.anchor.modified == 0 =>
             {
                 return Err(Error::InvalidLocal.into());
             }
             Confirmation::Publish => (Decision::PushLocal, self.anchor.modified),
             Confirmation::SetBookOrbitNow(t)
-                if self.client.service == Service::BookOrbit && t != 0 =>
+                if self.client.identity.service == Service::BookOrbit && t != 0 =>
             {
                 (Decision::PushLocal, t)
             }
@@ -256,21 +261,31 @@ impl<S: Sender> Review<'_, S> {
         else {
             return Ok(Outcome::Unchanged);
         };
-        let fresh = inspect(
-            self.client,
-            source,
-            self.anchor,
-            Some(&self.snapshot),
-            &cancelled,
-        )?;
-        let action = pending
-            .confirm(&self.snapshot.remote, &fresh.remote)
-            .map_err(Error::from)?;
-        if fresh.local != self.snapshot.local
-            || fresh.outgoing != self.snapshot.outgoing
-            || fresh.incoming != self.snapshot.incoming
-            || current() != Some(self.anchor)
+        // Release the publication and each new passage before reconnecting.
+        // Compare exact values, including both excerpts and the fraction.
         {
+            let (book, local, outgoing) = inspect(
+                source,
+                self.anchor,
+                Some(&self.snapshot.local.document),
+                &cancelled,
+            )?;
+            if local != self.snapshot.local || &outgoing != self.local() {
+                return Err(Error::Changed.into());
+            }
+            drop(outgoing);
+            let incoming = resolve(&book, source, self.snapshot.remote.as_ref(), &cancelled)?;
+            if incoming.as_ref() != self.remote() {
+                return Err(Error::Changed.into());
+            }
+        }
+        let action = pending
+            .confirm(
+                &self.snapshot.remote,
+                &get(self.client, &self.snapshot.local.document, &cancelled)?,
+            )
+            .map_err(Error::from)?;
+        if current() != Some(self.anchor) {
             return Err(Error::Changed.into());
         }
         check(&cancelled)?;
@@ -279,10 +294,20 @@ impl<S: Sender> Review<'_, S> {
                 target,
                 previous: undo,
             }),
-            Action::Push(pointer) => {
-                let mut outgoing = fresh.local;
+            Action::Push(_) => {
+                // Move the exact approved pointer out of its owning passage.
+                // Neither snapshot's remote strings need overlap PUT or read-back.
+                let pointer = self
+                    .snapshot
+                    .outgoing
+                    .ok_or(Error::ReviewOnly)?
+                    .into_owned()
+                    .pointer;
+                drop(self.snapshot.remote);
+                drop(self.snapshot.incoming);
+                let mut outgoing = self.snapshot.local;
                 outgoing.modified = timestamp;
-                publish(self.client, &outgoing, pointer, &cancelled)
+                publish(self.client, &outgoing, &pointer, &cancelled)
                     .map_err(TransferError::Unverified)
             }
         }
@@ -303,7 +328,7 @@ fn publish(
     let record = record?.ok_or(Error::Changed)?;
     if record.progress.as_deref() != Some(pointer)
         || record.timestamp != Some(timestamp)
-        || record.device_id.as_deref() != Some(client.device_id.as_str())
+        || record.device_id.as_deref() != Some(client.identity.device_id.as_str())
     {
         return Err(Error::Changed);
     }

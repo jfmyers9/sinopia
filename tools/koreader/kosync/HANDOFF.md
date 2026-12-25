@@ -160,6 +160,33 @@ the full publication path against the 192 KiB host heap threshold.
 cargo test --locked --offline --test protocol -- seekable::manual seekable::large_file --nocapture
 ```
 
+### Memory during confirmation
+
+The [heap regression](tests/protocol/seekable/manual/memory.rs) uses The
+Tide Clock and a scripted BookOrbit peer. The detached review retains the
+complete parsed remote record for equality checks. The encoder's spare
+pointer capacity is released. Confirmation checks the freshly derived
+passages and drops them before the second GET. Once the entire remote
+record matches, only the local upload fields and approved pointer are
+needed for PUT and read-back.
+
+| Live Rust heap on the host | Before (`b0b299b`) | After |
+| --- | ---: | ---: |
+| Detached review | 1,500 B | 491 B |
+| Confirmation peak including EPUB scan | 58,298 B | 57,049 B |
+| Fresh GET at sender entry | 3,494 B | 891 B |
+| PUT at sender entry | 4,716 B | 758 B |
+| Verification GET at sender entry | 3,587 B | 500 B |
+
+The complete confirmation used 749 allocations, down from 770. Separate
+runs briefly allocate 128 KiB at one sender entry so the allocator's peak
+captures that request. The table subtracts those 128 KiB. Counts cover
+the calling thread, including client creation and synthetic replies.
+They exclude fixture setup, stack, allocator overhead, TLS, native tunnel
+and device memory. These are fixture measurements. Longer remote fields
+increase retained bytes up to the response limit. The test checks zero net
+allocations after success, cancellation, timeout and a stale record.
+
 ## Seekable SD review
 
 Enable the core `sync` feature. Borrow an immutable `sinopia_core::ReadAt`

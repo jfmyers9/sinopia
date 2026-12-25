@@ -597,3 +597,6 @@ fn fresh_review_after_lost_receipt_does_not_repeat_a_landed_put() {
     );
     assert_eq!(fake.methods(), ["GET", "GET", "PUT", "GET"]);
 }
+
+#[path = "manual/memory.rs"]
+mod memory;
