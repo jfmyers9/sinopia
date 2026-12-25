@@ -233,6 +233,9 @@ fn no_ordinary_dns_path_for_tailnet_names() {
     TRACE.set((0, 0, 0));
     for origin in [
         BASE,
+        "https://reader",
+        "https://Books:8443",
+        "https://100.64.0.1",
         "https://ts.net",
         "https://a.b.TS.NeT/",
         "https://a.ts.net:443",
@@ -250,6 +253,28 @@ fn no_ordinary_dns_path_for_tailnet_names() {
         );
     }
     assert_eq!(TRACE.get(), (0, 0, 0));
+    assert_eq!(ADDRESSES.get(), 0);
+    #[cfg(feature = "x4-tailnet")]
+    native::assert_unused();
+}
+
+#[test]
+fn direct_dns_failure_never_starts_enrollment() {
+    assert_eq!(
+        fetch(
+            "test",
+            "password",
+            "https://missing.example",
+            request(),
+            &Budget::new(&|| false)
+        )
+        .err(),
+        Some(Error::Offline)
+    );
+    assert_eq!(TRACE.get(), (1, 0, 1));
+    assert_eq!(ADDRESSES.get(), 1);
+    #[cfg(feature = "x4-tailnet")]
+    native::assert_unused();
 }
 
 #[test]

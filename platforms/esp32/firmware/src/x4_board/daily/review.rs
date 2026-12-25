@@ -286,7 +286,7 @@ struct Channel<'a> {
     #[cfg(feature = "x4-tailnet")]
     approval: &'a Approval,
     #[cfg(feature = "x4-tailnet")]
-    resolved: Cell<String>,
+    resolved: Cell<Option<String>>,
 }
 
 impl Channel<'_> {
@@ -382,7 +382,11 @@ impl Sender for Http<'_> {
         #[cfg(test)]
         if let Some(fixture) = self.channel.fixture {
             #[cfg(feature = "x4-tailnet")]
-            self.channel.resolved.set(self.form.fields().2.to_owned());
+            if self.form.uses_tailnet() {
+                self.channel
+                    .resolved
+                    .set(Some(self.form.fields().2.to_owned()));
+            }
             return fixture.lock().unwrap().send(request);
         }
         if let Some(operation) = &mut self.operation {
@@ -392,16 +396,22 @@ impl Sender for Http<'_> {
         let cancel = || self.channel.cancelled();
         let budget = network::Budget::new(&cancel);
         let (ssid, password, origin, _, _) = self.form.fields();
-        #[cfg(feature = "x4-tailnet")]
-        let result = network::fetch_tailnet(ssid, password, origin, request, &budget, &|link| {
-            self.channel.approval.publish(link)
-        })
-        .map(|(response, resolved)| {
-            self.channel.resolved.set(resolved);
-            response
-        });
-        #[cfg(not(feature = "x4-tailnet"))]
-        let result = network::fetch(ssid, password, origin, request, &budget);
+        let result = if self.form.uses_tailnet() {
+            #[cfg(feature = "x4-tailnet")]
+            {
+                network::fetch_tailnet(ssid, password, origin, request, &budget, &|link| {
+                    self.channel.approval.publish(link)
+                })
+                .map(|(response, resolved)| {
+                    self.channel.resolved.set(Some(resolved));
+                    response
+                })
+            }
+            #[cfg(not(feature = "x4-tailnet"))]
+            Err(TransportError::Offline)
+        } else {
+            network::fetch(ssid, password, origin, request, &budget)
+        };
         self.channel.stage.set(budget.stage.get());
         result
     }

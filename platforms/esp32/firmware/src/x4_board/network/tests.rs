@@ -22,20 +22,21 @@ thread_local! {
 
 // A review or confirmation gets a fresh worker thread. Count actual
 // resource boundaries independently of request count and connect polls.
-pub(crate) fn assert_released(exchanges: usize) {
+pub(crate) fn assert_released(exchanges: usize, tailnet: bool) {
     assert_eq!(CLOCKS.get(), 1);
-    #[cfg(not(feature = "x4-tailnet"))]
-    {
-        assert_eq!(TRACE.get(), (1, exchanges, 1));
-        assert_eq!(ADDRESSES.get(), 1);
-        assert_eq!(SOCKETS_CLOSED.get(), exchanges);
-    }
     #[cfg(feature = "x4-tailnet")]
-    {
+    if tailnet {
         assert_eq!(TRACE.get(), (1, 0, 1));
         assert_eq!(ADDRESSES.get(), 0);
         native::assert_demo_released(exchanges);
+        return;
     }
+    assert!(!tailnet);
+    #[cfg(feature = "x4-tailnet")]
+    native::assert_unused();
+    assert_eq!(TRACE.get(), (1, exchanges, 1));
+    assert_eq!(ADDRESSES.get(), 1);
+    assert_eq!(SOCKETS_CLOSED.get(), exchanges);
 }
 
 pub(crate) fn fail_release() {
@@ -170,9 +171,12 @@ pub(super) fn exclusive<T>(operation: impl FnOnce(&mut dyn Station) -> Result<T>
     operation(&mut Mock::default())
 }
 
-pub(super) fn address(_: &str, budget: &Budget<'_>) -> Result<std::net::Ipv4Addr> {
+pub(super) fn address(host: &str, budget: &Budget<'_>) -> Result<std::net::Ipv4Addr> {
     budget.check()?;
     ADDRESSES.set(ADDRESSES.get() + 1);
+    if host == "missing.example" {
+        return Err(Error::Offline);
+    }
     Ok(std::net::Ipv4Addr::new(192, 0, 2, 1))
 }
 

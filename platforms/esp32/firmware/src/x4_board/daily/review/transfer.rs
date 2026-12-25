@@ -23,7 +23,7 @@ pub(super) struct Offer {
     anchor: Anchor,
     device_id: String,
     #[cfg(feature = "x4-tailnet")]
-    resolved: String,
+    resolved: Option<String>,
 }
 
 // Stable public label for this reader. Never put a raw station address,
@@ -137,12 +137,21 @@ impl Offer {
         let publish = !matches!(confirmation, Confirmation::Restore);
         let cancel = || channel.cancelled();
         let budget = network::Budget::new(&cancel);
-        let (ssid, password, _origin, _, _) = self.form.fields();
-        #[cfg(not(feature = "x4-tailnet"))]
-        let origin = _origin;
-        // Never re-expand a short label across the user's decision.
+        let (ssid, password, origin, _, _) = self.form.fields();
+        // The detached form owns the direct origin. A private review must
+        // also retain its fully expanded HTTPS name. Never try another route.
         #[cfg(feature = "x4-tailnet")]
-        let origin = self.resolved.as_str();
+        let approval = |link: &str| channel.approval.publish(link);
+        #[cfg(feature = "x4-tailnet")]
+        let (origin, login) = match (self.form.uses_tailnet(), self.resolved.as_deref()) {
+            (true, Some(resolved)) => (resolved, Some(&approval as &dyn Fn(&str))),
+            (false, None) => (origin, None),
+            _ => return Outcome::Changed,
+        };
+        #[cfg(not(feature = "x4-tailnet"))]
+        if self.form.uses_tailnet() {
+            return Outcome::Changed;
+        }
         let mut attempted = false;
         let transfer = network::with_operation(
             ssid,
@@ -150,7 +159,7 @@ impl Offer {
             origin,
             &budget,
             #[cfg(feature = "x4-tailnet")]
-            Some(&|link| channel.approval.publish(link)),
+            login,
             |operation| {
                 let mut client =
                     channel.client(&self.form, &self.device_id, publish, Some(operation))?;

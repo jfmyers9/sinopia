@@ -132,29 +132,26 @@ impl Operation<'_> {
         if self.native.is_some() {
             return self.tunnel(progress);
         }
-        #[cfg(any(test, not(feature = "x4-tailnet")))]
-        {
-            let target = progress.target(self.origin)?;
-            if tailnet_host(target.host) {
-                return Err(Error::Offline);
-            }
-            self.associate()?;
-            let address = match self.address {
-                Some(ip) => ip,
-                None => {
-                    let ip = backend::address(target.host, self.budget)?;
-                    self.address = Some(ip);
-                    ip
-                }
-            };
-            self.budget.check()?;
-            println!("X4 sync tls-start");
-            let result = backend::send(&target, address, self.budget);
-            self.budget.check()?;
-            result
+        // A private lookup failure returns from tunnel above. Never give
+        // short names or the reserved tailnet suffix to station DNS.
+        let target = progress.target(self.origin)?;
+        if !target.host.contains('.') || tailnet_host(target.host) {
+            return Err(Error::Offline);
         }
-        #[cfg(all(not(test), feature = "x4-tailnet"))]
-        Err(Error::Offline)
+        self.associate()?;
+        let address = match self.address {
+            Some(ip) => ip,
+            None => {
+                let ip = backend::address(target.host, self.budget)?;
+                self.address = Some(ip);
+                ip
+            }
+        };
+        self.budget.check()?;
+        println!("X4 sync tls-start");
+        let result = backend::send(&target, address, self.budget);
+        self.budget.check()?;
+        result
     }
 
     #[cfg(feature = "x4-tailnet")]

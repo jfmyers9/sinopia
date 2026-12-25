@@ -44,6 +44,7 @@ enum Fault {
 struct Script {
     fault: Fault,
     opened: Vec<u32>,
+    pinned_name: bool,
     polls: usize,
     connected: Vec<(u32, u16, Vec<u8>)>,
     active: bool,
@@ -58,6 +59,7 @@ struct Script {
 }
 
 thread_local! {
+    static OPENS: Cell<usize> = const { Cell::new(0) };
     static SCRIPT: RefCell<Script> = RefCell::default();
 }
 
@@ -71,8 +73,10 @@ fn setup(fault: Fault) {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sinopia_ml_open(name: *const c_char) -> *mut c_void {
+    OPENS.set(OPENS.get() + 1);
     // SAFETY: NUL-terminated query from Native::resolve.
-    let peer = match unsafe { CStr::from_ptr(name) }.to_bytes() {
+    let query = unsafe { CStr::from_ptr(name) }.to_bytes();
+    let peer = match query {
         b"reader" | b"reader.fixture.ts.net" => u32::from(DEMO),
         b"Books.fixture.ts.net" | b"Books" => u32::from(PEER),
         _ => return ptr::null_mut(),
@@ -81,6 +85,7 @@ unsafe extern "C" fn sinopia_ml_open(name: *const c_char) -> *mut c_void {
         if peer == u32::from(DEMO) {
             // Daily review uses a fresh worker thread and the bundled EPUB.
             *s = Script {
+                pinned_name: query == b"reader.fixture.ts.net",
                 ..Script::default()
             };
         } else if peer == u32::from(PEER) {
@@ -272,8 +277,16 @@ fn run(cancel: &dyn Fn() -> bool, login: &dyn Fn(&str)) -> Result<Response> {
     .map(|(response, _)| response)
 }
 
+pub(super) fn assert_unused() {
+    assert_eq!(OPENS.get(), 0);
+    SCRIPT.with_borrow(|s| assert!(s.polls == 0 && s.handshakes == 0 && s.closed.is_empty()));
+}
+
 pub(super) fn assert_demo_released(exchanges: usize) {
+    assert_eq!(OPENS.get(), 1);
     SCRIPT.with_borrow(|s| {
+        // Review expands the short name. Confirmation must only use the full name.
+        assert_eq!(s.pinned_name, exchanges == 3);
         assert_eq!(s.opened, [u32::from(DEMO)]);
         assert_eq!(s.closed, [(1, 0, 0)]);
         assert_eq!(s.handshakes, exchanges);
@@ -283,6 +296,7 @@ pub(super) fn assert_demo_released(exchanges: usize) {
 }
 
 fn released() {
+    assert_eq!(ADDRESSES.get(), 0);
     assert_eq!(TRACE.get(), (1, 0, 1));
     SCRIPT.with_borrow(|s| {
         assert_eq!(s.opened, [0x64400c22]);

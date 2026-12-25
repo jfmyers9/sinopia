@@ -44,7 +44,9 @@ pub(super) fn exchange(
         send(stream, body, budget)?;
     }
     #[cfg(feature = "x4-tailnet")]
-    println!("X4 tunnel request-sent");
+    if super::tailnet_host(target.host) {
+        println!("X4 tunnel request-sent");
+    }
     let mut reader = Reader {
         stream,
         budget,
