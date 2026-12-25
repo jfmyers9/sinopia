@@ -1,4 +1,4 @@
-//! Two immutable faces. Construct a catalog with the host's primary font.
+//! Built-in faces and optional read-only device fonts.
 //! Saving belongs to the adapter after a successful display acknowledgement.
 use sinopia_core::{
     EpubError, Frame, Publication, TextError, TextReader, TextStyle,
@@ -6,7 +6,9 @@ use sinopia_core::{
 };
 use std::rc::Rc;
 
+mod installed;
 mod records;
+pub use installed::{face_id, installed};
 pub use records::{load, save};
 
 pub const SANS: &[u8] = sinopia_fonts::SANS;
