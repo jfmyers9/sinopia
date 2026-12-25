@@ -1,5 +1,6 @@
 //! Modal dictionary controls. The host supplies files and routes the
 //! returned changes. All reader access is immutable.
+mod portrait;
 mod slots;
 mod stardict;
 
@@ -23,6 +24,7 @@ enum State {
         word: Option<Range<usize>>,
         body: Cow<'static, str>,
         first_line: usize,
+        setup: bool,
     },
 }
 
@@ -90,6 +92,7 @@ impl DictionaryOverlay {
                         word: None,
                         body: "There are no words on this page.".into(),
                         first_line: 0,
+                        setup: false,
                     };
                 }
             }
@@ -111,6 +114,7 @@ impl DictionaryOverlay {
             word: None,
             body: body.into(),
             first_line: 0,
+            setup: true,
         });
         Change::Opened
     }
@@ -128,6 +132,7 @@ impl DictionaryOverlay {
                 word: None,
                 body: "There are no words on this page.".into(),
                 first_line: 0,
+                setup: false,
             },
         });
         Change::Opened
@@ -166,14 +171,15 @@ impl DictionaryOverlay {
             return Change::None;
         };
         let body = match lookup(text) {
-            Ok(Some(definition)) => definition.into(),
-            Ok(None) => "No definition found.".into(),
+            Ok(Some(definition)) if !definition.trim().is_empty() => definition.into(),
+            Ok(_) => "No definition found.\n\nTry another word on this page.".into(),
             Err(error) => alloc::format!("{error}").into(),
         };
         self.state = Some(State::Definition {
             word: Some(word.clone()),
             body,
             first_line: 0,
+            setup: false,
         });
         Change::Redraw
     }
@@ -199,6 +205,12 @@ impl DictionaryOverlay {
         }
         let inset = panel_inset(frame);
         if let State::Select(word) = state {
+            if portrait::matches(frame) && portrait::picker_contains(x, y) {
+                return match gesture {
+                    Gesture::Tap(..) => portrait::picker_command(x, y),
+                    _ => None,
+                };
+            }
             if let Some(hit) = Self::word_at(reader, x, y) {
                 *word = hit;
                 return Some(Command::Select);
@@ -209,6 +221,9 @@ impl DictionaryOverlay {
         }
         if matches!(gesture, Gesture::Hold(..)) {
             return None;
+        }
+        if portrait::matches(frame) {
+            return portrait::definition_command(x, y, self.word().is_some());
         }
         let (x, y) = (usize::from(x), usize::from(y));
         Some(
@@ -316,21 +331,35 @@ impl DictionaryOverlay {
         let Some(state) = &self.state else {
             return Ok(false);
         };
+        let portrait = portrait::matches(frame);
         let selection = self
             .word()
-            .filter(|range| reader.page_text().get((*range).clone()).is_some())
-            .cloned();
-        reader.render_selection(frame, selection);
-        if let State::Definition {
-            body, first_line, ..
-        } = state
-        {
-            Panel::new(frame, ui_font, reader.font_size())?.draw(
-                frame,
-                self.selected_word(reader),
+            .filter(|word| reader.page_text().get((*word).clone()).is_some());
+        // Portrait definitions replace the whole page, so skip the underlying
+        // page render. The picker keeps the original word hit coordinates.
+        if !portrait || matches!(state, State::Select(_)) {
+            reader.render_selection(frame, selection.cloned());
+        }
+        match state {
+            State::Select(_) => {
+                if portrait && let Some(range) = selection {
+                    portrait::picker(frame, ui_font, reader.page_text(), range)?;
+                }
+            }
+            State::Definition {
                 body,
-                *first_line,
-            );
+                first_line,
+                setup,
+                ..
+            } => {
+                let panel = Panel::new(frame, ui_font, reader.font_size())?;
+                let word = self.selected_word(reader);
+                if portrait {
+                    portrait::definition(frame, panel, word, body, *first_line, *setup);
+                } else {
+                    panel.draw(frame, word, body, *first_line);
+                }
+            }
         }
         Ok(true)
     }
@@ -366,13 +395,18 @@ impl<'a> Panel<'a> {
         }
         let height = height.clamp(16.0, (side / 8).min(96) as f32);
         let step = (height * 1.25) as usize;
+        let (text_width, body_height) = if portrait::matches(frame) {
+            (portrait::BODY.width, portrait::BODY.height)
+        } else {
+            // Two outer margins, two heading units and one footer unit.
+            (frame.width() - 4 * inset, frame.height() - 5 * inset)
+        };
         Ok(Self {
             font: face.into_scaled(height),
             inset,
-            text_width: frame.width() - 4 * inset,
+            text_width,
             step,
-            // Two outer margins, two heading units and one footer unit.
-            rows: (frame.height() - 5 * inset) / step,
+            rows: body_height / step,
         })
     }
 
