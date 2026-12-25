@@ -5,14 +5,15 @@ use super::{Budget, Error, Result};
 use super::{Response, Target, http};
 use esp_idf_sys as sys;
 use std::{
+    net::{Ipv4Addr, UdpSocket},
     sync::Mutex,
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[cfg(not(feature = "x4-tailnet"))]
 use std::ffi::CString;
-#[cfg(not(feature = "x4-tailnet"))]
+mod clock;
 mod dns;
 mod station;
 #[cfg(not(feature = "x4-tailnet"))]
@@ -42,6 +43,39 @@ fn wait(budget: &Budget<'_>, seconds: u64, mut poll: impl FnMut() -> Result<bool
         }
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Run inside the exclusive station operation, only for an explicit HTTPS
+/// request. Neither discovery nor an association check should start NTP.
+pub(super) fn ensure_clock(budget: &Budget<'_>) -> Result<()> {
+    clock::ensure(
+        budget,
+        SystemTime::now,
+        dns::resolve,
+        |address| {
+            // Numeric, connected UDP filters replies by address and port.
+            // Nothing outlives this sample, including on cancellation.
+            let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|_| Error::Offline)?;
+            socket.set_nonblocking(true).map_err(|_| Error::Offline)?;
+            socket.connect((address, 123)).map_err(|_| Error::Offline)?;
+            let mut nonce = [0; 8];
+            // SAFETY: The radio is associated and this slice is writable for
+            // the synchronous hardware RNG call.
+            unsafe { sys::esp_fill_random(nonce.as_mut_ptr().cast(), nonce.len()) };
+            Ok((socket, nonce))
+        },
+        |seconds| {
+            let time = sys::timeval {
+                tv_sec: seconds.into(),
+                tv_usec: 0,
+            };
+            // SAFETY: IDF copies the supplied time synchronously. No timezone.
+            if unsafe { sys::settimeofday(&time, std::ptr::null()) } != 0 {
+                return Err(Error::Offline);
+            }
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn scan(budget: &Budget<'_>) -> Result<super::Networks> {
