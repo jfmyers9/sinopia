@@ -6,7 +6,7 @@ use super::{
 };
 use sinopia_kosync::{
     Client, Comparison, FileSource,
-    manual::{self, Anchor, Confirmation, Pending, TransferError},
+    manual::{self, Anchor, Confirmation, Pending, ReviewError, TransferError},
 };
 use std::{
     cell::RefCell,
@@ -70,16 +70,38 @@ impl Channel<'_> {
             let source = FileSource(RefCell::new(file));
             let mut client = self.client(&form, &device_id, false, None)?;
             client
-                .manual_at(&source, anchor, || self.cancelled())
+                .manual_at_detailed(&source, anchor, || self.cancelled())
                 .map(|review| review.detach())
-                .map_err(|error| self.failure(error))
+                .map_err(|error| match error {
+                    ReviewError::LocalUnmapped => Outcome::LocalUnmapped,
+                    ReviewError::MissingPointer => Outcome::MissingPointer,
+                    ReviewError::RemoteUnmapped => Outcome::Unmapped,
+                    ReviewError::Other(error) => self.failure(error),
+                })
         };
         let pending = match inspect() {
             Ok(pending) => pending,
-            Err(outcome) => return Report::Checked(outcome, form),
+            Err(outcome) => {
+                // Log only fixed reason codes, never the request, EPUB, pointer
+                // or remote record. No detached review exists on these paths.
+                let reason = match outcome {
+                    Outcome::LocalUnmapped => "local-unmapped",
+                    Outcome::MissingPointer => "server-pointer-missing",
+                    Outcome::Unmapped => "server-pointer-unmapped",
+                    Outcome::TailnetTimeout => "tailnet-timeout",
+                    Outcome::Tunnel => "tailnet-route",
+                    Outcome::Timeout => "timeout",
+                    _ => "failed",
+                };
+                println!("X4 sync review reason={reason}");
+                return Report::Checked(outcome, form);
+            }
         };
         match pending.comparison() {
             Comparison::Ahead | Comparison::Behind | Comparison::Missing => {
+                if pending.comparison() == Comparison::Missing {
+                    println!("X4 sync review reason=server-record-missing");
+                }
                 Report::Offered(Box::new(Offer {
                     form,
                     pending,

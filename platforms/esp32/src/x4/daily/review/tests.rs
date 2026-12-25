@@ -257,6 +257,53 @@ fn rejected_approval_choice_or_wait_releases_the_job_or_offer() {
 }
 
 #[test]
+fn unmappable_positions_only_offer_resume_and_leave_the_save_intact() {
+    with_book("mapping", |reader, panel, worker| {
+        send(reader, panel, worker, NEXT);
+        send(
+            reader,
+            panel,
+            worker,
+            Input::Reader(Event::Button(Button::Page(sinopia_core::Input::Previous))),
+        );
+        let session = reader.app().session();
+        let id = session.reader().book_id();
+        let save = session
+            .path()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(std::format!("Sinopia/{id}.position"));
+        let bytes = fs::read(&save).unwrap();
+        let modified = fs::metadata(&save).unwrap().modified().unwrap();
+        let turns = session.tools().totals().turns;
+        let mut notices = Vec::new();
+        for outcome in [
+            Outcome::MissingPointer,
+            Outcome::Unmapped,
+            Outcome::LocalUnmapped,
+        ] {
+            start(reader, panel, worker);
+            worker.outcome = Some(outcome);
+            send(reader, panel, worker, POLL);
+            assert!(
+                matches!(reader.overlay.as_ref().unwrap().view, View::Result(result) if result == outcome)
+            );
+            assert!(!notices.contains(&panel.crc));
+            notices.push(panel.crc);
+            for event in [tap(320), tap(624), NEXT, tap(544), SELECT] {
+                send(reader, panel, worker, event);
+            }
+            assert!(reader.reading());
+            assert_eq!(worker.sends, 0);
+            assert_eq!(reader.app().session().tools().totals().turns, turns);
+            assert_eq!(fs::read(&save).unwrap(), bytes);
+            assert_eq!(fs::metadata(&save).unwrap().modified().unwrap(), modified);
+        }
+    });
+}
+
+#[test]
 fn status_copy_fits_and_only_the_visible_button_dismisses() {
     use Outcome::*;
     let mut frame = Frame::with_format(480, 800, sinopia_core::PixelFormat::Mono1, 48000).unwrap();
@@ -274,7 +321,9 @@ fn status_copy_fits_and_only_the_visible_button_dismisses() {
         Ahead,
         Behind,
         Missing,
+        MissingPointer,
         Unmapped,
+        LocalUnmapped,
         NoBook,
         Credentials,
         Clock,
@@ -288,6 +337,7 @@ fn status_copy_fits_and_only_the_visible_button_dismisses() {
         Identity,
         Unavailable,
         Timeout,
+        TailnetTimeout,
         InvalidReply,
         Busy,
     ] {
