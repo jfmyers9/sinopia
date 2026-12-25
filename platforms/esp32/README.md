@@ -291,6 +291,21 @@ and completed a shelf refresh on one physical X4 Pro. See the
 The X4 Pro has multiple display variants.
 Neither the model name nor an NVS record can authorize the display sequence.
 
+**Build the X4 Pro app.** With the [cached ESP-IDF tools and pinned
+MicroLink checkout](tailnet/README.md#reproduce-offline), run this from
+the repository root.
+
+```sh
+python3 -B platforms/esp32/build_x4.py
+```
+
+The command builds and validates `sinopia-x4-pro.bin` in
+`platforms/esp32/firmware/target/tailnet/xtensa-esp32s3-espidf/release/`.
+It does not access the device. This is the standard reader build. It
+includes fast page turns, offline reading, fonts, OPDS, KOReader Sync
+and optional Tailscale. The Cargo profiles below allow developers to
+isolate board, display, memory and networking issues.
+
 | Firmware feature | Behavior |
 | --- | --- |
 | `x4-pro` | Pin-free reader replay in QEMU. |
@@ -303,7 +318,7 @@ Neither the model name nor an NVS record can authorize the display sequence.
 | `x4-daily` | Ordinary FAT card, Home, touch and page keys, frontlight, battery and Power wake. Full refreshes. |
 | `x4-fast` | Daily reader with experimental differential page turns on an identified QY panel. |
 | `x4-connected` | Experimental fast build with [BookOrbit downloads and manual KOReader Sync](x4-networking.md). No native Tailscale. |
-| `x4-tailnet` | Experimental [combined build](tailnet/README.md) for KOSync, BookOrbit sync and OPDS downloads. [Direct HTTPS or native Tailscale](x4-networking.md#which-connection-should-i-use) by server name. |
+| `x4-tailnet` | Experimental [combined build](tailnet/README.md) for KOSync, BookOrbit sync and OPDS downloads. [Direct HTTPS or native Tailscale](x4-networking.md#which-connection-should-i-use) selected in Settings. |
 
 Keep the physical build separate from the virtual features, Waveshare and
 `dump-frame`. The compiler rejects inspection combined with a writable
@@ -365,14 +380,27 @@ jump. Hold Previous to return without moving. Choosing the current chapter
 reopens its first page. A chapter jump saves the new passage after the
 display accepts it and leaves the page-turn count alone.
 
-**Text & layout.** Use the buttons on either side of a value to adjust
-size, font, margins or line gap. **Apply** keeps the new layout at your
-passage. **Cancel** discards the draft. Hold a word in the book to
+**Reading defaults.** Choose **Home → Settings → Reading defaults** for
+the font, size, margins, line gap and left or justified alignment.
+**Text & layout** in a book changes only that book. **Apply** keeps
+the passage. **Use reading defaults** clears the override, including
+an older per-book size. Press both page keys to switch rows, use either
+key to adjust, hold Next to apply or hold Previous to cancel.
+
+**Install fonts.** With the reader off, copy standalone TrueType files
+you have permission to use into `/Sinopia/Fonts/` on the card. Reinsert
+the card and restart. The filename appears in the font selector.
+The reader tries up to 12 TTFs in filename order within the first 128
+entries, reads up to 4 MiB and keeps up to four usable faces (1.5 MiB
+each, 2 MiB total). A missing font falls back to the built-in serif.
+Font files stay on the card. No custom fonts ship in the app.
+
+Hold a word in the book to
 [look it up](../../docs/dictionaries.md) without leaving the page.
 
 **Frontlight and battery.** The frontlight illuminates the page in dim
-rooms. Choose Settings on Home or Frontlight & battery in the reading
-menu. Tap halfway along Brightness for 50%. Warmth shifts the light from
+rooms. Choose **Home → Settings → Frontlight & battery** or open the same
+control in the reading menu. Tap halfway along Brightness for 50%. Warmth shifts the light from
 cool white to amber. Close, Home and sleep save changes. Battery appears
 only after a valid gauge reading. The frontlight starts off.
 

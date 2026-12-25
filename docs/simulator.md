@@ -23,8 +23,13 @@ In **Library**, tap a row to read or long-press it for **Book actions**.
 Choose **Back** to keep the same row highlighted. Use **Previous** and
 **Next** to change pages. The page number between them is a label.
 
-Choose **Settings** on Home or **Frontlight & battery** in the reading
-menu. Try 50% brightness, change Warmth and choose **Close**. Click
+Try **Home → Settings → Reading defaults**. Change alignment or margins
+and apply. Open **Text & layout** in the book for an override, then
+**Use reading defaults** to reset it. To try a custom font, put a
+standalone TTF in the virtual card’s `Sinopia/Fonts/` and restart the simulator.
+
+Choose **Home → Settings → Frontlight & battery** or open the same control
+in the reading menu. Try 50% brightness, change Warmth and choose **Close**. Click
 **Power** once to sleep and again to wake. The simulator creates a fresh reader and
 reopens the saved passage. It stores light settings, but cannot model
 physical light output, battery use or panel timing.

@@ -1,25 +1,26 @@
-# KOReader Sync on the X4 Pro
+# Connected reading on the X4 Pro
 
-Open the same EPUB on both readers. On round 31 firmware, tap **page
-center → KOReader Sync**. If you saved both passwords, check the server
-name and tap **Check progress**. Opening a book, closing it or viewing
-this screen leaves Wi-Fi off. Checking compares positions without
-changing either save.
+Round 36 brings both services and the network controls to **Home → Settings**.
+Use the [full X4 Pro app](README.md#physical-x4-pro) for offline reading,
+direct HTTPS and optional Tailscale. The installed rounds 31–35 firmware
+still has the older combined setup form and an extra **Check progress** step.
+
+On round 36, tap **page center → KOReader Sync** in a book to compare with
+your saved server. A comparison leaves both saves alone. Opening and
+closing books stays offline.
 
 ## Download books from BookOrbit
 
-On round 32 or later, open **Home → Browse OPDS books**. Use
-**x4-connected** for direct HTTPS or **x4-tailnet** for either route.
-An existing sync profile can supply the Wi-Fi details and BookOrbit
-server name. Enter your separate **OPDS username** and **OPDS password**.
-Choose **Remember → Passwords** only if you trust the SD card. The same
-reversible masking described below applies to `/Sinopia/x4opds.txt`.
-Forgetting one account leaves the other in place.
+Choose **Home → Browse OPDS books**. With a saved account this opens the
+catalog directly. Select an EPUB and confirm **Add to Library**. Open it
+later from **Library** without connecting.
 
-Tap **Browse books** to connect. Open a catalog or page through the
-results, tap an EPUB and confirm **Add to Library**. Return to Home and
-open **Library**. Existing files are preserved. Opening a downloaded
-book later needs no network.
+For recognized downloads, choose **On device → Open** to resume the local
+copy. **Download again** is a separate action. A small index records new
+imports and confirmed duplicates by server, acquisition and edition.
+Downloads from earlier builds, unknown links and missing index entries
+can still require a download to verify the copy. A title alone never
+identifies a match.
 
 This client reads OPDS 1 Atom under `/api/v1/opds` on the configured
 server. It follows supported relative links and rejects redirects.
@@ -36,37 +37,39 @@ deadline before reaching the size limit.
 
 ## First setup
 
-1. Tap **Wi-Fi network**, select a network and enter its password.
-   **Enter manually** works for a hidden network. **Test Wi-Fi** is optional.
-2. Choose **Server type** once. Keep **BookOrbit** for a BookOrbit account
-   or tap it for **KOSync** if you use a standalone KOReader sync server.
-3. Enter the **Sync server**. The keyboard supplies `https://`. Include
-   a custom port if needed and leave out paths such as `/api/v1/koreader`.
-   Check the connection displayed in the top right before continuing.
-4. Enter your sync username and password. Both password fields start
-   masked. **Show password** lets you check your typing. **Cancel** in
-   the keyboard discards the edit.
-5. To reuse the account, set **Remember** to **Passwords**.
-   [Anyone with the SD card can recover those passwords.](#what-the-reader-remembers)
-   Tap **Check progress**. On your first private connection, open the
-   approval link on a trusted phone or computer and approve only the
-   expected **sinopia-x4** on your tailnet. Keep the link private.
+1. Open **Home → Settings → Wi-Fi → Add network**. Tap the network field
+   to scan or choose **Enter manually**. Enter the password and tap **Save**.
+   **Test Wi-Fi** is optional. [Anyone with the card can recover saved passwords.](#what-the-reader-remembers)
+2. For a private server, open **Settings → Tailscale** and turn it on.
+   Leave it off for ordinary HTTPS.
+3. In **Settings → KOReader Sync**, choose **BookOrbit** or **KOSync**,
+   enter the server name, username and password, then tap **Save**.
+   The keyboard supplies `https://`. Include any custom port and omit
+   paths such as `/api/v1/koreader`.
+4. For downloads, open **Settings → OPDS books** and save your separate
+   catalog login. Either service can be configured first, even on an empty card.
+
+If an action needs an account, enter it there and choose whether to remember
+its password. If no saved network is visible, select or add one to continue.
+On the first private request, approve only the expected **sinopia-x4** on
+your own tailnet. Keep the approval link private.
 
 ## Which connection should I use?
 
-The [x4-tailnet build](tailnet/README.md) supports both connections for
-both server types. The server name selects the route. You can also tap
-the connection button in setup to switch before entering a name.
-Changing connection clears the form’s server and sync password.
+Direct HTTPS is the initial choice. Enabling Tailscale makes it the
+default for new accounts. Use **Connection** in a service's settings
+to choose direct access for a public service alongside a private one.
+Existing service choices stay in place. Typing a name never switches
+routes. The reader checks that the name works with the chosen route.
 
 | Server name | Connection |
 | --- | --- |
 | A regular hostname such as `books.example.com` | **Direct Wi-Fi** uses trusted HTTPS. No Tailscale account or enrollment is needed. |
 | A machine name such as `reader` or its MagicDNS name `reader.example.ts.net` | **Tailscale** uses the reader’s own authorized connection. A failed private request stops here. |
 
-The smaller **x4-connected** image supports only Direct Wi-Fi.
-**x4-fast** stays offline. Round 30 and earlier require separate images
-for direct and private connections.
+Turning Tailscale off pauses private services and retains the reader's
+authorization. Existing private accounts from earlier firmware keep
+their route on upgrade. Neither route starts a background connection.
 
 ## Choose which passage to keep
 
@@ -107,8 +110,7 @@ The reader keeps its own device identity across checks and restarts,
 even if the sync request fails. Expiry or removal may require another
 sign-in. Every private comparison needs a live authorized peer map.
 
-Open **KOReader Sync → Edit setup** if your account is saved. Tap the
-connection button at the top right, then **Sign out of Tailscale**.
+Open **Home → Settings → Tailscale → Sign out of Tailscale**.
 Confirm to remove this reader’s local identity. Saved Wi-Fi and sync
 settings stay in place. Remove the device in the Tailscale admin console
 to revoke access remotely, especially if you lose the reader.
@@ -120,12 +122,13 @@ the identity in place. **Remember** controls only the SD card settings.
 
 ## What the reader remembers
 
-**Remember** starts off. On a physical X4 Pro, selecting **Passwords**
-and tapping **Check progress** saves both passwords with the Wi-Fi name,
-server, account and server type in `/Sinopia/x4sync.txt` before connecting.
-This works even if the clock, sign-in or comparison fails. **Test Wi-Fi**
-alone leaves the card unchanged. Earlier **Names only** profiles require
-a fresh opt-in to save passwords.
+**Save** in Settings stores credentials under `/Sinopia`. Wi-Fi uses
+`x4wifi.txt`, sync uses `x4sync.txt`, and OPDS uses `x4opds.txt`.
+Older opted-in networks migrate to the shared list. With multiple
+networks saved, each request scans for a visible match. The most recently
+saved or successfully used network has priority. Save up to five.
+Choose an entry under **Wi-Fi** to update or forget it. **Test Wi-Fi**
+alone leaves the saved list unchanged.
 
 **Treat the SD card as sensitive.** The reader masks the record using a
 public device identifier. Anyone with the card can recover or change
@@ -134,15 +137,12 @@ under your control and check the displayed destination before connecting.
 Sinopia never imports CrossPoint credentials or saves Tailscale keys or
 approval links here.
 
-After reopening setup or rebooting, tap **Check progress** directly.
-Choose **Edit setup** and tap a saved password to replace it. The editor
-opens empty and **Cancel** retains the saved value. Changing the network
-clears the current Wi-Fi password. Changing the server, account or
-server type clears the current sync password. Submit again to save changes.
-
-Set **Remember** to **Off** to delete the saved setup and its recovery
-copies. Close setup to clear the active form too. Deleting a file on
-flash storage does not guarantee forensic erasure.
+Use **Forget account** in the corresponding service settings to remove
+that login. Other accounts and Wi-Fi stay available. Changing the server,
+username or server type clears the password in the draft. Tap **Save**
+to commit changes. Forgetting a network removes it from the active list.
+Older service files can still contain a copy until replaced or removed.
+Deleting files on flash storage does not guarantee forensic erasure.
 
 ## Input and connection limits
 
@@ -160,7 +160,7 @@ picker is limited to 2.4 GHz WPA2/WPA3 personal networks. Driver memory
 for the initial scan is separate from these application limits. The
 worker polls for cancellation every 20 ms during the scan, stops waiting
 after ten seconds and releases the driver before showing results.
-Scanning alone does not join a network. Two buttons submit the form.
+Scanning alone does not join a network.
 
 * **Test Wi-Fi** requests only an IPv4 address using a personal network
   name and 8–63 character passphrase. It then shuts down the station.
