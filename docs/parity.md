@@ -1,13 +1,12 @@
 # Feature parity by platform
 
-Round twenty-eight · Installed X4 Pro build `8983cf6` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-eight · Installed X4 Pro build `b0bce6e` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
-**Round 28 is integrated locally.** The [X4 setup guide](../platforms/esp32/x4-networking.md)
+**Round 28 is installed on the X4 Pro.** The [X4 setup guide](../platforms/esp32/x4-networking.md)
 covers **KOReader Sync**, password correction, optional saved defaults,
 automatic time and MagicDNS lookup. BookOrbit and standard KOSync support
 one manual, read-only comparison in the experimental firmware.
-**The reader still runs round 27.** Wi-Fi discovery is the last confirmed
-physical step. Keyboard speed, enrollment and live progress remain unverified.
+Startup is confirmed. Keyboard speed, enrollment and live progress remain unverified.
 
 **Home and Library now have separate jobs.** The [daily reader](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
 shows the current title, active reading time and turns on Home. Tap
@@ -54,6 +53,13 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+**Round 28 · physical installation · `b0bce6e`.** Both recovery copies
+matched. The reader identity, complete app slot, bootloader, partition
+table and slot selector verified before and after the app-only write.
+The reader mounted the card and reported touch and frontlight available.
+The first full refresh took 2,062 ms, including 1,709 ms of panel time.
+This measures startup only.
 
 **Round 28 · host and firmware · `b0bce6e`.** The [board workflow](../platforms/esp32/firmware/src/x4_board/daily/workflow.rs)
 ran both providers against synthetic replies, retained the form after

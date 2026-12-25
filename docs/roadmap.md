@@ -58,8 +58,8 @@ optional defaults under `/Sinopia`. Credentials stay in the active form.
 On Web, Reading settings → KOReader Sync identifies BookOrbit as the
 same-origin provider.
 
-**Next device trial.** After separate write approval, use the native image
-to test rapid typing, corrections and ghosting with a disposable password.
+**Device trial.** The native image at `b0bce6e` is installed and startup
+is verified. Test rapid typing, corrections and ghosting with a disposable password.
 Verify Test Wi-Fi preserves the form and Remember restores only public
 fields after reboot. With approval for a temporary enrollment, check the
 server by short name, compare a known EPUB and return to the saved passage.
