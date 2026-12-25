@@ -29,6 +29,7 @@ enum Fault {
     Denied,
     Missing,
     WrongName,
+    InjectPort,
     Connect,
     Unverified,
     Expired,
@@ -78,7 +79,9 @@ unsafe extern "C" fn sinopia_ml_open(name: *const c_char) -> *mut c_void {
                 ..Script::default()
             };
         } else if peer == u32::from(PEER) {
-            s.reply = REPLY.to_vec();
+            if s.reply.is_empty() {
+                s.reply = REPLY.to_vec();
+            }
         } else {
             return ptr::null_mut();
         }
@@ -128,6 +131,7 @@ unsafe extern "C" fn sinopia_ml_resolve(_: *mut c_void, out: *mut c_char, cap: u
         let name: &[u8] = match s.fault {
             Fault::Missing => return 0,
             Fault::WrongName => b"other.fixture.ts.net\0",
+            Fault::InjectPort => b"Books.fixture.ts.net:9443\0",
             _ if ip == u32::from(DEMO) => b"reader.fixture.ts.net\0",
             _ => b"Books.fixture.ts.net\0",
         };
@@ -496,6 +500,104 @@ fn distinguish_tunnel_failures_without_sending_unverified_requests() {
         assert!(response.is_err());
         assert!(budget.stage.get() == Stage::Tailnet(expected));
         SCRIPT.with_borrow(|s| assert!(fault == Fault::Close || s.sent.is_empty()));
+        released();
+    }
+}
+
+#[test]
+fn both_providers_publish_and_verify_through_fresh_pinned_connections() {
+    use sinopia_kosync::Service;
+    for service in [Service::KoSync, Service::BookOrbit] {
+        put::publish(service, |req, step| {
+            setup(Fault::Recalled);
+            SCRIPT.with_borrow_mut(|s| s.reply = put::reply(step).into_bytes());
+            let expected = req.body.clone();
+            let result = fetch_tailnet(
+                "test",
+                "password",
+                "https://Books:8443",
+                req,
+                &Budget::new(&|| false),
+                &|_| panic!("unexpected login"),
+            );
+            released();
+            SCRIPT.with_borrow(|s| {
+                assert_eq!(
+                    s.connected,
+                    vec![(0x64400c22, 8443, b"Books.fixture.ts.net".to_vec()); 2]
+                );
+                put::check(&s.sent, "Books.fixture.ts.net:8443", service, &expected);
+            });
+            result
+        });
+    }
+}
+
+#[test]
+fn no_put_on_changed_authority_or_unverified_peer() {
+    for fault in [
+        Fault::WrongName,
+        Fault::InjectPort,
+        Fault::Certificate,
+        Fault::Expired,
+    ] {
+        setup(fault);
+        assert!(
+            fetch_tailnet(
+                "test",
+                "password",
+                "https://Books",
+                put::put(),
+                &Budget::new(&|| false),
+                &|_| {}
+            )
+            .is_err()
+        );
+        SCRIPT.with_borrow(|s| {
+            assert!(s.sent.is_empty());
+            if matches!(fault, Fault::WrongName | Fault::InjectPort) {
+                assert!(s.connected.is_empty());
+            }
+        });
+        released();
+    }
+}
+
+#[test]
+fn cancel_a_partial_put_or_pending_receipt_without_replay() {
+    for receipt in [false, true] {
+        setup(Fault::Recalled);
+        let req = put::put();
+        let expected = req.body.clone();
+        let cancel = || {
+            SCRIPT.with_borrow(|s| {
+                if receipt {
+                    s.reads > 0
+                } else {
+                    s.sent.windows(5).any(|w| w == b"\r\n\r\n{")
+                }
+            })
+        };
+        assert_eq!(
+            fetch_tailnet(
+                "test",
+                "password",
+                ORIGIN,
+                req,
+                &Budget::new(&cancel),
+                &|_| panic!()
+            )
+            .err(),
+            Some(Error::Cancelled)
+        );
+        SCRIPT.with_borrow(|s| {
+            assert_eq!(s.reads, usize::from(receipt));
+            assert_eq!(s.sent.windows(4).filter(|w| *w == b"PUT ").count(), 1);
+            assert!(
+                s.sent
+                    .ends_with(if receipt { &expected } else { &expected[..13] })
+            );
+        });
         released();
     }
 }

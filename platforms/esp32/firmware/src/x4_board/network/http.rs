@@ -1,4 +1,4 @@
-//! Small HTTP/1.1 subset for a single authenticated GET over verified TLS.
+//! Small HTTP/1.1 subset for a single progress request over verified TLS.
 //! Require explicit framing. A closed or truncated TLS stream is never EOF
 //! for a response until the declared length or final chunk has arrived.
 use super::{Budget, Error, Response, Result, Target};
@@ -21,18 +21,28 @@ pub(super) fn exchange(
     message
         .try_reserve_exact(1024)
         .map_err(|_| Error::TooLarge)?;
-    write!(message, "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: {}\r\nX-Auth-User: {}\r\nX-Auth-Key: {}\r\nConnection: close\r\n\r\n",
-        target.path, target.authority, target.accept, target.user, target.key).map_err(|_| Error::TooLarge)?;
-    let mut bytes = message.as_bytes();
-    while !bytes.is_empty() {
-        budget.check()?;
-        let n = stream.write(bytes)?;
-        if n == 0 || n > bytes.len() {
-            return Err(Error::Offline);
-        }
-        bytes = &bytes[n..];
+    let request = &target.progress;
+    let method = if request.put.is_some() { "PUT" } else { "GET" };
+    write!(
+        message,
+        "{method} {} HTTP/1.1\r\nHost: {}\r\nAccept: {}\r\nX-Auth-User: {}\r\nX-Auth-Key: {}\r\n",
+        request.path, target.authority, request.accept, request.user, request.key
+    )
+    .map_err(|_| Error::TooLarge)?;
+    if let Some(body) = request.put {
+        write!(
+            message,
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            body.len()
+        )
+        .map_err(|_| Error::TooLarge)?;
     }
+    message.push_str("Connection: close\r\n\r\n");
+    send(stream, message.as_bytes(), budget)?;
     drop(message);
+    if let Some(body) = request.put {
+        send(stream, body, budget)?;
+    }
     #[cfg(feature = "x4-tailnet")]
     println!("X4 tunnel request-sent");
     let mut reader = Reader {
@@ -46,6 +56,21 @@ pub(super) fn exchange(
     let response = reader.response()?;
     budget.check()?;
     Ok(response)
+}
+
+// Keep each TLS write small and check cancellation even for partial
+// progress. Never restart a request after any error or missing receipt.
+fn send(stream: &mut impl Stream, mut bytes: &[u8], budget: &Budget<'_>) -> Result<()> {
+    while !bytes.is_empty() {
+        budget.check()?;
+        let chunk = &bytes[..bytes.len().min(1024)];
+        let n = stream.write(chunk)?;
+        if n == 0 || n > chunk.len() {
+            return Err(Error::Offline);
+        }
+        bytes = &bytes[n..];
+    }
+    Ok(())
 }
 
 struct Reader<'a, S> {

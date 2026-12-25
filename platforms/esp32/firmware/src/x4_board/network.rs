@@ -1,4 +1,4 @@
-//! One explicit, read-only KOReader progress check. No arbitrary URLs,
+//! One explicit KOReader progress request. No arbitrary URLs,
 //! proxy, redirect, retry or ambient credentials. The worker owns all I/O.
 use sinopia_esp32::x4::connect::Networks;
 use sinopia_kosync::{Request, Response, TransportError as Error};
@@ -60,29 +60,32 @@ struct Target<'a> {
     host: &'a str,
     authority: &'a str,
     port: u16,
+    progress: Progress<'a>,
+}
+
+/// The worker checks the chosen service and confirmation. Validate once
+/// before radio setup and keep borrowing that exact request through TLS.
+struct Progress<'a> {
     path: &'a str,
     accept: &'a str,
     #[cfg(test)]
     document: &'a str,
     user: &'a str,
     key: &'a str,
+    put: Option<&'a [u8]>,
 }
 
-fn target<'a>(origin: &'a str, request: &'a Request) -> Option<Target<'a>> {
-    let (authority, host, port) = sinopia_esp32::x4::connect::parse_origin(origin)?;
-    let (_, _document) = sinopia_kosync::progress_request(request)?;
-    Some(Target {
-        host,
-        authority,
-        port,
-        // The protocol validator accepts only a canonical read-only GET.
-        path: request.url.strip_prefix("http://127.0.0.1:1")?,
-        accept: &request.headers[0].1,
-        #[cfg(test)]
-        document: _document,
-        user: &request.headers[1].1,
-        key: &request.headers[2].1,
-    })
+impl<'a> Progress<'a> {
+    fn target(self, origin: &'a str) -> Result<Target<'a>> {
+        let (authority, host, port) =
+            sinopia_esp32::x4::connect::parse_origin(origin).ok_or(Error::Offline)?;
+        Ok(Target {
+            host,
+            authority,
+            port,
+            progress: self,
+        })
+    }
 }
 
 #[cfg(not(test))]
@@ -186,9 +189,35 @@ use idf as backend;
 #[cfg(test)]
 use tests as backend;
 
-fn preflight<'a>(origin: &'a str, request: &'a Request, budget: &Budget<'_>) -> Result<Target<'a>> {
+fn preflight<'a>(request: &'a Request, budget: &Budget<'_>) -> Result<Progress<'a>> {
     budget.check()?;
-    target(origin, request).ok_or(Error::Offline)
+    if request.body.len() > sinopia_kosync::BODY_LIMIT {
+        return Err(Error::TooLarge);
+    }
+    let (checked, put) = match request.method {
+        "GET" => (sinopia_kosync::progress_request(request), None),
+        "PUT" => (
+            sinopia_kosync::progress_put(request),
+            Some(request.body.as_slice()),
+        ),
+        _ => return Err(Error::Offline),
+    };
+    let (_, _document) = checked.ok_or(Error::Offline)?;
+    // The protocol validator checks the entire port-1 path, media type
+    // and exact header list. No caller-supplied framing is forwarded.
+    let path = request
+        .url
+        .strip_prefix("http://127.0.0.1:1")
+        .ok_or(Error::Offline)?;
+    Ok(Progress {
+        path,
+        accept: &request.headers[0].1,
+        #[cfg(test)]
+        document: _document,
+        user: &request.headers[1].1,
+        key: &request.headers[2].1,
+        put,
+    })
 }
 
 fn tailnet_host(host: &str) -> bool {
@@ -205,13 +234,13 @@ pub(super) fn fetch(
     request: Request,
     budget: &Budget<'_>,
 ) -> Result<Response> {
-    let target = preflight(origin, &request, budget)?;
+    let target = preflight(&request, budget)?.target(origin)?;
     if tailnet_host(target.host) {
         return Err(Error::Offline);
     }
     backend::run(ssid, password, budget, || {
         clock(budget)?;
-        backend::get(&target, budget)
+        backend::send(&target, budget)
     })
 }
 
@@ -228,9 +257,8 @@ pub(super) fn fetch_tailnet(
 ) -> Result<Response> {
     use sinopia_esp32::x4::connect::parse_tailnet;
     use tunnel::Provider;
-    budget.check()?;
-    let (authority, query, _) = parse_tailnet(origin).ok_or(Error::Offline)?;
-    sinopia_kosync::progress_request(&request).ok_or(Error::Offline)?;
+    let progress = preflight(&request, budget)?;
+    let (authority, query, port) = parse_tailnet(origin).ok_or(Error::Offline)?;
     backend::run(ssid, password, budget, || {
         clock(budget)?;
         let mut provider = native::Native::new(budget, login);
@@ -244,12 +272,17 @@ pub(super) fn fetch_tailnet(
             resolved.push_str("https://");
             resolved.push_str(name);
             resolved.push_str(&authority[query.len()..]);
-            let target = preflight(&resolved, &request, budget)?;
-            if !query.eq_ignore_ascii_case(if query.contains('.') {
-                target.host
-            } else {
-                target.host.split('.').next().unwrap_or_default()
-            }) {
+            let target = progress.target(&resolved)?;
+            // A peer-map result must be a bare DNS name. Parsing it as an
+            // authority alone could let a substituted port change the peer.
+            if target.host != name
+                || target.port != port
+                || !query.eq_ignore_ascii_case(if query.contains('.') {
+                    target.host
+                } else {
+                    target.host.split('.').next().unwrap_or_default()
+                })
+            {
                 return Err(Error::Offline);
             }
             let pin = tunnel::Pin {

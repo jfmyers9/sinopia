@@ -8,6 +8,7 @@ mod clock;
 #[cfg(feature = "x4-tailnet")]
 #[allow(unsafe_code)]
 mod native;
+mod put;
 mod tailnet;
 
 thread_local! {
@@ -74,6 +75,13 @@ fn standard_wire_is_separate_from_bookorbit() {
 const ORIGIN: &str = "https://reader.example:8443";
 const DOC: &str = "0123456789abcdef0123456789abcdef";
 const KEY: &str = "11111111111111111111111111111111";
+
+fn target<'a>(origin: &'a str, req: &'a Request) -> Option<Target<'a>> {
+    preflight(req, &Budget::new(&|| false))
+        .ok()?
+        .target(origin)
+        .ok()
+}
 
 fn request() -> Request {
     Request {
@@ -154,14 +162,17 @@ fn demo_get(sent: &[u8], host: &str) -> bool {
      })
 }
 
-pub(super) fn get(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> {
+pub(super) fn send(target: &Target<'_>, budget: &Budget<'_>) -> Result<Response> {
     let (a, b, c) = TRACE.get();
     TRACE.set((a, b + 1, c));
+    if target.host == "reader.example" && target.port == 9443 {
+        return put::station(target, budget, b);
+    }
     // The board workflow test runs the actual comparison worker and sends
     // the bundled Tide Clock fingerprint through the same HTTP encoder.
     if target.host == "reader.example" && target.port == 443 {
-        assert_eq!(target.document, "cb7cb42d05988b4a87504f2163a6af36");
-        assert_eq!(target.key, "ca65c9472573cc381b190e5764039326");
+        assert_eq!(target.progress.document, "cb7cb42d05988b4a87504f2163a6af36");
+        assert_eq!(target.progress.key, "ca65c9472573cc381b190e5764039326");
         let message = tide_reply();
         let mut stream = Fixture::new(message.as_bytes());
         let reply = http::exchange(&mut stream, target, budget)?;
