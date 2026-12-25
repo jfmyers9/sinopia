@@ -14,11 +14,12 @@ use limits::Budget;
 pub use limits::EpubLimits;
 pub use publication::{Publication, Section, SpineItem};
 pub(crate) use stream::Window;
+pub(crate) use xhtml::{StyleFlags, StyleSpan, flags_at, slice_spans};
 
 use crate::ReadAt;
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 use archive::{Borrowed, Files};
-use core::{fmt, ops::Range};
+use core::fmt;
 use percent_encoding::percent_decode_str;
 use xml::Event;
 #[cfg(test)]
@@ -80,7 +81,7 @@ pub struct Epub {
     nav: Option<String>,
     text: String,
     chapters: Vec<Chapter>,
-    headings: Vec<Range<usize>>,
+    spans: Vec<StyleSpan>,
 }
 
 impl Epub {
@@ -91,7 +92,7 @@ impl Epub {
             nav: None,
             text: String::new(),
             chapters: Vec::new(),
-            headings: Vec::new(),
+            spans: Vec::new(),
         }
     }
 
@@ -114,7 +115,7 @@ impl Epub {
             let label = xhtml::append(
                 &files.read(&name, files.limits.chapter_bytes)?,
                 &mut book.text,
-                &mut book.headings,
+                &mut book.spans,
             )?;
             if book.text.len() > start {
                 let title = label.unwrap_or_else(|| format!("Chapter {}", book.chapters.len() + 1));
@@ -210,9 +211,18 @@ impl Epub {
             .saturating_sub(1)
     }
 
+    pub(crate) fn spans(&self) -> &[StyleSpan] {
+        &self.spans
+    }
+
+    #[cfg(test)]
+    pub(crate) fn flags_at(&self, at: usize) -> StyleFlags {
+        flags_at(&self.spans, at)
+    }
+
+    #[cfg(test)]
     pub(crate) fn is_heading(&self, at: usize) -> bool {
-        let i = self.headings.partition_point(|h| h.end <= at);
-        self.headings.get(i).is_some_and(|h| h.contains(&at))
+        self.flags_at(at).contains(StyleFlags::HEADING)
     }
 
     #[cfg(test)]
@@ -466,7 +476,7 @@ mod tests {
           <style>ignored</style><div hidden=""><p>secret</p></div>
           <script>ignored()</script><p><img alt="A boat"/>!</p>
           <ul><li>one</li><li><p>two</p></li></ul>
-          </body></html>"#, &mut book.text, &mut book.headings).unwrap();
+          </body></html>"#, &mut book.text, &mut book.spans).unwrap();
         assert_eq!(label.as_deref(), Some("A new day"));
         assert_eq!(
             book.text(),

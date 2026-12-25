@@ -5,10 +5,106 @@ use super::{
 use alloc::{string::String, vec::Vec};
 use core::ops::Range;
 
+/// Compact bitflags for block and inline text styles.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct StyleFlags(u8);
+
+impl StyleFlags {
+    pub const NONE: Self = Self(0);
+    pub const HEADING: Self = Self(1 << 0);
+    pub const BLOCKQUOTE: Self = Self(1 << 1);
+    pub const ITALIC: Self = Self(1 << 2);
+    pub const BOLD: Self = Self(1 << 3);
+    pub const CENTER: Self = Self(1 << 4);
+
+    pub const fn from_bits(bits: u8) -> Option<Self> {
+        let valid =
+            Self::HEADING.0 | Self::BLOCKQUOTE.0 | Self::ITALIC.0 | Self::BOLD.0 | Self::CENTER.0;
+        if bits & !valid == 0 {
+            Some(Self(bits))
+        } else {
+            None
+        }
+    }
+
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn intersection(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+}
+
+/// Non-overlapping, sorted byte range carrying one or more style flags.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct StyleSpan {
+    pub range: Range<usize>,
+    pub flags: StyleFlags,
+}
+
+pub(crate) fn flags_at(spans: &[StyleSpan], at: usize) -> StyleFlags {
+    let i = spans.partition_point(|s| s.range.end <= at);
+    spans
+        .get(i)
+        .filter(|s| s.range.contains(&at))
+        .map_or(StyleFlags::NONE, |s| s.flags)
+}
+
+pub(crate) fn slice_spans(spans: &[StyleSpan], range: Range<usize>) -> Vec<StyleSpan> {
+    let mut out = Vec::new();
+    if range.is_empty() {
+        return out;
+    }
+    let mut i = spans.partition_point(|s| s.range.end <= range.start);
+    while let Some(span) = spans.get(i) {
+        if span.range.start >= range.end {
+            break;
+        }
+        let start = span.range.start.max(range.start) - range.start;
+        let end = span.range.end.min(range.end) - range.start;
+        if start < end {
+            out.push(StyleSpan {
+                range: start..end,
+                flags: span.flags,
+            });
+        }
+        i += 1;
+    }
+    out
+}
+
 #[derive(Default)]
 pub(super) struct Output {
     pub text: String,
-    pub headings: Vec<Range<usize>>,
+    pub spans: Vec<StyleSpan>,
+}
+
+const MAX_LIST_DEPTH: usize = 16;
+
+#[derive(Clone, Copy, Default)]
+struct ListState {
+    ordered: bool,
+    next: i32,
+}
+
+#[derive(Clone, Copy)]
+enum Prefix {
+    Bullet(u8),
+    Ordered { indent: u8, number: i32 },
+    Indent(u8),
 }
 
 // Delay separators until the next visible character. All state needed across
@@ -17,7 +113,10 @@ pub(super) struct Output {
 pub(super) struct Flow {
     gap: usize,
     space: bool,
-    bullet: bool,
+    space_flags: StyleFlags,
+    prefix: Option<Prefix>,
+    lists: [ListState; MAX_LIST_DEPTH],
+    list_depth: usize,
     pre: usize,
     last: Option<char>,
     body: bool,
@@ -26,6 +125,11 @@ pub(super) struct Flow {
     heading: bool,
     heading_started: bool,
     heading_count: usize,
+    blockquote: usize,
+    blockquote_started: bool,
+    italic: usize,
+    bold: usize,
+    after_dd: bool,
     name: String,
     name_complete: bool,
     title: String,
@@ -51,54 +155,142 @@ impl Flow {
     fn block(&mut self, lines: usize) {
         self.gap = self.gap.max(lines);
         self.space = false;
+        self.space_flags = StyleFlags::NONE;
     }
 
-    fn emit(&mut self, out: &mut Output, ch: char) {
+    fn inline_flags(&self) -> StyleFlags {
+        let mut flags = StyleFlags::NONE;
+        if self.italic > 0 {
+            flags = flags.union(StyleFlags::ITALIC);
+        }
+        if self.bold > 0 {
+            flags = flags.union(StyleFlags::BOLD);
+        }
+        flags
+    }
+
+    fn sep_flags(&self, inline: StyleFlags) -> StyleFlags {
+        let mut flags = inline;
+        if self.heading && self.heading_started {
+            flags = flags.union(StyleFlags::HEADING);
+        }
+        if self.blockquote > 0 && self.blockquote_started {
+            flags = flags.union(StyleFlags::BLOCKQUOTE);
+        }
+        flags
+    }
+
+    fn emit_raw(&mut self, out: &mut Output, ch: char, flags: StyleFlags) -> Result<()> {
         let at = out.text.len();
         out.text.push(ch);
         self.last = Some(ch);
-        if self.heading && (self.heading_started || !ch.is_whitespace()) {
-            self.heading_started = true;
-            if !self.name_complete && self.name.len() < 640 {
-                self.name.push(ch);
-            }
-            if let Some(span) = out.headings.last_mut()
-                && span.end == at
-            {
-                span.end = out.text.len();
-            } else {
-                out.headings.push(at..out.text.len());
-            }
+        if flags.contains(StyleFlags::HEADING) && !self.name_complete && self.name.len() < 640 {
+            self.name.push(ch);
         }
+        push_span(out, at, out.text.len(), flags)
     }
 
-    fn push(&mut self, out: &mut Output, text: &str) {
+    fn flush_separators(&mut self, out: &mut Output, next_inline: StyleFlags) -> Result<()> {
+        if let Some(last) = self.last {
+            if self.gap > 0 {
+                let flags = self.sep_flags(StyleFlags::NONE);
+                for _ in 0..self.gap {
+                    self.emit_raw(out, '\n', flags)?;
+                }
+            } else if self.space && !matches!(last, ' ' | '\n') {
+                let inline = self.space_flags.intersection(next_inline);
+                let flags = self.sep_flags(inline);
+                self.emit_raw(out, ' ', flags)?;
+            }
+        }
+        self.space = false;
+        self.space_flags = StyleFlags::NONE;
+        self.gap = 0;
+        Ok(())
+    }
+
+    fn emit_prefix(&mut self, out: &mut Output) -> Result<()> {
+        let Some(prefix) = self.prefix.take() else {
+            return Ok(());
+        };
+        let mut flags = StyleFlags::NONE;
+        if self.heading {
+            self.heading_started = true;
+            flags = flags.union(StyleFlags::HEADING);
+        }
+        if self.blockquote > 0 {
+            self.blockquote_started = true;
+            flags = flags.union(StyleFlags::BLOCKQUOTE);
+        }
+        let indent = match prefix {
+            Prefix::Bullet(n) | Prefix::Ordered { indent: n, .. } | Prefix::Indent(n) => {
+                usize::from(n.min(4)) * 2
+            }
+        };
+        for _ in 0..indent {
+            self.emit_raw(out, ' ', flags)?;
+        }
+        match prefix {
+            Prefix::Bullet(_) => {
+                self.emit_raw(out, '•', flags)?;
+                self.emit_raw(out, ' ', flags)?;
+            }
+            Prefix::Ordered { number, .. } => {
+                let mut buf = [0u8; 16];
+                for &b in format_i32(number, &mut buf) {
+                    self.emit_raw(out, b as char, flags)?;
+                }
+                self.emit_raw(out, '.', flags)?;
+                self.emit_raw(out, ' ', flags)?;
+            }
+            Prefix::Indent(_) => {}
+        }
+        Ok(())
+    }
+
+    fn emit_rule(&mut self, out: &mut Output) -> Result<()> {
+        self.prefix = None;
+        self.flush_separators(out, StyleFlags::NONE)?;
+        let mut flags = StyleFlags::CENTER;
+        if self.blockquote > 0 {
+            self.blockquote_started = true;
+            flags = flags.union(StyleFlags::BLOCKQUOTE);
+        }
+        for ch in "* * *".chars() {
+            self.emit_raw(out, ch, flags)?;
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, out: &mut Output, text: &str) -> Result<()> {
+        let inline = self.inline_flags();
         for ch in text.chars() {
             if ch == '\u{ad}' {
                 continue;
             }
             if self.pre == 0 && ch.is_ascii_whitespace() {
-                self.space = true;
+                if !self.space {
+                    self.space = true;
+                    self.space_flags = inline;
+                } else {
+                    self.space_flags = self.space_flags.intersection(inline);
+                }
                 continue;
             }
-            if let Some(last) = self.last {
-                if self.gap > 0 {
-                    for _ in 0..self.gap {
-                        self.emit(out, '\n');
-                    }
-                } else if self.space && !matches!(last, ' ' | '\n') {
-                    self.emit(out, ' ');
-                }
+            self.flush_separators(out, inline)?;
+            self.emit_prefix(out)?;
+            let mut flags = inline;
+            if self.heading && (self.heading_started || !ch.is_whitespace()) {
+                self.heading_started = true;
+                flags = flags.union(StyleFlags::HEADING);
             }
-            self.space = false;
-            self.gap = 0;
-            if self.bullet {
-                self.emit(out, '•');
-                self.emit(out, ' ');
-                self.bullet = false;
+            if self.blockquote > 0 && (self.blockquote_started || !ch.is_whitespace()) {
+                self.blockquote_started = true;
+                flags = flags.union(StyleFlags::BLOCKQUOTE);
             }
-            self.emit(out, ch);
+            self.emit_raw(out, ch, flags)?;
         }
+        Ok(())
     }
 
     pub fn event(&mut self, out: &mut Output, event: Event<'_, '_>) -> Result<()> {
@@ -138,9 +330,16 @@ impl Flow {
                     self.hidden = 1;
                     return Ok(());
                 }
-                let gap = spacing(tag.name);
-                if gap > 0 {
-                    self.block(gap);
+                if matches!(tag.name, "ul" | "ol") {
+                    self.block(if self.list_depth == 0 { 2 } else { 1 });
+                } else if tag.name == "dt" {
+                    self.block(if self.after_dd { 2 } else { 1 });
+                    self.after_dd = false;
+                } else {
+                    let gap = spacing(tag.name);
+                    if gap > 0 {
+                        self.block(gap);
+                    }
                 }
                 match tag.name {
                     "br" => {
@@ -149,10 +348,67 @@ impl Flow {
                             return Err(EpubError::Limit);
                         }
                     }
-                    "img" => self.push(out, tag.attr("alt").unwrap_or("")),
-                    "li" => self.bullet = true,
-                    "td" | "th" => self.space = true,
+                    "hr" => self.emit_rule(out)?,
+                    "img" => self.push(out, tag.attr("alt").unwrap_or(""))?,
+                    "ul" => {
+                        if self.list_depth < MAX_LIST_DEPTH {
+                            self.lists[self.list_depth] = ListState {
+                                ordered: false,
+                                next: 0,
+                            };
+                        }
+                        self.list_depth += 1;
+                    }
+                    "ol" => {
+                        let start = tag
+                            .attr("start")
+                            .and_then(|s| s.trim().parse::<i32>().ok())
+                            .unwrap_or(1);
+                        if self.list_depth < MAX_LIST_DEPTH {
+                            self.lists[self.list_depth] = ListState {
+                                ordered: true,
+                                next: start,
+                            };
+                        }
+                        self.list_depth += 1;
+                    }
+                    "li" => {
+                        let indent = self.list_depth.saturating_sub(1).min(u8::MAX as usize) as u8;
+                        if self.list_depth > 0 && self.list_depth <= MAX_LIST_DEPTH {
+                            let list = &mut self.lists[self.list_depth - 1];
+                            if list.ordered {
+                                if let Some(val) =
+                                    tag.attr("value").and_then(|s| s.trim().parse::<i32>().ok())
+                                {
+                                    list.next = val;
+                                }
+                                let number = list.next;
+                                list.next = list.next.saturating_add(1);
+                                self.prefix = Some(Prefix::Ordered { indent, number });
+                            } else {
+                                self.prefix = Some(Prefix::Bullet(indent));
+                            }
+                        } else {
+                            self.prefix = Some(Prefix::Bullet(indent));
+                        }
+                    }
+                    "dd" => self.prefix = Some(Prefix::Indent(1)),
+                    "dl" => self.after_dd = false,
+                    "td" | "th" => {
+                        if !self.space {
+                            self.space = true;
+                            self.space_flags = StyleFlags::NONE;
+                        }
+                    }
                     "pre" => self.pre += 1,
+                    "blockquote" => {
+                        if self.blockquote == 0 {
+                            self.blockquote_started = false;
+                        }
+                        self.blockquote += 1;
+                    }
+                    "em" | "i" => self.italic += 1,
+                    "strong" | "b" => self.bold += 1,
                     h if HEADINGS.contains(&h) => {
                         self.heading = true;
                         self.heading_started = false;
@@ -160,7 +416,7 @@ impl Flow {
                     _ => {}
                 }
             }
-            Event::Text(s) => self.push(out, s),
+            Event::Text(s) => self.push(out, s)?,
             Event::Close(tag) => {
                 if HEADINGS.contains(&tag) && self.heading {
                     if self.heading_started {
@@ -172,15 +428,32 @@ impl Flow {
                     }
                     self.heading = false;
                 }
-                if tag == "pre" {
-                    self.pre = self.pre.saturating_sub(1);
+                match tag {
+                    "pre" => self.pre = self.pre.saturating_sub(1),
+                    "blockquote" => {
+                        self.blockquote = self.blockquote.saturating_sub(1);
+                        if self.blockquote == 0 {
+                            self.blockquote_started = false;
+                        }
+                    }
+                    "em" | "i" => self.italic = self.italic.saturating_sub(1),
+                    "strong" | "b" => self.bold = self.bold.saturating_sub(1),
+                    "li" => self.prefix = None,
+                    "dd" => {
+                        self.prefix = None;
+                        self.after_dd = true;
+                    }
+                    "dl" => self.after_dd = false,
+                    "ul" | "ol" => self.list_depth = self.list_depth.saturating_sub(1),
+                    _ => {}
                 }
-                if tag == "li" {
-                    self.bullet = false;
-                }
-                let gap = spacing(tag);
-                if gap > 0 {
-                    self.block(gap);
+                if matches!(tag, "ul" | "ol") {
+                    self.block(if self.list_depth == 0 { 2 } else { 1 });
+                } else {
+                    let gap = spacing(tag);
+                    if gap > 0 {
+                        self.block(gap);
+                    }
                 }
             }
         }
@@ -205,12 +478,51 @@ impl Flow {
     }
 }
 
+fn push_span(out: &mut Output, at: usize, end: usize, flags: StyleFlags) -> Result<()> {
+    if flags.is_empty() || at >= end {
+        return Ok(());
+    }
+    if let Some(span) = out.spans.last_mut()
+        && span.range.end == at
+        && span.flags == flags
+    {
+        span.range.end = end;
+        return Ok(());
+    }
+    out.spans.try_reserve(1).map_err(|_| EpubError::Limit)?;
+    out.spans.push(StyleSpan {
+        range: at..end,
+        flags,
+    });
+    Ok(())
+}
+
+fn format_i32(n: i32, buf: &mut [u8; 16]) -> &[u8] {
+    let neg = n < 0;
+    let mut v = n.unsigned_abs();
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (v % 10) as u8;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    if neg {
+        pos -= 1;
+        buf[pos] = b'-';
+    }
+    &buf[pos..]
+}
+
 const HEADINGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
 
 fn spacing(tag: &str) -> usize {
     match tag {
-        "p" | "blockquote" | "pre" | "figure" | "hr" | "ul" | "ol" => 2,
-        "div" | "section" | "article" | "li" | "dt" | "dd" | "tr" | "figcaption" | "address" => 1,
+        "p" | "blockquote" | "pre" | "figure" | "hr" | "ul" | "ol" | "dl" => 2,
+        "div" | "section" | "article" | "header" | "footer" | "main" | "aside" | "li" | "dt"
+        | "dd" | "tr" | "figcaption" | "address" => 1,
         _ if HEADINGS.contains(&tag) => 2,
         _ => 0,
     }
@@ -219,16 +531,186 @@ fn spacing(tag: &str) -> usize {
 pub(super) fn append(
     xml: &str,
     text: &mut String,
-    headings: &mut Vec<Range<usize>>,
+    spans: &mut Vec<StyleSpan>,
 ) -> Result<Option<String>> {
     let mut flow = Flow::default();
     let mut out = Output {
         text: core::mem::take(text),
-        headings: core::mem::take(headings),
+        spans: core::mem::take(spans),
     };
     walk(xml, |event| flow.event(&mut out, event))?;
     flow.finish()?;
     *text = out.text;
-    *headings = out.headings;
+    *spans = out.spans;
     Ok(flow.label().map(String::from))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(body: &str) -> Output {
+        let mut out = Output::default();
+        let doc = alloc::format!("<html><body>{body}</body></html>");
+        append(&doc, &mut out.text, &mut out.spans).unwrap();
+        out
+    }
+
+    #[test]
+    fn ordered_and_nested_lists_respect_start_value_and_depth_bounds() {
+        let out = parse(
+            "<p>Intro</p>\
+             <ol><li>First\
+               <ul><li>Sub A</li><li>Sub B</li></ul>\
+             </li><li>Second</li></ol>\
+             <ol start='5'><li>Five</li><li value='10'>Ten</li><li>Eleven</li></ol>\
+             <ol start='-1'><li>Minus</li><li>Zero</li></ol>\
+             <ol><li></li><li>After empty</li></ol>\
+             <p>Done</p>",
+        );
+        assert_eq!(
+            out.text,
+            "Intro\n\n\
+             1. First\n  • Sub A\n  • Sub B\n2. Second\n\n\
+             5. Five\n10. Ten\n11. Eleven\n\n\
+             -1. Minus\n0. Zero\n\n\
+             2. After empty\n\n\
+             Done"
+        );
+
+        // Deep nesting beyond MAX_LIST_DEPTH stays bounded and restores outer numbering.
+        let mut deep = String::from("<ol><li>Outer 1");
+        for _ in 0..20 {
+            deep.push_str("<ol><li>");
+        }
+        deep.push_str("Deep");
+        for _ in 0..20 {
+            deep.push_str("</li></ol>");
+        }
+        deep.push_str("</li><li>Outer 2</li></ol>");
+        let out = parse(&deep);
+        assert!(out.text.starts_with("1. Outer 1\n"));
+        assert!(out.text.contains("\n        • Deep\n"));
+        assert!(out.text.ends_with("\n2. Outer 2"));
+    }
+
+    #[test]
+    fn list_marker_stays_upright_when_item_starts_with_emphasis() {
+        let out = parse("<ol><li><em>Important</em> note</li></ol>");
+        assert_eq!(out.text, "1. Important note");
+        assert_eq!(flags_at(&out.spans, 0), StyleFlags::NONE);
+        assert_eq!(flags_at(&out.spans, 3), StyleFlags::ITALIC);
+        assert_eq!(
+            flags_at(&out.spans, out.text.find("note").unwrap()),
+            StyleFlags::NONE
+        );
+    }
+
+    #[test]
+    fn blockquotes_track_multi_paragraph_spans_and_separate_adjacent_quotes() {
+        let out = parse(
+            "<p>Before</p>\
+             <blockquote><p>Line one</p><p>Line two</p></blockquote>\
+             <blockquote><p>Second quote</p></blockquote>\
+             <p>After</p>",
+        );
+        assert_eq!(
+            out.text,
+            "Before\n\nLine one\n\nLine two\n\nSecond quote\n\nAfter"
+        );
+        let one = out.text.find("Line one").unwrap();
+        let mid_gap = one + "Line one\n".len();
+        let two = out.text.find("Line two").unwrap();
+        let between_quotes = two + "Line two\n".len();
+        let second = out.text.find("Second quote").unwrap();
+        let after = out.text.find("After").unwrap();
+
+        assert_eq!(flags_at(&out.spans, 0), StyleFlags::NONE);
+        // Leading blank line before blockquote is not quoted.
+        assert_eq!(flags_at(&out.spans, one - 1), StyleFlags::NONE);
+        assert_eq!(flags_at(&out.spans, one), StyleFlags::BLOCKQUOTE);
+        // Blank line between paragraphs inside one blockquote stays quoted.
+        assert_eq!(flags_at(&out.spans, mid_gap), StyleFlags::BLOCKQUOTE);
+        assert_eq!(flags_at(&out.spans, two), StyleFlags::BLOCKQUOTE);
+        // Blank line between two separate blockquotes breaks the bar.
+        assert_eq!(flags_at(&out.spans, between_quotes), StyleFlags::NONE);
+        assert_eq!(flags_at(&out.spans, second), StyleFlags::BLOCKQUOTE);
+        assert_eq!(flags_at(&out.spans, after - 1), StyleFlags::NONE);
+        assert_eq!(flags_at(&out.spans, after), StyleFlags::NONE);
+    }
+
+    #[test]
+    fn horizontal_rules_emit_centered_scene_breaks_and_skip_hidden() {
+        let out = parse(
+            "<p>Scene one</p><hr/><p>Scene two</p>\
+             <div hidden=''><hr/></div>\
+             <blockquote><p>Quoted</p><hr/><p>Still quoted</p></blockquote>",
+        );
+        assert_eq!(
+            out.text,
+            "Scene one\n\n* * *\n\nScene two\n\nQuoted\n\n* * *\n\nStill quoted"
+        );
+        let first_hr = out.text.find("* * *").unwrap();
+        assert_eq!(flags_at(&out.spans, first_hr), StyleFlags::CENTER);
+        let second_hr = out.text.rfind("* * *").unwrap();
+        assert_eq!(
+            flags_at(&out.spans, second_hr),
+            StyleFlags::CENTER.union(StyleFlags::BLOCKQUOTE)
+        );
+    }
+
+    #[test]
+    fn definition_lists_and_figcaptions_preserve_clean_block_separation() {
+        let out = parse(
+            "<p>Glossary</p>\
+             <dl>\
+               <dt>Sinopia</dt><dd>Underdrawing pigment.</dd>\
+               <dt>Fresco</dt><dt>Buon fresco</dt><dd>Wet plaster mural.</dd>\
+             </dl>\
+             <figure><img alt='Harbour'/><figcaption>The harbour at dusk.</figcaption></figure>\
+             <p>End</p>",
+        );
+        assert_eq!(
+            out.text,
+            "Glossary\n\n\
+             Sinopia\n  Underdrawing pigment.\n\n\
+             Fresco\nBuon fresco\n  Wet plaster mural.\n\n\
+             Harbour\nThe harbour at dusk.\n\n\
+             End"
+        );
+    }
+
+    #[test]
+    fn inline_emphasis_and_strong_spans_merge_interior_spaces_only() {
+        let out = parse(
+            "<p>the <em>sea and sky</em> went <strong>very <i>far</i></strong> <b>away</b></p>",
+        );
+        assert_eq!(out.text, "the sea and sky went very far away");
+        let sea = out.text.find("sea").unwrap();
+        let space_before_sea = sea - 1;
+        let space_inside_em = out.text.find("and").unwrap() - 1;
+        let space_after_em = out.text.find("went").unwrap() - 1;
+        let very = out.text.find("very").unwrap();
+        let far = out.text.find("far").unwrap();
+        let away = out.text.find("away").unwrap();
+
+        assert_eq!(flags_at(&out.spans, space_before_sea), StyleFlags::NONE);
+        assert_eq!(flags_at(&out.spans, sea), StyleFlags::ITALIC);
+        assert_eq!(flags_at(&out.spans, space_inside_em), StyleFlags::ITALIC);
+        assert_eq!(flags_at(&out.spans, space_after_em), StyleFlags::NONE);
+        assert_eq!(flags_at(&out.spans, very), StyleFlags::BOLD);
+        assert_eq!(
+            flags_at(&out.spans, far),
+            StyleFlags::BOLD.union(StyleFlags::ITALIC)
+        );
+        assert_eq!(flags_at(&out.spans, away), StyleFlags::BOLD);
+        // "sea and sky" is a single merged span, not split on spaces.
+        assert_eq!(
+            out.spans[0],
+            StyleSpan {
+                range: sea..sea + "sea and sky".len(),
+                flags: StyleFlags::ITALIC,
+            }
+        );
+    }
 }
