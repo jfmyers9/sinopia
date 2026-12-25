@@ -23,6 +23,7 @@ use sinopia_esp32::{
 use sinopia_fonts::SERIF;
 use sinopia_reader::Limits;
 use std::{
+    cell::Cell,
     fs::{self, File},
     io,
     path::Path,
@@ -31,6 +32,13 @@ use std::{
 const NEXT: Event = Event::Button(Button::Page(Input::Next));
 const GREEN: Event = Event::Touch(Hold(110, 50));
 const DISMISS: Event = tap(240, 448);
+const MENU: Event = tap(240, 400);
+const DONE: Event = tap(384, 640);
+const BACK: Event = Event::Button(Button::HoldMiddle);
+
+const fn field(index: u16) -> Event {
+    tap(190, 138 + 90 * index)
+}
 
 const fn tap(x: u16, y: u16) -> Event {
     Event::Touch(Tap(x, y))
@@ -38,6 +46,9 @@ const fn tap(x: u16, y: u16) -> Event {
 
 #[derive(Default)]
 struct Worker {
+    frames_left: Cell<usize>,
+    scanning: bool,
+    testing_wifi: bool,
     book: Option<File>,
     requested: Option<ReadingPosition>,
     polls: usize,
@@ -45,6 +56,16 @@ struct Worker {
 }
 
 impl Reviewer for Worker {
+    fn discovery(&self) -> bool {
+        true
+    }
+
+    fn start_scan(&mut self) -> Result<(), Outcome> {
+        assert!(!self.scanning && !self.testing_wifi && self.book.is_none());
+        self.scanning = true;
+        Ok(())
+    }
+
     fn begin(
         &mut self,
         check: Check,
@@ -52,9 +73,15 @@ impl Reviewer for Worker {
         path: &Path,
         position: ReadingPosition,
     ) -> Result<(), Outcome> {
-        assert!(check == Check::Progress);
-        assert_eq!(form.fields().2, "https://a.test");
-        assert!(self.book.is_none());
+        assert!(!self.scanning && !self.testing_wifi && self.book.is_none());
+        let (ssid, wifi, origin, user, password) = form.fields();
+        assert!(ssid == "x" && wifi == "11111112");
+        if check == Check::Wifi {
+            assert!(origin.is_empty() && user.is_empty() && password.is_empty());
+            self.testing_wifi = true;
+            return Ok(());
+        }
+        assert!(origin == "https://a.test" && user == "a" && password == "2");
         self.book = Some(File::open(path).unwrap());
         self.requested = Some(position);
         self.polls = 0;
@@ -62,6 +89,9 @@ impl Reviewer for Worker {
     }
 
     fn poll(&mut self) -> Option<Outcome> {
+        if std::mem::take(&mut self.testing_wifi) {
+            return Some(Outcome::WifiOk);
+        }
         assert!(self.book.is_some());
         self.polls += 1;
         if self.polls < 3 {
@@ -72,12 +102,28 @@ impl Reviewer for Worker {
     }
 
     fn cancel(&mut self) {
+        if std::mem::take(&mut self.scanning) {
+            return;
+        }
         assert!(self.book.take().is_some());
         self.cancelled += 1;
     }
 }
 
 impl daily::Host for Worker {
+    // Admit one reader and one Home frame at boot. Subsequent menu visits
+    // get one overlay each, shared through editing, scanning and review.
+    fn check_frame(&self, pixels: &[u8]) -> io::Result<()> {
+        assert_eq!(pixels.len(), 48_000);
+        let remaining = self
+            .frames_left
+            .get()
+            .checked_sub(1)
+            .ok_or(io::ErrorKind::OutOfMemory)?;
+        self.frames_left.set(remaining);
+        Ok(())
+    }
+
     fn reviewer(&mut self) -> Option<&mut dyn Reviewer> {
         Some(self)
     }
@@ -106,6 +152,15 @@ impl Display for Panel {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Attempt {
+    NoFrame,
+    CancelEdit,
+    Wifi,
+    CancelReview,
+    Retry,
+}
+
 struct Rig<'a> {
     reader: daily::Reader<'a>,
     panel: Panel,
@@ -124,27 +179,105 @@ impl Rig<'_> {
         assert_eq!(self.panel.updates, before + updates, "{event:?}");
     }
 
-    fn review(&mut self) {
-        self.send(tap(240, 400), 1);
-        self.send(tap(355, 718), 1);
+    fn type_text(&mut self, text: &str) {
         let rows = ["1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.-_"];
-        for (i, field) in ["x", "11111111", "a.test", "a", "1", "202612241530"]
-            .iter()
-            .enumerate()
-        {
-            self.send(tap(240, 142 + 92 * i as u16), 1);
-            for c in field.chars() {
-                let (r, col) = rows
-                    .iter()
-                    .enumerate()
-                    .find_map(|(r, row)| row.find(c).map(|col| (r, col)))
-                    .unwrap();
-                self.send(tap(33 + 46 * col as u16, 326 + 60 * r as u16), 1);
-            }
-            self.send(tap(384, 662), 1);
+        for c in text.chars() {
+            let (r, col) = rows
+                .iter()
+                .enumerate()
+                .find_map(|(r, row)| row.find(c).map(|col| (r, col)))
+                .unwrap();
+            self.send(tap(33 + 46 * col as u16, 326 + 60 * r as u16), 1);
         }
-        self.send(tap(366, 704), 1);
-        assert!(self.reader.loading() && self.worker.book.is_some());
+    }
+
+    fn manual_wifi(&mut self) {
+        assert_eq!(self.worker.frames_left.replace(1), 0);
+        self.send(MENU, 1);
+        self.send(tap(355, 718), 1);
+        self.send(field(0), 1);
+        assert!(self.worker.scanning && self.reader.loading());
+        self.send(tap(240, 650), 1); // Manual entry cancels discovery.
+        assert!(!self.worker.scanning && !self.reader.loading());
+        self.type_text("x");
+        self.send(DONE, 1);
+        self.send(field(1), 1);
+        self.type_text("1111111");
+        self.send(DONE, 1); // Too short. Correct the same draft.
+        self.type_text("2");
+        self.send(DONE, 1);
+    }
+
+    fn review(&mut self) {
+        self.manual_wifi();
+        for (i, value) in [(2, "a.test"), (3, "a"), (4, "1")] {
+            self.send(field(i), 1);
+            self.type_text(value);
+            self.send(DONE, 1);
+        }
+        self.send(field(4), 1);
+        self.send(tap(412, 570), 1); // Delete the committed typo.
+        self.type_text("2");
+        self.send(DONE, 1);
+        self.send(tap(364, 708), 1);
+        assert!(
+            self.reader.loading() && self.worker.book.is_some(),
+            "the five setup fields must suffice for a progress check"
+        );
+    }
+
+    fn attempt(&mut self, attempt: Attempt, book: &Path, anchor: ReadingPosition) {
+        match attempt {
+            Attempt::NoFrame => {
+                // The host cannot admit a second frame. No partial menu
+                // should swallow the next hold or suspend the book.
+                let updates = self.panel.updates;
+                let error = self
+                    .reader
+                    .step(
+                        &mut self.panel,
+                        daily::Input::Reader(MENU),
+                        &mut self.worker,
+                    )
+                    .unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<io::Error>().unwrap().kind(),
+                    io::ErrorKind::OutOfMemory
+                );
+                assert_eq!(self.panel.updates, updates);
+            }
+            Attempt::CancelEdit => {
+                self.manual_wifi();
+                self.send(field(1), 1);
+                self.type_text("3");
+                self.send(BACK, 1); // Discard draft.
+                self.send(BACK, 1); // Leave setup without submission.
+            }
+            Attempt::Wifi => {
+                self.manual_wifi();
+                self.send(tap(184, 710), 1);
+                assert!(self.worker.testing_wifi && self.reader.loading());
+                check_spare(book, 2);
+                self.send(Event::Poll, 1);
+                self.send(DISMISS, 1);
+            }
+            Attempt::CancelReview | Attempt::Retry => {
+                self.review();
+                assert_eq!(self.worker.requested.take(), Some(anchor));
+                for event in [Event::Poll, GREEN, NEXT, Event::Poll] {
+                    self.send(event, 0);
+                    assert!(!self.reader.app().session().tools().active());
+                    check_spare(book, 1);
+                }
+                assert_eq!(self.worker.polls, 2);
+                if matches!(attempt, Attempt::Retry) {
+                    self.send(Event::Poll, 1);
+                    check_spare(book, 2);
+                }
+                self.send(DISMISS, 1);
+                assert_eq!(self.worker.cancelled, 1);
+            }
+        }
     }
 
     fn definition(&self, body: &str) {
@@ -200,15 +333,42 @@ fn check_spare(book: &Path, count: usize) {
 fn check_spare(_: &Path, _: usize) {}
 
 #[test]
+fn setup_returns_directly_to_lookup() {
+    exercise(
+        "setup_returns_directly_to_lookup",
+        &[
+            (Attempt::NoFrame, "No overlay memory"),
+            (Attempt::CancelEdit, "Cancelled draft"),
+            (Attempt::Wifi, "After Wi-Fi test"),
+        ],
+    );
+}
+
+#[test]
 fn review_and_lookup_release_the_card_before_returning_to_reading() {
+    exercise(
+        "review_and_lookup_release_the_card_before_returning_to_reading",
+        &[
+            (Attempt::CancelReview, "A buoy colour"),
+            (Attempt::Retry, "A fresh definition"),
+        ],
+    );
+}
+
+fn exercise(_name: &str, attempts: &[(Attempt, &str)]) {
     // Give only this test process a low descriptor ceiling, independent of
     // the runner's inherited handles. Never lower the parent harness limit.
     #[cfg(unix)]
     if std::env::var_os("SINOPIA_REVIEW_LIMITED").is_none() {
-        let status = std::process::Command::new("sh")
+        let mut child = std::process::Command::new("sh");
+        // Unoptimized EPUB parsing uses larger stack frames in debug tests.
+        if !cfg!(debug_assertions) {
+            child.env("RUST_MIN_STACK", "98304");
+        }
+        let status = child
             .args(["-c", "ulimit -n 16 && exec \"$@\"", "review"])
             .arg(std::env::current_exe().unwrap())
-            .arg("--nocapture")
+            .args(["--exact", _name, "--nocapture"])
             .env("SINOPIA_REVIEW_LIMITED", "1")
             .status()
             .unwrap();
@@ -223,7 +383,10 @@ fn review_and_lookup_release_the_card_before_returning_to_reading() {
     fs::create_dir(&state).unwrap();
     fs::write(&book, card::EPUB).unwrap();
     install(&state, 128, "Interrupted source");
-    let mut worker = Worker::default();
+    let mut worker = Worker {
+        frames_left: Cell::new(2),
+        ..Worker::default()
+    };
     let reader = daily::Reader::open(&card.0, &mut worker).unwrap();
     let mut rig = Rig {
         reader,
@@ -238,6 +401,7 @@ fn review_and_lookup_release_the_card_before_returning_to_reading() {
     assert!(session.reader().page_text().starts_with("The Green Buoy"));
     let anchor = session.displayed().unwrap();
     let page = rig.panel.last;
+    let pixels = rig.reader.app().frame().pixels().as_ptr();
     let progress = state.join(format!("{}.position", session.reader().book_id()));
 
     // Leave just enough space for the index and data alongside the reader.
@@ -257,31 +421,23 @@ fn review_and_lookup_release_the_card_before_returning_to_reading() {
     check_spare(&book, 2);
     assert_eq!(rig.panel.last, page);
 
-    for (cancel, body, turns) in [(true, "A buoy colour", 1), (false, "A fresh definition", 3)] {
+    let mut turns = 1;
+    for &(attempt, body) in attempts {
         install(&state, 0, body);
         let saved = fs::read(&progress).unwrap();
-        rig.review();
-        assert_eq!(rig.worker.requested.take(), Some(anchor));
-        for event in [Event::Poll, GREEN, NEXT, Event::Poll] {
-            rig.send(event, 0);
-            assert!(!rig.reader.app().session().tools().active());
-            check_spare(&book, 1);
-        }
-        assert_eq!(rig.worker.polls, 2);
-        if !cancel {
-            rig.send(Event::Poll, 1);
-            check_spare(&book, 2);
-        }
-        rig.send(DISMISS, 1);
-        assert_eq!(rig.worker.cancelled, 1);
+        rig.attempt(attempt, &book, anchor);
+        assert!(!rig.worker.scanning && !rig.worker.testing_wifi);
         assert!(rig.worker.book.is_none() && rig.reader.reading());
+        assert_eq!(rig.worker.frames_left.get(), 0);
         assert_eq!(rig.panel.last, page);
         check_spare(&book, 2);
+        let polls = rig.worker.polls;
 
         // No idle poll between returning from review and the first lookup,
         // or between dismissing that definition and turning the page.
         rig.send(GREEN, 1);
         assert!(!rig.reader.loading());
+        assert_eq!(rig.reader.app().frame().pixels().as_ptr(), pixels);
         check_spare(&book, 0);
         rig.definition(body);
         rig.send(tap(240, 400), 1);
@@ -294,8 +450,9 @@ fn review_and_lookup_release_the_card_before_returning_to_reading() {
         assert_ne!(rig.panel.last, page);
         assert_ne!(rig.reader.app().session().displayed().unwrap(), anchor);
         assert_eq!(rig.reader.app().session().tools().totals().turns, turns + 1);
-        assert_eq!(rig.worker.polls, if cancel { 2 } else { 3 });
+        assert_eq!(rig.worker.polls, polls);
         rig.send(Event::Button(Button::Page(Input::Previous)), 1);
+        turns += 2;
         assert_eq!(rig.panel.last, page);
     }
 }
