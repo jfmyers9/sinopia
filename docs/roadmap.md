@@ -24,6 +24,32 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round twenty-eight · X4 Pro connected setup · in progress
+
+Base `cb67173`. Start with a book, choose **KOReader Sync**, select Wi-Fi,
+choose a provider and enter the server name and credentials. Use a full
+MagicDNS hostname or a unique short name. Keep the verified HTTPS name
+throughout the request. No clock or IP entry, LAN fallback for private
+names, automatic checks during reading or remote progress writes.
+
+| Owner | Scope and acceptance |
+| --- | --- |
+| reading-statistics | Verify connected setup, retries, automatic clock changes and cancelled approval never inflate reading time or modify the local passage. |
+| web | Improve KOReader Sync discoverability and password correction in Web settings. Verify accessible show/hide and safe reset on exit, sign-out and retry. |
+| reader-experience | Simplify the X4 KOReader Sync form to five fields, provider choice, password reveal and an optional Remember setting. Test touch, buttons, hiding secrets, scan and manual entry. |
+| hardware | Speed up keyboard feedback with differential updates, bounded input buffering during display work and full cleanup on sensitive transitions. Test rapid entry, cancellation and panel failure. |
+| networking | Obtain time automatically on explicit HTTPS checks after association. Bound the wait, reject bad time, preserve certificate checks and leave Wi-Fi discovery and association tests independent. |
+| koreader-compatibility | Support explicit standard KOSync and BookOrbit comparisons. Pin each request path and media type and test incompatible combinations, errors and cancellation. |
+| library | Remember non-secret setup fields under /Sinopia only with consent. Validate on load, support forgetting, and test interrupted writes and damaged profiles. |
+| dictionaries | Exercise setup with constrained memory and file descriptors, including returning directly to offline lookup after editing, cancellation and retry. |
+| kindle | Test the simplified X4 setup from an independent host harness alongside Paperwhite offline handoff. Confirm setup never changes the shared save. |
+| Integration | Daily reader, menu and worker routing, native peer lookup, transport wiring, combined replay, builds and evidence. |
+
+The form, provider contract, profile and clock land before the combined
+firmware test. Integration will review the lifetime of login and credential
+data before permitting reuse. Never store passwords or device keys in
+plaintext on the card. A new physical trial needs explicit approval.
+
 ## Round twenty-seven · Native Tailscale enrollment and BookOrbit · integrated
 
 Base `50a13f2`. All nine sessions started at `22a98f5`. The [experimental

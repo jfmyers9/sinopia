@@ -1,6 +1,10 @@
 # Feature parity by platform
 
-Round twenty-seven · Installed X4 Pro build `8983cf6` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Round twenty-eight · Installed X4 Pro build `8983cf6` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+
+**Round 28 is in progress.** The next check covers keyboard responsiveness,
+password correction, provider selection, automatic time and private server
+lookup. Wi-Fi discovery is the last confirmed step on the physical reader.
 
 **Round 27 added an experimental [native Tailscale build](../platforms/esp32/x4-networking.md).**
 The installed reader starts offline. A manual check can request approval
