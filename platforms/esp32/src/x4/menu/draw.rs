@@ -13,7 +13,7 @@ pub(super) fn paint(frame: &mut Frame, targets: &[Target], focus: Target) -> io:
         strip: Frame::with_format(432, 56, PixelFormat::Mono1, 3024).map_err(io::Error::other)?,
     };
     page.frame.clear();
-    page.text(26, 51, 44, "Reading menu")?;
+    page.text(26, 51, 44, "Reading")?;
     page.cross(
         DISMISS.x + DISMISS.width / 2,
         DISMISS.y + DISMISS.height / 2,
@@ -63,6 +63,7 @@ impl Page<'_> {
                 self.text(x + 49, cy, 30, "Home")?;
                 return Ok(());
             }
+            Action::Contents => return self.text(x + 27, cy, 31, "Contents"),
             Action::Sync => {
                 return self.text(x + 12, cy, 24, "KOReader Sync");
             }

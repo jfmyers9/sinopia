@@ -8,7 +8,8 @@ const SELECT: Event = Event::Button(Button::Middle);
 const BACK: Event = Event::Button(Button::HoldMiddle);
 
 // Independent of layout constants so board and simulator replay points stay valid.
-const CENTERS: [(u16, u16, Action); 7] = [
+const CENTERS: [(u16, u16, Action); 8] = [
+    (280, 48, Action::Contents),
     (240, 160, Action::Library),
     (240, 276, Action::Typography),
     (240, 392, Action::Tools),
@@ -42,6 +43,7 @@ fn one_release_selects_each_destination_directly() {
 #[test]
 fn page_keys_reach_every_target_and_stop_at_the_ends() {
     let mut menu = Menu::default();
+    assert_eq!(menu.input(PREVIOUS), Action::Redraw);
     assert_eq!(menu.input(PREVIOUS), Action::None);
     for (i, (_, _, action)) in CENTERS.into_iter().enumerate() {
         if i > 0 {
@@ -110,13 +112,13 @@ fn moving_focus_inverts_only_the_old_and_new_targets_in_the_same_frame() {
     let ptr = screen.pixels().as_ptr();
     menu.draw(&mut screen).unwrap();
     let original = screen.pixels().to_vec();
-    for target in &TARGETS[1..] {
+    for target in &TARGETS[2..] {
         assert_eq!(menu.input(NEXT), Action::Redraw);
         menu.draw(&mut screen).unwrap();
         assert_eq!(screen.pixels().as_ptr(), ptr);
         for (offset, (&before, &after)) in original.iter().zip(screen.pixels()).enumerate() {
             let (x, y) = (offset % 60 * 8, offset / 60);
-            let changed = TARGETS[0].contains(x, y) || target.contains(x, y);
+            let changed = TARGETS[1].contains(x, y) || target.contains(x, y);
             assert_eq!(after, if changed { !before } else { before }, "at {x},{y}");
         }
     }
@@ -131,18 +133,20 @@ fn every_destination_has_visible_ink_and_the_labels_clear_the_chevrons() {
     let mut screen = frame();
     Menu::default().draw(&mut screen).unwrap();
     for (i, row) in TARGETS.iter().enumerate() {
-        let background = if i == 0 { 0 } else { 255 };
+        let background = if i == 1 { 0 } else { 255 };
         let ink = |x, y| screen.gray_at(x, y) != background;
         let visible =
             |left, right, top, bottom| (top..bottom).any(|y| (left..right).any(|x| ink(x, y)));
-        if i < 4 {
+        if i == 0 {
+            assert!(visible(210, 350, 28, 75));
+        } else if i <= 4 {
             assert!(visible(36, 104, row.y, row.y + 104));
             assert!(visible(118, 400, row.y + 24, row.y + 80));
             assert!(!visible(118, 400, row.y + 4, row.y + 20));
             assert!(!visible(118, 400, row.y + 84, row.y + 100));
             assert!(!visible(400, 418, row.y, row.y + 104));
             assert!(visible(420, 440, row.y, row.y + 104));
-        } else if i == 6 {
+        } else if i == 7 {
             assert!(visible(64, 168, 698, 742));
         } else {
             assert!(visible(row.x + 56, row.x + 152, row.y + 20, row.y + 68));
@@ -168,7 +172,7 @@ fn sync_and_home_have_separate_visible_button_bounds_when_connected() {
     let mut menu = Menu::new(true);
     let mut screen = frame();
     menu.draw(&mut screen).unwrap();
-    for button in &CONNECTED[6..] {
+    for button in &CONNECTED[7..] {
         for x in button.x..button.x + button.width {
             assert_eq!(screen.gray_at(x, button.y), 0);
             assert_eq!(screen.gray_at(x, button.y + button.height - 1), 0);
@@ -179,7 +183,7 @@ fn sync_and_home_have_separate_visible_button_bounds_when_connected() {
     assert_eq!(menu.input(tap(256, 720)), Action::None);
     assert_eq!(menu.input(tap(360, 720)), Action::Sync);
     assert_eq!(Menu::default().input(tap(360, 720)), Action::Home);
-    for _ in 1..CONNECTED.len() {
+    for _ in 2..CONNECTED.len() {
         assert_eq!(menu.input(NEXT), Action::Redraw);
     }
     menu.draw(&mut screen).unwrap();

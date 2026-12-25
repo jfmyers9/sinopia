@@ -344,11 +344,23 @@ Tap the jacket or **Continue reading**
 to go back. On startup, an available saved book reopens directly.
 
 **While reading**, tap the left or right third to turn or swipe horizontally.
-Tap the center for the [reading menu](src/x4/menu.rs). Choose Home,
-Library, Text & layout, Reading tools, Frontlight & battery, Sleep or
-Resume. The × closes the menu. On the page, top center opens tools and
+Tap the center for the [reading menu](src/x4/menu.rs). Choose Contents,
+Home, Library, Text & layout, Reading tools, Frontlight, Sleep or Resume.
+The × closes the menu. On the page, top center opens tools and
 lower center opens Library. The separate pad below the page goes Home.
 [Try the same controls on your desktop](../../docs/simulator.md#try-the-x4-pro-daily-firmware-controls).
+
+**Chapter navigation.** Tap **Contents** at the top of the menu, then
+choose a chapter. With buttons, hold Next to open the menu, press Previous
+once from Library and hold Next. Move with the side keys and hold Next to
+jump. Hold Previous to return without moving. Choosing the current chapter
+reopens its first page. A chapter jump saves the new passage after the
+display accepts it and leaves the page-turn count alone.
+
+**Text & layout.** Use the buttons on either side of a value to adjust
+size, font, margins or line gap. **Apply** keeps the new layout at your
+passage. **Cancel** discards the draft. Hold a word in the book to
+[look it up](../../docs/dictionaries.md) without leaving the page.
 
 **Frontlight and battery.** The frontlight illuminates the page in dim
 rooms. Choose Settings on Home or Frontlight & battery in the reading

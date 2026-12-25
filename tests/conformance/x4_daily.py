@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from simulator import ID
-from touch import replay, tap
+from touch import dictionaries, replay, tap
 
 
 LIBRARY = tap(128, 646)
@@ -63,6 +63,25 @@ class Daily(unittest.TestCase):
         replay(self.card, "x4-daily", ["right"], fail=2)
         self.assertTrue(self.capture("after-rejection", [])[0] == keys[-1])
 
+    def test_contents_jumps_resume_and_do_not_count_as_page_turns(self):
+        frames = self.capture("chapters", [
+            LIBRARY, OPEN, MENU, tap(280, 48), tap(240, 400),
+        ])
+        self.assertEqual(len(frames), 6)
+        position = self.state / f"{ID}.position"
+        self.assertEqual(position.read_text(), "2:1:0")
+        keys = self.capture("chapter-keys", [
+            "select", "left", "select", "back",
+            "select", "left", "select", "left", "select",
+        ])
+        self.assertEqual(len(keys), 10)
+        self.assertTrue(keys[0] == keys[4] == frames[-1])
+        self.assertTrue(keys[-1] == frames[2])
+        self.assertEqual(position.read_text(), "2:0:0")
+        self.assertTrue(self.capture("restart", [])[0] == frames[2])
+        counts = (self.state / f"statistics/{ID}.txt").read_text().split()
+        self.assertEqual(counts[3], "0")
+
     def test_home_shelf_and_settings_do_not_open_a_book(self):
         home, settings, closed, shelf, back = self.capture("empty", [
             SETTINGS, CLOSE, LIBRARY, HOME,
@@ -73,6 +92,27 @@ class Daily(unittest.TestCase):
         self.assertNotEqual(home, shelf)
         self.assertFalse((self.state / "last.id").exists())
         self.assertFalse((self.state / "statistics").exists())
+
+    def test_dictionary_touch_controls_preserve_the_page(self):
+        page = self.capture("read", [LIBRARY, OPEN])[-1]
+        dictionaries(self.card)
+        # Harbour → Change word → Next word → Look up Bell → Back to book.
+        touch = self.capture("words", [
+            "hold:115,50", tap(240, 400), tap(110, 750), tap(350, 395),
+            tap(350, 450), tap(350, 750),
+        ])
+        keys = self.capture("word-keys", [
+            "hold:115,50", "select", "select", "right", "select", "back",
+        ])
+        self.assertEqual(len(touch), 7)
+        # Select presents the cancellable index check before the result.
+        # A tap resolves this small fixture in the same input cycle.
+        self.assertEqual(len(keys), 8)
+        self.assertTrue(keys[:2] + keys[3:] == touch)
+        self.assertTrue(page == touch[0] == touch[-1])
+        self.assertTrue(touch[2] != touch[5] and touch[3] != touch[4])
+        counts = (self.state / f"statistics/{ID}.txt").read_text().split()
+        self.assertEqual(counts[3], "0")
 
     def test_shelf_page_number_is_inert_and_hold_opens_actions_directly(self):
         frames = self.capture("actions", [

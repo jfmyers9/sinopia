@@ -68,6 +68,14 @@ release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
+**Round 34 · chapter navigation and reading controls.** The
+[daily simulator](simulator.md#try-the-x4-pro-daily-firmware-controls)
+opens Contents by touch and by key. The new chapter survives restart with
+zero extra page turns. [Mounted tests](../platforms/esp32/tests/x4_chapter.rs)
+reject stale positions and handle failed display or SD operations. Portrait
+type and dictionary controls have host coverage. Key timing, legibility
+and long-chapter latency on hardware remain open.
+
 **Round 33 · host and build checks.** Home can display a declared
 single-scan JPEG cover from a streamed EPUB. A desktop fixture exercised
 the JPEG, missing-art and low-memory paths, book and session totals,

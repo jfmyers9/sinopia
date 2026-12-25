@@ -16,6 +16,7 @@ pub enum Action {
     Close,
     Home,
     Sync,
+    Contents,
     Library,
     Typography,
     Tools,
@@ -23,7 +24,6 @@ pub enum Action {
     Sleep,
 }
 
-#[derive(Default)]
 pub struct Menu {
     focus: usize,
     connected: bool,
@@ -66,7 +66,14 @@ impl Target {
 
 // Each target starts and ends on a byte boundary for Mono1 inversion.
 // The header X duplicates Resume for touch and needs no extra key stop.
-const TARGETS: [Target; 7] = [
+const TARGETS: [Target; 8] = [
+    Target {
+        x: 192,
+        y: 16,
+        width: 176,
+        height: 72,
+        action: Action::Contents,
+    },
     Target::row(108, Action::Library),
     Target::row(224, Action::Typography),
     Target::row(340, Action::Tools),
@@ -83,22 +90,23 @@ const TARGETS: [Target; 7] = [
 ];
 // Keep the offline menu and its hit areas unchanged. When the host has
 // a review transport, the Home row shares space with Sync.
-const CONNECTED: [Target; 8] = [
+const CONNECTED: [Target; 9] = [
     TARGETS[0],
     TARGETS[1],
     TARGETS[2],
     TARGETS[3],
     TARGETS[4],
     TARGETS[5],
+    TARGETS[6],
     Target {
         width: 224,
-        ..TARGETS[6]
+        ..TARGETS[7]
     },
     Target {
         x: 264,
         width: 192,
         action: Action::Sync,
-        ..TARGETS[6]
+        ..TARGETS[7]
     },
 ];
 
@@ -110,11 +118,17 @@ const DISMISS: Target = Target {
     action: Action::Close,
 };
 
+impl Default for Menu {
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
 impl Menu {
     pub(crate) fn new(connected: bool) -> Self {
         Self {
             connected,
-            focus: 0,
+            // Library stays the first selection. Previous reaches Contents.
+            focus: 1,
         }
     }
 

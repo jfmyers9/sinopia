@@ -13,6 +13,12 @@ with a swipe, a tap on either side, or the arrow keys. Tap the center
 of the page and choose **Home** to see the current book, reading time
 and page turns. Tap the jacket or **Continue reading** to resume.
 
+To try **Contents**, tap the page center, choose **Contents** at the
+top and tap *The Green Buoy*. Close and reopen the simulator to check the
+passage. From a page, **Enter → ↑ → Enter** opens Contents with the
+current chapter highlighted. Choose with **↑ / ↓** and **Enter**, or
+press **Esc** to stay put.
+
 In **Library**, tap a row to read or long-press it for **Book actions**.
 Choose **Back** to keep the same row highlighted. Use **Previous** and
 **Next** to change pages. The page number between them is a label.

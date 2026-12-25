@@ -69,6 +69,11 @@ Select a word, use the arrows to page through longer definitions and
 press Select to return to the same word. Back returns to the book.
 Reopen the tool to switch slots or retry after fixing a damaged set.
 
+On X4 Pro, hold a word on the page or open **Reading tools → Dictionary**.
+Choose a dictionary if asked. Tap **Change word**, move with **Previous word**
+or **Next word**, then tap **Look up**. Use the arrows on a long entry and
+**Back to book** to return to the same passage.
+
 ## Desktop configuration
 
 Set `SINOPIA_DICTIONARIES` before launching. List the `.ifo` paths in
