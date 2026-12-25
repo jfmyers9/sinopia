@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -84,11 +85,35 @@ def stage(source, tmp):
                 CARGO_TARGET_DIR=str(FIRMWARE / "target/tailnet"))
 
 
+def check_cover_stack(elf):
+    """Catch decoder temporaries in the reader's cover lookup on Xtensa."""
+    # The 48 KiB reader also needs its callers and the nested JPEG parser.
+    # This checks individual compiler frames, not total stack usage.
+    limits = {"cover::Cache>::get": 4096, "cover::new_decoder": 30720}
+    sizes = {}
+    symbol = None
+    with subprocess.Popen(["xtensa-esp32s3-elf-objdump", "-d", "-C", str(elf)],
+                          stdout=subprocess.PIPE, text=True) as process:
+        for line in process.stdout:
+            if line.endswith(">:\n"):
+                symbol = next((key for key in limits if f"x4::daily::{key}" in line), None)
+            elif symbol and (entry := re.search(r"\bentry\s+a1,\s*(0x[\da-f]+|\d+)", line)):
+                sizes[symbol] = max(sizes.get(symbol, 0), int(entry[1], 0))
+                symbol = None
+        if process.wait():
+            raise SystemExit("Could not inspect Xtensa cover stack frames")
+    for symbol, limit in limits.items():
+        if not 0 < sizes.get(symbol, 0) <= limit:
+            raise SystemExit(f"Review {symbol} stack frame: {sizes.get(symbol)} bytes, limit {limit}")
+    print("Cover stack frames in bytes:", sizes)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="sinopia-idf-") as directory:
         env = stage(Path(os.environ["ML_SOURCE"]).resolve(), Path(directory))
         subprocess.run(["cargo", "+esp", "build", "--release", "--locked", "--offline",
                         "--features", "x4-tailnet"], cwd=FIRMWARE, env=env, check=True)
+        check_cover_stack(Path(env["CARGO_TARGET_DIR"]) / "xtensa-esp32s3-espidf/release/sinopia-s3")
 
 
 if __name__ == "__main__":

@@ -715,7 +715,12 @@ The [thumbnail path](../platforms/esp32/src/x4/daily/cover.rs) accepts
 one baseline scan up to 192 KiB, 1,600 pixels per side and 1,280,000
 pixels overall. It averages source pixels and dithers into 144 × 224
 Mono1. Home and its cache share one immutable 4,032-byte thumbnail.
-The original and grayscale buffer are temporary.
+The original, grayscale buffer and decoder are temporary. The X4 reader
+has a 48 KiB task stack. Keep the decoder tables on the heap and finish
+construction before parsing the JPEG headers. On Xtensa, overlapping
+the constructor and nested Huffman parser frames can exhaust the stack.
+The [tailnet build](../platforms/esp32/tailnet/build.py) checks individual
+frame sizes. Hardware stack measurements still matter for the full call path.
 These figures exclude decoder scratch, ZIP, book and display buffers.
 The board skips decoding below 2.5 MB free external memory or a 1.6 MB
 contiguous block. These thresholds are provisional until measured.

@@ -95,18 +95,30 @@ fn single_scan(data: &[u8]) -> Option<()> {
     None
 }
 
-fn decode(data: &[u8]) -> Option<Frame> {
-    if data.len() > MAX_JPEG {
-        return None;
-    }
-    single_scan(data)?;
+// Keep the decoder's inline tables off the 48 KiB reader stack while
+// parsing Huffman tables. The constructor also needs temporary space, so
+// return from it before parsing. A failed reservation uses the drawn jacket.
+#[inline(never)]
+fn new_decoder(data: &[u8]) -> Option<Vec<JpegDecoder<ZCursor<&[u8]>>>> {
+    let mut storage = Vec::new();
+    storage.try_reserve_exact(1).ok()?;
     let options = DecoderOptions::new_safe()
         .set_strict_mode(true)
         .set_max_width(1600)
         .set_max_height(1600)
         .jpeg_set_max_scans(1)
         .jpeg_set_out_colorspace(ColorSpace::Luma);
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    storage.push(JpegDecoder::new_with_options(ZCursor::new(data), options));
+    Some(storage)
+}
+
+fn decode(data: &[u8]) -> Option<Frame> {
+    if data.len() > MAX_JPEG {
+        return None;
+    }
+    single_scan(data)?;
+    let mut storage = new_decoder(data)?;
+    let decoder = storage.first_mut()?;
     decoder.decode_headers().ok()?;
     let (width, height) = decoder.dimensions()?;
     let pixels = width.checked_mul(height)?;
