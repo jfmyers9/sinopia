@@ -342,11 +342,60 @@ fn scalar_offsets_survive_entities_inline_siblings_and_decompression_blocks() {
 }
 
 #[test]
+fn single_line_wraps_preserve_scalar_indices_but_not_the_break_itself() {
+    let epub = fixture(
+        "<section><div><p>Élan\nroad &amp; 🌊\nnow\n   </p></div></section>",
+        "",
+    );
+    let book = Publication::open(epub.as_slice()).unwrap();
+    let chapter = book.open_chapter(0).unwrap().unwrap();
+    let normalized = "Élan road & 🌊 now";
+    assert_eq!(chapter.text(), format!("{normalized}\n"));
+    for (scalar, (byte, _)) in normalized.char_indices().enumerate() {
+        let position = at(0, byte as u64);
+        let full =
+            format!("/body[1]/DocFragment[1]/body[1]/section[1]/div[1]/p[1]/text()[1].{scalar}");
+        let short = format!("/body/DocFragment/body/section/div/p/text().{scalar}");
+        if matches!(scalar, 4 | 13) {
+            assert_eq!(encode(&epub, position), None);
+            assert_eq!(resolve(&epub, &full), None);
+            assert_eq!(resolve(&epub, &short), None);
+        } else {
+            round_trip(&epub, position, &full);
+            assert_eq!(resolve(&epub, &short), Some(position));
+        }
+    }
+    for scalar in 17..=21 {
+        let pointer = format!("/body/DocFragment/body/section/div/p/text().{scalar}");
+        assert_eq!(resolve(&epub, &pointer), None);
+    }
+}
+
+#[test]
+fn wrapped_nodes_and_trailing_indentation_cross_decoder_blocks() {
+    // XML events can split immediately after the newline or in a run of
+    // whitespace. Neither chunk boundary is a new text node.
+    for n in [BLOCK - 16, BLOCK - 15, BLOCK - 14] {
+        let prefix = "x".repeat(n);
+        let path = format!("/body[1]/DocFragment[1]/body[1]/p[1]/text()[1].{}", n + 1);
+        let ep = fixture(&format!("<p>{prefix}\né\n  </p>"), "");
+        round_trip(&ep, at(0, (n + 1) as u64), &path);
+        let ep = fixture(&format!("<p>{prefix}\n  é</p>"), "");
+        assert_eq!(resolve(&ep, &path), None);
+        assert_eq!(encode(&ep, at(0, (n + 1) as u64)), None);
+    }
+}
+
+#[test]
 fn no_drift_through_collapsed_whitespace_indentation_or_soft_hyphens() {
     for source in [
         "one   two",
         "one\n    two",
         "one\r\ntwo",
+        "one\n\ntwo",
+        "one \ntwo",
+        "one\n two",
+        "\none two",
         "one\ttwo",
         " one two",
         "one&shy; two",

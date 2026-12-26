@@ -360,8 +360,39 @@ impl Level {
 struct Text {
     scalars: usize,
     prose: bool,
-    drift: bool,
+    alignment: Alignment,
     candidate: Option<(usize, usize)>,
+}
+
+// A single LF inside prose still occupies one scalar if Flow emits exactly
+// one separator before the next character. Never target the LF itself.
+// Indentation at a node's end cannot move earlier characters. If any more
+// text follows it, reject the entire node, including any earlier candidate.
+#[derive(Default, PartialEq)]
+enum Alignment {
+    #[default]
+    Exact,
+    LineBreak,
+    Trailing,
+    Drift,
+}
+
+impl Text {
+    fn advance(&mut self, ch: char, deferred: bool, emitted: &str) {
+        use Alignment::*;
+        self.alignment = match self.alignment {
+            Drift => Drift,
+            Trailing if !ch.is_ascii_whitespace() => Drift,
+            Trailing => Trailing,
+            LineBreak if ch.is_ascii_whitespace() => Trailing,
+            LineBreak if !emitted.starts_with(' ') || emitted.len() != 1 + ch.len_utf8() => Drift,
+            Exact if ch == '\n' && deferred && self.scalars > 0 => LineBreak,
+            _ if ch == ' ' && deferred => Exact,
+            _ if ch.is_ascii_whitespace() && (ch != ' ' || !emitted.ends_with(ch)) => Trailing,
+            _ if emitted.ends_with(ch) => Exact,
+            _ => Drift,
+        };
+    }
 }
 
 #[derive(Default)]
@@ -426,7 +457,10 @@ impl Scan {
         };
         parent.uncertain_numbering |= !node.prose;
         if let Some((byte, scalar)) = node.candidate {
-            if node.drift || parent.uncertain_numbering || self.found.is_some() {
+            if node.alignment == Alignment::Drift
+                || parent.uncertain_numbering
+                || self.found.is_some()
+            {
                 return Err(EpubError::Xml);
             }
             self.found = Some((byte, self.path(fragment, scalar)?));
@@ -452,14 +486,10 @@ impl Scan {
             .any(|c| !c.is_ascii_whitespace() && c != '\u{ad}');
         if leaf.matched && target.matches(depth, "text()", leaf.text)? && self.found.is_none() {
             for ch in text.chars() {
-                let delayed = ch == ' ' && self.flow.source_space();
+                let delayed = matches!(ch, ' ' | '\n') && self.flow.source_space();
                 self.feed(Event::Text(ch.encode_utf8(&mut [0; 4])))?;
-                // An omitted, merged or replaced scalar invalidates offsets
-                // in this node. Never count the generated gap or list bullet.
-                if !delayed && !self.output.text.ends_with(ch) || matches!(ch, '\r' | '\n' | '\t') {
-                    node.drift = true;
-                }
-                if !node.drift {
+                node.advance(ch, delayed, &self.output.text);
+                if node.alignment == Alignment::Exact {
                     let byte = self.bytes - if delayed { 0 } else { ch.len_utf8() };
                     let hit = match target {
                         Target::Local { byte: wanted, .. } => byte == *wanted,
