@@ -155,7 +155,7 @@ slider becomes available after indexing.
 | Control | What it does |
 | --- | --- |
 | **Library** or **L** | Choose **Add current book** to keep a local copy. Select a saved book to reopen it. Search, filter and sort saved books or toggle Favourite and Finished. Removing a copy keeps its progress and marks. |
-| **Aa** | Choose Serif or Sans, text size, margins, line spacing and page color. Enable separate settings for a book to override your defaults. Turn it off to return to the defaults. |
+| **Aa** | Choose a face, size, spacing and page color. Advanced layout includes individual margins, paragraph spacing, indent, weight, alignment and hyphenation. Enable separate settings for a book to override your defaults. Turn it off to return to the defaults. |
 | **Aa → Download reading position** | [Transfer the current EPUB passage](platforms/web/README.md) to the Kindle simulator or the ESP32-S3 reader's microSD card. |
 | **Statistics** or **S** | See active time, turns and a seven-day summary for this book. Hidden tabs and open menus pause the timer. |
 | **Dictionary** or **D** | Choose matching StarDict `.ifo`, `.idx` and `.dict` files together. Switch among [up to four tab-local sets](platforms/web/README.md#look-up-words-in-local-dictionaries), pick a word and select **Look up**. |
@@ -258,6 +258,17 @@ files in its `fonts` subdirectory before launching. Command-line typography
 overrides apply to this run until you save them in Aa. Headless exports
 ignore stored typography and do not record reading activity.
 
+For finer control, override individual margins in pixels and try a heavier,
+justified page. The advanced command-line choices apply to this invocation,
+including other books opened from the directory.
+
+```sh
+cargo run --locked -- --profile x4-pro --margin-left 24 --margin-right 24 --margin-top 28 --margin-bottom 54 --paragraph-gap 6 --indent 12 --bold --hyphenate --justify examples/the-tide-clock.epub
+```
+
+The [daily X4 simulator](docs/simulator.md#try-the-x4-pro-daily-firmware-controls)
+also offers the cover grid, bookmarks, highlights and reading tap zones.
+
 ### Preview 1-bit text
 
 The desktop simulator defaults to antialiased Gray8. Pass
@@ -333,7 +344,7 @@ The reader wraps left-to-right text with one selected face at a time. Plain text
 breaks and blank lines and treats a tab as four spaces. Use one logical line
 per paragraph for reflow.
 
-Sinopia reads the text of reflowable EPUB 2 and 3 books with UTF-8 XHTML.
+Sinopia reads the text of reflowable EPUB 2 and 3 books with UTF-8 or byte-order-marked UTF-16 XHTML.
 Each XHTML document in the linear reading order counts as a chapter.
 Empty documents keep their number and are skipped during page turns.
 The menu uses EPUB navigation labels or chapter numbers until a chapter
@@ -342,7 +353,7 @@ The reader enlarges headings, separates paragraphs, shows list bullets and
 uses image descriptions when available. Run `python3 examples/build-epub.py`
 to rebuild the included three-chapter book.
 
-This version skips graphics, publisher styles, embedded fonts and interactive
+The reading page skips inline graphics, publisher styles, embedded fonts and interactive
 links. It does not support DRM, fixed layouts, complex script shaping or
 font fallback. Desktop reads selected ZIP entries from disk. The browser
 keeps the compressed archive in WASM memory. Both stream EPUB chapters

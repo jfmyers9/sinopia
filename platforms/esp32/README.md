@@ -351,21 +351,40 @@ round 24 build uses a short Power press for settings and a hold for sleep.
 to read or hold it for actions. Previous and Next below the list change
 pages. Tap Home at the top left to leave the shelf. Connected builds
 also offer [Browse OPDS books](x4-networking.md#download-books-from-bookorbit)
-on Home. The current book’s jacket uses its declared JPEG cover when
+on Home. The current book’s jacket uses its declared PNG or JPEG cover when
 it fits the [memory limits](../../docs/architecture.md#x4-pro-application).
 Other books use a monochrome illustration. Tap the reading totals for
 this book’s activity and the current session. Tap **Back** to return.
 Tap the jacket or **Continue reading**
 to go back. On startup, an available saved book reopens directly.
 
+**Library views.** Tap the heading in the middle of the top bar, or press
+Previous above the first book on page one. Choose **Show covers**, file
+order, **Favourites** or **Finished**. Hold a book or both page keys to
+change its marks. Choose **All books** to clear a collection. Returning
+from a book retains the view and sort order for this session. Sorted
+views and collections cover up to 128 paths and 24 KiB of path names.
+Use card order for larger libraries. Cover view decodes up to five jackets
+per page. A missing or oversized image gets a fallback.
+
 **While reading**, tap the left or right third to turn or swipe horizontally.
+**Home → Settings → Tap zones** can reverse the sides or make both advance.
+Swipes and page buttons keep their usual directions.
 Tap the center for the [reading menu](src/x4/menu.rs). Choose Contents,
 Home, Library, Text & layout, Reading tools, Frontlight, Sleep or Resume.
 The × closes the menu. On the page, top center opens tools and
 lower center opens Library. The separate pad below the page goes Home.
 [Try the same controls on your desktop](../../docs/simulator.md#try-the-x4-pro-daily-firmware-controls).
 
-**Reading footer.** The left number counts pages in this chapter at the
+**Bookmarks.** Tap page center → **Bookmarks → Add bookmark** to keep
+the current passage. For a highlight, choose **Highlight text**, tap
+the first and last words on this page, then **Save highlight**. With
+buttons, move by word and hold Next to select each endpoint. Open
+**Saved passages** to jump back or remove an entry. The 32 slots per
+book are shared by bookmarks and highlights. They stay on this card.
+
+**Reading footer.** Tap the footer for book progress, chapter shortcuts
+and Contents. The left number counts pages in this chapter at the
 current text size. For longer chapters, `p. N` shows the page until the
 total is known. The line and center percentage estimate how far the end
 of the page is through the book, weighted by chapter size. They do not
@@ -382,6 +401,10 @@ display accepts it and leaves the page-turn count alone.
 
 **Reading defaults.** Choose **Home → Settings → Reading defaults** for
 the font, size, margins, line gap and left or justified alignment.
+**Advanced layout** sets each edge separately, paragraph spacing, first-line
+indent, heavier strokes and optional hyphenation. The bottom margin
+always leaves room for the footer. Automatic word breaks use a conservative
+rule for lowercase ASCII words and can miss language-specific breaks.
 **Text & layout** in a book changes only that book. **Apply** keeps
 the passage. **Use reading defaults** clears the override, including
 an older per-book size. Press both page keys to switch rows, use either

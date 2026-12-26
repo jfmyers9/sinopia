@@ -1,6 +1,6 @@
 # Feature parity by platform
 
-**[Rounds 38–41](roadmap.md#rounds-3841--daily-reading-batch) in development.** The next combined device trial starts with round 37 USB font installation.
+**[Rounds 38–41](roadmap.md#rounds-3841--daily-reading-batch) passed [host and build checks](#rounds-3841-validation).** The [combined X4 trial](x4-batch.md) starts with round 37 USB font installation. The new build has not been flashed.
 
 **[Round 37 · USB font installation](usb.md) passed virtual serial testing.**
 The desktop command and X4 reader installed and selected Literata on a
@@ -91,6 +91,22 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+### Rounds 38–41 validation
+
+The full X4 app with code through `ea2c77d` is 3,439,664 bytes.
+The checksum, image hash, bundled font counts and offline app-slot
+replacement and restoration against matching backups passed. The host
+firmware tests passed in fast, connected and tailnet configurations.
+No device or live account was used.
+
+| Check | Evidence | Still open |
+| --- | --- | --- |
+| [Typography](../platforms/desktop/tests/advanced_layout.rs) | The desktop export and X4 editor matched every body pixel at 480 × 800 Mono1. X4 tests covered legacy defaults, cancel, reset and cold wake. Web passed 96 browser tests across both widths. | Panel quality with installed TTFs. Automatic hyphens use a lowercase ASCII heuristic. |
+| [Library views](../platforms/esp32/src/sdcard/library/tests.rs) | Both synthetic PNG and progressive JPEG grid thumbnails matched Home. Sorting, duplicate paths, cancelled scans, rename, removal and fallback passed. The Xtensa checks measured individual frames of 96 bytes for Home lookup, 144 for grid load, 2,336 for PNG and 29,344 for JPEG construction. | Full stack depth, card latency, real covers and PSRAM fragmentation. Large images can still fall back. |
+| [Reading tools](../platforms/esp32/tests/x4_passages.rs) | Touch and button selection, cancel, reflow, restart, jumps and removal after a refused refresh. Saved highlights and chapter jumps preserved the turn count. Three tap mappings have [device adapter tests](../platforms/esp32/tests/x4_tap_zones.rs). | Physical targeting and highlight contrast. Selection begins and ends on one page. |
+| [Sync](../tools/koreader/kosync/tests/protocol/seekable/manual/wrapped.rs) | 84 protocol tests including exact restore and send on wrapped and reordered fixtures. Ambiguous offsets and changed books stayed blocked. | Live KOReader and BookOrbit comparison on the book that showed “No matching passage”. |
+| [Repeated reading](../platforms/esp32/tests/x4_daily_soak.rs) | Release host test across ten boots, 30 cycles and 61 turns held 58,267 bytes in 33 allocations between cycles, peaked at 317,006 bytes and released all tracked allocations at drop. Native simulator window sleep and wake, virtual serial Literata, ESP32 and Kindle frame checks passed. | Counts include host Rust allocation requests, including codec headroom probes. They exclude stack, allocator overhead, other threads, panel and radio resources. Physical memory and power remain unmeasured. |
 
 ### Round 37 validation
 
@@ -723,8 +739,12 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | All four in daily firmware, host tested |
 | User-installed fonts | No | Yes | No | No | Daily firmware and daily simulator · up to four user TTFs in `/Sinopia/Fonts` |
 | [USB font installation](usb.md) | No | macOS/Linux sender | No | No | Reading defaults → Install via USB · virtual serial verified, physical trial pending |
-| Reading defaults and per-book reset | — | — | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
-| Justified paragraphs | — | — | — | — | Opt-in on the daily reader. Other hosts have not been evaluated for this row |
+| Reading defaults and per-book reset | Aa → book override | Basic Aa and optional book settings | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
+| Justified paragraphs | Aa | `--justify` | — | — | Optional in daily firmware |
+| Four margins, paragraph gap, indent, heavier text and automatic hyphens | Advanced layout | CLI per run | — | — | Advanced layout, defaults and overrides |
+| X4 cover grid, filename order and mark collections | — | — | — | — | Library heading, current session |
+| Local bookmarks and text highlights | — | — | Shared store tested, no UI | — | Center → Bookmarks, 32 entries per book |
+| Footer chapter shortcuts and configurable page tap zones | — | — | — | — | Tap footer or open Settings → Tap zones |
 | [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |
 
 ## What the checks establish

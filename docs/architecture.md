@@ -725,14 +725,30 @@ reading page is eligible for differential refresh on `x4-fast`.
 runs independently of panel I/O with one pending event and a requested
 6 KiB worker stack. Only the reader task owns the panel and touch bus.
 
-The portable EPUB reader retains a descriptor for optional JPEG cover
-art. It reads the payload only on request. On X4, the SD adapter uses
-`zune-jpeg` with default features disabled for grayscale decoding.
-The [thumbnail path](../platforms/esp32/src/x4/daily/cover.rs) accepts
-one baseline scan up to 192 KiB, 1,600 pixels per side and 1,280,000
-pixels overall. It averages source pixels and dithers into 144 × 224
-Mono1. Home and its cache share one immutable 4,032-byte thumbnail.
-The original, grayscale buffer and decoder are temporary. The X4 reader
+The portable EPUB reader locates JPEG and PNG artwork and reads the
+payload on demand. The ESP32 SD adapter owns the optional `png` and
+`zune-jpeg` dependencies. The base firmware and shared renderer need
+neither codec. The [thumbnail path](../platforms/esp32/src/x4/daily/cover.rs)
+caps input at 192 KiB, 1,600 pixels per side and 1,280,000 pixels total.
+PNG rows feed one grayscale plane. JPEG preflight checks sampling,
+coefficient storage and at most 16 scans, including progressive images.
+The output is dithered to 144 × 224 Mono1. Home and its cache share one
+immutable 4,032-byte thumbnail. The optional Library grid caches a single
+five-book window, at most 20,160 pixel bytes. A page loads synchronously,
+one decoder at a time. The next input can cancel a collection scan between
+batches of five publications. Sorting and collection discovery first
+read at most 128 EPUB paths with 24 KiB of names, rejecting overflow.
+The ordinary card-order list streams larger libraries.
+
+Shared layout works in normalized text bytes. The X4 editor saves
+independent margins, indent, spacing, weight and hyphenation in a
+versioned record and accepts the older defaults. The [selection code](../crates/sinopia-core/src/selection.rs)
+looks at one visible page at a time. The [device store](../crates/sinopia-device/src/annotations.rs)
+keeps up to 32 local entries per BookId with a 96-byte UTF-8 excerpt per
+entry. Reflow clips each chapter range to the current page. The manual
+sync protocol exchanges the reading position only.
+
+**Cover stack safety.** The original, grayscale buffer and decoder are temporary. The X4 reader
 has a 48 KiB task stack. Keep the decoder tables on the heap and finish
 construction before parsing the JPEG headers. On Xtensa, overlapping
 the constructor and nested Huffman parser frames can exhaust the stack.

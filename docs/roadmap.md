@@ -26,17 +26,40 @@ remains available for individual sessions.
 
 ## Rounds 38–41 · Daily reading batch
 
-Start from local main `4978b6c`. Integrate independent work in parallel.
-Use the same full X4 app and one later physical trial, including the
-round 37 USB installer. Development uses host fixtures and offline builds.
-The following ownership applies to this batch.
+Integrated from local main `4978b6c`. All nine workstreams used linked
+worktrees based on the shared plan in `b6f2e02`. The full app passed
+[host and offline build checks](parity.md#rounds-3841-validation).
+[One later device trial](x4-batch.md) includes the round 37 USB installer.
+The physical reader remains on round 36.
 
 | Round | Owner | Acceptance |
 | --- | --- | --- |
-| 38 · Typography | Reader Experience owns core text layout. Reading Statistics owns the X4 appearance editor, records, reflow and sync preference hooks. Integration owns core exports and desktop. | Compare layouts at matching geometry. Adjust margins, spacing, indent, weight, justification and hyphenation without moving the saved passage or breaking lookup. |
+| 38 · Typography | Reader Experience owns core text layout. Reading Statistics owns the X4 appearance editor, records, reflow and sync preference hooks. Web owns the browser adapter. Integration owns core exports and desktop. | Compare layouts at matching geometry. Adjust margins, spacing, indent, weight, justification and hyphenation without moving the saved passage or breaking lookup. |
 | 39 · Library | Hardware owns EPUB cover extraction and X4 thumbnails. Library owns SD browsing, grid, sorting and collections, including storage and shelf touch handling. | Decode bounded PNG and progressive JPEG covers, show fallbacks, preserve selection across view changes and reopen the right copy. |
-| 40 · Reading tools | Device typography (Kindle session) owns shared annotations and their filesystem records. Dictionaries owns configurable reading tap zones and their controls. Integration owns the daily overlays, dispatch, footer, progress, navigation and touch routing. | Save and revisit bookmarks and highlights, navigate by chapter, show progress and change tap zones without counting extra turns. |
+| 40 · Reading tools | Device typography (Kindle session) owns shared annotations and their filesystem records. Dictionaries owns configurable reading tap zones and their controls. Integration owns the daily overlays, shared selection and controls, dispatch, footer, progress, navigation and touch routing. | Save and revisit bookmarks and highlights, navigate by chapter, show progress and change tap zones without counting extra turns. |
 | 41 · Compatibility and stability | KOReader owns exact mapping and protocol fixtures. Networking owns broader EPUB ingestion in core package and XHTML modules. Integration owns repeated lifecycle checks, comparisons, manifests, full builds, documentation and handoff. | Exercise mismatched saves and additional EPUB structures. Reject ambiguous matches. Check combined memory use, interrupted writes, wake, layout and passage preservation. |
+
+### Rounds 38–41 results
+
+- **38 · Typography.** Shared Rust layout `52d5405`, X4 settings
+  `727a838` and `f60d6a3`, Web `e921f28` and Desktop `e1f7c3b` share
+  geometry, first-line indent, paragraph spacing, optional synthetic
+  bold, justification and conservative automatic hyphens. X4 and Web
+  retain defaults and overrides. Advanced desktop flags last one invocation.
+- **39 · Library.** `4a4fe27`, `2ccccb5`, `8be6a34` and `f71337a`
+  add PNG and progressive JPEG support, a five-item grid, filename
+  ordering and Favourites and Finished collections. `ea2c77d` polls five
+  files per batch, permits cancellation and remembers grid and sort during
+  the active session. Card order remains the default.
+- **40 · Reading tools.** `b84bc5e`, `3cc8a1d`, `8adbe33` and `ea2c77d`
+  add shared local annotation storage and word selection, X4 Bookmarks,
+  saved highlights, footer navigation and configurable reading tap zones.
+  Annotation sync and other hosts’ annotation screens remain future work.
+- **41 · Compatibility.** `a5d80c7`, `a029319` and `3a2a544` support
+  BOM-marked UTF-16 XML, more package variants and unambiguous
+  single-line-break normalization in exact KOReader mappings. Changed
+  editions and ambiguous passages remain blocked. The previously reported
+  unmatched EPUB still needs a real comparison.
 
 ## Round 37 · USB device management
 

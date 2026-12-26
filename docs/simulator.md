@@ -23,8 +23,14 @@ In **Library**, tap a row to read or long-press it for **Book actions**.
 Choose **Back** to keep the same row highlighted. Use **Previous** and
 **Next** to change pages. The page number between them is a label.
 
-Try **Home → Settings → Reading defaults**. Change alignment or margins
-and apply. Open **Text & layout** in the book for an override, then
+Tap the Library heading for **Show covers**, file order or a collection.
+In a book, tap the page center → **Bookmarks → Highlight text**. Tap two
+words, then **Save highlight**. Turn a page and return via **Bookmarks →
+Saved passages**. Tap the footer for chapter shortcuts. To reverse the
+left and right edge taps, use **Home → Settings → Tap zones**.
+
+Try **Home → Settings → Reading defaults → Advanced layout**. Change
+paragraph spacing or an individual margin and apply. Open **Text & layout** in the book for an override, then
 **Use reading defaults** to reset it. To try a custom font, put a
 standalone TTF in the virtual card’s `Sinopia/Fonts/` and restart the simulator.
 
