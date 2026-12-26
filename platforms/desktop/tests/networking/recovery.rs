@@ -92,7 +92,7 @@ fn check_original(root: &Path, id: BookId) {
     assert!(positions.eq([record]));
 }
 
-fn check_shelf(shelf: &EpubShelf<5>, books: &Path, id: BookId, published: bool) {
+fn check_shelf<const N: usize>(shelf: &EpubShelf<N>, books: &Path, id: BookId, published: bool) {
     assert!(!shelf.has_next_page());
     assert_eq!(shelf.books().len(), if published { 2 } else { 1 });
     let current = shelf.selected().unwrap();
