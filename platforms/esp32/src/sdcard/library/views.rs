@@ -410,7 +410,7 @@ impl Browser {
                 return Ok(());
             };
             match index {
-                0..=2 => return self.change_layout(Layout::ALL[index], card, current),
+                0..=2 => return self.change_layout(Layout::ALL[index], card, current, || Ok(())),
                 3..=5 => {
                     order = [Order::Card, Order::Ascending, Order::Descending][index - 3];
                     keep = true;
@@ -461,9 +461,10 @@ impl Browser {
         layout: Layout,
         card: &Card<'_>,
         current: Current<'_>,
+        before_install: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
         if self.layout == layout {
-            return Ok(());
+            return before_install();
         }
         let focus = self
             .shelf
@@ -479,6 +480,9 @@ impl Browser {
             self.views.collection.as_ref(),
             focus,
         )?;
+        // A Settings action above a hidden shelf can fail to persist.
+        // Do not abandon its old cursor or pixels before the write succeeds.
+        before_install()?;
         self.shelf = Some(shelf);
         self.layout = layout;
         self.grid = (layout != Layout::Compact).then(super::grid::Grid::default);
