@@ -22,7 +22,7 @@ pub(super) enum Selection {
     Invalid(&'static str),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Media {
     Jpeg,
     Png,
@@ -110,31 +110,44 @@ impl Selection {
         };
         let mut wrapper = None;
         let image = match item.3 {
-            Media::Jpeg => path(&item.1)?,
-            Media::Png => return Err("png"),
+            Media::Jpeg | Media::Png => item,
             Media::Other => return Err("encoding"),
             Media::Wrapper => {
                 // Keep at most one extra descriptor. The wrapper must
                 // explicitly reference this exact manifest entry on read.
-                let mut jpegs = items.iter().filter(|i| i.3 == Media::Jpeg);
-                let jpeg = jpegs.next().ok_or("wrapper")?;
-                if jpegs.next().is_some() {
+                // Preserve existing JPEG wrappers even if the EPUB has
+                // unrelated PNGs. Never guess between multiple candidates.
+                let kind = if items.iter().any(|i| i.3 == Media::Jpeg) {
+                    Media::Jpeg
+                } else {
+                    Media::Png
+                };
+                let mut images = items.iter().filter(|i| i.3 == kind);
+                let image = images.next().ok_or("wrapper")?;
+                if images.next().is_some() {
                     return Err("wrapper");
                 }
                 wrapper = Some(path(&item.1)?);
-                path(&jpeg.1)?
+                image
             }
         };
+        let media = image.3;
+        let image = path(&image.1)?;
         if spine.contains(&image) || wrapper.as_ref() == Some(&image) {
             return Err("metadata");
         }
-        Ok(Paths { image, wrapper })
+        Ok(Paths {
+            image,
+            wrapper,
+            media,
+        })
     }
 }
 
 #[derive(Debug)]
 pub(super) struct Paths {
     image: String,
+    media: Media,
     wrapper: Option<String>,
 }
 
@@ -158,9 +171,9 @@ impl Paths {
             pair.try_reserve_exact(2).map_err(|_| "memory")?;
             pair.push((doc, body));
             pair.push((self.image, image));
-            Ok(Cover::Wrapped(pair))
+            Ok(Cover::Wrapped(pair, self.media))
         } else {
-            Ok(Cover::Direct(image))
+            Ok(Cover::Direct(image, self.media))
         }
     }
 }
@@ -176,15 +189,26 @@ fn reason(error: EpubError) -> &'static str {
 // Direct images retain only the original resource descriptor. A wrapped
 // cover keeps the two paths for checking the local reference on demand.
 pub(super) enum Cover {
-    Direct(Resource),
-    Wrapped(Vec<(String, Resource)>),
+    Direct(Resource, Media),
+    Wrapped(Vec<(String, Resource)>, Media),
 }
 
 impl Cover {
-    pub(super) fn read(&self, source: &PayloadRead<'_>, limit: usize) -> Art<Vec<u8>> {
+    pub(super) fn read(
+        &self,
+        source: &PayloadRead<'_>,
+        limit: usize,
+        allow_png: bool,
+    ) -> Art<Vec<u8>> {
+        let media = match self {
+            Self::Direct(_, kind) | Self::Wrapped(_, kind) => *kind,
+        };
+        if media == Media::Png && !allow_png {
+            return Err("png");
+        }
         let entry = match self {
-            Self::Direct(image) => image,
-            Self::Wrapped(pair) => {
+            Self::Direct(image, _) => image,
+            Self::Wrapped(pair, _) => {
                 let [(doc, body), (expected, image)] = pair.as_slice() else {
                     return Err("wrapper");
                 };
@@ -218,9 +242,16 @@ impl Cover {
         };
         let bytes = read(entry, source, limit)?;
         if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            return Err("png");
+            return if media == Media::Png {
+                Ok(bytes)
+            } else {
+                Err("png")
+            };
         }
-        if !bytes.starts_with(&[0xff, 0xd8, 0xff]) || !bytes.ends_with(&[0xff, 0xd9]) {
+        if media != Media::Jpeg
+            || !bytes.starts_with(&[0xff, 0xd8, 0xff])
+            || !bytes.ends_with(&[0xff, 0xd9])
+        {
             return Err("encoding");
         }
         Ok(bytes)
