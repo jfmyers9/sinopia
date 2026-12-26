@@ -111,7 +111,8 @@ fn gauge_updates_on_turn_and_settings_without_extra_paints_or_saves() {
     let mut panel = Panel::default();
     let mut reader = Reader::open(&card.0, &mut gauge).unwrap();
     reader.start(&mut panel).unwrap();
-    for key in [tap(128, 646), tap(240, 130)] {
+    let select = Input::Reader(Event::Button(Button::Middle));
+    for key in [select, select] {
         reader.step(&mut panel, key, &mut gauge).unwrap();
     }
     assert!(reader.reading());

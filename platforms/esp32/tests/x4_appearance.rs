@@ -69,15 +69,15 @@ fn installed_face_and_overrides_follow_the_passage_after_restart() {
     fs::write(fonts.join("Reader.ttf"), ttf).unwrap();
     let mut panel = Panel::default();
     let mut reader = boot(root, &mut panel);
-    let home = tap(346, 650);
-    let defaults = tap(240, 230);
+    let home = tap(388, 714);
+    let defaults = tap(240, 126);
     let apply = tap(240, 496);
     let footer_edge = tap(450, 770);
     let face = tap(370, 352);
     let align = tap(370, 256);
     let margin = tap(370, 400);
     let book = tap(240, 276);
-    let resume = tap(240, 520);
+    let resume = tap(240, 432);
     // No book is needed to set the global style.
     for input in [
         home,
