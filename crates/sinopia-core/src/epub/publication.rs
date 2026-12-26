@@ -814,6 +814,11 @@ mod streaming_tests {
         xml.push_str("<hr/>");
         xml.push_str("<blockquote>");
         for i in 0..160 {
+            if i % 4 == 0 {
+                xml.push_str(
+                    "<p style='text-align:right'>Tide <sup>2</sup> and H<sub>2</sub>O.</p>",
+                );
+            }
             write!(
                 xml,
                 "<p>Quoted <em>italic {i}</em> and <strong>bold {i}</strong> passage crossing cache blocks.</p>"
