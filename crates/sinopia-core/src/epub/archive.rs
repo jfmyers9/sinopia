@@ -2,7 +2,7 @@ use super::{
     EpubError, EpubLimits, Result,
     inflate::{BLOCK, EntryReader},
     limits::Budget,
-    xml::{Event, Fragments},
+    xml::{Event, Fragments, XmlBytes},
 };
 use crate::ReadAt;
 use alloc::{
@@ -149,12 +149,13 @@ impl<'a, R: ReadAt<Error: core::fmt::Display>> Files<'a, R> {
     // Only the short mimetype and the eager compatibility API collect bytes.
     pub fn read(&mut self, name: &str, limit: usize) -> Result<String> {
         let mut output = Vec::new();
-        self.blocks(name, limit, |bytes, _| {
-            output
-                .try_reserve(bytes.len())
-                .map_err(|_| EpubError::Limit)?;
-            output.extend_from_slice(bytes);
-            Ok(())
+        let mut encoding = if name == "mimetype" {
+            XmlBytes::Utf8
+        } else {
+            XmlBytes::default()
+        };
+        self.blocks(name, limit, |bytes, done| {
+            encoding.append(bytes, done, &mut output)
         })?;
         String::from_utf8(output).map_err(|_| EpubError::Encoding)
     }

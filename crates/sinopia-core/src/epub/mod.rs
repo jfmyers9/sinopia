@@ -1,6 +1,8 @@
 //! Text-first reflow for EPUB 2/3, independent of filesystems and browser APIs.
 mod archive;
 mod blocks;
+#[cfg(test)]
+mod compatibility;
 mod cover;
 mod inflate;
 mod limits;
@@ -53,7 +55,7 @@ impl fmt::Display for EpubError {
             Self::Archive => "Invalid or damaged EPUB archive",
             Self::Compression => "Unsupported EPUB compression method",
             Self::Encrypted => "Encrypted EPUB content is unsupported",
-            Self::Encoding => "EPUB documents must use UTF-8",
+            Self::Encoding => "EPUB XML must use UTF-8 or UTF-16 with a byte-order mark",
             Self::Missing(name) => return write!(f, "Missing EPUB entry {name}"),
             Self::Path => "Invalid EPUB resource path",
             Self::Limit => "EPUB exceeds the reader's size or complexity limits",
@@ -160,9 +162,9 @@ impl Epub {
                 && tag.name == "rootfile"
                 && tag.parent == "rootfiles"
                 && path.is_none()
-                && tag
-                    .attr("media-type")
-                    .is_none_or(|t| t == "application/oebps-package+xml")
+                && tag.attr("media-type").is_none_or(|t| {
+                    media_type(t).eq_ignore_ascii_case("application/oebps-package+xml")
+                })
             {
                 path = Some(resolve(
                     "",
@@ -276,7 +278,10 @@ impl Epub {
                         let id = tag.attr("id").ok_or(EpubError::Package)?;
                         let href = tag.attr("href").ok_or(EpubError::Package)?;
                         let media = tag.attr("media-type");
-                        let xhtml = matches!(media, Some("application/xhtml+xml" | "text/html"));
+                        let xhtml = media.map(media_type).is_some_and(|mime| {
+                            mime.eq_ignore_ascii_case("application/xhtml+xml")
+                                || mime.eq_ignore_ascii_case("text/html")
+                        });
                         let art = cover::Media::parse(media, xhtml);
                         let has = |key| {
                             tag.attr("properties")
@@ -353,6 +358,15 @@ impl Epub {
         );
         Ok(spine)
     }
+}
+
+// Producers sometimes include a charset in OPF media types. Compare only
+// the full type/subtype. Each XML resource still determines its own encoding.
+fn media_type(value: &str) -> &str {
+    value
+        .split_once(';')
+        .map_or(value, |(mime, _)| mime)
+        .trim_ascii()
 }
 
 // Resolve local IRIs relative to the package without opening external URLs.
