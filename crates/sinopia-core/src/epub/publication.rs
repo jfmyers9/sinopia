@@ -180,6 +180,14 @@ impl<'a> Publication<'a> {
         Ok(Some(window.section))
     }
 
+    // Searching must yield even when the first block has no visible text.
+    // Do not touch the reader's recent section, empty flags or block cache.
+    pub(crate) fn search_window(&self, index: usize) -> Result<Window> {
+        let item = self.spine.get(index).ok_or(EpubError::Chapter)?;
+        let input = EntryReader::new(&item.resource, self.limits.chapter_bytes)?;
+        Ok(Window::start(index, "", input))
+    }
+
     pub(crate) fn window(&self, index: usize) -> Result<Option<Window>> {
         let item = self.spine.get(index).ok_or(EpubError::Chapter)?;
         if item.empty.get() {

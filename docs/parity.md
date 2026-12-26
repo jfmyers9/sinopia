@@ -765,11 +765,12 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | All four in daily firmware, host tested |
 | User-installed fonts | No | Yes | No | No | Daily firmware and daily simulator · up to four user TTFs in `/Sinopia/Fonts` |
 | [USB font installation](usb.md) | No | macOS/Linux sender | No | No | Reading defaults → Install via USB · virtual serial verified, physical trial pending |
-| Reading defaults and per-book reset | Aa → book override | Basic Aa and optional book settings | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
-| Justified paragraphs | Aa | `--justify` | — | — | Optional in daily firmware |
-| Four margins, paragraph gap, indent, heavier text and automatic hyphens | Advanced layout | CLI per run | — | — | Advanced layout, defaults and overrides |
+| Reading defaults and per-book reset | Aa → book override | L → This book or Use reading defaults | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
+| Justified paragraphs | Aa | L → Alignment or `--justify` | — | — | Optional in daily firmware |
+| Four margins, paragraph gap, indent, heavier text and automatic hyphens | Advanced layout | L → Advanced Typography or CLI | — | — | Advanced layout, defaults and overrides |
 | X4 cover grid, filename order and mark collections | — | — | — | — | Library heading, grid and order survive wake, collection resets on fresh open |
-| Local bookmarks and text highlights | — | — | Shared store tested, no UI | — | Center → Bookmarks, 32 entries per book |
+| Find in book and jump history | — | / to find, [ and ] for history | — | — | — |
+| Local bookmarks and text highlights | — | B, M and H · drag or V to select and copy | Shared store tested, no UI | — | Center → Bookmarks, 32 entries per book |
 | Footer chapter shortcuts and configurable page tap zones | — | — | — | — | Tap footer or open Settings → Tap zones |
 | [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |
 

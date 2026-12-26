@@ -1,13 +1,15 @@
 //! Desktop adapter for the shared reading session. Exports bypass this view.
+mod marks;
 pub mod statistics;
 mod summary;
 #[cfg(test)]
 mod sync_tests;
+mod tools;
 use summary::Summary;
 
 use crate::{
     DEFAULT_FONT,
-    window::{Shortcut, WindowView},
+    window::{ReaderAction, ReaderTools, Shortcut, WindowView},
 };
 use sinopia_core::dictionary::{DictionaryOverlay, LookupError, StarDict};
 use sinopia_core::toc::{TocAction, TocOverlay};
@@ -277,6 +279,9 @@ impl<F: FnMut(ReadingEvent)> EventSink for F {
 }
 
 pub struct ReadingView<'a, S, F> {
+    tools: tools::Tools,
+    typography: Option<&'a crate::typography::Typography>,
+    advanced: Option<crate::typography::Advanced<'a>>,
     screen: ReaderScreen<'a>,
     default_size: u16,
     store: Option<S>,
@@ -312,6 +317,9 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             }
         }
         let mut view = Self {
+            tools: tools::Tools::new(None, &screen),
+            typography: None,
+            advanced: None,
             screen,
             default_size: DEFAULT_ZOOM_SIZE,
             store,
@@ -330,6 +338,23 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             view.save();
         }
         Ok(view)
+    }
+
+    pub fn with_typography(mut self, typography: &'a crate::typography::Typography) -> Self {
+        self.typography = Some(typography);
+        self.tools = tools::Tools::new(
+            progress_dirs().as_ref().map(|(root, _)| root.as_path()),
+            &self.screen,
+        );
+        self.tools.refresh(&mut self.screen);
+        self.with_default_size(typography.default_size())
+    }
+
+    fn advanced_changed(&mut self, change: Change) -> Change {
+        if matches!(change, Change::Closed | Change::Reflow) {
+            self.advanced = None;
+        }
+        self.overlay_changed(change)
     }
 
     pub fn with_default_size(mut self, size: u16) -> Self {
@@ -395,6 +420,9 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
     }
 
     fn apply(&mut self, change: Change, effects: Effects) -> Change {
+        if matches!(change, Change::Turned | Change::Reflow) {
+            self.tools.clear(&mut self.screen);
+        }
         for cause in effects.events.into_iter().flatten() {
             self.emit(cause);
         }
@@ -416,8 +444,10 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
     }
 
     fn jump_to_chapter(&mut self, index: usize) -> Change {
+        let previous = self.screen.anchor();
         match self.screen.jump_to_chapter(index) {
             Ok(true) => {
+                self.tools.record(previous, &mut self.screen);
                 // Emit Jump and save position while still hidden so overlay
                 // time is excluded, then emit Shown to resume the reading clock.
                 let jump = self.session.jumped();
@@ -541,11 +571,34 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
         })
     }
 
+    fn reader_tools(&self) -> ReaderTools {
+        let mut status = self.tools.status(&self.screen);
+        if self.advanced.is_some() {
+            status.title = Some("Advanced Typography");
+        }
+        status
+    }
+
+    fn search_focused(&self) -> bool {
+        self.tools.editing()
+    }
+
+    fn search_key(&mut self, key: &winit::keyboard::Key, frame: &Frame) -> Change {
+        self.find_input(key, frame)
+    }
+
+    fn advance(&mut self) -> bool {
+        self.tools.advance(self.screen.reader())
+    }
+
     fn shortcut(&mut self, key: Shortcut, frame: &Frame) -> Change {
         if !self.session.accepts_input() {
             return Change::None;
         }
         match key {
+            Shortcut::Reader(action) => self.reader_action(action, frame),
+            Shortcut::Search => self.reader_action(ReaderAction::Find, frame),
+            Shortcut::Filter => self.reader_action(ReaderAction::Select, frame),
             Shortcut::Statistics => self.toggle_statistics(),
             Shortcut::Contents if self.toc.is_open() => {
                 let change = self.toc.close();
@@ -603,7 +656,9 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn menu_open(&self) -> bool {
-        self.summary.is_some()
+        self.tools.open()
+            || self.advanced.is_some()
+            || self.summary.is_some()
             || self.screen.menu_open()
             || self.overlay.is_open()
             || self.toc.is_open()
@@ -612,6 +667,18 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
         if self.started.is_none() || !self.session.accepts_input() || self.session.occluded() {
             return Change::None;
+        }
+        if self.tools.open() {
+            return self.tool_touch(gesture, frame);
+        }
+        if let Some(panel) = &mut self.advanced {
+            let change = panel.touch(gesture, &mut self.screen, frame);
+            return self.advanced_changed(change);
+        }
+        if !self.menu_open() && matches!(gesture, Gesture::Tap(..)) && self.reader_tools().selection
+        {
+            self.tools.clear(&mut self.screen);
+            return Change::Redraw;
         }
         // A modal consumes even a missed row or an unsupported gesture.
         let command = if self.toc.is_open() {
@@ -665,6 +732,18 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
         if !self.session.accepts_input() {
             return Change::None;
+        }
+        if self.tools.open() {
+            return self.tool_command(command, frame);
+        }
+        if let Some(panel) = &mut self.advanced {
+            let change = panel.command(command, &mut self.screen, frame);
+            return self.advanced_changed(change);
+        }
+        if !self.menu_open()
+            && let Some(change) = self.selection_command(command, frame)
+        {
+            return change;
         }
         if let Some(summary) = &mut self.summary {
             if matches!(command, Command::Select | Command::Back) {
@@ -727,7 +806,10 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
             return false;
         }
         match self.screen.restore(position) {
-            Ok(true) => true,
+            Ok(true) => {
+                self.tools.clear(&mut self.screen);
+                true
+            }
             Ok(false) => false,
             Err(error) => {
                 eprintln!("sinopia: could not restore synced position: {error}");
@@ -740,6 +822,7 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
         let old_page_start = self.screen.reader().page_range().start;
         match self.screen.resize(frame, scale_percent) {
             Ok(true) => {
+                self.tools.clear(&mut self.screen);
                 self.overlay
                     .remap_after_reflow(old_page_start, self.screen.reader());
                 let effects = self.session.resized();
@@ -760,6 +843,10 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn draw(&self, frame: &mut Frame) {
+        if self.tools.open() {
+            self.tools.draw(frame, self.screen.scale_percent());
+            return;
+        }
         match self.toc.draw(self.screen.reader(), frame, DEFAULT_FONT) {
             Ok(true) => return,
             Ok(false) => {}
@@ -772,6 +859,10 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
         }
         if let Err(error) = self.screen.render(frame, DEFAULT_FONT) {
             eprintln!("sinopia: could not draw menu: {error}");
+        }
+        if let Some(panel) = &self.advanced {
+            panel.draw(frame);
+            return;
         }
         if let Some(summary) = &self.summary
             && let Err(error) = summary.draw(frame)
@@ -1113,6 +1204,200 @@ mod tests {
             TestSink::default(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn find_and_history_save_jumps_only_and_cancel_preserves_the_passage() {
+        use crate::window::handle_key;
+        use winit::keyboard::{Key, NamedKey};
+        let mut frame = Frame::new(480, 800, 384_000).unwrap();
+        let epub = include_bytes!("../tests/fixtures/the-tide-clock.epub");
+        let book = Publication::open(&epub[..]).unwrap();
+        let reader =
+            TextReader::from_publication(book.into(), 0, DEFAULT_FONT, &frame, TextStyle::new(24))
+                .unwrap();
+        let mut view = ReadingView::new(
+            ReaderScreen::new(reader, DEFAULT_FONT, 24),
+            Some(Writes::default()),
+            false,
+            None,
+            TestSink::default(),
+        )
+        .unwrap();
+        let origin = view.screen.anchor();
+        view.lifecycle(Cause::Open);
+        for cancel in [true, false] {
+            assert_eq!(
+                handle_key(&mut view, &Key::Character("/".into()), &frame),
+                Change::Opened
+            );
+            assert!(view.search_focused());
+            handle_key(&mut view, &Key::Character("BUOY".into()), &frame);
+            if cancel {
+                assert_eq!(
+                    handle_key(&mut view, &Key::Named(NamedKey::Escape), &frame),
+                    Change::Closed
+                );
+                assert!(!view.advance());
+            }
+            assert_eq!(view.screen.anchor(), origin);
+            assert!(view.store.as_ref().unwrap().0.is_empty());
+        }
+        while view.advance() {}
+        assert!(view.reader_tools().matches);
+        view.draw(&mut frame);
+        assert_eq!(
+            handle_key(&mut view, &Key::Named(NamedKey::Enter), &frame),
+            Change::Closed
+        );
+        let hit = view.screen.anchor();
+        assert_ne!(origin.chapter, hit.chapter);
+        assert!(!view.menu_open());
+        assert_eq!(view.store.as_ref().unwrap().0, [hit]);
+        assert_eq!(
+            view.events.log.iter().map(|e| e.cause).collect::<Vec<_>>(),
+            [
+                Cause::Open,
+                Cause::Hidden,
+                Cause::Shown,
+                Cause::Hidden,
+                Cause::Jump,
+                Cause::Shown
+            ]
+        );
+        assert_eq!(
+            handle_key(&mut view, &Key::Character("[".into()), &frame),
+            Change::Redraw
+        );
+        assert_eq!(view.screen.anchor(), origin);
+        assert!(view.reader_tools().next);
+        handle_key(&mut view, &Key::Character("]".into()), &frame);
+        assert_eq!(view.screen.anchor(), hit);
+        assert_eq!(view.store.as_ref().unwrap().0, [hit, origin, hit]);
+        handle_key(&mut view, &Key::Character("g".into()), &frame);
+        assert_ne!(view.screen.anchor(), hit);
+        assert!(
+            view.events
+                .log
+                .iter()
+                .skip(6)
+                .all(|e| e.cause == Cause::Jump)
+        );
+    }
+
+    #[test]
+    fn mark_shortcuts_selection_reopen_and_confirmed_removal_do_not_turn_pages() {
+        use crate::window::{handle_key, handle_key_with_modifiers};
+        use winit::keyboard::{Key, ModifiersState, NamedKey};
+        let root = tempfile::tempdir().unwrap();
+        let mut frame = Frame::new(480, 800, 384_000).unwrap();
+        let mut view = trace_view(&frame, false);
+        let origin = view.screen.anchor();
+        view.tools = tools::Tools::new(Some(root.path()), &view.screen);
+        view.lifecycle(Cause::Open);
+        let press = |view: &mut ReadingView<'_, Writes, TestSink>, ch: &str, frame: &Frame| {
+            handle_key(view, &Key::Character(ch.into()), frame)
+        };
+        press(&mut view, "b", &frame);
+        assert!(view.reader_tools().bookmarked);
+        press(&mut view, "v", &frame);
+        handle_key_with_modifiers(
+            &mut view,
+            &Key::Named(NamedKey::ArrowRight),
+            ModifiersState::SHIFT,
+            &frame,
+        );
+        assert!(view.reader_tools().selection);
+        press(&mut view, "h", &frame);
+        assert!(!view.reader_tools().selection);
+        view.tools = tools::Tools::new(Some(root.path()), &view.screen);
+        assert!(view.reader_tools().bookmarked);
+        assert_eq!(press(&mut view, "m", &frame), Change::Opened);
+        view.draw(&mut frame);
+        // The highlight at byte zero sorts before the bookmark at byte 12.
+        view.command(Command::Down, &frame);
+        handle_key(&mut view, &Key::Named(NamedKey::Delete), &frame);
+        assert_eq!(view.reader_tools().title, Some("Remove Saved Passage"));
+        view.command(Command::Back, &frame);
+        assert!(view.reader_tools().bookmarked);
+        handle_key(&mut view, &Key::Named(NamedKey::Backspace), &frame);
+        view.command(Command::Select, &frame);
+        assert!(!view.reader_tools().bookmarked);
+        assert_eq!(view.screen.anchor(), origin);
+        assert!(view.store.as_ref().unwrap().0.is_empty());
+        assert_eq!(view.command(Command::Select, &frame), Change::Closed);
+        assert_eq!(view.screen.anchor().byte_offset, 0);
+        assert_eq!(view.store.as_ref().unwrap().0, [view.screen.anchor()]);
+        assert_eq!(
+            view.events.log.iter().map(|e| e.cause).collect::<Vec<_>>(),
+            [Cause::Open, Cause::Hidden, Cause::Jump, Cause::Shown]
+        );
+    }
+
+    #[test]
+    fn advanced_layout_applies_once_without_a_progress_write() {
+        use crate::typography::{Overrides, Typography};
+        let root = tempfile::tempdir().unwrap();
+        let mut frame = Frame::new(480, 800, 384_000).unwrap();
+        let types = Typography::load(
+            &frame,
+            24,
+            Overrides::default(),
+            Some(root.path().to_owned()),
+        )
+        .unwrap();
+        let (font, style) = types.layout();
+        let text = include_str!("../tests/fixtures/the-tide-clock.txt");
+        let reader = types
+            .configure(TextReader::new(text, font, &frame, style).unwrap())
+            .unwrap();
+        let mut screen = types.screen(reader);
+        let origin = ReadingPosition {
+            chapter: None,
+            byte_offset: 345,
+        };
+        assert!(screen.restore(origin).unwrap());
+        let mut view = ReadingView::new(
+            screen,
+            Some(Writes::default()),
+            false,
+            None,
+            TestSink::default(),
+        )
+        .unwrap()
+        .with_typography(&types);
+        view.lifecycle(Cause::Open);
+        for cancel in [true, false] {
+            assert_eq!(
+                view.shortcut(Shortcut::Reader(ReaderAction::Advanced), &frame),
+                Change::Opened
+            );
+            assert!(view.menu_open());
+            view.command(Command::Down, &frame);
+            view.command(Command::Right, &frame);
+            view.draw(&mut frame);
+            if cancel {
+                assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+                assert!(!root.path().join("layout-v1").exists());
+            } else {
+                assert_eq!(view.command(Command::Select, &frame), Change::Reflow);
+                assert!(root.path().join("layout-v1").is_file());
+            }
+            assert!(!view.menu_open());
+            assert_eq!(view.screen.anchor(), origin);
+            assert!(view.store.as_ref().unwrap().0.is_empty());
+        }
+        assert_eq!(
+            view.events.log.iter().map(|e| e.cause).collect::<Vec<_>>(),
+            [
+                Cause::Open,
+                Cause::Hidden,
+                Cause::Shown,
+                Cause::Hidden,
+                Cause::Reflow,
+                Cause::Shown
+            ]
+        );
     }
 
     #[test]

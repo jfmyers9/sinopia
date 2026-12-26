@@ -38,7 +38,9 @@ pub use calibration::Card;
 pub use epub::{Chapter, Epub, EpubError, EpubLimits, Publication, Section, SpineItem};
 pub use frame::{Frame, FrameError, PixelFormat};
 pub use position::{BookId, ProgressStore, ReadingPosition};
-pub use text::{FontFamily, ReadingProgress, TextError, TextReader, TextStyle};
+pub use text::{
+    FontFamily, ReadingProgress, Search, SearchError, SearchHit, TextError, TextReader, TextStyle,
+};
 /// Random-access book input. Byte slices already implement this contract.
 pub use tinyzip::Reader as ReadAt;
 

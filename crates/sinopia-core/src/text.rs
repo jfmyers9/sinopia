@@ -8,10 +8,12 @@ use crate::{
 mod breaks;
 mod layout;
 mod pages;
+mod search;
 use ab_glyph::{Font, FontRef, GlyphId, PxScaleFont, ScaleFont, point};
 use alloc::{borrow::Cow, boxed::Box, rc::Rc, vec::Vec};
 use core::{cell::OnceCell, fmt, ops::Range};
 use pages::Pages;
+pub use search::{Search, SearchError, SearchHit};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -463,7 +465,13 @@ impl<'a> TextReader<'a> {
         style: TextStyle,
         anchor: ReadingPosition,
     ) -> Result<bool, EpubError> {
-        self.reflow(fonts, (frame.width(), frame.height()), style, anchor)
+        self.reflow(
+            fonts,
+            (frame.width(), frame.height()),
+            style,
+            anchor,
+            self.metrics.options,
+        )
     }
 
     /// Apply a book's preferred style before the host restores progress.
@@ -482,7 +490,33 @@ impl<'a> TextReader<'a> {
         fonts: FontFamily<'a>,
         style: TextStyle,
     ) -> Result<bool, EpubError> {
-        self.reflow(fonts, self.metrics.panel, style, self.position())
+        self.reflow(
+            fonts,
+            self.metrics.panel,
+            style,
+            self.position(),
+            self.metrics.options,
+        )
+    }
+
+    /// Commit geometry, face and advanced layout together. With no new frame,
+    /// retain the active viewport. A failed restore leaves the reader intact.
+    pub fn try_relayout(
+        &mut self,
+        font_bytes: &'a [u8],
+        frame: Option<&Frame>,
+        style: TextStyle,
+        options: LayoutOptions,
+        anchor: ReadingPosition,
+    ) -> Result<bool, EpubError> {
+        let panel = frame.map_or(self.metrics.panel, |frame| (frame.width(), frame.height()));
+        self.reflow(
+            FontFamily::regular(font_bytes),
+            panel,
+            style,
+            anchor,
+            options,
+        )
     }
 
     fn reflow(
@@ -491,6 +525,7 @@ impl<'a> TextReader<'a> {
         panel: (usize, usize),
         style: TextStyle,
         anchor: ReadingPosition,
+        options: LayoutOptions,
     ) -> Result<bool, EpubError> {
         let bottom_inset = u16::try_from(self.metrics.bottom_inset).unwrap_or(u16::MAX);
         if let Source::Stream(book, pages) = &self.source {
@@ -502,7 +537,7 @@ impl<'a> TextReader<'a> {
                 panel,
                 style,
                 bottom_inset,
-                self.metrics.options,
+                options,
             )?;
             if !next.try_restore_position(anchor)? {
                 return Ok(false);
@@ -524,7 +559,7 @@ impl<'a> TextReader<'a> {
             self.metrics.first_inset as u16,
             bottom_inset,
             matches!(self.source, Source::Epub(_)),
-            self.metrics.options,
+            options,
         )
         .map_err(EpubError::Layout)?;
         self.page_ends.clear();
@@ -1774,6 +1809,7 @@ pub(crate) fn line_len(font: &Typeface<'_>, text: &str, width: f32) -> usize {
 mod tests {
     mod justification;
     mod options;
+    mod search;
     use super::*;
     const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
 

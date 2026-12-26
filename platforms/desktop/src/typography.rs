@@ -1,18 +1,30 @@
 //! Desktop fonts and global or per-book reading preferences. Keep one Typography
 //! alive across book opens. Readers borrow its font bytes, never a file handle.
 use crate::{DEFAULT_FONT, Result};
+#[cfg(feature = "window")]
+use sinopia_core::BookId;
 use sinopia_core::{
-    BookId, Frame, TextReader, TextStyle,
+    Frame, TextReader, TextStyle,
     controls::{TypeCatalog, TypeSettings, scale_style},
 };
+#[cfg(feature = "window")]
+use std::{cell::RefCell, collections::BTreeMap};
 use std::{
-    cell::{Cell, OnceCell, RefCell},
-    collections::BTreeMap,
+    cell::{Cell, OnceCell},
     env,
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
+
+#[cfg(feature = "window")]
+mod layout;
+#[cfg(feature = "window")]
+use layout::Layout;
+#[cfg(feature = "window")]
+mod advanced;
+#[cfg(feature = "window")]
+pub use advanced::Advanced;
 
 const FILE: &str = "typography-v1";
 const MAX_SETTINGS: usize = 8192;
@@ -65,6 +77,8 @@ pub struct Overrides {
     pub per_book: bool,
     pub layout: sinopia_core::LayoutOptions,
     pub justify: bool,
+    pub paragraph_gap_set: bool,
+    pub indent_set: bool,
     /// Bundled face selected by --typeface (0 Serif, 1 Sans).
     pub builtin: Option<usize>,
     pub font: Option<PathBuf>,
@@ -77,6 +91,8 @@ impl Overrides {
     pub fn any(&self) -> bool {
         self.per_book
             || self.justify
+            || self.paragraph_gap_set
+            || self.indent_set
             || self.layout != sinopia_core::LayoutOptions::default()
             || self.builtin.is_some()
             || self.font.is_some()
@@ -96,9 +112,9 @@ impl Overrides {
 
 // One line of decimal pixel values followed by a stable face key or absolute path.
 // The path is the entire remainder, including any spaces or newlines.
-fn read_settings(dir: &Path) -> Option<(TextStyle, Face)> {
+fn read_record(dir: &Path, name: &str) -> Option<String> {
     let mut record = String::new();
-    File::open(dir.join(FILE))
+    File::open(dir.join(name))
         .ok()?
         .take(MAX_SETTINGS as u64 + 1)
         .read_to_string(&mut record)
@@ -106,6 +122,14 @@ fn read_settings(dir: &Path) -> Option<(TextStyle, Face)> {
     if record.len() > MAX_SETTINGS {
         return None;
     }
+    Some(record)
+}
+
+fn read_settings(dir: &Path) -> Option<(TextStyle, Face)> {
+    parse_settings(&read_record(dir, FILE)?)
+}
+
+fn parse_settings(record: &str) -> Option<(TextStyle, Face)> {
     let (values, font) = record.split_once('\n')?;
     let mut values = values.split_whitespace();
     let style = TextStyle {
@@ -136,21 +160,28 @@ fn read_settings(dir: &Path) -> Option<(TextStyle, Face)> {
 }
 
 fn save_settings(dir: &Path, style: TextStyle, font: &str) -> io::Result<()> {
-    let record = format!(
+    save_record(dir, FILE, &settings_record(style, font))
+}
+
+fn settings_record(style: TextStyle, font: &str) -> String {
+    format!(
         "{} {} {}\n{font}",
         style.font_size, style.margin, style.line_gap
-    );
+    )
+}
+
+fn save_record(dir: &Path, name: &str, record: &str) -> io::Result<()> {
     if record.len() > MAX_SETTINGS {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     fs::create_dir_all(dir)?;
-    let staged = dir.join(format!(".{FILE}-{}.tmp", std::process::id()));
+    let staged = dir.join(format!(".{name}-{}.tmp", std::process::id()));
     let mut file = File::create_new(&staged)?;
     let result = (|| {
         file.write_all(record.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&staged, dir.join(FILE))
+        fs::rename(&staged, dir.join(name))
     })();
     if result.is_err() {
         let _ = fs::remove_file(staged);
@@ -187,10 +218,12 @@ struct BookSettings {
     #[cfg(feature = "window")]
     options: Overrides,
     // Session changes supersede startup flags even when persistence fails.
+    #[cfg(feature = "window")]
     applied: RefCell<BTreeMap<BookId, TypeSettings>>,
     extra: OnceCell<Box<ExtraFont>>,
 }
 
+#[cfg(feature = "window")]
 fn book_dir(dir: &Path, id: BookId) -> PathBuf {
     dir.join("books").join(id.to_string())
 }
@@ -204,7 +237,11 @@ pub struct Typography {
     global: Cell<TypeSettings>,
     layout: sinopia_core::LayoutOptions,
     justify: bool,
-    books: Option<BookSettings>,
+    books: BookSettings,
+    #[cfg(feature = "window")]
+    defaults: Cell<Layout>,
+    #[cfg(feature = "window")]
+    overrides: RefCell<BTreeMap<BookId, Layout>>,
 }
 
 impl Typography {
@@ -306,20 +343,32 @@ impl Typography {
                 style: resolve(BUILTINS[builtin].bytes)?,
             },
         };
+        #[cfg(feature = "window")]
+        let defaults = directory
+            .as_deref()
+            .and_then(Layout::load)
+            .map(|(layout, _)| layout)
+            .unwrap_or_default()
+            .with_flags(&options);
         Ok(Self {
             directory,
+            #[cfg(feature = "window")]
+            defaults: Cell::new(defaults),
+            #[cfg(feature = "window")]
+            overrides: RefCell::default(),
             #[cfg(feature = "window")]
             default_size: default_size.max(1),
             files,
             global: Cell::new(current),
             layout: options.layout,
             justify: options.justify,
-            books: options.per_book.then(|| BookSettings {
+            books: BookSettings {
                 #[cfg(feature = "window")]
                 options,
+                #[cfg(feature = "window")]
                 applied: RefCell::default(),
                 extra: OnceCell::new(),
-            }),
+            },
         })
     }
 
@@ -328,8 +377,8 @@ impl Typography {
         self.default_size
     }
 
-    /// Advanced command-line options live for one invocation, including
-    /// subsequent library selections. The saved Aa record stays compatible.
+    /// Apply explicit CLI flags to all readers, including headless exports.
+    /// The window later resolves stored settings by identity at its actual scale.
     pub fn configure<'a>(&self, reader: TextReader<'a>) -> Result<TextReader<'a>> {
         let mut reader = reader.with_layout(self.layout)?;
         reader.set_justified(self.justify);
@@ -337,7 +386,7 @@ impl Typography {
     }
 
     fn fonts(&self) -> impl Iterator<Item = &FontFile> {
-        let first = self.books.as_ref().and_then(|books| books.extra.get());
+        let first = self.books.extra.get();
         let extra = std::iter::successors(first, |entry| entry.next.get()).map(|entry| &entry.file);
         self.files.iter().chain(extra)
     }
@@ -390,42 +439,54 @@ impl Typography {
     ) -> TypeSettings {
         use sinopia_core::{EpubError, TextError};
         let global = self.global.get();
-        let Some(books) = &self.books else {
-            return global;
-        };
+        let books = &self.books;
         let id = reader.book_id();
+        let mut layout = self.advanced_for(id);
         let mut settings = if let Some(applied) = books.applied.borrow().get(&id) {
             *applied
         } else {
-            let Some((style, face)) = self
-                .directory
-                .as_ref()
-                .and_then(|dir| read_settings(&book_dir(dir, id)))
-            else {
-                return global;
-            };
-            let font = if books.options.font.is_some() || books.options.builtin.is_some() {
-                global.font
+            let dir = self.directory.as_ref().map(|dir| book_dir(dir, id));
+            let record = if let Some((saved, Some(basic))) = dir.as_deref().and_then(Layout::load) {
+                layout = saved.with_flags(&books.options);
+                self.overrides.borrow_mut().insert(id, layout);
+                Some(basic)
+            } else if books.options.per_book {
+                dir.as_deref().and_then(read_settings)
             } else {
-                match face {
-                    Face::Builtin(index) => index,
-                    Face::File(path) if path.is_file() => self.book_font(books, path),
-                    Face::File(_) => 0,
-                }
+                None
             };
-            TypeSettings {
-                font,
-                style: books.options.apply_to(style),
-            }
+            record.map_or(global, |(style, face)| {
+                let font = if books.options.font.is_some() || books.options.builtin.is_some() {
+                    global.font
+                } else {
+                    match face {
+                        Face::Builtin(index) => index,
+                        Face::File(path) if path.is_file() => self.book_font(books, path),
+                        Face::File(_) => 0,
+                    }
+                };
+                TypeSettings {
+                    font,
+                    style: books.options.apply_to(style),
+                }
+            })
         };
-        if settings == global {
+        let target = layout.scaled(scale_percent);
+        if settings == global && reader.layout_options() == target {
+            reader.set_justified(layout.justified);
             return global;
         }
         let restyle = |reader: &mut TextReader<'a>, settings: TypeSettings| {
             let bytes = self
                 .font_bytes(settings.font)
                 .ok_or(EpubError::Layout(TextError::InvalidFont))?;
-            reader.try_restyle(bytes, scale_style(settings.style, scale_percent))
+            reader.try_relayout(
+                bytes,
+                None,
+                scale_style(settings.style, scale_percent),
+                target,
+                reader.position(),
+            )
         };
         let mut result = restyle(reader, settings);
         if matches!(result, Err(EpubError::Layout(TextError::InvalidFont))) {
@@ -433,10 +494,13 @@ impl Typography {
             result = restyle(reader, settings);
         }
         match result {
-            Ok(true) => settings,
+            Ok(true) => {
+                reader.set_justified(layout.justified);
+                settings
+            }
             Ok(false) => global,
             Err(error) => {
-                eprintln!("sinopia: ignoring book typography: {error}");
+                eprintln!("sinopia: ignoring typography that does not fit: {error}");
                 global
             }
         }
@@ -491,12 +555,15 @@ impl Typography {
         )
     }
 
-    fn save(&self, dir: &Path, settings: TypeSettings) {
-        let Some(font) = BUILTINS
-            .get(settings.font)
+    fn font_key(&self, index: usize) -> Option<&str> {
+        BUILTINS
+            .get(index)
             .map(|face| face.key)
-            .or_else(|| self.font_file(settings.font)?.path.to_str())
-        else {
+            .or_else(|| self.font_file(index)?.path.to_str())
+    }
+
+    fn save(&self, dir: &Path, settings: TypeSettings) {
+        let Some(font) = self.font_key(settings.font) else {
             eprintln!("sinopia: cannot save font path");
             return;
         };
@@ -535,13 +602,26 @@ impl TypeCatalog for Typography {
         }
     }
 
+    #[cfg(feature = "window")]
+    fn layout_at_scale(&self, book: BookId, scale: u16) -> Option<sinopia_core::LayoutOptions> {
+        Some(self.advanced_for(book).scaled(scale))
+    }
+
+    #[cfg(feature = "window")]
     fn applied_to(&self, book: BookId, settings: TypeSettings) {
-        let Some(books) = &self.books else {
-            return self.applied(settings);
-        };
-        books.applied.borrow_mut().insert(book, settings);
-        if let Some(dir) = &self.directory {
-            self.save(&book_dir(dir, book), settings);
+        let book_layout = self.overrides.borrow().get(&book).copied();
+        if let Some(layout) = book_layout {
+            if let Err(error) = self.save_book(book, layout, settings) {
+                self.books.applied.borrow_mut().insert(book, settings);
+                eprintln!("sinopia: could not save book typography: {error}");
+            }
+        } else if self.books.options.per_book {
+            self.books.applied.borrow_mut().insert(book, settings);
+            if let Some(dir) = &self.directory {
+                self.save(&book_dir(dir, book), settings);
+            }
+        } else {
+            self.applied(settings);
         }
     }
 }

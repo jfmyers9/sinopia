@@ -655,6 +655,18 @@ impl WindowView for Launcher<'_> {
         }
     }
 
+    fn reader_tools(&self) -> crate::window::ReaderTools {
+        #[cfg(feature = "networking")]
+        if self.services.is_some() {
+            return Default::default();
+        }
+        match &self.mode {
+            Mode::Library(browser) => browser.reader_tools(),
+            Mode::Book { view, .. } => view.reader_tools(),
+            _ => Default::default(),
+        }
+    }
+
     fn search_focused(&self) -> bool {
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {

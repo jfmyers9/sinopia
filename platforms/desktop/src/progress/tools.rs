@@ -1,0 +1,538 @@
+//! Per-open navigation and transient reader controls. Only committing an
+//! annotation writes its store. Explicit jumps use the normal session effects.
+mod list;
+
+use super::{EventSink, ReadingView, marks::Annotations};
+use crate::{
+    library::search::Search as Field,
+    window::{ReaderAction as Action, ReaderTools, WindowView},
+};
+use sinopia_core::{
+    Frame, Input, ProgressStore, ReadingPosition, Search, SearchHit, TextReader,
+    controls::{Change, Command, ReaderScreen},
+    touch::{Direction, Gesture},
+};
+use sinopia_reader::history::History;
+use std::{
+    cell::RefCell,
+    fmt::Display,
+    path::Path,
+    time::{Duration, Instant},
+};
+use winit::keyboard::{Key, NamedKey};
+
+thread_local! {
+    // X11 needs the owner alive for as long as the clipboard is offered.
+    static CLIPBOARD: RefCell<Option<arboard::Clipboard>> = const { RefCell::new(None) };
+}
+
+fn copy(text: &str) -> Result<(), &'static str> {
+    CLIPBOARD.with_borrow_mut(|slot| {
+        if slot.is_none() {
+            *slot = arboard::Clipboard::new().ok();
+        }
+        slot.as_mut()
+            .ok_or("Clipboard unavailable")?
+            .set_text(text)
+            .map_err(|_| "Could not copy selection")
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Find,
+    Marks,
+    Remove,
+}
+
+#[derive(Default)]
+struct Find {
+    field: Field,
+    scan: Option<Search>,
+    running: bool,
+    error: Option<String>,
+    replace: bool,
+    cursor: usize,
+}
+
+impl Find {
+    fn hits(&self) -> &[SearchHit] {
+        self.scan.as_ref().map_or(&[], Search::results)
+    }
+
+    fn restart(&mut self) {
+        self.cursor = 0;
+        self.error = None;
+        self.scan = match Search::new(self.field.query()) {
+            Ok(scan) => Some(scan),
+            Err(sinopia_core::SearchError::Empty) => None,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                None
+            }
+        };
+        self.running = self.scan.is_some();
+    }
+
+    fn edit(&mut self, key: &Key) {
+        let replace = std::mem::take(&mut self.replace)
+            && matches!(
+                key,
+                Key::Character(_)
+                    | Key::Named(NamedKey::Space | NamedKey::Backspace | NamedKey::Delete)
+            );
+        if replace {
+            self.field.edit(&Key::Named(NamedKey::Clear));
+        }
+        if self.field.edit(key) || replace {
+            self.restart();
+        }
+    }
+
+    // One paint schedules at most 32 source blocks. Check the clock between
+    // blocks as well. No worker or borrowed file survives cancellation.
+    fn advance(&mut self, reader: &TextReader<'_>) -> bool {
+        if !self.running {
+            return false;
+        }
+        let Some(scan) = &mut self.scan else {
+            return false;
+        };
+        let start = Instant::now();
+        for _ in 0..32 {
+            match scan.advance(reader) {
+                Ok(false) if start.elapsed() < Duration::from_millis(6) => continue,
+                Ok(false) => break,
+                Ok(true) => {
+                    self.running = false;
+                    break;
+                }
+                Err(e) => {
+                    self.error = Some(format!("Search stopped · {e}"));
+                    self.running = false;
+                    self.scan = None;
+                    break;
+                }
+            }
+        }
+        true
+    }
+}
+
+pub(super) struct Tools {
+    marks: Annotations,
+    panel: Option<Panel>,
+    find: Find,
+    mark_index: usize,
+    hit: Option<(ReadingPosition, u64)>,
+    history: History,
+    message: Option<&'static str>,
+}
+
+impl Tools {
+    pub fn new(root: Option<&Path>, screen: &ReaderScreen<'_>) -> Self {
+        Self {
+            marks: Annotations::new(root, screen.reader().book_id()),
+            panel: None,
+            find: Find::default(),
+            mark_index: 0,
+            hit: None,
+            history: History::default(),
+            message: None,
+        }
+    }
+
+    pub fn open(&self) -> bool {
+        self.panel.is_some()
+    }
+    pub fn editing(&self) -> bool {
+        self.panel == Some(Panel::Find)
+    }
+
+    pub fn status(&self, screen: &ReaderScreen<'_>) -> ReaderTools {
+        let selection = self.marks.selected(screen.reader()).is_some();
+        let bookmarked = self.marks.anchored(screen.anchor());
+        ReaderTools {
+            selection,
+            bookmarked,
+            previous: self.history.target(Input::Previous).is_some(),
+            next: self.history.target(Input::Next).is_some(),
+            matches: !self.find.hits().is_empty(),
+            title: match self.panel {
+                Some(Panel::Find) => Some("Find in Book"),
+                Some(Panel::Marks) => Some("Bookmarks & Highlights"),
+                Some(Panel::Remove) => Some("Remove Saved Passage"),
+                None => None,
+            },
+            notice: self.message.or(if selection {
+                Some("Text selected   ·   Esc to clear")
+            } else if bookmarked {
+                Some("Bookmarked")
+            } else {
+                None
+            }),
+        }
+    }
+
+    pub fn advance(&mut self, reader: &TextReader<'_>) -> bool {
+        self.find.advance(reader)
+    }
+
+    pub fn refresh(&self, screen: &mut ReaderScreen<'_>) {
+        let mut ranges = self.marks.ranges(screen.reader());
+        if let Some(hit) = self.hit
+            && ranges.try_reserve(1).is_ok()
+        {
+            ranges.push(hit);
+        }
+        screen.set_highlights(ranges);
+    }
+
+    pub fn clear(&mut self, screen: &mut ReaderScreen<'_>) {
+        self.message = None;
+        let selected = self.marks.clear();
+        if self.hit.take().is_some() || selected {
+            self.refresh(screen);
+        }
+    }
+
+    pub fn record(&mut self, from: ReadingPosition, screen: &mut ReaderScreen<'_>) {
+        self.history.record(from, screen.anchor());
+        self.clear(screen);
+    }
+
+    fn count(&self) -> usize {
+        if self.editing() {
+            self.find.hits().len()
+        } else {
+            self.marks.entries().len()
+        }
+    }
+    fn index(&self) -> usize {
+        if self.editing() {
+            self.find.cursor
+        } else {
+            self.mark_index
+        }
+    }
+    fn focus(&mut self, index: usize) {
+        let index = index.min(self.count().saturating_sub(1));
+        if self.editing() {
+            self.find.cursor = index;
+        } else {
+            self.mark_index = index;
+        }
+    }
+
+    fn dismiss(&mut self, cancel_search: bool) {
+        self.message = None;
+        if cancel_search && self.find.running {
+            self.find.scan = None;
+            self.find.running = false;
+        }
+        self.panel = None;
+    }
+}
+
+impl<S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
+    fn feedback(&mut self, message: &'static str) -> Change {
+        self.tools.message = Some(message);
+        Change::Redraw
+    }
+
+    fn close_tools(&mut self) -> Change {
+        self.tools.dismiss(self.tools.editing());
+        self.overlay_changed(Change::Closed)
+    }
+
+    fn go_to_passage(&mut self, position: ReadingPosition, end: Option<u64>) -> Change {
+        let previous = self.screen.anchor();
+        let changed = previous != position;
+        if changed && !matches!(self.screen.restore(position), Ok(true)) {
+            return self.feedback("Passage unavailable");
+        }
+        let closing = self.tools.open();
+        // Follow an early result without losing the rest of the matches.
+        // Escape cancels a running scan, but accepting a match completes it.
+        self.tools.dismiss(false);
+        self.tools.record(previous, &mut self.screen);
+        self.tools.hit = end.map(|end| (position, end));
+        self.tools.refresh(&mut self.screen);
+        if changed {
+            let _ = self.apply(Change::Redraw, self.session.jumped());
+        }
+        if closing {
+            self.overlay_changed(Change::Closed)
+        } else {
+            Change::Redraw
+        }
+    }
+
+    fn history_move(&mut self, direction: Input) -> Change {
+        let from = self.screen.anchor();
+        match self
+            .tools
+            .history
+            .navigate(direction, from, |to| self.screen.restore(to))
+        {
+            Ok(true) => {
+                self.tools.clear(&mut self.screen);
+                if self.screen.anchor() == from {
+                    return Change::Redraw;
+                }
+                self.apply(Change::Redraw, self.session.jumped())
+            }
+            _ => self.feedback("No passage available"),
+        }
+    }
+
+    pub(super) fn reader_action(&mut self, action: Action, frame: &Frame) -> Change {
+        if !self.session.accepts_input() || self.session.occluded() {
+            return Change::None;
+        }
+        if self.tools.open() {
+            return match (self.tools.panel, action) {
+                (Some(Panel::Marks), Action::Remove) if self.tools.count() > 0 => {
+                    self.tools.panel = Some(Panel::Remove);
+                    Change::Redraw
+                }
+                (Some(Panel::Find), Action::Find) => {
+                    self.tools.find.replace = true;
+                    Change::Redraw
+                }
+                (Some(Panel::Find), Action::Match(input)) => {
+                    self.tool_command(Command::Turn(input), frame)
+                }
+                (Some(Panel::Marks | Panel::Remove), Action::Marks) => self.close_tools(),
+                _ => Change::None,
+            };
+        }
+        if !self.session.visible() || self.menu_open() {
+            return Change::None;
+        }
+        let reader = self.screen.reader();
+        self.tools.message = None;
+        match action {
+            Action::Find | Action::Marks => {
+                self.tools.clear(&mut self.screen);
+                self.tools.panel = Some(if action == Action::Find {
+                    let find = &mut self.tools.find;
+                    find.field.focus();
+                    find.replace = !find.field.query().is_empty();
+                    if find.scan.is_none() {
+                        find.restart();
+                    }
+                    Panel::Find
+                } else {
+                    self.tools.mark_index = 0;
+                    Panel::Marks
+                });
+                return self.overlay_changed(Change::Opened);
+            }
+            Action::Advanced => {
+                let Some(types) = self.typography else {
+                    return Change::None;
+                };
+                self.tools.clear(&mut self.screen);
+                self.advanced = Some(crate::typography::Advanced::open(types, &self.screen));
+                return self.overlay_changed(Change::Opened);
+            }
+            Action::History(input) => return self.history_move(input),
+            Action::Match(input) => {
+                let n = self.tools.find.hits().len();
+                if n == 0 {
+                    return self.reader_action(Action::Find, frame);
+                }
+                let find = &mut self.tools.find;
+                find.cursor = match input {
+                    Input::Previous => (find.cursor + n - 1) % n,
+                    Input::Next => (find.cursor + 1) % n,
+                };
+                let SearchHit { start, end, .. } = find.hits()[find.cursor];
+                return self.go_to_passage(start, Some(end));
+            }
+            Action::Bookmark => {
+                self.tools.message = Some(match self.tools.marks.toggle_bookmark(&self.screen) {
+                    Ok(true) => "Bookmark added",
+                    Ok(false) => "Bookmark removed",
+                    Err(message) => message,
+                });
+            }
+            Action::Copy => {
+                let Some(text) = self.tools.marks.selected(reader) else {
+                    return Change::None;
+                };
+                return self.feedback(copy(text).err().unwrap_or("Selection copied"));
+            }
+            Action::Select => {
+                if !self.tools.marks.begin(reader) {
+                    return Change::None;
+                }
+                self.tools.hit = None;
+            }
+            Action::Drag(from, to) => {
+                if !self.tools.marks.drag(reader, from, to) {
+                    return Change::None;
+                }
+                self.tools.hit = None;
+            }
+            Action::Extend(input) => {
+                if self.tools.marks.selected(reader).is_none() {
+                    self.tools.marks.begin(reader);
+                }
+                self.tools.marks.step(reader, input, true);
+                self.tools.hit = None;
+            }
+            Action::Highlight => {
+                self.tools.message = Some(
+                    self.tools
+                        .marks
+                        .highlight(reader)
+                        .err()
+                        .unwrap_or("Highlight saved"),
+                );
+            }
+            Action::Remove => return Change::None,
+        }
+        self.tools.refresh(&mut self.screen);
+        Change::Redraw
+    }
+
+    pub(super) fn selection_command(&mut self, command: Command, frame: &Frame) -> Option<Change> {
+        let reader = self.screen.reader();
+        if self.tools.marks.selected(reader).is_none() {
+            if command == Command::Back && self.tools.hit.is_some() {
+                self.tools.clear(&mut self.screen);
+                return Some(Change::Redraw);
+            }
+            return None;
+        }
+        match command {
+            Command::Back => self.tools.clear(&mut self.screen),
+            Command::Select => return Some(self.reader_action(Action::Highlight, frame)),
+            Command::Left | Command::Up | Command::Right | Command::Down => {
+                let direction = if matches!(command, Command::Left | Command::Up) {
+                    Input::Previous
+                } else {
+                    Input::Next
+                };
+                self.tools.marks.step(reader, direction, false);
+                self.tools.message = None;
+                self.tools.refresh(&mut self.screen);
+            }
+            _ => return None,
+        }
+        Some(Change::Redraw)
+    }
+
+    pub(super) fn find_input(&mut self, key: &Key, frame: &Frame) -> Change {
+        if !self.tools.editing() || self.session.occluded() || !self.session.accepts_input() {
+            return Change::None;
+        }
+        let command = match key {
+            Key::Named(NamedKey::Escape) => Command::Back,
+            Key::Named(NamedKey::Enter) => Command::Select,
+            Key::Named(NamedKey::ArrowDown | NamedKey::Tab) => Command::Down,
+            Key::Named(NamedKey::ArrowUp) => Command::Up,
+            Key::Named(NamedKey::PageUp) => Command::Left,
+            Key::Named(NamedKey::PageDown) => Command::Right,
+            _ => {
+                self.tools.find.edit(key);
+                self.tools.message = None;
+                return Change::Redraw;
+            }
+        };
+        self.tool_command(command, frame)
+    }
+
+    pub(super) fn tool_command(&mut self, command: Command, frame: &Frame) -> Change {
+        if self.tools.panel == Some(Panel::Remove) {
+            match command {
+                Command::Select => {
+                    let index = self.tools.mark_index;
+                    if let Err(message) = self.tools.marks.remove(index) {
+                        self.tools.panel = Some(Panel::Marks);
+                        return self.feedback(message);
+                    }
+                    self.tools.refresh(&mut self.screen);
+                    self.tools.focus(index);
+                }
+                Command::Back => {}
+                _ => return Change::None,
+            }
+            self.tools.panel = Some(Panel::Marks);
+            return Change::Redraw;
+        }
+        if command == Command::Back {
+            return self.close_tools();
+        }
+        let n = self.tools.count();
+        if n == 0 {
+            return Change::None;
+        }
+        let i = self.tools.index();
+        let rows = list::Layout::new(frame, self.screen.scale_percent()).rows;
+        match command {
+            Command::Select => {
+                if self.tools.editing() {
+                    let hit = &self.tools.find.hits()[i];
+                    return self.go_to_passage(hit.start, Some(hit.end));
+                }
+                return self.go_to_passage(self.tools.marks.entries()[i].start, None);
+            }
+            Command::Up | Command::Turn(Input::Previous) => self.tools.focus((i + n - 1) % n),
+            Command::Down | Command::Turn(Input::Next) => self.tools.focus((i + 1) % n),
+            Command::Left => self.tools.focus(i.saturating_sub(rows)),
+            Command::Right => self.tools.focus(i + rows),
+            _ => return Change::None,
+        }
+        Change::Redraw
+    }
+
+    pub(super) fn tool_touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
+        let geometry = list::Layout::new(frame, self.screen.scale_percent());
+        let command = match gesture {
+            Gesture::Tap(x, y) => {
+                let x = usize::from(x);
+                let y = usize::from(y);
+                if self.tools.panel == Some(Panel::Remove) {
+                    if y < geometry.footer {
+                        return Change::None;
+                    }
+                    if x >= frame.width() / 2 {
+                        Command::Select
+                    } else {
+                        Command::Back
+                    }
+                } else if y < geometry.unit * 3
+                    && x > frame.width().saturating_sub(geometry.unit * 5)
+                {
+                    Command::Back
+                } else if y >= geometry.footer && self.tools.editing() && x >= frame.width() / 2 {
+                    Command::Select
+                } else if y >= geometry.footer && !self.tools.editing() && x < frame.width() / 2 {
+                    if self.tools.count() == 0 {
+                        Command::Back
+                    } else {
+                        Command::Select
+                    }
+                } else if y >= geometry.footer && !self.tools.editing() && x >= frame.width() / 2 {
+                    return self.reader_action(Action::Remove, frame);
+                } else if let Some(row) = geometry.row(y) {
+                    let index = self.tools.index() / geometry.rows * geometry.rows + row;
+                    if index >= self.tools.count() {
+                        return Change::None;
+                    }
+                    self.tools.focus(index);
+                    Command::Select
+                } else {
+                    return Change::None;
+                }
+            }
+            Gesture::Swipe(Direction::Up | Direction::Left) => Command::Right,
+            Gesture::Swipe(Direction::Down | Direction::Right) => Command::Left,
+            _ => return Change::None,
+        };
+        self.tool_command(command, frame)
+    }
+}

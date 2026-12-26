@@ -102,7 +102,7 @@ impl Window {
     fn decode(&mut self, book: &Publication<'_>, keep: usize) -> Result<()> {
         self.discard(keep);
         let before = self.section.text().len();
-        self.fill(&book.read_at)?;
+        self.fill(&book.read_at, false)?;
         blocks::store(book, &self.section, self.base, before, self.done());
         Ok(())
     }
@@ -129,9 +129,16 @@ impl Window {
         self.base += n;
     }
 
+    /// For a fresh search_window only. Use the normal XML and flow state,
+    /// dropping consumed output and yielding at hidden and empty blocks too.
+    pub(crate) fn search_step(&mut self, book: &Publication<'_>) -> Result<()> {
+        self.discard(self.end());
+        self.fill(&book.read_at, true)
+    }
+
     // Stop at the first block that produces output, even for very long
     // paragraphs. Hidden subtrees and empty entries need no extra storage.
-    fn fill(&mut self, read: &PayloadRead<'_>) -> Result<()> {
+    fn fill(&mut self, read: &PayloadRead<'_>, single: bool) -> Result<()> {
         let Some(d) = self.decoder.as_mut() else {
             return Ok(());
         };
@@ -139,7 +146,7 @@ impl Window {
         let out = &mut section.output;
         let before = out.text.len();
         loop {
-            let (n, done) = d.input.read(read, &mut d.block)?;
+            let (n, done) = d.input.read_blocks(read, &mut d.block, single)?;
             d.xml
                 .feed(&d.block[..n], done, |event| d.flow.event(out, event))?;
             if let Some(title) = d.flow.label()
@@ -155,7 +162,7 @@ impl Window {
                 self.decoder = None;
                 break;
             }
-            if out.text.len() > before {
+            if single || out.text.len() > before {
                 break;
             }
         }

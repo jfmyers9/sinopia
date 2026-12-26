@@ -137,8 +137,8 @@ session. When multiple files arrive together, it opens the first.
 
 On a fresh launch, choose a library folder, open a book or try **Read The
 Tide Clock**. The app remembers a chosen library folder. The toolbar has
-Back, open book and folder, contents, typography, dictionary, statistics,
-KOReader Sync and settings. The File menu also offers OPDS from a library.
+Back, open book and folder, Find, contents, bookmarks, saved passages,
+typography, dictionary, statistics, KOReader Sync and settings. The File menu also offers OPDS from a library.
 
 | Shortcut | Action |
 | --- | --- |
@@ -147,6 +147,12 @@ KOReader Sync and settings. The File menu also offers OPDS from a library.
 | ⌃⌘F | Enter or leave full screen |
 | ⌥⌘T / ⌥⌘P | Show or hide the toolbar / reading progress |
 | ⌘[ / ⌘T | Go back / show contents |
+| ⌘F | Find in Book, or Search Library on the shelf. Paste a phrase with ⌘V in Find. |
+| ⌘G / ⇧⌘G | Next / previous match |
+| ⌘B / ⇧⌘B | Toggle a bookmark / show bookmarks and highlights |
+| ⌘C / ⇧⌘H | Copy / highlight selected text |
+| ⌥⌘[ / ⌥⌘] | Previous / next location in the open book |
+| ⌘L | Edit advanced typography for all books or just this one |
 | ⌘D / ⌘I | Open the dictionary / show reading statistics |
 | ⌘K / ⇧⌘K | Review KOReader sync / open the OPDS catalog |
 | ⌘W / ⌘Q | Close the window / quit |
@@ -276,6 +282,12 @@ size is 24 panel pixels on X4 Pro and the ESP32-S3 reader, 42 on PW5 and 44 on P
 | F / V | F toggles a favourite. V filters by favourites. |
 | X / C | X toggles Finished. C filters by finished books. Combine with V and search to narrow the list. |
 | A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. |
+| L | Open Advanced Typography. Use ↑ / ↓ to choose a row, ← / → to change a value and Enter to apply. |
+| / while reading | Find text across chapters. ↑ / ↓ selects a result, Page Up / Down skips a screen, Enter opens it, Esc cancels. G goes to the next match. |
+| B / M | Toggle a bookmark / open saved passages. Open a row with Enter or a click. Press Delete or Backspace then Enter to remove it. |
+| Drag across words / V | Select text on the page. V starts at the first word. Move with arrows, extend with Shift + ← / → and clear with Esc. |
+| Cmd/Ctrl+C / H | Copy the selection / save a highlight. On macOS the footer also offers both actions. |
+| [ / ] | Go back / forward after jumping to a chapter, match or saved passage. |
 | T | Open the table of contents. Use ↑ / ↓ to choose a chapter, ← / → to change pages, Enter to jump, or T or Esc to close. |
 | Cmd/Ctrl + +/= / - / 0 | While reading, increase or decrease font size by 2 px, or reset to the default size while preserving your reading position and saving typography. |
 | Scroll wheel / trackpad | Turn reading pages or library pages cleanly (ignored while searching or dragging). |
@@ -285,10 +297,24 @@ size is 24 panel pixels on X4 Pro and the ESP32-S3 reader, 42 on PW5 and 44 on P
 | O | Open **OPDS catalog** (requires the `networking` feature) from a library or while reading to browse, search and download EPUBs from any OPDS 1 Atom feed into your library folder. Also reachable from Library options (**OPDS catalog…**). Feed URL is saved in `SINOPIA_SETTINGS_DIR/opds.url`; optional Basic Auth logins remain in memory only. Includes an optional 1-step **Quick setup: BookOrbit…** preset. |
 | K | Open **KOReader sync** (requires the `networking` feature) from a library or while reading an EPUB to review manual reading progress sync against any **Standard KOSync** or **BookOrbit** server. Also reachable from Library options (**KOReader sync…**) and EPUB book actions (**KOReader sync…**). Server origin and protocol mode are saved in `SINOPIA_SETTINGS_DIR/koreader-sync.conf`; KOReader logins remain in memory only. |
 
-By default, Aa changes apply across books. Start with `--book-settings`
-to save the font, size, margins and line spacing for each book separately.
-Books without their own settings use the global defaults. Use the flag
-each time you want per-book settings, including when opening a single file.
+Find ignores case and collapses whitespace. It accepts up to 256 UTF-8
+bytes and lists the first 256 matches. Accents and their Unicode encoding
+matter. The last 32 jumps stay available until you close the book. Page
+turns leave that history alone.
+
+Each book can have 32 local bookmarks and highlights in the progress
+folder’s `annotations` directory. These stay on this computer. A selection
+spans whole words on one visible page. Saved highlights follow the passage
+through font changes and reopening.
+
+In **Advanced Typography**, choose **Defaults** or **This book** on the
+first row. Adjust each margin, paragraph gap, indent, weight, alignment
+and hyphenation. Applying **This book** also saves its current Aa settings.
+Later Aa edits then apply to that book. Choose **Use reading defaults**
+and apply to remove the override. **Esc** discards pending changes.
+Settings live in `layout-v1` under the settings folder or its
+`books/<BookId>` subfolder. The older `--book-settings` flag still works
+with separate basic Aa records when supplied on launch.
 
 ```sh
 cargo run --locked -- --book-settings examples
@@ -300,9 +326,9 @@ files in its `fonts` subdirectory before launching. Command-line typography
 overrides apply to this run until you save them in Aa. Headless exports
 ignore stored typography and do not record reading activity.
 
-For finer control, override individual margins in pixels and try a heavier,
-justified page. The advanced command-line choices apply to this invocation,
-including other books opened from the directory.
+You can also set the advanced options on the command line. Explicit flags
+override the saved values for this run. Applying changes in the editor
+saves the resulting settings.
 
 ```sh
 cargo run --locked -- --profile x4-pro --margin-left 24 --margin-right 24 --margin-top 28 --margin-bottom 54 --paragraph-gap 6 --indent 12 --bold --hyphenate --justify examples/the-tide-clock.epub
