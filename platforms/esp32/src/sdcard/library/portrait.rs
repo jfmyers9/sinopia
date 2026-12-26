@@ -1,5 +1,5 @@
 //! Five fixed touch targets per window. Reuse the existing shelf and cached
-//! metadata. Only an explicit page change reads more files.
+//! metadata. Redrawing a view does not read the card.
 use super::{Browser, Card, Current, FONT, Shelf, ShelfLabels};
 use alloc::format;
 use sinopia_core::{
@@ -52,16 +52,23 @@ impl Browser {
         labels: &ShelfLabels,
         failed_row: Option<usize>,
     ) -> Result<(), TextError> {
+        if self.views.active() {
+            return self.views.draw(frame, self.grid.is_some());
+        }
         if self.actions.active() {
             // Do not leave an apparently tappable Home or pager behind a modal.
             frame.clear();
             return self.actions.draw(frame, FONT);
         }
         let Some(shelf) = self.shelf.as_ref().filter(|s| !s.books().is_empty()) else {
-            return PortraitLibrary {
+            PortraitLibrary {
                 folder: "",
                 page: "",
-                hint: labels.empty,
+                hint: if self.views.collection().is_some() {
+                    ""
+                } else {
+                    labels.empty
+                },
                 previous: false,
                 next: false,
             }
@@ -69,13 +76,21 @@ impl Browser {
                 frame,
                 FONT,
                 &[PortraitRow {
-                    title: self.message.unwrap_or("No EPUBs found"),
+                    title: self.message.unwrap_or(self.views.empty()),
                     ..PortraitRow::default()
                 }],
                 None,
-            );
+            )?;
+            if self.shelf.is_some() {
+                chevron(frame);
+            }
+            return Ok(());
         };
-        let page = format!("Page {}", shelf.page_number());
+        let page = format!(
+            "{} {}",
+            self.views.collection().unwrap_or("Page"),
+            shelf.page_number()
+        );
         let mut rows = [PortraitRow::default(); super::WINDOW];
         for (i, book) in shelf.books().iter().enumerate() {
             let row = &self.rows[i];
@@ -100,9 +115,27 @@ impl Browser {
         .draw(
             frame,
             FONT,
-            &rows[..shelf.books().len()],
+            if self.grid.is_some() {
+                &[]
+            } else {
+                &rows[..shelf.books().len()]
+            },
             Some(failed_row.unwrap_or(shelf.focus())),
-        )
+        )?;
+        chevron(frame);
+        if let Some(grid) = &self.grid {
+            grid.draw(frame, shelf, failed_row.unwrap_or(shelf.focus()))?;
+        }
+        Ok(())
+    }
+}
+
+fn chevron(frame: &mut Frame) {
+    for dx in 0usize..23 {
+        let y = 39 - dx.abs_diff(11);
+        for dy in 0..4 {
+            frame.set_gray(322 + dx, y + dy, 0);
+        }
     }
 }
 
@@ -125,17 +158,25 @@ impl super::Session<'_> {
             .and_then(Shelf::selected)
             .and_then(|book| book.locations.first())
             .cloned();
-        // Release the old cursor and five metadata slots before scanning.
-        self.browser = None;
+        // Release the old cursor, metadata and thumbnails before scanning.
+        let (order, grid) = self
+            .browser
+            .take()
+            .map(|b| (b.views.order, b.grid.is_some()))
+            .unwrap_or_default();
         let current = Current {
             path: self.path(),
             id: self.reader().book_id(),
         };
-        let browser = Browser::open(
+        let mut browser = Browser::open(
             self.card.as_ref(),
             current,
             focus.as_deref().or(current.path),
+            order,
         );
+        if grid && labels.portrait(frame) {
+            browser.toggle_grid();
+        }
         self.browser.insert(browser).render(frame, labels, None)?;
         Ok(true)
     }

@@ -50,10 +50,17 @@ fn publication(path: &Path) -> io::Result<Publication<'static>> {
         .map_err(io::Error::other)
 }
 
+#[derive(Clone)]
+enum Source {
+    Directories(Arc<[PathBuf]>),
+    // Only shared path handles, in a caller-supplied order.
+    Paths(Arc<Vec<Arc<Path>>>),
+}
+
 // Replaying the same prefix on rewind keeps file offsets and page counts
 // consistent. Only the specific promoted paths are skipped, never all copies.
 struct ShelfFiles {
-    directories: Arc<[PathBuf]>,
+    source: Source,
     next_directory: usize,
     files: Option<EpubFiles>,
     recent: Option<Arc<Recent>>,
@@ -64,6 +71,14 @@ impl Iterator for ShelfFiles {
     type Item = io::Result<PathBuf>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        let directories = match &self.source {
+            Source::Paths(paths) => {
+                let path = paths.get(self.index)?;
+                self.index += 1;
+                return Some(Ok(path.to_path_buf()));
+            }
+            Source::Directories(dirs) => dirs,
+        };
         if let Some(recent) = &self.recent {
             while let Some(path) = recent.promoted.get(self.index) {
                 self.index += 1;
@@ -80,7 +95,7 @@ impl Iterator for ShelfFiles {
             }
             // Cross a directory boundary without holding two FAT cursors.
             self.files = None;
-            let dir = self.directories.get(self.next_directory)?;
+            let dir = directories.get(self.next_directory)?;
             self.next_directory += 1;
             match EpubFiles::open(dir) {
                 Ok(files) => self.files = Some(files),
@@ -91,10 +106,11 @@ impl Iterator for ShelfFiles {
 }
 
 /// One window of up to N files, including copies and unreadable entries.
-/// Copies in the same directory and window share a row. Copies elsewhere
-/// still have the same progress key. No global set of file paths or IDs.
+/// Directory-backed shelves group copies in the same directory and
+/// window without retaining a global index. In an explicit path snapshot
+/// each copy stays selectable. All copies share the same progress key.
 pub struct EpubShelf<const N: usize> {
-    directories: Arc<[PathBuf]>,
+    source: Source,
     cursor: Option<Peekable<ShelfFiles>>,
     recent: Option<Arc<Recent>>,
     library: Library<PathBuf>,
@@ -106,14 +122,29 @@ pub struct EpubShelf<const N: usize> {
 impl<const N: usize> EpubShelf<N> {
     /// Locate the current window by filename alone before inspecting metadata.
     pub fn open(directory: &Path, current: Option<&Path>) -> io::Result<Self> {
-        Self::start(Arc::from([directory.to_owned()]), current, None)
+        Self::start(
+            Source::Directories(Arc::from([directory.to_owned()])),
+            current,
+            None,
+        )
     }
 
     /// Page across a nonempty, caller-bounded list of distinct directories
     /// in the supplied order. Keep one directory open and read metadata only
     /// for the selected window. Rewind and focus lookup replay names alone.
     pub fn open_folders(directories: Vec<PathBuf>, current: Option<&Path>) -> io::Result<Self> {
-        Self::start(directories.into(), current, None)
+        Self::start(Source::Directories(directories.into()), current, None)
+    }
+
+    /// Page a caller-bounded snapshot of discovered EPUB paths. Callers
+    /// supply trusted file locations (e.g. from EpubFiles), never saved
+    /// paths. Each path has its own row even when copies sort together.
+    /// Only the visible window reads EPUB metadata. Empty results are valid.
+    pub fn open_paths(paths: Vec<Arc<Path>>, current: Option<&Path>) -> io::Result<Self> {
+        if paths.iter().any(|path| path.file_name().is_none()) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Self::start(Source::Paths(Arc::new(paths)), current, None)
     }
 
     /// Promote one file per recent BookId, newest first, then use native
@@ -123,7 +154,7 @@ impl<const N: usize> EpubShelf<N> {
     pub fn open_recent(directory: &Path, state: &Path) -> io::Result<Self> {
         let recent = Recent::resolve(directory, state)?;
         Self::start(
-            Arc::from([directory.to_owned()]),
+            Source::Directories(Arc::from([directory.to_owned()])),
             None,
             Some(Arc::new(recent)),
         )
@@ -139,14 +170,16 @@ impl<const N: usize> EpubShelf<N> {
     }
 
     fn cursor(&self) -> io::Result<Peekable<ShelfFiles>> {
-        let first = self
-            .directories
-            .first()
-            .ok_or(io::ErrorKind::InvalidInput)?;
+        let files = match &self.source {
+            Source::Directories(dirs) => Some(EpubFiles::open(
+                dirs.first().ok_or(io::ErrorKind::InvalidInput)?,
+            )?),
+            Source::Paths(_) => None,
+        };
         Ok(ShelfFiles {
-            directories: self.directories.clone(),
+            source: self.source.clone(),
             next_directory: 1,
-            files: Some(EpubFiles::open(first)?),
+            files,
             recent: self.recent.clone(),
             index: 0,
         }
@@ -154,13 +187,13 @@ impl<const N: usize> EpubShelf<N> {
     }
 
     fn start(
-        directories: Arc<[PathBuf]>,
+        source: Source,
         current: Option<&Path>,
         recent: Option<Arc<Recent>>,
     ) -> io::Result<Self> {
         assert!(N > 0);
         let mut shelf = Self {
-            directories,
+            source,
             cursor: None,
             recent,
             library: Library::default(),
@@ -235,10 +268,10 @@ impl<const N: usize> EpubShelf<N> {
     pub fn next_window(&mut self) -> io::Result<Self> {
         if !self.more {
             self.cursor = None;
-            return Self::start(self.directories.clone(), None, self.recent.clone());
+            return Self::start(self.source.clone(), None, self.recent.clone());
         }
         let mut next = Self {
-            directories: self.directories.clone(),
+            source: self.source.clone(),
             cursor: self.cursor.take(),
             recent: self.recent.clone(),
             library: Library::default(),
@@ -305,11 +338,12 @@ impl<const N: usize> EpubShelf<N> {
         for path in paths {
             // Preserve separate file choices across folders, even when the
             // same publication now straddles a boundary inside this window.
-            if scan
-                .preview
-                .books
-                .last()
-                .is_some_and(|book: &Book<PathBuf>| book.locations[0].parent() != path.parent())
+            if matches!(self.source, Source::Paths(_))
+                || scan
+                    .preview
+                    .books
+                    .last()
+                    .is_some_and(|book: &Book<PathBuf>| book.locations[0].parent() != path.parent())
             {
                 scan.ids.clear();
             }
