@@ -182,14 +182,13 @@ impl<'a> Session<'a> {
         frame: &Frame,
         button_labels: fn() -> TypeLabels<'static>,
     ) -> Result<Self> {
-        Self::mounted_with_footer(root, frame, 0, false, None, button_labels)
+        Self::mounted_with_footer(root, frame, 0, None, button_labels)
     }
 
     pub(crate) fn mounted_with_footer(
         root: &'a Path,
         frame: &Frame,
         bottom_inset: u16,
-        reading_footer: bool,
         battery: Option<(u8, bool)>,
         button_labels: fn() -> TypeLabels<'static>,
     ) -> Result<Self> {
@@ -211,25 +210,24 @@ impl<'a> Session<'a> {
         };
         session.button_labels = button_labels;
         session.bottom_inset = bottom_inset;
-        session.reading_footer = reading_footer;
         session.battery = battery;
         Ok(session)
     }
 
-    fn reading(card: Card<'a>, path: PathBuf, screen: ReaderScreen<'static>) -> Self {
+    fn reading(card: Card<'a>, path: PathBuf, book: OpenedBook) -> Self {
         Self {
             pending: Pending::default(),
             policy: ReaderSession::default(),
             tools: card_tools(card.root),
             displayed: None,
-            screen,
+            screen: book.screen,
             path: Some(path),
             card: Some(card),
             browser: None,
             library_view: None,
             button_labels: three_button_labels,
             bottom_inset: 0,
-            reading_footer: false,
+            reading_footer: book.footer,
             battery: None,
         }
     }
@@ -289,6 +287,10 @@ impl<'a> Session<'a> {
         frame: &mut Frame,
     ) -> core::result::Result<(), sinopia_core::TextError> {
         render_screen_with_footer(&mut self.screen, frame, self.reading_footer, self.battery)
+    }
+
+    pub(crate) fn shows_footer(&self) -> bool {
+        self.reading_footer
     }
 
     pub(crate) fn refresh_footer(
@@ -764,13 +766,20 @@ enum Fallback {
     Shelf,
 }
 
+// Stage the footer together with the selected book. The live session keeps
+// its old mode until the replacement page is successfully presented.
+struct OpenedBook {
+    screen: ReaderScreen<'static>,
+    footer: bool,
+}
+
 // Resume without constructing a catalog or trusting the saved name as a path.
 fn discover(
     card: &Card<'_>,
     frame: &Frame,
     bottom_inset: u16,
     fallback: Fallback,
-) -> io::Result<Option<(ReaderScreen<'static>, PathBuf)>> {
+) -> io::Result<Option<(OpenedBook, PathBuf)>> {
     let candidate = |path: PathBuf, expected: Option<&str>| match open_epub(
         &path,
         frame,
@@ -778,9 +787,9 @@ fn discover(
         bottom_inset,
         |id| expected.is_none_or(|saved| id.to_string() == saved),
     ) {
-        Ok(Some(screen)) => {
-            println!("BOOK id={}", screen.reader().book_id());
-            Some((screen, path))
+        Ok(Some(book)) => {
+            println!("BOOK id={}", book.screen.reader().book_id());
+            Some((book, path))
         }
         Ok(None) => None,
         Err(_) => {
@@ -851,7 +860,7 @@ fn open_epub(
     card: &Card<'_>,
     bottom_inset: u16,
     matches: impl FnOnce(BookId) -> bool,
-) -> Result<Option<ReaderScreen<'static>>> {
+) -> Result<Option<OpenedBook>> {
     let source = ReadSeekReader::new(File::open(path)?);
     let book = Publication::with_limits(source, Limits::embedded().epub)?;
     let id = book.book_id();
@@ -869,6 +878,12 @@ fn open_epub(
             appearance::load(card.root, Some(id), fonts, settings),
         )
     });
+    // Both modes use the same geometry. This keeps line breaks and highlight
+    // selection stable and leaves room for the selection controls in Quiet.
+    let selected = |screen| OpenedBook {
+        screen,
+        footer: daily.is_some_and(|(_, prefs)| !prefs.quiet),
+    };
     let layout = |chapter| {
         if let Some((fonts, prefs)) = daily {
             match appearance::open(&book, frame, chapter, prefs, fonts, bottom_inset) {
@@ -893,14 +908,14 @@ fn open_epub(
                 && screen.reader().chapter_index() == Some(index as usize)
                 && screen.restore(pos).unwrap_or(false)
             {
-                return Ok(Some(screen));
+                return Ok(Some(selected(screen)));
             }
             println!("SD stale position, opening first page");
         }
         Err(error) => println!("SD progress load failed {:?}", error.kind()),
         Ok(None) => {}
     }
-    Ok(Some(open(0)?))
+    Ok(Some(selected(open(0)?)))
 }
 
 fn apply_marks(screen: &mut ReaderScreen<'_>, marks: &sinopia_device::annotations::Marks) {

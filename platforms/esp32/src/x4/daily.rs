@@ -227,7 +227,7 @@ impl<'a> Reader<'a> {
         if self.reading()
             && let Input::Reader(Event::Touch(g)) = input
         {
-            if matches!(g, Gesture::Tap(0..480, 752..800)) {
+            if self.app.session().shows_footer() && matches!(g, Gesture::Tap(0..480, 752..800)) {
                 return input;
             }
             return Input::Reader(Event::Touch(self.zones.map(self.app.frame(), g)));
@@ -241,7 +241,11 @@ impl<'a> Reader<'a> {
         }
         match input {
             Input::Reader(Event::Button(Button::Page(key))) => Some(key),
-            Input::Reader(Event::Touch(Gesture::Tap(0..480, 752..800))) => None,
+            Input::Reader(Event::Touch(Gesture::Tap(0..480, 752..800)))
+                if self.app.session().shows_footer() =>
+            {
+                None
+            }
             Input::Reader(Event::Touch(g)) => match touch::page(self.app.frame(), g) {
                 Some(PageAction::Turn(key)) => Some(key),
                 _ => None,
@@ -902,7 +906,10 @@ impl<'a> Reader<'a> {
                 {
                     return self.home(panel, host);
                 }
-                if self.reading() && matches!(event, Event::Touch(Gesture::Tap(0..480, 752..800))) {
+                if self.reading()
+                    && session.shows_footer()
+                    && matches!(event, Event::Touch(Gesture::Tap(0..480, 752..800)))
+                {
                     return self.open_marks(panel, host, true);
                 }
                 let open = match event {

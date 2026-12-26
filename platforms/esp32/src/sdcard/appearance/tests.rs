@@ -48,6 +48,7 @@ fn sample(font: usize) -> Preferences {
             },
         },
         justified: true,
+        quiet: false,
         layout: LayoutOptions::default(),
     }
 }
@@ -82,6 +83,7 @@ fn reset_tracks_later_global_changes_and_never_revives_the_legacy_save() {
         Preferences {
             settings: old,
             justified: false,
+            quiet: false,
             layout: LayoutOptions::default(),
         }
     );
@@ -208,6 +210,7 @@ fn touch_keeps_the_existing_aa_controls_and_only_commits_on_apply() {
             },
         },
         justified: false,
+        quiet: false,
         layout: LayoutOptions::default(),
     };
     assert_eq!(editor.input(tap(240, 496), &fonts), Action::Apply(edited));
@@ -215,6 +218,33 @@ fn touch_keeps_the_existing_aa_controls_and_only_commits_on_apply() {
     assert_eq!(book.input(tap(360, 304), &fonts), Action::Redraw);
     assert_eq!(book.input(tap(240, 544), &fonts), Action::Cancel);
     assert_eq!(book.input(tap(240, 628), &fonts), Action::Reset);
+}
+
+#[test]
+fn both_scopes_keep_the_page_mode_draft_until_apply() {
+    let fonts = Fonts(FONT);
+    let mut quiet = sample(0);
+    assert_eq!(quiet.page_label(), "Book page");
+    quiet.quiet = true;
+    assert_eq!(quiet.page_label(), "Quiet page");
+    for (book, usb) in [(false, false), (false, true), (true, false)] {
+        let mut touch = Editor::new(sample(0), book).with_usb(usb);
+        assert_eq!(touch.input(tap(240, MODE as u16), &fonts), Action::None);
+        assert_eq!(touch.input(tap(336, MODE as u16), &fonts), Action::Redraw);
+        assert_eq!(touch.input(tap(336, MODE as u16), &fonts), Action::None);
+        assert_eq!(touch.input(tap(240, 496), &fonts), Action::Apply(quiet));
+        assert_eq!(touch.input(tap(144, MODE as u16), &fonts), Action::Redraw);
+        assert_eq!(touch.input(tap(240, 544), &fonts), Action::Cancel);
+        let mut keys = Editor::new(sample(0), book).with_usb(usb);
+        let mut key = |b| keys.input(Event::Button(b), &fonts);
+        for _ in 0..(5 + usize::from(book || usb)) {
+            assert_eq!(key(Button::Tools), Action::Redraw);
+        }
+        assert_eq!(key(Button::Page(Input::Next)), Action::Redraw);
+        assert_eq!(key(Button::Middle), Action::Apply(quiet));
+        assert_eq!(key(Button::Page(Input::Previous)), Action::Redraw);
+        assert_eq!(key(Button::Middle), Action::Apply(sample(0)));
+    }
 }
 
 #[test]
@@ -337,6 +367,7 @@ fn applying_at_a_saved_passage_does_not_replace_progress_or_start_a_session() {
         Preferences {
             settings: default_settings(),
             justified: false,
+            quiet: false,
             layout: LayoutOptions::default(),
         },
         true,
@@ -382,6 +413,7 @@ fn version_one_migrates_only_on_apply_and_survives_a_torn_upgrade() {
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
     assert!(!path.with_extension("bak").exists());
     let mut advanced = old;
+    advanced.quiet = true;
     advanced.layout = LayoutOptions {
         left: Some(0),
         right: Some(MAX_MARGIN),
@@ -397,6 +429,8 @@ fn version_one_migrates_only_on_apply_and_survives_a_torn_upgrade() {
     let encoded = fs::read(&path).unwrap();
     assert_eq!(encoded.len(), 64);
     assert!(encoded.starts_with(b"2 "));
+    // Four flags on, including Quiet, still fit one hexadecimal digit.
+    assert_eq!(encoded[53], b'f');
     assert_eq!(
         fs::read_to_string(path.with_extension("bak")).unwrap(),
         original
@@ -423,7 +457,7 @@ fn keys_and_taps_edit_the_same_advanced_draft_in_both_scopes() {
         let mut keys = Editor::new(sample(0), book).with_usb(true);
         let chord = Event::Button(Button::Tools);
         assert_eq!(touch.input(tap(240, 128), &fonts), Action::Redraw);
-        for _ in 0..6 {
+        for _ in 0..7 {
             assert_eq!(keys.input(chord, &fonts), Action::Redraw);
         }
         let mut expected = sample(0);
@@ -535,16 +569,18 @@ fn confirmed_sync_and_chapter_changes_keep_the_active_layout_not_later_card_edit
     let mut prefs = sample(0);
     prefs.layout.left = Some(35);
     prefs.layout.bold = true;
+    prefs.quiet = true;
     store(root, None, &Fonts(FONT), prefs).unwrap();
     fs::write(root.join("Sinopia/last.txt"), "clock.epub").unwrap();
     let mut session =
-        Session::mounted_with_footer(root, &frame, BOTTOM_INSET, true, None, three_button_labels)
+        Session::mounted_with_footer(root, &frame, BOTTOM_INSET, None, three_button_labels)
             .unwrap();
     session.presented();
     let previous = session.displayed().unwrap();
     // Navigation must use the layout actually displayed, even if opening
     // the original preference needed the reader's fallback layout.
     let active = Preferences::current(&session);
+    assert!(active.quiet);
     store(root, None, &Fonts(FONT), sample(1)).unwrap();
     session.suspend_reading();
     let target = ReadingPosition {
@@ -559,5 +595,10 @@ fn confirmed_sync_and_chapter_changes_keep_the_active_layout_not_later_card_edit
     session.suspend_reading();
     session.jump_chapter(&mut frame, &mut Panel, 2).unwrap();
     assert_eq!(Preferences::current(&session), active);
+    assert!(
+        frame.pixels()[752 * frame.stride()..]
+            .iter()
+            .all(|&byte| byte == 255)
+    );
     assert_eq!(session.tools().totals().turns, 0);
 }

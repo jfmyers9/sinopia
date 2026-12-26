@@ -14,7 +14,8 @@ use sinopia_device::typography::face_id;
 
 // Version 2 fits all fields in the original 64-byte FAT limit, including
 // book key, face ID, CRC and newline. Nine one-byte fields use hex pairs,
-// followed by one flag digit. FF is reserved for an inherited edge.
+// followed by one hex flag digit. FF is reserved for an inherited edge.
+// The high bit selects Quiet page. Older records leave it clear.
 const VERSION: u8 = 2;
 const INHERIT: u16 = 255;
 
@@ -24,6 +25,7 @@ struct Stored {
     style: TextStyle,
     layout: LayoutOptions,
     justified: bool,
+    quiet: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,10 +53,7 @@ fn compact(payload: &str) -> Option<Stored> {
         line_gap: px()?,
     };
     let edge = |n| (n != INHERIT).then_some(n);
-    let flags = payload[34..].parse::<u8>().ok()?;
-    if flags > 7 {
-        return None;
-    }
+    let flags = u8::from_str_radix(&payload[34..], 16).ok()?;
     let layout = LayoutOptions {
         left: edge(px()?),
         right: edge(px()?),
@@ -70,6 +69,7 @@ fn compact(payload: &str) -> Option<Stored> {
         style,
         layout,
         justified: flags & 1 != 0,
+        quiet: flags & 8 != 0,
     })
 }
 
@@ -94,6 +94,7 @@ fn legacy(payload: &str) -> Option<Stored> {
         style,
         layout: LayoutOptions::default(),
         justified,
+        quiet: false,
     })
 }
 
@@ -168,10 +169,12 @@ fn save(root: &Path, record: Record) -> io::Result<()> {
             style,
             layout,
             justified,
+            quiet,
         }) => {
             let flags = u8::from(justified)
                 | (u8::from(layout.bold) << 1)
-                | (u8::from(layout.hyphenate) << 2);
+                | (u8::from(layout.hyphenate) << 2)
+                | (u8::from(quiet) << 3);
             format!(
                 "{VERSION} {scope} {face:016x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{flags:x}",
                 style.font_size,
@@ -213,6 +216,7 @@ pub(crate) fn store(
                 style,
                 layout: prefs.layout,
                 justified: prefs.justified,
+                quiet: prefs.quiet,
             }),
         },
     )
@@ -242,6 +246,7 @@ fn resolve(record: Record, catalog: &dyn TypeCatalog) -> Option<Preferences> {
         style,
         layout,
         justified,
+        quiet,
     } = record.value?;
     // Missing face: use the primary face without erasing the stored identity.
     let font = (0..catalog.font_count())
@@ -250,6 +255,7 @@ fn resolve(record: Record, catalog: &dyn TypeCatalog) -> Option<Preferences> {
     Some(Preferences {
         settings: TypeSettings { font, style },
         justified,
+        quiet,
         layout,
     })
 }
@@ -297,6 +303,7 @@ pub(crate) fn load(
             return Preferences {
                 settings,
                 justified: false,
+                quiet: false,
                 layout: LayoutOptions::default(),
             };
         }
@@ -306,6 +313,7 @@ pub(crate) fn load(
         .unwrap_or(Preferences {
             settings: fallback,
             justified: false,
+            quiet: false,
             layout: LayoutOptions::default(),
         })
 }
