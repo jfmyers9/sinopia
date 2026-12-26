@@ -66,6 +66,7 @@ static void checkReaderControls(void) {
     control(@"grid", YES);
     control(@"list", YES);
     control(@"collections", YES);
+    control(@"devices", YES);
     control(@"continue", YES);
     control(@"details", YES);
     if (![window.toolbar.identifier isEqual:@"SinopiaLibrary"]) abort();
@@ -73,6 +74,7 @@ static void checkReaderControls(void) {
     control(@"paste", NO);
     sinopia_update("shelf-edit", idle, "", -1, 0xffffff, 0);
     control(@"paste", YES);
+    control(@"devices", NO);
     control(@"back", YES);
     sinopia_update("book-epub", idle, "", -1, 0xffffff, 0);
     if (![window.toolbar.identifier isEqual:@"SinopiaReading"]) abort();

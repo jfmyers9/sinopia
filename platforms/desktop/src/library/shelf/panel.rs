@@ -9,6 +9,7 @@ impl Panel {
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::Details => "Book details",
+            Self::Devices => "Reader exchange",
             Self::Collections { assign: true } => "Add to collections",
             Self::Collections { .. } => "Collections",
             Self::Options => "Library options",
@@ -24,6 +25,8 @@ impl Panel {
 
 #[derive(Clone, Copy)]
 enum Choice {
+    Devices,
+    Exchange(exchange::Action),
     Open,
     Assign,
     Favourite,
@@ -42,8 +45,13 @@ enum Choice {
 }
 
 impl Panel {
-    fn choices(self, cat: &Catalog) -> Vec<(String, Choice)> {
+    fn choices(self, cat: &Catalog, exchange: &exchange::Exchange) -> Vec<(String, Choice)> {
         match self {
+            Panel::Devices => exchange
+                .rows()
+                .into_iter()
+                .map(|(name, a)| (name, Choice::Exchange(a)))
+                .collect(),
             Panel::Details => {
                 let Some(b) = cat.selected() else {
                     return Vec::new();
@@ -87,14 +95,22 @@ impl Panel {
                     rows
                 };
 
+                let mut rows = rows;
+                if b.id.is_some() {
+                    rows.push(("Reader exchange…".into(), Choice::Devices));
+                }
                 rows
             }
-            Panel::Options => Actions::library(cat)
-                .rows
-                .into_iter()
-                .enumerate()
-                .map(|(i, (label, _))| (label.into(), Choice::Option(i)))
-                .collect(),
+            Panel::Options => {
+                let mut rows: Vec<_> = Actions::library(cat)
+                    .rows
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (label, _))| (label.into(), Choice::Option(i)))
+                    .collect();
+                rows.insert(rows.len() - 1, ("Reader exchange…".into(), Choice::Devices));
+                rows
+            }
             Panel::Collections { assign } => {
                 let mut rows = vec![("+   New collection".into(), Choice::New)];
                 for (index, collection) in cat.collections().iter().enumerate() {
@@ -135,7 +151,9 @@ impl Panel {
 
 impl Shelf {
     fn capacity(&self, p: Panel) -> usize {
-        if p == Panel::Details {
+        if p == Panel::Devices {
+            4
+        } else if p == Panel::Details {
             6
         } else {
             self.panel_rows
@@ -350,9 +368,13 @@ impl Shelf {
                 y += 87;
                 cols = 2;
             }
+            Panel::Devices => {
+                self.exchange.draw(cat, c, x, y, width);
+                y += 100;
+            }
             Panel::Options => {}
         }
-        let rows = panel.choices(cat);
+        let rows = panel.choices(cat, &self.exchange);
         let capacity = self.capacity(panel);
         let start = self.focus / capacity * capacity;
         for (i, (label, action)) in rows.iter().enumerate().skip(start).take(capacity) {
@@ -413,6 +435,9 @@ impl Shelf {
 
 impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     pub(super) fn panel_back(&mut self) -> Change {
+        if self.shelf.exchange.back() {
+            return Change::Redraw;
+        }
         let next = match self.shelf.panel {
             Some(Panel::Collections { assign: true }) => Some(Panel::Details),
             Some(Panel::Manage(_)) => Some(Panel::Collections { assign: false }),
@@ -436,7 +461,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             return Change::None;
         };
         let i = self.shelf.focus;
-        let count = p.choices(&self.catalog).len();
+        let count = p.choices(&self.catalog, &self.shelf.exchange).len();
         let cap = self.shelf.capacity(p);
         let step = if p == Panel::Details { 2 } else { 1 };
         let next = match cmd {
@@ -463,12 +488,14 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         let Some(panel) = self.shelf.panel else {
             return Change::None;
         };
-        let Some(&(_, action)) = panel.choices(&self.catalog).get(i) else {
+        let Some(&(_, action)) = panel.choices(&self.catalog, &self.shelf.exchange).get(i) else {
             return Change::None;
         };
         let cat = &mut self.catalog;
         let shelf = &mut self.shelf;
         let choice = match action {
+            Choice::Devices => Some(Panel::Devices),
+            Choice::Exchange(action) => return self.exchange_action(action),
             Choice::Back => return self.panel_back(),
             Choice::Open => {
                 shelf.show(None);

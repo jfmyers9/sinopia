@@ -2,6 +2,7 @@
 //! filtering, focus and book identity. Only visible books need previews.
 mod cache;
 mod canvas;
+mod exchange;
 mod paint;
 mod panel;
 #[cfg(test)]
@@ -37,6 +38,7 @@ enum Hit {
     Collections,
     Grid(bool),
     Options,
+    Devices,
     Search,
     Clear,
     Sort,
@@ -51,6 +53,7 @@ enum Hit {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Panel {
+    Devices,
     Details,
     Options,
     Collections { assign: bool },
@@ -63,6 +66,7 @@ enum Panel {
 pub(super) struct Shelf {
     pub enabled: bool,
     pub cache: Cache,
+    pub exchange: exchange::Exchange,
     list: bool,
     scale: f32,
     columns: usize,
@@ -118,6 +122,7 @@ impl Shelf {
         self.cache.clear();
     }
     fn show(&mut self, panel: Option<Panel>) {
+        self.exchange = exchange::Exchange::default();
         self.panel = panel;
         self.focus = 0;
         self.field = Search::default();
@@ -196,6 +201,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     pub(super) fn shelf_shortcut(&mut self, key: &Shortcut, frame: &Frame) -> Option<Change> {
         let hit = match key {
             Shortcut::Details => Hit::Details,
+            Shortcut::Devices => Hit::Devices,
             Shortcut::Collections => Hit::Collections,
             Shortcut::Continue => Hit::Continue,
             Shortcut::Grid => Hit::Grid(true),
@@ -262,6 +268,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             Hit::Details => self.shelf.show(Some(Panel::Details)),
             Hit::Collections => self.shelf.show(Some(Panel::Collections { assign: false })),
             Hit::Options => self.shelf.show(Some(Panel::Options)),
+            Hit::Devices => self.shelf.show(Some(Panel::Devices)),
         }
         Change::Redraw
     }

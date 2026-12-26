@@ -148,7 +148,7 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"sync"]) return library || [self.context hasPrefix:@"book-epub"];
     if ([key isEqual:@"paste"]) return finding || [self.context isEqual:@"shelf-edit"];
     if ([key isEqual:@"selectquery"]) return finding;
-    if ([@[@"rescan", @"grid", @"list", @"details", @"collections", @"continue"] containsObject:key]) return library;
+    if ([@[@"rescan", @"grid", @"list", @"details", @"collections", @"devices", @"continue"] containsObject:key]) return library;
     if ([key isEqual:@"search"]) return reading || library || finding;
     if ([key isEqual:@"findnext"] || [key isEqual:@"findprevious"])
         return (reading || finding) && [self.options[8] boolValue];
@@ -245,6 +245,7 @@ static NSColor *rgb(uint32_t color) {
     [self add:shelf title:@"Continue Reading" key:@"u" action:@"continue"];
     [self add:shelf title:@"Collections…" key:@"j" action:@"collections"];
     [self add:shelf title:@"Book Details…" key:@"I" action:@"details"];
+    [self add:shelf title:@"Exchange with Reader…" key:@"e" action:@"devices"];
     NSMenu *read = [self menu:@"Reading"];
     [self add:read title:@"Back to Library" key:@"[" action:@"back"];
     [self add:read title:@"Previous Location" key:@"[" action:@"goback"].keyEquivalentModifierMask =
@@ -444,6 +445,24 @@ bool sinopia_install(Handler handler, bool network) {
 
 bool sinopia_has_sample(void) {
     return [NSBundle.mainBundle URLForResource:@"The Tide Clock" withExtension:@"epub"] != nil;
+}
+
+bool sinopia_reader_folder(void) {
+    if (![NSThread isMainThread] || !app.window || app.window.attachedSheet) return false;
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = NO;
+    panel.canCreateDirectories = NO;
+    panel.allowsMultipleSelection = NO;
+    panel.prompt = @"Review";
+    panel.message = @"Choose the reader’s Sinopia state folder or an offline copy.";
+    [app emit:@"pause" value:@""];
+    [panel beginSheetModalForWindow:app.window completionHandler:^(NSModalResponse response) {
+        [app emit:@"resume" value:@""];
+        if (response == NSModalResponseOK && panel.URL.path)
+            [app emit:@"reader-folder" value:panel.URL.path];
+    }];
+    return true;
 }
 
 void sinopia_choose(uint32_t index) {

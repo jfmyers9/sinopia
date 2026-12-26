@@ -586,6 +586,9 @@ pub trait WindowView {
 pub enum Shortcut {
     Details,
     Collections,
+    Devices,
+    #[cfg(target_os = "macos")]
+    ReaderFolder(PathBuf),
     Grid,
     List,
     Continue,
@@ -622,6 +625,7 @@ fn shortcut(key: &Key) -> Option<Shortcut> {
         Key::Character(k) if k == "1" => Some(Shortcut::Grid),
         Key::Character(k) if k == "2" => Some(Shortcut::List),
         Key::Character(k) if k.eq_ignore_ascii_case("i") => Some(Shortcut::Details),
+        Key::Character(k) if k.eq_ignore_ascii_case("e") => Some(Shortcut::Devices),
         Key::Character(k) if k.eq_ignore_ascii_case("j") => Some(Shortcut::Collections),
         Key::Character(k) if k.eq_ignore_ascii_case("u") => Some(Shortcut::Continue),
         Key::Named(NamedKey::Backspace | NamedKey::Delete) => {

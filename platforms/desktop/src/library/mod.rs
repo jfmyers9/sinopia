@@ -603,6 +603,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn pending_work(&self) -> bool {
+        if self.shelf.exchange.busy() {
+            return true;
+        }
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
             return panel.pending_work();
@@ -625,6 +628,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn advance(&mut self) -> bool {
+        if self.shelf.exchange.busy() {
+            return self.shelf.exchange.advance();
+        }
         #[cfg(feature = "networking")]
         if let Some(panel) = &mut self.services {
             let effect = panel.advance(&mut self.services_config);
@@ -796,6 +802,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 _ => Change::None,
             };
         }
+        #[cfg(target_os = "macos")]
+        if let Shortcut::ReaderFolder(ref path) = key {
+            return self.review_reader(path);
+        }
         if self.actions.is_some() || self.shelf.modal() {
             return Change::None;
         }
@@ -832,7 +842,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             return change;
         }
         match key {
-            Shortcut::Grid | Shortcut::List => return Change::None,
+            #[cfg(target_os = "macos")]
+            Shortcut::ReaderFolder(_) => return Change::None,
+            Shortcut::Grid | Shortcut::List | Shortcut::Devices => return Change::None,
             Shortcut::Details
             | Shortcut::Collections
             | Shortcut::Continue

@@ -271,6 +271,8 @@ impl App<'_> {
                         "list" => Shortcut::List,
                         "details" => Shortcut::Details,
                         "collections" => Shortcut::Collections,
+                        "devices" => Shortcut::Devices,
+                        "reader-folder" => Shortcut::ReaderFolder(PathBuf::from(value)),
                         "continue" => Shortcut::Continue,
                         "rescan" => Shortcut::Rescan,
                         "opds" => Shortcut::Opds,

@@ -25,6 +25,7 @@ unsafe extern "C" {
     );
     fn sinopia_has_sample() -> bool;
     fn sinopia_choose(index: u32);
+    fn sinopia_reader_folder() -> bool;
     fn sinopia_error(message: *const c_char);
 }
 
@@ -42,6 +43,13 @@ extern "C" fn notify(action: *const c_char, value: *const c_char) {
 
 fn string(text: &str) -> CString {
     CString::new(text).unwrap_or_default()
+}
+
+/// Request a sheet only when AppKit has a main window. The result is
+/// delivered through the normal event loop, separately from book opens.
+pub fn choose_reader_folder() -> bool {
+    // SAFETY: The native side checks the main thread before touching the window.
+    unsafe { sinopia_reader_folder() }
 }
 
 /// Main-thread token. Cannot be moved to another thread or created twice.
