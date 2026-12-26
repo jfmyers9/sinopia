@@ -167,7 +167,7 @@ fn cli_to_card_then_cold_resume_and_select_new_font() {
     let position = reader.app().session().displayed().unwrap();
     let turns = reader.app().session().tools().totals().turns;
     assert_eq!(turns, 1);
-    let defaults = [Input::Home, tap(350, 650), tap(240, 230)];
+    let defaults = [Input::Home, tap(350, 650), tap(240, 126)];
     replay(&mut reader, &mut panel, &mut host, &defaults);
     assert_eq!(host.opens, 0);
     replay(&mut reader, &mut panel, &mut host, &[tap(240, 628)]);
@@ -197,7 +197,7 @@ fn cli_to_card_then_cold_resume_and_select_new_font() {
             tap(370, 352),
             tap(240, 496),
             Input::Home,
-            tap(240, 520),
+            tap(240, 432),
         ],
     );
     let session = reader.app().session();
