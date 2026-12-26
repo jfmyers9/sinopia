@@ -5,8 +5,8 @@ mod statistics;
 mod sync;
 
 use sinopia_core::{
-    EpubError, EpubLimits, Frame, Input, PixelFormat, ProgressStore, Publication, ReadingPosition,
-    TextReader, TextStyle, View,
+    EpubError, EpubLimits, Frame, Input, LayoutOptions, PixelFormat, ProgressStore, Publication,
+    ReadingPosition, TextReader, TextStyle, View,
     controls::{Cause, Change},
     dictionary::DictionaryOverlay,
     touch::{self, Gesture, PageAction},
@@ -61,6 +61,31 @@ fn font(face: Option<&str>) -> &'static [u8] {
     }
 }
 
+// Presentation fields from the validated browser preferences. Optional
+// margins inherit TextStyle.margin, including when an older client opens a book.
+#[wasm_bindgen]
+extern "C" {
+    pub type WebLayout;
+    #[wasm_bindgen(method, getter)]
+    fn left(this: &WebLayout) -> Option<u16>;
+    #[wasm_bindgen(method, getter)]
+    fn right(this: &WebLayout) -> Option<u16>;
+    #[wasm_bindgen(method, getter)]
+    fn top(this: &WebLayout) -> Option<u16>;
+    #[wasm_bindgen(method, getter)]
+    fn bottom(this: &WebLayout) -> Option<u16>;
+    #[wasm_bindgen(method, getter)]
+    fn indent(this: &WebLayout) -> u16;
+    #[wasm_bindgen(method, getter, js_name = paragraphGap)]
+    fn paragraph_gap(this: &WebLayout) -> u16;
+    #[wasm_bindgen(method, getter)]
+    fn bold(this: &WebLayout) -> bool;
+    #[wasm_bindgen(method, getter)]
+    fn hyphenate(this: &WebLayout) -> bool;
+    #[wasm_bindgen(method, getter)]
+    fn justify(this: &WebLayout) -> bool;
+}
+
 #[wasm_bindgen]
 pub struct Reader {
     book: TextReader<'static>,
@@ -82,13 +107,33 @@ impl Reader {
         })
     }
 
-    fn from_layout(book: TextReader<'static>, frame: Frame) -> Self {
-        Self {
+    fn from_layout(
+        mut book: TextReader<'static>,
+        frame: Frame,
+        layout: Option<WebLayout>,
+    ) -> Result<Self, JsError> {
+        if let Some(layout) = layout {
+            let options = LayoutOptions {
+                left: layout.left(),
+                right: layout.right(),
+                top: layout.top(),
+                bottom: layout.bottom(),
+                indent: layout.indent(),
+                paragraph_gap: layout.paragraph_gap(),
+                bold: layout.bold(),
+                hyphenate: layout.hyphenate(),
+            };
+            if options != LayoutOptions::default() {
+                book = book.with_layout(options)?;
+            }
+            book.set_justified(layout.justify());
+        }
+        Ok(Self {
             book,
             frame,
             session: Session::default(),
             effects: Effects::default(),
-        }
+        })
     }
 
     // Keep the boolean navigation API. Even an error must replace the
@@ -117,7 +162,7 @@ impl Reader {
     #[wasm_bindgen(constructor)]
     #[expect(
         clippy::too_many_arguments,
-        reason = "append optional face to the existing JS API"
+        reason = "preserve the positional JS API with optional typography"
     )]
     pub fn new(
         text: String,
@@ -128,6 +173,7 @@ impl Reader {
         gap: u16,
         inset: u16,
         face: Option<String>,
+        layout: Option<WebLayout>,
     ) -> Result<Reader, JsError> {
         let frame = Frame::new(width, height, 8 * 1024 * 1024)?;
         let style = TextStyle {
@@ -138,7 +184,7 @@ impl Reader {
 
         let book =
             TextReader::with_first_page_inset(text, font(face.as_deref()), &frame, style, inset)?;
-        Ok(Self::from_layout(book, frame))
+        Self::from_layout(book, frame, layout)
     }
 
     #[wasm_bindgen(getter)]
@@ -432,7 +478,7 @@ impl EpubBook {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "append optional face to the existing JS API"
+        reason = "preserve the positional JS API with optional typography"
     )]
     pub fn layout(
         &self,
@@ -443,6 +489,7 @@ impl EpubBook {
         gap: u16,
         chapter: Option<usize>,
         face: Option<String>,
+        layout: Option<WebLayout>,
     ) -> Result<Reader, JsError> {
         let frame = Frame::new(width, height, 8 * 1024 * 1024)?;
         let style = TextStyle {
@@ -457,6 +504,6 @@ impl EpubBook {
             &frame,
             style,
         )?;
-        Ok(Reader::from_layout(book, frame))
+        Reader::from_layout(book, frame, layout)
     }
 }

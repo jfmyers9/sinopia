@@ -205,6 +205,13 @@ test('downloads only the requested EPUB position after reflow and interior resto
   await face.selectOption('sans');
   await margin.selectOption('24');
   await page.getByLabel('Line spacing').selectOption('0.64');
+  const advanced = page.getByText('Advanced layout', { exact: true });
+  const justify = page.getByLabel('Justify paragraphs');
+  await advanced.press('Enter');
+  await justify.press('Space');
+  await expect(justify).toBeChecked();
+  const panel = page.locator('#settings');
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.keyboard.press('Escape');
   await expect(content).not.toBeEmpty();
   expect(await page.evaluate(() => window.progressWrites)).toEqual(['2:1:0', '2:1:' + anchor]);
@@ -225,7 +232,10 @@ test('downloads only the requested EPUB position after reflow and interior resto
   await expect(face).toHaveValue('sans');
   await expect(margin).toHaveValue('24');
   await expect(page.getByLabel('Line spacing')).toHaveValue('0.64');
+  await advanced.press('Enter');
+  await expect(justify).toBeChecked();
   await page.getByRole('button', { name: 'Use my defaults' }).click();
+  await expect(justify).not.toBeChecked();
   await expect(face).toHaveValue('serif');
   await expect(margin).toHaveValue('2');
   await page.keyboard.press('Escape');
@@ -641,4 +651,48 @@ test('legacy IndexedDB books remain searchable and a failed mark can be retried'
   await dialog.getByRole('button', { name: /^Open / }).click();
   await expect(dialog).toBeHidden();
   await expectPosition(page, 1, 1);
+});
+
+test('advanced layout reflows plain text and carries the same defaults into an EPUB', async ({ page }) => {
+  const content = page.locator('#content');
+  const canvas = page.locator('canvas');
+  const controls = page.getByRole('button', { name: 'Reading settings' });
+  const advanced = page.getByText('Advanced layout', { exact: true });
+  const choices = [
+    ['Left margin', '24'], ['Right margin', '48'], ['Top margin', '2'], ['Bottom margin', '24'],
+    ['First-line indent', '48'], ['Paragraph gap', '12'],
+  ];
+  const flags = ['Bold text', 'Hyphenate words', 'Justify paragraphs'];
+  await page.goto('/');
+  await expect(content).not.toBeEmpty();
+  const before = await frame(canvas);
+  await controls.click();
+  await advanced.click();
+  for (const [name, value] of choices) {
+    await page.getByRole('combobox', { name, exact: true }).selectOption(value);
+  }
+  for (const name of flags) await page.getByLabel(name).check();
+  await page.keyboard.press('Escape');
+  const after = await frame(canvas);
+  expect(after).not.toBe(before);
+  await page.reload();
+  await expect(content).not.toBeEmpty();
+  expect(await frame(canvas)).toBe(after);
+
+  const key = 'sinopia:progress:9ad7e5a436520384';
+  await page.evaluate(key => localStorage.setItem(key, '2:1:439'), key);
+  await page.goto('/?sample=epub');
+  await expect(content).toContainText('need');
+  await controls.click();
+  await advanced.click();
+  for (const [name, value] of choices) {
+    await expect(page.getByRole('combobox', { name, exact: true })).toHaveValue(value);
+  }
+  for (const name of flags) await expect(page.getByLabel(name)).toBeChecked();
+  await page.getByLabel('Bold text').uncheck();
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download reading position' }).click(),
+  ]);
+  expect(readFileSync(await file.path(), 'utf8')).toBe('2:1:439');
 });
