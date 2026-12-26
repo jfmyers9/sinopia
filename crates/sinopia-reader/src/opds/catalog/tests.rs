@@ -74,9 +74,25 @@ fn only_the_first_direct_plain_atom_author_is_used_and_budgeted() {
         assert!(rows[0].author.is_empty());
     }
     let author = |n| format!("<author><name>{}</name></author>", "x".repeat(n));
-    assert_eq!(page(&entry(&author(MAX_AUTHOR + 1))), Err(Error::Limit));
+    assert!(
+        page(&entry(&author(MAX_AUTHOR + 1))).unwrap()[0]
+            .author
+            .is_empty()
+    );
+    assert_eq!(
+        page(&entry(
+            &author(MAX_AUTHOR + 1).replace("</name>", "&broken;</name>")
+        )),
+        Err(Error::Xml)
+    );
     let full = entry(&author(MAX_AUTHOR)).replace("Title", &"A".repeat(88));
-    assert_eq!(page(&full.repeat(110)), Err(Error::Limit));
+    assert_eq!(page(&full).unwrap()[0].author.len(), MAX_AUTHOR);
+    let rows = page(&full.repeat(110)).unwrap();
+    assert_eq!(rows.len(), 110);
+    assert!(
+        rows.iter()
+            .all(|e| e.author.is_empty() && e.title.len() == 88)
+    );
 }
 
 #[test]

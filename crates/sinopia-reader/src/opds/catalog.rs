@@ -126,15 +126,31 @@ fn link(attrs: &Attributes<'_>, feed: bool) -> Result<Option<Link>> {
     })
 }
 
+struct Budget {
+    remaining: usize,
+    authors: bool,
+}
+
 fn append(
     entries: &mut Vec<Entry>,
-    budget: &mut usize,
+    budget: &mut Budget,
     title: &str,
     author: &str,
     path: String,
     epub: bool,
 ) -> Result<()> {
-    *budget = budget
+    // Author names are optional. If they would displace a title, path or
+    // pagination link, reclaim them once and finish this feed without them.
+    if budget.authors && title.len() + author.len() + path.len() > budget.remaining {
+        for row in entries.iter_mut() {
+            budget.remaining += row.author.len();
+            row.author = String::new();
+        }
+        budget.authors = false;
+    }
+    let author = if budget.authors { author } else { "" };
+    budget.remaining = budget
+        .remaining
         .checked_sub(title.len() + author.len() + path.len())
         .ok_or(Error::Limit)?;
     let copy = |text: &str| -> Result<String> {
@@ -167,9 +183,11 @@ fn append(
 ///
 /// Limits: 64 KiB XML, depth 16, 24 attributes per element, 32 active
 /// namespace declarations, 128 Atom entries plus pagination, 256 UTF-8
-/// bytes per plain title or link relation/media type, 128 per author name, 64 per title type,
-/// 1024 per request target, 24 KiB total output text. Relative references
-/// replace the final path segment. Use a trailing slash for a directory.
+/// bytes per plain title or link relation/media type, 64 per title type,
+/// 1024 per request target and 24 KiB total output text. Author names over
+/// 128 bytes are omitted. All names are dropped if the page would otherwise
+/// exceed the output budget. Relative references replace the final path
+/// segment. Use a trailing slash for a directory.
 pub fn parse(xml: &[u8], current_path: &str) -> Result<Vec<Entry>> {
     if xml.len() > MAX_FEED_BYTES {
         return Err(Error::Limit);
@@ -179,7 +197,10 @@ pub fn parse(xml: &[u8], current_path: &str) -> Result<Vec<Entry>> {
     }
     let xml = core::str::from_utf8(xml).map_err(|_| Error::Xml)?;
     let mut entries = Vec::new();
-    let mut budget = MAX_OUTPUT;
+    let mut budget = Budget {
+        remaining: MAX_OUTPUT,
+        authors: true,
+    };
     let mut count = 0;
     let mut next = None;
     let mut item: Option<Item> = None;
@@ -202,7 +223,8 @@ pub fn parse(xml: &[u8], current_path: &str) -> Result<Vec<Entry>> {
             }
             Event::Start(3, "author", _) if let Some(i) = item.as_mut() => i.in_author = true,
             Event::Start(4, "name", _)
-                if let Some(i) = item.as_mut()
+                if budget.authors
+                    && let Some(i) = item.as_mut()
                     && i.in_author
                     && !i.author.seen =>
             {
@@ -221,8 +243,13 @@ pub fn parse(xml: &[u8], current_path: &str) -> Result<Vec<Entry>> {
                     if let Some(i) = item.as_mut() {
                         if i.title.active {
                             i.title.push(ch, MAX_TITLE)?;
-                        } else if i.author.active {
-                            i.author.push(ch, MAX_AUTHOR)?;
+                        } else if i.author.active
+                            && !i.author.unsafe_text
+                            && i.author.push(ch, MAX_AUTHOR).is_err()
+                        {
+                            // Still validate every XML character even when
+                            // the optional display name cannot be retained.
+                            i.author.unsafe_text = true;
                         }
                     }
                     Ok(())
