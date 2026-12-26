@@ -1,8 +1,8 @@
 //! Application controls above the page-only Input contract. Hosts map
 //! physical buttons, provide a UI font and decide when to save and refresh.
 use crate::{
-    EpubError, Frame, Input, ReadingPosition, TextError, TextReader, TextStyle, View,
-    text::draw_line,
+    EpubError, Frame, Input, LayoutOptions, ReadingPosition, TextError, TextReader, TextStyle,
+    View, text::draw_line,
 };
 use ab_glyph::{Font, FontRef, ScaleFont};
 use alloc::{format, string::String};
@@ -73,6 +73,12 @@ pub trait TypeCatalog {
     fn font_name(&self, index: usize) -> &str;
     fn font_bytes(&self, index: usize) -> Option<&[u8]>;
     fn applied(&self, settings: TypeSettings);
+
+    /// Hosts that store logical margins and paragraph spacing can supply their
+    /// physical values when display scale changes. Other hosts retain them.
+    fn layout_at_scale(&self, _book: crate::BookId, _scale_percent: u16) -> Option<LayoutOptions> {
+        None
+    }
 
     /// Hosts with proportional defaults can keep them when resizing.
     fn resized(&self, style: TextStyle, font_size: u16) -> TextStyle {
@@ -275,11 +281,52 @@ impl<'a> ReaderScreen<'a> {
             .font_bytes(self.settings.font)
             .ok_or(EpubError::Layout(TextError::InvalidFont))?;
         let style = scale_style(self.settings.style, scale);
-        let reflowed = self.reader.try_reflow(bytes, frame, style, self.anchor)?;
+        let mut layout = self.reader.layout_options();
+        if let Mode::Full(catalog) = self.mode
+            && scale != self.scale_percent
+            && let Some(scaled) = catalog.layout_at_scale(self.reader.book_id(), scale)
+        {
+            layout = scaled;
+        }
+        let reflowed = self
+            .reader
+            .try_relayout(bytes, Some(frame), style, layout, self.anchor)?;
         if reflowed {
             self.scale_percent = scale;
         }
         Ok(reflowed)
+    }
+
+    /// Apply the host's staged layout at the original reading anchor. The
+    /// style is logical, while layout dimensions are physical panel pixels.
+    /// Hosts own persistence and must wait for a successful commit.
+    pub fn apply_layout(
+        &mut self,
+        settings: TypeSettings,
+        layout: LayoutOptions,
+        justified: bool,
+    ) -> Result<bool, EpubError> {
+        if self.menu.is_some() {
+            return Ok(false);
+        }
+        if settings != self.settings || layout != self.reader.layout_options() {
+            let bytes = self
+                .mode
+                .font_bytes(settings.font)
+                .ok_or(EpubError::Layout(TextError::InvalidFont))?;
+            if !self.reader.try_relayout(
+                bytes,
+                None,
+                scale_style(settings.style, self.scale_percent),
+                layout,
+                self.anchor,
+            )? {
+                return Ok(false);
+            }
+            self.settings = settings;
+        }
+        self.reader.set_justified(justified);
+        Ok(true)
     }
 
     pub fn reader(&self) -> &TextReader<'a> {
@@ -1087,6 +1134,44 @@ mod tests {
         assert_eq!(screen.anchor(), saved);
         assert_eq!(screen.handle(Back, &frame), Ok(Change::Closed));
         assert_eq!(screen.handle(Left, &frame), Ok(Change::Turned));
+    }
+
+    #[test]
+    fn apply_layout_preserves_source_anchor_and_rejects_invalid_geometry() {
+        let frame = Frame::new(480, 800, 384000).unwrap();
+        let mut screen = open(&frame);
+        assert_eq!(screen.handle(Right, &frame), Ok(Change::Turned));
+        let anchor = screen.anchor();
+        let settings = screen.settings();
+        let layout = LayoutOptions {
+            left: Some(70),
+            indent: 16,
+            paragraph_gap: 8,
+            bold: true,
+            hyphenate: true,
+            ..Default::default()
+        };
+        assert_eq!(screen.apply_layout(settings, layout, true), Ok(true));
+        assert_eq!(screen.anchor(), anchor);
+        assert!(
+            screen
+                .reader()
+                .page_range()
+                .contains(&(anchor.byte_offset as usize))
+        );
+        let visible = screen.reader().page_range();
+        let invalid = LayoutOptions {
+            right: Some(510),
+            ..layout
+        };
+        assert_eq!(
+            screen.apply_layout(settings, invalid, false),
+            Err(EpubError::Layout(TextError::PageTooSmall))
+        );
+        assert_eq!(screen.anchor(), anchor);
+        assert_eq!(screen.reader().page_range(), visible);
+        assert_eq!(screen.reader().layout_options(), layout);
+        assert!(screen.reader().justified());
     }
 
     #[test]
