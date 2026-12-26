@@ -8,6 +8,11 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+#[cfg(feature = "filesystem")]
+mod device;
+#[cfg(feature = "filesystem")]
+pub use device::Device;
+
 fn read(path: &Path, book: BookId, id: u64) -> io::Result<Option<Record>> {
     let mut data = std::vec::Vec::new();
     File::open(path)?
@@ -72,28 +77,33 @@ impl FileStore {
             _ => {}
         }
         let data = record.encode().ok_or(io::ErrorKind::InvalidInput)?;
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let (temp, mut file) = loop {
-            let counter = NEXT.fetch_add(1, Ordering::Relaxed);
-            let temp = path.with_extension(format!("{}.{}.tmp", std::process::id(), counter));
-            match File::create_new(&temp) {
-                Ok(file) => break (temp, file),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
-            }
-        };
-        let written = file
-            .write_all(data.as_bytes())
-            .and_then(|()| file.sync_all());
-        drop(file);
-        if let Err(e) = written.and_then(|()| fs::rename(&temp, path)) {
-            let _ = fs::remove_file(temp);
-            return Err(e);
-        }
-        #[cfg(unix)]
-        File::open(dir)?.sync_all()?;
+        publish(&path, &data)?;
         Ok(true)
     }
+}
+
+fn publish(path: &Path, data: &str) -> io::Result<()> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let (temp, mut file) = loop {
+        let counter = NEXT.fetch_add(1, Ordering::Relaxed);
+        let temp = path.with_extension(format!("{}.{}.tmp", std::process::id(), counter));
+        match File::create_new(&temp) {
+            Ok(file) => break (temp, file),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let written = file
+        .write_all(data.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = written.and_then(|()| fs::rename(&temp, path)) {
+        let _ = fs::remove_file(temp);
+        return Err(e);
+    }
+    #[cfg(unix)]
+    File::open(path.parent().expect("checkpoint directory"))?.sync_all()?;
+    Ok(())
 }
 
 #[cfg(test)]
