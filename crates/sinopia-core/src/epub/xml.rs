@@ -27,10 +27,12 @@ pub(super) enum Event<'a, 'b> {
 
 pub(super) fn walk(xml: &str, mut visit: impl FnMut(Event<'_, '_>) -> Result<()>) -> Result<()> {
     let mut walker = Walker::default();
-    walker.tokens::<false>(
-        Tokenizer::from(xml.trim_start_matches('\u{feff}')),
-        &mut visit,
-    )?;
+    // Exporters sometimes put a blank line before the XML declaration.
+    // Fragments already consumes this prolog whitespace as a separate token.
+    let xml = xml
+        .trim_start_matches('\u{feff}')
+        .trim_start_matches([' ', '\t', '\r', '\n']);
+    walker.tokens::<false>(Tokenizer::from(xml), &mut visit)?;
     walker.finish()
 }
 
@@ -170,11 +172,97 @@ fn decode(mut input: &str, mapping: bool) -> Result<Cow<'_, str>> {
     Ok(Cow::Owned(output))
 }
 
+// The archive still verifies CRC and enforces limits on the original bytes.
+// Convert BOM-marked UTF-16 directly into the existing UTF-8 buffer. Between
+// calls at most one high surrogate and one byte of the next unit are pending.
+#[derive(Default)]
+pub(super) enum XmlBytes {
+    #[default]
+    Start,
+    Bom(u8),
+    Utf8,
+    Utf16 {
+        little: bool,
+        byte: Option<u8>,
+        high: Option<u16>,
+    },
+}
+
+impl XmlBytes {
+    pub(super) fn append(&mut self, mut input: &[u8], done: bool, out: &mut Vec<u8>) -> Result<()> {
+        if matches!(self, Self::Start)
+            && let Some((&first, rest)) = input.split_first()
+        {
+            if matches!(first, 0xff | 0xfe) {
+                *self = Self::Bom(first);
+                input = rest;
+            } else {
+                *self = Self::Utf8;
+            }
+        }
+        if let Self::Bom(first) = self {
+            let Some((&second, rest)) = input.split_first() else {
+                return if done {
+                    Err(EpubError::Encoding)
+                } else {
+                    Ok(())
+                };
+            };
+            let little = match (*first, second) {
+                (0xff, 0xfe) => true,
+                (0xfe, 0xff) => false,
+                _ => return Err(EpubError::Encoding),
+            };
+            *self = Self::Utf16 {
+                little,
+                byte: None,
+                high: None,
+            };
+            input = rest;
+        }
+        let Self::Utf16 { little, byte, high } = self else {
+            out.try_reserve(input.len()).map_err(|_| EpubError::Limit)?;
+            out.extend_from_slice(input);
+            return Ok(());
+        };
+
+        // At most three UTF-8 bytes per UTF-16 unit, plus a split scalar.
+        out.try_reserve(3 * (input.len() / 2) + 4)
+            .map_err(|_| EpubError::Limit)?;
+        for &next in input {
+            let Some(first) = byte.take() else {
+                *byte = Some(next);
+                continue;
+            };
+            let unit = if *little {
+                u16::from_le_bytes([first, next])
+            } else {
+                u16::from_be_bytes([first, next])
+            };
+            let ch = if let Some(lead) = high.take() {
+                char::decode_utf16([lead, unit]).next().and_then(|r| r.ok())
+            } else if (0xd800..=0xdbff).contains(&unit) {
+                *high = Some(unit);
+                continue;
+            } else {
+                char::from_u32(u32::from(unit))
+            }
+            .ok_or(EpubError::Encoding)?;
+            out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
+        }
+        if done && (byte.is_some() || high.is_some()) {
+            return Err(EpubError::Encoding);
+        }
+        Ok(())
+    }
+}
+
 // Keep partial UTF-8, references and markup across block boundaries. Long
 // character data (including CDATA) can be split without buffering a paragraph.
 #[derive(Default)]
 pub(super) struct Fragments {
     walker: Walker,
+    encoding: XmlBytes,
     pending: Vec<u8>,
     cdata: bool,
     started: bool,
@@ -198,7 +286,7 @@ impl Fragments {
         done: bool,
         mut visit: impl FnMut(Event<'_, '_>) -> Result<()>,
     ) -> Result<()> {
-        self.pending.extend_from_slice(input);
+        self.encoding.append(input, done, &mut self.pending)?;
         let valid = match core::str::from_utf8(&self.pending) {
             Ok(s) => s,
             Err(e) if !done && e.error_len().is_none() => {
