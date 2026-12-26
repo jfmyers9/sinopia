@@ -790,7 +790,7 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | Four margins, paragraph gap, indent, heavier text and automatic hyphens | Advanced layout | L → Advanced Typography or CLI | — | — | Advanced layout, defaults and overrides |
 | X4 cover grid, filename order and mark collections | — | — | — | — | Library heading, grid and order survive wake, collection resets on fresh open |
 | Find in book and jump history | — | / to find, [ and ] for history | — | — | — |
-| Local bookmarks and text highlights | — | B, M and H · drag or V to select and copy | Shared store tested, no UI | — | Center → Bookmarks, 32 entries per book |
+| Local bookmarks and text highlights | — | B, M and H · drag or V to select and copy | Swipe up or Down key to bookmark or visit a saved passage | — | Center → Bookmarks, 32 entries per book |
 | Footer chapter shortcuts and configurable page tap zones | — | — | — | — | Tap footer or open Settings → Tap zones |
 | [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |
 
@@ -798,6 +798,8 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 
 | Check | Evidence | Limit |
 | --- | --- | --- |
+| [Reader exchange](../platforms/desktop/src/library/shelf/exchange/devices.rs) | An X4 highlight opened on a Paperwhite via Desktop. A bookmark returned and repeated imports counted one title and two sessions. | Filesystem adapters with temporary roots. No physical USB or live service trial. |
+| [Paperwhite launch](../platforms/kindle/verify_device.py) | Staged foreground command, simulated FBInk, ARM32 touch replay, failed refresh, exit and restart on PW5 and PW6 profiles. | Host executable. Physical touch, display and launcher behavior remain unverified. |
 | [Two-book offline reading](../platforms/desktop/tests/offline_reader.py) | Zero connections during reading, rejected draws, failed saves and cold restarts. Explicit Browse contacted the unavailable fixture once. [Web](../platforms/web/e2e/offline.spec.mjs) reopened two editions offline. [Kindle](../platforms/kindle/tests/filesystem/navigation.rs) restored both books after rejected turns. | Local fixtures and browser profiles. |
 | [Mounted reader](../platforms/esp32/tests/x4_offline_history.rs) | Five acknowledged turns across four sessions. [Dictionary recovery](../platforms/esp32/tests/x4_offline_dictionary.rs) preserved the passage. [Manual review](../tools/koreader/kosync/tests/protocol/seekable/x4.rs) resolved the reflowed save and rejected a changed book. | Host filesystem and a scripted peer. |
 | Shared navigation | [Desktop](../platforms/desktop/src/library/tests/navigation.rs) preserves filtered focus. [Web](../platforms/web/e2e/resume.spec.mjs) ignores late and mismatched files. [All four profiles](../tests/conformance/navigation.py) retry a rejected switch between identically titled books, then reopen at the original passage with one turn. | Desktop and Web have separate host tests. The two-edition scenario uses temporary files on the simulator host. |

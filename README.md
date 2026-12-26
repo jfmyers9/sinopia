@@ -24,7 +24,9 @@ typography, **M** for tools, **Esc** for the library and **Q** to quit.
 On X4 Pro, press **S** to sleep and **W** to wake.
 [Compare the simulator and firmware](docs/simulator.md#try-sleep-and-wake)
 without connecting a device. Other profiles are `waveshare`, `pw5` and `pw6`.
-Physical Kindle support still needs device bring-up. For the X4 Pro,
+An [experimental Kindle launcher](platforms/kindle/device/README.md) is
+available for compatible user-enabled Paperwhites. Physical testing is
+still pending. For the X4 Pro,
 see the [offline reader](platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily),
 [USB font installation](docs/usb.md) and
 [experimental native Tailscale check](platforms/esp32/x4-networking.md).
@@ -98,7 +100,9 @@ longer on the shelf. It ignores library filters. Average session time is
 total active time divided by the number of recorded sessions. Hidden
 time is excluded and inactivity is capped at five minutes. Desktop and
 Web can show seven local dates. The filesystem devices keep undated
-totals. [How the statistics work](crates/sinopia-statistics/HANDOFF.md)
+totals. On Desktop, [reader exchange](#reader-exchange) adds imported
+activity to lifetime totals for each title and the whole library.
+[How the statistics work](crates/sinopia-statistics/HANDOFF.md)
 
 ### Reading tools
 
@@ -145,6 +149,7 @@ controls. The File menu also offers OPDS from a library.
 | ⌘O / ⇧⌘O | Open a book / choose a library folder |
 | ⌘1 / ⌘2 | Show covers in a grid / switch to a list |
 | ⌘U / ⌘J / ⇧⌘I | Continue Reading / Collections / Book Details |
+| ⌘E | Exchange passages or import statistics from a reader while in the library |
 | ⌘, | Show Settings. Pick System, Paper, Sepia or Dark and a maximum reading width. |
 | ⌃⌘F | Enter or leave full screen |
 | ⌥⌘T / ⌥⌘P | Show or hide the toolbar / reading progress |
@@ -297,6 +302,40 @@ rename or delete it. Deleting a collection leaves books and progress
 intact. Collections are local to this desktop profile. The count includes
 members in other folders, while the shelf shows books in the open folder.
 
+### Reader exchange
+
+Use **Library → Exchange with Reader…** (⌘E) or **E** in a resizable
+library window. This works offline, including in a build without networking.
+
+1. Close Sinopia on the other reader. Mount its storage or work with
+   a copy of its state folder. Use the same EPUB edition on both readers.
+2. Select the book on Desktop. Choose **X4 Pro** and select the card’s
+   `Sinopia` folder, or choose **Kindle** and select the extension’s
+   `extensions/sinopia/state` folder. Choosing a folder only reads it.
+3. Review the number of missing bookmarks and highlights for this book.
+   **Copy to Desktop** and **Copy to reader** each add missing passages
+   in one direction. To bring both copies up to date, use both buttons
+   when offered. The reader button writes to the selected folder. With
+   an offline copy, those changes remain in the copy.
+4. Choose **Import all reading statistics** for all titles on that reader.
+   Return to the shelf and press **S** for the combined history. Press **S**
+   while reading to see that book alone.
+
+A bookmark and a highlight at the same start count separately. Matching
+ranges retain their existing captions. Each book holds up to 32 passages.
+If the combined set is too large, remove unwanted marks first. Deletions
+stay local, so copying can bring back a passage you removed. To remove
+one everywhere, delete it on each reader. Exchange leaves books, reading
+positions and KOReader sync settings alone.
+
+Use the **same reader choice** for subsequent imports, including backups.
+Sinopia stores one cumulative history per book for each of X4 Pro and
+Kindle. The files lack a device identifier, so choosing both for one
+reader would count its history twice. Repeat imports in the same slot
+keep the latest totals. **Back** stops an import between records. Retry
+to finish. Reader histories have no dates, so the seven-day breakdown
+shows Desktop activity only.
+
 ### Desktop controls
 
 | Key | Action |
@@ -330,7 +369,8 @@ matter. The last 32 jumps stay available until you close the book. Page
 turns leave that history alone.
 
 Each book can have 32 local bookmarks and highlights in the progress
-folder’s `annotations` directory. These stay on this computer. A selection
+folder’s `annotations` directory. Only an explicit copy shares passages.
+A selection
 spans whole words on one visible page. Saved highlights follow the passage
 through font changes and reopening.
 
@@ -452,8 +492,11 @@ The reader enlarges headings, separates paragraphs, shows list bullets and
 uses image descriptions when available. Run `python3 examples/build-epub.py`
 to rebuild the included three-chapter book.
 
-The reading page skips inline graphics, publisher styles, embedded fonts and interactive
-links. It does not support DRM, fixed layouts, complex script shaping or
+The reader honors emphasis, strong text, superscripts, subscripts and
+simple inline declarations for `font-style`, `font-weight`, `vertical-align`
+and block `text-align`. It can synthesize emphasis from a single font.
+The reading page skips inline graphics, stylesheets, complex CSS, embedded
+fonts and interactive links. It does not support DRM, fixed layouts, complex script shaping or
 font fallback. Desktop reads selected ZIP entries from disk. The browser
 keeps the compressed archive in WASM memory. Both stream EPUB chapters
 in 4 KiB blocks and keep the visible page plus a sliding text window.
@@ -556,8 +599,8 @@ cargo check --locked -p sinopia-reader --all-features --target thumbv7em-none-ea
   WASM. The [browser host](platforms/web/public/reader.js) handles input and Canvas.
 - [sinopia](platforms/desktop/src/main.rs) runs the native window
   or exports a frame without opening a window.
-- [sinopia-kindle](platforms/kindle/src/lib.rs) drives a simulated
-  Paperwhite display with replaceable input and storage.
+- [sinopia-kindle](platforms/kindle/src/lib.rs) drives the Paperwhite
+  simulator and an optional foreground reader with FBInk and touch input.
 - [sinopia-esp32](platforms/esp32/src/lib.rs) runs the sample with embedded
   limits. The [ESP-IDF host](platforms/esp32/firmware/src/main.rs) checks
   memory placement and records heap and stack usage.

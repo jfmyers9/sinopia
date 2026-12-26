@@ -930,6 +930,26 @@ restores a passage to a virtual card, opens the shared X4 application,
 rejects a wake and a turn, and checks undo after shutdown. The host still
 provides transport. This test cannot exercise the board radio or TLS.
 
+## Offline reader exchange
+
+The Desktop shelf opens a reader state directory on explicit selection.
+A single worker holds two snapshots for one selected book, each limited
+to 32 marks with at most 96 bytes of excerpt per mark. Applying a direction
+rechecks both snapshots and commits a sorted union with one FAT rotation.
+The host keeps the chosen root stable and closes the other reader for
+the duration. This transfer is separate from progress and network sync.
+
+The same worker can import saved lifetime history, checking cancellation
+between directory entries. One entry can read two 65-byte reader records
+and a bounded Desktop checkpoint, then publish a replacement for that
+book. Each slot is cumulative. Local sessions keep their dates and IDs.
+See [statistics storage](../crates/sinopia-statistics/HANDOFF.md).
+
+Inline EPUB formatting uses a fixed stack of 128 inherited style values.
+At most 4,096 bytes of simple inline declarations are interpreted per
+tag. Script placement shares metrics with wrapping and selection, preserving
+the normalized text used by saved positions and sync.
+
 ## Kindle simulator
 
 The optional [filesystem host](../platforms/kindle/src/filesystem.rs)
@@ -941,6 +961,12 @@ its one frame to the reader. The host saves the position and typography by
 book ID after successful presentation. The portable adapter still builds
 without filesystem support. See the [simulator guide](../platforms/kindle/README.md)
 for controls and on-device prerequisites.
+
+The [optional foreground executable](../platforms/kindle/device/README.md)
+maps ARM32 evdev contacts to the same input interface. It streams a Gray8
+frame to an installed FBInk CLI and waits for success before acknowledging
+presentation. The launcher must provide exclusive foreground access and
+restore the system UI. The host tests use a simulated helper and touch stream.
 
 ## ESP32-S3 adapter
 

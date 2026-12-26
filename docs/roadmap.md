@@ -21,8 +21,11 @@ The entire flow works offline with directional controls, select and back.
 4. **[Library](../README.md#desktop-library)** · Cover artwork, grid and
    list views, named collections, book details, percentages and Continue
    Reading. Verified in the desktop host and packaged Mac app.
-5. **Reading ecosystem** · Cross-device annotations, consolidated
-   statistics, EPUB fidelity and physical Kindle support.
+5. **[Reading ecosystem](../README.md#reader-exchange)** · Offline
+   bookmark and highlight exchange, combined lifetime reading statistics,
+   inline EPUB styles and an [ARMv7 Kindle launcher](../platforms/kindle/device/README.md).
+   Tested with virtual X4 Pro and Paperwhite state folders. Physical Kindle
+   input, refresh and exit still need a trial on a compatible reader.
 
 ## X4 Pro sync priorities
 
@@ -96,7 +99,7 @@ The physical reader remains on round 36.
 - **40 · Reading tools.** `b84bc5e`, `3cc8a1d`, `8adbe33` and `ea2c77d`
   add shared local annotation storage and word selection, X4 Bookmarks,
   saved highlights, footer navigation and configurable reading tap zones.
-  Annotation sync and other hosts’ annotation screens remain future work.
+  Desktop milestone 5 later added offline exchange with the Kindle and X4.
 - **41 · Compatibility.** `a5d80c7`, `a029319` and `3a2a544` support
   BOM-marked UTF-16 XML, more package variants and unambiguous
   single-line-break normalization in exact KOReader mappings. Changed
