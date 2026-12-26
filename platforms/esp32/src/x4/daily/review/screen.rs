@@ -39,8 +39,8 @@ pub fn portrait(frame: &Frame) -> bool {
 }
 
 pub struct Screen<'a> {
-    frame: &'a mut Frame,
-    strip: Frame,
+    pub(in crate::x4::daily) frame: &'a mut Frame,
+    pub(in crate::x4::daily) strip: Frame,
 }
 
 impl<'a> Screen<'a> {
@@ -60,7 +60,13 @@ impl<'a> Screen<'a> {
         self.bar(24, y, 432, 2);
     }
 
-    fn bar(&mut self, left: usize, top: usize, width: usize, height: usize) {
+    pub(in crate::x4::daily) fn bar(
+        &mut self,
+        left: usize,
+        top: usize,
+        width: usize,
+        height: usize,
+    ) {
         for y in top..top + height {
             for x in left..left + width {
                 self.frame.set_gray(x, y, 0);
@@ -97,7 +103,11 @@ impl<'a> Screen<'a> {
         Ok(())
     }
 
-    fn line<'t>(&self, text: &'t str, font_size: u16) -> Result<TextReader<'t>> {
+    pub(in crate::x4::daily) fn line<'t>(
+        &self,
+        text: &'t str,
+        font_size: u16,
+    ) -> Result<TextReader<'t>> {
         let style = TextStyle {
             font_size,
             margin: 2,
@@ -160,7 +170,7 @@ impl<'a> Screen<'a> {
         Ok(())
     }
 
-    fn ink_width(&self) -> usize {
+    pub(in crate::x4::daily) fn ink_width(&self) -> usize {
         self.strip
             .pixels()
             .chunks_exact(self.strip.stride())
@@ -172,7 +182,7 @@ impl<'a> Screen<'a> {
             .unwrap_or(0)
     }
 
-    fn stamp(&mut self, left: usize, cy: usize, size: u16, color: u8) {
+    pub(in crate::x4::daily) fn stamp(&mut self, left: usize, cy: usize, size: u16, color: u8) {
         let top = cy - usize::from(size) * 3 / 5 - 2;
         for (dy, row) in self
             .strip
