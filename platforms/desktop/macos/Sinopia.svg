@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="clay" x2=".24" y2="1">
+      <stop stop-color="#fa8054"/>
+      <stop offset=".55" stop-color="#d9472c"/>
+      <stop offset="1" stop-color="#a21d14"/>
+    </linearGradient>
+    <linearGradient id="left">
+      <stop stop-color="#fff1d4"/>
+      <stop offset=".48" stop-color="#fffdf6"/>
+      <stop offset="1" stop-color="#ebc29c"/>
+    </linearGradient>
+    <linearGradient id="right">
+      <stop stop-color="#cb8b60"/>
+      <stop offset=".14" stop-color="#f8dbb5"/>
+      <stop offset=".58" stop-color="#fffaee"/>
+      <stop offset="1" stop-color="#ffeed3"/>
+    </linearGradient>
+    <linearGradient id="silk" x2=".28" y2="1">
+      <stop stop-color="#ff8150"/>
+      <stop offset="1" stop-color="#d8381b"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="106" width="824" height="830" rx="188" fill="#4b190c" opacity=".14"/>
+  <rect x="100" y="100" width="824" height="824" rx="188" fill="#852013"/>
+  <rect x="100" y="100" width="824" height="814" rx="188" fill="url(#clay)"/>
+  <rect x="104" y="104" width="816" height="807" rx="184" fill="none" stroke="#ffdfc2" stroke-width="6" opacity=".28"/>
+  <!-- Cloth binding, stacked leaves and a folded ribbon. -->
+  <path fill="#812211" d="M206 351 Q365 309 512 391 Q659 309 818 351
+    Q842 357 842 380 V725 Q842 750 815 745 Q651 715 542 771 Q512 789 482 771
+    Q373 715 209 745 Q182 750 182 725 V380 Q182 357 206 351Z"/>
+  <path fill="#dfa06d" d="M210 350 Q330 281 512 361 Q694 281 814 350
+    V710 Q672 667 538 735 Q512 749 486 735 Q352 667 210 710Z"/>
+  <path fill="#ffdfaf" d="M223 340 Q370 268 512 353 Q654 268 801 340
+    V684 Q662 638 512 719 Q362 638 223 684Z"/>
+  <path fill="url(#left)" d="M240 310 Q369 254 512 340 V703 Q369 612 240 657Z"/>
+  <path fill="url(#right)" d="M784 310 Q655 254 512 340 V703 Q655 612 784 657Z"/>
+  <path fill="#fffdf8" d="M240 310 Q369 248 512 334 Q655 248 784 310 V318
+    Q655 260 512 346 Q369 260 240 318Z"/>
+  <path fill="#a9502b" opacity=".25" d="M618 300 Q665 287 709 294 V532 L664 492 L618 532Z"/>
+  <path fill="url(#silk)" d="M610 291 Q657 280 701 286 V518 L656 479 L610 518Z"/>
+</svg>

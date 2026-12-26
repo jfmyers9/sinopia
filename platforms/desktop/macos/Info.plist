@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.jfmyers9.sinopia</string>
+    <key>CFBundleName</key>
+    <string>Sinopia</string>
+    <key>CFBundleDisplayName</key>
+    <string>Sinopia</string>
+    <key>CFBundleExecutable</key>
+    <string>sinopia</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleIconFile</key>
+    <string>Sinopia.icns</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.books</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>EPUB Book</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array><string>org.idpf.epub-container</string></array>
+            <key>CFBundleTypeExtensions</key>
+            <array><string>epub</string></array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Plain Text</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array><string>public.plain-text</string></array>
+            <key>CFBundleTypeExtensions</key>
+            <array><string>txt</string></array>
+        </dict>
+    </array>
+</dict>
+</plist>
