@@ -31,6 +31,44 @@ impl Selection {
     pub fn start(&mut self) {
         self.first = Some(self.cursor.clone());
     }
+    /// Select whole words between two page-relative hit-test bytes. Start
+    /// on a word. Ending in punctuation or a gap keeps the last crossed
+    /// word. Preserve direction for subsequent keyboard extension.
+    pub fn between(page: &str, from: usize, to: usize) -> Option<Self> {
+        if to >= page.len() || !page.is_char_boundary(to) || !page.is_char_boundary(from) {
+            return None;
+        }
+        let mut hits = words(page)
+            .skip_while(|w| w.end <= from.min(to))
+            .take_while(|w| w.start <= from.max(to));
+        let left = hits.next()?;
+        let right = hits.last().unwrap_or_else(|| left.clone());
+        let (first, cursor) = if from <= to {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        first.contains(&from).then_some(Self {
+            first: Some(first),
+            cursor,
+        })
+    }
+
+    /// A shifted step extends from the initial word. A plain step moves
+    /// just the cursor. A boundary miss leaves the selection unchanged.
+    pub fn step(&mut self, page: &str, input: Input, extend: bool) -> bool {
+        let previous = self.cursor.clone();
+        if !self.advance(page, input) {
+            return false;
+        }
+        if extend {
+            self.first.get_or_insert(previous);
+        } else {
+            self.first = None;
+        }
+        true
+    }
+
     pub fn tap(&mut self, reader: &TextReader<'_>, x: u16, y: u16) -> bool {
         let Some(byte) = reader.page_byte_at(x, y) else {
             return false;
@@ -87,6 +125,27 @@ pub(crate) fn visible(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn drag_end_gaps_and_keyboard_keep_word_boundaries_and_direction() {
+        let text = "Un café, résumé. 七";
+        let cafe = text.find("café").unwrap();
+        let resume = text.find("résumé").unwrap();
+        let comma = text.find(',').unwrap();
+        assert!(Selection::between(text, comma, resume).is_none());
+        assert!(Selection::between(text, cafe, comma - 1).is_none()); // inside é
+        assert!(Selection::between(text, cafe, text.len()).is_none());
+        let mut s = Selection::between(text, 1, comma).unwrap();
+        assert_eq!(&text[s.range()], "Un café");
+        assert!(s.step(text, Input::Next, true));
+        assert_eq!(&text[s.range()], "Un café, résumé");
+        assert!(s.step(text, Input::Previous, false));
+        assert_eq!(&text[s.range()], "café");
+        let mut s = Selection::between(text, resume, cafe).unwrap();
+        assert!(s.step(text, Input::Previous, true));
+        assert!(!s.step(text, Input::Previous, false));
+        assert_eq!(&text[s.range()], "Un café, résumé");
+    }
+
     #[test]
     fn selection_extends_either_way_without_splitting_accents() {
         let text = "Un café, résumé. 七";
