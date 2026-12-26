@@ -391,3 +391,41 @@ fn diagnostics_never_include_paths_or_metadata_and_legacy_aliases_work() {
         Err("read")
     );
 }
+
+#[test]
+fn png_is_opt_in_lazy_and_bounded_in_direct_and_wrapped_epubs() {
+    let png = b"\x89PNG\r\n\x1a\nencoded";
+    let image = ITEM.replace("image/jpeg", "image/png");
+    let manifest =
+        format!("{image}<item id='page' href='cover.xhtml' media-type='application/xhtml+xml'/>");
+    for (metadata, wrapper) in [
+        (LEGACY, ""),
+        (
+            "<meta name='cover' content='page'/>",
+            "<img src='../art/a%20b.jpg'/>",
+        ),
+    ] {
+        let (bytes, range) = with_wrapper(metadata, &manifest, png, true, "", "", wrapper);
+        let read = Cell::new(0);
+        let book = Publication::open(Trace {
+            bytes: &bytes,
+            range,
+            read: &read,
+        })
+        .unwrap();
+        assert_eq!(read.get(), 0);
+        assert_eq!(book.cover_jpeg(png.len()), Err("png"));
+        assert_eq!(book.cover_image(png.len() - 1), Err("limit"));
+        assert_eq!(read.get(), 0);
+        assert_eq!(book.cover_image(8192).unwrap(), png);
+        assert!(read.get() > 0);
+        assert!(book.open_chapter(0).unwrap().is_some());
+    }
+    let (bytes, _) = fixture(LEGACY, &image, &jpeg(), false);
+    assert_eq!(
+        Publication::open(bytes.as_slice())
+            .unwrap()
+            .cover_image(65536),
+        Err("encoding")
+    );
+}

@@ -146,7 +146,16 @@ impl<'a> Publication<'a> {
         self.cover
             .as_ref()
             .map_err(|&code| code)?
-            .read(&self.read_at, max_bytes)
+            .read(&self.read_at, max_bytes, false)
+    }
+
+    /// Read the declared JPEG or PNG cover on demand. The caller limits
+    /// encoded bytes and must separately bound decoded pixels and scratch.
+    pub fn cover_image(&self, max_bytes: usize) -> core::result::Result<Vec<u8>, &'static str> {
+        self.cover
+            .as_ref()
+            .map_err(|&code| code)?
+            .read(&self.read_at, max_bytes, true)
     }
     pub fn spine(&self) -> &[SpineItem] {
         &self.spine

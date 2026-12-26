@@ -1,22 +1,48 @@
 //! Optional, on-demand cover art. Read only the active publication and
-//! retain a single 4,032-byte thumbnail, never an open file or full JPEG.
+//! retain a single 4,032-byte thumbnail, never an open file or full image.
+mod jpeg;
+mod raster;
 use alloc::{rc::Rc, vec::Vec};
-use sinopia_core::{BookId, Frame, PixelFormat, TextReader};
-use std::path::Path;
+use sinopia_core::{BookId, Frame, PixelFormat, Publication, TextReader};
+use sinopia_reader::Limits;
+use sinopia_storage::ReadSeekReader;
+use std::{fs::File, path::Path};
 use zune_jpeg::{
     JpegDecoder,
     zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
 };
 
+/// One absolute path from the visible shelf. Finish discovery and close
+/// the file before allocating any codec buffers.
 #[allow(dead_code)]
-pub(crate) fn thumbnail(_path: &Path) -> Option<Frame> {
-    None
+pub(crate) fn thumbnail(path: &Path) -> Option<Frame> {
+    decode(&from_path(path, None).ok()?).ok()
+}
+
+#[inline(never)]
+fn from_path(path: &Path, expected: Option<BookId>) -> Art<Vec<u8>> {
+    if !path.is_absolute() {
+        return Err("read");
+    }
+    #[cfg(not(target_os = "espidf"))]
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err("read");
+    }
+    // The library path has no Host. Check headroom for the embedded
+    // archive/manifest limits before opening an additional publication.
+    headroom(1024 * 1024)?;
+    let source = ReadSeekReader::new(File::open(path).map_err(|_| "read")?);
+    let book = Publication::with_limits(source, Limits::embedded().epub).map_err(|_| "read")?;
+    if expected.is_some_and(|id| id != book.book_id()) {
+        return Err("read");
+    }
+    book.cover_image(MAX_IMAGE)
 }
 
 const WIDTH: usize = 144;
 const HEIGHT: usize = 224;
 const THUMB: usize = WIDTH * HEIGHT / 8;
-const MAX_JPEG: usize = 192 * 1024;
+const MAX_IMAGE: usize = 192 * 1024;
 const MAX_PIXELS: usize = 1_280_000;
 const MAX_SIDE: usize = 1600;
 
@@ -44,7 +70,7 @@ impl Cache {
         if self.key != Some(key) {
             self.thumbnail = None;
             self.key = None;
-            match load(reader, available) {
+            match load(reader, path, available) {
                 Ok(cover) => self.thumbnail = Some(Rc::new(cover)),
                 Err(code) => {
                     // Fixed codes only. Never include a filename, a local
@@ -63,11 +89,17 @@ impl Cache {
     }
 }
 
-fn load(reader: &TextReader<'_>, available: bool) -> Art<Frame> {
+fn load(reader: &TextReader<'_>, path: &Path, available: bool) -> Art<Frame> {
     if !available {
         return Err("memory");
     }
-    decode(&reader.try_cover_jpeg(MAX_JPEG)?)
+    // TextReader exposes only JPEG payloads. For PNG, check the identity
+    // before trusting the current path. Cache the result as for JPEG.
+    let bytes = match reader.try_cover_jpeg(MAX_IMAGE) {
+        Err("png") => from_path(path, Some(reader.book_id()))?,
+        value => value?,
+    };
+    decode(&bytes)
 }
 
 fn dimensions(width: usize, height: usize) -> Art<usize> {
@@ -80,57 +112,20 @@ fn dimensions(width: usize, height: usize) -> Art<usize> {
     Ok(width * height)
 }
 
-// Progressive or split-scan images can require full coefficient planes.
-// Admit only a baseline frame with all components in its first scan.
-// The decoder handles JPEG syntax and validates the actual entropy stream.
-fn single_scan(data: &[u8]) -> Art<()> {
-    let mut buf = data.strip_prefix(&[0xff, 0xd8]).ok_or("invalid")?;
-    let mut components = None;
-    for _ in 0..128 {
-        buf = buf.strip_prefix(&[0xff]).ok_or("invalid")?;
-        while buf.first() == Some(&0xff) {
-            buf = &buf[1..];
-        }
-        let (&marker, rest) = buf.split_first().ok_or("invalid")?;
-        let [hi, lo, ..] = *rest else {
-            return Err("invalid");
-        };
-        let len = usize::from(u16::from_be_bytes([hi, lo]));
-        let payload = rest.get(2..len).ok_or("invalid")?;
-        buf = &rest[len..];
-        match marker {
-            0xc0 if components.is_none() => {
-                let [precision, h1, h2, w1, w2, count, ..] = *payload else {
-                    return Err("invalid");
-                };
-                if precision != 8 || !matches!(count, 1 | 3) {
-                    return Err("encoding");
-                }
-                dimensions(
-                    u16::from_be_bytes([w1, w2]).into(),
-                    u16::from_be_bytes([h1, h2]).into(),
-                )?;
-                components = Some(count);
-            }
-            0xc2 => return Err("progressive"),
-            0xda => {
-                if payload.first().copied().ok_or("invalid")? != components.ok_or("invalid")? {
-                    return Err("multi-scan");
-                }
-                let mut entropy = buf.strip_suffix(&[0xff, 0xd9]).ok_or("invalid")?.iter();
-                while let Some(&byte) = entropy.next() {
-                    if byte == 0xff && !matches!(*entropy.next().ok_or("invalid")?, 0 | 0xd0..=0xd7)
-                    {
-                        return Err("multi-scan");
-                    }
-                }
-                return Ok(());
-            }
-            0xc4 | 0xdb | 0xdd | 0xe0..=0xef | 0xfe => {}
-            _ => return Err("encoding"),
-        }
-    }
-    Err("limit")
+fn gray_buffer(pixels: usize) -> Art<Vec<u8>> {
+    let mut gray = Vec::new();
+    gray.try_reserve_exact(pixels).map_err(|_| "memory")?;
+    gray.resize(pixels, 0);
+    Ok(gray)
+}
+
+// The codec crates allocate some internal buffers infallibly. Probe
+// contiguous capacity while retaining the output and input, then give it
+// back immediately for the decoder. This is a pressure guard, not a lock.
+fn headroom(bytes: usize) -> Art<()> {
+    Vec::<u8>::new()
+        .try_reserve_exact(bytes)
+        .map_err(|_| "memory")
 }
 
 // Keep the decoder's inline tables off the 48 KiB reader stack while
@@ -144,17 +139,29 @@ fn new_decoder(data: &[u8]) -> Option<Vec<JpegDecoder<ZCursor<&[u8]>>>> {
         .set_strict_mode(true)
         .set_max_width(MAX_SIDE)
         .set_max_height(MAX_SIDE)
-        .jpeg_set_max_scans(1)
+        .jpeg_set_max_scans(jpeg::SCANS)
         .jpeg_set_out_colorspace(ColorSpace::Luma);
     storage.push(JpegDecoder::new_with_options(ZCursor::new(data), options));
     Some(storage)
 }
 
+#[inline(never)]
 fn decode(data: &[u8]) -> Art<Frame> {
-    if data.len() > MAX_JPEG {
+    if data.len() > MAX_IMAGE {
         return Err("limit");
     }
-    single_scan(data)?;
+    let (gray, width, height) = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        raster::png(data)?
+    } else {
+        jpeg_pixels(data)?
+    };
+    dither(&gray, width, height)
+}
+
+#[inline(never)]
+fn jpeg_pixels(data: &[u8]) -> Art<(Vec<u8>, usize, usize)> {
+    let coefficients = jpeg::preflight(data)?;
+    headroom(256 * 1024)?;
     let mut storage = new_decoder(data).ok_or("memory")?;
     let decoder = storage.first_mut().ok_or("memory")?;
     decoder.decode_headers().map_err(|_| "invalid")?;
@@ -168,11 +175,13 @@ fn decode(data: &[u8]) -> Art<Frame> {
     {
         return Err("encoding");
     }
-    let mut gray = Vec::new();
-    gray.try_reserve_exact(pixels).map_err(|_| "memory")?;
-    gray.resize(pixels, 0);
+    let mut gray = gray_buffer(pixels)?;
+    headroom(coefficients + 96 * 1024)?;
     decoder.decode_into(&mut gray).map_err(|_| "invalid")?;
-    drop(storage);
+    Ok((gray, width, height))
+}
+
+fn dither(gray: &[u8], width: usize, height: usize) -> Art<Frame> {
     let mut result = Frame::with_format(WIDTH as u16, HEIGHT as u16, PixelFormat::Mono1, THUMB)
         .map_err(|_| "memory")?;
     let w = WIDTH.min((width * HEIGHT / height).max(1));
@@ -215,7 +224,7 @@ mod tests {
         assert_eq!(dimensions(1, 1601), Err("limit"));
         assert_eq!(dimensions(usize::MAX, usize::MAX), Err("limit"));
         assert_eq!(dimensions(0, 1), Err("invalid"));
-        assert_eq!(decode(&alloc::vec![0; MAX_JPEG + 1]).unwrap_err(), "limit");
+        assert_eq!(decode(&alloc::vec![0; MAX_IMAGE + 1]).unwrap_err(), "limit");
     }
 
     #[test]
@@ -230,10 +239,10 @@ mod tests {
             sinopia_core::TextStyle::new(24),
         )
         .unwrap();
-        let bytes = reader.cover_jpeg(MAX_JPEG).unwrap();
+        let bytes = reader.cover_jpeg(MAX_IMAGE).unwrap();
         let mut cache = Cache::default();
         let path = Path::new("test.epub");
-        assert_eq!(load(&reader, false).unwrap_err(), "memory");
+        assert_eq!(load(&reader, path, false).unwrap_err(), "memory");
         assert!(cache.get(&reader, path, false).is_none());
         let cover = cache.get(&reader, path, true).unwrap();
         for _ in 0..50 {
@@ -253,7 +262,7 @@ mod tests {
         )
         .unwrap();
         let other_path = Path::new("other.epub");
-        assert_eq!(load(&other, true).unwrap_err(), "absent");
+        assert_eq!(load(&other, other_path, true).unwrap_err(), "absent");
         assert!(cache.get(&other, other_path, true).is_none());
         assert!(old.upgrade().is_none());
         assert!(cache.key.is_some());
@@ -265,7 +274,7 @@ mod tests {
         let mut split = bytes.clone();
         let scan = split.windows(2).position(|v| v == [255, 218]).unwrap();
         split[scan + 4] = 2;
-        assert_eq!(single_scan(&split), Err("multi-scan"));
+        assert_eq!(jpeg::preflight(&split), Err("multi-scan"));
         let mut bad = bytes;
         let index = bad.windows(2).position(|v| v == [255, 192]).unwrap();
         bad[index + 1] = 194;
@@ -276,3 +285,7 @@ mod tests {
         assert_eq!(decode(&[0; 16]).unwrap_err(), "invalid");
     }
 }
+
+#[cfg(test)]
+#[path = "cover/fixtures.rs"]
+mod fixtures;
