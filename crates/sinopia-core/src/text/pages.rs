@@ -65,7 +65,7 @@ impl Index {
         {
             data.extend_from_slice(&(*n as u32).to_le_bytes());
         }
-        CacheKey::layout(book.book_id(), chapter, metrics.layout_id).write(cache, data);
+        CacheKey::layout(book.book_id(), chapter, metrics.index_key()).write(cache, data);
     }
 
     fn load(
@@ -74,7 +74,7 @@ impl Index {
         metrics: &Metrics<'_>,
         first: usize,
     ) -> Option<Self> {
-        let data = CacheKey::layout(book.book_id(), chapter, metrics.layout_id)
+        let data = CacheKey::layout(book.book_id(), chapter, metrics.index_key())
             .read(book.cache.as_deref()?)?;
         let mut fields = data
             .as_chunks::<4>()
@@ -154,13 +154,21 @@ impl Pages {
             index: Index::default(),
             visible: Page::default(),
         };
-        pages.first_end = pages.measure(book, metrics, 0, 0, true)?;
-        if !pages.last()
-            && let Some(index) = Index::load(book, pages.chapter, metrics, pages.first_end)
-        {
-            pages.index = index;
-        }
+        pages.relayout(book, metrics)?;
         Ok(pages)
+    }
+
+    pub(super) fn relayout(&mut self, book: &Publication<'_>, metrics: &Metrics<'_>) -> Result<()> {
+        // At startup the first window is already live. Do not restart its decoder.
+        self.index = Index::default();
+        self.visible = Page::default();
+        self.first_end = self.measure(book, metrics, 0, 0, true)?;
+        if !self.last()
+            && let Some(index) = Index::load(book, self.chapter, metrics, self.first_end)
+        {
+            self.index = index;
+        }
+        Ok(())
     }
 
     pub fn indexed_pages(&self) -> usize {
@@ -203,7 +211,9 @@ impl Pages {
                 if let Some(dst) = &mut lines {
                     dst.clear();
                 }
-                for line in metrics.lines(&text[..safe], 0, true, offset, w.spans()) {
+                let paragraph =
+                    start == 0 || super::breaks::paragraph(&w.section.text()[..offset], true);
+                for line in metrics.lines(&text[..safe], 0, true, offset, w.spans(), paragraph) {
                     end = line.end;
                     if let Some(dst) = &mut lines {
                         dst.push(line);
@@ -226,6 +236,16 @@ impl Pages {
         }
     }
 
+    // A cached window may begin exactly at a page boundary. Keep enough
+    // preceding bytes for two LFs or a UTF-8 paragraph separator.
+    fn context(metrics: &Metrics<'_>, start: usize) -> usize {
+        if metrics.options.indent == 0 {
+            start
+        } else {
+            start.saturating_sub(3)
+        }
+    }
+
     fn measure(
         &mut self,
         book: &Publication<'_>,
@@ -236,10 +256,11 @@ impl Pages {
     ) -> Result<usize> {
         // Only put a decoder back after a successful read. A failed attempt
         // is retryable via a fresh stream, with the visible page untouched.
+        let context = Self::context(metrics, start);
         let mut w = match self.window.take() {
-            Some(w) if w.base <= start && (start <= w.end() || book.cache.is_none()) => w,
+            Some(w) if w.base <= context && (start <= w.end() || book.cache.is_none()) => w,
             _ => book
-                .reader_window(self.chapter, start)?
+                .reader_window(self.chapter, context)?
                 .ok_or(EpubError::Empty)?,
         };
         let mut lines = Vec::new();
@@ -376,7 +397,7 @@ impl Pages {
         // The byte falls between sparse checkpoints. Replay at most one
         // checkpoint interval of layout without moving the display cursor.
         let mut w = book
-            .reader_window(self.chapter, start)?
+            .reader_window(self.chapter, Self::context(metrics, start))?
             .ok_or(EpubError::Empty)?;
         while start <= byte {
             start = Self::layout(&mut w, book, metrics, start, None)?;

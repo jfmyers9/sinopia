@@ -32,7 +32,23 @@ fn shifted_word_ink_hit_and_underline_agree_on_plain_and_styled_lines() {
         ] {
             let anchor = reader.position();
             let page = reader.page_range();
-            let right = panel.width() - usize::from(style.margin);
+            let (base, lines) = reader.visible_lines();
+            let line = &lines[0];
+            let text = reader.source.text()[base..line.end].trim_end();
+            let (width, gaps) =
+                reader
+                    .metrics
+                    .measure_line(line, base, text, reader.source.spans());
+            let original_left = reader
+                .placement(line, base, text, reader.source.spans())
+                .left;
+            let space = reader
+                .metrics
+                .font
+                .h_advance(reader.metrics.font.glyph_id(' '));
+            let right = original_left + (width + gaps as f32 * space * 1.5 + 0.5) as usize;
+            // On a very sparse line the cap should leave a ragged edge.
+            assert!(right < panel.width() - 80);
             let x = (right - 8) as u16;
             let y = style.margin + 10;
             assert!(!reader.justified());
@@ -50,7 +66,7 @@ fn shifted_word_ink_hit_and_underline_agree_on_plain_and_styled_lines() {
                     .any(|row| (right - 12..right).any(|col| panel.gray_at(col, row) < 255))
             );
             let mut overlay = DictionaryOverlay::default();
-            assert_eq!(overlay.open_at(&reader, x - 62, y), Change::None);
+            assert_eq!(overlay.open_at(&reader, 440, y), Change::None);
             assert_eq!(overlay.open_at(&reader, x, y), Change::Opened);
             assert_eq!(overlay.selected_word(&reader), Some("café"));
             reader.render_selection(&mut panel, overlay.selected_range(&reader));
@@ -68,16 +84,22 @@ fn shifted_word_ink_hit_and_underline_agree_on_plain_and_styled_lines() {
 #[test]
 fn indentation_stays_fixed_and_each_word_gap_gets_one_share() {
     let panel = frame(480, 800);
-    // Equal outer words put the middle one near the center even when
-    // the two gaps contain different numbers of ordinary spaces.
+    // A run of four spaces should receive only one extra advance.
     let text = "  dawn    noon dawn extraordinarilylongwordthatwraps";
     let mut reader = TextReader::new(text, FONT, &panel, TextStyle::new(24)).unwrap();
     let first = reader.page_byte_at(46, 40);
     assert_eq!(first, Some(2));
+    let noon = |r: &TextReader<'_>| {
+        (0..480)
+            .find(|&x| r.page_byte_at(x, 40) == Some(10))
+            .unwrap()
+    };
+    let original = noon(&reader);
     reader.set_justified(true);
+    assert_eq!(noon(&reader) - original, 9);
     assert_eq!(reader.page_byte_at(46, 40), first);
     let mut overlay = DictionaryOverlay::default();
-    assert_eq!(overlay.open_at(&reader, 246, 40), Change::Opened);
+    assert_eq!(overlay.open_at(&reader, noon(&reader), 40), Change::Opened);
     assert_eq!(overlay.selected_word(&reader), Some("noon"));
 }
 
