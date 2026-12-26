@@ -19,6 +19,7 @@ pub struct Summary {
     session_turns: u64,
     totals: Totals,
     saved: bool,
+    sources: Option<&'static str>,
     week: Option<[DailyTime; 7]>,
 }
 
@@ -79,8 +80,14 @@ impl Summary {
             session_turns: 0,
             totals,
             saved,
+            sources: None,
             week: None,
         }
+    }
+
+    pub(super) fn with_sources(mut self, sources: Option<&'static str>) -> Self {
+        self.sources = sources;
+        self
     }
 
     pub fn with_week(mut self, week: Option<[DailyTime; 7]>) -> Self {
@@ -136,6 +143,9 @@ impl Summary {
     }
 
     fn book_rows(&self, rows: &mut Vec<String>, compact: bool) {
+        if let Some(sources) = self.sources {
+            rows.push(sources.into());
+        }
         let totals = &self.totals;
         let elapsed = if compact { compact_duration } else { duration };
         if compact && self.week.is_some() && totals.sessions < 100 && totals.turns < 10_000 {
@@ -159,7 +169,8 @@ impl Summary {
             let total = week
                 .iter()
                 .fold(0u64, |sum, d| sum.saturating_add(d.active_ms));
-            rows.push(format!("Last 7 days   {}", elapsed(total)));
+            let label = super::statistics::week_label(self.sources.is_some(), compact);
+            rows.push(format!("{label}   {}", elapsed(total)));
             let epoch = OffsetDateTime::UNIX_EPOCH.date();
             for (index, entry) in week.iter().enumerate() {
                 let Some(date) = epoch.checked_add(time::Duration::days(entry.day.into())) else {
@@ -342,7 +353,16 @@ mod tests {
             day: day - i as i32,
             active_ms: 50_635_000,
         });
-        for (sessions, turns, saved) in [(99, 9999, true), (132, 12491, false)] {
+        for (sessions, turns, saved, sources) in [
+            (99, 9999, true, None),
+            (132, 12491, false, None),
+            (
+                132,
+                12491,
+                false,
+                crate::progress::statistics::sources(true, true),
+            ),
+        ] {
             let summary = Summary::new(
                 Totals {
                     sessions,
@@ -353,11 +373,12 @@ mod tests {
                 },
                 saved,
             )
+            .with_sources(sources)
             .with_week(Some(week));
             let labels = summary.rows(true);
             assert!(labels.iter().any(|line| line.contains("Today  15 May")));
             assert!(labels.iter().any(|line| line.contains("09 May")));
-            assert!(labels.len() <= 13);
+            assert!(labels.len() <= 13 + usize::from(sources.is_some()));
             let mut rows: Vec<_> = labels.iter().map(String::as_str).collect();
             rows.push("Back to reading");
             for (width, height) in [(480, 800), (800, 480)] {

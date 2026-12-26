@@ -1,8 +1,11 @@
 //! Read-only summary of all saved desktop history. The folder, its filters
 //! and the currently selected book never constrain this scan.
-use crate::DEFAULT_FONT;
+use crate::{
+    DEFAULT_FONT,
+    progress::statistics::{sources, week_label},
+};
 use sinopia_core::{Frame, controls::draw_list};
-use sinopia_statistics::{Overview, OverviewScan};
+use sinopia_statistics::{Device, Overview, OverviewScan};
 use std::io;
 use time::OffsetDateTime;
 
@@ -13,6 +16,7 @@ pub(super) struct AllBooks {
     scan: Option<Box<OverviewScan>>,
     rows: Vec<String>,
     details: String,
+    sources: Option<&'static str>,
 }
 
 impl AllBooks {
@@ -32,6 +36,7 @@ impl AllBooks {
             scan: None,
             rows: vec![text.into()],
             details: text.into(),
+            sources: None,
         }
     }
 
@@ -55,23 +60,32 @@ impl AllBooks {
                 ];
                 self.details = format!("Scanning history…  •  Books   {books}");
             }
-            Ok(true) => *self = Self::complete(scan.overview(), scan.skipped()),
+            Ok(true) => {
+                *self = Self::complete(
+                    scan.overview(),
+                    scan.skipped(),
+                    sources(scan.includes(Device::X4Pro), scan.includes(Device::Kindle)),
+                )
+            }
             Err(error) => *self = Self::failed(error),
         }
         true
     }
 
-    fn complete(overview: &Overview, skipped: u64) -> Self {
+    fn complete(overview: &Overview, skipped: u64, sources: Option<&'static str>) -> Self {
         Self {
             scan: None,
-            rows: rows(overview, skipped, true),
-            details: rows(overview, skipped, false).join("  •  "),
+            sources,
+            rows: rows(overview, skipped, true, sources.is_some()),
+            details: rows(overview, skipped, false, sources.is_some()).join("  •  "),
         }
     }
 
     pub(super) fn title(&self) -> String {
         format!(
-            "All books  •  Saved history from all folders  •  Filters ignored  •  {}  •  Esc to {}",
+            "All books  •  Saved history from all folders  •  Filters ignored  •  {}{}  •  Esc to {}",
+            self.sources
+                .map_or_else(String::new, |label| format!("{label}  •  ")),
             self.details,
             if self.scan.is_some() {
                 "cancel"
@@ -82,7 +96,7 @@ impl AllBooks {
     }
 
     fn lines(&self) -> Vec<&str> {
-        let mut lines = vec!["All folders · No filters"];
+        let mut lines = vec![self.sources.unwrap_or("All folders · No filters")];
         lines.extend(self.rows.iter().map(String::as_str));
         lines.push(if self.scan.is_some() {
             "Cancel"
@@ -130,7 +144,7 @@ fn duration(ms: u64, compact: bool) -> String {
     }
 }
 
-fn rows(overview: &Overview, skipped: u64, compact: bool) -> Vec<String> {
+fn rows(overview: &Overview, skipped: u64, compact: bool, combined: bool) -> Vec<String> {
     let elapsed = |ms| duration(ms, compact);
     let totals = &overview.totals;
     let mut lines = Vec::new();
@@ -162,7 +176,8 @@ fn rows(overview: &Overview, skipped: u64, compact: bool) -> Vec<String> {
             let sum = week
                 .iter()
                 .fold(0u64, |sum, day| sum.saturating_add(day.active_ms));
-            lines.push(format!("Last 7 days   {}", elapsed(sum)));
+            let label = week_label(combined, compact);
+            lines.push(format!("{label}   {}", elapsed(sum)));
             let epoch = OffsetDateTime::UNIX_EPOCH.date();
             for (index, day) in week.iter().enumerate() {
                 let Some(date) = epoch.checked_add(time::Duration::days(day.day.into())) else {
@@ -223,7 +238,7 @@ mod tests {
                 },
                 Some(week),
             );
-            let page = AllBooks::complete(&overview, n);
+            let page = AllBooks::complete(&overview, n, sources(n == u64::MAX, n == u64::MAX));
             assert!(page.title().contains(&format!("Page turns   {n}")));
             assert!(page.title().contains("2026-05-09"));
             assert!(page.title().contains("2026-05-15"));
