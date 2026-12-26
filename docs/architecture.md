@@ -158,11 +158,26 @@ uses WASM for location decisions and a same-origin transport. Its extra
 MD5 dependency implements the KOReader wire format. It stays out of
 the portable crates. Neither the device adapters nor firmware gain HTTP.
 
-Automatic host sessions can retain up to 64 MiB of EPUB bytes. Manual
-review keeps an open file and checks it in 512-byte reads. Both modes can
-require several whole-book passes. These limits exclude decoding, fonts,
-frames, HTTP and OS buffers. Keep one writer per book across manual and
-automatic tools.
+The desktop [window coordinator](../platforms/desktop/src/handoff.rs)
+keeps one worker and at most one queued open. The [automatic worker](../platforms/desktop/src/services/sync/automatic.rs)
+shares the manual review adapter for both protocols. A pull returns an
+uncommitted comparison. At the original anchor the active window checks
+that it can display the target and verifies the save before committing it.
+Changing books cancels a pending pull. A clean close with changed progress
+checks the final anchor, file and server revision, sends, then reads back
+the passage. The cooperative lock is per book. A small `.kosync` record
+under the progress directory scopes an agreement to protocol, origin,
+account, BookId and KOReader fingerprint. A retry requires a fresh check
+of the previous server revision. See the [shared policy](../crates/sinopia-reader/src/sync.rs).
+
+The windowed reader scans regular EPUBs up to 64 MiB via a seekable file
+with cancellation checks between 512-byte reads. The CLI wrapper can
+retain up to 64 MiB of EPUB bytes. Both can require several whole-book
+passes. These limits exclude decoding, fonts, frames, HTTP and OS buffers.
+A blocking read can outlast cancellation. Keep one writer per book across
+manual and automatic tools. Only the macOS adapter uses the Security
+framework for opt-in KOReader credentials and automatic consent.
+The protocol and account tests use local servers and a fake Keychain.
 
 `View::render` writes into one reusable frame. `Frame::new` defaults to
 Gray8, one byte per pixel with black at 0 and white at 255. For the X4 Pro,

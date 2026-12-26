@@ -154,7 +154,7 @@ typography, dictionary, statistics, KOReader Sync and settings. The File menu al
 | ⌥⌘[ / ⌥⌘] | Previous / next location in the open book |
 | ⌘L | Edit advanced typography for all books or just this one |
 | ⌘D / ⌘I | Open the dictionary / show reading statistics |
-| ⌘K / ⇧⌘K | Review KOReader sync / open the OPDS catalog |
+| ⌘K / ⇧⌘K | Open KOReader sync settings and review / open the OPDS catalog |
 | ⌘W / ⌘Q | Close the window / quit |
 
 The footer shows the current page in the chapter and its page count when
@@ -295,7 +295,7 @@ size is 24 panel pixels on X4 Pro and the ESP32-S3 reader, 42 on PW5 and 44 on P
 | S | Show [reading statistics](#reading-statistics) for this book or, from the folder, all saved books. Set `SINOPIA_STATISTICS_DIR` to an empty string to keep history in memory only. |
 | D | Use arrows to select a word. Enter opens a definition or returns to the word. D switches sources and Esc closes. [Configure one dictionary or up to eight in search order](docs/dictionaries.md#desktop-configuration). |
 | O | Open **OPDS catalog** (requires the `networking` feature) from a library or while reading to browse, search and download EPUBs from any OPDS 1 Atom feed into your library folder. Also reachable from Library options (**OPDS catalog…**). Feed URL is saved in `SINOPIA_SETTINGS_DIR/opds.url`; optional Basic Auth logins remain in memory only. Includes an optional 1-step **Quick setup: BookOrbit…** preset. |
-| K | Open **KOReader sync** (requires the `networking` feature) from a library or while reading an EPUB to review manual reading progress sync against any **Standard KOSync** or **BookOrbit** server. Also reachable from Library options (**KOReader sync…**) and EPUB book actions (**KOReader sync…**). Server origin and protocol mode are saved in `SINOPIA_SETTINGS_DIR/koreader-sync.conf`; KOReader logins remain in memory only. |
+| K | Open [KOReader Sync](docs/sync.md#sync-in-the-desktop-app) for Standard KOSync or BookOrbit. Review an EPUB, sign in or enable automatic progress sync. Requires the `networking` feature. |
 
 Find ignores case and collapses whitespace. It accepts up to 256 UTF-8
 bytes and lists the first 256 matches. Accents and their Unicode encoding
@@ -370,9 +370,13 @@ Reading stays local by default. To pick up an EPUB from KOReader,
 open **BookOrbit → Read with sync** in the simulator and choose the
 same file. If both readers have different saves, use **Review KOReader
 sync** to compare the passages. On Web, choose **Reading settings →
-KOReader Sync** on a trusted BookOrbit HTTPS site. On Desktop,
-use [`sync --read`](docs/sync.md#read-on-desktop). Supported EPUB
-locations work without a mapping file. Only progress travels between
+KOReader Sync** on a trusted BookOrbit HTTPS site. On Desktop, press
+**K** and choose **Set sync server** or **Use BookOrbit**. Sign in
+and choose **Review** for a single comparison. To enable [automatic
+sync](docs/sync.md#sync-in-the-desktop-app) across Mac launches, first
+remember the server, then **Save login in Keychain**, then turn on
+**Automatic sync**. The next EPUB you open will check for progress.
+Supported EPUB locations work without a mapping file. Only progress travels between
 readers. [Try a disposable server](docs/bookorbit.md#try-it-without-an-account).
 
 On Desktop, use [`sinopia --opds URL DIRECTORY`](docs/networking.md)

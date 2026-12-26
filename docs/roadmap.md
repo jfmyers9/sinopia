@@ -9,6 +9,20 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Desktop milestones
+
+1. **First-class macOS app** · Native bundle, Finder opening, menus,
+   appearance and reading progress.
+2. **Reading experience** · Find, bookmarks, highlights, selection, copy,
+   jump history and persistent advanced typography.
+3. **Device switching** · [Optional automatic progress sync](sync.md#sync-in-the-desktop-app)
+   on EPUB open and close, Keychain storage, status, offline recovery
+   and manual conflict review. Host validation uses local fixtures.
+4. **Library** · Cover artwork, grid and list views, collections, book
+   details, percentages and Continue Reading.
+5. **Reading ecosystem** · Cross-device annotations, consolidated
+   statistics, EPUB fidelity and physical Kindle support.
+
 ## X4 Pro sync priorities
 
 **MVP · Manual sync.** Open, read, save and close a book from the shelf

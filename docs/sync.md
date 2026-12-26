@@ -1,4 +1,4 @@
-# Sync KOReader progress through BookOrbit
+# Sync KOReader progress
 
 Use the same EPUB file on both sides. A renamed copy is fine. A repacked
 edition can have a different KOReader fingerprint even when the text
@@ -9,7 +9,8 @@ matches. Statistics, credentials and bookmarks stay local.
 | X4 Pro and other simulators, manual | [BookOrbit → Review KOReader sync](bookorbit.md#manual-sync) to compare or restore | Review again and confirm the upload when you want to send progress |
 | Any simulator, optional synced session | [BookOrbit → Read with sync](bookorbit.md#read-with-sync) | Return to the library or BookOrbit to see the result |
 | Desktop, manual | Press **K** while reading an EPUB or in the library and sign in to KOSync or BookOrbit | Review again and confirm a push to send your new position |
-| Desktop, optional synced session | [Launch the reader with sync](#read-on-desktop) | Close the window normally |
+| Desktop, automatic | [Enable automatic sync](#sync-in-the-desktop-app) and open an EPUB | Return to the library, open another book or quit normally |
+| Desktop, command line | [Launch one BookOrbit session](#read-on-desktop) | Close the window normally |
 | [X4 Pro experimental firmware](../platforms/esp32/x4-networking.md) | Page center → KOReader Sync → Check progress | [Choose the server or reader position](../platforms/esp32/x4-networking.md#choose-which-passage-to-keep) and confirm. Cancel leaves both saves intact. |
 | Web on the BookOrbit HTTPS origin | Reading settings → KOReader Sync → Sign in and compare | With automatic sync enabled, choose Finish reading and sync |
 
@@ -28,7 +29,56 @@ can follow remote changes. If two saves disagree without that baseline,
 compare them first. The host checks for a changed record before sending
 a new turn. Neither the percentage nor the newest timestamp decides a
 conflict. Keep one writer per book. There is no atomic transaction across
-readers, and no retry queue. If a send is interrupted, compare again.
+readers. After an interrupted send, compare again before relying on a
+position on another device.
+
+## Sync in the desktop app
+
+1. Open a library or EPUB and press **K** (**⌘K** on macOS). Opening
+   settings works offline. Standard KOSync is the default. For BookOrbit,
+   choose **Use BookOrbit** first. Choose **Set sync server** and enter
+   the server origin without an API path. **Remember sync server** saves
+   the origin and protocol in `koreader-sync.conf`. Use **Server settings**
+   to change an existing configuration.
+2. Sign in with the KOReader account used on the other reader. Use
+   **Review** to compare the passages. If they differ, choose which save
+   to keep. An upload requires confirmation. For a local restore, you
+   can undo before leaving the review.
+3. For future Mac launches, choose **Save login in Keychain**. This
+   stores the KOReader login in the local macOS Keychain. The settings
+   folder gets a random reference in `koreader-login-v1`. The item is
+   bound to this profile, protocol and origin. OPDS credentials stay
+   separate and in memory. Other desktop platforms use session logins.
+4. Choose **Automatic sync → Turn on** to opt in for EPUBs opened from
+   then on. With a Keychain login, the choice survives a restart.
+   Otherwise it lasts until you quit. Saving a session login resets
+   this choice, so turn it on again after saving.
+
+The Mac window subtitle shows progress. You can also press **K** to
+check the current state. Automatic sync uses the desktop networking
+feature. Text files, exports and explicit `--page` or `--chapter` starts
+stay local. The command-line wrapper below manages its own sync session.
+
+| Status | What to expect |
+| --- | --- |
+| Checking progress | Read immediately. If you move before the reply, Sinopia keeps your place. |
+| Resumed from KOReader / Sync ready | A supported remote passage was restored or the check finished without a move. |
+| Will sync on close | Your progress is local. Closing the book triggers another comparison before upload. |
+| Sending progress / Progress synced | Wait for verification before opening the same book elsewhere. Normal quit allows up to five seconds. A second quit skips the wait. |
+| Sync offline | Keep reading. Reopen the same EPUB when online. If the last agreed server revision is unchanged, Sinopia can retry your saved edit on close. |
+| Progress differs / Reading locally | Press **K → Review**. Compare the excerpts before choosing a save. A manual check takes over for this opening. |
+| Sync paused / Sync unavailable | Check the server, login and local storage. If macOS denies Keychain access, you can sign in for this session. |
+
+Sinopia never sends a queued position blindly. An offline edit needs
+a previous agreement with this server and account for automatic recovery.
+If both readers advanced, or a pointer is ambiguous, review the book.
+Background sync runs only around book openings and closings. An open
+book does not poll another device for changes.
+
+Turn **Automatic sync** off to end automatic checks. **Forget Keychain
+login** keeps the current session signed in for manual use. Signing out
+disconnects the saved login. If removal fails, check **Sinopia KOReader
+Sync** in Keychain Access. Changing the server or protocol signs you out.
 
 ## Read on Desktop
 
