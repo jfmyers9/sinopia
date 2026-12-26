@@ -1,4 +1,4 @@
-//! Shared actions over a five-file shelf. Read storage on input, never on paint.
+//! Shared actions over a bounded shelf. Read storage on input, never on paint.
 mod details;
 mod sync;
 use crate::overview::OverviewScan;
@@ -12,8 +12,12 @@ use sinopia_storage::library::{
 };
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
 type Shelf = EpubShelf<5>;
-type Flags = [Option<Marks>; 5];
+type Flags<const N: usize> = [Option<Marks>; N];
+
+/// Existing fixed five-slot hosts.
+pub type Actions = ShelfActions<5>;
 
 #[derive(Clone, Copy)]
 enum Find {
@@ -82,26 +86,37 @@ const WITHOUT_SEARCH: [Item; 6] = [
 ];
 
 #[derive(Default)]
-enum Panel {
+enum Panel<const N: usize> {
     #[default]
     Closed,
     Menu(usize, &'static [Item]),
     Info(&'static str, Vec<String>),
-    Search(Find, Box<Shelf>),
+    Search(Find, Box<EpubShelf<N>>),
     Overview(Box<OverviewScan>),
 }
 
 /// Empty hosts can use Default to disable actions until storage is mounted.
-#[derive(Default)]
-pub struct Actions {
+pub struct ShelfActions<const N: usize> {
     root: PathBuf,
     fat_progress: bool,
-    panel: Panel,
-    flags: Flags,
+    panel: Panel<N>,
+    flags: Flags<N>,
     selected: usize,
 }
 
-impl Actions {
+impl<const N: usize> Default for ShelfActions<N> {
+    fn default() -> Self {
+        Self {
+            root: PathBuf::new(),
+            fat_progress: false,
+            panel: Panel::Closed,
+            flags: [None; N],
+            selected: 0,
+        }
+    }
+}
+
+impl<const N: usize> ShelfActions<N> {
     /// Read Sync info from the primary position file, as on Kindle.
     pub fn new(root: &Path) -> Self {
         Self {
@@ -118,12 +133,12 @@ impl Actions {
         }
     }
 
-    fn read_flags(&self, shelf: &Shelf) -> Flags {
+    fn read_flags(&self, shelf: &EpubShelf<N>) -> Flags<N> {
         std::array::from_fn(|i| marks::load(&self.root, shelf.books().get(i)?.id?).ok())
     }
 
     /// Call on shelf creation and page changes.
-    pub fn refresh(&mut self, shelf: &Shelf) {
+    pub fn refresh(&mut self, shelf: &EpubShelf<N>) {
         if !self.root.as_os_str().is_empty() {
             self.flags = self.read_flags(shelf);
         }
@@ -147,16 +162,16 @@ impl Actions {
         }
     }
 
-    pub fn open(&mut self, shelf: &Shelf) -> Change {
+    pub fn open(&mut self, shelf: &EpubShelf<N>) -> Change {
         self.open_menu(shelf, &FULL)
     }
 
     /// Keep touch, keys and rendering on the same list when the host omits search.
-    pub fn open_without_search(&mut self, shelf: &Shelf) -> Change {
+    pub fn open_without_search(&mut self, shelf: &EpubShelf<N>) -> Change {
         self.open_menu(shelf, &WITHOUT_SEARCH)
     }
 
-    fn open_menu(&mut self, shelf: &Shelf, items: &'static [Item]) -> Change {
+    fn open_menu(&mut self, shelf: &EpubShelf<N>, items: &'static [Item]) -> Change {
         if self.root.as_os_str().is_empty() || shelf.selected().is_none() || self.active() {
             return Change::None;
         }
@@ -178,15 +193,15 @@ impl Actions {
     /// Examine the rest of this window, then at most one new window per
     /// Select. Skip unreadable records and other copies of the current book.
     /// Only a hit replaces the original view. Back drops the scan cursor.
-    fn find(&mut self, kind: Find, shelf: &mut Shelf) -> Change {
+    fn find(&mut self, kind: Find, shelf: &mut EpubShelf<N>) -> Change {
         let current = shelf.selected().and_then(|book| book.id);
-        let matches = |page: &Shelf, flags: &Flags, i: usize| {
+        let matches = |page: &EpubShelf<N>, flags: &Flags<N>, i: usize| {
             page.books()[i].id != current && flags[i].is_some_and(|f| kind.matches(f))
         };
         let origin = shelf.page_number();
         // A directory that shrinks during the scan can lose the original
         // window. After wrapping, never restart a second time.
-        let returns_to_origin = |page: &Shelf| {
+        let returns_to_origin = |page: &EpubShelf<N>| {
             if page.has_next_page() {
                 page.page_number() + 1 == origin
             } else {
@@ -243,7 +258,7 @@ impl Actions {
         Change::Redraw
     }
 
-    fn select(&mut self, item: Item, shelf: &mut Shelf) -> Change {
+    fn select(&mut self, item: Item, shelf: &mut EpubShelf<N>) -> Change {
         match item {
             Item::Next(kind) => return self.find(kind, shelf),
             Item::Overview => {
@@ -288,7 +303,7 @@ impl Actions {
         &mut self,
         gesture: sinopia_core::touch::Gesture,
         frame: &Frame,
-        shelf: &mut Shelf,
+        shelf: &mut EpubShelf<N>,
     ) -> Change {
         let sinopia_core::touch::Gesture::Tap(x, y) = gesture else {
             return Change::None;
@@ -310,7 +325,7 @@ impl Actions {
         }
     }
 
-    pub fn command(&mut self, key: Command, shelf: &mut Shelf) -> Change {
+    pub fn command(&mut self, key: Command, shelf: &mut EpubShelf<N>) -> Change {
         match (&self.panel, key) {
             (Panel::Closed, _) => return Change::None,
             (_, Command::Back | Command::Menu) | (Panel::Info(..), Command::Select) => {
