@@ -403,6 +403,10 @@ pub struct ReadingStatus {
 
 pub trait WindowView {
     #[cfg(target_os = "macos")]
+    fn welcome_focus(&self) -> Option<usize> {
+        None
+    }
+    #[cfg(target_os = "macos")]
     fn library_folder(&self) -> Option<&std::path::Path> {
         None
     }
@@ -739,6 +743,13 @@ impl ApplicationHandler<(String, String)> for App<'_> {
     fn user_event(&mut self, events: &ActiveEventLoop, (action, value): (String, String)) {
         self.native_action(events, &action, value);
     }
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        // AppKit can terminate the process before run_app returns (Dock Quit).
+        if self.screen.take().is_some() {
+            self.view.lifecycle(Cause::Close);
+        }
+    }
+
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         if self.more_batches
             && self.pointer.active.is_none()
@@ -917,6 +928,14 @@ impl ApplicationHandler<(String, String)> for App<'_> {
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && (searching || !event.repeat) =>
             {
+                #[cfg(target_os = "macos")]
+                if event.logical_key == Key::Named(NamedKey::Enter)
+                    && let Some(mac) = &self.mac
+                    && mac.bundled
+                    && let Some(focus) = self.view.welcome_focus()
+                {
+                    return mac.native.choose(focus as u32);
+                }
                 if searching {
                     let Some(key) = editing_key(
                         event.logical_key,
@@ -936,6 +955,13 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                 }
             }
             _ => {
+                #[cfg(target_os = "macos")]
+                if self.mac.as_ref().is_some_and(|mac| mac.bundled)
+                    && self.view.welcome_focus().is_some()
+                {
+                    // AppKit handles clicks on the native welcome view.
+                    return;
+                }
                 let Some(gesture) =
                     self.pointer
                         .event(&event, screen.presented, &self.frame, Instant::now())

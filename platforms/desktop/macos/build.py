@@ -86,6 +86,7 @@ def main():
         shutil.copyfile(HERE.parent / "LICENSE", resources / "LICENSE.txt")
         shutil.copyfile(ROOT / "crates/sinopia-fonts/fonts/LICENSE", resources / "Fonts.txt")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        shutil.copyfile(ROOT / "examples/the-tide-clock.epub", resources / "The Tide Clock.epub")
         build_icon(work, resources / info["CFBundleIconFile"])
         subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
         verify(app, version)

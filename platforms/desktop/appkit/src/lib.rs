@@ -23,11 +23,16 @@ unsafe extern "C" {
         paper: u32,
         ink: u32,
     );
+    fn sinopia_has_sample() -> bool;
+    fn sinopia_choose(index: u32);
     fn sinopia_error(message: *const c_char);
 }
 
 extern "C" fn notify(action: *const c_char, value: *const c_char) {
-    if let Some(handler) = HANDLER.get() {
+    if !action.is_null()
+        && !value.is_null()
+        && let Some(handler) = HANDLER.get()
+    {
         // SAFETY: AppKit.m sends nonnull NSString.UTF8String values synchronously.
         // Copy both before returning to the caller's autorelease pool.
         let copy = |p| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
@@ -51,6 +56,16 @@ impl Application {
         // SAFETY: The callback and handler live for the process lifetime.
         // Installation checks the main thread before accessing NSApplication.
         unsafe { sinopia_install(notify, network) }.then_some(Self(PhantomData))
+    }
+
+    pub fn has_sample(&self) -> bool {
+        // SAFETY: The token confines bundle access to the main thread.
+        unsafe { sinopia_has_sample() }
+    }
+
+    pub fn choose(&self, index: u32) {
+        // SAFETY: Main thread only, AppKit validates the index.
+        unsafe { sinopia_choose(index) }
     }
 
     pub fn update(

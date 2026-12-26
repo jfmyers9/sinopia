@@ -476,6 +476,17 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
 }
 
 impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<'_, S, F> {
+    #[cfg(target_os = "macos")]
+    fn book_name(&self) -> Option<String> {
+        self.screen.reader().title().map(|title| {
+            title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(256)
+                .collect()
+        })
+    }
+
     #[cfg(any(target_os = "macos", test))]
     fn reading_status(&self) -> Option<crate::window::ReadingStatus> {
         if self.menu_open() {

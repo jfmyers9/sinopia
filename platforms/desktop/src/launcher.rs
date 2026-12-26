@@ -477,6 +477,14 @@ impl<'a> Launcher<'a> {
 
 impl WindowView for Launcher<'_> {
     #[cfg(target_os = "macos")]
+    fn welcome_focus(&self) -> Option<usize> {
+        match self.mode {
+            Mode::Welcome { focus, .. } => Some(focus),
+            _ => None,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     fn library_folder(&self) -> Option<&Path> {
         match &self.mode {
             Mode::Library(browser) => browser.library_folder(),
@@ -488,9 +496,9 @@ impl WindowView for Launcher<'_> {
     fn book_name(&self) -> Option<String> {
         match &self.mode {
             Mode::Library(browser) => browser.book_name(),
-            Mode::Book { path, .. } => {
-                Some(path.as_ref()?.file_stem()?.to_string_lossy().into_owned())
-            }
+            Mode::Book { path, view, .. } => view
+                .book_name()
+                .or_else(|| Some(path.as_ref()?.file_stem()?.to_string_lossy().into_owned())),
             _ => None,
         }
     }

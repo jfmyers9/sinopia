@@ -10,6 +10,7 @@ use winit::{dpi::PhysicalSize, event_loop::ActiveEventLoop, window::Window};
 
 pub(super) struct Mac {
     pub native: sinopia_appkit::Application,
+    pub bundled: bool,
     pub prefs: Preferences,
     pub sheet: bool,
     pub occluded: bool,
@@ -23,6 +24,7 @@ impl Mac {
             })
             .ok_or("could not install Sinopia's native window controls")?;
         Ok(Self {
+            bundled: native.has_sample(),
             native,
             prefs: Preferences::load(crate::typography::settings_dir().as_deref()),
             sheet: false,
@@ -55,7 +57,11 @@ impl Mac {
             .palette(window.theme() == Some(winit::window::Theme::Dark));
         let status = view.reading_status();
         let library = view.library_folder().is_some();
-        let context = if view.menu_open() || view.search_focused() {
+        let context = if self.bundled
+            && let Some(focus) = view.welcome_focus()
+        {
+            ["welcome-0", "welcome-1", "welcome-2"][focus]
+        } else if view.menu_open() || view.search_focused() {
             "overlay"
         } else if let Some(status) = &status {
             match (status.chapter_number.is_some(), library) {

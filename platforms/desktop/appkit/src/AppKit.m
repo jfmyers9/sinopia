@@ -10,7 +10,8 @@ typedef void (*Handler)(const char *, const char *);
 @property (weak) NSWindow *window;
 @property (copy) NSString *context;
 @property (copy) NSArray<NSString *> *options;
-@property NSView *footer;
+@property NSView *footer, *welcome;
+@property NSArray<NSButton *> *choices;
 @property NSTextField *detail, *percent;
 @property NSProgressIndicator *progress;
 @property NSToolbar *toolbar;
@@ -40,7 +41,7 @@ static NSColor *rgb(uint32_t color) {
     NSAppleEventDescriptor *list = [event paramDescriptorForKeyword:keyDirectObject];
     for (NSInteger index = 1; index <= list.numberOfItems; index++) {
         NSURL *url = [list descriptorAtIndex:index].fileURLValue;
-        if (url.isFileURL && url.path) {
+        if (url.isFileURL && url.path.length) {
             [self emit:@"path" value:url.path];
             break;
         }
@@ -124,6 +125,7 @@ static NSColor *rgb(uint32_t color) {
 }
 
 - (BOOL)enabled:(NSString *)key {
+    if ([key isEqual:@"quit"]) return YES;
     if (!self.window || self.window.attachedSheet) return NO;
     BOOL reading = [self.context hasPrefix:@"book"];
     BOOL library = [self.context isEqual:@"shelf"];
@@ -147,7 +149,8 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"footer"]) item.title = [self.options[3] boolValue] ? @"Hide Reading Progress" : @"Show Reading Progress";
     if ([key isEqual:@"fullscreen"]) item.title = (self.window.styleMask & NSWindowStyleMaskFullScreen)
         ? @"Exit Full Screen" : @"Enter Full Screen";
-    if ([key isEqual:@"back"]) item.title = [self.context isEqual:@"overlay"] ? @"Close Panel" : @"Back to Library";
+    if ([key isEqual:@"back"]) item.title = [self.context isEqual:@"overlay"] ? @"Close Panel" :
+        ([self.context hasSuffix:@"-shelf"] ? @"Back to Library" : @"Back to Welcome");
     return [self enabled:key];
 }
 
@@ -255,6 +258,58 @@ static NSColor *rgb(uint32_t color) {
     return item;
 }
 
+- (void)openFromWelcome:(NSButton *)button {
+    if (button.tag == 2) {
+        NSURL *sample = [NSBundle.mainBundle URLForResource:@"The Tide Clock" withExtension:@"epub"];
+        if (sample) [self emit:@"path" value:sample.path];
+    } else {
+        [self openPanel:button.tag == 0];
+    }
+}
+
+- (void)buildWelcome {
+    NSView *page = self.window.contentView;
+    NSView *welcome = self.welcome = [NSView new];
+    welcome.translatesAutoresizingMaskIntoConstraints = NO;
+    welcome.wantsLayer = YES;
+    [page addSubview:welcome];
+    NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
+    icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+    NSTextField *title = [NSTextField labelWithString:@"Sinopia"];
+    title.font = [NSFont systemFontOfSize:32 weight:NSFontWeightBold];
+    NSTextField *hint = [NSTextField labelWithString:@"Drop a folder, EPUB or text file here."];
+    hint.font = [NSFont systemFontOfSize:14];
+    NSStackView *stack = [NSStackView stackViewWithViews:@[icon, title, hint]];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeCenterX;
+    stack.spacing = 10;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [stack setCustomSpacing:26 afterView:hint];
+    [welcome addSubview:stack];
+    NSMutableArray *buttons = [NSMutableArray new];
+    for (NSString *label in @[@"Open Library Folder…", @"Open Book…", @"Read The Tide Clock"]) {
+        NSButton *button = [NSButton buttonWithTitle:label target:self action:@selector(openFromWelcome:)];
+        button.tag = buttons.count;
+        [buttons addObject:button];
+        [stack addArrangedSubview:button];
+        [button.widthAnchor constraintEqualToConstant:226].active = YES;
+        if (@available(macOS 11, *)) button.controlSize = NSControlSizeLarge;
+    }
+    self.choices = buttons;
+    [NSLayoutConstraint activateConstraints:@[
+        [welcome.leadingAnchor constraintEqualToAnchor:page.leadingAnchor],
+        [welcome.trailingAnchor constraintEqualToAnchor:page.trailingAnchor],
+        [welcome.topAnchor constraintEqualToAnchor:page.topAnchor],
+        [welcome.bottomAnchor constraintEqualToAnchor:page.bottomAnchor],
+        [stack.centerXAnchor constraintEqualToAnchor:welcome.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:welcome.centerYAnchor],
+        [icon.widthAnchor constraintEqualToConstant:112],
+        [icon.heightAnchor constraintEqualToConstant:112]
+    ]];
+    welcome.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
+    hint.textColor = NSColor.secondaryLabelColor;
+}
+
 - (void)attach:(NSWindow *)window {
     self.window = window;
     self.toolbar = [[NSToolbar alloc] initWithIdentifier:@"SinopiaReading"];
@@ -315,6 +370,15 @@ bool sinopia_install(Handler handler, bool network) {
     return true;
 }
 
+bool sinopia_has_sample(void) {
+    return [NSBundle.mainBundle URLForResource:@"The Tide Clock" withExtension:@"epub"] != nil;
+}
+
+void sinopia_choose(uint32_t index) {
+    if (index < app.choices.count && !app.welcome.hidden && !app.window.attachedSheet)
+        [app openFromWelcome:app.choices[index]];
+}
+
 void sinopia_update(const char *context, const char *options, const char *detail,
                     int32_t progress, uint32_t paper, uint32_t ink) {
     if (!app.window) {
@@ -323,7 +387,19 @@ void sinopia_update(const char *context, const char *options, const char *detail
         [app attach:window];
     }
     app.context = @(context);
-    app.options = [@(options) componentsSeparatedByString:@" "];
+    BOOL welcome = [app.context hasPrefix:@"welcome-"];
+    if (welcome && !app.welcome) [app buildWelcome];
+    app.welcome.hidden = !welcome;
+    if (welcome) {
+        NSInteger focus = [app.context.lastPathComponent componentsSeparatedByString:@"-"].lastObject.integerValue;
+        for (NSButton *choice in app.choices) {
+            choice.keyEquivalent = choice.tag == focus ? @"\r" : @"";
+        }
+        app.welcome.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
+    }
+    NSArray *values = [@(options) componentsSeparatedByString:@" "];
+    if (values.count != 4) return;
+    app.options = values;
     BOOL visible = [app.options[2] boolValue];
     if (app.toolbar.visible != visible) app.toolbar.visible = visible;
     [app.toolbar validateVisibleItems];
@@ -342,5 +418,8 @@ void sinopia_update(const char *context, const char *options, const char *detail
 void sinopia_error(const char *message) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = @(message);
-    [alert beginSheetModalForWindow:app.window completionHandler:nil];
+    [app emit:@"pause" value:@""];
+    [alert beginSheetModalForWindow:app.window completionHandler:^(NSModalResponse __unused result) {
+        [app emit:@"resume" value:@""];
+    }];
 }

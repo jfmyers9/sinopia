@@ -417,8 +417,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
 
     #[cfg(target_os = "macos")]
     fn book_name(&self) -> Option<String> {
-        self.reader.as_ref()?;
-        self.active_book.as_ref().map(|(_, title, _)| title.clone())
+        self.reader
+            .as_ref()?
+            .book_name()
+            .or_else(|| self.active_book.as_ref().map(|(_, title, _)| title.clone()))
     }
 
     #[cfg(any(target_os = "macos", test))]
