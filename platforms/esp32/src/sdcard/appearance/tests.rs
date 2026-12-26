@@ -48,6 +48,7 @@ fn sample(font: usize) -> Preferences {
             },
         },
         justified: true,
+        layout: LayoutOptions::default(),
     }
 }
 
@@ -80,7 +81,8 @@ fn reset_tracks_later_global_changes_and_never_revives_the_legacy_save() {
         load(root, book, &fonts, old),
         Preferences {
             settings: old,
-            justified: false
+            justified: false,
+            layout: LayoutOptions::default(),
         }
     );
     store(root, book, &fonts, sample(1)).unwrap();
@@ -206,6 +208,7 @@ fn touch_keeps_the_existing_aa_controls_and_only_commits_on_apply() {
             },
         },
         justified: false,
+        layout: LayoutOptions::default(),
     };
     assert_eq!(editor.input(tap(240, 496), &fonts), Action::Apply(edited));
     let mut book = Editor::new(edited, true);
@@ -334,6 +337,7 @@ fn applying_at_a_saved_passage_does_not_replace_progress_or_start_a_session() {
         Preferences {
             settings: default_settings(),
             justified: false,
+            layout: LayoutOptions::default(),
         },
         true,
     );
@@ -358,4 +362,202 @@ fn applying_at_a_saved_passage_does_not_replace_progress_or_start_a_session() {
     restore(reopened.settings);
     assert_eq!(fs::read_to_string(position).unwrap(), record::encode(saved));
     assert!(!state.join("statistics").exists());
+}
+
+#[test]
+fn version_one_migrates_only_on_apply_and_survives_a_torn_upgrade() {
+    let card = Card::new();
+    let fonts = Fonts(FONT);
+    let book = Some(id());
+    let dir = card.0.join("Sinopia/appearance");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{}.txt", id()));
+    let face = typography::face_id(&fonts, 1).unwrap();
+    let fields = format!("1 {} {face:016x} 28 21 7 1", id());
+    let original = format!("{fields} {:08x}\n", crc32fast::hash(fields.as_bytes()));
+    fs::write(&path, &original).unwrap();
+    let get = || load(&card.0, book, &fonts, default_settings());
+    let old = get();
+    assert_eq!(old, sample(1));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert!(!path.with_extension("bak").exists());
+    let mut advanced = old;
+    advanced.layout = LayoutOptions {
+        left: Some(0),
+        right: Some(MAX_MARGIN),
+        top: None,
+        bottom: Some(25),
+        paragraph_gap: MAX_GAP,
+        indent: MAX_INDENT,
+        bold: true,
+        hyphenate: true,
+    };
+    store(&card.0, book, &fonts, advanced).unwrap();
+    assert_eq!(get(), advanced);
+    let encoded = fs::read(&path).unwrap();
+    assert_eq!(encoded.len(), 64);
+    assert!(encoded.starts_with(b"2 "));
+    assert_eq!(
+        fs::read_to_string(path.with_extension("bak")).unwrap(),
+        original
+    );
+    for cut in [0, 16, 45, 63] {
+        fs::write(&path, &encoded[..cut]).unwrap();
+        assert_eq!(get(), old);
+    }
+    store(&card.0, None, &fonts, advanced).unwrap();
+    reset(&card.0, id()).unwrap();
+    assert_eq!(get(), advanced);
+    assert!(!overrides(&card.0, id()));
+    let mut bad = advanced;
+    bad.layout.top = Some(255);
+    assert!(store(&card.0, book, &fonts, bad).is_err());
+    assert!(!overrides(&card.0, id()));
+}
+
+#[test]
+fn keys_and_taps_edit_the_same_advanced_draft_in_both_scopes() {
+    let fonts = Fonts(FONT);
+    for book in [true, false] {
+        let mut touch = Editor::new(sample(0), book).with_usb(true);
+        let mut keys = Editor::new(sample(0), book).with_usb(true);
+        let chord = Event::Button(Button::Tools);
+        assert_eq!(touch.input(tap(240, 128), &fonts), Action::Redraw);
+        for _ in 0..6 {
+            assert_eq!(keys.input(chord, &fonts), Action::Redraw);
+        }
+        let mut expected = sample(0);
+        expected.layout = LayoutOptions {
+            left: Some(22),
+            right: Some(20),
+            top: Some(22),
+            bottom: Some(20),
+            paragraph_gap: 1,
+            indent: 1,
+            bold: true,
+            hyphenate: true,
+        };
+        for (row, y) in [112, 160, 208, 256, 304, 352, 400, 448]
+            .into_iter()
+            .enumerate()
+        {
+            if row > 0 {
+                assert_eq!(keys.input(chord, &fonts), Action::Redraw);
+            }
+            let decrease = matches!(row, 1 | 3);
+            let key = if decrease {
+                Input::Previous
+            } else {
+                Input::Next
+            };
+            assert_eq!(
+                keys.input(Event::Button(Button::Page(key)), &fonts),
+                Action::Redraw
+            );
+            assert_eq!(
+                touch.input(tap(if decrease { 108 } else { 372 }, y), &fonts),
+                Action::Redraw
+            );
+            assert_eq!(touch.draft, keys.draft);
+        }
+        assert_eq!(
+            keys.input(Event::Button(Button::Middle), &fonts),
+            Action::Apply(expected)
+        );
+        assert_eq!(touch.input(tap(240, 54), &fonts), Action::Redraw);
+        assert_eq!(touch.input(tap(240, 496), &fonts), Action::Apply(expected));
+        assert_eq!(touch.input(tap(240, 128), &fonts), Action::Redraw);
+        assert_eq!(touch.input(tap(108, 112), &fonts), Action::Redraw);
+        assert_eq!(touch.draft.layout.left, None);
+        // Reset advanced values inside the draft, without resetting the book or opening USB.
+        assert_eq!(touch.input(tap(240, 628), &fonts), Action::Redraw);
+        assert_eq!(touch.draft, sample(0));
+        assert_eq!(touch.input(tap(240, 544), &fonts), Action::Cancel);
+        assert_eq!(keys.input(chord, &fonts), Action::Redraw);
+        assert_eq!(
+            keys.input(Event::Button(Button::Middle), &fonts),
+            Action::Redraw
+        );
+        assert_eq!(keys.draft, sample(0));
+    }
+}
+
+#[cfg(not(target_os = "espidf"))]
+#[test]
+fn advanced_labels_leave_clear_gutters_and_use_one_strip() {
+    let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();
+    let mut prefs = sample(0);
+    prefs.layout = LayoutOptions {
+        left: Some(160),
+        right: Some(160),
+        top: Some(160),
+        bottom: Some(160),
+        paragraph_gap: MAX_GAP,
+        indent: MAX_INDENT,
+        bold: true,
+        hyphenate: true,
+    };
+    let fonts = Fonts(FONT);
+    let mut editor = Editor::new(prefs, true);
+    editor.input(tap(240, 128), &fonts);
+    let used = allocation_counter::measure(|| editor.draw(&mut frame, &fonts).unwrap());
+    assert!(used.bytes_max < 16 * 1024, "{used:?}");
+    assert_eq!(used.bytes_current, 0);
+    for (_, cy) in ADVANCED {
+        for y in cy - HALF..cy + HALF {
+            for x in (160..165).chain(315..320) {
+                assert_eq!(frame.gray_at(x, y), 255, "ink at {x}, {y}");
+            }
+        }
+    }
+}
+
+#[test]
+fn confirmed_sync_and_chapter_changes_keep_the_active_layout_not_later_card_edits() {
+    use crate::{
+        sdcard::{Session, three_button_labels},
+        x4::daily::footer::BOTTOM_INSET,
+    };
+    use sinopia_core::{Display, ReadingPosition};
+    use std::io;
+    struct Panel;
+    impl Display for Panel {
+        type Error = io::Error;
+        fn present(&mut self, frame: &Frame) -> io::Result<()> {
+            assert!(frame.pixels().iter().any(|&b| b != 255));
+            Ok(())
+        }
+    }
+    let card = Card::new();
+    let root = &card.0;
+    let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();
+    fs::write(root.join("clock.epub"), crate::BOOK).unwrap();
+    let mut prefs = sample(0);
+    prefs.layout.left = Some(35);
+    prefs.layout.bold = true;
+    store(root, None, &Fonts(FONT), prefs).unwrap();
+    fs::write(root.join("Sinopia/last.txt"), "clock.epub").unwrap();
+    let mut session =
+        Session::mounted_with_footer(root, &frame, BOTTOM_INSET, true, None, three_button_labels)
+            .unwrap();
+    session.presented();
+    let previous = session.displayed().unwrap();
+    // Navigation must use the layout actually displayed, even if opening
+    // the original preference needed the reader's fallback layout.
+    let active = Preferences::current(&session);
+    store(root, None, &Fonts(FONT), sample(1)).unwrap();
+    session.suspend_reading();
+    let target = ReadingPosition {
+        chapter: Some(1),
+        byte_offset: 4,
+    };
+    session
+        .restore_sync(&mut frame, &mut Panel, previous, target)
+        .unwrap();
+    assert_eq!(session.displayed(), Some(target));
+    assert_eq!(Preferences::current(&session), active);
+    session.suspend_reading();
+    session.jump_chapter(&mut frame, &mut Panel, 2).unwrap();
+    assert_eq!(Preferences::current(&session), active);
+    assert_eq!(session.tools().totals().turns, 0);
 }

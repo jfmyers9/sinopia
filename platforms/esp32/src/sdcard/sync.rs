@@ -188,10 +188,7 @@ impl Session<'_> {
                 &book,
                 frame,
                 chapter,
-                super::appearance::Preferences {
-                    settings,
-                    justified: self.reader().justified(),
-                },
+                super::appearance::Preferences::current(self),
                 super::appearance::catalog(root),
                 self.bottom_inset,
             )?
