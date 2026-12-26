@@ -17,6 +17,11 @@ pub struct ReadingPosition {
 pub struct BookId(pub(crate) u64);
 
 impl BookId {
+    /// Match the plain-text reader without laying out the document.
+    pub fn for_text(text: &str) -> Self {
+        Self::for_source(text, None)
+    }
+
     /// Parse the canonical lowercase local key used by saved records.
     pub fn from_key(key: &str) -> Option<Self> {
         if key.len() != 16
@@ -116,6 +121,7 @@ mod tests {
         let big = Frame::new(480, 800, 384000).unwrap();
         let small = Frame::new(340, 420, 384000).unwrap();
         let mut first = TextReader::new(&text[..], FONT, &big, TextStyle::new(24)).unwrap();
+        assert_eq!(first.book_id(), BookId::for_text(&text));
         first.handle(Input::Next);
         let saved = first.position();
         assert_eq!(saved.chapter, None);

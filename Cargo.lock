@@ -1693,12 +1693,14 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 name = "sinopia"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "allocation-counter",
  "arboard",
  "base64",
  "crc32fast",
  "ctrlc",
  "nix",
+ "png",
  "roxmltree",
  "sinopia-appkit",
  "sinopia-core",
@@ -1716,6 +1718,7 @@ dependencies = [
  "ureq",
  "url",
  "winit",
+ "zune-jpeg",
 ]
 
 [[package]]
