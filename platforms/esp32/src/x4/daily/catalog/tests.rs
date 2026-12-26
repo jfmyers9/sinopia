@@ -60,6 +60,7 @@ impl Reviewer for Station {
             for number in [9, 8] {
                 entries.push(Entry {
                     title: "Same title".into(),
+                    author: "Mara Vale".into(),
                     path: std::format!("{ROOT}/{number}/download"),
                     epub: true,
                 });

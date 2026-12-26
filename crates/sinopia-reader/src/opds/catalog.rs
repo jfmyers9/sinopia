@@ -14,11 +14,14 @@ pub const MAX_FEED_BYTES: usize = 64 * 1024;
 pub const MAX_PATH_BYTES: usize = 1024;
 const MAX_ENTRIES: usize = 128;
 const MAX_TITLE: usize = 256;
+const MAX_AUTHOR: usize = 128;
 const MAX_OUTPUT: usize = 24 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub title: String,
+    /// First plain Atom author name, or empty when unavailable.
+    pub author: String,
     /// Origin-relative request target including any query. Never a filename.
     pub path: String,
     pub epub: bool,
@@ -47,17 +50,24 @@ type Result<T> = core::result::Result<T, Error>;
 
 #[derive(Default)]
 struct Item {
-    title: String,
-    in_title: bool,
-    seen_title: bool,
-    unsafe_title: bool,
+    title: Label,
+    author: Label,
+    in_author: bool,
     destination: Option<(String, bool)>,
 }
 
-impl Item {
-    fn push(&mut self, mut ch: char) -> Result<()> {
+#[derive(Default)]
+struct Label {
+    text: String,
+    active: bool,
+    seen: bool,
+    unsafe_text: bool,
+}
+
+impl Label {
+    fn push(&mut self, mut ch: char, limit: usize) -> Result<()> {
         if ch.is_whitespace() {
-            if self.title.is_empty() || self.title.ends_with(' ') {
+            if self.text.is_empty() || self.text.ends_with(' ') {
                 return Ok(());
             }
             ch = ' ';
@@ -66,16 +76,24 @@ impl Item {
             || matches!(ch, '<' | '>' | '\u{061c}' | '\u{200b}'..='\u{200f}'
             | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
         {
-            self.unsafe_title = true;
+            self.unsafe_text = true;
         }
-        if self.title.len() + ch.len_utf8() > MAX_TITLE {
+        if self.text.len() + ch.len_utf8() > limit {
             return Err(Error::Limit);
         }
-        self.title
+        self.text
             .try_reserve(ch.len_utf8())
             .map_err(|_| Error::Limit)?;
-        self.title.push(ch);
+        self.text.push(ch);
         Ok(())
+    }
+
+    fn value<'a>(&'a self, fallback: &'a str) -> &'a str {
+        if self.unsafe_text || self.text.is_empty() {
+            fallback
+        } else {
+            self.text.trim_end()
+        }
     }
 }
 
@@ -112,17 +130,21 @@ fn append(
     entries: &mut Vec<Entry>,
     budget: &mut usize,
     title: &str,
+    author: &str,
     path: String,
     epub: bool,
 ) -> Result<()> {
     *budget = budget
-        .checked_sub(title.len() + path.len())
+        .checked_sub(title.len() + author.len() + path.len())
         .ok_or(Error::Limit)?;
-    let mut label = String::new();
-    label
-        .try_reserve_exact(title.len())
-        .map_err(|_| Error::Limit)?;
-    label.push_str(title);
+    let copy = |text: &str| -> Result<String> {
+        let mut label = String::new();
+        label
+            .try_reserve_exact(text.len())
+            .map_err(|_| Error::Limit)?;
+        label.push_str(text);
+        Ok(label)
+    };
     // Leave room for pagination without doubling the 128-row allocation.
     if entries.len() == MAX_ENTRIES {
         entries.try_reserve_exact(1).map_err(|_| Error::Limit)?;
@@ -130,7 +152,8 @@ fn append(
         entries.try_reserve(1).map_err(|_| Error::Limit)?;
     }
     entries.push(Entry {
-        title: label,
+        title: copy(title)?,
+        author: copy(author)?,
         path,
         epub,
     });
@@ -144,7 +167,7 @@ fn append(
 ///
 /// Limits: 64 KiB XML, depth 16, 24 attributes per element, 32 active
 /// namespace declarations, 128 Atom entries plus pagination, 256 UTF-8
-/// bytes per plain title or link relation/media type, 64 per title type,
+/// bytes per plain title or link relation/media type, 128 per author name, 64 per title type,
 /// 1024 per request target, 24 KiB total output text. Relative references
 /// replace the final path segment. Use a trailing slash for a directory.
 pub fn parse(xml: &[u8], current_path: &str) -> Result<Vec<Entry>> {
@@ -172,23 +195,35 @@ pub fn parse(xml: &[u8], current_path: &str) -> Result<Vec<Entry>> {
             }
             Event::Start(3, "title", attrs) if let Some(i) = item.as_mut() => {
                 let kind = attrs.get("type", 64)?;
-                i.unsafe_title |=
-                    i.seen_title || !matches!(kind.as_ref(), "" | "text" | "text/plain");
-                i.seen_title = true;
-                i.in_title = true;
+                i.title.unsafe_text |=
+                    i.title.seen || !matches!(kind.as_ref(), "" | "text" | "text/plain");
+                i.title.seen = true;
+                i.title.active = true;
+            }
+            Event::Start(3, "author", _) if let Some(i) = item.as_mut() => i.in_author = true,
+            Event::Start(4, "name", _)
+                if let Some(i) = item.as_mut()
+                    && i.in_author
+                    && !i.author.seen =>
+            {
+                i.author.seen = true;
+                i.author.active = true;
             }
             Event::Start(_, _, _)
                 if let Some(i) = item.as_mut()
-                    && i.in_title =>
+                    && (i.title.active || i.author.active) =>
             {
-                i.unsafe_title = true;
+                i.title.unsafe_text |= i.title.active;
+                i.author.unsafe_text |= i.author.active;
             }
             Event::Text(text, cdata) => {
                 let mut emit = |ch| {
-                    if let Some(i) = item.as_mut()
-                        && i.in_title
-                    {
-                        i.push(ch)?;
+                    if let Some(i) = item.as_mut() {
+                        if i.title.active {
+                            i.title.push(ch, MAX_TITLE)?;
+                        } else if i.author.active {
+                            i.author.push(ch, MAX_AUTHOR)?;
+                        }
                     }
                     Ok(())
                 };
@@ -198,7 +233,9 @@ pub fn parse(xml: &[u8], current_path: &str) -> Result<Vec<Entry>> {
                     xml::characters(text, emit)?;
                 }
             }
-            Event::End(3, "title") if let Some(i) = item.as_mut() => i.in_title = false,
+            Event::End(3, "title") if let Some(i) = item.as_mut() => i.title.active = false,
+            Event::End(4, "name") if let Some(i) = item.as_mut() => i.author.active = false,
+            Event::End(3, "author") if let Some(i) = item.as_mut() => i.in_author = false,
             Event::Start(depth, "link", attrs) if depth == 2 || (depth == 3 && item.is_some()) => {
                 let Some(kind) = link(attrs, depth == 2)? else {
                     return Ok(());
@@ -219,12 +256,15 @@ pub fn parse(xml: &[u8], current_path: &str) -> Result<Vec<Entry>> {
             Event::End(2, "entry") => {
                 let i = item.take().ok_or(Error::Xml)?;
                 if let Some((path, epub)) = i.destination {
-                    let title = if i.unsafe_title || i.title.is_empty() {
-                        "Untitled"
-                    } else {
-                        i.title.trim_end()
-                    };
-                    append(&mut entries, &mut budget, title, path, epub)?;
+                    let author = if epub { i.author.value("") } else { "" };
+                    append(
+                        &mut entries,
+                        &mut budget,
+                        i.title.value("Untitled"),
+                        author,
+                        path,
+                        epub,
+                    )?;
                 }
             }
             _ => {}
@@ -232,7 +272,7 @@ pub fn parse(xml: &[u8], current_path: &str) -> Result<Vec<Entry>> {
         Ok(())
     })?;
     if let Some(path) = next {
-        append(&mut entries, &mut budget, "Next page", path, false)?;
+        append(&mut entries, &mut budget, "Next page", "", path, false)?;
     }
     Ok(entries)
 }

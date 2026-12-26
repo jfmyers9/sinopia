@@ -40,14 +40,43 @@ fn bookorbit_catalog_and_query_only_pagination_keep_the_request_target() {
     let rows = parse(xml.as_bytes(), &folders[0].path).unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].title, "The Tide & Clock");
+    assert_eq!(rows[0].author, "Test Author");
     assert_eq!(
         rows[0].path,
         "/api/v1/opds/8/download?fileId=3&variant=original"
     );
     assert!(rows[0].epub);
     assert_eq!(rows[1].title, "Next page");
+    assert!(rows[1].author.is_empty());
     assert_eq!(rows[1].path, "/api/v1/opds/catalog?page=2&size=1");
     assert!(!rows[1].epub);
+}
+
+#[test]
+fn only_the_first_direct_plain_atom_author_is_used_and_budgeted() {
+    let entry = |author: &str| {
+        format!(
+            r#"<entry><title>Title</title>{author}<link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="8/download"/></entry>"#
+        )
+    };
+    let rows = page(&entry(
+        r#"<author><name>  Alice &amp;   <![CDATA[Bob]]> </name></author><author><name>Later</name></author>"#,
+    )).unwrap();
+    assert_eq!(rows[0].author, "Alice & Bob");
+    for author in [
+        "<author><name>Fake&#x202e;Name</name></author>",
+        "<author><name>Fake <b>Name</b></name></author>",
+        "<author><name xmlns='urn:other'>Fake</name></author>",
+        "<category><name>Fake</name></category>",
+    ] {
+        let rows = page(&entry(author)).unwrap();
+        assert_eq!(rows[0].title, "Title");
+        assert!(rows[0].author.is_empty());
+    }
+    let author = |n| format!("<author><name>{}</name></author>", "x".repeat(n));
+    assert_eq!(page(&entry(&author(MAX_AUTHOR + 1))), Err(Error::Limit));
+    let full = entry(&author(MAX_AUTHOR)).replace("Title", &"A".repeat(88));
+    assert_eq!(page(&full.repeat(110)), Err(Error::Limit));
 }
 
 #[test]
