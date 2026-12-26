@@ -186,6 +186,7 @@ struct Contact {
 struct Pointer {
     cursor: Option<PhysicalPosition<f64>>,
     active: Option<Contact>,
+    selecting: bool,
     fingers: usize,
     last_touch: Option<Instant>,
 }
@@ -194,7 +195,32 @@ impl Pointer {
     fn cancel(&mut self) {
         self.cursor = None;
         self.active = None;
+        self.selecting = false;
         self.fingers = 0;
+    }
+
+    // Only a mouse drag that starts on a word consumes the page gesture.
+    // If the first move crosses a line gap, still try selecting the start.
+    fn drag(&mut self, to: (u16, u16), mut select: impl FnMut(ReaderAction) -> bool) -> bool {
+        let Some(Contact {
+            source: Source::Mouse,
+            start,
+            ..
+        }) = self.active.as_ref()
+        else {
+            return false;
+        };
+        let start = *start;
+        if !self.selecting && start.0.abs_diff(to.0).max(start.1.abs_diff(to.1)) < 6 {
+            return false;
+        }
+        if select(ReaderAction::Drag(start, to))
+            || (!self.selecting && select(ReaderAction::Drag(start, start)))
+        {
+            self.selecting = true;
+            return true;
+        }
+        false
     }
 
     fn event(
@@ -229,6 +255,14 @@ impl Pointer {
             }
             _ => return None,
         };
+        if self.selecting
+            && source == Source::Mouse
+            && matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled)
+        {
+            self.selecting = false;
+            self.active = None;
+            return None;
+        }
         let point = position.and_then(|pos| presented?.point(frame, pos));
         self.contact(source, phase, point, now, frame)
     }
@@ -401,7 +435,38 @@ pub struct ReadingStatus {
     pub book_permille: u16,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReaderAction {
+    Find,
+    Match(Input),
+    Bookmark,
+    Marks,
+    Remove,
+    Advanced,
+    Copy,
+    Select,
+    Extend(Input),
+    Drag((u16, u16), (u16, u16)),
+    Highlight,
+    History(Input),
+}
+
+#[derive(Default)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct ReaderTools {
+    pub selection: bool,
+    pub bookmarked: bool,
+    pub previous: bool,
+    pub next: bool,
+    pub matches: bool,
+    pub title: Option<&'static str>,
+    pub notice: Option<&'static str>,
+}
+
 pub trait WindowView {
+    fn reader_tools(&self) -> ReaderTools {
+        ReaderTools::default()
+    }
     #[cfg(target_os = "macos")]
     fn welcome_focus(&self) -> Option<usize> {
         None
@@ -493,6 +558,7 @@ pub trait WindowView {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Shortcut {
+    Reader(ReaderAction),
     Order,
     Rescan,
     Search,
@@ -522,6 +588,28 @@ fn zoom_shortcut(key: &Key) -> Option<Shortcut> {
 fn shortcut(key: &Key) -> Option<Shortcut> {
     match key {
         Key::Named(NamedKey::Tab) => Some(Shortcut::Order),
+        Key::Named(NamedKey::Backspace | NamedKey::Delete) => {
+            Some(Shortcut::Reader(ReaderAction::Remove))
+        }
+        Key::Character(k) if k.eq_ignore_ascii_case("b") => {
+            Some(Shortcut::Reader(ReaderAction::Bookmark))
+        }
+        Key::Character(k) if k.eq_ignore_ascii_case("m") => {
+            Some(Shortcut::Reader(ReaderAction::Marks))
+        }
+        Key::Character(k) if k.eq_ignore_ascii_case("h") => {
+            Some(Shortcut::Reader(ReaderAction::Highlight))
+        }
+        Key::Character(k) if k.eq_ignore_ascii_case("l") => {
+            Some(Shortcut::Reader(ReaderAction::Advanced))
+        }
+        Key::Character(k) if k.eq_ignore_ascii_case("g") => {
+            Some(Shortcut::Reader(ReaderAction::Match(Input::Next)))
+        }
+        Key::Character(k) if k == "[" => {
+            Some(Shortcut::Reader(ReaderAction::History(Input::Previous)))
+        }
+        Key::Character(k) if k == "]" => Some(Shortcut::Reader(ReaderAction::History(Input::Next))),
         Key::Character(k) if k.eq_ignore_ascii_case("r") => Some(Shortcut::Rescan),
         Key::Character(k) if k == "/" => Some(Shortcut::Search),
         Key::Character(k) if k.eq_ignore_ascii_case("x") => Some(Shortcut::Finished),
@@ -596,6 +684,46 @@ pub(crate) fn handle_key_with_modifiers(
 ) -> Change {
     if view.search_focused() {
         return view.search_key(key, frame);
+    }
+    if view.content().page_number().is_some() && !view.menu_open() {
+        let action = if modifiers.control_key() && !modifiers.alt_key() {
+            match key {
+                Key::Character(k) if k.eq_ignore_ascii_case("c") => Some(ReaderAction::Copy),
+                Key::Character(k) if k.eq_ignore_ascii_case("f") => Some(ReaderAction::Find),
+                Key::Character(k) if k.eq_ignore_ascii_case("b") => Some(ReaderAction::Bookmark),
+                Key::Character(k) if k.eq_ignore_ascii_case("g") => {
+                    Some(ReaderAction::Match(if modifiers.shift_key() {
+                        Input::Previous
+                    } else {
+                        Input::Next
+                    }))
+                }
+                _ => None,
+            }
+        } else if !modifiers.super_key() {
+            match key {
+                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
+                    let direction = if *key == Key::Named(NamedKey::ArrowLeft) {
+                        Input::Previous
+                    } else {
+                        Input::Next
+                    };
+                    if modifiers.shift_key() {
+                        Some(ReaderAction::Extend(direction))
+                    } else if modifiers.alt_key() {
+                        Some(ReaderAction::History(direction))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(action) = action {
+            return view.shortcut(Shortcut::Reader(action), frame);
+        }
     }
     if modifiers.super_key() || (modifiers.control_key() && !modifiers.alt_key()) {
         return match zoom_shortcut(key) {
@@ -693,6 +821,16 @@ impl App<'_> {
 }
 
 pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
+    let tools = view.reader_tools();
+    if let Some(title) = tools.title {
+        return title.to_owned();
+    }
+    if !view.menu_open()
+        && let Some(notice) = tools.notice
+        && !(cfg!(target_os = "macos") && profile == "desktop")
+    {
+        return notice.to_owned();
+    }
     #[cfg(target_os = "macos")]
     if profile == "desktop" && !view.menu_open() && !view.search_focused() {
         if let Some(book) = view.book_name() {
@@ -962,6 +1100,24 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                     // AppKit handles clicks on the native welcome view.
                     return;
                 }
+                if let WindowEvent::CursorMoved { position, .. } = event
+                    && !self.view.menu_open()
+                    && let Some(to) = screen
+                        .presented
+                        .and_then(|port| port.point(&self.frame, position))
+                    && self.pointer.drag(to, |action| {
+                        self.view.shortcut(Shortcut::Reader(action), &self.frame) != Change::None
+                    })
+                {
+                    // Keep the presented viewport alive for live selection.
+                    self.pointer.cursor = Some(position);
+                    self.view.draw(&mut self.frame);
+                    screen
+                        .window
+                        .set_title(&title(&self.profile, &self.frame, self.view));
+                    screen.window.request_redraw();
+                    return;
+                }
                 let Some(gesture) =
                     self.pointer
                         .event(&event, screen.presented, &self.frame, Instant::now())
@@ -994,6 +1150,7 @@ impl App<'_> {
             screen.window.set_ime_allowed(self.view.search_focused());
         }
         self.pointer.active = None;
+        self.pointer.selecting = false;
         screen.presented = None;
         self.view.draw(&mut self.frame);
         screen
@@ -1258,6 +1415,52 @@ mod tests {
                 Some(Gesture::Swipe(touch::Direction::Left))
             );
         }
+    }
+
+    #[test]
+    fn word_drag_consumes_the_release_but_leaves_touch_swipes_alone() {
+        let frame = Frame::new(480, 800, 384_000).unwrap();
+        let port = Some(Viewport {
+            left: 0,
+            top: 0,
+            w: 480,
+            h: 800,
+        });
+        let mut pointer = Pointer::default();
+        let now = Instant::now();
+        let start = (350, 50);
+        pointer.contact(Source::Mouse, TouchPhase::Started, Some(start), now, &frame);
+        assert!(!pointer.drag((352, 50), |_| panic!("jitter")));
+        assert!(pointer.drag((200, 50), |action| action
+            == ReaderAction::Drag(start, start)));
+        assert!(pointer.drag((30, 50), |action| action
+            == ReaderAction::Drag(start, (30, 50))));
+        pointer.cursor = Some(PhysicalPosition::new(30.0, 50.0));
+        let release = WindowEvent::MouseInput {
+            device_id: winit::event::DeviceId::dummy(),
+            state: ElementState::Released,
+            button: MouseButton::Left,
+        };
+        assert_eq!(pointer.event(&release, port, &frame, now), None);
+        assert!(pointer.active.is_none() && !pointer.selecting);
+        pointer.contact(
+            Source::Touch(1),
+            TouchPhase::Started,
+            Some(start),
+            now,
+            &frame,
+        );
+        assert!(!pointer.drag((30, 50), |_| panic!("touch")));
+        assert_eq!(
+            pointer.contact(
+                Source::Touch(1),
+                TouchPhase::Ended,
+                Some((30, 50)),
+                now,
+                &frame
+            ),
+            Some(Gesture::Swipe(touch::Direction::Left))
+        );
     }
 
     #[test]

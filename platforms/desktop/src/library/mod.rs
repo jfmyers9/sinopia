@@ -7,7 +7,7 @@ mod overview;
 pub mod reader;
 mod recent;
 mod render;
-mod search;
+pub(crate) mod search;
 pub(crate) mod state;
 
 use self::{
@@ -524,7 +524,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         if let Some(overview) = &mut self.overview {
             return overview.advance();
         }
-        self.reader.is_none() && self.actions.is_none() && self.catalog.advance()
+        if let Some(view) = &mut self.reader {
+            return view.advance();
+        }
+        self.actions.is_none() && self.catalog.advance()
     }
 
     fn advance_with_frame(&mut self, frame: &Frame) -> bool {
@@ -606,12 +609,26 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         }
     }
 
+    fn reader_tools(&self) -> crate::window::ReaderTools {
+        #[cfg(feature = "networking")]
+        if self.services.is_some() {
+            return Default::default();
+        }
+        self.reader
+            .as_ref()
+            .map(|view| view.reader_tools())
+            .unwrap_or_default()
+    }
+
     fn search_focused(&self) -> bool {
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
             return panel.text_input_focused();
         }
-        self.reader.is_none() && self.catalog.search.focused()
+        self.reader.as_ref().map_or_else(
+            || self.catalog.search.focused(),
+            |view| view.search_focused(),
+        )
     }
 
     fn search_key(&mut self, key: &Key, frame: &Frame) -> Change {
@@ -619,6 +636,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         if let Some(panel) = &mut self.services {
             let effect = panel.text_key(key, &mut self.services_config);
             return self.apply_services_effect(effect, Some(frame));
+        }
+        if let Some(view) = &mut self.reader {
+            return view.search_key(key, frame);
         }
         match key {
             Key::Named(NamedKey::Escape) => return self.command(Command::Back, frame),
@@ -661,7 +681,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                     let panel = ServicesPanel::open_sync(ctx, &self.services_config);
                     self.open_services_panel(panel)
                 }
-                Shortcut::Statistics
+                Shortcut::Reader(_)
+                | Shortcut::Search
+                | Shortcut::Filter
+                | Shortcut::Statistics
                 | Shortcut::Dictionary
                 | Shortcut::Contents
                 | Shortcut::ZoomIn
@@ -671,6 +694,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             };
         }
         match key {
+            Shortcut::Reader(_) => return Change::None,
             Shortcut::Statistics => return self.toggle_statistics(),
             _ if self.overview.is_some() => return Change::None,
             #[cfg(feature = "networking")]

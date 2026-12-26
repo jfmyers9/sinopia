@@ -389,7 +389,10 @@ fn favourites_survive_rename_rescan_restart_and_filtering() {
         app.command(Select, &frame);
         let page = draw(&app, &mut frame);
         assert_eq!(press(&mut app, "F", &frame), Change::None);
-        assert_eq!(press(&mut app, "V", &frame), Change::None);
+        assert_eq!(press(&mut app, "V", &frame), Change::Redraw);
+        assert!(app.reader_tools().selection);
+        assert_eq!(app.command(Back, &frame), Change::Redraw);
+        assert!(!app.reader_tools().selection);
         assert_eq!(page, draw(&app, &mut frame));
         app.command(Back, &frame);
         assert!(app.catalog.favourites_only);
@@ -660,7 +663,14 @@ fn focused_search_edits_unicode_and_consumes_library_shortcuts() {
     assert!(app.catalog.order == Order::Title);
     named(&mut app, NamedKey::Enter, &frame);
     assert!(app.reader.is_some());
-    for key in ["/", "x", "c"] {
+    assert_eq!(press(&mut app, "/", &frame), Change::Opened);
+    assert!(app.search_focused());
+    press(&mut app, "tide", &frame);
+    while app.advance() {}
+    assert_eq!(app.catalog.search.query(), "東京 TIDE");
+    assert_eq!(named(&mut app, NamedKey::Escape, &frame), Change::Closed);
+    assert!(!app.search_focused());
+    for key in ["x", "c"] {
         assert_eq!(press(&mut app, key, &frame), Change::None);
     }
     named(&mut app, NamedKey::Escape, &frame);

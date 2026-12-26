@@ -272,9 +272,13 @@ fn run() -> Result<()> {
                 types.layout.bottom = Some(value()?.to_string_lossy().parse()?)
             }
             Some("--paragraph-gap") => {
+                types.paragraph_gap_set = true;
                 types.layout.paragraph_gap = value()?.to_string_lossy().parse()?
             }
-            Some("--indent") => types.layout.indent = value()?.to_string_lossy().parse()?,
+            Some("--indent") => {
+                types.indent_set = true;
+                types.layout.indent = value()?.to_string_lossy().parse()?
+            }
             Some("--bold") => types.layout.bold = true,
             Some("--hyphenate") => types.layout.hyphenate = true,
             Some("--justify") => types.justify = true,
@@ -494,7 +498,7 @@ fn run() -> Result<()> {
             resume,
             progress::statistics::Statistics::local(),
         )?
-        .with_default_size(typography.default_size());
+        .with_typography(&typography);
         let options = library::reader::Options {
             typography: &typography,
             limits,

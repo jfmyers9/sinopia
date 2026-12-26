@@ -154,8 +154,8 @@ impl Annotations {
         reader.page_text().get(self.selection(reader)?)
     }
 
-    pub fn clear(&mut self) {
-        self.selection = None;
+    pub fn clear(&mut self) -> bool {
+        self.selection.take().is_some()
     }
 
     fn span(&self, reader: &TextReader<'_>) -> Option<(ReadingPosition, u64)> {

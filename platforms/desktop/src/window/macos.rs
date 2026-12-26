@@ -1,7 +1,7 @@
 //! AppKit presents controls and reports actions. The existing window view owns
 //! all navigation, service state, reading sessions and durable passage changes.
 use super::{
-    App, Change, Command, Input, ReadingStatus, Shortcut, Viewport, WindowView,
+    App, Change, Command, Input, ReaderAction, ReadingStatus, Shortcut, Viewport, WindowView,
     appearance::{Preferences, Theme, Width},
 };
 use sinopia_core::{Frame, controls::Cause};
@@ -56,11 +56,14 @@ impl Mac {
             .theme
             .palette(window.theme() == Some(winit::window::Theme::Dark));
         let status = view.reading_status();
+        let tools = view.reader_tools();
         let library = view.library_folder().is_some();
         let context = if self.bundled
             && let Some(focus) = view.welcome_focus()
         {
             ["welcome-0", "welcome-1", "welcome-2"][focus]
+        } else if tools.title.is_some() && view.search_focused() {
+            "find"
         } else if view.menu_open() || view.search_focused() {
             "overlay"
         } else if let Some(status) = &status {
@@ -78,13 +81,25 @@ impl Mac {
         let footer = status.filter(|_| self.prefs.footer);
         let prefs = self.prefs;
         let options = format!(
-            "{:?} {:?} {} {}",
-            prefs.theme, prefs.width, prefs.toolbar, prefs.footer
+            "{:?} {:?} {} {} {} {} {} {} {}",
+            prefs.theme,
+            prefs.width,
+            prefs.toolbar,
+            prefs.footer,
+            tools.selection,
+            tools.bookmarked,
+            tools.previous,
+            tools.next,
+            tools.matches
         );
         self.native.update(
             context,
             &options,
-            &footer.as_ref().map(detail).unwrap_or_default(),
+            &tools
+                .notice
+                .map(str::to_owned)
+                .or_else(|| footer.as_ref().map(detail))
+                .unwrap_or_default(),
             footer.map(|s| s.book_permille),
             palette[255],
             palette[0],
@@ -208,6 +223,10 @@ impl App<'_> {
             result
         } else if mac.sheet {
             return;
+        } else if action == "paste" && searching && self.view.reader_tools().title.is_some() {
+            let query = value.split_whitespace().collect::<Vec<_>>().join(" ");
+            self.view
+                .search_key(&winit::keyboard::Key::Character(query.into()), &self.frame)
         } else {
             match action {
                 "back" => self.view.native_back(&self.frame),
@@ -224,7 +243,17 @@ impl App<'_> {
                         "larger" => Shortcut::ZoomIn,
                         "smaller" => Shortcut::ZoomOut,
                         "reset" => Shortcut::ZoomReset,
-                        "search" => Shortcut::Search,
+                        "search" | "selectquery" => Shortcut::Search,
+                        "copy" => Shortcut::Reader(ReaderAction::Copy),
+                        "bookmark" => Shortcut::Reader(ReaderAction::Bookmark),
+                        "marks" => Shortcut::Reader(ReaderAction::Marks),
+                        "advanced" => Shortcut::Reader(ReaderAction::Advanced),
+                        "selecttext" => Shortcut::Reader(ReaderAction::Select),
+                        "highlight" => Shortcut::Reader(ReaderAction::Highlight),
+                        "goback" => Shortcut::Reader(ReaderAction::History(Input::Previous)),
+                        "goforward" => Shortcut::Reader(ReaderAction::History(Input::Next)),
+                        "findprevious" => Shortcut::Reader(ReaderAction::Match(Input::Previous)),
+                        "findnext" => Shortcut::Reader(ReaderAction::Match(Input::Next)),
                         "rescan" => Shortcut::Rescan,
                         "opds" => Shortcut::Opds,
                         "sync" => Shortcut::Sync,
