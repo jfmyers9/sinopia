@@ -1,4 +1,4 @@
-//! One explicit sync decision, independent of transport, storage and clocks.
+//! Sync decisions independent of transport, storage and clocks.
 //!
 //! Hosts validate file identity, resolve unique anchors and retain complete
 //! local and remote snapshots. They can discard the review or pending action
@@ -50,6 +50,65 @@ pub enum Decision {
 pub enum Blocked {
     Changed,
     ReviewOnly,
+}
+
+/// A previous successful comparison for this exact edition, account and
+/// service. The host compares the complete remote revision, including absence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Agreement {
+    pub local_unchanged: bool,
+    pub remote_unchanged: bool,
+    pub remote_was_empty: bool,
+}
+
+/// A retry is eligible only on a successful close and a fresh comparison.
+/// No result ever authorizes a write in the absence of those checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Automatic {
+    Ready,
+    Restore(ReadingPosition),
+    Retry,
+}
+
+/// Decide what an opted-in reader may do after a successful pull. A fresh
+/// reader has no saved position. Never infer that from a damaged save.
+pub fn automatic_open(
+    saved: Option<ReadingPosition>,
+    remote: Remote,
+    agreement: Option<Agreement>,
+) -> Result<Automatic, Blocked> {
+    let target = match remote {
+        Remote::Empty => None,
+        Remote::Mapped {
+            position,
+            evidence: Evidence::EpubDerived | Evidence::ClientVerified,
+            ..
+        } => Some(position),
+        _ => return Err(Blocked::ReviewOnly),
+    };
+    if saved.is_some() && saved == target {
+        return Ok(Automatic::Ready);
+    }
+    if let Some(prior) = agreement {
+        if target.is_none() && !prior.remote_was_empty {
+            return Err(Blocked::Changed);
+        }
+        if !prior.local_unchanged {
+            return if saved.is_some() && prior.remote_unchanged {
+                Ok(Automatic::Retry)
+            } else {
+                Err(Blocked::Changed)
+            };
+        }
+        // A local save beside an empty remote was never an agreement on
+        // a passage. A new save on another device still needs review.
+        if prior.remote_was_empty && saved.is_some() && target.is_some() {
+            return Err(Blocked::Changed);
+        }
+    } else if saved.is_some() && target.is_some() {
+        return Err(Blocked::Changed);
+    }
+    Ok(target.map_or(Automatic::Ready, Automatic::Restore))
 }
 
 pub struct Review<'a> {
@@ -188,6 +247,66 @@ mod tests {
             modified,
             evidence,
         }
+    }
+
+    #[test]
+    fn automatic_open_requires_one_unchanged_side_and_exact_evidence() {
+        use Automatic::*;
+        let remote = || mapped(Some(200), Evidence::EpubDerived);
+        let mut prior = Agreement {
+            local_unchanged: true,
+            remote_unchanged: false,
+            remote_was_empty: false,
+        };
+        assert_eq!(automatic_open(None, remote(), None), Ok(Restore(OTHER)));
+        assert_eq!(automatic_open(Some(OTHER), remote(), None), Ok(Ready));
+        assert_eq!(
+            automatic_open(Some(LOCAL), remote(), None),
+            Err(Blocked::Changed)
+        );
+        assert_eq!(
+            automatic_open(Some(LOCAL), remote(), Some(prior)),
+            Ok(Restore(OTHER))
+        );
+        assert_eq!(
+            automatic_open(Some(LOCAL), Remote::Empty, Some(prior)),
+            Err(Blocked::Changed)
+        );
+        prior.local_unchanged = false;
+        assert_eq!(
+            automatic_open(Some(LOCAL), remote(), Some(prior)),
+            Err(Blocked::Changed)
+        );
+        prior.remote_unchanged = true;
+        assert_eq!(
+            automatic_open(Some(LOCAL), remote(), Some(prior)),
+            Ok(Retry)
+        );
+        assert_eq!(
+            automatic_open(None, remote(), Some(prior)),
+            Err(Blocked::Changed)
+        );
+        for evidence in [Evidence::Approximate, Evidence::Synthetic] {
+            assert_eq!(
+                automatic_open(None, mapped(Some(300), evidence), None),
+                Err(Blocked::ReviewOnly)
+            );
+        }
+        prior.remote_was_empty = true;
+        assert_eq!(
+            automatic_open(Some(LOCAL), Remote::Empty, Some(prior)),
+            Ok(Retry)
+        );
+        prior.local_unchanged = true;
+        prior.remote_unchanged = false;
+        assert_eq!(
+            automatic_open(Some(LOCAL), remote(), Some(prior)),
+            Err(Blocked::Changed)
+        );
+        assert_eq!(
+            automatic_open(None, remote(), Some(prior)),
+            Ok(Restore(OTHER))
+        );
     }
 
     #[test]
