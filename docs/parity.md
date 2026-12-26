@@ -1,6 +1,6 @@
 # Feature parity by platform
 
-**Round 42 in progress.** X4 Library paging and preference recovery on virtual cards.
+**[Round 42](roadmap.md#round-42--x4-library-paging-and-preferences) passed [virtual card and build checks](#round-42-validation).** The X4 Library keeps one slot per file, displays page totals and restores list or covers and sort order after sleep.
 
 **[Rounds 38–41](roadmap.md#rounds-3841--daily-reading-batch) passed [host and build checks](#rounds-3841-validation).** The [combined X4 trial](x4-batch.md) starts with round 37 USB font installation. The new build has not been flashed.
 
@@ -93,6 +93,25 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+### Round 42 validation
+
+- The [shared storage tests](../crates/sinopia-storage/tests/library.rs)
+  cover forward and reverse traversal, wrap, missing selections and stale
+  totals. A stale count cannot block a turn. Other callers retain grouping.
+- [Virtual cards](../platforms/esp32/src/sdcard/library/tests.rs) showed
+  13 copies as 5/5/3 in list and grid. The same book ID shares reading
+  progress. At 129 files, card order remained available and the saved sort
+  returned once the count was within the 128-file limit. A rejected frame,
+  a linked file and interrupted rotation did not overwrite the saved view.
+- The [daily simulator](../tests/conformance/x4_daily.py) reopened the
+  selected copy on page two after a turn and sleep. Grid pixels, passage
+  and turn count matched. All 15 daily and four power tests passed,
+  including native window replays. Cross-host frame checks passed.
+- The full app at `0cafd64` is 3,444,160 bytes. Offline checksum, image
+  hash, cover stack checks, font counts and the CrossPoint restore rehearsal
+  passed. Actual card latency, panel output and physical wake await the
+  [combined device trial](x4-batch.md).
 
 ### Rounds 38–41 validation
 
@@ -744,7 +763,7 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | Reading defaults and per-book reset | Aa → book override | Basic Aa and optional book settings | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
 | Justified paragraphs | Aa | `--justify` | — | — | Optional in daily firmware |
 | Four margins, paragraph gap, indent, heavier text and automatic hyphens | Advanced layout | CLI per run | — | — | Advanced layout, defaults and overrides |
-| X4 cover grid, filename order and mark collections | — | — | — | — | Library heading, current session |
+| X4 cover grid, filename order and mark collections | — | — | — | — | Library heading, grid and order survive wake, collection resets on fresh open |
 | Local bookmarks and text highlights | — | — | Shared store tested, no UI | — | Center → Bookmarks, 32 entries per book |
 | Footer chapter shortcuts and configurable page tap zones | — | — | — | — | Tap footer or open Settings → Tap zones |
 | [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |

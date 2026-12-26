@@ -26,12 +26,13 @@ remains available for individual sessions.
 
 ## Round 42 · X4 Library paging and preferences
 
-Starting from local main `c5c8b9a`. Integration owns the shared shelf,
-X4 Library and preference adapters, fixtures, documentation and offline
-build for this round. Keep the mounted Library consistent across list,
-covers and sort changes. Verify exact copy selection, five-file windows,
-page totals, cold wake, interrupted preference saves and read-only browsing.
-Keep the physical trial deferred.
+Integrated from `c5c8b9a`. Shared shelf `8992853` streams one entry per
+file on request. X4 adapter `0cafd64` uses this in card order so a page
+of five files stays full even when several share the same book ID.
+List and grid show the page total and keep their sort order across cold
+wake. The active filter resets on a fresh open. The [validation record](parity.md#round-42-validation)
+covers copies, oversized libraries, failed presentation and interrupted
+writes. The [combined device trial](x4-batch.md) remains deferred.
 
 ## Rounds 38–41 · Daily reading batch
 

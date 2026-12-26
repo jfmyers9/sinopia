@@ -1,4 +1,4 @@
-# X4 Pro combined trial · rounds 37–41
+# X4 Pro combined trial · rounds 37–42
 
 **Pending.** Round 36 is installed. This checklist covers one later full
 app update. Only the main session handles USB, after explicit approval for
@@ -15,8 +15,10 @@ files. The flash backup excludes the card. Keep writes under `/Sinopia`.
    use reading defaults. Check the same sentence and the footer.
 3. **Browse covers.** From Library tap its heading → Show covers. Try
    File A–Z and open a book. Compare the jacket on Home. Return to the
-   grid, check the last page and try Favourites or Finished. If no books
-   are marked, check the empty view and return to All books.
+   grid. Check the page total, five files per full page and the final
+   partial page if there is one. Sleep and wake, then reopen Library.
+   Check the grid and sort order survived. Try Favourites or Finished,
+   then return to All books.
 4. **Save a passage.** Note the turn count. Add a bookmark and highlight
    two or more words via the reading menu. Turn once and use Saved passages
    to go back. Change size, sleep and wake. Check the highlight, then
@@ -32,5 +34,5 @@ files. The flash backup excludes the card. Keep writes under `/Sinopia`.
    excerpts before trusting a match. No upload, replacement or enrollment
    is required for this checklist. Stop at any unexpected prompt.
 
-Record physical results separately in the [parity tracker](parity.md#rounds-3841-validation).
+Record physical results separately in the [parity tracker](parity.md#round-42-validation).
 Keep private book text, sign-in links and raw logs out of Git.

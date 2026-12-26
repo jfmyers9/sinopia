@@ -361,9 +361,13 @@ to go back. On startup, an available saved book reopens directly.
 **Library views.** Tap the heading in the middle of the top bar, or press
 Previous above the first book on page one. Choose **Show covers**, file
 order, **Favourites** or **Finished**. Hold a book or both page keys to
-change its marks. Choose **All books** to clear a collection. Returning
-from a book retains the view and sort order for this session. Sorted
-views and collections cover up to 128 paths and 24 KiB of path names.
+change its marks. Choose **All books** to clear a collection. The reader
+remembers list or covers and the file order across sleep. A new Library
+opens on All books so a previous filter cannot hide new additions.
+The footer shows the current page and total. Each file gets its own slot,
+including copies that share a reading position. The list uses filenames
+to distinguish copies on the same page. Sorted views and collections
+cover up to 128 paths and 24 KiB of path names.
 Use card order for larger libraries. Cover view decodes up to five jackets
 per page. A missing or oversized image gets a fallback.
 

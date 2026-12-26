@@ -21,9 +21,12 @@ press **Esc** to stay put.
 
 In **Library**, tap a row to read or long-press it for **Book actions**.
 Choose **Back** to keep the same row highlighted. Use **Previous** and
-**Next** to change pages. The page number between them is a label.
+**Next** to change pages. The center label shows the current page and
+total. Each file takes one slot, even when copies share a reading position.
 
 Tap the Library heading for **Show covers**, file order or a collection.
+Choose a view and file order, then press **P** twice to sleep and wake.
+Reopen Library to check the same settings. Filters reset to All books.
 In a book, tap the page center → **Bookmarks → Highlight text**. Tap two
 words, then **Save highlight**. Turn a page and return via **Bookmarks →
 Saved passages**. Tap the footer for chapter shortcuts. To reverse the

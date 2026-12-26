@@ -738,7 +738,16 @@ five-book window, at most 20,160 pixel bytes. A page loads synchronously,
 one decoder at a time. The next input can cancel a collection scan between
 batches of five publications. Sorting and collection discovery first
 read at most 128 EPUB paths with 24 KiB of names, rejecting overflow.
-The ordinary card-order list streams larger libraries.
+The ordinary card-order list streams larger libraries. Mounted discovery
+counts eligible files during the same traversal of up to 64 directories
+and 4,096 entries. The [shelf](../crates/sinopia-storage/src/library/shelf.rs)
+uses that count only for the page label. Adjacent windows use the live
+cursor, keeping each copy separately selectable. Other adapters may
+still group copies. On the daily X4, opening Library loads list/grid
+and order once per session. Only an acknowledged change writes
+`/Sinopia/x4view.txt` with the small FAT record helper. A missing or
+invalid primary record falls back to its backup, then list in card order.
+The record contains neither filenames nor collection membership.
 
 Shared layout works in normalized text bytes. The X4 editor saves
 independent margins, indent, spacing, weight and hyphenation in a
