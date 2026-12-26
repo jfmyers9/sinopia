@@ -9,11 +9,7 @@ impl Reader<'_> {
         book: bool,
     ) -> Result<bool> {
         let prefs = if book {
-            let session = self.app.session();
-            Preferences {
-                settings: session.screen().settings(),
-                justified: session.reader().justified(),
-            }
+            Preferences::current(self.app.session())
         } else {
             appearance::defaults(self.root)
         };

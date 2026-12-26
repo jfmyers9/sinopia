@@ -5,7 +5,7 @@ use crate::{
     x4::Event,
 };
 use sinopia_core::{
-    Input, TextStyle,
+    Input, LayoutOptions, TextStyle,
     controls::{TypeCatalog, TypeSettings},
     touch::Gesture,
 };
@@ -23,6 +23,7 @@ mod tests;
 pub(crate) struct Preferences {
     pub settings: TypeSettings,
     pub justified: bool,
+    pub layout: LayoutOptions,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,6 +44,15 @@ enum Field {
     Gap,
     Alignment,
     Secondary,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    ParagraphGap,
+    Indent,
+    Weight,
+    Hyphens,
+    ClearLayout,
 }
 
 use Field::*;
@@ -56,6 +66,18 @@ const ROWS: [(Field, usize); 5] = [
     (Gap, 448),
     (Alignment, 256),
 ];
+const ADVANCED: [(Field, usize); 8] = [
+    (Left, 112),
+    (Right, 160),
+    (Top, 208),
+    (Bottom, 256),
+    (ParagraphGap, 304),
+    (Indent, 352),
+    (Weight, 400),
+    (Hyphens, 448),
+];
+const SWITCH: usize = 128;
+const BACK: usize = 54;
 const APPLY: usize = 496;
 const CANCEL: usize = 544;
 const SECONDARY: usize = 628;
@@ -68,6 +90,16 @@ const HALF: usize = 21;
 // above the reading footer. The actual layout is validated on reflow.
 const MAX_MARGIN: u16 = 160;
 const MAX_GAP: u16 = 128;
+const MAX_INDENT: u16 = 96;
+
+fn valid_layout(layout: LayoutOptions) -> bool {
+    [layout.left, layout.right, layout.top, layout.bottom]
+        .into_iter()
+        .flatten()
+        .all(|px| px <= MAX_MARGIN)
+        && layout.paragraph_gap <= MAX_GAP
+        && layout.indent <= MAX_INDENT
+}
 
 fn valid(style: TextStyle) -> bool {
     SIZES.contains(&style.font_size) && style.margin <= MAX_MARGIN && style.line_gap <= MAX_GAP
@@ -95,8 +127,20 @@ impl Editor {
         self
     }
 
-    fn secondary(&self) -> Action {
-        if self.book {
+    fn advanced(&self) -> bool {
+        self.focus == ClearLayout || ADVANCED.iter().any(|&(field, _)| field == self.focus)
+    }
+
+    fn rows(&self) -> &[(Field, usize)] {
+        if self.advanced() { &ADVANCED } else { &ROWS }
+    }
+
+    fn secondary(&mut self) -> Action {
+        if self.advanced() {
+            self.draft.layout = LayoutOptions::default();
+            self.focus = Left;
+            Action::Redraw
+        } else if self.book {
             Action::Reset
         } else {
             Action::Install
@@ -106,16 +150,21 @@ impl Editor {
     pub(crate) fn input(&mut self, event: Event, catalog: &dyn TypeCatalog) -> Action {
         match event {
             Event::Button(Button::HoldMiddle) => Action::Cancel,
-            Event::Button(Button::Middle) if self.focus == Secondary => self.secondary(),
+            Event::Button(Button::Middle) if matches!(self.focus, Secondary | ClearLayout) => {
+                self.secondary()
+            }
             Event::Button(Button::Middle) => Action::Apply(self.draft),
             Event::Button(Button::Tools) => {
-                self.focus = match self.focus {
-                    Size => Face,
-                    Face => Margin,
-                    Margin => Gap,
-                    Gap => Alignment,
-                    Alignment if self.book || self.usb => Secondary,
-                    Alignment | Secondary => Size,
+                // Keep five chords to USB / book reset. The next chord
+                // advances to the first field of the other page.
+                let mut rows = self.rows().iter();
+                rows.find(|&&(field, _)| field == self.focus);
+                self.focus = match rows.next() {
+                    Some(&(field, _)) => field,
+                    None if self.focus == ClearLayout => Size,
+                    None if self.advanced() => ClearLayout,
+                    None if self.focus != Secondary && (self.book || self.usb) => Secondary,
+                    None => Left,
                 };
                 Action::Redraw
             }
@@ -134,11 +183,15 @@ impl Editor {
                 if hit(CANCEL) {
                     return Action::Cancel;
                 }
-                if (self.book || self.usb) && hit(SECONDARY) {
+                if hit(if self.advanced() { BACK } else { SWITCH }) {
+                    self.focus = if self.advanced() { Size } else { Left };
+                    return Action::Redraw;
+                }
+                if (self.advanced() || self.book || self.usb) && hit(SECONDARY) {
                     return self.secondary();
                 }
                 if !(LEFT + STEP..RIGHT - STEP).contains(&x)
-                    && let Some(&(field, _)) = ROWS.iter().find(|(_, cy)| hit(*cy))
+                    && let Some(&(field, _)) = self.rows().iter().find(|(_, cy)| hit(*cy))
                 {
                     return self.adjust(field, x >= RIGHT - STEP, catalog);
                 }
@@ -160,6 +213,7 @@ impl Editor {
             .clamp(min, max)
         };
         let TypeSettings { font, style } = &mut self.draft.settings;
+        let layout = &mut self.draft.layout;
         match field {
             Size => {
                 let size = step(style.font_size, *SIZES.start(), *SIZES.end());
@@ -178,7 +232,22 @@ impl Editor {
             Margin => style.margin = step(style.margin, 0, MAX_MARGIN),
             Gap => style.line_gap = step(style.line_gap, 0, MAX_GAP),
             Alignment => self.draft.justified = !self.draft.justified,
-            Secondary => return Action::None,
+            Left | Right | Top | Bottom => {
+                let edge = match field {
+                    Left => &mut layout.left,
+                    Right => &mut layout.right,
+                    Top => &mut layout.top,
+                    _ => &mut layout.bottom,
+                };
+                // Stepping back to the shared margin restores inheritance.
+                let px = step(edge.unwrap_or(style.margin), 0, MAX_MARGIN);
+                *edge = (px != style.margin).then_some(px);
+            }
+            ParagraphGap => layout.paragraph_gap = step(layout.paragraph_gap, 0, MAX_GAP),
+            Indent => layout.indent = step(layout.indent, 0, MAX_INDENT),
+            Weight => layout.bold = !layout.bold,
+            Hyphens => layout.hyphenate = !layout.hyphenate,
+            Secondary | ClearLayout => return Action::None,
         }
         if before == (self.focus, self.draft) {
             Action::None

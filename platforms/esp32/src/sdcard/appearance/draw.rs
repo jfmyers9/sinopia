@@ -1,6 +1,6 @@
 use super::{
-    APPLY, Alignment, CANCEL, Editor, Face, Gap, HALF, LEFT, Margin, RIGHT, ROWS, SECONDARY, STEP,
-    Secondary, Size, TextStyle, TypeCatalog,
+    APPLY, BACK, CANCEL, Editor, Field::*, HALF, LEFT, RIGHT, SECONDARY, STEP, SWITCH, TextStyle,
+    TypeCatalog,
 };
 use crate::x4::UI_FONT;
 use alloc::format;
@@ -18,23 +18,38 @@ impl Editor {
                 .map_err(io::Error::other)?,
         };
         page.frame.clear();
-        let title = if self.book {
-            "This book"
+        let advanced = self.advanced();
+        if advanced {
+            let back = if self.book {
+                "‹  This book"
+            } else {
+                "‹  Reading defaults"
+            };
+            page.label(240, BACK, 28, back)?;
+            page.button(LEFT, RIGHT - LEFT, BACK, false);
         } else {
-            "Reading defaults"
-        };
-        page.label(240, 54, 40, title)?;
-        for row in page.frame.rows_mut().skip(100).take(2) {
-            row[3..57].fill(0);
+            let title = if self.book {
+                "This book"
+            } else {
+                "Reading defaults"
+            };
+            page.label(240, 54, 40, title)?;
+            page.label(240, SWITCH, 28, "Advanced layout  ›")?;
+            page.button(LEFT, RIGHT - LEFT, SWITCH, false);
         }
-
         let settings = self.draft.settings;
         let style = settings.style;
-        let name = catalog.font_name(settings.font);
-        // Bound work even for a long or zero-width catalog label. The strip
-        // renders a single line, and the font index disambiguates similar names.
-        page.label(240, 182, 32, &name[..name.floor_char_boundary(96)])?;
-        for (field, cy) in ROWS {
+        let layout = self.draft.layout;
+        if !advanced {
+            let name = catalog.font_name(settings.font);
+            // Bound work for long or zero-width catalog labels.
+            page.label(240, 192, 32, &name[..name.floor_char_boundary(96)])?;
+        }
+        let edge = |label: &str, margin| match margin {
+            Some(px) => format!("{label}  {px} px"),
+            None => format!("{label}  Auto"),
+        };
+        for &(field, cy) in self.rows() {
             let value = match field {
                 Size => format!("Size  {} px", style.font_size),
                 Face => format!("Font  {} of {}", settings.font + 1, catalog.font_count()),
@@ -42,13 +57,23 @@ impl Editor {
                 Gap => format!("Line gap  {} px", style.line_gap),
                 Alignment if self.draft.justified => "Justified".into(),
                 Alignment => "Left aligned".into(),
-                Secondary => unreachable!(),
+                Left => edge("Left", layout.left),
+                Right => edge("Right", layout.right),
+                Top => edge("Top", layout.top),
+                Bottom => edge("Bottom", layout.bottom),
+                ParagraphGap => format!("Para gap  {} px", layout.paragraph_gap),
+                Indent => format!("Indent  {} px", layout.indent),
+                Weight if layout.bold => "Bold".into(),
+                Weight => "Regular".into(),
+                Hyphens if layout.hyphenate => "Hyphens on".into(),
+                Hyphens => "Hyphens off".into(),
+                Secondary | ClearLayout => unreachable!(),
             };
             // Leave a gutter between three-digit spacing and both step keys.
             let size = if value.len() >= 14 { 21 } else { 25 };
             page.label(240, cy, size, &value)?;
             let (left, right) = match field {
-                Face | Alignment => ("‹", "›"),
+                Face | Alignment | Weight | Hyphens => ("‹", "›"),
                 _ => ("−", "+"),
             };
             page.label(LEFT + STEP / 2, cy, 36, left)?;
@@ -60,14 +85,21 @@ impl Editor {
             page.label(240, cy, 28, text)?;
             page.button(LEFT, RIGHT - LEFT, cy, false);
         }
-        if self.book || self.usb {
-            let label = if self.book {
+        if advanced || self.book || self.usb {
+            let label = if advanced {
+                "Reset advanced layout"
+            } else if self.book {
                 "Use reading defaults"
             } else {
                 "Install via USB"
             };
             page.label(240, SECONDARY, 28, label)?;
-            page.button(LEFT, RIGHT - LEFT, SECONDARY, self.focus == Secondary);
+            page.button(
+                LEFT,
+                RIGHT - LEFT,
+                SECONDARY,
+                matches!(self.focus, Secondary | ClearLayout),
+            );
         }
         Ok(())
     }

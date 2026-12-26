@@ -9,6 +9,18 @@ use alloc::rc::Rc;
 use sinopia_core::{EpubError, Frame, Publication, TextError, TextReader, controls::ReaderScreen};
 use std::path::Path;
 
+impl Preferences {
+    /// The active screen owns the layout for reflow and reviewed navigation.
+    /// A changed file on the card only takes effect on a fresh open.
+    pub(crate) fn current(session: &Session<'_>) -> Self {
+        Self {
+            settings: session.screen().settings(),
+            justified: session.reader().justified(),
+            layout: session.reader().layout_options(),
+        }
+    }
+}
+
 pub(crate) fn catalog(root: &Path) -> &'static dyn TypeCatalog {
     sinopia_device::typography::installed(&root.join("Sinopia"), FONT)
 }
@@ -48,7 +60,8 @@ pub(in crate::sdcard) fn open(
         frame,
         settings.style,
         inset,
-    )?;
+    )?
+    .with_layout(prefs.layout)?;
     let mut screen = ReaderScreen::with_typography(reader, fonts, settings);
     screen.set_justified(prefs.justified);
     Ok(screen)

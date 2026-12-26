@@ -1,9 +1,9 @@
 //! Independent, checksummed FAT records in Sinopia/appearance. Each has
 //! a primary and one previous copy. Ignore unfinished .new files on load.
-use super::{Preferences, TextStyle, TypeCatalog, TypeSettings, valid};
+use super::{Preferences, TextStyle, TypeCatalog, TypeSettings, valid, valid_layout};
 use crate::{DEFAULT_SIZE, sdcard::decode_size};
 use alloc::{format, string::ToString};
-use sinopia_core::BookId;
+use sinopia_core::{BookId, LayoutOptions};
 use sinopia_storage::fat;
 use std::{
     fs, io,
@@ -12,11 +12,89 @@ use std::{
 
 use sinopia_device::typography::face_id;
 
+// Version 2 fits all fields in the original 64-byte FAT limit, including
+// book key, face ID, CRC and newline. Nine one-byte fields use hex pairs,
+// followed by one flag digit. FF is reserved for an inherited edge.
+const VERSION: u8 = 2;
+const INHERIT: u16 = 255;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stored {
+    face: u64,
+    style: TextStyle,
+    layout: LayoutOptions,
+    justified: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Record {
+    version: u8,
     book: Option<BookId>,
     // None is a durable reset. Legacy records remain available to older readers.
-    value: Option<(u64, TextStyle, bool)>,
+    value: Option<Stored>,
+}
+
+fn compact(payload: &str) -> Option<Stored> {
+    if payload.len() != 35 || !payload.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let face = u64::from_str_radix(&payload[..16], 16).ok()?;
+    let mut rest = &payload[16..];
+    let mut px = || {
+        let (field, tail) = rest.split_at(2);
+        rest = tail;
+        u16::from_str_radix(field, 16).ok()
+    };
+    let style = TextStyle {
+        font_size: px()?,
+        margin: px()?,
+        line_gap: px()?,
+    };
+    let edge = |n| (n != INHERIT).then_some(n);
+    let flags = payload[34..].parse::<u8>().ok()?;
+    if flags > 7 {
+        return None;
+    }
+    let layout = LayoutOptions {
+        left: edge(px()?),
+        right: edge(px()?),
+        top: edge(px()?),
+        bottom: edge(px()?),
+        paragraph_gap: px()?,
+        indent: px()?,
+        bold: flags & 2 != 0,
+        hyphenate: flags & 4 != 0,
+    };
+    Some(Stored {
+        face,
+        style,
+        layout,
+        justified: flags & 1 != 0,
+    })
+}
+
+fn legacy(payload: &str) -> Option<Stored> {
+    let mut fields = payload.split(' ');
+    let id = fields.next()?;
+    let style = TextStyle {
+        font_size: fields.next()?.parse().ok()?,
+        margin: fields.next()?.parse().ok()?,
+        line_gap: fields.next()?.parse().ok()?,
+    };
+    let justified = match fields.next()? {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    if id.len() != 16 || fields.next().is_some() {
+        return None;
+    }
+    Some(Stored {
+        face: u64::from_str_radix(id, 16).ok()?,
+        style,
+        layout: LayoutOptions::default(),
+        justified,
+    })
 }
 
 fn decode(text: &str) -> Option<Record> {
@@ -24,32 +102,35 @@ fn decode(text: &str) -> Option<Record> {
     if crc.len() != 8 || u32::from_str_radix(crc, 16).ok()? != crc32fast::hash(fields.as_bytes()) {
         return None;
     }
-    let mut parts = fields.strip_prefix("1 ")?.split(' ');
-    let book = match parts.next()? {
+    let (version, rest) = fields.split_once(' ')?;
+    let version = match version {
+        "1" => 1,
+        "2" => VERSION,
+        _ => return None,
+    };
+    let (scope, payload) = rest.split_once(' ')?;
+    let book = match scope {
         "global" => None,
         id => Some(BookId::from_key(id)?),
     };
-    let value = match parts.next()? {
-        "inherit" if book.is_some() => None,
-        id if id.len() == 16 => {
-            let style = TextStyle {
-                font_size: parts.next()?.parse().ok()?,
-                margin: parts.next()?.parse().ok()?,
-                line_gap: parts.next()?.parse().ok()?,
-            };
-            let justified = match parts.next()? {
-                "0" => false,
-                "1" => true,
-                _ => return None,
-            };
-            if !valid(style) {
-                return None;
-            }
-            Some((u64::from_str_radix(id, 16).ok()?, style, justified))
+    let value = if payload == "inherit" && book.is_some() {
+        None
+    } else {
+        let stored = if version == 1 {
+            legacy(payload)?
+        } else {
+            compact(payload)?
+        };
+        if !valid(stored.style) || !valid_layout(stored.layout) {
+            return None;
         }
-        _ => return None,
+        Some(stored)
     };
-    parts.next().is_none().then_some(Record { book, value })
+    Some(Record {
+        version,
+        book,
+        value,
+    })
 }
 
 fn path(root: &Path, book: Option<BookId>) -> io::Result<PathBuf> {
@@ -82,14 +163,29 @@ fn save(root: &Path, record: Record) -> io::Result<()> {
         .book
         .map_or_else(|| "global".into(), |id| id.to_string());
     let fields = match record.value {
-        Some((id, style, justified)) => format!(
-            "1 {scope} {id:016x} {} {} {} {}",
-            style.font_size,
-            style.margin,
-            style.line_gap,
-            u8::from(justified)
-        ),
-        None => format!("1 {scope} inherit"),
+        Some(Stored {
+            face,
+            style,
+            layout,
+            justified,
+        }) => {
+            let flags = u8::from(justified)
+                | (u8::from(layout.bold) << 1)
+                | (u8::from(layout.hyphenate) << 2);
+            format!(
+                "{VERSION} {scope} {face:016x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{flags:x}",
+                style.font_size,
+                style.margin,
+                style.line_gap,
+                layout.left.unwrap_or(INHERIT),
+                layout.right.unwrap_or(INHERIT),
+                layout.top.unwrap_or(INHERIT),
+                layout.bottom.unwrap_or(INHERIT),
+                layout.paragraph_gap,
+                layout.indent
+            )
+        }
+        None => format!("{VERSION} {scope} inherit"),
     };
     let text = format!("{fields} {:08x}\n", crc32fast::hash(fields.as_bytes()));
     fs::create_dir_all(root.join("Sinopia/appearance"))?;
@@ -103,15 +199,21 @@ pub(crate) fn store(
     prefs: Preferences,
 ) -> io::Result<()> {
     let TypeSettings { font, style } = prefs.settings;
-    if !valid(style) || font >= catalog.font_count() {
+    if !valid(style) || !valid_layout(prefs.layout) || font >= catalog.font_count() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let id = face_id(catalog, font).ok_or(io::ErrorKind::InvalidInput)?;
     save(
         root,
         Record {
+            version: VERSION,
             book,
-            value: Some((id, style, prefs.justified)),
+            value: Some(Stored {
+                face: id,
+                style,
+                layout: prefs.layout,
+                justified: prefs.justified,
+            }),
         },
     )
 }
@@ -120,6 +222,7 @@ pub(crate) fn reset(root: &Path, book: BookId) -> io::Result<()> {
     save(
         root,
         Record {
+            version: VERSION,
             book: Some(book),
             value: None,
         },
@@ -134,14 +237,20 @@ fn read(root: &Path, book: Option<BookId>) -> Option<Record> {
 }
 
 fn resolve(record: Record, catalog: &dyn TypeCatalog) -> Option<Preferences> {
-    let (id, style, justified) = record.value?;
+    let Stored {
+        face,
+        style,
+        layout,
+        justified,
+    } = record.value?;
     // Missing face: use the primary face without erasing the stored identity.
     let font = (0..catalog.font_count())
-        .find(|&i| face_id(catalog, i) == Some(id))
+        .find(|&i| face_id(catalog, i) == Some(face))
         .unwrap_or(0);
     Some(Preferences {
         settings: TypeSettings { font, style },
         justified,
+        layout,
     })
 }
 
@@ -188,6 +297,7 @@ pub(crate) fn load(
             return Preferences {
                 settings,
                 justified: false,
+                layout: LayoutOptions::default(),
             };
         }
     }
@@ -196,5 +306,6 @@ pub(crate) fn load(
         .unwrap_or(Preferences {
             settings: fallback,
             justified: false,
+            layout: LayoutOptions::default(),
         })
 }
