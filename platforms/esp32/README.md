@@ -404,10 +404,13 @@ reopens its first page. A chapter jump saves the new passage after the
 display accepts it and leaves the page-turn count alone.
 
 **Reading defaults.** Choose **Home → Settings → Reading defaults** for
-the font, size, margins, line gap and left or justified alignment.
+the page mode, font, size, margins, line gap and left or justified alignment.
+**Book page** shows the footer by default. **Quiet page** hides it and
+extends your usual tap zones to the bottom edge. Both modes keep the
+same line breaks and reserve room for the highlight controls. For reading
+progress in Quiet page, open **Bookmarks → Reading progress** from the menu.
 **Advanced layout** sets each edge separately, paragraph spacing, first-line
-indent, heavier strokes and optional hyphenation. The bottom margin
-always leaves room for the footer. Automatic word breaks use a conservative
+indent, heavier strokes and optional hyphenation. Automatic word breaks use a conservative
 rule for lowercase ASCII words and can miss language-specific breaks.
 **Text & layout** in a book changes only that book. **Apply** keeps
 the passage. **Use reading defaults** clears the override, including

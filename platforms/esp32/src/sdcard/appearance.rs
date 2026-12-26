@@ -199,7 +199,7 @@ impl Editor {
                     return Action::Cancel;
                 }
                 if !self.advanced() && hit(MODE) {
-                    if x < LEFT + MODE_WIDTH || x >= RIGHT - MODE_WIDTH {
+                    if !(LEFT + MODE_WIDTH..RIGHT - MODE_WIDTH).contains(&x) {
                         return self.adjust(PageMode, x >= RIGHT - MODE_WIDTH, catalog);
                     }
                     return Action::None;

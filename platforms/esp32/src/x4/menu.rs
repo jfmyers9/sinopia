@@ -1,6 +1,6 @@
 //! Portrait reading menu. The host retains the page and performs the action
 //! after input. Moving focus never dispatches a command to the reader.
-use super::{Event, UI_FONT};
+use super::Event;
 use crate::waveshare::Button;
 use sinopia_core::{Frame, Input, PixelFormat, touch::Gesture};
 use std::io;

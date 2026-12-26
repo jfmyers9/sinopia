@@ -2,7 +2,6 @@ use super::{
     APPLY, BACK, CANCEL, Editor, Field::*, HALF, LEFT, MODE, MODE_WIDTH, RIGHT, SECONDARY, STEP,
     SWITCH, TextStyle, TypeCatalog,
 };
-use crate::x4::UI_FONT;
 use alloc::format;
 use sinopia_core::{Frame, PixelFormat, TextReader, View};
 use std::io;
@@ -33,12 +32,13 @@ impl Editor {
             } else {
                 "Reading defaults"
             };
-            page.label(240, 28, 34, title)?;
-            for (x, quiet, label) in [
-                (LEFT, false, "Book page"),
-                (RIGHT - MODE_WIDTH, true, "Quiet page"),
-            ] {
-                page.label(x + MODE_WIDTH / 2, MODE, 26, label)?;
+            page.text(240, 28, 34, title, sinopia_fonts::SERIF)?;
+            for (x, quiet) in [(LEFT, false), (RIGHT - MODE_WIDTH, true)] {
+                let option = super::Preferences {
+                    quiet,
+                    ..self.draft
+                };
+                page.label(x + MODE_WIDTH / 2, MODE, 24, option.page_label())?;
                 page.button(x, MODE_WIDTH, MODE, self.draft.quiet == quiet);
             }
             // The filled choice is always current. A second outline marks
@@ -50,7 +50,7 @@ impl Editor {
                     }
                 }
             }
-            page.label(240, SWITCH, 28, "Advanced layout  ›")?;
+            page.label(240, SWITCH, 25, "Advanced layout  ›")?;
             page.button(LEFT, RIGHT - LEFT, SWITCH, false);
         }
         let settings = self.draft.settings;
@@ -59,7 +59,7 @@ impl Editor {
         if !advanced {
             let name = catalog.font_name(settings.font);
             // Bound work for long or zero-width catalog labels.
-            page.label(240, 192, 32, &name[..name.floor_char_boundary(96)])?;
+            page.label(240, 192, 29, &name[..name.floor_char_boundary(96)])?;
         }
         let edge = |label: &str, margin| match margin {
             Some(px) => format!("{label}  {px} px"),
@@ -86,7 +86,7 @@ impl Editor {
                 PageMode | Secondary | ClearLayout => unreachable!(),
             };
             // Leave a gutter between three-digit spacing and both step keys.
-            let size = if value.len() >= 14 { 21 } else { 25 };
+            let size = if value.len() >= 13 { 20 } else { 23 };
             page.label(240, cy, size, &value)?;
             let (left, right) = match field {
                 Face | Alignment | Weight | Hyphens => ("‹", "›"),
@@ -98,8 +98,8 @@ impl Editor {
             page.button(RIGHT - STEP, STEP, cy, self.focus == field);
         }
         for (cy, text) in [(APPLY, "Apply"), (CANCEL, "Cancel")] {
-            page.label(240, cy, 28, text)?;
-            page.button(LEFT, RIGHT - LEFT, cy, false);
+            page.label(240, cy, 25, text)?;
+            page.button(LEFT, RIGHT - LEFT, cy, cy == APPLY);
         }
         if advanced || self.book || self.usb {
             let label = if advanced {
@@ -109,7 +109,7 @@ impl Editor {
             } else {
                 "Install via USB"
             };
-            page.label(240, SECONDARY, 28, label)?;
+            page.label(240, SECONDARY, 25, label)?;
             page.button(
                 LEFT,
                 RIGHT - LEFT,
@@ -144,15 +144,25 @@ impl Page<'_> {
         }
     }
 
-    // Stamp the ink rectangle from a single reusable monochrome line.
     fn label(&mut self, cx: usize, cy: usize, font_size: u16, text: &str) -> io::Result<()> {
+        self.text(cx, cy, font_size, text, sinopia_fonts::SANS)
+    }
+
+    // Stamp the ink rectangle from a single reusable monochrome line.
+    fn text(
+        &mut self,
+        cx: usize,
+        cy: usize,
+        font_size: u16,
+        text: &str,
+        font: &[u8],
+    ) -> io::Result<()> {
         let style = TextStyle {
             font_size,
             margin: 2,
             line_gap: 52,
         };
-        let reader =
-            TextReader::new(text, UI_FONT, &self.strip, style).map_err(io::Error::other)?;
+        let reader = TextReader::new(text, font, &self.strip, style).map_err(io::Error::other)?;
         reader.render(&mut self.strip);
         let rows = self.strip.pixels().chunks_exact(self.strip.stride());
         let mut left = self.strip.width();

@@ -72,6 +72,7 @@ fn installed_face_and_overrides_follow_the_passage_after_restart() {
     let home = tap(346, 650);
     let defaults = tap(240, 230);
     let apply = tap(240, 496);
+    let footer_edge = tap(450, 770);
     let face = tap(370, 352);
     let align = tap(370, 256);
     let margin = tap(370, 400);
@@ -81,6 +82,7 @@ fn installed_face_and_overrides_follow_the_passage_after_restart() {
     for input in [
         home,
         defaults,
+        tap(336, 78), // Quiet page by default.
         face,
         face,
         align,
@@ -93,14 +95,16 @@ fn installed_face_and_overrides_follow_the_passage_after_restart() {
         send(&mut reader, &mut panel, input);
     }
     let session = reader.app().session();
+    assert!(reader.is_page_turn(footer_edge));
     let anchor = session.displayed().unwrap();
     let initial = session.screen().settings();
     assert_eq!(initial.font, 2);
     assert!(session.reader().justified());
     let turns = session.tools().totals().turns;
-    for input in [SELECT, book, align, margin, apply] {
+    for input in [SELECT, book, tap(144, 78), align, margin, apply] {
         send(&mut reader, &mut panel, input);
     }
+    assert!(!reader.is_page_turn(footer_edge));
     let changed = reader.app().session().screen().settings();
     assert_eq!(changed.style.margin, initial.style.margin + 1);
     assert!(!reader.app().session().reader().justified());
@@ -108,6 +112,7 @@ fn installed_face_and_overrides_follow_the_passage_after_restart() {
     drop(reader);
     let mut reader = boot(root, &mut panel);
     assert_eq!(reader.app().session().screen().settings(), changed);
+    assert!(!reader.is_page_turn(footer_edge));
     for input in [
         Input::Home,
         home,
@@ -124,6 +129,7 @@ fn installed_face_and_overrides_follow_the_passage_after_restart() {
     for input in [SELECT, book, tap(240, 628)] {
         send(&mut reader, &mut panel, input);
     }
+    assert!(reader.is_page_turn(footer_edge));
     assert!(reader.app().session().reader().justified());
     assert_eq!(
         reader.app().session().screen().settings().style.margin,
