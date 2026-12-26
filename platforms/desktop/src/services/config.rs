@@ -506,8 +506,8 @@ impl SessionConfig {
     }
 
     pub fn sign_out_sync(&mut self) {
-        self.sync_auth = None;
         let _ = self.forget_login();
+        self.sync_auth = None;
     }
 
     /// Populate both OPDS (`<origin>/api/v1/opds`) and KOReader Sync

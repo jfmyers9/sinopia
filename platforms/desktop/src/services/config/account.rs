@@ -136,8 +136,17 @@ impl SessionConfig {
         if !valid_login(&user, &password) || self.sync_origin.is_none() {
             return Err(SIGN_IN);
         }
+        let detached = self.forget_login();
         self.sync_auth = None;
-        self.forget_login()?;
+        // An inaccessible item must not block manual use once its reference
+        // has been removed. Retain the warning until the user saves a login.
+        if let Err(error) = detached
+            && !self
+                .settings_dir()
+                .is_some_and(|dir| matches!(read_slot(&dir.join(SLOT_FILE)), Ok(None)))
+        {
+            return Err(error);
+        }
         self.sync_auth = Some((user, password));
         Ok(())
     }
@@ -162,7 +171,10 @@ impl SessionConfig {
             return Err(CHANGED);
         }
         let mut record = self.binding(dir).ok_or(UNAVAILABLE)?;
-        record.extend_from_slice(format!("{user}\0{password}\0{automatic}").as_bytes());
+        record.extend_from_slice(user.as_bytes());
+        record.push(0);
+        record.extend_from_slice(password.as_bytes());
+        record.extend_from_slice(if automatic { b"\0true" } else { b"\0false" });
         if record.len() > MAX_RECORD || !keychain::save(&key(dir, id), &record, update) {
             return Err(UNAVAILABLE);
         }
@@ -230,7 +242,9 @@ impl SessionConfig {
             Ok(_) => true, // Another session may have saved a different login.
             Err(_) => false,
         };
-        if !keychain::delete(&key(dir, &id)) || !unlinked {
+        // Only a successful login read (or add) verified the item binding.
+        // Never delete an item on the authority of a settings file alone.
+        if self.sync_auth.is_none() || !keychain::delete(&key(dir, &id)) || !unlinked {
             self.account.warning = Some(REMOVE_FAILED);
             return Err(REMOVE_FAILED);
         }
@@ -238,3 +252,6 @@ impl SessionConfig {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
