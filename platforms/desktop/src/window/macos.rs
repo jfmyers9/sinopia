@@ -64,6 +64,8 @@ impl Mac {
             ["welcome-0", "welcome-1", "welcome-2"][focus]
         } else if tools.title.is_some() && view.search_focused() {
             "find"
+        } else if library && view.library_title().is_some() && view.search_focused() {
+            "shelf-edit"
         } else if view.menu_open() || view.search_focused() {
             "overlay"
         } else if let Some(status) = &status {
@@ -231,7 +233,10 @@ impl App<'_> {
             result
         } else if mac.sheet {
             return;
-        } else if action == "paste" && searching && self.view.reader_tools().title.is_some() {
+        } else if action == "paste"
+            && searching
+            && (self.view.reader_tools().title.is_some() || self.view.library_title().is_some())
+        {
             let query = value.split_whitespace().collect::<Vec<_>>().join(" ");
             self.view
                 .search_key(&winit::keyboard::Key::Character(query.into()), &self.frame)
@@ -262,6 +267,11 @@ impl App<'_> {
                         "goforward" => Shortcut::Reader(ReaderAction::History(Input::Next)),
                         "findprevious" => Shortcut::Reader(ReaderAction::Match(Input::Previous)),
                         "findnext" => Shortcut::Reader(ReaderAction::Match(Input::Next)),
+                        "grid" => Shortcut::Grid,
+                        "list" => Shortcut::List,
+                        "details" => Shortcut::Details,
+                        "collections" => Shortcut::Collections,
+                        "continue" => Shortcut::Continue,
                         "rescan" => Shortcut::Rescan,
                         "opds" => Shortcut::Opds,
                         "sync" => Shortcut::Sync,

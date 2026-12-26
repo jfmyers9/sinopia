@@ -12,10 +12,10 @@ mod all_books;
 mod gestures;
 mod navigation;
 
-struct LibraryDir(PathBuf, Typography);
+pub(super) struct LibraryDir(PathBuf, Typography);
 
 impl LibraryDir {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = env::temp_dir().join(format!(
             "sinopia-browser-{}-{}",
@@ -34,11 +34,13 @@ impl LibraryDir {
         Self(path, types)
     }
 
-    fn books(&self) -> PathBuf {
+    pub(super) fn books(&self) -> PathBuf {
         self.0.join("books")
     }
 
-    fn browser<'a>(&'a self) -> Browser<'a, impl FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> {
+    pub(super) fn browser<'a>(
+        &'a self,
+    ) -> Browser<'a, impl FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> {
         let progress = self.0.join("progress");
         let mut browser = Browser::with_state(
             self.books(),
@@ -59,6 +61,7 @@ impl LibraryDir {
                 )
             },
         );
+        browser.shelf.cache.progress = Some(self.0.join("progress"));
         browser.set_settings(Some(self.0.join("settings")));
         #[cfg(feature = "networking")]
         browser.set_progress_dir(self.0.join("progress"));
@@ -73,8 +76,8 @@ impl Drop for LibraryDir {
     }
 }
 
-const EPUB: &[u8] = include_bytes!("../../tests/fixtures/the-tide-clock.epub");
-const TEXT: &[u8] = include_bytes!("../../tests/fixtures/the-tide-clock.txt");
+pub(super) const EPUB: &[u8] = include_bytes!("../../tests/fixtures/the-tide-clock.epub");
+pub(super) const TEXT: &[u8] = include_bytes!("../../tests/fixtures/the-tide-clock.txt");
 
 fn draw(view: &dyn WindowView, frame: &mut Frame) -> Vec<u8> {
     view.draw(frame);

@@ -37,6 +37,8 @@ static void checkReaderControls(void) {
     const char *selected = "Paper Medium true true true true true false true Will_sync_on_close";
     sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
     if (!window.toolbar || ![control(@"search", YES).keyEquivalent isEqual:@"f"]) abort();
+    control(@"grid", NO);
+    control(@"details", NO);
     control(@"copy", NO);
     control(@"bookmark", YES);
     control(@"goback", NO);
@@ -61,8 +63,19 @@ static void checkReaderControls(void) {
     if (@available(macOS 11, *)) {
         if (window.subtitle.length) abort();
     }
+    control(@"grid", YES);
+    control(@"list", YES);
+    control(@"collections", YES);
+    control(@"continue", YES);
+    control(@"details", YES);
+    if (![window.toolbar.identifier isEqual:@"SinopiaLibrary"]) abort();
     control(@"marks", NO);
     control(@"paste", NO);
+    sinopia_update("shelf-edit", idle, "", -1, 0xffffff, 0);
+    control(@"paste", YES);
+    control(@"back", YES);
+    sinopia_update("book-epub", idle, "", -1, 0xffffff, 0);
+    if (![window.toolbar.identifier isEqual:@"SinopiaReading"]) abort();
 }
 
 @interface TestDelegate : NSObject <NSApplicationDelegate>

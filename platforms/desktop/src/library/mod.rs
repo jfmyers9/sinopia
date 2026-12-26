@@ -1,13 +1,17 @@
 //! Directory mode keeps the catalog alive while the existing desktop reader
 //! owns input. Both views share the window, frame and event loop.
 mod actions;
+mod artwork;
 mod catalog;
+mod collections;
 mod marks;
 mod overview;
 pub mod reader;
+mod reading;
 mod recent;
 mod render;
 pub(crate) mod search;
+mod shelf;
 pub(crate) mod state;
 
 use self::{
@@ -41,10 +45,24 @@ use winit::keyboard::{Key, NamedKey};
 
 pub type Opened<'a> = (BookId, Box<dyn WindowView + 'a>);
 
+/// Finder, drag-and-drop and direct starts can precede opening a folder.
+/// Store the same content key and optional text stamp as the folder browser.
+pub(crate) fn remember_open(state: Option<&Path>, path: &Path, id: BookId) {
+    let Some(dir) = state else { return };
+    let text = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+    if let Err(error) = recent::Recent::load(Some(dir.to_owned())).opened(id, text.then_some(path))
+    {
+        eprintln!("sinopia: could not save recent books: {error}");
+    }
+}
+
 const CANNOT_OPEN: &str = "Cannot open. R to rescan";
 
 pub struct Browser<'a, F> {
     catalog: Catalog,
+    shelf: shelf::Shelf,
     state: Option<PathBuf>,
     settings: Option<PathBuf>,
     statistics: Statistics,
@@ -86,6 +104,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             .map(|(current, previous)| ProgressDirs { current, previous });
         Self {
             catalog: Catalog::new(root, state.clone()),
+            shelf: Default::default(),
             state,
             settings: None,
             statistics,
@@ -166,7 +185,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             #[cfg(feature = "networking")]
             self.handoff.close(&self.services_config, view.as_ref());
         }
-        self.active_book = None;
+        if let Some((path, _, id)) = self.active_book.take() {
+            self.shelf.cache.forget(&path, id);
+        }
     }
 
     fn begin_reader(
@@ -177,6 +198,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         mut view: Box<dyn WindowView + 'a>,
     ) {
         self.close_reader();
+        self.shelf.cache.stop();
         view.lifecycle(Cause::Open);
         #[cfg(feature = "networking")]
         self.handoff.open(
@@ -208,6 +230,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         {
             eprintln!("sinopia: could not save library folder: {error}");
         }
+        self.shelf.reset();
         self.catalog = Catalog::new(dir, self.state.clone());
         Change::Redraw
     }
@@ -308,6 +331,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             ServiceEffect::Redraw => Change::Redraw,
             ServiceEffect::Closed => self.close_services_panel(true),
             ServiceEffect::Downloaded { path, open_after } => {
+                self.shelf.cache.clear();
                 self.catalog.rescan();
                 if open_after {
                     self.close_services_panel(false);
@@ -322,6 +346,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                 }
             }
             ServiceEffect::Restored { book, position } => {
+                self.shelf.cache.clear();
                 if let Some(view) = &mut self.reader {
                     view.restore_position(book, position);
                 }
@@ -342,6 +367,8 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                 if !self.catalog.scanning
                     && !self.catalog.favourites_only
                     && !self.catalog.finished_only
+                    && !self.catalog.continue_only
+                    && self.catalog.active_collection().is_none()
                     && self.catalog.search.query().is_empty()
                 {
                     return self.shortcut(Shortcut::Rescan, frame);
@@ -471,6 +498,23 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         self.reader.as_ref()?.reading_status()
     }
 
+    fn layout_shelf(&mut self, frame: &Frame, scale: u16) {
+        if self.reader.is_none() {
+            self.scale_percent = scale;
+            self.shelf
+                .layout(frame, scale, &mut self.catalog, self.state.as_deref());
+        }
+    }
+    fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+        if self.shelf.enabled
+            && self.reader.is_none()
+            && self.overview.is_none()
+            && self.actions.is_none()
+            && self.service_title().is_none()
+        {
+            self.shelf.draw(&self.catalog, pixels, width, paper, ink);
+        }
+    }
     fn content(&self) -> &dyn View {
         match &self.reader {
             Some(view) => view.content(),
@@ -505,7 +549,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         } else if let Some(overview) = &self.overview {
             overview.draw(frame);
         } else {
-            self.catalog.render(frame);
+            if !self.shelf.enabled || self.actions.is_some() || self.service_title().is_some() {
+                self.catalog.render(frame);
+            }
             if let Some(actions) = &self.actions {
                 actions.draw(frame);
             }
@@ -530,6 +576,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             return None;
         }
         (self.reader.is_none() && self.overview.is_none()).then(|| {
+            if let Some(title)=self.shelf.title(){return title;}
             if self.actions.is_some() {
                 return "Tap an action   •   ↑ ↓ focus   •   Enter select   •   Esc cancel".into();
             }
@@ -559,6 +606,13 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
             return panel.pending_work();
+        }
+        if self.shelf.enabled
+            && self.shelf.cache.busy()
+            && self.reader.is_none()
+            && self.overview.is_none()
+        {
+            return true;
         }
         #[cfg(feature = "networking")]
         {
@@ -591,7 +645,13 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         if let Some(view) = &mut self.reader {
             return view.advance();
         }
-        self.actions.is_none() && self.catalog.advance()
+        if self.actions.is_some() {
+            return false;
+        }
+        if !self.shelf.modal() && self.catalog.advance() {
+            return true;
+        }
+        self.shelf.enabled && self.shelf.cache.advance(&self.catalog)
     }
 
     fn advance_with_frame(&mut self, frame: &Frame) -> bool {
@@ -618,7 +678,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         if let Some(view) = &mut self.reader {
             return view.toggle_statistics();
         }
-        if self.search_focused() || self.actions.is_some() {
+        if self.search_focused() || self.actions.is_some() || self.shelf.modal() {
             return Change::None;
         }
         if self.overview.take().is_some() {
@@ -648,7 +708,8 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         if self.services.is_some() {
             return true;
         }
-        self.actions.is_some()
+        self.shelf.modal()
+            || self.actions.is_some()
             || self.overview.is_some()
             || self.reader.as_ref().is_some_and(|view| view.menu_open())
     }
@@ -694,7 +755,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             return panel.text_input_focused();
         }
         self.reader.as_ref().map_or_else(
-            || self.catalog.search.focused(),
+            || self.catalog.search.focused() || self.shelf.editing(),
             |view| view.search_focused(),
         )
     }
@@ -707,6 +768,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         }
         if let Some(view) = &mut self.reader {
             return view.search_key(key, frame);
+        }
+        if self.shelf.editing() {
+            return self.shelf_key(key, frame);
         }
         match key {
             Key::Named(NamedKey::Escape) => return self.command(Command::Back, frame),
@@ -732,7 +796,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 _ => Change::None,
             };
         }
-        if self.actions.is_some() {
+        if self.actions.is_some() || self.shelf.modal() {
             return Change::None;
         }
         if let Some(view) = &mut self.reader {
@@ -761,8 +825,18 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 _ => Change::None,
             };
         }
+        if self.shelf.enabled
+            && self.overview.is_none()
+            && let Some(change) = self.shelf_shortcut(&key, frame)
+        {
+            return change;
+        }
         match key {
-            Shortcut::Reader(_) => return Change::None,
+            Shortcut::Grid | Shortcut::List => return Change::None,
+            Shortcut::Details
+            | Shortcut::Collections
+            | Shortcut::Continue
+            | Shortcut::Reader(_) => return Change::None,
             Shortcut::Statistics => return self.toggle_statistics(),
             _ if self.overview.is_some() => return Change::None,
             #[cfg(feature = "networking")]
@@ -785,7 +859,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             Shortcut::Filter => self.catalog.toggle_filter(Mark::Favourite),
             Shortcut::FinishedFilter => self.catalog.toggle_filter(Mark::Finished),
             Shortcut::Order => self.catalog.cycle(),
-            Shortcut::Rescan => self.catalog.rescan(),
+            Shortcut::Rescan => {
+                self.shelf.cache.clear();
+                self.catalog.rescan()
+            }
             Shortcut::Dictionary
             | Shortcut::Contents
             | Shortcut::ZoomIn
@@ -825,6 +902,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 }
                 _ => Change::None,
             };
+        }
+        if self.shelf.enabled {
+            return self.shelf_touch(gesture, frame);
         }
         if self.search_focused() {
             return match gesture {
@@ -900,6 +980,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 _ => change,
             };
         }
+        if self.shelf.modal() {
+            return self.panel_command(command, frame);
+        }
         if command == Command::Back
             && (self.search_focused() || !self.catalog.search.query().is_empty())
         {
@@ -913,6 +996,23 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 return Change::Redraw;
             }
             return Change::None;
+        }
+        if self.shelf.enabled {
+            if command == Command::Back
+                && (self.catalog.active_collection().is_some()
+                    || self.catalog.continue_only
+                    || self.catalog.favourites_only
+                    || self.catalog.finished_only)
+            {
+                self.catalog.clear_filters();
+                return Change::Redraw;
+            }
+            if matches!(
+                command,
+                Command::Left | Command::Right | Command::Up | Command::Down | Command::Turn(_)
+            ) {
+                return self.shelf_move(command);
+            }
         }
         match command {
             Command::Back => return self.navigate(Intent::Back, frame),
@@ -951,6 +1051,8 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             Ok((id, view)) => {
                 self.actions = None;
                 self.overview = None;
+                self.shelf.reset();
+                self.catalog.opened(&path, id);
                 let title = path
                     .file_stem()
                     .unwrap_or_default()

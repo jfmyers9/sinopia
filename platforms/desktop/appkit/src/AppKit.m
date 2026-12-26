@@ -121,7 +121,7 @@ static NSColor *rgb(uint32_t color) {
     NSString *key = [sender isKindOfClass:NSToolbarItem.class] ? [sender itemIdentifier] : [sender representedObject];
     if ([key isEqual:@"open"] || [key isEqual:@"folder"]) [self openPanel:[key isEqual:@"folder"]];
     else if ([key isEqual:@"settings"]) [self settings];
-    else if ([key isEqual:@"paste"] && [self.context isEqual:@"find"]) {
+    else if ([key isEqual:@"paste"] && ([self.context isEqual:@"find"] || [self.context isEqual:@"shelf-edit"])) {
         NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
         if (text.length) {
             NSRange range = [text rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, MIN(text.length, 256))];
@@ -142,12 +142,13 @@ static NSColor *rgb(uint32_t color) {
     BOOL reading = [self.context hasPrefix:@"book"];
     BOOL library = [self.context isEqual:@"shelf"];
     BOOL finding = [self.context isEqual:@"find"];
-    if ([key isEqual:@"back"]) return reading || finding || [self.context isEqual:@"overlay"];
+    if ([key isEqual:@"back"]) return reading || finding || [self.context isEqual:@"shelf-edit"] || [self.context isEqual:@"overlay"];
     if ([key isEqual:@"stats"]) return reading || library;
     if ([key isEqual:@"opds"]) return library || [self.context hasSuffix:@"-shelf"];
     if ([key isEqual:@"sync"]) return library || [self.context hasPrefix:@"book-epub"];
-    if ([key isEqual:@"paste"] || [key isEqual:@"selectquery"]) return finding;
-    if ([key isEqual:@"rescan"]) return library;
+    if ([key isEqual:@"paste"]) return finding || [self.context isEqual:@"shelf-edit"];
+    if ([key isEqual:@"selectquery"]) return finding;
+    if ([@[@"rescan", @"grid", @"list", @"details", @"collections", @"continue"] containsObject:key]) return library;
     if ([key isEqual:@"search"]) return reading || library || finding;
     if ([key isEqual:@"findnext"] || [key isEqual:@"findprevious"])
         return (reading || finding) && [self.options[8] boolValue];
@@ -172,7 +173,7 @@ static NSColor *rgb(uint32_t color) {
         ? @"Exit Full Screen" : @"Enter Full Screen";
     if ([key isEqual:@"bookmark"]) item.title = [self.options[5] boolValue] ? @"Remove Bookmark" : @"Add Bookmark";
     if ([key isEqual:@"search"]) item.title = [self.context isEqual:@"shelf"] ? @"Search Library" : @"Find in Book";
-    if ([key isEqual:@"back"]) item.title = ([self.context isEqual:@"overlay"] || [self.context isEqual:@"find"]) ? @"Close Panel" :
+    if ([key isEqual:@"back"]) item.title = ([self.context isEqual:@"overlay"] || [self.context isEqual:@"find"] || [self.context isEqual:@"shelf-edit"]) ? @"Close Panel" :
         ([self.context hasSuffix:@"-shelf"] ? @"Back to Library" : @"Back to Welcome");
     return [self enabled:key];
 }
@@ -237,6 +238,13 @@ static NSColor *rgb(uint32_t color) {
     [view addItem:NSMenuItem.separatorItem];
     [self add:view title:@"Enter Full Screen" key:@"f" action:@"fullscreen"].keyEquivalentModifierMask =
         NSEventModifierFlagControl | NSEventModifierFlagCommand;
+    NSMenu *shelf = [self menu:@"Library"];
+    [self add:shelf title:@"View as Grid" key:@"1" action:@"grid"];
+    [self add:shelf title:@"View as List" key:@"2" action:@"list"];
+    [shelf addItem:NSMenuItem.separatorItem];
+    [self add:shelf title:@"Continue Reading" key:@"u" action:@"continue"];
+    [self add:shelf title:@"Collections…" key:@"j" action:@"collections"];
+    [self add:shelf title:@"Book Details…" key:@"I" action:@"details"];
     NSMenu *read = [self menu:@"Reading"];
     [self add:read title:@"Back to Library" key:@"[" action:@"back"];
     [self add:read title:@"Previous Location" key:@"[" action:@"goback"].keyEquivalentModifierMask =
@@ -265,6 +273,13 @@ static NSColor *rgb(uint32_t color) {
 }
 
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    if ([toolbar.identifier isEqual:@"SinopiaLibrary"]) {
+        NSMutableArray *items = [@[@"open", @"folder", NSToolbarFlexibleSpaceItemIdentifier,
+                                   @"search", @"details", @"collections", @"stats"] mutableCopy];
+        if (self.network) [items addObject:@"sync"];
+        [items addObject:@"settings"];
+        return items;
+    }
     NSMutableArray *items = [@[@"back", @"open", @"folder", NSToolbarFlexibleSpaceItemIdentifier,
                                @"search", @"contents", @"bookmark", @"marks", @"type", @"lookup", @"stats"] mutableCopy];
     if (self.network) [items addObject:@"sync"];
@@ -285,6 +300,8 @@ static NSColor *rgb(uint32_t color) {
         @"stats": @[@"Reading Statistics", @"chart.bar"], @"sync": @[@"KOReader Sync", @"arrow.triangle.2.circlepath"],
         @"search": @[@"Find", @"magnifyingglass"], @"bookmark": @[@"Add Bookmark", @"bookmark"],
         @"marks": @[@"Bookmarks & Highlights", @"book.closed"],
+        @"collections": @[@"Collections", @"rectangle.stack"],
+        @"details": @[@"Book Details", @"info.circle"],
         @"settings": @[@"Settings", @"gearshape"]
     };
     NSArray *info = items[key];
@@ -352,9 +369,10 @@ static NSColor *rgb(uint32_t color) {
     hint.textColor = NSColor.secondaryLabelColor;
 }
 
-- (void)attach:(NSWindow *)window {
-    self.window = window;
-    self.toolbar = [[NSToolbar alloc] initWithIdentifier:@"SinopiaReading"];
+- (void)useToolbar:(NSString *)identifier {
+    if ([self.toolbar.identifier isEqual:identifier]) return;
+    NSWindow *window = self.window;
+    self.toolbar = [[NSToolbar alloc] initWithIdentifier:identifier];
     self.toolbar.delegate = self;
     self.toolbar.displayMode = NSToolbarDisplayModeLabelOnly;
     if (@available(macOS 11, *)) {
@@ -362,6 +380,11 @@ static NSColor *rgb(uint32_t color) {
         self.toolbar.displayMode = NSToolbarDisplayModeIconOnly;
     }
     window.toolbar = self.toolbar;
+    self.options = nil;
+}
+
+- (void)attach:(NSWindow *)window {
+    self.window = window;
     NSView *bar = self.footer = [NSView new];
     bar.wantsLayer = YES;
     self.detail = [NSTextField labelWithString:@""];
@@ -436,6 +459,11 @@ void sinopia_update(const char *context, const char *options, const char *detail
         [app attach:window];
     }
     app.context = @(context);
+    if ([app.context isEqual:@"shelf"] || [app.context isEqual:@"shelf-edit"]) {
+        [app useToolbar:@"SinopiaLibrary"];
+    } else if (!app.toolbar || ![app.context isEqual:@"overlay"]) {
+        [app useToolbar:@"SinopiaReading"];
+    }
     BOOL welcome = [app.context hasPrefix:@"welcome-"];
     if (welcome && !app.welcome) [app buildWelcome];
     app.welcome.hidden = !welcome;

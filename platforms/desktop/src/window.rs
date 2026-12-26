@@ -3,7 +3,7 @@ mod macos;
 
 use crate::Result;
 use sinopia_core::{
-    Card, Display, Frame, Input, PixelFormat, View,
+    Card, Frame, Input, PixelFormat, View,
     controls::{Cause, Change, Command},
     touch::{self, Gesture, PageAction},
 };
@@ -88,10 +88,12 @@ impl Screen {
     }
 }
 
-impl Display for Screen {
-    type Error = softbuffer::SoftBufferError;
-
-    fn present(&mut self, frame: &Frame) -> std::result::Result<(), Self::Error> {
+impl Screen {
+    fn present(
+        &mut self,
+        frame: &Frame,
+        view: &dyn WindowView,
+    ) -> std::result::Result<(), softbuffer::SoftBufferError> {
         self.presented = None;
         let size = self.window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
@@ -109,6 +111,15 @@ impl Display for Screen {
         };
         #[cfg(not(target_os = "macos"))]
         let viewport = blit(frame, &mut buffer, width, height);
+        #[cfg(target_os = "macos")]
+        let palette = self
+            .appearance
+            .as_ref()
+            .map(|(_, colors)| (colors[255], colors[0]));
+        #[cfg(not(target_os = "macos"))]
+        let palette = None;
+        let (paper, ink) = palette.unwrap_or((0xfaf9f7, 0x22242a));
+        view.paint_shelf(&mut buffer, width, paper, ink);
         buffer.present()?;
         self.presented = Some(viewport);
         Ok(())
@@ -464,6 +475,9 @@ pub struct ReaderTools {
 }
 
 pub trait WindowView {
+    fn layout_shelf(&mut self, _frame: &Frame, _scale: u16) {}
+    fn paint_shelf(&self, _pixels: &mut [u32], _width: usize, _paper: u32, _ink: u32) {}
+
     #[cfg(feature = "networking")]
     fn sync_anchor(&self) -> Option<sinopia_core::ReadingPosition> {
         None
@@ -570,6 +584,11 @@ pub trait WindowView {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Shortcut {
+    Details,
+    Collections,
+    Grid,
+    List,
+    Continue,
     Reader(ReaderAction),
     Order,
     Rescan,
@@ -600,6 +619,11 @@ fn zoom_shortcut(key: &Key) -> Option<Shortcut> {
 fn shortcut(key: &Key) -> Option<Shortcut> {
     match key {
         Key::Named(NamedKey::Tab) => Some(Shortcut::Order),
+        Key::Character(k) if k == "1" => Some(Shortcut::Grid),
+        Key::Character(k) if k == "2" => Some(Shortcut::List),
+        Key::Character(k) if k.eq_ignore_ascii_case("i") => Some(Shortcut::Details),
+        Key::Character(k) if k.eq_ignore_ascii_case("j") => Some(Shortcut::Collections),
+        Key::Character(k) if k.eq_ignore_ascii_case("u") => Some(Shortcut::Continue),
         Key::Named(NamedKey::Backspace | NamedKey::Delete) => {
             Some(Shortcut::Reader(ReaderAction::Remove))
         }
@@ -674,6 +698,8 @@ impl WindowView for Card {
 fn key_command(key: &Key) -> Option<Command> {
     Some(match key {
         Key::Named(NamedKey::Escape) => Command::Back,
+        Key::Named(NamedKey::PageUp) => Command::Turn(Input::Previous),
+        Key::Named(NamedKey::PageDown) => Command::Turn(Input::Next),
         Key::Named(NamedKey::Enter) => Command::Select,
         Key::Named(NamedKey::ArrowRight) => Command::Right,
         Key::Named(NamedKey::ArrowLeft) => Command::Left,
@@ -1094,6 +1120,9 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                 let Some(screen) = &mut self.screen else {
                     return;
                 };
+                if self.mode == WindowMode::Fluid {
+                    self.view.layout_shelf(&self.frame, self.scale_percent);
+                }
                 // Advance just before presenting, never between display and
                 // input, or while a contact targets a row of the current page.
                 if self.closing.is_none() && self.pointer.active.is_none() {
@@ -1120,7 +1149,7 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                     );
                     screen.appearance = Some((page, palette));
                 }
-                if let Err(error) = screen.present(&self.frame) {
+                if let Err(error) = screen.present(&self.frame, self.view) {
                     self.error = Some(error.into());
                     events.exit();
                 }
@@ -1135,6 +1164,23 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                 self.scroll.reset();
                 self.attempted_viewport = None;
                 self.view.open_path(path, &self.frame)
+            }
+            WindowEvent::MouseInput {
+                button: MouseButton::Right,
+                state: ElementState::Pressed,
+                ..
+            } if self.mode == WindowMode::Fluid
+                && self.view.library_title().is_some()
+                && !self.view.menu_open() =>
+            {
+                let Some((x, y)) = self
+                    .pointer
+                    .cursor
+                    .and_then(|p| screen.presented?.point(&self.frame, p))
+                else {
+                    return;
+                };
+                self.view.touch(Gesture::Hold(x, y), &self.frame)
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 if searching || self.pointer.active.is_some() {

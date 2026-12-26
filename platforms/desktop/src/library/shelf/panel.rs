@@ -1,0 +1,571 @@
+#[cfg(feature = "networking")]
+use super::super::actions::Action;
+use super::{
+    paint::{display_title, format_name, jacket, progress},
+    *,
+};
+
+impl Panel {
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::Details => "Book details",
+            Self::Collections { assign: true } => "Add to collections",
+            Self::Collections { .. } => "Collections",
+            Self::Options => "Library options",
+            Self::Manage(_) => "Manage collection",
+            Self::Edit {
+                rename: Some(_), ..
+            } => "Rename collection",
+            Self::Edit { .. } => "New collection",
+            Self::Delete(_) => "Delete collection?",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Choice {
+    Open,
+    Assign,
+    Favourite,
+    Finished,
+    #[cfg(feature = "networking")]
+    Sync,
+    Option(usize),
+    New,
+    Toggle(usize),
+    View(usize),
+    Rename(usize),
+    Confirm(usize),
+    Delete(usize),
+    Save,
+    Back,
+}
+
+impl Panel {
+    fn choices(self, cat: &Catalog) -> Vec<(String, Choice)> {
+        match self {
+            Panel::Details => {
+                let Some(b) = cat.selected() else {
+                    return Vec::new();
+                };
+                let rows = vec![
+                    (
+                        if cat.is_recent(b) {
+                            "Continue reading"
+                        } else {
+                            "Open book"
+                        }
+                        .into(),
+                        Choice::Open,
+                    ),
+                    ("Edit collections…".into(), Choice::Assign),
+                    (
+                        if cat.is_favourite(b) {
+                            "Remove favourite"
+                        } else {
+                            "Add favourite"
+                        }
+                        .into(),
+                        Choice::Favourite,
+                    ),
+                    (
+                        if cat.is_finished(b) {
+                            "Mark unfinished"
+                        } else {
+                            "Mark finished"
+                        }
+                        .into(),
+                        Choice::Finished,
+                    ),
+                ];
+                #[cfg(feature = "networking")]
+                let rows = if format_name(b) == "EPUB" {
+                    let mut rows = rows;
+                    rows.push(("KOReader sync…".into(), Choice::Sync));
+                    rows
+                } else {
+                    rows
+                };
+
+                rows
+            }
+            Panel::Options => Actions::library(cat)
+                .rows
+                .into_iter()
+                .enumerate()
+                .map(|(i, (label, _))| (label.into(), Choice::Option(i)))
+                .collect(),
+            Panel::Collections { assign } => {
+                let mut rows = vec![("+   New collection".into(), Choice::New)];
+                for (index, collection) in cat.collections().iter().enumerate() {
+                    let name = collection.name();
+                    if assign {
+                        let marked = cat
+                            .selected()
+                            .is_some_and(|book| cat.in_collection(index, book));
+                        rows.push((
+                            format!("{}   {name}", if marked { "Added  ·" } else { "+" }),
+                            Choice::Toggle(index),
+                        ));
+                    } else {
+                        rows.push((
+                            format!("{name}   ·   {}", collection.len()),
+                            Choice::View(index),
+                        ));
+                    }
+                }
+                rows
+            }
+            Panel::Manage(i) => vec![
+                ("View books".into(), Choice::View(i)),
+                ("Rename…".into(), Choice::Rename(i)),
+                ("Delete collection…".into(), Choice::Confirm(i)),
+            ],
+            Panel::Delete(i) => vec![
+                ("Cancel".into(), Choice::Back),
+                ("Delete collection".into(), Choice::Delete(i)),
+            ],
+            Panel::Edit { .. } => vec![
+                ("Save".into(), Choice::Save),
+                ("Cancel".into(), Choice::Back),
+            ],
+        }
+    }
+}
+
+impl Shelf {
+    fn capacity(&self, p: Panel) -> usize {
+        if p == Panel::Details {
+            6
+        } else {
+            self.panel_rows
+        }
+    }
+
+    fn draw_details(
+        &self,
+        cat: &Catalog,
+        c: &mut Canvas<'_>,
+        x: i32,
+        width: i32,
+        top: i32,
+        bottom: i32,
+    ) {
+        let Some(b) = cat.selected() else { return };
+        let path = &b.locations[0];
+        let preview = self.cache.get(path);
+        let reading = preview.map(|p| &p.reading);
+        let available = bottom - top;
+        let height = (available - 12).min(width * 3 / 5).min(285);
+        jacket(
+            c,
+            Rect(x, top + 4, height * 2 / 3, height),
+            b,
+            preview.and_then(|p| p.cover.as_ref()),
+            c.paper,
+        );
+        let gap = height * 2 / 3 + 16;
+        let left = x + gap;
+        let span = width - gap;
+        let title_size = if span > 280 { 24 } else { 18 };
+        c.text(
+            Rect(left, top, span, 28),
+            display_title(b),
+            title_size,
+            Face::Strong,
+            c.ink,
+            false,
+        );
+        c.label(Rect(left, top + 29, span, 20), &b.author, 15, c.muted);
+        let mut format = format_name(b).to_string();
+        if let Some(bytes) = preview.and_then(|p| p.bytes) {
+            format.push_str(&format!("   ·   {} KB", bytes.div_ceil(1024)));
+        }
+        if b.locations.len() > 1 {
+            format.push_str(&format!("   ·   {} copies", b.locations.len()));
+        }
+        c.label(Rect(left, top + 52, span, 20), &format, 13, c.muted);
+        let (mut label, _) = progress(cat, b, preview);
+        if let Some(total) = reading.and_then(|r| r.chapters) {
+            if let Some(n) = reading.and_then(|r| r.chapter) {
+                label.push_str(&format!("   ·   Chapter {n} of {total}"));
+            } else {
+                label.push_str(&format!("   ·   {total} chapters"));
+            }
+        }
+        c.text(
+            Rect(left, top + 77, span, 20),
+            &label,
+            13,
+            Face::Strong,
+            c.accent,
+            false,
+        );
+        if available > 125 {
+            c.label(
+                Rect(left, top + 102, span, 20),
+                &path.file_name().unwrap_or_default().to_string_lossy(),
+                13,
+                c.muted,
+            );
+        }
+        if available > 155 {
+            let groups = cat
+                .collections()
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| cat.in_collection(*i, b))
+                .map(|(_, group)| group.name())
+                .collect::<Vec<_>>();
+            if !groups.is_empty() {
+                c.label(
+                    Rect(left, top + 130, span, 20),
+                    &groups.join("  ·  "),
+                    13,
+                    c.ink,
+                );
+            }
+        }
+        if let Some(location) = reading.and_then(|r| r.location.as_ref()) {
+            let mut y = top + height.max(155) + 15;
+            if y + 26 < bottom {
+                c.text(
+                    Rect(x, y, width, 20),
+                    "Saved passage",
+                    13,
+                    Face::Strong,
+                    c.muted,
+                    false,
+                );
+                y += 27;
+                let mut line = String::new();
+                let mut excerpt = location.clone();
+                if excerpt.chars().count() >= 95
+                    && let Some(last) = excerpt.rfind(' ')
+                {
+                    excerpt.truncate(last);
+                    excerpt.push('…');
+                }
+                for word in excerpt.split_whitespace() {
+                    if (line.chars().count() + word.chars().count() + 1) * 9 > width as usize
+                        && !line.is_empty()
+                    {
+                        if y + 22 > bottom {
+                            return;
+                        }
+                        c.text(Rect(x, y, width, 22), &line, 17, Face::Serif, c.ink, false);
+                        line.clear();
+                        y += 23;
+                    }
+                    if !line.is_empty() {
+                        line.push(' ');
+                    }
+                    line.push_str(word);
+                }
+                if !line.is_empty() && y + 22 <= bottom {
+                    c.text(Rect(x, y, width, 22), &line, 17, Face::Serif, c.ink, false);
+                }
+            }
+        }
+    }
+
+    pub(super) fn draw_panel(&self, cat: &Catalog, c: &mut Canvas<'_>, panel: Panel) {
+        let width = (c.w - 32).min(570);
+        let x = (c.w - width) / 2;
+        let top = ((c.h - 715) / 2).max(12);
+        let bottom = c.h - top;
+        c.text(
+            Rect(x, top, width - 75, 36),
+            panel.title(),
+            if width < 365 { 21 } else { 26 },
+            Face::Serif,
+            c.ink,
+            false,
+        );
+        c.button(
+            Rect(x + width - 63, top + 3, 63, 30),
+            if matches!(panel, Panel::Collections { assign: true }) {
+                "Done"
+            } else {
+                "Back"
+            },
+            false,
+            Hit::Back,
+        );
+        c.rect(Rect(x, top + 44, width, 1), 0, c.line);
+        let mut y = top + 60;
+        let mut cols = 1;
+        match panel {
+            Panel::Details => {
+                cols = 2;
+                let start = bottom - 147;
+                self.draw_details(cat, c, x, width, y, start);
+                y = start;
+            }
+            Panel::Collections { assign } => {
+                let subtitle = if assign {
+                    cat.selected().map_or("", |b| &b.title)
+                } else {
+                    "Select a collection to view its books"
+                };
+                c.label(Rect(x, y, width, 22), subtitle, 14, c.muted);
+                y += 34;
+            }
+            Panel::Manage(i) | Panel::Delete(i) => {
+                c.text(
+                    Rect(x, y, width, 26),
+                    cat.collections()[i].name(),
+                    17,
+                    Face::Strong,
+                    c.ink,
+                    false,
+                );
+                y += 34;
+                if matches!(panel, Panel::Delete(_)) {
+                    c.label(
+                        Rect(x, y, width, 20),
+                        "Books and reading progress will be kept.",
+                        14,
+                        c.muted,
+                    );
+                    y += 40;
+                }
+            }
+            Panel::Edit { .. } => {
+                c.rect(Rect(x, y, width, 42), 8, c.accent);
+                c.rect(Rect(x + 2, y + 2, width - 4, 38), 6, c.paper);
+                let field = self.field.field();
+                c.label(
+                    Rect(x + 12, y, width - 24, 42),
+                    field.strip_prefix("Search   ").unwrap_or(&field),
+                    16,
+                    c.ink,
+                );
+                c.label(
+                    Rect(x, y + 50, width, 24),
+                    "Up to 48 characters",
+                    13,
+                    c.muted,
+                );
+                y += 87;
+                cols = 2;
+            }
+            Panel::Options => {}
+        }
+        let rows = panel.choices(cat);
+        let capacity = self.capacity(panel);
+        let start = self.focus / capacity * capacity;
+        for (i, (label, action)) in rows.iter().enumerate().skip(start).take(capacity) {
+            let n = (i - start) as i32;
+            let w = (width + 8) / cols - 8;
+            let r = Rect(x + (n % cols) * (w + 8), y + (n / cols) * 42, w, 36);
+            if matches!(panel, Panel::Collections { assign: false })
+                && let Choice::View(group) = action
+            {
+                c.button(
+                    Rect(r.0, r.1, r.2 - 46, 36),
+                    label,
+                    self.focus == i,
+                    Hit::Item(i),
+                );
+                c.more(Rect(r.0 + r.2 - 40, r.1, 40, 36), Hit::Manage(*group));
+            } else {
+                c.button(r, label, self.focus == i, Hit::Item(i));
+            }
+        }
+        if let Some(error) = self.error {
+            c.label(Rect(x, bottom - 24, width, 22), error, 13, c.accent);
+        } else if rows.len() > capacity {
+            c.button(
+                Rect(x, bottom - 32, 80, 30),
+                "Previous",
+                false,
+                Hit::Page(Input::Previous),
+            );
+            c.button(
+                Rect(x + width - 80, bottom - 32, 80, 30),
+                "Next",
+                false,
+                Hit::Page(Input::Next),
+            );
+            c.text(
+                Rect(x + 80, bottom - 32, width - 160, 30),
+                &format!(
+                    "{} / {}",
+                    1 + self.focus / capacity,
+                    rows.len().div_ceil(capacity)
+                ),
+                13,
+                Face::Body,
+                c.muted,
+                true,
+            );
+        } else if matches!(panel, Panel::Collections { assign: false }) && rows.len() > 1 {
+            c.label(
+                Rect(x, bottom - 24, width, 22),
+                "Use … or → to rename or delete",
+                13,
+                c.muted,
+            );
+        }
+    }
+}
+
+impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
+    pub(super) fn panel_back(&mut self) -> Change {
+        let next = match self.shelf.panel {
+            Some(Panel::Collections { assign: true }) => Some(Panel::Details),
+            Some(Panel::Manage(_)) => Some(Panel::Collections { assign: false }),
+            Some(Panel::Edit {
+                assign,
+                rename: None,
+            }) => Some(Panel::Collections { assign }),
+            Some(
+                Panel::Edit {
+                    rename: Some(i), ..
+                }
+                | Panel::Delete(i),
+            ) => Some(Panel::Manage(i)),
+            _ => None,
+        };
+        self.shelf.show(next);
+        Change::Closed
+    }
+    pub(in crate::library) fn panel_command(&mut self, cmd: Command, frame: &Frame) -> Change {
+        let Some(p) = self.shelf.panel else {
+            return Change::None;
+        };
+        let i = self.shelf.focus;
+        let count = p.choices(&self.catalog).len();
+        let cap = self.shelf.capacity(p);
+        let step = if p == Panel::Details { 2 } else { 1 };
+        let next = match cmd {
+            Command::Back => return self.panel_back(),
+            Command::Select => return self.choose_item(i, frame),
+            Command::Up => i.saturating_sub(step),
+            Command::Down => i + step,
+            Command::Turn(Input::Next) => i + cap,
+            Command::Turn(Input::Previous) => i.saturating_sub(cap),
+            Command::Left => i.saturating_sub(1),
+            Command::Right if matches!(p, Panel::Collections { assign: false }) && i > 0 => {
+                self.shelf.show(Some(Panel::Manage(i - 1)));
+                return Change::Redraw;
+            }
+            Command::Right => i + 1,
+            _ => return Change::None,
+        };
+        self.shelf.focus = next.min(count.saturating_sub(1));
+        self.shelf.error = None;
+        Change::Redraw
+    }
+
+    pub(super) fn choose_item(&mut self, i: usize, frame: &Frame) -> Change {
+        let Some(panel) = self.shelf.panel else {
+            return Change::None;
+        };
+        let Some(&(_, action)) = panel.choices(&self.catalog).get(i) else {
+            return Change::None;
+        };
+        let cat = &mut self.catalog;
+        let shelf = &mut self.shelf;
+        let choice = match action {
+            Choice::Back => return self.panel_back(),
+            Choice::Open => {
+                shelf.show(None);
+                return self.select(frame);
+            }
+            Choice::Option(index) => {
+                shelf.show(None);
+                self.actions = Some(Actions::library(cat));
+                return self.choose_action(index, frame);
+            }
+            #[cfg(feature = "networking")]
+            Choice::Sync => {
+                let menu = Actions::book(cat);
+                let Some(index) = menu
+                    .rows
+                    .iter()
+                    .position(|(_, a)| matches!(a, Action::SyncProgress))
+                else {
+                    return Change::None;
+                };
+                shelf.show(None);
+                self.actions = Some(menu);
+                return self.choose_action(index, frame);
+            }
+            Choice::Favourite | Choice::Finished => {
+                let mark = if matches!(action, Choice::Favourite) {
+                    Mark::Favourite
+                } else {
+                    Mark::Finished
+                };
+                cat.toggle_mark(mark, frame);
+                None
+            }
+            Choice::Assign => Some(Panel::Collections { assign: true }),
+            Choice::Toggle(index) => {
+                shelf.focus = i;
+                shelf.error = cat.toggle_collection(index, frame).err();
+                if cat.active_collection() == Some(index) && shelf.error.is_none() {
+                    shelf.show(None);
+                }
+                return Change::Redraw;
+            }
+            Choice::View(index) => {
+                cat.clear_filters();
+                cat.set_collection(Some(index));
+                None
+            }
+
+            Choice::New => Some(Panel::Edit {
+                rename: None,
+                assign: panel == Panel::Collections { assign: true },
+            }),
+            Choice::Rename(index) => {
+                shelf.show(Some(Panel::Edit {
+                    rename: Some(index),
+                    assign: false,
+                }));
+                shelf
+                    .field
+                    .edit(&Key::Character(cat.collections()[index].name().into()));
+                return Change::Redraw;
+            }
+            Choice::Confirm(index) => Some(Panel::Delete(index)),
+            Choice::Delete(index) => {
+                if let Err(error) = cat.delete_collection(index) {
+                    shelf.error = Some(error);
+                    return Change::Redraw;
+                }
+                Some(Panel::Collections { assign: false })
+            }
+            Choice::Save => {
+                let Panel::Edit { rename, assign } = panel else {
+                    return Change::None;
+                };
+                let name = shelf.field.query();
+                let result = match rename {
+                    Some(index) => cat.rename_collection(index, name).map(|_| index),
+                    None => cat.create_collection(name, assign, frame),
+                };
+                match result {
+                    Err(error) => {
+                        shelf.error = Some(error);
+                        return Change::Redraw;
+                    }
+                    Ok(index) => {
+                        if !assign && rename.is_none() {
+                            cat.clear_filters();
+                            cat.set_collection(Some(index));
+                            None
+                        } else {
+                            Some(Panel::Collections { assign })
+                        }
+                    }
+                }
+            }
+        };
+        shelf.show(choice);
+        Change::Redraw
+    }
+}

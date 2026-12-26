@@ -424,6 +424,7 @@ impl<'a> Launcher<'a> {
                 self.close_services(false);
                 self.close_active_book();
                 new_view.lifecycle(Cause::Open);
+                crate::library::remember_open(self.state.as_deref(), path, id);
                 #[cfg(feature = "networking")]
                 self.handoff.open(
                     &self.services_config,
@@ -568,6 +569,16 @@ impl WindowView for Launcher<'_> {
         }
     }
 
+    fn layout_shelf(&mut self, frame: &Frame, scale: u16) {
+        if let Mode::Library(view) = &mut self.mode {
+            view.layout_shelf(frame, scale);
+        }
+    }
+    fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+        if let Mode::Library(view) = &self.mode {
+            view.paint_shelf(pixels, width, paper, ink);
+        }
+    }
     fn content(&self) -> &dyn View {
         match &self.mode {
             Mode::Welcome { .. } => &self.fallback,

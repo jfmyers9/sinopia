@@ -144,7 +144,7 @@ fn cancellation_discards_partial_results_and_interrupts_source_reads() {
     let path = files.path().join("book.epub");
     fs::write(&path, SAMPLE).unwrap();
     let checks = Cell::new(0);
-    let (reading, art) = inspect(
+    let (reading, art) = inspect_in(
         &path,
         None,
         || {
@@ -152,6 +152,7 @@ fn cancellation_discards_partial_results_and_interrupts_source_reads() {
             checks.get() >= 3
         },
         |_| Some(()),
+        None::<&sinopia_storage::FileProgressStore>,
     );
     assert!(checks.get() >= 3);
     assert_eq!(reading.id, None);

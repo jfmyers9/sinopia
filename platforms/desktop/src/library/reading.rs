@@ -3,7 +3,6 @@
 //! A worker shares the opened publication with the cover decoder. No layout,
 //! pagination, statistics events or decoder state survive the job.
 
-use crate::progress;
 use sinopia_core::{BookId, ProgressStore, Publication, ReadAt, ReadingPosition, location};
 use sinopia_storage::FileReader;
 use std::{
@@ -34,21 +33,6 @@ pub(super) struct Reading {
     pub chapters: Option<usize>,
     pub chapter: Option<usize>, // one-based
     pub location: Option<String>,
-}
-
-pub(super) fn inspect<T>(
-    path: &Path,
-    expected: Option<BookId>,
-    cancelled: impl Fn() -> bool,
-    artwork: impl FnOnce(&Publication<'_>) -> Option<T>,
-) -> (Reading, Option<T>) {
-    inspect_in(
-        path,
-        expected,
-        cancelled,
-        artwork,
-        progress::local_store().as_ref(),
-    )
 }
 
 pub(super) fn inspect_in<T>(

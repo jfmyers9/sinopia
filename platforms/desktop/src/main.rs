@@ -71,8 +71,9 @@ Exports ignore saved progress and typography. Set SINOPIA_PROGRESS_DIR to choose
 Set SINOPIA_CACHE_DIR for the EPUB cache, or set it to an empty string to disable caching.
 Left/right arrows, scroll wheel/trackpad, or click either half to turn pages or switch cards.
 Cmd/Ctrl + +/= or - adjusts reading font size by 2 px and Cmd/Ctrl + 0 resets to default.
-Library: up/down selects, left/right or scroll pages, Enter opens, Tab sorts and R rescans.
-Tap the heading or footer for library options, including Switch library folder….
+Library: arrows select, Page Up/Down or scroll changes pages, Enter opens, Tab sorts and R rescans.
+In a fluid window, 1/2 selects grid/list, I opens details, J collections and U Continue Reading.
+Use the top-right … for library options, or tap the heading or footer on a fixed panel.
 / searches title, author and filename. Enter returns to results. Esc clears search.
 F toggles a favourite and X toggles Finished. V and C filter by those marks.
 Escape returns from a book to its library, or exits from the list.
@@ -505,6 +506,9 @@ fn run() -> Result<()> {
             typography: &typography,
             limits,
         };
+        if !explicit_start {
+            library::remember_open(library::state::directory().as_deref(), &path, book_id);
+        }
         let mut launcher = launcher::Launcher::single_book(
             Box::new(view),
             Some(path),
