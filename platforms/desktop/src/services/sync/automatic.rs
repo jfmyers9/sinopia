@@ -5,7 +5,6 @@ mod agreement;
 pub(super) use agreement::Baseline;
 
 use super::{DesktopSnapshot, GuardedSender, ProgressDirs};
-
 use sinopia::networking::{Cancellation, kosync};
 use sinopia_core::{BookId, EpubLimits, ProgressStore, ReadingPosition};
 use sinopia_kosync::{
@@ -65,7 +64,36 @@ pub struct Session {
     device: String,
 }
 
-fn copy_revision(r: &Remote) -> Remote {
+/// A successful manual comparison, verified push or kept restore may
+/// establish a new agreement even if the next opening is on another device.
+/// Never use estimated positions or modify the result of a manual operation
+/// if optional marker storage is unavailable.
+pub(super) fn remember_review(
+    snapshot: &DesktopSnapshot,
+    origin: &str,
+    service: Service,
+    user: &str,
+    remote: Option<&Remote>,
+    position: ReadingPosition,
+) {
+    let Some(remote) = remote else { return };
+    let book = snapshot.book;
+    if snapshot.expected_saved != Some(position)
+        || remote.document != snapshot.local.document.digest()
+        || !snapshot.unchanged()
+    {
+        return;
+    }
+    if let Ok(scope) = agreement::scope(origin, service, user, book, &snapshot.local.document)
+        && let Ok(mut baseline) = Baseline::acquire(&snapshot.progress_dirs.current, book, scope)
+        && let Ok(Some((saved, _))) = canonical(&snapshot.progress_dirs, book)
+        && saved == position
+    {
+        let _ = baseline.remember(Some(position), Some(remote));
+    }
+}
+
+pub(super) fn copy_revision(r: &Remote) -> Remote {
     Remote {
         document: r.document.clone(),
         percentage: r.percentage,
@@ -76,7 +104,7 @@ fn copy_revision(r: &Remote) -> Remote {
     }
 }
 
-fn exact(passage: Option<&Passage>) -> Result<&Passage, Failure> {
+pub(super) fn exact(passage: Option<&Passage>) -> Result<&Passage, Failure> {
     passage
         .filter(|p| matches!(p.evidence, Evidence::EpubDerived | Evidence::ClientVerified))
         .ok_or(Conflict)
@@ -384,3 +412,6 @@ impl Session {
         self.baseline.remember(Some(saved), remote.as_ref())
     }
 }
+
+#[cfg(test)]
+mod tests;

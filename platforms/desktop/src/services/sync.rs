@@ -616,6 +616,18 @@ pub fn run_review_worker(
         return;
     }
 
+    if review.status() == Status::Same
+        && let Ok(p) = automatic::exact(preview.incoming())
+    {
+        automatic::remember_review(
+            &snapshot,
+            &origin,
+            service,
+            &credentials.0,
+            preview.remote(),
+            p.position,
+        );
+    }
     let local_line = format_position(
         "Local",
         snapshot.local.whole_book_fraction,
@@ -721,8 +733,25 @@ pub fn run_review_worker(
                             cancelled,
                         )
                         .ok()
-                        .and_then(|after| after.remote().and_then(|r| r.progress.clone()))
-                        .is_some_and(|ptr| Some(ptr) == expected_pointer);
+                        .is_some_and(|after| {
+                            let Ok(p) = automatic::exact(after.incoming()) else {
+                                return false;
+                            };
+                            if Some(&p.pointer) != expected_pointer.as_ref()
+                                || p.position != snapshot.local.position
+                            {
+                                return false;
+                            }
+                            automatic::remember_review(
+                                &snapshot,
+                                &origin,
+                                service,
+                                &credentials.0,
+                                after.remote(),
+                                p.position,
+                            );
+                            true
+                        });
                     let message = if verified {
                         "Updated remote sync progress (verified).".into()
                     } else {
@@ -743,6 +772,9 @@ pub fn run_review_worker(
                 let _ = events.send(SyncEvent::Failed(sync_failure(Error::ReviewOnly)));
                 return;
             };
+            let agreed = automatic::exact(preview.incoming())
+                .ok()
+                .and_then(|_| preview.remote().map(automatic::copy_revision));
             let previous = snapshot.local.position;
             let undo_token = {
                 let mut store = snapshot.checked_store(false);
@@ -815,7 +847,17 @@ pub fn run_review_worker(
                         }
                     }
                 }
-                _ => {
+                result => {
+                    if matches!(result, Ok(SyncCommand::Keep)) && !cancelled() {
+                        automatic::remember_review(
+                            &snapshot,
+                            &origin,
+                            service,
+                            &credentials.0,
+                            agreed.as_ref(),
+                            target,
+                        );
+                    }
                     let _ =
                         events.send(SyncEvent::Done("Saved the remote position locally.".into()));
                 }
