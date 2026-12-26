@@ -167,6 +167,7 @@ fn explicit_options_override_individual_fields_but_only_apply_writes_them() {
         size: Some(26),
         line_gap: Some(0),
         margin: None,
+        ..Overrides::default()
     };
     let typography = fixture.load(&frame, overrides);
     let mut screen = text(&typography, &frame);

@@ -49,6 +49,10 @@ Sinopia desktop reader
     --font-size PX                      Em size in panel pixels (default by profile)
     --book-settings                     Save and load typography separately per book
     --margin PX                         Set all four page margins
+    --margin-left PX / --margin-right PX    Override individual margins
+    --margin-top PX / --margin-bottom PX
+    --paragraph-gap PX / --indent PX    Space paragraphs and indent first lines
+    --bold / --hyphenate / --justify    Enable heavier text, hyphens or justification
     --line-gap PX                       Extra pixels between lines
     --page N                            Open or export whole-book page N (from 1)
     --profile x4-pro|waveshare|pw5|pw6   Lock panel geometry (default fluid window, x4-pro for exports)
@@ -259,6 +263,21 @@ fn run() -> Result<()> {
             Some("--book-settings") => types.per_book = true,
             Some("--font-size") => types.size = Some(value()?.to_string_lossy().parse::<u16>()?),
             Some("--margin") => types.margin = Some(value()?.to_string_lossy().parse()?),
+            Some("--margin-left") => types.layout.left = Some(value()?.to_string_lossy().parse()?),
+            Some("--margin-right") => {
+                types.layout.right = Some(value()?.to_string_lossy().parse()?)
+            }
+            Some("--margin-top") => types.layout.top = Some(value()?.to_string_lossy().parse()?),
+            Some("--margin-bottom") => {
+                types.layout.bottom = Some(value()?.to_string_lossy().parse()?)
+            }
+            Some("--paragraph-gap") => {
+                types.layout.paragraph_gap = value()?.to_string_lossy().parse()?
+            }
+            Some("--indent") => types.layout.indent = value()?.to_string_lossy().parse()?,
+            Some("--bold") => types.layout.bold = true,
+            Some("--hyphenate") => types.layout.hyphenate = true,
+            Some("--justify") => types.justify = true,
             Some("--line-gap") => types.line_gap = Some(value()?.to_string_lossy().parse()?),
             Some("--page") => page = Some(value()?.to_string_lossy().parse::<usize>()?),
             Some("--card") => {
@@ -427,7 +446,7 @@ fn run() -> Result<()> {
     let (bytes, style) = typography.layout();
     #[cfg(feature = "window")]
     let mut resume = None;
-    let mut reader = if epub {
+    let reader = if epub {
         let publication = Publication::with_limits(FileReader::from(file.into_inner()), limits)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         let publication = match local_cache(output.is_some()) {
@@ -463,6 +482,7 @@ fn run() -> Result<()> {
             .map_err(|e| format!("{}: {e}", path.display()))?;
         TextReader::new(text, bytes, &frame, style)?
     };
+    let mut reader = typography.configure(reader)?;
     #[cfg(feature = "window")]
     if output.is_none() {
         let book_id = reader.book_id();

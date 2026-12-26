@@ -48,7 +48,9 @@ class Daily(unittest.TestCase):
         self.assertEqual((self.state / "last.id").read_text(), ID)
         self.assertEqual((self.state / f"{ID}.position").read_text(), "2:1:0")
         prefs = (self.state / f"appearance/{ID}.txt").read_text().split()
-        self.assertEqual((prefs[1], prefs[3]), (ID, "25"))
+        self.assertEqual(prefs[:2], ["2", ID])
+        # The compact v2 record puts the size byte after the 16-digit face ID.
+        self.assertEqual(int(prefs[2][16:18], 16), 25)
         self.assertEqual((self.state / "frontlight.txt").read_text(), "v1 50 100\n")
         self.assertTrue(self.capture("restart", [])[0] == frames[-1])
         counts = (self.state / f"statistics/{ID}.txt").read_text().split()

@@ -63,6 +63,8 @@ pub fn settings_dir() -> Option<PathBuf> {
 pub struct Overrides {
     /// Save Aa changes under the current BookId and leave global defaults alone.
     pub per_book: bool,
+    pub layout: sinopia_core::LayoutOptions,
+    pub justify: bool,
     /// Bundled face selected by --typeface (0 Serif, 1 Sans).
     pub builtin: Option<usize>,
     pub font: Option<PathBuf>,
@@ -74,6 +76,8 @@ pub struct Overrides {
 impl Overrides {
     pub fn any(&self) -> bool {
         self.per_book
+            || self.justify
+            || self.layout != sinopia_core::LayoutOptions::default()
             || self.builtin.is_some()
             || self.font.is_some()
             || self.size.is_some()
@@ -198,6 +202,8 @@ pub struct Typography {
     // File indices follow the fixed set of bundled faces.
     files: Vec<FontFile>,
     global: Cell<TypeSettings>,
+    layout: sinopia_core::LayoutOptions,
+    justify: bool,
     books: Option<BookSettings>,
 }
 
@@ -306,6 +312,8 @@ impl Typography {
             default_size: default_size.max(1),
             files,
             global: Cell::new(current),
+            layout: options.layout,
+            justify: options.justify,
             books: options.per_book.then(|| BookSettings {
                 #[cfg(feature = "window")]
                 options,
@@ -318,6 +326,14 @@ impl Typography {
     #[cfg(feature = "window")]
     pub fn default_size(&self) -> u16 {
         self.default_size
+    }
+
+    /// Advanced command-line options live for one invocation, including
+    /// subsequent library selections. The saved Aa record stays compatible.
+    pub fn configure<'a>(&self, reader: TextReader<'a>) -> Result<TextReader<'a>> {
+        let mut reader = reader.with_layout(self.layout)?;
+        reader.set_justified(self.justify);
+        Ok(reader)
     }
 
     fn fonts(&self) -> impl Iterator<Item = &FontFile> {

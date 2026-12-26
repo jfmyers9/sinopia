@@ -59,6 +59,7 @@ impl<'a> Options<'a> {
         } else {
             TextReader::new(fs::read_to_string(path)?, font, frame, style)?
         };
+        let reader = self.typography.configure(reader)?;
         let id = reader.book_id();
         let screen = self.typography.screen_scaled(reader, scale_percent);
         let view = ReadingView::new(screen, store, false, resume, statistics)?
