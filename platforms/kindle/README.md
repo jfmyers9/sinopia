@@ -1,4 +1,10 @@
-# Headless Paperwhite adapter
+# Paperwhite reader
+
+For an existing, compatible foreground launcher, see the
+[experimental Kindle build and staging guide](device/README.md).
+The normal adapter and offline verifier require no device.
+
+## Host verification
 
 Run from the repository root with the locked dependencies available locally.
 
@@ -35,6 +41,10 @@ fixture exercises the file handoff without contacting a service.
 A second trace applies Liberation Sans with custom
 margins and line gap, cancels a switch back to Serif and compares the
 result with desktop. Desktop CI runs the verifier on Linux and macOS.
+The long EPUB fixture includes right-aligned text with a superscript and
+subscript. A [separate launch check](verify_device.py) runs automatically.
+It exercises the staged shell command, simulated ARM32 contacts and a
+stand-in FBInk executable against the same desktop references.
 
 The dictionary check puts **ÉCOLE** and **Reader’s** on a saved page of
 a temporary EPUB. It compares both slots' results for `école` and
@@ -399,13 +409,9 @@ The caller can stop between commands. Restore, reflow and backward turns
 can paginate through a chapter synchronously, and turns can skip empty
 spine items. I/O and rendering have no time bound.
 
-## Before real hardware
+## Device trials
 
-These are simulator presets. This crate includes no device drivers, launcher,
-firmware or installation steps. Before any separate device trial, identify
-the model, firmware, ABI, available permissions and supported launch and
-recovery paths. Confirm actual dimensions, orientation, stride, polarity,
-refresh completion and input mapping. Review display backend licensing and
-packaging. Plan an isolated launch alongside KOReader, verify clean return
-and normal KOReader startup, and measure memory and refresh latency on the
-device. See the [hardware plan](../../docs/architecture.md#next-hardware-tests).
+The [foreground device example](examples/kindle_device/main.rs) uses an
+external FBInk CLI and a configured touch device. The [staging guide](device/README.md)
+lists the prerequisites, exit gesture and outstanding hardware checks.
+PW5 and PW6 in this document remain host-tested profiles.

@@ -1,0 +1,5 @@
+{
+  "items": [
+    { "name": "Read with Sinopia", "action": "sh ./launch.sh" }
+  ]
+}

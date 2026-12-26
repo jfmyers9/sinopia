@@ -7,6 +7,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
@@ -84,7 +85,8 @@ def build_library():
 
 def long_book(path, paragraph_count=40):
     # Extend the first chapter so one turn leaves an interior byte anchor on both profiles.
-    paragraphs = "".join(
+    paragraphs = b"<p style='text-align:right'>Tide <sup>2</sup> and H<sub>2</sub>O.</p>"
+    paragraphs += "".join(
         f"<p>The lighthouse keeper recorded bell {n}. The log marked the tide, "
         "the wind, and the lanterns still burning along the harbour wall.</p>"
         for n in range(1, paragraph_count + 1)
@@ -545,3 +547,4 @@ if __name__ == "__main__":
         verify_suspend(library, panel[0], panel[3])
         verify_typography(library, *panel)
         verify_dictionary(library, panel[0])
+    subprocess.run([sys.executable, "-B", Path(__file__).with_name("verify_device.py")], check=True)
