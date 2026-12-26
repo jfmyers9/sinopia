@@ -1,5 +1,7 @@
 # Feature parity by platform
 
+**Round 42 in progress.** X4 Library paging and preference recovery on virtual cards.
+
 **[Rounds 38–41](roadmap.md#rounds-3841--daily-reading-batch) passed [host and build checks](#rounds-3841-validation).** The [combined X4 trial](x4-batch.md) starts with round 37 USB font installation. The new build has not been flashed.
 
 **[Round 37 · USB font installation](usb.md) passed virtual serial testing.**

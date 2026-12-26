@@ -24,6 +24,15 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Round 42 · X4 Library paging and preferences
+
+Starting from local main `c5c8b9a`. Integration owns the shared shelf,
+X4 Library and preference adapters, fixtures, documentation and offline
+build for this round. Keep the mounted Library consistent across list,
+covers and sort changes. Verify exact copy selection, five-file windows,
+page totals, cold wake, interrupted preference saves and read-only browsing.
+Keep the physical trial deferred.
+
 ## Rounds 38–41 · Daily reading batch
 
 Integrated from local main `4978b6c`. All nine workstreams used linked
