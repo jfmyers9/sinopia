@@ -32,7 +32,8 @@ pub struct SpineItem {
 }
 
 impl SpineItem {
-    pub(crate) fn expanded(&self) -> u64 {
+    /// Uncompressed bytes of this spine item, for budgeting whole-book scans.
+    pub fn expanded(&self) -> u64 {
         self.resource.expanded
     }
 }
