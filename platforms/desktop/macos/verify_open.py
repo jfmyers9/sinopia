@@ -15,6 +15,49 @@ MAIN = r"""
 #include <unistd.h>
 
 extern bool sinopia_install(void (*callback)(const char *, const char *), bool network);
+extern void sinopia_update(const char *, const char *, const char *, int32_t, uint32_t, uint32_t);
+
+// Validate the installed menu against the same contexts Rust sends, without
+// opening a real book, changing the clipboard or sending keyboard events.
+static NSMenuItem *control(NSString *action, BOOL enabled) {
+    for (NSMenuItem *menu in NSApp.mainMenu.itemArray) {
+        for (NSMenuItem *item in menu.submenu.itemArray) {
+            if (![item.representedObject isEqual:action]) continue;
+            if ([item.target validateMenuItem:item] != enabled) abort();
+            return item;
+        }
+    }
+    abort();
+}
+
+static void checkReaderControls(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 720)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    const char *idle = "Paper Medium true true false false false false false";
+    const char *selected = "Paper Medium true true true true true false true";
+    sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
+    if (!window.toolbar || ![control(@"search", YES).keyEquivalent isEqual:@"f"]) abort();
+    control(@"copy", NO);
+    control(@"bookmark", YES);
+    control(@"goback", NO);
+    control(@"advanced", YES);
+    sinopia_update("book-epub", selected, "Text selected", 500, 0xffffff, 0);
+    if (![control(@"bookmark", YES).title isEqual:@"Remove Bookmark"]) abort();
+    control(@"copy", YES);
+    control(@"highlight", YES);
+    control(@"goback", YES);
+    control(@"goforward", NO);
+    sinopia_update("find", selected, "", -1, 0xffffff, 0);
+    control(@"copy", NO);
+    control(@"paste", YES);
+    control(@"findprevious", YES);
+    control(@"findnext", YES);
+    control(@"back", YES);
+    sinopia_update("shelf", idle, "", -1, 0xffffff, 0);
+    if (![control(@"search", YES).title isEqual:@"Search Library"]) abort();
+    control(@"marks", NO);
+    control(@"paste", NO);
+}
 
 @interface TestDelegate : NSObject <NSApplicationDelegate>
 @end
@@ -36,6 +79,7 @@ int main(void) {
         TestDelegate *delegate = [TestDelegate new];
         NSApp.delegate = delegate;
         if (!sinopia_install(receive, false) || NSApp.delegate != delegate) return 1;
+        checkReaderControls();
         [NSApp run];
         return 1;
     }

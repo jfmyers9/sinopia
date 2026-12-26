@@ -11,6 +11,8 @@ typedef void (*Handler)(const char *, const char *);
 @property (copy) NSString *context;
 @property (copy) NSArray<NSString *> *options;
 @property NSView *footer, *welcome;
+@property NSStackView *selectionActions;
+@property NSLayoutConstraint *normalDetail, *selectedDetail;
 @property NSArray<NSButton *> *choices;
 @property NSTextField *detail, *percent;
 @property NSProgressIndicator *progress;
@@ -119,21 +121,40 @@ static NSColor *rgb(uint32_t color) {
     NSString *key = [sender isKindOfClass:NSToolbarItem.class] ? [sender itemIdentifier] : [sender representedObject];
     if ([key isEqual:@"open"] || [key isEqual:@"folder"]) [self openPanel:[key isEqual:@"folder"]];
     else if ([key isEqual:@"settings"]) [self settings];
+    else if ([key isEqual:@"paste"] && [self.context isEqual:@"find"]) {
+        NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+        if (text.length) {
+            NSRange range = [text rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, MIN(text.length, 256))];
+            [self emit:@"paste" value:[text substringWithRange:range]];
+        }
+    }
     else if ([key isEqual:@"fullscreen"]) [self.window toggleFullScreen:nil];
     else if ([themes() containsObject:key]) [self emit:@"theme" value:key];
     else [self emit:key value:@""];
 }
+
+- (void)copyPassage:(id)sender { [self emit:@"copy" value:@""]; }
+- (void)highlightPassage:(id)sender { [self emit:@"highlight" value:@""]; }
 
 - (BOOL)enabled:(NSString *)key {
     if ([key isEqual:@"quit"]) return YES;
     if (!self.window || self.window.attachedSheet) return NO;
     BOOL reading = [self.context hasPrefix:@"book"];
     BOOL library = [self.context isEqual:@"shelf"];
-    if ([key isEqual:@"back"]) return reading || [self.context isEqual:@"overlay"];
+    BOOL finding = [self.context isEqual:@"find"];
+    if ([key isEqual:@"back"]) return reading || finding || [self.context isEqual:@"overlay"];
     if ([key isEqual:@"stats"]) return reading || library;
     if ([key isEqual:@"opds"]) return library || [self.context hasSuffix:@"-shelf"];
     if ([key isEqual:@"sync"]) return library || [self.context hasPrefix:@"book-epub"];
-    if ([key isEqual:@"search"] || [key isEqual:@"rescan"]) return library;
+    if ([key isEqual:@"paste"] || [key isEqual:@"selectquery"]) return finding;
+    if ([key isEqual:@"rescan"]) return library;
+    if ([key isEqual:@"search"]) return reading || library || finding;
+    if ([key isEqual:@"findnext"] || [key isEqual:@"findprevious"])
+        return (reading || finding) && [self.options[8] boolValue];
+    if ([key isEqual:@"copy"] || [key isEqual:@"highlight"]) return reading && [self.options[4] boolValue];
+    if ([key isEqual:@"goback"]) return reading && [self.options[6] boolValue];
+    if ([key isEqual:@"goforward"]) return reading && [self.options[7] boolValue];
+    if ([@[@"bookmark", @"marks", @"selecttext", @"advanced"] containsObject:key]) return reading;
     if ([key isEqual:@"contents"]) return [self.context hasPrefix:@"book-epub"];
     if ([@[@"previous", @"next", @"type", @"lookup", @"larger", @"smaller", @"reset"] containsObject:key])
         return reading;
@@ -149,7 +170,9 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"footer"]) item.title = [self.options[3] boolValue] ? @"Hide Reading Progress" : @"Show Reading Progress";
     if ([key isEqual:@"fullscreen"]) item.title = (self.window.styleMask & NSWindowStyleMaskFullScreen)
         ? @"Exit Full Screen" : @"Enter Full Screen";
-    if ([key isEqual:@"back"]) item.title = [self.context isEqual:@"overlay"] ? @"Close Panel" :
+    if ([key isEqual:@"bookmark"]) item.title = [self.options[5] boolValue] ? @"Remove Bookmark" : @"Add Bookmark";
+    if ([key isEqual:@"search"]) item.title = [self.context isEqual:@"shelf"] ? @"Search Library" : @"Find in Book";
+    if ([key isEqual:@"back"]) item.title = ([self.context isEqual:@"overlay"] || [self.context isEqual:@"find"]) ? @"Close Panel" :
         ([self.context hasSuffix:@"-shelf"] ? @"Back to Library" : @"Back to Welcome");
     return [self enabled:key];
 }
@@ -186,7 +209,6 @@ static NSColor *rgb(uint32_t color) {
     [self add:file title:@"Open Book…" key:@"o" action:@"open"];
     [self add:file title:@"Open Library Folder…" key:@"O" action:@"folder"];
     [file addItem:NSMenuItem.separatorItem];
-    [self add:file title:@"Search Library" key:@"f" action:@"search"];
     [self add:file title:@"Rescan Library" key:@"r" action:@"rescan"];
     if (self.network) {
         [file addItem:NSMenuItem.separatorItem];
@@ -195,6 +217,16 @@ static NSColor *rgb(uint32_t color) {
     }
     [file addItem:NSMenuItem.separatorItem];
     [file addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
+    NSMenu *edit = [self menu:@"Edit"];
+    [self add:edit title:@"Select Text" key:@"" action:@"selecttext"];
+    [self add:edit title:@"Copy" key:@"c" action:@"copy"];
+    [self add:edit title:@"Paste" key:@"v" action:@"paste"];
+    [self add:edit title:@"Select All" key:@"a" action:@"selectquery"];
+    [self add:edit title:@"Highlight Selection" key:@"H" action:@"highlight"];
+    [edit addItem:NSMenuItem.separatorItem];
+    [self add:edit title:@"Find in Book" key:@"f" action:@"search"];
+    [self add:edit title:@"Find Next" key:@"g" action:@"findnext"];
+    [self add:edit title:@"Find Previous" key:@"G" action:@"findprevious"];
     NSMenu *view = [self menu:@"View"];
     for (NSString *theme in themes()) [self add:view title:theme key:@"" action:theme];
     [view addItem:NSMenuItem.separatorItem];
@@ -207,11 +239,19 @@ static NSColor *rgb(uint32_t color) {
         NSEventModifierFlagControl | NSEventModifierFlagCommand;
     NSMenu *read = [self menu:@"Reading"];
     [self add:read title:@"Back to Library" key:@"[" action:@"back"];
+    [self add:read title:@"Previous Location" key:@"[" action:@"goback"].keyEquivalentModifierMask =
+        NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    [self add:read title:@"Next Location" key:@"]" action:@"goforward"].keyEquivalentModifierMask =
+        NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    [read addItem:NSMenuItem.separatorItem];
+    [self add:read title:@"Add Bookmark" key:@"b" action:@"bookmark"];
+    [self add:read title:@"Bookmarks & Highlights" key:@"B" action:@"marks"];
     [self add:read title:@"Table of Contents" key:@"t" action:@"contents"];
     [self add:read title:@"Previous Page" key:@"" action:@"previous"];
     [self add:read title:@"Next Page" key:@"" action:@"next"];
     [read addItem:NSMenuItem.separatorItem];
     [self add:read title:@"Text & Layout…" key:@"" action:@"type"];
+    [self add:read title:@"Advanced Typography…" key:@"l" action:@"advanced"];
     [self add:read title:@"Larger Text" key:@"+" action:@"larger"];
     [self add:read title:@"Smaller Text" key:@"-" action:@"smaller"];
     [self add:read title:@"Actual Size" key:@"0" action:@"reset"];
@@ -226,7 +266,7 @@ static NSColor *rgb(uint32_t color) {
 
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
     NSMutableArray *items = [@[@"back", @"open", @"folder", NSToolbarFlexibleSpaceItemIdentifier,
-                               @"contents", @"type", @"lookup", @"stats"] mutableCopy];
+                               @"search", @"contents", @"bookmark", @"marks", @"type", @"lookup", @"stats"] mutableCopy];
     if (self.network) [items addObject:@"sync"];
     [items addObject:@"settings"];
     return items;
@@ -243,6 +283,8 @@ static NSColor *rgb(uint32_t color) {
         @"folder": @[@"Open Library Folder", @"folder"], @"contents": @[@"Contents", @"list.bullet"],
         @"type": @[@"Text & Layout", @"textformat.size"], @"lookup": @[@"Dictionary", @"character.book.closed"],
         @"stats": @[@"Reading Statistics", @"chart.bar"], @"sync": @[@"KOReader Sync", @"arrow.triangle.2.circlepath"],
+        @"search": @[@"Find", @"magnifyingglass"], @"bookmark": @[@"Add Bookmark", @"bookmark"],
+        @"marks": @[@"Bookmarks & Highlights", @"book.closed"],
         @"settings": @[@"Settings", @"gearshape"]
     };
     NSArray *info = items[key];
@@ -336,18 +378,25 @@ static NSColor *rgb(uint32_t color) {
     NSView *page = window.contentView;
     [page addSubview:bar];
     bar.translatesAutoresizingMaskIntoConstraints = NO;
-    for (NSView *child in @[self.detail, self.progress, self.percent]) {
+    NSButton *copyButton = [NSButton buttonWithTitle:@"Copy" target:self action:@selector(copyPassage:)];
+    NSButton *highlightButton = [NSButton buttonWithTitle:@"Highlight" target:self action:@selector(highlightPassage:)];
+    self.selectionActions = [NSStackView stackViewWithViews:@[copyButton, highlightButton]];
+    self.selectionActions.hidden = YES;
+    for (NSView *child in @[self.detail, self.progress, self.percent, self.selectionActions]) {
         child.translatesAutoresizingMaskIntoConstraints = NO;
         [bar addSubview:child];
         [child.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor].active = YES;
     }
+    self.normalDetail = [self.detail.trailingAnchor constraintEqualToAnchor:self.progress.leadingAnchor constant:-14];
+    self.selectedDetail = [self.detail.trailingAnchor constraintEqualToAnchor:self.selectionActions.leadingAnchor constant:-10];
     [NSLayoutConstraint activateConstraints:@[
         [bar.bottomAnchor constraintEqualToAnchor:page.bottomAnchor],
         [bar.leadingAnchor constraintEqualToAnchor:page.leadingAnchor],
         [bar.trailingAnchor constraintEqualToAnchor:page.trailingAnchor],
         [bar.heightAnchor constraintEqualToConstant:36],
         [self.detail.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:20],
-        [self.detail.trailingAnchor constraintEqualToAnchor:self.progress.leadingAnchor constant:-14],
+        self.normalDetail,
+        [self.selectionActions.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-16],
         [self.progress.widthAnchor constraintEqualToAnchor:bar.widthAnchor multiplier:0.24],
         [self.progress.trailingAnchor constraintEqualToAnchor:self.percent.leadingAnchor constant:-10],
         [self.percent.widthAnchor constraintEqualToConstant:42],
@@ -398,13 +447,31 @@ void sinopia_update(const char *context, const char *options, const char *detail
         app.welcome.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
     }
     NSArray *values = [@(options) componentsSeparatedByString:@" "];
-    if (values.count != 4) return;
+    if (values.count != 9) return;
+    if (![app.options[5] isEqual:values[5]]) {
+        BOOL marked = [values[5] boolValue];
+        for (NSToolbarItem *item in app.toolbar.items) {
+            if (![item.itemIdentifier isEqual:@"bookmark"]) continue;
+            item.label = item.toolTip = marked ? @"Remove Bookmark" : @"Add Bookmark";
+            if (@available(macOS 11, *)) {
+                item.image = [NSImage imageWithSystemSymbolName:(marked ? @"bookmark.fill" : @"bookmark")
+                                        accessibilityDescription:item.label];
+            }
+        }
+    }
     app.options = values;
     BOOL visible = [app.options[2] boolValue];
     if (app.toolbar.visible != visible) app.toolbar.visible = visible;
     [app.toolbar validateVisibleItems];
     app.footer.hidden = progress < 0;
     if (progress < 0) return;
+    BOOL selected = [values[4] boolValue];
+    if (app.selectedDetail.active != selected) {
+        (selected ? app.normalDetail : app.selectedDetail).active = NO;
+        (selected ? app.selectedDetail : app.normalDetail).active = YES;
+    }
+    app.selectionActions.hidden = !selected;
+    app.progress.hidden = app.percent.hidden = selected;
     app.detail.stringValue = @(detail);
     app.detail.toolTip = app.detail.stringValue;
     app.progress.doubleValue = progress;
