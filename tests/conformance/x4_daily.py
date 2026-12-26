@@ -10,10 +10,10 @@ from touch import dictionaries, replay, tap
 
 LIBRARY = tap(128, 646)
 HOME = tap(56, 32)
-CONTINUE = tap(240, 526)
+CONTINUE = tap(240, 438)
 SETTINGS = tap(352, 646)
 CLOSE = tap(350, 560)
-OPEN = tap(240, 130)
+OPEN = tap(120, 180)
 MENU = tap(240, 400)
 TYPE = tap(240, 276)
 LIGHT = tap(240, 508)
@@ -89,7 +89,7 @@ class Daily(unittest.TestCase):
 
     def test_home_shelf_and_settings_do_not_open_a_book(self):
         home, settings, closed, shelf, back = self.capture("empty", [
-            SETTINGS, tap(240, 724), LIBRARY, HOME,
+            SETTINGS, tap(65, 44), LIBRARY, HOME,
         ])
         self.assertEqual(home, closed)
         self.assertEqual(home, back)
@@ -122,8 +122,8 @@ class Daily(unittest.TestCase):
 
     def test_shelf_page_number_is_inert_and_hold_opens_actions_directly(self):
         frames = self.capture("actions", [
-            LIBRARY, tap(240, 764), "hold:240,130", tap(240, 544),
-            "hold:240,130", "back", OPEN,
+            LIBRARY, tap(240, 764), "hold:120,180", tap(240, 544),
+            "hold:120,180", "back", OPEN,
         ])
         self.assertEqual(len(frames), 7)
         self.assertTrue(frames[1] == frames[3] == frames[5])
@@ -136,16 +136,25 @@ class Daily(unittest.TestCase):
         self.capture("one", [LIBRARY, OPEN])
         for n in range(1, 13):
             (self.card / "Books" / f"Volume {n:02}.epub").write_bytes(BOOK.read_bytes())
-        heading = tap(240, 32)
         frames = self.capture("copies", [
-            MENU, tap(240, 160), heading, tap(240, 352),  # File A–Z
-            heading, tap(240, 256), tap(405, 764),      # covers, page 2
+            MENU, tap(240, 160), tap(350, 100), tap(240, 400),  # File A–Z
+            tap(430, 32), tap(240, 400), tap(405, 764),      # covers, page 2
             tap(80, 168), "right", "power", "wake", MENU, tap(240, 160),
         ])
         self.assertEqual(len(frames), 14)
-        self.assertTrue(frames[7] == frames[-1], "wake lost grid, order or focused file")
+        # The status lines change after opening and turning a page. Compare
+        # the complete covers (including focus and filenames), controls and
+        # page indicator, without masking any of those for identical EPUBs.
+        def grid(frame):
+            pixels = frame.split(b"\n", 3)[3]
+            self.assertEqual(len(pixels), 480 * 800)
+            return b"".join(pixels[start*480:end*480] for start, end in
+                            ((0, 370), (412, 650), (692, 800)))
+
+        self.assertTrue(grid(frames[7]) == grid(frames[-1]), "wake lost grid, order or focused file")
+        self.assertTrue(frames[7] != frames[-1], "grid did not update reading status")
         self.assertTrue(frames[9] == frames[11], "wake lost the reading passage")
-        self.assertEqual((self.state / "last.txt").read_text(), "Volume 05.epub")
+        self.assertEqual((self.state / "last.txt").read_text(), "Volume 04.epub")
         self.assertEqual((self.state / "x4view.txt").read_text(), "v1 grid az\n")
         self.assertEqual((self.state / f"{ID}.position").read_text(), "2:1:0")
         self.assertEqual((self.state / f"statistics/{ID}.txt").read_text().split()[3], "1")
@@ -153,7 +162,7 @@ class Daily(unittest.TestCase):
     def test_home_returns_to_the_current_book_from_reader_or_shelf(self):
         frames = self.capture("home", [
             LIBRARY, OPEN, "right", MENU, tap(240, 720),
-            SETTINGS, tap(240, 724), CONTINUE, MENU, tap(240, 720),
+            SETTINGS, tap(65, 44), CONTINUE, MENU, tap(240, 720),
             LIBRARY, HOME, tap(240, 240),
         ])
         self.assertEqual(len(frames), 14)
@@ -194,8 +203,8 @@ class Daily(unittest.TestCase):
     def test_home_exits_modals_without_intermediate_refresh_or_apply(self):
         frames = self.capture("modals", [
             LIBRARY, OPEN, MENU, TYPE, tap(350, 304), "home", CONTINUE,
-            MENU, TYPE, "home", LIBRARY, "hold:240,130", "home", CONTINUE,
-            tap(240, 40), "home", LIBRARY, "hold:240,130", "home", LIBRARY,
+            MENU, TYPE, "home", LIBRARY, "hold:120,180", "home", CONTINUE,
+            tap(240, 40), "home", LIBRARY, "hold:120,180", "home", LIBRARY,
         ])
         self.assertEqual(len(frames), 21)
         self.assertTrue(frames[2] == frames[7] == frames[14])

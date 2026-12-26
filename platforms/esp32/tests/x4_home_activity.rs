@@ -48,7 +48,7 @@ fn cycle(data: &[u8], has_ram: bool) -> u32 {
     let mut panel = Panel::default();
     let mut reader = Reader::open(&card.0, &mut board).unwrap();
     reader.start(&mut panel).unwrap();
-    for key in [tap(128, 646), tap(240, 130), NEXT] {
+    for key in [tap(128, 646), tap(120, 180), NEXT] {
         assert!(!reader.step(&mut panel, key, &mut board).unwrap());
     }
     let anchor = reader.app().session().displayed().unwrap();

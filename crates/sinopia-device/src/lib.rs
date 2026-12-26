@@ -30,6 +30,17 @@ pub struct Tools {
 }
 
 impl Tools {
+    /// Count the same four StarDict metadata slots used by lookup. This
+    /// does not open the dictionary data or start validating an index.
+    pub fn dictionary_count(&self) -> std::io::Result<usize> {
+        use sinopia_core::dictionary::SlotSelection;
+        Ok(match self.lexicon.slots()? {
+            SlotSelection::Missing => 0,
+            SlotSelection::Open(_) => 1,
+            SlotSelection::Choose(picker) => picker.slots().len(),
+        })
+    }
+
     /// Supply the state directory itself (e.g. /sdcard/Sinopia).
     pub fn new(root: Option<&Path>) -> Self {
         Self {

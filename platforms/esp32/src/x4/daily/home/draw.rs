@@ -4,7 +4,9 @@ use alloc::{
     format,
     string::{String, ToString},
 };
-use sinopia_core::{Frame, Input, PixelFormat, TextReader, TextStyle, View};
+use sinopia_core::{
+    Frame, Input, PixelFormat, TextReader, TextStyle, View, controls::bookshelf::Labels,
+};
 use std::io;
 
 mod art;
@@ -24,6 +26,7 @@ pub(super) fn paint(
     let width = if home.has_book { 248 } else { 368 };
     let mut page = Page {
         frame,
+        sans: Labels::new(sinopia_fonts::SANS).map_err(io::Error::other)?,
         strip: Frame::with_format(width, 64, PixelFormat::Mono1, 2944).map_err(io::Error::other)?,
     };
     page.frame.clear();
@@ -134,6 +137,7 @@ fn clean_text(text: &str) -> io::Result<String> {
 struct Page<'a> {
     frame: &'a mut Frame,
     strip: Frame,
+    sans: Labels<'static>,
 }
 
 impl Page<'_> {
@@ -257,7 +261,16 @@ impl Page<'_> {
     }
 
     fn text(&mut self, cx: usize, cy: usize, size: u16, text: &str) -> io::Result<()> {
-        self.label(cx, cy, size, text, BLACK)
+        let width = cx.min(480 - cx);
+        self.sans.line(
+            self.frame,
+            f32::from(size),
+            text,
+            cx - width..cx + width,
+            cy,
+            true,
+        );
+        Ok(())
     }
 
     fn label(&mut self, cx: usize, cy: usize, size: u16, text: &str, color: u8) -> io::Result<()> {

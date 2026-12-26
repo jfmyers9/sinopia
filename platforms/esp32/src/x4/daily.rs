@@ -133,6 +133,7 @@ pub struct Reader<'a> {
     app: App<'a>,
     cover: cover::Cache,
     zones: touch::TapZones,
+    lookup: bool,
     overlay: Option<Overlay>,
     levels: (u8, u8),
     saved: (u8, u8),
@@ -199,6 +200,7 @@ impl<'a> Reader<'a> {
             overlay,
             cover: cover::Cache::default(),
             zones: device::load_zones(root),
+            lookup: device::load_lookup(root),
             levels,
             saved: levels,
             battery,
@@ -916,6 +918,12 @@ impl<'a> Reader<'a> {
                     && matches!(event, Event::Touch(Gesture::Tap(0..480, 752..800)))
                 {
                     return self.open_marks(panel, host, true);
+                }
+                if !self.lookup
+                    && self.reading()
+                    && matches!(event, Event::Touch(Gesture::Hold(..)))
+                {
+                    return Ok(false);
                 }
                 let open = match event {
                     Event::Touch(g) => {

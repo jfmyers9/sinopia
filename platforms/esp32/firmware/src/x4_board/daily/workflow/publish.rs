@@ -49,7 +49,7 @@ impl<'a> Session<'a> {
         let mut panel = Panel(0);
         let mut reader = Reader::open(&card.0, &mut board).unwrap();
         reader.start(&mut panel).unwrap();
-        for input in [tap(128, 646), tap(240, 130), NEXT, PREVIOUS] {
+        for input in [tap(128, 646), tap(120, 180), NEXT, PREVIOUS] {
             reader.step(&mut panel, input, &mut board).unwrap();
         }
         let id = reader.app().session().reader().book_id();

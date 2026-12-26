@@ -1,5 +1,5 @@
 //! One device preference shared by all books, independent of network profiles.
-use super::{Frame, Item, Page, Panel, Result, TapZones, fat, io};
+use super::{Item, Page, Panel, Result, TapZones, fat, io};
 use crate::x4::preference_path;
 use std::path::Path;
 
@@ -40,35 +40,4 @@ pub(super) fn menu(active: TapZones) -> Result<Panel> {
         }
     }
     Ok(menu)
-}
-
-// A seventh standard row would overlap Back. Fit this button between
-// the last account (ends at 615) and Back (starts at 692) on every host.
-const X: core::ops::Range<usize> = 24..456;
-const Y: core::ops::Range<usize> = 624..684;
-pub(super) const CENTER: usize = (Y.start + Y.end) / 2;
-
-pub(super) fn contains(x: u16, y: u16) -> bool {
-    X.contains(&usize::from(x)) && Y.contains(&usize::from(y))
-}
-
-pub(super) fn outline(frame: &mut Frame, focused: bool) {
-    if focused {
-        for y in Y {
-            for x in X {
-                frame.set_gray(x, y, 255 - frame.gray_at(x, y));
-            }
-        }
-        return;
-    }
-    for x in X {
-        for y in [Y.start, Y.start + 1, Y.end - 2, Y.end - 1] {
-            frame.set_gray(x, y, 0);
-        }
-    }
-    for y in Y {
-        for x in [X.start, X.start + 1, X.end - 2, X.end - 1] {
-            frame.set_gray(x, y, 0);
-        }
-    }
 }

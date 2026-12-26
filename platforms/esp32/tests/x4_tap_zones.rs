@@ -19,7 +19,7 @@ use sinopia_esp32::{
 use std::{fs, io, path::Path};
 
 const SETTINGS: Input = tap(350, 650);
-const ZONES: Input = tap(240, 654);
+const ZONES: Input = tap(240, 424);
 const NORMAL: Input = tap(240, 143);
 const REVERSE: Input = tap(240, 230);
 const FORWARD: Input = tap(240, 317);
@@ -77,12 +77,12 @@ fn keys_touch_and_reboot_share_the_same_choice_without_a_book() {
     let file = card.0.join("Sinopia/x4zones.txt");
     let mut panel = Panel::default();
     let mut reader = panel.open(&card.0);
-    // Home starts on Library. Offline settings have Light, Reading defaults and Tap zones.
+    // Home starts on Library. Tap zones follows Reading, Library, Dictionaries and Light.
     panel.press(&mut reader, &[NEXT, SELECT]);
     let before = panel.updates;
     panel.press(&mut reader, &[tap(240, 623), tap(240, 684), tap(456, 654)]);
     assert_eq!(panel.updates, before);
-    panel.press(&mut reader, &[NEXT, NEXT, SELECT]);
+    panel.press(&mut reader, &[NEXT, NEXT, NEXT, NEXT, SELECT]);
     let normal = panel.crc;
     panel.press(&mut reader, &[NEXT, BACK]);
     assert!(!file.exists());
@@ -191,4 +191,57 @@ fn changing_zones_preserves_passage_lookup_swipes_and_physical_keys() {
         assert_eq!(reader.app().session().displayed(), Some(anchor));
     }
     assert_eq!(reader.app().session().tools().totals().turns, turns + 4);
+}
+
+#[test]
+fn settings_before_first_open_persist_without_changing_the_reading_anchor() {
+    let card = card::Card::new();
+    fs::write(card.0.join("clock.epub"), card::EPUB).unwrap();
+    let mut panel = Panel::default();
+    let mut reader = panel.open(&card.0);
+    // Choose Compact list and turn off long-press lookup, then leave via
+    // the header. No book or network operation is required.
+    let dictionary = tap(230, 270);
+    let library = tap(220, 198);
+    let home = tap(65, 44);
+    panel.press(
+        &mut reader,
+        &[
+            SETTINGS,
+            library,
+            tap(240, 317),
+            dictionary,
+            tap(240, 230),
+            home,
+        ],
+    );
+    assert!(!card.0.join("Sinopia/last.id").exists());
+    assert_eq!(
+        fs::read_to_string(card.0.join("Sinopia/x4view.txt")).unwrap(),
+        "v1 compact card\n"
+    );
+    panel.press(&mut reader, &[SELECT, SELECT, NEXT]);
+    let anchor = reader.app().session().displayed().unwrap();
+    assert!(reader.step(&mut panel, Input::Sleep, &mut Offline).unwrap());
+    drop(reader);
+    let mut reader = panel.open(&card.0);
+    let hold = Input::Reader(Event::Touch(Gesture::Hold(110, 50)));
+    let count = panel.updates;
+    panel.press(&mut reader, &[hold]);
+    assert_eq!(count, panel.updates);
+    assert!(reader.reading());
+    panel.press(
+        &mut reader,
+        &[
+            Input::Home,
+            SETTINGS,
+            dictionary,
+            tap(240, 143),
+            home,
+            tap(240, 438),
+            hold,
+        ],
+    );
+    assert!(reader.app().session().tools().active());
+    assert_eq!(reader.app().session().displayed(), Some(anchor));
 }

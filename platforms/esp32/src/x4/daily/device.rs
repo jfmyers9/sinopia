@@ -10,6 +10,7 @@ use sinopia_core::{Input as Direction, touch::TapZones};
 use sinopia_storage::fat;
 use std::{fs, path::Path};
 
+mod list;
 mod zones;
 
 pub(super) fn load_zones(root: &Path) -> TapZones {
@@ -19,6 +20,12 @@ pub(super) fn load_zones(root: &Path) -> TapZones {
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
     Reading,
+    Library,
+    Layout(&'static str),
+    Dictionary,
+    Lookup(bool),
+    Device,
+    Install,
     Zones,
     Zone(TapZones),
     Light,
@@ -34,6 +41,9 @@ enum Item {
 }
 enum Page {
     Main,
+    Library,
+    Dictionary,
+    Device,
     Zones,
     Wifi,
     Tailnet,
@@ -44,17 +54,21 @@ pub(super) struct Panel {
     page: Page,
     rows: Vec<(Item, String)>,
     focus: usize,
+    active: Option<usize>,
+    battery: Option<u8>,
     note: Option<&'static str>,
 }
 
 impl Panel {
     fn new(page: Page) -> Result<Self> {
         let mut rows = Vec::new();
-        rows.try_reserve_exact(if matches!(page, Page::Main) { 7 } else { 6 })?;
+        rows.try_reserve_exact(if matches!(page, Page::Main) { 9 } else { 6 })?;
         Ok(Self {
             page,
             rows,
             focus: 0,
+            active: None,
+            battery: None,
             note: None,
         })
     }
@@ -65,14 +79,27 @@ impl Panel {
         self.rows.push((item, text));
         Ok(())
     }
+    fn choice(&mut self, item: Item, label: &str, active: bool) -> Result<()> {
+        if active {
+            self.focus = self.rows.len();
+            self.active = Some(self.focus);
+        }
+        self.add(item, label)
+    }
     fn focused(&self) -> Item {
         self.rows.get(self.focus).map_or(Item::Back, |row| row.0)
     }
     pub(super) fn draw(&self, frame: &mut Frame) -> Result<()> {
+        if matches!(self.page, Page::Main) {
+            return self.draw_list(frame);
+        }
         let mut s = Screen::new(
             frame,
             match self.page {
-                Page::Main => "Settings",
+                Page::Main => unreachable!(),
+                Page::Library => "Library layout",
+                Page::Device => "Device & USB",
+                Page::Dictionary => "Dictionaries",
                 Page::Zones => "Tap zones",
                 Page::Wifi => "Wi-Fi",
                 Page::Tailnet | Page::SignOut => "Tailscale",
@@ -82,21 +109,25 @@ impl Panel {
         )?;
         for (i, (item, title)) in self.rows.iter().enumerate() {
             match item {
-                Item::Zones => s.center(zones::CENTER, 28, title)?,
                 // Fit SSIDs up to 32 printable bytes even at maximum width.
                 Item::Network(_) => s.network(i, title, i == self.focus)?,
                 _ => s.button(Target::Row(i), title, i == self.focus)?,
             }
+            if self.active == Some(i) {
+                let y = 143 + 87 * i;
+                let ink = if i == self.focus { 255 } else { 0 };
+                for n in 0..21 {
+                    for d in 0..4 {
+                        s.frame
+                            .set_gray(411 + n, y + 6 - usize::abs_diff(n, 7) + d, ink);
+                    }
+                }
+            }
         }
-        let main = matches!(self.page, Page::Main);
         if let Some(note) = self.note {
-            s.center(if main { 778 } else { 655 }, 22, note)?;
+            s.center(655, 22, note)?;
         }
-        s.button(Target::Cancel, "Back", self.focus == self.rows.len())?;
-        if main {
-            zones::outline(frame, self.focused() == Item::Zones);
-        }
-        Ok(())
+        s.button(Target::Cancel, "Back", self.focus == self.rows.len())
     }
     fn input(&mut self, e: Event) -> Option<Item> {
         let count = self.rows.len();
@@ -111,13 +142,15 @@ impl Panel {
                 return None;
             }
             Event::Button(Button::Middle) => return Some(self.focused()),
+            Event::Touch(Gesture::Tap(x, y)) if matches!(self.page, Page::Main) => {
+                return self.list_tap(x, y);
+            }
             Event::Touch(Gesture::Tap(x, y)) if Target::Cancel.contains(x, y) => {
                 return Some(Item::Back);
             }
-            Event::Touch(Gesture::Tap(x, y)) => (0..count).find(|&i| match self.rows[i].0 {
-                Item::Zones => zones::contains(x, y),
-                _ => Target::Row(i).contains(x, y),
-            })?,
+            Event::Touch(Gesture::Tap(x, y)) => {
+                (0..count).find(|&i| Target::Row(i).contains(x, y))?
+            }
             _ => return None,
         };
         Some(self.rows[i].0)
@@ -192,23 +225,69 @@ impl Reader<'_> {
     ) -> Result<bool> {
         let mut menu = Panel::new(Page::Main)?;
         self.in_settings = true;
-        menu.add(Item::Light, "Frontlight & battery")?;
-        menu.add(Item::Reading, "Reading defaults")?;
+        menu.battery = self.battery.map(|(level, _)| level).filter(|&v| v <= 100);
+        menu.add(
+            Item::Reading,
+            super::appearance::defaults(self.root).page_label(),
+        )?;
+        menu.add(Item::Library, self.app.session.library_layout())?;
+        let dictionaries = match self.app.session().tools().dictionary_count() {
+            _ if !self.lookup => "Off",
+            Ok(0) => "None",
+            Ok(1) => "1 found",
+            Ok(2) => "2 found",
+            Ok(3) => "3 found",
+            Ok(_) => "4 found",
+            Err(_) => "Check card",
+        };
+        menu.add(Item::Dictionary, dictionaries)?;
+        menu.add(Item::Light, &alloc::format!("{}%", self.levels.0))?;
+        if host.usb().is_some() {
+            menu.add(Item::Device, "")?;
+        } else {
+            menu.add(Item::Zones, zones_label(self.zones))?;
+        }
         let catalog = host.has_catalog();
         if let Some(worker) = host.reviewer()
-            && worker.profile_device().is_some()
+            && let Some(device) = worker.profile_device()
         {
-            menu.add(Item::Networks, "Wi-Fi")?;
+            let networks = wifi::load(self.root, device).map(|saved| saved.names().count());
+            let count = match networks {
+                Ok(0) => "Set up".into(),
+                Ok(n) => alloc::format!("{n} saved"),
+                Err(_) => "Check card".into(),
+            };
+            menu.add(Item::Networks, &count)?;
             if worker.tailnet() {
-                menu.add(Item::Private, "Tailscale")?;
+                menu.add(
+                    Item::Private,
+                    match enabled(self.root, device) {
+                        Ok(true) => "On",
+                        Ok(false) => "Off",
+                        Err(_) => "Check card",
+                    },
+                )?;
             }
+            menu.add(Item::Account(false), "Manual")?;
             if catalog {
-                menu.add(Item::Account(true), "OPDS books")?;
+                menu.add(
+                    Item::Account(true),
+                    profile::catalog_status(self.root, device),
+                )?;
             }
-            menu.add(Item::Account(false), "KOReader Sync")?;
         }
-        menu.add(Item::Zones, "Tap zones")?;
         menu.note = note;
+        self.show(panel, host, View::Device(menu))
+    }
+
+    pub(super) fn device_menu(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+    ) -> Result<bool> {
+        let mut menu = Panel::new(Page::Device)?;
+        menu.add(Item::Zones, "Tap zones")?;
+        menu.add(Item::Install, "Install font via USB")?;
         self.show(panel, host, View::Device(menu))
     }
 
@@ -293,6 +372,42 @@ impl Reader<'_> {
         };
         match item {
             Item::Light => self.light_panel(panel, host),
+            Item::Library => {
+                let mut choices = Panel::new(Page::Library)?;
+                let current = self.app.session.library_layout();
+                for layout in ["Cover list", "Cover grid", "Compact list"] {
+                    choices.choice(Item::Layout(layout), layout, current == layout)?;
+                }
+                self.show(panel, host, View::Device(choices))
+            }
+            Item::Layout(layout) => {
+                if self
+                    .app
+                    .session
+                    .set_library_layout(layout, &mut self.app.frame)
+                    .is_err()
+                {
+                    menu.note = Some("Cannot save. Check SD card.");
+                    return self.redraw(panel);
+                }
+                self.preferences(panel, host, None)
+            }
+            Item::Dictionary => {
+                let mut choices = Panel::new(Page::Dictionary)?;
+                choices.choice(Item::Lookup(true), "Hold word to look up", self.lookup)?;
+                choices.choice(Item::Lookup(false), "Disable long press", !self.lookup)?;
+                self.show(panel, host, View::Device(choices))
+            }
+            Item::Lookup(value) => {
+                if value != self.lookup && save_lookup(self.root, value).is_err() {
+                    menu.note = Some("Cannot save. Check SD card.");
+                    return self.redraw(panel);
+                }
+                self.lookup = value;
+                self.preferences(panel, host, None)
+            }
+            Item::Device => self.device_menu(panel, host),
+            Item::Install => self.install_font(panel, host),
             Item::Zones => self.show(panel, host, View::Device(zones::menu(self.zones)?)),
             Item::Zone(choice) => {
                 if choice == self.zones && menu.note.is_none() && menu.focused() == item {
@@ -382,6 +497,7 @@ impl Reader<'_> {
             }
             Item::Back => match core::mem::replace(&mut menu.page, Page::Main) {
                 Page::Main => self.home(panel, host),
+                Page::Zones if host.usb().is_some() => self.device_menu(panel, host),
                 Page::SignOut => self.private(panel, host, None),
                 Page::Forget(form) => self.show(panel, host, View::Setup(form)),
                 Page::Wifi if self.resume_service.take().is_some() => self.close(panel, host),
@@ -547,4 +663,37 @@ impl Reader<'_> {
         form.set_network(name, saved.password(name).ok_or("missing saved network")?)?;
         self.start_request(panel, host, event, super::Check::Progress)
     }
+}
+
+fn zones_label(value: TapZones) -> &'static str {
+    match value {
+        TapZones::Normal => "Normal",
+        TapZones::Reversed => "Reversed",
+        TapZones::BothForward => "Both forward",
+    }
+}
+
+const LOOKUP: &str = "x4lookup.txt";
+fn decode_lookup(value: &str) -> Option<bool> {
+    match value {
+        "v1 on\n" => Some(true),
+        "v1 off\n" => Some(false),
+        _ => None,
+    }
+}
+
+pub(super) fn load_lookup(root: &Path) -> bool {
+    crate::x4::preference_path(root, LOOKUP, false)
+        .and_then(|p| fat::load(&p, decode_lookup))
+        .ok()
+        .flatten()
+        .unwrap_or(true)
+}
+
+fn save_lookup(root: &Path, enabled: bool) -> io::Result<()> {
+    fat::save(
+        &crate::x4::preference_path(root, LOOKUP, true)?,
+        if enabled { "v1 on\n" } else { "v1 off\n" },
+        decode_lookup,
+    )
 }

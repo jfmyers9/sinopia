@@ -353,7 +353,7 @@ fn keyboard_dispatch_preserves_turns_and_stops_at_cancel_or_failure() {
     let mut reader = Reader::open(&card.0, &mut board).unwrap();
     reader.start(&mut panel).unwrap();
     let tap = |x, y| Input::Reader(Event::Touch(Gesture::Tap(x, y)));
-    for action in [tap(128, 646), tap(240, 130)] {
+    for action in [tap(128, 646), tap(120, 180)] {
         reader.step(&mut panel, action, &mut board).unwrap();
     }
     assert!(reader.reading());

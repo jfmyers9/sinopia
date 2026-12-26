@@ -166,7 +166,7 @@ fn fill_form(reader: &mut Reader<'_>, panel: &mut Panel, host: &mut Script) {
     let mut press = |input| assert!(!reader.step(panel, input, host).unwrap());
     let fields: &[&str] = if wifi {
         press(tap(352, 660)); // Settings
-        press(tap(240, 317)); // Wi-Fi
+        press(tap(240, 506)); // Wi-Fi
         press(tap(240, 143)); // Add network
         &["1", "11111111"]
     } else {

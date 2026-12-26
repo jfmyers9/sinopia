@@ -10,7 +10,7 @@ use receive::{End, Receiver};
 use sinopia_device::typography::InstallError;
 
 pub(super) struct Panel {
-    draft: appearance::Editor,
+    draft: Option<appearance::Editor>,
     transfer: core::result::Result<Receiver, End>,
     sleep_selected: bool,
 }
@@ -77,6 +77,24 @@ impl Reader<'_> {
         else {
             return Err("Expected global settings".into());
         };
+        self.start_usb(panel, host, Some(draft))
+    }
+
+    pub(super) fn install_font(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+    ) -> Result<bool> {
+        self.start_usb(panel, host, None)
+    }
+
+    fn start_usb(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        draft: Option<appearance::Editor>,
+    ) -> Result<bool> {
+        let overlay = self.overlay.as_mut().ok_or("Missing USB destination")?;
         let transfer = Receiver::new().and_then(|receiver| {
             let port = host.usb().ok_or(End::Disconnected)?;
             if port.open().is_err() {
@@ -146,7 +164,10 @@ impl Reader<'_> {
         else {
             unreachable!()
         };
-        overlay.view = View::Appearance(usb.draft, false);
+        let Some(draft) = usb.draft else {
+            return self.device_menu(panel, host);
+        };
+        overlay.view = View::Appearance(draft, false);
         self.redraw(panel)
     }
 }

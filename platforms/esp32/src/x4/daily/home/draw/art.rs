@@ -13,7 +13,7 @@ impl Page<'_> {
             }
         }
         self.bar(48, 32, 3, 31, WHITE);
-        self.text(158, 46, 40, "Sinopia")?;
+        self.label(158, 46, 40, "Sinopia", BLACK)?;
         if let Some(level) = battery {
             self.text(371, 46, 23, &alloc::format!("{level}%"))?;
             self.outline(Rect(412, 36, 38, 20));

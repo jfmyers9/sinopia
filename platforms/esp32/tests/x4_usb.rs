@@ -84,7 +84,7 @@ const fn tap(x: u16, y: u16) -> Input {
 }
 const POLL: Input = Input::Reader(Event::Poll);
 const INSTALL: Input = tap(220, 628);
-const MENU: [Input; 2] = [tap(350, 650), tap(230, 230)];
+const MENU: [Input; 2] = [tap(350, 650), tap(240, 126)];
 const BACK: Input = Input::Reader(Event::Button(Button::HoldMiddle));
 const COMMANDS:&[u8]=b"SNP1 abcdef0123456789 HELLO\nSNP1 abcdef0123456789 BEGIN 32 00000000 New.ttf\nSNP1 abcdef0123456789 DATA 0 0001\n";
 
@@ -167,7 +167,7 @@ fn per_book_reset_never_arms_usb() {
     reader.start(&mut screen).unwrap();
     for event in [
         tap(128, 646),
-        tap(240, 130),
+        tap(120, 180),
         tap(240, 400),
         tap(240, 276),
         INSTALL,
@@ -177,4 +177,24 @@ fn per_book_reset_never_arms_usb() {
     }
     assert!(reader.reading());
     assert_eq!(host.closed, 0);
+}
+
+#[test]
+fn device_settings_start_usb_only_on_explicit_install_and_cancel_returns_there() {
+    let card = card::Card::new();
+    let mut host = HostPort::default();
+    let mut screen = Panel::default();
+    let mut reader = Reader::open(&card.0, &mut host).unwrap();
+    reader.start(&mut screen).unwrap();
+    for event in [MENU[0], tap(240, 424)] {
+        reader.step(&mut screen, event, &mut host).unwrap();
+        assert!(!host.active);
+    }
+    let device_screen = screen.pixels;
+    reader.step(&mut screen, tap(240, 230), &mut host).unwrap();
+    assert!(host.active && reader.usb_active());
+    reader.step(&mut screen, BACK, &mut host).unwrap();
+    assert_eq!(host.closed, 1);
+    assert!(!host.active && !reader.usb_active());
+    assert_eq!(screen.pixels, device_screen);
 }

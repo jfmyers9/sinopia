@@ -57,7 +57,7 @@ const fn tap(x: u16, y: u16) -> Input {
 
 const CATALOG: Input = tap(240, 766);
 const SETTINGS: Input = tap(346, 650);
-const NETWORKS: Input = tap(240, 317);
+const NETWORKS: Input = tap(240, 506);
 const FIRST_ROW: Input = tap(240, 143);
 const BACK_TO_MENU: Input = tap(240, 724);
 const TEST_WIFI: Input = tap(184, 710);
@@ -118,11 +118,11 @@ fn setup_network(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, 
         reader.step(panel, input, board).unwrap();
     }
     if server == "reader" {
-        for input in [tap(240, 404), FIRST_ROW, BACK_TO_MENU] {
+        for input in [tap(240, 578), FIRST_ROW, BACK_TO_MENU] {
             reader.step(panel, input, board).unwrap();
         }
     }
-    reader.step(panel, BACK_TO_MENU, board).unwrap();
+    reader.step(panel, tap(65, 44), board).unwrap();
     assert!(!reader.loading());
 }
 
@@ -170,7 +170,7 @@ fn check_epub(standard: bool, finish: Finish, server: &str) {
     let mut board = Board::open();
     let mut reader = Reader::open(&card.0, &mut board).unwrap();
     reader.start(&mut panel).unwrap();
-    for input in [tap(128, 646), tap(240, 130)] {
+    for input in [tap(128, 646), tap(120, 180)] {
         reader.step(&mut panel, input, &mut board).unwrap();
     }
     assert!(reader.reading());
@@ -282,9 +282,9 @@ fn check_epub(standard: bool, finish: Finish, server: &str) {
     }
     // Forget only the service, leaving the independently saved Wi-Fi usable.
     let sync_row = if cfg!(feature = "x4-tailnet") {
-        578
+        650
     } else {
-        491
+        578
     };
     for input in [
         resume,

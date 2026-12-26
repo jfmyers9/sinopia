@@ -248,6 +248,14 @@ fn load_account(
     }
 }
 
+pub(super) fn catalog_status(root: &Path, device: [u8; 6]) -> &'static str {
+    match load_account(root, Some(device), true) {
+        Ok(Some(_)) => "Saved",
+        Ok(None) => "Set up",
+        Err(_) => "Check card",
+    }
+}
+
 pub(super) fn restore(root: &Path, form: &mut Form, device: Option<[u8; 6]>) {
     form.can_save_passwords = device.is_some();
     match load_account(root, device, form.catalog) {

@@ -183,7 +183,7 @@ fn exercise(server: &str) {
     run.press([SELECT, NEXT, SELECT]);
     run.settle();
     let imported = run.panel.0;
-    run.press([SELECT, tap(128, 646), tap(240, 130), NEXT, PREVIOUS]);
+    run.press([SELECT, tap(128, 646), tap(120, 180), NEXT, PREVIOUS]);
     assert!(run.reader.reading());
     run.press(SYNC);
     run.press([STANDARD]); // Distinct standard sync and OPDS accounts.
