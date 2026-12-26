@@ -197,7 +197,7 @@ fn check_epub(standard: bool, finish: Finish, server: &str) {
         assert!(!network.windows(field.len()).any(|w| w == field.as_bytes()));
     }
     assert!(!card.0.join("Sinopia/x4sync.txt").exists());
-    reader.step(&mut panel, tap(240, 528), &mut board).unwrap();
+    reader.step(&mut panel, tap(240, 438), &mut board).unwrap();
     assert!(reader.reading());
     assert_eq!(panel.0, page);
     for input in SYNC {

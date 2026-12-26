@@ -22,10 +22,10 @@ fn touch_replay_uses_one_release_for_each_destination() {
         };
         for (x, y, expected) in [
             (240u16, 240u16, resume),
-            (240, 526, resume),
+            (240, 438, resume),
             (
                 240,
-                434,
+                558,
                 if current {
                     Action::Statistics
                 } else {
@@ -132,7 +132,7 @@ fn first_use_never_displays_stale_totals_or_a_placeholder_book() {
     empty.draw(&mut f, None, 0, 0, None).unwrap();
     let first = f.pixels().to_vec();
     assert_eq!(first.len(), 48_000);
-    assert_eq!(f.gray_at(29, 600), 0); // Library focus
+    assert_eq!(f.gray_at(29, 650), 0); // Library focus
     Home::new(true)
         .draw(
             &mut f,
@@ -143,8 +143,8 @@ fn first_use_never_displays_stale_totals_or_a_placeholder_book() {
         )
         .unwrap();
     assert!(f.pixels() != first);
-    assert_eq!(f.gray_at(29, 600), 255);
-    assert_eq!(f.gray_at(29, 500), 0);
+    assert_eq!(f.gray_at(29, 650), 255);
+    assert_eq!(f.gray_at(29, 435), 0);
     empty
         .draw(
             &mut f,
@@ -165,7 +165,7 @@ fn time_and_turns_are_independent_and_stay_in_their_columns() {
     let mut f = frame();
     home.draw(&mut f, Some("River"), 0, 0, None).unwrap();
     let initial = f.pixels().to_vec();
-    for (time, turns, region) in [(u64::MAX, 0, 126..290), (0, u64::MAX, 290..454)] {
+    for (time, turns, region) in [(u64::MAX, 0, 66..205), (0, u64::MAX, 238..370)] {
         home.draw(&mut f, Some("River"), time, turns, None).unwrap();
         let mut changed = false;
         for (i, (&new, &old)) in f.pixels().iter().zip(&initial).enumerate() {
@@ -174,7 +174,7 @@ fn time_and_turns_are_independent_and_stay_in_their_columns() {
                 continue;
             }
             changed = true;
-            assert!((394..440).contains(&(i / 60)));
+            assert!((534..582).contains(&(i / 60)));
             for bit in 0..8 {
                 if diff & (0x80 >> bit) != 0 {
                     assert!(region.contains(&(i % 60 * 8 + bit)));
@@ -204,7 +204,7 @@ fn long_unicode_titles_are_bounded_to_the_jacket_and_missing_metadata_is_safe() 
         for (i, (&new, &old)) in f.pixels().iter().zip(&original).enumerate() {
             if new != old {
                 assert!((150..270).contains(&(i / 60)));
-                assert!((8..55).contains(&(i % 60)));
+                assert!((25..57).contains(&(i % 60)));
             }
         }
     }
@@ -229,7 +229,7 @@ fn incompatible_frames_are_untouched() {
 }
 
 #[test]
-fn catalog_and_stats_keep_existing_key_order() {
+fn dock_keys_follow_the_visible_buttons() {
     for has_book in [true, false] {
         let mut home = Home::new(has_book).connected(true);
         let expected = if cfg!(feature = "catalog") {
@@ -243,19 +243,15 @@ fn catalog_and_stats_keep_existing_key_order() {
         }
         assert_eq!(home.input(SELECT), Action::Library);
         assert_eq!(home.input(NEXT), Action::Redraw);
-        assert_eq!(home.input(SELECT), Action::Settings);
         if cfg!(feature = "catalog") {
-            assert_eq!(home.input(NEXT), Action::Redraw);
             assert_eq!(home.input(SELECT), Action::Catalog);
+            assert_eq!(home.input(NEXT), Action::Redraw);
         }
+        assert_eq!(home.input(SELECT), Action::Settings);
         assert_eq!(home.input(NEXT), Action::None);
         assert_eq!(
-            home.input(SELECT),
-            if home.online {
-                Action::Catalog
-            } else {
-                Action::Settings
-            }
+            home.input(Event::Touch(Gesture::Tap(388, 714))),
+            Action::Settings
         );
         assert_eq!(
             home.input(Event::Touch(Gesture::Tap(388, 50))),

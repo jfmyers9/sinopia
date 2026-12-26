@@ -4,35 +4,88 @@ use super::{BLACK, JACKET, Page, Rect, WHITE};
 use std::io;
 
 impl Page<'_> {
-    pub(super) fn masthead(&mut self) -> io::Result<()> {
-        // Open book with a central fold and fanned pages.
-        for i in 0..26 {
-            let bend = (26 - i) * (26 - i) / 100;
-            for x in [166 - i, 167 + i] {
-                self.bar(x, 32 + bend, 1, 27, BLACK);
-                self.bar(x, 62 + bend, 1, 3, BLACK);
+    pub(super) fn masthead(&mut self, battery: Option<u8>) -> io::Result<()> {
+        for i in 0..22 {
+            let bend = (22 - i) * (22 - i) / 96;
+            for x in [49 - i, 50 + i] {
+                self.bar(x, 33 + bend, 1, 22, BLACK);
+                self.bar(x, 58 + bend, 1, 3, BLACK);
             }
         }
-        self.bar(165, 30, 3, 38, WHITE);
-        self.text(274, 49, 43, "Sinopia")?;
-        self.bar(24, 94, 432, 2, BLACK);
+        self.bar(48, 32, 3, 31, WHITE);
+        self.text(158, 46, 40, "Sinopia")?;
+        if let Some(level) = battery {
+            self.text(371, 46, 23, &alloc::format!("{level}%"))?;
+            self.outline(Rect(412, 36, 38, 20));
+            self.bar(450, 42, 4, 8, BLACK);
+            self.bar(416, 40, 30 * usize::from(level) / 100, 12, BLACK);
+        }
+        self.bar(24, 82, 432, 2, BLACK);
         Ok(())
     }
 
-    pub(super) fn tiles(&mut self) -> io::Result<()> {
-        for (x, y, w, h) in [(107, 623, 9, 30), (119, 619, 8, 34), (105, 656, 46, 3)] {
-            self.bar(x, y, w, h, BLACK);
+    pub(super) fn tiles(&mut self, online: bool) -> io::Result<()> {
+        let x = if online { 92 } else { 128 };
+        self.outline(Rect(x - 22, 669, 11, 34));
+        self.outline(Rect(x - 8, 665, 11, 38));
+        self.bar(x - 22, 692, 11, 2, BLACK);
+        for i in 0..34 {
+            self.bar(x + 7 + i / 4, 669 + i, 9, 1, BLACK);
         }
-        for i in 0..30 {
-            self.bar(131 + i / 4, 623 + i, 8, 1, BLACK);
+        self.text(x, 733, 25, "Library")?;
+        if online {
+            self.disk(240, 684, 21, BLACK);
+            self.disk(240, 684, 18, WHITE);
+            for i in 0..=19 {
+                let offset = 9 * (361 - i * i) / 361;
+                for y in [684 - i, 684 + i] {
+                    for left in [239 - offset, 239 + offset] {
+                        self.bar(left, y, 3, 1, BLACK);
+                    }
+                }
+            }
+            for y in [677, 690] {
+                self.bar(221, y, 39, 2, BLACK);
+            }
+            self.text(240, 733, 25, "Catalog")?;
         }
-        for (x, y) in [(343, 625), (362, 639), (348, 653)] {
-            self.bar(331, y - 1, 42, 3, BLACK);
-            self.disk(x, y, 6, BLACK);
-            self.disk(x, y, 3, WHITE);
+        let x = 480 - x;
+        for (dot, y) in [(x - 9, 670), (x + 10, 684), (x - 4, 698)] {
+            self.bar(x - 21, y - 1, 42, 3, BLACK);
+            self.disk(dot, y, 6, BLACK);
+            self.disk(dot, y, 3, WHITE);
         }
-        self.text(128, 690, 30, "Library")?;
-        self.text(352, 690, 30, "Settings")
+        self.text(x, 733, 25, "Settings")
+    }
+
+    // A small ink landscape in the same bounds as a real cover. No decoded
+    // bitmap or additional temporary surface is needed for missing artwork.
+    pub(super) fn fallback(&mut self) {
+        self.bar(32, 132, 144, 224, BLACK);
+        self.disk(105, 225, 42, WHITE);
+        for x in 0..144 {
+            let h = ridge(
+                x * 387 / 143 + 55,
+                &[0, 10, 6, 15, 22, 13, 31, 27, 16, 6, 9, 20, 12],
+            );
+            let y = 258 - h;
+            self.bar(32 + x, y, 1, 304 - y, BLACK);
+            for dy in 0..24 {
+                if (x + dy) % 5 == 0 {
+                    self.frame.set_gray(32 + x, y + dy, WHITE);
+                }
+            }
+        }
+        for x in [39, 167] {
+            self.bar(x, 140, 2, 208, WHITE);
+        }
+        for y in [140, 346] {
+            self.bar(39, y, 130, 2, WHITE);
+        }
+        for (x, y) in [(63, 176), (138, 184), (100, 162)] {
+            self.bar(x - 4, y, 9, 1, WHITE);
+            self.bar(x, y - 4, 1, 9, WHITE);
+        }
     }
 
     pub(super) fn arrow(&mut self, x: usize, y: usize) {
@@ -43,7 +96,7 @@ impl Page<'_> {
         }
     }
 
-    fn disk(&mut self, x: usize, y: usize, r: usize, color: u8) {
+    pub(super) fn disk(&mut self, x: usize, y: usize, r: usize, color: u8) {
         for row in y - r..=y + r {
             for col in x - r..=x + r {
                 if row.abs_diff(y).pow(2) + col.abs_diff(x).pow(2) <= r * r {

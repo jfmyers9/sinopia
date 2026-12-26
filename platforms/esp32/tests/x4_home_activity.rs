@@ -59,7 +59,7 @@ fn cycle(data: &[u8], has_ram: bool) -> u32 {
     assert_eq!(totals.turns, 1);
     for touch in [true, false] {
         if touch {
-            reader.step(&mut panel, tap(200, 432), &mut board).unwrap();
+            reader.step(&mut panel, tap(200, 558), &mut board).unwrap();
         } else {
             for key in [Button::Page(Page::Previous), Button::Middle] {
                 reader
@@ -79,7 +79,7 @@ fn cycle(data: &[u8], has_ram: bool) -> u32 {
         (after.active_ms, after.turns),
         (totals.active_ms, totals.turns)
     );
-    reader.step(&mut panel, tap(246, 520), &mut board).unwrap();
+    reader.step(&mut panel, tap(246, 438), &mut board).unwrap();
     assert!(reader.reading());
     assert_eq!(reader.app().session().displayed(), Some(anchor));
     assert_eq!(page, panel.0);

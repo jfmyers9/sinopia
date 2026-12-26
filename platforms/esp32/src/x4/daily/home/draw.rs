@@ -21,43 +21,50 @@ pub(super) fn paint(
     author: Option<&str>,
 ) -> io::Result<()> {
     // A single line of Mono1 text, shared by the jacket and all labels.
-    let width = if home.cover.is_some() { 248 } else { 368 };
+    let width = if home.has_book { 248 } else { 368 };
     let mut page = Page {
         frame,
         strip: Frame::with_format(width, 64, PixelFormat::Mono1, 2944).map_err(io::Error::other)?,
     };
     page.frame.clear();
-    page.masthead()?;
+    page.masthead(home.battery)?;
     if home.has_book {
         let title = clean_title(title)?;
         let author = clean_text(author.unwrap_or_default())?;
-        if let Some(cover) = &home.cover {
-            page.cover(cover, &title, &author)?;
-        } else {
-            page.jacket();
-            if author.is_empty() {
-                page.lines(&title, 249, 209, &[46, 38, 30], WHITE)?;
-            } else {
-                page.lines(&title, 249, 194, &[40, 34, 26], WHITE)?;
-                page.lines(&author, 249, 254, &[22], WHITE)?;
+        page.cover(home.cover.as_deref(), &title, &author)?;
+        if let Some((chapter, permille)) = home.progress {
+            if let Some(n) = chapter {
+                page.text(263, 325, 21, &format!("Chapter {}", n + 1))?;
             }
+            let value = usize::from(permille.min(1000));
+            let percent = if value == 1000 {
+                100
+            } else {
+                ((value + 5) / 10).min(99)
+            };
+            page.text(421, 325, 21, &format!("{percent}%"))?;
+            for x in (204..452).step_by(4) {
+                page.bar(x, 351, 2, 4, BLACK);
+            }
+            page.bar(204, 350, 248 * value / 1000, 6, BLACK);
         }
         page.totals(active_ms, turns)?;
-        page.text(216, 528, 32, "Continue reading")?;
-        page.arrow(376, 528);
+        page.text(216, 438, 29, "Continue reading")?;
+        page.arrow(376, 438);
     } else {
         page.jacket();
         page.label(249, 188, 31, "Welcome to", WHITE)?;
         page.label(249, 236, 48, "Sinopia", WHITE)?;
         page.text(240, 486, 30, "Open Library to begin")?;
     }
-    page.tiles()?;
-    if home.online {
-        page.text(240, 766, 26, "Browse OPDS books")?;
-    }
-    for (i, &(area, _)) in home.targets().iter().enumerate().skip(home.first()) {
+    page.tiles(home.online)?;
+    for (i, &(area, action)) in home.targets().iter().enumerate().skip(home.first()) {
         if i == home.focus {
             page.invert(area);
+        } else if action == super::Action::Statistics {
+            for top in [area.1, area.1 + area.3 - 2] {
+                page.bar(area.0, top, area.2, 2, BLACK);
+            }
         } else {
             page.outline(area);
         }
@@ -130,49 +137,67 @@ struct Page<'a> {
 }
 
 impl Page<'_> {
-    fn cover(&mut self, cover: &Frame, title: &str, author: &str) -> io::Result<()> {
+    fn cover(&mut self, cover: Option<&Frame>, title: &str, author: &str) -> io::Result<()> {
         // Preserve every supplied bit, even a white margin around a narrow
         // cover. Only the border and shadow are drawn outside the image.
         self.outline(Rect(30, 130, 148, 228));
         self.bar(178, 136, 4, 226, BLACK);
         self.bar(36, 358, 142, 4, BLACK);
-        for (dst, src) in self
-            .frame
-            .rows_mut()
-            .skip(132)
-            .zip(cover.pixels().chunks_exact(cover.stride()))
-        {
-            dst[4..22].copy_from_slice(src);
+        if let Some(cover) = cover {
+            for (dst, src) in self
+                .frame
+                .rows_mut()
+                .skip(132)
+                .zip(cover.pixels().chunks_exact(cover.stride()))
+            {
+                dst[4..22].copy_from_slice(src);
+            }
+        } else {
+            self.fallback();
         }
-        self.text(326, 144, 22, "Now reading")?;
-        self.bar(300, 168, 52, 2, BLACK);
-        let cy = if author.is_empty() { 252 } else { 231 };
-        self.lines(title, 326, cy, &[40, 34, 28], BLACK)?;
+        self.text(326, 134, 21, "NOW READING")?;
+        self.lines(title, 326, 211, &[40, 34, 28], BLACK)?;
         if !author.is_empty() {
-            self.lines(author, 326, 320, &[24, 22], BLACK)?;
+            self.lines(author, 326, 283, &[22], BLACK)?;
         }
         Ok(())
     }
 
     fn totals(&mut self, active_ms: u64, turns: u64) -> io::Result<()> {
-        for (i, h) in [10, 18, 26].into_iter().enumerate() {
-            self.bar(58 + i * 13, 431 - h, 9, h, BLACK);
+        let text = duration(active_ms);
+        self.disk(50, 558, 15, BLACK);
+        self.disk(50, 558, 12, WHITE);
+        self.bar(49, 549, 3, 11, BLACK);
+        for i in 0..6 {
+            self.bar(50 + i, 557 + i, 3, 3, BLACK);
         }
-        self.text(75, 452, 25, "Stats")?;
-        self.bar(124, 406, 2, 56, BLACK);
-        for (cx, value, name) in [
-            (208, duration(active_ms), "Reading time"),
-            (372, turns.to_string(), "Page turns"),
-        ] {
-            // Keep even saturated counters within one 160-pixel column.
-            let px = match value.len() {
-                0..=9 => 31,
-                10..=13 => 23,
-                14..=16 => 19,
-                _ => 15,
-            };
-            self.text(cx, 419, px, &value)?;
-            self.text(cx, 452, 21, name)?;
+        self.text(135, 558, if text.len() > 9 { 15 } else { 24 }, &text)?;
+        let text = turns.to_string();
+        for (i, h) in [10, 18, 26].into_iter().enumerate() {
+            self.bar(208 + i * 10, 571 - h, 6, h, BLACK);
+        }
+        let label = if turns == 1 {
+            "1 turn".into()
+        } else if text.len() <= 6 {
+            format!("{text} turns")
+        } else {
+            text
+        };
+        self.text(
+            303,
+            558,
+            match label.len() {
+                0..=10 => 23,
+                11..=14 => 18,
+                _ => 11,
+            },
+            &label,
+        )?;
+        self.text(402, 558, 22, "Stats")?;
+        for i in 0..9 {
+            for y in [558 - i, 558 + i] {
+                self.bar(448 - i, y, 3, 3, BLACK);
+            }
         }
         Ok(())
     }

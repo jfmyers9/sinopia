@@ -199,7 +199,7 @@ fn exercise(server: &str) {
     run.settle();
     let feed = run.panel.0;
     assert_ne!(feed, initial_feed);
-    run.press([BACK, tap(240, 528)]);
+    run.press([BACK, tap(240, 438)]);
     run.check_page(&saved);
     let mut duplicate = None;
     let cycles = if cfg!(debug_assertions) { 2 } else { 8 };
@@ -217,7 +217,7 @@ fn exercise(server: &str) {
         run.download(feed);
         run.press([BACK]);
         run.idle();
-        run.press([tap(240, 528)]);
+        run.press([tap(240, 438)]);
         run.check_page(&saved);
 
         // Exhaust exactly the bounded staging slots. The acquisition must
@@ -234,7 +234,7 @@ fn exercise(server: &str) {
             assert_eq!(fs::read(slot(i)).unwrap(), b"prior");
             fs::remove_file(slot(i)).unwrap();
         }
-        run.press([Input::Home, tap(240, 528)]);
+        run.press([Input::Home, tap(240, 438)]);
         run.check_page(&saved);
         run.download(feed);
         run.settle();
@@ -242,7 +242,7 @@ fn exercise(server: &str) {
         assert_ne!(run.panel.0, failed);
         assert_ne!(run.panel.0, imported);
         assert_eq!(run.panel.0, *duplicate.get_or_insert(run.panel.0));
-        run.press([SELECT, tap(240, 528)]);
+        run.press([SELECT, tap(240, 438)]);
         run.check_page(&saved);
 
         if cycle % 2 == 0 {

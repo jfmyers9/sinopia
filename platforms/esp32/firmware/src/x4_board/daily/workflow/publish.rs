@@ -98,7 +98,7 @@ impl<'a> Session<'a> {
 
     fn configure(&mut self, account: &str, standard: bool, server: &str) {
         setup_network(&mut self.reader, &mut self.panel, &mut self.board, server);
-        self.press([tap(240, 528)]);
+        self.press([tap(240, 438)]);
         self.press(SYNC);
         if standard {
             self.press([STANDARD]);

@@ -316,7 +316,7 @@ fn run(exits: &[Exit]) {
         } else if exit == Exit::Wifi {
             assert!(host.wifi_form.is_none());
             assert!(!card.0.join("Sinopia/x4wifi.txt").exists());
-            for input in [Action::Home, tap(240, 528)] {
+            for input in [Action::Home, tap(240, 438)] {
                 assert!(!reader.step(&mut panel, input, &mut host).unwrap());
             }
         } else {

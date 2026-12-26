@@ -182,7 +182,11 @@ impl<'a> Reader<'a> {
         // first shelf refresh until the reader explicitly chooses Library.
         let overlay = if app.state == State::ColdShelf {
             Some(Overlay {
-                view: View::Home(home::Home::new(false).connected(host.has_catalog())),
+                view: View::Home(
+                    home::Home::new(false)
+                        .connected(host.has_catalog())
+                        .status(battery, None),
+                ),
                 frame: frame(host)?,
                 from_home: true,
             })
@@ -455,6 +459,7 @@ impl<'a> Reader<'a> {
             View::Home(
                 home::Home::new(has_book)
                     .connected(host.has_catalog())
+                    .status(self.battery, has_book.then(|| self.app.session().reader()))
                     .with_cover(cover),
             ),
         )

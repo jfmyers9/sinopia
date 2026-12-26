@@ -29,20 +29,20 @@ impl Rect {
     }
 }
 
-const JACKET: Rect = Rect(24, 108, 432, 272);
+const JACKET: Rect = Rect(24, 96, 432, 288);
 const TARGETS: [(Rect, Action); 4] = [
-    (Rect(24, 392, 432, 84), Action::Statistics),
-    (Rect(24, 488, 432, 80), Action::Continue),
-    (Rect(24, 592, 208, 136), Action::Library),
-    (Rect(248, 592, 208, 136), Action::Settings),
+    (Rect(24, 510, 432, 96), Action::Statistics),
+    (Rect(24, 396, 432, 84), Action::Continue),
+    (Rect(24, 638, 208, 136), Action::Library),
+    (Rect(248, 638, 208, 136), Action::Settings),
 ];
 
 const ONLINE: [(Rect, Action); 5] = [
     TARGETS[0],
     TARGETS[1],
-    TARGETS[2],
-    TARGETS[3],
-    (Rect(24, 738, 432, 56), Action::Catalog),
+    (Rect(24, 638, 136, 136), Action::Library),
+    (Rect(172, 638, 136, 136), Action::Catalog),
+    (Rect(320, 638, 136, 136), Action::Settings),
 ];
 
 pub(super) struct Home {
@@ -50,6 +50,8 @@ pub(super) struct Home {
     has_book: bool,
     cover: Option<alloc::rc::Rc<Frame>>,
     focus: usize,
+    battery: Option<u8>,
+    progress: Option<(Option<usize>, u16)>,
 }
 
 impl Home {
@@ -58,9 +60,23 @@ impl Home {
             online: false,
             has_book,
             cover: None,
+            battery: None,
+            progress: None,
             // Previous from Continue reaches Stats. Next still opens Library.
             focus: if has_book { 1 } else { 2 },
         }
+    }
+
+    pub(super) fn status(
+        mut self,
+        battery: Option<(u8, bool)>,
+        reader: Option<&sinopia_core::TextReader<'_>>,
+    ) -> Self {
+        self.battery = battery
+            .map(|(level, _)| level)
+            .filter(|&level| level <= 100);
+        self.progress = reader.map(|book| (book.chapter_index(), book.progress().book_permille));
+        self
     }
 
     pub(super) fn with_cover(mut self, cover: Option<alloc::rc::Rc<Frame>>) -> Self {

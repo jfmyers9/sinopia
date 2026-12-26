@@ -163,7 +163,7 @@ fn changing_zones_preserves_passage_lookup_swipes_and_physical_keys() {
     let anchor = session.displayed().unwrap();
     assert!(session.reader().page_text().starts_with("The Green Buoy"));
     let turns = session.tools().totals().turns;
-    let resume = tap(240, 520);
+    let resume = tap(240, 438);
     panel.press(
         &mut reader,
         &[Input::Home, SETTINGS, ZONES, REVERSE, BACK, BACK, resume],
