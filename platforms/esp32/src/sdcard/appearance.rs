@@ -24,6 +24,17 @@ pub(crate) struct Preferences {
     pub settings: TypeSettings,
     pub justified: bool,
     pub layout: LayoutOptions,
+    pub quiet: bool,
+}
+
+impl Preferences {
+    pub(crate) fn page_label(&self) -> &'static str {
+        if self.quiet {
+            "Quiet page"
+        } else {
+            "Book page"
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -44,6 +55,7 @@ enum Field {
     Gap,
     Alignment,
     Secondary,
+    PageMode,
     Left,
     Right,
     Top,
@@ -76,7 +88,9 @@ const ADVANCED: [(Field, usize); 8] = [
     (Weight, 400),
     (Hyphens, 448),
 ];
-const SWITCH: usize = 128;
+const MODE: usize = 78;
+const MODE_WIDTH: usize = 176;
+const SWITCH: usize = 136;
 const BACK: usize = 54;
 const APPLY: usize = 496;
 const CANCEL: usize = 544;
@@ -155,16 +169,17 @@ impl Editor {
             }
             Event::Button(Button::Middle) => Action::Apply(self.draft),
             Event::Button(Button::Tools) => {
-                // Keep five chords to USB / book reset. The next chord
-                // advances to the first field of the other page.
+                // Keep five chords to USB / book reset. Then cycle through
+                // the page mode and into the advanced fields.
                 let mut rows = self.rows().iter();
                 rows.find(|&&(field, _)| field == self.focus);
                 self.focus = match rows.next() {
                     Some(&(field, _)) => field,
                     None if self.focus == ClearLayout => Size,
                     None if self.advanced() => ClearLayout,
+                    None if self.focus == PageMode => Left,
                     None if self.focus != Secondary && (self.book || self.usb) => Secondary,
-                    None => Left,
+                    None => PageMode,
                 };
                 Action::Redraw
             }
@@ -182,6 +197,12 @@ impl Editor {
                 }
                 if hit(CANCEL) {
                     return Action::Cancel;
+                }
+                if !self.advanced() && hit(MODE) {
+                    if x < LEFT + MODE_WIDTH || x >= RIGHT - MODE_WIDTH {
+                        return self.adjust(PageMode, x >= RIGHT - MODE_WIDTH, catalog);
+                    }
+                    return Action::None;
                 }
                 if hit(if self.advanced() { BACK } else { SWITCH }) {
                     self.focus = if self.advanced() { Size } else { Left };
@@ -232,6 +253,7 @@ impl Editor {
             Margin => style.margin = step(style.margin, 0, MAX_MARGIN),
             Gap => style.line_gap = step(style.line_gap, 0, MAX_GAP),
             Alignment => self.draft.justified = !self.draft.justified,
+            PageMode => self.draft.quiet = right,
             Left | Right | Top | Bottom => {
                 let edge = match field {
                     Left => &mut layout.left,

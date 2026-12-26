@@ -17,6 +17,7 @@ impl Preferences {
             settings: session.screen().settings(),
             justified: session.reader().justified(),
             layout: session.reader().layout_options(),
+            quiet: !session.reading_footer,
         }
     }
 }
@@ -99,7 +100,7 @@ impl Session<'_> {
         {
             return Err("Cannot keep the current passage".into());
         }
-        render_screen_with_footer(&mut next, frame, self.reading_footer, self.battery)?;
+        render_screen_with_footer(&mut next, frame, !prefs.quiet, self.battery)?;
         let body = frame
             .height()
             .saturating_sub(usize::from(self.bottom_inset));
@@ -111,6 +112,7 @@ impl Session<'_> {
         }
         commit(frame)?;
         self.screen = next;
+        self.reading_footer = !prefs.quiet;
         Ok(())
     }
 }

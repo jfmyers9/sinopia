@@ -46,12 +46,14 @@ pub(crate) fn draw(
         row.fill(PAPER);
     }
 
-    // Progress bar: 1 px track with a crisp 3 px filled segment.
+    // Distinguish the solid read portion from the stippled track on Mono1.
     let permille = usize::from(progress.book_permille.min(1000));
-    fill(frame, LEFT, BAR_Y, BAR_WIDTH, 1, INK);
+    for x in (LEFT..RIGHT).step_by(5) {
+        fill(frame, x, BAR_Y - 1, 2, 4, INK);
+    }
     if permille > 0 {
         let extent = ((BAR_WIDTH * permille + 500) / 1000).clamp(2, BAR_WIDTH);
-        fill(frame, LEFT, BAR_Y - 1, extent, 3, INK);
+        fill(frame, LEFT, BAR_Y - 1, extent, 4, INK);
     }
 
     // Left: chapter page count (exact once chapter pagination completes).
@@ -75,8 +77,17 @@ pub(crate) fn draw(
         && level <= 100
     {
         let label = format!("{level}%");
-        let text_w = stamp(frame, &mut strip, RIGHT, TEXT_Y, 19, &label, Align::Right)?;
-        let bx = RIGHT.saturating_sub(text_w + 8 + 24);
+        let bx = RIGHT - 24;
+        let label_end = bx - if charging { 19 } else { 8 };
+        stamp(
+            frame,
+            &mut strip,
+            label_end,
+            TEXT_Y,
+            19,
+            &label,
+            Align::Right,
+        )?;
         draw_battery(frame, bx, TEXT_Y - 8, level, charging);
     }
     Ok(())
@@ -219,10 +230,11 @@ mod tests {
         draw(&mut f, p, None).unwrap();
         assert_eq!(f.pixels().as_ptr(), ptr);
         assert!(!has_ink(&f, 0, 480, 0, TOP));
-        // Track spans full bar; fill stops near 42%.
+        // Track spans the full bar in 2px dashes. Fill stops near 42%.
         assert_eq!(f.gray_at(LEFT + 100, BAR_Y - 1), INK);
+        assert_eq!(f.gray_at(LEFT + 102, BAR_Y - 1), INK);
         assert_eq!(f.gray_at(RIGHT - 10, BAR_Y - 1), PAPER);
-        assert_eq!(f.gray_at(RIGHT - 10, BAR_Y), INK);
+        assert_eq!(f.gray_at(RIGHT - 12, BAR_Y), INK);
         // Page count on left, percent in center, empty right without battery.
         assert!(has_ink(&f, LEFT, 120, 766, 794));
         assert!(has_ink(&f, 200, 280, 766, 794));

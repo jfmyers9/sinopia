@@ -123,8 +123,7 @@ impl<'a> App<'a> {
         battery: Option<(u8, bool)>,
         labels: fn() -> TypeLabels<'static>,
     ) -> Result<Self> {
-        let session =
-            Session::mounted_with_footer(root, &frame, bottom_inset, true, battery, labels)?;
+        let session = Session::mounted_with_footer(root, &frame, bottom_inset, battery, labels)?;
         Self::from_session(session, frame)
     }
 

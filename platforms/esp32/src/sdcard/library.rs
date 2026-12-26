@@ -662,11 +662,11 @@ impl Session<'_> {
                 match open_epub(path, frame, card, self.bottom_inset, |id| {
                     book.id == Some(id)
                 }) {
-                    Ok(Some(mut screen)) => {
+                    Ok(Some(mut opened)) => {
                         render_screen_with_footer(
-                            &mut screen,
+                            &mut opened.screen,
                             frame,
-                            self.reading_footer,
+                            opened.footer,
                             self.battery,
                         )?;
                         display.present(frame)?;
@@ -677,7 +677,8 @@ impl Session<'_> {
                         // The new book is now visible. Never replay a failed
                         // save from the old selection against its successor.
                         self.pending = Default::default();
-                        self.screen = screen;
+                        self.screen = opened.screen;
+                        self.reading_footer = opened.footer;
                         self.policy = Default::default();
                         self.tools = card_tools(root);
                         self.presented();

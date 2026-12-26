@@ -24,7 +24,7 @@ impl Session<'_> {
         let Some((path, _)) = index::local(root, id) else {
             return Ok(false);
         };
-        let Ok(Some(mut screen)) =
+        let Ok(Some(super::super::OpenedBook { mut screen, footer })) =
             open_epub(&path, frame, card, self.bottom_inset, |actual| actual == id)
         else {
             return Ok(false);
@@ -41,7 +41,7 @@ impl Session<'_> {
         } else if self.pending.position.is_some() || self.pending.settings.is_some() {
             self.checkpoint()?;
         }
-        if render_screen_with_footer(&mut screen, frame, self.reading_footer, battery).is_err() {
+        if render_screen_with_footer(&mut screen, frame, footer, battery).is_err() {
             return Ok(false);
         }
         panel.present(frame)?;
@@ -53,6 +53,7 @@ impl Session<'_> {
             self.pending = Default::default();
         }
         self.screen = screen;
+        self.reading_footer = footer;
         self.tools = card_tools(root);
         self.policy = Default::default();
         self.presented();

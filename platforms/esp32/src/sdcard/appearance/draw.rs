@@ -1,6 +1,6 @@
 use super::{
-    APPLY, BACK, CANCEL, Editor, Field::*, HALF, LEFT, RIGHT, SECONDARY, STEP, SWITCH, TextStyle,
-    TypeCatalog,
+    APPLY, BACK, CANCEL, Editor, Field::*, HALF, LEFT, MODE, MODE_WIDTH, RIGHT, SECONDARY, STEP,
+    SWITCH, TextStyle, TypeCatalog,
 };
 use crate::x4::UI_FONT;
 use alloc::format;
@@ -33,7 +33,23 @@ impl Editor {
             } else {
                 "Reading defaults"
             };
-            page.label(240, 54, 40, title)?;
+            page.label(240, 28, 34, title)?;
+            for (x, quiet, label) in [
+                (LEFT, false, "Book page"),
+                (RIGHT - MODE_WIDTH, true, "Quiet page"),
+            ] {
+                page.label(x + MODE_WIDTH / 2, MODE, 26, label)?;
+                page.button(x, MODE_WIDTH, MODE, self.draft.quiet == quiet);
+            }
+            // The filled choice is always current. A second outline marks
+            // keyboard focus without inverting the unselected option.
+            if self.focus == PageMode {
+                for y in [MODE - HALF - 6, MODE + HALF + 4] {
+                    for row in page.frame.rows_mut().skip(y).take(2) {
+                        row[LEFT / 8..RIGHT / 8].fill(0);
+                    }
+                }
+            }
             page.label(240, SWITCH, 28, "Advanced layout  ›")?;
             page.button(LEFT, RIGHT - LEFT, SWITCH, false);
         }
@@ -67,7 +83,7 @@ impl Editor {
                 Weight => "Regular".into(),
                 Hyphens if layout.hyphenate => "Hyphens on".into(),
                 Hyphens => "Hyphens off".into(),
-                Secondary | ClearLayout => unreachable!(),
+                PageMode | Secondary | ClearLayout => unreachable!(),
             };
             // Leave a gutter between three-digit spacing and both step keys.
             let size = if value.len() >= 14 { 21 } else { 25 };

@@ -50,6 +50,60 @@ fn tap(x: u16, y: u16) -> Input {
 }
 
 #[test]
+fn quiet_hides_only_the_footer_and_restores_edge_taps_across_wake() {
+    let card = card::Card::new();
+    fs::write(card.0.join("book.epub"), card::EPUB).unwrap();
+    let mut gauge = Gauge::default();
+    let mut panel = Panel::default();
+    let mut reader = Reader::open(&card.0, &mut gauge).unwrap();
+    reader.start(&mut panel).unwrap();
+    let select = Input::Reader(Event::Button(Button::Middle));
+    let edit = tap(240, 276);
+    let quiet = tap(336, 78);
+    let edge = tap(450, 775);
+    for input in [select, select, tap(450, 400)] {
+        reader.step(&mut panel, input, &mut gauge).unwrap();
+    }
+    assert!(reader.reading());
+    let anchor = reader.app().session().displayed().unwrap();
+    let (body, original) = (panel.body, panel.page);
+    assert!(!reader.is_page_turn(edge));
+    for input in [select, edit, quiet, tap(240, 544)] {
+        reader.step(&mut panel, input, &mut gauge).unwrap();
+    }
+    assert_eq!(panel.page, original);
+    assert!(!card.0.join("Sinopia/appearance").exists());
+    for input in [select, edit, quiet, tap(240, 496)] {
+        reader.step(&mut panel, input, &mut gauge).unwrap();
+    }
+    assert!(reader.reading());
+    assert!(reader.is_page_turn(edge));
+    assert_eq!(reader.app().session().displayed(), Some(anchor));
+    assert_eq!(reader.app().session().tools().totals().turns, 1);
+    assert_eq!(panel.body, body);
+    assert_ne!(panel.page, original);
+    let quiet_page = panel.page;
+    assert!(reader.step(&mut panel, Input::Sleep, &mut gauge).unwrap());
+    drop(reader);
+    let mut reader = Reader::open(&card.0, &mut gauge).unwrap();
+    reader.start(&mut panel).unwrap();
+    assert_eq!(panel.page, quiet_page);
+    assert_eq!(reader.app().session().displayed(), Some(anchor));
+    assert!(reader.is_page_turn(edge));
+    for input in [Input::Settings, tap(350, 560)] {
+        reader.step(&mut panel, input, &mut gauge).unwrap();
+    }
+    assert_eq!(panel.page, quiet_page);
+    reader.step(&mut panel, edge, &mut gauge).unwrap();
+    assert_eq!(reader.app().session().tools().totals().turns, 2);
+    for input in [select, edit, tap(240, 628)] {
+        reader.step(&mut panel, input, &mut gauge).unwrap();
+    }
+    assert!(reader.reading());
+    assert!(!reader.is_page_turn(edge));
+}
+
+#[test]
 fn gauge_updates_on_turn_and_settings_without_extra_paints_or_saves() {
     let card = card::Card::new();
     fs::write(card.0.join("book.epub"), card::EPUB).unwrap();
