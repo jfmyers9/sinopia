@@ -450,6 +450,35 @@ fn version_one_migrates_only_on_apply_and_survives_a_torn_upgrade() {
 }
 
 #[test]
+fn old_v2_records_retain_their_flags_and_default_to_book_page() {
+    let card = Card::new();
+    let fonts = Fonts(FONT);
+    let dir = card.0.join("Sinopia/appearance");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("global.txt");
+    let face = typography::face_id(&fonts, 0).unwrap();
+    // A pre-Quiet v2 record with justification, bold and hyphenation.
+    let fields = format!("2 global {face:016x}1c1507ffffffff00007");
+    let old = format!("{fields} {:08x}\n", crc32fast::hash(fields.as_bytes()));
+    fs::write(&path, &old).unwrap();
+    let mut expected = sample(0);
+    expected.layout.bold = true;
+    expected.layout.hyphenate = true;
+    let get = || load(&card.0, Some(id()), &fonts, default_settings());
+    assert_eq!(get(), expected);
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
+    let quiet = Preferences {
+        quiet: true,
+        ..expected
+    };
+    store(&card.0, None, &fonts, quiet).unwrap();
+    assert_eq!(get(), quiet);
+    assert_eq!(fs::read_to_string(path.with_extension("bak")).unwrap(), old);
+    fs::write(&path, "interrupted").unwrap();
+    assert_eq!(get(), expected);
+}
+
+#[test]
 fn keys_and_taps_edit_the_same_advanced_draft_in_both_scopes() {
     let fonts = Fonts(FONT);
     for book in [true, false] {

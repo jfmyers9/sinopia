@@ -41,8 +41,8 @@ const ADVANCED: Input = tap(240, 128);
 const BOOK: Input = tap(240, 276);
 const APPLY: Input = tap(240, 496);
 const CANCEL: Input = tap(240, 544);
-const SETTINGS: Input = tap(346, 650);
-const DEFAULTS: Input = tap(240, 230);
+const SETTINGS: Input = tap(388, 714);
+const DEFAULTS: Input = tap(240, 126);
 
 const fn tap(x: u16, y: u16) -> Input {
     Input::Reader(Event::Touch(Gesture::Tap(x, y)))
@@ -177,7 +177,7 @@ fn advanced_defaults_override_and_reset_survive_cold_wake_at_the_same_byte() {
             tap(370, 352),
             APPLY,
             Input::Home,
-            tap(240, 520),
+            tap(240, 432),
         ],
     );
     check(&reader, anchor, custom);

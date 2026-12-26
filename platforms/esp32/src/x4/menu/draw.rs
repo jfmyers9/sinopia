@@ -1,4 +1,4 @@
-use super::{Action, DISMISS, Target, UI_FONT};
+use super::{Action, DISMISS, Target};
 use sinopia_core::{Frame, PixelFormat, TextReader, TextStyle, View};
 use std::io;
 
@@ -63,17 +63,17 @@ impl Page<'_> {
                 self.text(x + 49, cy, 30, "Home")?;
                 return Ok(());
             }
-            Action::Marks => return self.text(x + 13, cy, 25, "Bookmarks"),
-            Action::Contents => return self.text(x + 27, cy, 31, "Contents"),
+            Action::Marks => return self.text(x + 14, cy, 24, "Bookmarks"),
+            Action::Contents => return self.text(x + 31, cy, 27, "Contents"),
             Action::Sync => {
-                return self.text(x + 12, cy, 24, "KOReader Sync");
+                return self.text(x + 12, cy, 23, "KOReader Sync");
             }
             Action::Library => {
                 self.books(cx, cy);
                 "Library"
             }
             Action::Typography => {
-                self.text(cx - 25, cy, 41, "Aa")?;
+                self.text(cx - 25, cy, 39, "Aa")?;
                 "Text & layout"
             }
             Action::Tools => {
@@ -86,18 +86,18 @@ impl Page<'_> {
             }
             Action::Sleep | Action::Close => {
                 return if action == Action::Sleep {
-                    self.disk(x + 58, cy, 17, BLACK);
-                    self.disk(x + 66, cy - 7, 16, WHITE);
-                    self.text(x + 92, cy, 32, "Sleep")
+                    self.disk(x + 50, cy, 17, BLACK);
+                    self.disk(x + 58, cy - 7, 16, WHITE);
+                    self.text(x + 83, cy, 30, "Sleep")
                 } else {
-                    self.text(x + 32, cy, 32, "Resume")?;
-                    self.arrow(x + 163, cy, true);
+                    self.text(x + 25, cy, 30, "Resume")?;
+                    self.arrow(x + 168, cy, true);
                     Ok(())
                 };
             }
             Action::None | Action::Redraw => unreachable!(),
         };
-        self.text(x + 94, cy, 34, title)?;
+        self.text(x + 94, cy, 31, title)?;
         self.chevron(x + width - 22, cy, true);
         // A rule in the gutter stays visible with either neighbor selected.
         if action != Action::Light {
@@ -183,8 +183,8 @@ impl Page<'_> {
             margin: 2,
             line_gap: 0,
         };
-        let reader =
-            TextReader::new(text, UI_FONT, &self.strip, style).map_err(io::Error::other)?;
+        let reader = TextReader::new(text, sinopia_fonts::SANS, &self.strip, style)
+            .map_err(io::Error::other)?;
         if reader.page_text() != text {
             return Err(io::Error::other("Reading menu label overflow"));
         }

@@ -1,7 +1,6 @@
 //! Compact portrait reading status bar: book progress bar, chapter page count,
 //! whole-book percentage, and optional battery gauge. Drawn inside the bottom
 //! inset reserved by TextReader so body lines never collide with it.
-use crate::x4::UI_FONT;
 use alloc::format;
 use sinopia_core::{Frame, PixelFormat, ReadingProgress, TextError, TextReader, TextStyle, View};
 
@@ -142,7 +141,7 @@ fn stamp(
         margin: 2,
         line_gap: 28,
     };
-    let reader = TextReader::new(text, UI_FONT, strip, style)?;
+    let reader = TextReader::new(text, sinopia_fonts::SANS, strip, style)?;
     if !reader.is_last() {
         return Err(TextError::PageTooSmall);
     }
