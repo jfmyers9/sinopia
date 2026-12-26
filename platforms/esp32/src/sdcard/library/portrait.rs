@@ -145,7 +145,7 @@ impl Layout {
         let h = 560 * cols / self.size();
         Slot {
             x: 12 + i % cols * w,
-            y: 132 + i / cols * h,
+            y: 130 + i / cols * h,
             w,
             h,
         }

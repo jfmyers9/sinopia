@@ -105,18 +105,22 @@ impl Session<'_> {
         let mut pref = *self
             .library_view
             .get_or_insert_with(|| Preference::load(card.root));
+        if pref.layout == layout && self.browser.as_ref().is_none_or(|b| b.layout == layout) {
+            return Ok(());
+        }
+        pref.layout = layout;
         if let Some(browser) = &mut self.browser {
             if (frame.width(), frame.height()) != (480, 800) {
                 return Err(io::ErrorKind::InvalidInput.into());
             }
-            // A suspended Book actions panel owns a row in the old window.
-            // Close it before changing that window, without activating it.
             let current = Current {
                 path: self.path.as_deref(),
                 id: self.screen.reader().book_id(),
                 progress: self.screen.reader().progress().book_permille,
             };
-            browser.change_layout(layout, card, current)?;
+            browser.change_layout(layout, card, current, || pref.save(card.root))?;
+            // A suspended Book actions panel owns a row in the old window.
+            // Close it without activating the stale selection.
             browser.views.close();
             if let Some(shelf) = &mut browser.shelf {
                 browser
@@ -131,9 +135,9 @@ impl Session<'_> {
             browser
                 .render_portrait(frame, &labels, None)
                 .map_err(io::Error::other)?;
+        } else {
+            pref.save(card.root)?;
         }
-        pref.layout = layout;
-        pref.save(card.root)?;
         self.library_view = Some(pref);
         Ok(())
     }
