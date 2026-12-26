@@ -14,13 +14,12 @@ use zune_jpeg::{
 
 /// One absolute path from the visible shelf. Finish discovery and close
 /// the file before allocating any codec buffers.
-#[allow(dead_code)]
 pub(crate) fn thumbnail(path: &Path) -> Option<Frame> {
-    decode(&from_path(path, None).ok()?).ok()
+    decode(&from_path(path).ok()?).ok()
 }
 
 #[inline(never)]
-fn from_path(path: &Path, expected: Option<BookId>) -> Art<Vec<u8>> {
+fn from_path(path: &Path) -> Art<Vec<u8>> {
     if !path.is_absolute() {
         return Err("read");
     }
@@ -33,9 +32,6 @@ fn from_path(path: &Path, expected: Option<BookId>) -> Art<Vec<u8>> {
     headroom(1024 * 1024)?;
     let source = ReadSeekReader::new(File::open(path).map_err(|_| "read")?);
     let book = Publication::with_limits(source, Limits::embedded().epub).map_err(|_| "read")?;
-    if expected.is_some_and(|id| id != book.book_id()) {
-        return Err("read");
-    }
     book.cover_image(MAX_IMAGE)
 }
 
@@ -70,7 +66,7 @@ impl Cache {
         if self.key != Some(key) {
             self.thumbnail = None;
             self.key = None;
-            match load(reader, path, available) {
+            match load(reader, available) {
                 Ok(cover) => self.thumbnail = Some(Rc::new(cover)),
                 Err(code) => {
                     // Fixed codes only. Never include a filename, a local
@@ -89,16 +85,16 @@ impl Cache {
     }
 }
 
-fn load(reader: &TextReader<'_>, path: &Path, available: bool) -> Art<Frame> {
+fn load(reader: &TextReader<'_>, available: bool) -> Art<Frame> {
     if !available {
         return Err("memory");
     }
-    // TextReader exposes only JPEG payloads. For PNG, check the identity
-    // before trusting the current path. Cache the result as for JPEG.
-    let bytes = match reader.try_cover_jpeg(MAX_IMAGE) {
-        Err("png") => from_path(path, Some(reader.book_id()))?,
-        value => value?,
-    };
+    // Reuse the exact publication that supplies the acknowledged page.
+    // No second archive or filename lookup is needed for a PNG jacket.
+    let bytes = reader
+        .publication()
+        .ok_or("absent")?
+        .cover_image(MAX_IMAGE)?;
     decode(&bytes)
 }
 
@@ -242,7 +238,7 @@ mod tests {
         let bytes = reader.cover_jpeg(MAX_IMAGE).unwrap();
         let mut cache = Cache::default();
         let path = Path::new("test.epub");
-        assert_eq!(load(&reader, path, false).unwrap_err(), "memory");
+        assert_eq!(load(&reader, false).unwrap_err(), "memory");
         assert!(cache.get(&reader, path, false).is_none());
         let cover = cache.get(&reader, path, true).unwrap();
         for _ in 0..50 {
@@ -262,7 +258,7 @@ mod tests {
         )
         .unwrap();
         let other_path = Path::new("other.epub");
-        assert_eq!(load(&other, other_path, true).unwrap_err(), "absent");
+        assert_eq!(load(&other, true).unwrap_err(), "absent");
         assert!(cache.get(&other, other_path, true).is_none());
         assert!(old.upgrade().is_none());
         assert!(cache.key.is_some());

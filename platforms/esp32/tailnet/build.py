@@ -89,17 +89,34 @@ def check_cover_stack(elf):
     """Catch decoder temporaries in the reader's cover lookup on Xtensa."""
     # The 48 KiB reader also needs its callers and the nested JPEG parser.
     # This checks individual compiler frames, not total stack usage.
-    limits = {"cover::Cache>::get": 4096, "cover::new_decoder": 30720}
+    # Xtensa binutils may print LLVM functions as data when .xt.prop
+    # covers only parts of the linked image. Disassemble a temporary
+    # code-only copy with the original symbols and instruction bytes.
+    with tempfile.TemporaryDirectory() as directory:
+        text = Path(directory) / "flash-text.elf"
+        subprocess.run(["xtensa-esp32s3-elf-objcopy", "-j", ".flash.text",
+                        str(elf), str(text)], check=True, stderr=subprocess.PIPE)
+        check_cover_frames(text)
+
+
+def check_cover_frames(elf):
+    limits = {"cover::Cache>::get": 4096, "cover::new_decoder": 30720,
+              "cover::decode": 4096, "cover::jpeg_pixels": 4096,
+              "cover::from_path": 4096, "cover::raster::png": 4096,
+              "library::grid::Grid>::load": 4096}
     sizes = {}
     symbol = None
     with subprocess.Popen(["xtensa-esp32s3-elf-objdump", "-d", "-C", str(elf)],
                           stdout=subprocess.PIPE, text=True) as process:
         for line in process.stdout:
             if line.endswith(">:\n"):
-                symbol = next((key for key in limits if f"x4::daily::{key}" in line), None)
+                name = re.sub(r"^[0-9a-f]+ <+sinopia_esp32::(?:x4::daily|sdcard)::", "", line)
+                symbol = next((key for key in limits if name.startswith(key)), None)
             elif symbol and (entry := re.search(r"\bentry\s+a1,\s*(0x[\da-f]+|\d+)", line)):
                 sizes[symbol] = max(sizes.get(symbol, 0), int(entry[1], 0))
                 symbol = None
+            elif symbol:
+                raise SystemExit(f"Expected Xtensa entry instruction for {symbol}")
         if process.wait():
             raise SystemExit("Could not inspect Xtensa cover stack frames")
     for symbol, limit in limits.items():

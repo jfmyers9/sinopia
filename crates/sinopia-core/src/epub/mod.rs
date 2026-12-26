@@ -282,7 +282,7 @@ impl Epub {
                             mime.eq_ignore_ascii_case("application/xhtml+xml")
                                 || mime.eq_ignore_ascii_case("text/html")
                         });
-                        let art = cover::Media::parse(media, xhtml);
+                        let art = cover::Media::parse(media.map(media_type), xhtml);
                         let has = |key| {
                             tag.attr("properties")
                                 .is_some_and(|p| p.split_ascii_whitespace().any(|v| v == key))
