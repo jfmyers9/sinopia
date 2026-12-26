@@ -464,6 +464,18 @@ pub struct ReaderTools {
 }
 
 pub trait WindowView {
+    #[cfg(feature = "networking")]
+    fn sync_anchor(&self) -> Option<sinopia_core::ReadingPosition> {
+        None
+    }
+    #[cfg(feature = "networking")]
+    fn sync_status(&self) -> Option<crate::handoff::Status> {
+        None
+    }
+    #[cfg(feature = "networking")]
+    fn handoff(&mut self) -> Option<&mut crate::handoff::Handoff> {
+        None
+    }
     fn reader_tools(&self) -> ReaderTools {
         ReaderTools::default()
     }
@@ -769,11 +781,55 @@ struct App<'a> {
     scroll: ScrollWheel,
     more_batches: bool,
     next_poll: Option<Instant>,
+    closing: Option<Instant>,
     modifiers: ModifiersState,
     error: Option<Box<dyn std::error::Error>>,
 }
 
 impl App<'_> {
+    // Normal exits keep pumping the event loop during the final guarded
+    // send. A second quit skips the wait. Never start a pull on shutdown.
+    fn request_exit(&mut self, events: &ActiveEventLoop) {
+        if self.closing.is_some() {
+            #[cfg(feature = "networking")]
+            if let Some(handoff) = self.view.handoff() {
+                handoff.cancel();
+            }
+            return events.exit();
+        }
+        self.view.lifecycle(Cause::Close);
+        self.closing = Some(Instant::now());
+        #[cfg(feature = "networking")]
+        if self.view.handoff().is_some_and(|state| state.sending())
+            && let Some(screen) = &self.screen
+        {
+            screen.window.set_title("Sinopia — Sending progress…");
+            screen.window.request_redraw();
+            return;
+        }
+        events.exit();
+    }
+
+    fn finish_window(&mut self) {
+        // Some system terminations bypass CloseRequested. Give an existing
+        // reader a short chance to finish without relying on another event.
+        if self.screen.take().is_some() && self.closing.is_none() {
+            #[cfg(feature = "networking")]
+            if self.error.is_some()
+                && let Some(handoff) = self.view.handoff()
+            {
+                handoff.cancel();
+            }
+            self.view.lifecycle(Cause::Close);
+            #[cfg(feature = "networking")]
+            if let Some(state) = self.view.handoff()
+                && state.drain(Duration::from_secs(2))
+            {
+                state.cancel();
+            }
+        }
+    }
+
     fn sync_fluid_frame(&mut self) -> bool {
         if self.mode != WindowMode::Fluid {
             return false;
@@ -821,6 +877,14 @@ impl App<'_> {
 }
 
 pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
+    #[cfg(feature = "networking")]
+    if !view.menu_open()
+        && !(cfg!(target_os = "macos") && profile == "desktop")
+        && let Some(status) = view.sync_status()
+        && view.reader_tools().notice.is_none()
+    {
+        return format!("Sinopia  •  {}", status.label());
+    }
     let tools = view.reader_tools();
     if let Some(title) = tools.title {
         return title.to_owned();
@@ -879,16 +943,33 @@ pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> Stri
 impl ApplicationHandler<(String, String)> for App<'_> {
     #[cfg(target_os = "macos")]
     fn user_event(&mut self, events: &ActiveEventLoop, (action, value): (String, String)) {
-        self.native_action(events, &action, value);
+        if self.closing.is_none() || action == "quit" {
+            self.native_action(events, &action, value);
+        }
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        // AppKit can terminate the process before run_app returns (Dock Quit).
-        if self.screen.take().is_some() {
-            self.view.lifecycle(Cause::Close);
-        }
+        self.finish_window();
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        #[cfg(feature = "networking")]
+        if let Some(started) = self.closing {
+            if let Some(state) = self.view.handoff()
+                && state.drain(Duration::ZERO)
+            {
+                if started.elapsed() < Duration::from_secs(5) {
+                    events.set_control_flow(ControlFlow::WaitUntil(
+                        Instant::now() + Duration::from_millis(40),
+                    ));
+                    return;
+                }
+                state.cancel();
+                eprintln!(
+                    "sinopia: sync timed out on close. Review progress when you reopen the book."
+                );
+            }
+            return events.exit();
+        }
         if self.more_batches
             && self.pointer.active.is_none()
             && let Some(screen) = &self.screen
@@ -958,6 +1039,14 @@ impl ApplicationHandler<(String, String)> for App<'_> {
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if self.closing.is_some()
+            && !matches!(
+                event,
+                WindowEvent::CloseRequested | WindowEvent::RedrawRequested
+            )
+        {
+            return;
+        }
         let Some(screen) = &mut self.screen else {
             return;
         };
@@ -983,7 +1072,7 @@ impl ApplicationHandler<(String, String)> for App<'_> {
             }
             #[cfg(target_os = "macos")]
             WindowEvent::ThemeChanged(_) => return screen.window.request_redraw(),
-            WindowEvent::CloseRequested => return events.exit(),
+            WindowEvent::CloseRequested => return self.request_exit(events),
             WindowEvent::Focused(false) => {
                 self.pointer.cancel();
                 self.scroll.reset();
@@ -1007,7 +1096,7 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                 };
                 // Advance just before presenting, never between display and
                 // input, or while a contact targets a row of the current page.
-                if self.pointer.active.is_none() {
+                if self.closing.is_none() && self.pointer.active.is_none() {
                     let was_searching = self.view.search_focused();
                     self.more_batches = self.view.advance_with_frame(&self.frame);
                     if self.more_batches {
@@ -1138,7 +1227,7 @@ impl App<'_> {
         };
         match change {
             Change::None => return,
-            Change::Exit => return events.exit(),
+            Change::Exit => return self.request_exit(events),
             Change::Reflow | Change::Closed | Change::Opened => {
                 // Re-check fluid fit after font changes or switching between
                 // reader and library in case a previously too-small viewport fits.
@@ -1191,13 +1280,12 @@ pub fn run(
         scroll: ScrollWheel::default(),
         more_batches: false,
         next_poll: None,
+        closing: None,
         modifiers: ModifiersState::empty(),
         error: None,
     };
     let result = events.run_app(&mut app);
-    if app.screen.is_some() {
-        app.view.lifecycle(Cause::Close);
-    }
+    app.finish_window();
     result?;
     app.error.map_or(Ok(()), Err)
 }

@@ -447,7 +447,19 @@ void sinopia_update(const char *context, const char *options, const char *detail
         app.welcome.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
     }
     NSArray *values = [@(options) componentsSeparatedByString:@" "];
-    if (values.count != 9) return;
+    if (values.count != 10) return;
+    if (![app.options[9] isEqual:values[9]]) {
+        NSString *status = [values[9] stringByReplacingOccurrencesOfString:@"_" withString:@" "];
+        if (@available(macOS 11, *)) app.window.subtitle = status;
+        for (NSToolbarItem *item in app.toolbar.items) {
+            if (![item.itemIdentifier isEqual:@"sync"]) continue;
+            item.toolTip = status.length ? [@"KOReader Sync — " stringByAppendingString:status] : @"KOReader Sync";
+            if (@available(macOS 11, *)) {
+                item.image = [NSImage imageWithSystemSymbolName:@"arrow.triangle.2.circlepath"
+                                      accessibilityDescription:item.toolTip];
+            }
+        }
+    }
     if (![app.options[5] isEqual:values[5]]) {
         BOOL marked = [values[5] boolValue];
         for (NSToolbarItem *item in app.toolbar.items) {

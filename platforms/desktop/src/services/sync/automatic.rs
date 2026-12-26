@@ -271,8 +271,13 @@ impl Session {
     pub fn opening_position(&self) -> Option<ReadingPosition> {
         self.snapshot.expected_saved
     }
-    pub fn needs_restore(&self) -> bool {
-        matches!(self.action, Automatic::Restore(_))
+    /// Allow the active window to check its own layout limits before
+    /// committing a remote passage to the local progress store.
+    pub fn restore_target(&self) -> Option<ReadingPosition> {
+        match self.action {
+            Automatic::Restore(target) => Some(target),
+            _ => None,
+        }
     }
     pub fn pending(&self) -> bool {
         self.action == Automatic::Retry

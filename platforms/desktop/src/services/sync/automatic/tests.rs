@@ -149,7 +149,7 @@ fn exact_restore_only_at_activation_then_guarded_close_and_restart() {
     for mode in [Service::KoSync, Service::BookOrbit] {
         let mut f = Fixture::new(mode);
         let mut session = f.prepare().unwrap();
-        assert!(session.needs_restore());
+        assert!(session.restore_target().is_some());
         assert_eq!(session.opening_position(), None);
         assert_eq!(f.load(), None);
         assert_eq!(f.peer.gets, 2);

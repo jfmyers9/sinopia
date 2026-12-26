@@ -80,8 +80,15 @@ impl Mac {
         };
         let footer = status.filter(|_| self.prefs.footer);
         let prefs = self.prefs;
+        #[cfg(feature = "networking")]
+        let sync = view
+            .sync_status()
+            .map(|state| state.label())
+            .unwrap_or_default();
+        #[cfg(not(feature = "networking"))]
+        let sync = "";
         let options = format!(
-            "{:?} {:?} {} {} {} {} {} {} {}",
+            "{:?} {:?} {} {} {} {} {} {} {} {}",
             prefs.theme,
             prefs.width,
             prefs.toolbar,
@@ -90,7 +97,8 @@ impl Mac {
             tools.bookmarked,
             tools.previous,
             tools.next,
-            tools.matches
+            tools.matches,
+            sync.replace(' ', "_")
         );
         self.native.update(
             context,
@@ -189,7 +197,7 @@ impl App<'_> {
     pub(super) fn native_action(&mut self, events: &ActiveEventLoop, action: &str, value: String) {
         let Some(mac) = &mut self.mac else { return };
         if action == "quit" {
-            return events.exit();
+            return self.request_exit(events);
         }
         if matches!(action, "pause" | "resume") {
             mac.sheet = action == "pause";

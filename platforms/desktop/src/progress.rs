@@ -279,6 +279,8 @@ impl<F: FnMut(ReadingEvent)> EventSink for F {
 }
 
 pub struct ReadingView<'a, S, F> {
+    #[cfg(feature = "networking")]
+    sync_eligible: bool,
     tools: tools::Tools,
     typography: Option<&'a crate::typography::Typography>,
     advanced: Option<crate::typography::Advanced<'a>>,
@@ -317,6 +319,11 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             }
         }
         let mut view = Self {
+            #[cfg(feature = "networking")]
+            sync_eligible: !explicit_start
+                && store.is_some()
+                && screen.anchor().chapter.is_some()
+                && env::var_os("SINOPIA_EXTERNAL_SYNC").is_none(),
             tools: tools::Tools::new(None, &screen),
             typography: None,
             advanced: None,
@@ -415,6 +422,10 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
         if let Some(store) = &mut self.store
             && let Err(e) = store.save(self.screen.reader().book_id(), self.screen.anchor())
         {
+            #[cfg(feature = "networking")]
+            {
+                self.sync_eligible = false;
+            }
             eprintln!("sinopia: could not save local progress: {e}");
         }
     }
@@ -798,6 +809,11 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
         if let Some(event) = self.session.lifecycle(cause) {
             self.emit(event);
         }
+    }
+
+    #[cfg(feature = "networking")]
+    fn sync_anchor(&self) -> Option<ReadingPosition> {
+        self.sync_eligible.then(|| self.screen.anchor())
     }
 
     #[cfg(feature = "networking")]

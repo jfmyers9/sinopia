@@ -223,6 +223,8 @@ pub struct Launcher<'a> {
     #[cfg(feature = "networking")]
     services_config: SessionConfig,
     #[cfg(feature = "networking")]
+    handoff: crate::handoff::Handoff,
+    #[cfg(feature = "networking")]
     services: Option<ServicesPanel>,
     #[cfg(feature = "networking")]
     progress_dirs: Option<ProgressDirs>,
@@ -254,6 +256,8 @@ impl<'a> Launcher<'a> {
             window_hidden: false,
             #[cfg(feature = "networking")]
             services_config,
+            #[cfg(feature = "networking")]
+            handoff: Default::default(),
             #[cfg(feature = "networking")]
             services: None,
             #[cfg(feature = "networking")]
@@ -295,11 +299,21 @@ impl<'a> Launcher<'a> {
             #[cfg(feature = "networking")]
             services_config,
             #[cfg(feature = "networking")]
+            handoff: Default::default(),
+            #[cfg(feature = "networking")]
             services: None,
             #[cfg(feature = "networking")]
             progress_dirs,
             fallback: EmptyView,
         }
+    }
+
+    #[cfg(all(test, feature = "networking"))]
+    pub(crate) fn set_progress_dir(&mut self, current: PathBuf) {
+        self.progress_dirs = Some(ProgressDirs {
+            current,
+            previous: None,
+        });
     }
 
     #[cfg(test)]
@@ -335,6 +349,8 @@ impl<'a> Launcher<'a> {
             #[cfg(feature = "networking")]
             services_config,
             #[cfg(feature = "networking")]
+            handoff: Default::default(),
+            #[cfg(feature = "networking")]
             services: None,
             #[cfg(feature = "networking")]
             progress_dirs: None,
@@ -349,6 +365,14 @@ impl<'a> Launcher<'a> {
             Box::new(move |path, frame, scale| (open.borrow_mut())(path, frame, scale));
         let mut browser =
             Browser::with_state(dir, self.state.clone(), (self.make_statistics)(), opener);
+        #[cfg(feature = "networking")]
+        browser.inherit_services(
+            self.settings.clone(),
+            std::mem::take(&mut self.services_config),
+            std::mem::take(&mut self.handoff),
+            self.progress_dirs.clone(),
+        );
+        #[cfg(not(feature = "networking"))]
         browser.set_settings(self.settings.clone());
         browser.set_scale_percent(self.scale_percent);
         browser.set_folder_picker(move || (picker.borrow_mut())());
@@ -369,6 +393,8 @@ impl<'a> Launcher<'a> {
         if !dir.is_dir() {
             return self.set_welcome_message("Choose an existing folder");
         }
+        #[cfg(feature = "networking")]
+        self.close_services(false);
         self.close_active_book();
         if let Some(settings) = &self.settings
             && let Err(error) = state::save_library_dir(settings, &dir)
@@ -398,6 +424,14 @@ impl<'a> Launcher<'a> {
                 self.close_services(false);
                 self.close_active_book();
                 new_view.lifecycle(Cause::Open);
+                #[cfg(feature = "networking")]
+                self.handoff.open(
+                    &self.services_config,
+                    self.progress_dirs.as_ref(),
+                    path,
+                    id,
+                    new_view.as_ref(),
+                );
                 self.mode = Mode::Book {
                     view: new_view,
                     path: Some(path.to_owned()),
@@ -416,6 +450,7 @@ impl<'a> Launcher<'a> {
     #[cfg(feature = "networking")]
     fn close_services(&mut self, resume: bool) -> Change {
         if let Some(mut panel) = self.services.take() {
+            self.handoff.panel_changed(&panel, &self.services_config);
             panel.cancel_in_flight();
             if resume
                 && !self.window_hidden
@@ -431,6 +466,9 @@ impl<'a> Launcher<'a> {
 
     #[cfg(feature = "networking")]
     fn apply_services_effect(&mut self, effect: ServiceEffect) -> Change {
+        if let Some(panel) = &self.services {
+            self.handoff.panel_changed(panel, &self.services_config);
+        }
         match effect {
             ServiceEffect::None => Change::None,
             ServiceEffect::Redraw => Change::Redraw,
@@ -448,6 +486,8 @@ impl<'a> Launcher<'a> {
     fn close_active_book(&mut self) {
         if let Mode::Book { view, .. } = &mut self.mode {
             view.lifecycle(Cause::Close);
+            #[cfg(feature = "networking")]
+            self.handoff.close(&self.services_config, view.as_ref());
         }
     }
 
@@ -692,10 +732,31 @@ impl WindowView for Launcher<'_> {
         }
     }
 
+    #[cfg(feature = "networking")]
+    fn handoff(&mut self) -> Option<&mut crate::handoff::Handoff> {
+        match &mut self.mode {
+            Mode::Library(browser) => browser.handoff(),
+            _ => Some(&mut self.handoff),
+        }
+    }
+
+    #[cfg(feature = "networking")]
+    fn sync_status(&self) -> Option<crate::handoff::Status> {
+        match &self.mode {
+            Mode::Library(browser) => browser.sync_status(),
+            Mode::Book { view, .. } => self.handoff.status(Some(view.as_ref())),
+            _ => self.handoff.status(None),
+        }
+    }
+
     fn pending_work(&self) -> bool {
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
             return panel.pending_work();
+        }
+        #[cfg(feature = "networking")]
+        if !self.window_hidden && !self.menu_open() && self.handoff.pending() {
+            return true;
         }
         match &self.mode {
             Mode::Library(browser) => browser.pending_work(),
@@ -710,6 +771,16 @@ impl WindowView for Launcher<'_> {
             let effect = panel.advance(&mut self.services_config);
             return self.apply_services_effect(effect) != Change::None;
         }
+        #[cfg(feature = "networking")]
+        if !self.window_hidden {
+            let reader = match &mut self.mode {
+                Mode::Book { view, .. } => Some(view.as_mut()),
+                _ => None,
+            };
+            if self.handoff.poll(&self.services_config, reader) {
+                return true;
+            }
+        }
         match &mut self.mode {
             Mode::Library(browser) => browser.advance(),
             Mode::Book { view, .. } => view.advance(),
@@ -719,7 +790,7 @@ impl WindowView for Launcher<'_> {
 
     fn advance_with_frame(&mut self, frame: &Frame) -> bool {
         #[cfg(feature = "networking")]
-        if self.services.is_some() {
+        if self.services.is_some() || self.handoff.pending() {
             return self.advance();
         }
         match &mut self.mode {
@@ -788,7 +859,11 @@ impl WindowView for Launcher<'_> {
                     if !self.window_hidden {
                         view.lifecycle(Cause::Hidden);
                     }
-                    self.services = Some(ServicesPanel::open_sync(ctx, &self.services_config));
+                    let mut panel = ServicesPanel::open_sync(ctx, &self.services_config);
+                    if let Some(status) = self.handoff.status(Some(view.as_ref())) {
+                        panel.set_sync_status(status.label());
+                    }
+                    self.services = Some(panel);
                     return Change::Opened;
                 }
                 let _ = (path, book_id);
@@ -815,7 +890,29 @@ impl WindowView for Launcher<'_> {
         }
         match &mut self.mode {
             Mode::Library(browser) => browser.lifecycle(cause),
-            Mode::Book { view, .. } => view.lifecycle(cause),
+            Mode::Book {
+                view,
+                path,
+                book_id,
+                ..
+            } => {
+                view.lifecycle(cause);
+                #[cfg(feature = "networking")]
+                if cause == Cause::Close {
+                    self.handoff.close(&self.services_config, view.as_ref());
+                } else if cause == Cause::Open
+                    && let (Some(path), Some(id)) = (path.as_ref(), *book_id)
+                {
+                    self.handoff.open(
+                        &self.services_config,
+                        self.progress_dirs.as_ref(),
+                        path,
+                        id,
+                        view.as_ref(),
+                    );
+                }
+                let _ = (path, book_id);
+            }
             Mode::Welcome { .. } | Mode::Calibration(_) => {}
         }
     }
@@ -852,7 +949,7 @@ impl WindowView for Launcher<'_> {
             } => {
                 let change = view.command(command, frame);
                 if change == Change::Exit && *return_to_welcome {
-                    view.lifecycle(Cause::Close);
+                    self.close_active_book();
                     self.mode = Mode::Welcome {
                         focus: 1,
                         message: None,
@@ -902,7 +999,7 @@ impl WindowView for Launcher<'_> {
             } => {
                 let change = view.touch(gesture, frame);
                 if change == Change::Exit && *return_to_welcome {
-                    view.lifecycle(Cause::Close);
+                    self.close_active_book();
                     self.mode = Mode::Welcome {
                         focus: 1,
                         message: None,

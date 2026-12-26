@@ -69,6 +69,7 @@ fn native_subprocess_gets_only_the_book_and_save_and_gates_uploads() {
         r#"#!/usr/bin/env python3
 import os, pathlib, sys
 assert sys.argv[1:] == ["--epub", "-a book; $HOME.epub"]
+assert os.environ["SINOPIA_EXTERNAL_SYNC"] == "1"
 assert os.environ["SINOPIA_PROGRESS_DIR"] == "state folder"
 assert all(key not in os.environ for key in (
     "SINOPIA_SYNC_USER", "SINOPIA_SYNC_PASSWORD", "SINOPIA_SYNC_DEVICE_ID",

@@ -33,8 +33,8 @@ static NSMenuItem *control(NSString *action, BOOL enabled) {
 static void checkReaderControls(void) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 720)
         styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-    const char *idle = "Paper Medium true true false false false false false";
-    const char *selected = "Paper Medium true true true true true false true";
+    const char *idle = "Paper Medium true true false false false false false ";
+    const char *selected = "Paper Medium true true true true true false true Will_sync_on_close";
     sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
     if (!window.toolbar || ![control(@"search", YES).keyEquivalent isEqual:@"f"]) abort();
     control(@"copy", NO);
@@ -43,6 +43,9 @@ static void checkReaderControls(void) {
     control(@"advanced", YES);
     sinopia_update("book-epub", selected, "Text selected", 500, 0xffffff, 0);
     if (![control(@"bookmark", YES).title isEqual:@"Remove Bookmark"]) abort();
+    if (@available(macOS 11, *)) {
+        if (![window.subtitle isEqual:@"Will sync on close"]) abort();
+    }
     control(@"copy", YES);
     control(@"highlight", YES);
     control(@"goback", YES);
@@ -55,6 +58,9 @@ static void checkReaderControls(void) {
     control(@"back", YES);
     sinopia_update("shelf", idle, "", -1, 0xffffff, 0);
     if (![control(@"search", YES).title isEqual:@"Search Library"]) abort();
+    if (@available(macOS 11, *)) {
+        if (window.subtitle.length) abort();
+    }
     control(@"marks", NO);
     control(@"paste", NO);
 }

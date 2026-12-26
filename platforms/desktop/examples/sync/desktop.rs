@@ -26,6 +26,8 @@ fn configure(mut reader: Command, epub: &Path, state: &Path) -> Command {
     reader
         .arg("--epub")
         .arg(epub)
+        // This command already owns the sync session and its baseline.
+        .env("SINOPIA_EXTERNAL_SYNC", "1")
         .env("SINOPIA_PROGRESS_DIR", state);
     for name in [
         "SINOPIA_SYNC_USER",

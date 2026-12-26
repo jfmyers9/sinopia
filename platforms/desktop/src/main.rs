@@ -1,3 +1,5 @@
+#[cfg(all(feature = "window", feature = "networking"))]
+mod handoff;
 #[cfg(feature = "window")]
 mod launcher;
 #[cfg(feature = "window")]

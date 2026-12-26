@@ -56,6 +56,8 @@ pub struct Browser<'a, F> {
     #[cfg(feature = "networking")]
     services_config: SessionConfig,
     #[cfg(feature = "networking")]
+    handoff: crate::handoff::Handoff,
+    #[cfg(feature = "networking")]
     services: Option<ServicesPanel>,
     #[cfg(feature = "networking")]
     progress_dirs: Option<ProgressDirs>,
@@ -95,6 +97,8 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             #[cfg(feature = "networking")]
             services_config: SessionConfig::load(None),
             #[cfg(feature = "networking")]
+            handoff: Default::default(),
+            #[cfg(feature = "networking")]
             services: None,
             #[cfg(feature = "networking")]
             progress_dirs,
@@ -112,6 +116,20 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         {
             self.services_config = SessionConfig::load(settings);
         }
+    }
+
+    #[cfg(feature = "networking")]
+    pub(crate) fn inherit_services(
+        &mut self,
+        settings: Option<PathBuf>,
+        config: SessionConfig,
+        handoff: crate::handoff::Handoff,
+        dirs: Option<ProgressDirs>,
+    ) {
+        self.settings = settings;
+        self.services_config = config;
+        self.handoff = handoff;
+        self.progress_dirs = dirs;
     }
 
     #[cfg(all(test, feature = "networking"))]
@@ -140,6 +158,38 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         self.scale_percent = scale_percent;
     }
 
+    fn close_reader(&mut self) {
+        #[cfg(feature = "networking")]
+        self.close_services_panel(false);
+        if let Some(mut view) = self.reader.take() {
+            view.lifecycle(Cause::Close);
+            #[cfg(feature = "networking")]
+            self.handoff.close(&self.services_config, view.as_ref());
+        }
+        self.active_book = None;
+    }
+
+    fn begin_reader(
+        &mut self,
+        path: PathBuf,
+        title: String,
+        id: BookId,
+        mut view: Box<dyn WindowView + 'a>,
+    ) {
+        self.close_reader();
+        view.lifecycle(Cause::Open);
+        #[cfg(feature = "networking")]
+        self.handoff.open(
+            &self.services_config,
+            self.progress_dirs.as_ref(),
+            &path,
+            id,
+            view.as_ref(),
+        );
+        self.active_book = Some((path, title, id));
+        self.reader = Some(view);
+    }
+
     fn switch_folder(&mut self, dir: PathBuf) -> Change {
         let dir = std::path::absolute(&dir).unwrap_or(dir);
         if !dir.is_dir() {
@@ -147,17 +197,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             return Change::Redraw;
         }
         #[cfg(feature = "networking")]
-        if let Some(mut panel) = self.services.take() {
-            panel.cancel_in_flight();
-        }
-        #[cfg(feature = "networking")]
         {
             self.pending_download_open = None;
         }
-        if let Some(mut view) = self.reader.take() {
-            view.lifecycle(Cause::Close);
-        }
-        self.active_book = None;
+        self.close_reader();
         self.actions = None;
         self.overview = None;
         if let Some(settings) = &self.settings
@@ -203,7 +246,11 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     }
 
     #[cfg(feature = "networking")]
-    fn open_services_panel(&mut self, panel: ServicesPanel) -> Change {
+    fn open_services_panel(&mut self, mut panel: ServicesPanel) -> Change {
+        if let Some(status) = self.sync_status() {
+            panel.set_sync_status(status.label());
+        }
+        self.handoff.panel_changed(&panel, &self.services_config);
         if let Some(view) = &mut self.reader
             && !self.window_hidden
         {
@@ -216,6 +263,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     #[cfg(feature = "networking")]
     fn close_services_panel(&mut self, resume_reader: bool) -> Change {
         if let Some(mut panel) = self.services.take() {
+            self.handoff.panel_changed(&panel, &self.services_config);
             panel.cancel_in_flight();
             if resume_reader
                 && let Some(view) = &mut self.reader
@@ -232,19 +280,14 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     #[cfg(feature = "networking")]
     fn open_downloaded(&mut self, path: &Path, frame: &Frame) -> Change {
         match (self.open)(path, frame, self.scale_percent) {
-            Ok((id, mut view)) => {
-                if let Some(mut old) = self.reader.take() {
-                    old.lifecycle(Cause::Close);
-                }
+            Ok((id, view)) => {
                 let title = path
                     .file_stem()
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into_owned();
                 self.catalog.opened(path, id);
-                view.lifecycle(Cause::Open);
-                self.active_book = Some((path.to_owned(), title, id));
-                self.reader = Some(view);
+                self.begin_reader(path.to_owned(), title, id, view);
                 Change::Redraw
             }
             Err(error) => {
@@ -257,6 +300,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
 
     #[cfg(feature = "networking")]
     fn apply_services_effect(&mut self, effect: ServiceEffect, frame: Option<&Frame>) -> Change {
+        if let Some(panel) = &self.services {
+            self.handoff.panel_changed(panel, &self.services_config);
+        }
         match effect {
             ServiceEffect::None => Change::None,
             ServiceEffect::Redraw => Change::Redraw,
@@ -316,12 +362,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         };
         match app::navigate(surface, intent) {
             Route::Open => self.open_selected(frame),
-            Route::Library => {
-                if let Some(mut view) = self.reader.take() {
-                    view.lifecycle(Cause::Close);
-                }
-                self.active_book = None;
-            }
+            Route::Library => self.close_reader(),
             Route::Exit => return Change::Exit,
             Route::Stay
                 if intent == Intent::Open(Selection::Unavailable)
@@ -343,12 +384,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         // reading another. Re-check the key before accepting a replacement.
         for path in &book.locations {
             match (self.open)(path, frame, self.scale_percent) {
-                Ok((id, mut view)) if book.id.is_none_or(|expected| expected == id) => {
+                Ok((id, view)) if book.id.is_none_or(|expected| expected == id) => {
                     let path = path.clone();
                     self.catalog.opened(&path, id);
-                    view.lifecycle(Cause::Open);
-                    self.active_book = Some((path, title, id));
-                    self.reader = Some(view);
+                    self.begin_reader(path, title, id, view);
                     return;
                 }
                 Ok(_) => eprintln!("sinopia: {} changed since scan", path.display()),
@@ -506,12 +545,29 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         })
     }
 
+    #[cfg(feature = "networking")]
+    fn handoff(&mut self) -> Option<&mut crate::handoff::Handoff> {
+        Some(&mut self.handoff)
+    }
+
+    #[cfg(feature = "networking")]
+    fn sync_status(&self) -> Option<crate::handoff::Status> {
+        self.handoff.status(self.reader.as_deref())
+    }
+
     fn pending_work(&self) -> bool {
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
             return panel.pending_work();
         }
-        false
+        #[cfg(feature = "networking")]
+        {
+            !self.window_hidden && !self.menu_open() && self.handoff.pending()
+        }
+        #[cfg(not(feature = "networking"))]
+        {
+            false
+        }
     }
 
     fn advance(&mut self) -> bool {
@@ -519,6 +575,14 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         if let Some(panel) = &mut self.services {
             let effect = panel.advance(&mut self.services_config);
             return self.apply_services_effect(effect, None) != Change::None;
+        }
+        #[cfg(feature = "networking")]
+        if !self.window_hidden
+            && self
+                .handoff
+                .poll(&self.services_config, self.reader.as_deref_mut())
+        {
+            return true;
         }
         // Hold the folder cursor and its current selection for the entire modal.
         if let Some(overview) = &mut self.overview {
@@ -606,6 +670,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         }
         if let Some(view) = &mut self.reader {
             view.lifecycle(cause);
+            #[cfg(feature = "networking")]
+            if cause == Cause::Close {
+                self.handoff.close(&self.services_config, view.as_ref());
+            }
         }
     }
 
@@ -880,12 +948,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             return Change::None;
         }
         match (self.open)(&path, frame, self.scale_percent) {
-            Ok((id, mut view)) => {
-                #[cfg(feature = "networking")]
-                self.close_services_panel(false);
-                if let Some(mut old) = self.reader.take() {
-                    old.lifecycle(Cause::Close);
-                }
+            Ok((id, view)) => {
                 self.actions = None;
                 self.overview = None;
                 let title = path
@@ -893,9 +956,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into_owned();
-                view.lifecycle(Cause::Open);
-                self.active_book = Some((path, title, id));
-                self.reader = Some(view);
+                self.begin_reader(path, title, id, view);
                 Change::Redraw
             }
             Err(error) => {
