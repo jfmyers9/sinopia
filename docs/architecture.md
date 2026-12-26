@@ -26,6 +26,13 @@ for parity tests through explicit dev dependencies. Keep shared assets
 outside platform trees. When releasing the desktop package, publish
 the matching font package first.
 
+The desktop `window` feature uses `sinopia-device` for its shared, bounded
+filesystem annotation store and `arboard` for text-only clipboard writes.
+Both dependencies stay out of headless exports. Search, word boundaries
+and byte ranges live in core. The reader keeps a fixed trail of 32 jumps.
+Desktop emits a Jump and saves only after a successful change of passage.
+Closing the panel then resumes the reading clock.
+
 Run `python3 tools/check_architecture.py` and
 `python3 -B tools/test_architecture.py` from a Git checkout. The
 [policy](../tools/check_architecture.py) checks direct dependencies in
@@ -188,6 +195,19 @@ PGM output. The resolution card puts black at the left of a 16-step ramp,
 followed by vertical lines, horizontal lines and checkerboards. Each row
 tests 1, 2, 4 and 8 pixel pitches. Compare the perimeter for clipping, the
 ramp for inversion and the patterns for stride or packing errors.
+
+## Finding a passage
+
+[Search](../crates/sinopia-core/src/text/search.rs) owns an independent
+decoder window, a rolling buffer proportional to the query (256 bytes
+maximum), and up to 256 matches with 64-scalar excerpts. A step processes
+at most one chapter and one 4 KiB text or ZIP block plus bounded pending
+markup. It leaves pagination, progress and the chapter cache alone. Desktop
+checks elapsed time between steps and yields after 32 steps or 6 ms.
+A slow file read can exceed that time. Editing or cancelling the query
+drops the scan between batches. Accepting an early result lets it finish
+so next and previous matches remain available. The constrained fixture
+measures read sizes and excludes total heap and wall time.
 
 ## Text layout
 
