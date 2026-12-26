@@ -74,3 +74,19 @@ fn two_line_title_is_legible_in_the_last_slot_without_moving_the_footer() {
         assert!(frame.pixels()[688 * 60..] == before[688 * 60..]);
     }
 }
+
+#[test]
+fn small_jacket_handles_long_titles_without_ink_outside_the_cover() {
+    let mut frame = Frame::with_format(80, 112, PixelFormat::Mono1, 1120).unwrap();
+    let labels = super::bookshelf::Labels::new(FONT).unwrap();
+    labels.jacket(&mut frame, 12, 12, "L’île mystérieuse and the mountains");
+    assert_eq!(frame.gray_at(12, 12), 0);
+    assert_eq!(frame.gray_at(67, 99), 0);
+    for y in 0..112 {
+        for x in 0..80 {
+            if !(12..68).contains(&x) || !(12..100).contains(&y) {
+                assert_eq!(frame.gray_at(x, y), 255);
+            }
+        }
+    }
+}

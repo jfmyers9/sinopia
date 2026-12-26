@@ -119,6 +119,7 @@ pub struct EpubShelf<const N: usize> {
     library: Library<PathBuf>,
     more: bool,
     page: usize,
+    page_size: usize,
     focus: usize,
 }
 
@@ -146,11 +147,22 @@ impl<const N: usize> EpubShelf<N> {
         file_count: usize,
         current: Option<&Path>,
     ) -> io::Result<Self> {
-        Self::start(
-            Source::FileRows(directories.into(), file_count),
-            current,
-            None,
-        )
+        Self::open_directory_window(directories, Some(file_count), current, N)
+    }
+
+    /// As in open_file_rows, with a layout-specific page size up to N.
+    /// With no file count, preserve open_folders' copy grouping.
+    pub fn open_directory_window(
+        directories: Vec<PathBuf>,
+        file_count: Option<usize>,
+        current: Option<&Path>,
+        page_size: usize,
+    ) -> io::Result<Self> {
+        let source = match file_count {
+            Some(count) => Source::FileRows(directories.into(), count),
+            None => Source::Directories(directories.into()),
+        };
+        Self::window(source, current, None, page_size)
     }
 
     /// Page a caller-bounded snapshot of discovered EPUB paths. Callers
@@ -158,10 +170,19 @@ impl<const N: usize> EpubShelf<N> {
     /// paths. Each path has its own row even when copies sort together.
     /// Only the visible window reads EPUB metadata. Empty results are valid.
     pub fn open_paths(paths: Vec<Arc<Path>>, current: Option<&Path>) -> io::Result<Self> {
+        Self::open_paths_window(paths, current, N)
+    }
+
+    /// As in open_paths, but limit the current window to 1..=N items.
+    pub fn open_paths_window(
+        paths: Vec<Arc<Path>>,
+        current: Option<&Path>,
+        page_size: usize,
+    ) -> io::Result<Self> {
         if paths.iter().any(|path| path.file_name().is_none()) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        Self::start(Source::Paths(Arc::new(paths)), current, None)
+        Self::window(Source::Paths(Arc::new(paths)), current, None, page_size)
     }
 
     /// Promote one file per recent BookId, newest first, then use native
@@ -208,7 +229,20 @@ impl<const N: usize> EpubShelf<N> {
         current: Option<&Path>,
         recent: Option<Arc<Recent>>,
     ) -> io::Result<Self> {
-        assert!(N > 0);
+        Self::window(source, current, recent, N)
+    }
+
+    // Read no more than the selected layout needs, including on wrap and
+    // rewind. N remains the caller's absolute bound.
+    fn window(
+        source: Source,
+        current: Option<&Path>,
+        recent: Option<Arc<Recent>>,
+        page_size: usize,
+    ) -> io::Result<Self> {
+        if !(1..=N).contains(&page_size) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let mut shelf = Self {
             source,
             cursor: None,
@@ -216,11 +250,15 @@ impl<const N: usize> EpubShelf<N> {
             library: Library::default(),
             more: false,
             page: 0,
+            page_size,
             focus: 0,
         };
         let mut files = shelf.cursor()?;
         let mut page = 0;
-        let mut paths = files.by_ref().take(N).collect::<io::Result<Vec<_>>>()?;
+        let mut paths = files
+            .by_ref()
+            .take(page_size)
+            .collect::<io::Result<Vec<_>>>()?;
         if let Some(path) = current {
             while !paths.iter().any(|p| p == path) {
                 if files.peek().is_none() {
@@ -228,12 +266,15 @@ impl<const N: usize> EpubShelf<N> {
                     drop(files);
                     files = shelf.cursor()?;
                     page = 0;
-                    paths = files.by_ref().take(N).collect::<io::Result<Vec<_>>>()?;
+                    paths = files
+                        .by_ref()
+                        .take(page_size)
+                        .collect::<io::Result<Vec<_>>>()?;
                     break;
                 }
                 page += 1;
                 paths.clear();
-                for file in files.by_ref().take(N) {
+                for file in files.by_ref().take(page_size) {
                     paths.push(file?);
                 }
             }
@@ -250,7 +291,7 @@ impl<const N: usize> EpubShelf<N> {
     }
 
     pub fn books(&self) -> &[Book<PathBuf>] {
-        self.library.page(0, N)
+        self.library.page(0, self.page_size)
     }
 
     pub fn focus(&self) -> usize {
@@ -269,9 +310,12 @@ impl<const N: usize> EpubShelf<N> {
             Source::Paths(paths) => paths.len(),
             Source::Directories(_) => return None,
         };
-        let through = self.page.checked_mul(N)?.checked_add(self.books().len())?;
+        let through = self
+            .page
+            .checked_mul(self.page_size)?
+            .checked_add(self.books().len())?;
         if (self.more && files > through) || (!self.more && files == through) {
-            Some(files.div_ceil(N))
+            Some(files.div_ceil(self.page_size))
         } else {
             None
         }
@@ -301,7 +345,12 @@ impl<const N: usize> EpubShelf<N> {
     pub fn next_window(&mut self) -> io::Result<Self> {
         if !self.more {
             self.cursor = None;
-            return Self::start(self.source.clone(), None, self.recent.clone());
+            return Self::window(
+                self.source.clone(),
+                None,
+                self.recent.clone(),
+                self.page_size,
+            );
         }
         let mut next = Self {
             source: self.source.clone(),
@@ -310,6 +359,7 @@ impl<const N: usize> EpubShelf<N> {
             library: Library::default(),
             more: true,
             page: self.page,
+            page_size: self.page_size,
             focus: 0,
         };
         if !next.step(Input::Next)? {
@@ -340,13 +390,16 @@ impl<const N: usize> EpubShelf<N> {
             old => {
                 drop(old);
                 let mut files = self.cursor()?;
-                for file in files.by_ref().take(page * N) {
+                for file in files.by_ref().take(page * self.page_size) {
                     file?;
                 }
                 files
             }
         };
-        let paths = files.by_ref().take(N).collect::<io::Result<Vec<_>>>()?;
+        let paths = files
+            .by_ref()
+            .take(self.page_size)
+            .collect::<io::Result<Vec<_>>>()?;
         if paths.is_empty() {
             if input == Input::Next {
                 self.cursor = Some(files);
