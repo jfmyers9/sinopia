@@ -614,3 +614,82 @@ mod touch;
 
 #[path = "filesystem/turns.rs"]
 mod turns;
+
+#[test]
+fn annotations_reopen_at_real_page_anchors_without_changing_resume_or_turns() {
+    use sinopia_core::{Publication, TextReader, TextStyle};
+    use sinopia_device::annotations::{Mark, Marks};
+    use sinopia_kindle::{PW5, PW6};
+
+    let source = lighthouse_log(100);
+    for (profile, next) in [(PW5, PW6), (PW6, PW5)] {
+        let dir = Directory::new();
+        fs::write(dir.0.join("log.epub"), &source).unwrap();
+        let limits = Limits {
+            frame_bytes: 265_440,
+            ..Limits::embedded()
+        };
+        let mut library = dir.open();
+        let id = library.shelf().selected().unwrap().id.unwrap();
+        let anchor = library
+            .run(
+                profile,
+                FONT,
+                &limits,
+                &mut Panel::default(),
+                [Select, Right],
+            )
+            .unwrap()
+            .unwrap();
+        drop(library);
+        assert!(anchor.byte_offset > 0);
+        let totals = overview::counts(&dir);
+        assert_eq!(totals.2, 1);
+
+        let book = Rc::new(Publication::with_limits(&source[..], limits.epub).unwrap());
+        let open = |p: Profile, size| {
+            TextReader::from_publication(
+                book.clone(),
+                0,
+                FONT,
+                &limits.frame(p.width, p.height).unwrap(),
+                TextStyle::new(size),
+            )
+            .unwrap()
+        };
+        let mut reader = open(profile, profile.font_size);
+        assert!(reader.try_turn(Input::Next).unwrap());
+        assert_eq!(reader.position(), anchor);
+        let excerpt: String = reader.page_text().chars().take(12).collect();
+        assert!(!excerpt.trim().is_empty());
+        let mut marks = Marks::load(&dir.state(), id).unwrap();
+        let bookmark = Mark {
+            start: anchor,
+            end: None,
+            excerpt,
+        };
+        marks.add(bookmark.clone()).unwrap();
+        marks
+            .add(Mark {
+                end: Some(anchor.byte_offset + bookmark.excerpt.len() as u64),
+                ..bookmark.clone()
+            })
+            .unwrap();
+        drop(marks);
+
+        fs::rename(dir.0.join("log.epub"), dir.0.join("renamed.epub")).unwrap();
+        let reopened = dir.open().shelf().selected().unwrap().id.unwrap();
+        let mut marks = Marks::load(&dir.state(), reopened).unwrap();
+        let highlight = &marks.entries()[1];
+        let mut reflowed = open(next, next.font_size + 4);
+        assert!(reflowed.restore_position(highlight.start));
+        let base = reflowed.page_range().start;
+        let range =
+            highlight.start.byte_offset as usize - base..highlight.end.unwrap() as usize - base;
+        assert_eq!(&reflowed.page_text()[range], highlight.excerpt);
+        marks.remove(1).unwrap();
+        assert_eq!(Marks::load(&dir.state(), id).unwrap().entries(), [bookmark]);
+        assert_eq!(FileHost::new(&dir.state()).load(id).unwrap(), Some(anchor));
+        assert_eq!(overview::counts(&dir), totals);
+    }
+}

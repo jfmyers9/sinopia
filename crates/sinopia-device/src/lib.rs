@@ -1,6 +1,7 @@
 //! Shared tools for a single displayed book. The host routes commands,
 //! acknowledges a successful frame, and supplies a writable state root.
 mod activity;
+pub mod annotations;
 mod history;
 mod lexicon;
 mod menu;
