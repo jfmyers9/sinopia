@@ -269,6 +269,43 @@ fn bounded_shelf_groups_only_the_visible_copies_and_recovers_a_missing_selection
 }
 
 #[test]
+fn file_rows_keep_every_copy_selectable_and_ignore_stale_totals() {
+    let temp = TempDir::new();
+    let dir = &temp.0;
+    for i in 0..13 {
+        fs::write(dir.join(format!("copy-{i}.epub")), SAMPLE).unwrap();
+    }
+    let expected = files(dir);
+    for total in [13, 2, 400] {
+        let mut shelf = EpubShelf::<5>::open_file_rows(vec![dir.clone()], total, None).unwrap();
+        let id = shelf.selected().unwrap().id.unwrap();
+        for (i, path) in expected.iter().enumerate() {
+            assert_eq!(shelf.page_number(), i / 5 + 1);
+            assert_eq!(shelf.books().len(), (13 - i / 5 * 5).min(5));
+            assert_eq!(
+                shelf.selected().unwrap().locations.as_slice(),
+                std::slice::from_ref(path)
+            );
+            assert_eq!(shelf.selected().unwrap().id, Some(id));
+            if total == 13 {
+                assert_eq!(shelf.page_count(), Some(3));
+            } else if total == 2 || i >= 10 {
+                assert_eq!(shelf.page_count(), None);
+            }
+            assert_eq!(shelf.step(Input::Next).unwrap(), i != 12);
+        }
+        let wrap = shelf.next_window().unwrap();
+        assert_eq!(wrap.books().len(), 5);
+        for path in expected[..12].iter().rev() {
+            assert!(shelf.step(Input::Previous).unwrap());
+            assert_eq!(&shelf.selected().unwrap().locations[0], path);
+        }
+    }
+    let shelf = EpubShelf::<5>::open_file_rows(vec![dir.clone()], 13, Some(&expected[8])).unwrap();
+    assert_eq!((shelf.page_number(), shelf.focus()), (2, 3));
+}
+
+#[test]
 fn mixed_windows_replay_names_across_empty_folders_and_group_copies_per_folder() {
     let temp = TempDir::new();
     let dirs = ["A", "empty", "B", "C"].map(|name| temp.0.join(name));

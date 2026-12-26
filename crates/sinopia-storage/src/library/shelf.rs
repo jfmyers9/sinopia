@@ -53,6 +53,9 @@ fn publication(path: &Path) -> io::Result<Publication<'static>> {
 #[derive(Clone)]
 enum Source {
     Directories(Arc<[PathBuf]>),
+    // Count from the caller's existing discovery pass. A file is one
+    // selectable row, even when its BookId matches another visible file.
+    FileRows(Arc<[PathBuf]>, usize),
     // Only shared path handles, in a caller-supplied order.
     Paths(Arc<Vec<Arc<Path>>>),
 }
@@ -77,7 +80,7 @@ impl Iterator for ShelfFiles {
                 self.index += 1;
                 return Some(Ok(path.to_path_buf()));
             }
-            Source::Directories(dirs) => dirs,
+            Source::Directories(dirs) | Source::FileRows(dirs, _) => dirs,
         };
         if let Some(recent) = &self.recent {
             while let Some(path) = recent.promoted.get(self.index) {
@@ -136,6 +139,20 @@ impl<const N: usize> EpubShelf<N> {
         Self::start(Source::Directories(directories.into()), current, None)
     }
 
+    /// Stream one row per EPUB from the listed directories. The file count
+    /// is a display hint only and never limits traversal or allocation.
+    pub fn open_file_rows(
+        directories: Vec<PathBuf>,
+        file_count: usize,
+        current: Option<&Path>,
+    ) -> io::Result<Self> {
+        Self::start(
+            Source::FileRows(directories.into(), file_count),
+            current,
+            None,
+        )
+    }
+
     /// Page a caller-bounded snapshot of discovered EPUB paths. Callers
     /// supply trusted file locations (e.g. from EpubFiles), never saved
     /// paths. Each path has its own row even when copies sort together.
@@ -171,7 +188,7 @@ impl<const N: usize> EpubShelf<N> {
 
     fn cursor(&self) -> io::Result<Peekable<ShelfFiles>> {
         let files = match &self.source {
-            Source::Directories(dirs) => Some(EpubFiles::open(
+            Source::Directories(dirs) | Source::FileRows(dirs, _) => Some(EpubFiles::open(
                 dirs.first().ok_or(io::ErrorKind::InvalidInput)?,
             )?),
             Source::Paths(_) => None,
@@ -242,6 +259,22 @@ impl<const N: usize> EpubShelf<N> {
 
     pub fn page_number(&self) -> usize {
         self.page + 1
+    }
+
+    /// Hide the total if this window contradicts the discovery snapshot,
+    /// e.g. when files have been added or removed while browsing.
+    pub fn page_count(&self) -> Option<usize> {
+        let files = match &self.source {
+            Source::FileRows(_, n) => *n,
+            Source::Paths(paths) => paths.len(),
+            Source::Directories(_) => return None,
+        };
+        let through = self.page.checked_mul(N)?.checked_add(self.books().len())?;
+        if (self.more && files > through) || (!self.more && files == through) {
+            Some(files.div_ceil(N))
+        } else {
+            None
+        }
     }
 
     pub fn has_next_page(&self) -> bool {
@@ -338,7 +371,7 @@ impl<const N: usize> EpubShelf<N> {
         for path in paths {
             // Preserve separate file choices across folders, even when the
             // same publication now straddles a boundary inside this window.
-            if matches!(self.source, Source::Paths(_))
+            if !matches!(self.source, Source::Directories(_))
                 || scan
                     .preview
                     .books
