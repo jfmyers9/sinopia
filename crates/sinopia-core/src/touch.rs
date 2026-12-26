@@ -17,6 +17,30 @@ pub enum Gesture {
     Swipe(Direction),
 }
 
+/// Reading edge taps only. Hosts keep physical keys and modal gestures intact.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TapZones {
+    #[default]
+    Normal,
+    Reversed,
+    BothForward,
+}
+
+impl TapZones {
+    /// Mirror only taps that need the opposite action on an unobscured page.
+    /// Use the standard page resolver for the exact edge and viewport bounds.
+    pub fn map(self, frame: &Frame, g: Gesture) -> Gesture {
+        let Gesture::Tap(x, y) = g else { return g };
+        if self != Self::Normal
+            && let Some(PageAction::Turn(direction)) = page(frame, g)
+            && (self == Self::Reversed || direction == Input::Previous)
+        {
+            return Gesture::Tap((frame.width() - 1) as u16 - x, y);
+        }
+        g
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PageAction {
     Turn(Input),
@@ -163,6 +187,50 @@ pub fn portrait_shelf(x: u16, y: u16) -> Option<ShelfTarget> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tap_zones_remap_only_valid_reading_edge_taps() {
+        use Gesture::*;
+        use Input::*;
+        use TapZones::*;
+        assert_eq!(TapZones::default(), Normal);
+        for width in [2, 3, 479, 480, 481, 800] {
+            let frame = Frame::new(width, 800, 800 * 800).unwrap();
+            for (zones, left, right) in [
+                (Normal, Previous, Next),
+                (Reversed, Next, Previous),
+                (BothForward, Next, Next),
+            ] {
+                for x in 0..width {
+                    for y in [0, 400, 799] {
+                        let tap = Tap(x, y);
+                        let mapped = zones.map(&frame, tap);
+                        if x < width / 3 || x >= width - width / 3 {
+                            let key = if x < width / 3 { left } else { right };
+                            assert_eq!(page(&frame, mapped), Some(PageAction::Turn(key)));
+                        } else {
+                            assert_eq!(mapped, tap);
+                        }
+                        if zones == Normal {
+                            assert_eq!(mapped, tap);
+                        }
+                    }
+                }
+                for g in [
+                    Tap(width, 0),
+                    Tap(0, 800),
+                    Hold(0, 1),
+                    Hold(width - 1, 400),
+                    Swipe(Direction::Left),
+                    Swipe(Direction::Right),
+                    Swipe(Direction::Up),
+                    Swipe(Direction::Down),
+                ] {
+                    assert_eq!(zones.map(&frame, g), g);
+                }
+            }
+        }
+    }
+
     #[test]
     fn bounded_gestures_and_page_actions() {
         use Direction::*;

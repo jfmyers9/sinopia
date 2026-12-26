@@ -6,13 +6,21 @@ use super::{
     review::screen::{Screen, Target},
 };
 use alloc::{boxed::Box, string::String, vec::Vec};
-use sinopia_core::Input as Direction;
+use sinopia_core::{Input as Direction, touch::TapZones};
 use sinopia_storage::fat;
 use std::{fs, path::Path};
+
+mod zones;
+
+pub(super) fn load_zones(root: &Path) -> TapZones {
+    zones::load(root).unwrap_or_default()
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
     Reading,
+    Zones,
+    Zone(TapZones),
     Light,
     Networks,
     Private,
@@ -26,6 +34,7 @@ enum Item {
 }
 enum Page {
     Main,
+    Zones,
     Wifi,
     Tailnet,
     SignOut,
@@ -41,7 +50,7 @@ pub(super) struct Panel {
 impl Panel {
     fn new(page: Page) -> Result<Self> {
         let mut rows = Vec::new();
-        rows.try_reserve_exact(6)?;
+        rows.try_reserve_exact(if matches!(page, Page::Main) { 7 } else { 6 })?;
         Ok(Self {
             page,
             rows,
@@ -56,29 +65,37 @@ impl Panel {
         self.rows.push((item, text));
         Ok(())
     }
+    fn focused(&self) -> Item {
+        self.rows.get(self.focus).map_or(Item::Back, |row| row.0)
+    }
     pub(super) fn draw(&self, frame: &mut Frame) -> Result<()> {
         let mut s = Screen::new(
             frame,
             match self.page {
                 Page::Main => "Settings",
+                Page::Zones => "Tap zones",
                 Page::Wifi => "Wi-Fi",
                 Page::Tailnet | Page::SignOut => "Tailscale",
                 Page::Forget(ref f) if f.mode == connect::Mode::Network => "Forget network?",
                 Page::Forget(_) => "Forget account?",
             },
         )?;
-        for (i, (_, title)) in self.rows.iter().enumerate() {
-            // SSIDs are up to 32 printable bytes. Fit in the row even at maximum width.
-            if matches!(self.rows[i].0, Item::Network(_)) {
-                s.network(i, title, i == self.focus)?;
-            } else {
-                s.button(Target::Row(i), title, i == self.focus)?;
+        for (i, (item, title)) in self.rows.iter().enumerate() {
+            match item {
+                Item::Zones => s.center(zones::CENTER, 28, title)?,
+                // Fit SSIDs up to 32 printable bytes even at maximum width.
+                Item::Network(_) => s.network(i, title, i == self.focus)?,
+                _ => s.button(Target::Row(i), title, i == self.focus)?,
             }
         }
+        let main = matches!(self.page, Page::Main);
         if let Some(note) = self.note {
-            s.center(655, 22, note)?;
+            s.center(if main { 778 } else { 655 }, 22, note)?;
         }
         s.button(Target::Cancel, "Back", self.focus == self.rows.len())?;
+        if main {
+            zones::outline(frame, self.focused() == Item::Zones);
+        }
         Ok(())
     }
     fn input(&mut self, e: Event) -> Option<Item> {
@@ -93,16 +110,17 @@ impl Panel {
                 };
                 return None;
             }
-            Event::Button(Button::Middle) => self.focus,
+            Event::Button(Button::Middle) => return Some(self.focused()),
             Event::Touch(Gesture::Tap(x, y)) if Target::Cancel.contains(x, y) => {
                 return Some(Item::Back);
             }
-            Event::Touch(Gesture::Tap(x, y)) => {
-                (0..count).find(|i| Target::Row(*i).contains(x, y))?
-            }
+            Event::Touch(Gesture::Tap(x, y)) => (0..count).find(|&i| match self.rows[i].0 {
+                Item::Zones => zones::contains(x, y),
+                _ => Target::Row(i).contains(x, y),
+            })?,
             _ => return None,
         };
-        Some(self.rows.get(i).map_or(Item::Back, |(item, _)| *item))
+        Some(self.rows[i].0)
     }
 }
 
@@ -189,6 +207,7 @@ impl Reader<'_> {
             }
             menu.add(Item::Account(false), "KOReader Sync")?;
         }
+        menu.add(Item::Zones, "Tap zones")?;
         menu.note = note;
         self.show(panel, host, View::Device(menu))
     }
@@ -274,6 +293,19 @@ impl Reader<'_> {
         };
         match item {
             Item::Light => self.light_panel(panel, host),
+            Item::Zones => self.show(panel, host, View::Device(zones::menu(self.zones)?)),
+            Item::Zone(choice) => {
+                if choice == self.zones && menu.note.is_none() && menu.focused() == item {
+                    return Ok(false);
+                }
+                let updated = zones::menu(choice)?;
+                if choice != self.zones && zones::save(self.root, choice).is_err() {
+                    menu.note = Some("Cannot save. Check SD card.");
+                    return self.redraw(panel);
+                }
+                self.zones = choice;
+                self.show(panel, host, View::Device(updated))
+            }
             Item::Reading => self.appearance(panel, host, false),
             Item::Networks => self.networks(panel, host, None),
             Item::Private => self.private(panel, host, None),
