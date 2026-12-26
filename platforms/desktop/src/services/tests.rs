@@ -911,6 +911,38 @@ fn generic_opds_feed_path_supports_anonymous_and_basic_auth_browse_search_and_do
 }
 
 #[test]
+fn sync_settings_open_offline_and_show_status_even_for_a_new_book() {
+    let mut config = SessionConfig::default();
+    config.set_sync("https://sync.example.org".into(), Service::KoSync, false);
+    config.sync_auth = Some(("reader".into(), "secret".into()));
+    let book = SyncCandidate {
+        path: "tide.epub".into(),
+        title: "The Tide Clock".into(),
+        has_save: false,
+    };
+    for active in [true, false] {
+        let context = HostContext {
+            active_book: active.then(|| book.clone()),
+            library_epubs: vec![book.clone()],
+            progress_dirs: None,
+            ..Default::default()
+        };
+        let mut panel = ServicesPanel::open_sync(context, &config);
+        panel.set_sync_status("Offline · saved locally");
+        let view = panel.build_view(&config);
+        assert!(view.info.iter().any(|row| row.contains("Offline")));
+        assert!(view.actions[0].starts_with("Review"));
+        assert!(!panel.pending_work() && !panel.reviewed_sync());
+        if !active {
+            assert_eq!(panel.command(Select, &mut config), Effect::Redraw);
+            assert!(matches!(panel.screen, super::Screen::SyncPickBook { .. }));
+            assert_eq!(panel.command(Back, &mut config), Effect::Redraw);
+        }
+        assert_eq!(panel.command(Back, &mut config), Effect::Closed);
+    }
+}
+
+#[test]
 fn koreader_sync_works_end_to_end_for_both_standard_kosync_and_bookorbit() {
     for service in [Service::KoSync, Service::BookOrbit] {
         let prefix = match service {
@@ -1047,6 +1079,7 @@ fn koreader_sync_works_end_to_end_for_both_standard_kosync_and_bookorbit() {
                         },
                         &config,
                     );
+                    assert!(panel.reviewed_sync());
                     poll_panel_until_idle(&mut panel, &mut config);
                     // Choices for unopened book: Keep (0), Use remote (1) — NO upload!
                     assert_eq!(panel.command(Down, &mut config), Effect::Redraw);
@@ -1117,8 +1150,10 @@ fn koreader_sync_works_end_to_end_for_both_standard_kosync_and_bookorbit() {
                     .unwrap();
                 let page_before_sync = browser.content().chapter_title().unwrap().to_owned();
 
-                // Press K while reading -> starts KOReader Sync review directly!
+                // Opening K is offline. Select the first action to start manual review.
                 assert_eq!(browser.shortcut(Shortcut::Sync, &frame), Change::Opened);
+                assert!(!browser.pending_work());
+                assert_eq!(browser.command(Select, &frame), Change::Redraw);
                 poll_browser_until_ready(&mut browser, &frame);
 
                 // Keep (row 0) leaves both local and remote untouched, then closes on Continue.
@@ -1130,8 +1165,9 @@ fn koreader_sync_works_end_to_end_for_both_standard_kosync_and_bookorbit() {
                 assert_eq!(put_count.load(Ordering::Relaxed), 0);
                 assert_eq!(browser.command(Select, &frame), Change::Closed);
 
-                // Press K again -> choose Use remote (row 1) -> live ReadingView jumps!
+                // Open K, review again and choose Use remote (row 1).
                 assert_eq!(browser.shortcut(Shortcut::Sync, &frame), Change::Opened);
+                assert_eq!(browser.command(Select, &frame), Change::Redraw);
                 poll_browser_until_ready(&mut browser, &frame);
                 assert_eq!(browser.command(Down, &frame), Change::Redraw);
                 assert_eq!(browser.command(Select, &frame), Change::Redraw);

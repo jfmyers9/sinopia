@@ -292,6 +292,7 @@ pub struct ServicesPanel {
     context: HostContext,
     catalog: Option<CatalogSession>,
     active_sync_title: Option<String>,
+    sync_status: Option<&'static str>,
     screen: Screen,
     worker: Option<InFlight>,
 }
@@ -305,6 +306,7 @@ impl ServicesPanel {
             context,
             catalog: None,
             active_sync_title: None,
+            sync_status: None,
             screen: Screen::OpdsSettings { focus: 0 },
             worker: None,
         };
@@ -314,32 +316,31 @@ impl ServicesPanel {
         panel
     }
 
-    /// Open KOReader Sync directly: reviews the currently open EPUB, opens the
-    /// library EPUB sync picker when configured, or opens sync setup if
-    /// unconfigured.
-    pub fn open_sync(context: HostContext, config: &SessionConfig) -> Self {
-        let active_book = context.active_book.clone();
-        let library_epubs = context.library_epubs.clone();
-        let mut panel = Self {
+    /// Opening settings must stay offline, even when an account and an
+    /// active book are available. Review is the first explicit action.
+    pub fn open_sync(context: HostContext, _config: &SessionConfig) -> Self {
+        Self {
             entry: ServiceEntry::Sync,
             context,
             catalog: None,
             active_sync_title: None,
+            sync_status: None,
             screen: Screen::SyncSettings {
                 focus: 0,
                 after: PendingTarget::None,
             },
             worker: None,
-        };
-        if let Some(book) = active_book {
-            panel.start_sync_flow(book, config);
-        } else if config.sync_origin.is_some() && !library_epubs.is_empty() {
-            panel.screen = Screen::SyncPickBook {
-                books: library_epubs,
-                focus: 0,
-            };
         }
-        panel
+    }
+
+    pub fn set_sync_status(&mut self, message: &'static str) {
+        self.sync_status = Some(message);
+    }
+
+    /// Stays true through worker cancellation, review, undo and dismissal.
+    /// The host must not apply a stale automatic result after a manual check.
+    pub fn reviewed_sync(&self) -> bool {
+        self.active_sync_title.is_some()
     }
 
     /// Open KOReader Sync directly for one specific EPUB candidate.
@@ -348,17 +349,7 @@ impl ServicesPanel {
         context: HostContext,
         config: &SessionConfig,
     ) -> Self {
-        let mut panel = Self {
-            entry: ServiceEntry::Sync,
-            context,
-            catalog: None,
-            active_sync_title: None,
-            screen: Screen::SyncSettings {
-                focus: 0,
-                after: PendingTarget::None,
-            },
-            worker: None,
-        };
+        let mut panel = Self::open_sync(context, config);
         panel.start_sync_flow(target, config);
         panel
     }
@@ -460,7 +451,7 @@ impl ServicesPanel {
                 format!("Download “{title}”  •  Enter select  •  Esc cancel")
             }
             Screen::SyncPickBook { .. } => {
-                "KOReader sync  •  Choose an EPUB  •  Enter check  •  Esc close".into()
+                "KOReader sync  •  Choose an EPUB  •  Enter check  •  Esc back".into()
             }
             Screen::SyncReview { summary, .. } => format!(
                 "KOReader sync  •  {}  •  ↑ ↓ select  •  Enter choose  •  Esc keep",
@@ -651,7 +642,7 @@ impl ServicesPanel {
         }
     }
 
-    fn go_back(&mut self, config: &mut SessionConfig) -> Effect {
+    fn go_back(&mut self, _config: &mut SessionConfig) -> Effect {
         match &self.screen {
             Screen::OpdsSettings { .. } => {
                 if self.catalog.is_some() {
@@ -667,19 +658,8 @@ impl ServicesPanel {
                 Effect::Redraw
             }
             Screen::SyncSettings { .. } => {
-                if config.sync_origin.is_some()
-                    && self.context.active_book.is_none()
-                    && !self.context.library_epubs.is_empty()
-                {
-                    self.screen = Screen::SyncPickBook {
-                        books: self.context.library_epubs.clone(),
-                        focus: 0,
-                    };
-                    Effect::Redraw
-                } else {
-                    self.cancel_in_flight();
-                    Effect::Closed
-                }
+                self.cancel_in_flight();
+                Effect::Closed
             }
             Screen::SyncServerInput { after, .. } | Screen::SyncServerConfirm { after, .. } => {
                 let after = after.clone();
@@ -732,8 +712,11 @@ impl ServicesPanel {
                 Effect::Redraw
             }
             Screen::SyncPickBook { .. } => {
-                self.cancel_in_flight();
-                Effect::Closed
+                self.screen = Screen::SyncSettings {
+                    focus: 0,
+                    after: PendingTarget::None,
+                };
+                Effect::Redraw
             }
             Screen::SyncReview { .. } | Screen::SyncUndo { .. } => {
                 self.send_sync_command(SyncCommand::Keep);
@@ -2228,20 +2211,17 @@ impl ServicesPanel {
                     info.push(format!("Protocol mode: {mode}"));
                 }
                 let other_mode = config::mode_label(config::other_service(config.sync_service));
-                let back_label = if config.sync_origin.is_some()
-                    && self.context.active_book.is_none()
-                    && !self.context.library_epubs.is_empty()
+                if let Some(message) = self.sync_status
+                    && !self.reviewed_sync()
                 {
-                    "Back"
-                } else {
-                    "Close"
-                };
+                    info.extend(wrap_lines(message, 23, 3));
+                }
                 let actions: Vec<String> = self
                     .sync_settings_actions(config)
                     .into_iter()
                     .map(|action| match action {
                         SyncSettingsAction::SyncBook(book) => {
-                            truncate_line(&format!("Sync · {}", book.title), 40)
+                            truncate_line(&format!("Review · {}", book.title), 24)
                         }
                         SyncSettingsAction::PickBook => "Review EPUB sync…".into(),
                         SyncSettingsAction::SignInSync => "KOReader · Sign in".into(),
@@ -2257,7 +2237,7 @@ impl ServicesPanel {
                         SyncSettingsAction::RememberServer => "Remember sync server".into(),
                         SyncSettingsAction::ForgetServer => "Forget sync server".into(),
                         SyncSettingsAction::BookOrbitPreset => "Quick setup: BookOrbit…".into(),
-                        SyncSettingsAction::BackOrClose => back_label.into(),
+                        SyncSettingsAction::BackOrClose => "Close".into(),
                     })
                     .collect();
                 let sel = (*focus).min(actions.len().saturating_sub(1));
