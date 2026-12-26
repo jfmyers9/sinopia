@@ -476,6 +476,32 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
 }
 
 impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<'_, S, F> {
+    #[cfg(any(target_os = "macos", test))]
+    fn reading_status(&self) -> Option<crate::window::ReadingStatus> {
+        if self.menu_open() {
+            return None;
+        }
+        let reader = self.screen.reader();
+        // Use only the visible page and existing index. A repaint must never
+        // paginate the rest of the book or change the saved passage.
+        let progress = reader.progress();
+        let chapter_number = reader.chapter_index().map(|index| index + 1);
+        Some(crate::window::ReadingStatus {
+            chapter: reader
+                .chapter_title()
+                .unwrap_or_default()
+                .chars()
+                .take(128)
+                .filter(|c| !c.is_control())
+                .collect(),
+            page: progress.page,
+            pages: progress.chapter_pages,
+            chapter_number,
+            chapter_count: chapter_number.map(|_| reader.chapter_count()),
+            book_permille: progress.book_permille,
+        })
+    }
+
     fn content(&self) -> &dyn View {
         self.screen.reader()
     }
@@ -1076,6 +1102,37 @@ mod tests {
             TestSink::default(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn reading_status_uses_existing_layout_without_indexing_or_writing() {
+        let frame = Frame::new(480, 800, 384_000).unwrap();
+        let mut view = trace_view(&frame, false);
+        view.lifecycle(Cause::Open);
+        let anchor = view.screen.anchor();
+        let indexed = view.screen.reader().indexed_pages();
+        let first = view.reading_status().unwrap();
+        assert!(first.chapter.is_empty());
+        assert_eq!((first.chapter_number, first.chapter_count), (None, None));
+        assert_eq!((first.page, first.pages), (1, None));
+        assert!((1..1000).contains(&first.book_permille));
+        assert_eq!(view.screen.reader().indexed_pages(), indexed);
+        assert_eq!(view.screen.anchor(), anchor);
+        assert!(view.store.as_ref().unwrap().0.is_empty());
+        assert_eq!(view.events.log.len(), 1);
+
+        assert_eq!(view.command(Command::Menu, &frame), Change::Opened);
+        assert!(view.reading_status().is_none());
+        assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+        let total = view.screen.index_chapter(128).unwrap();
+        assert_eq!(view.reading_status().unwrap().pages, Some(total));
+        for page in 2..=total {
+            assert_eq!(view.command(Command::Right, &frame), Change::Turned);
+            let current = view.reading_status().unwrap();
+            assert_eq!((current.page, current.pages), (page, Some(total)));
+            assert_eq!(current.book_permille == 1000, page == total);
+        }
+        assert_eq!(view.store.as_ref().unwrap().0.len(), total - 1);
     }
 
     #[test]
@@ -1831,11 +1888,18 @@ mod tests {
         let up = Key::Named(NamedKey::ArrowUp);
 
         while app.advance() {}
+        assert!(app.reading_status().is_none());
         // T in library view does nothing.
         assert_eq!(handle_key(&mut app, &t, &frame), Change::None);
         // Open book.
         assert_eq!(handle_key(&mut app, &enter, &frame), Change::Redraw);
         assert!(title("", &frame, &app).contains("T  Contents"));
+        let initial = app.reading_status().unwrap();
+        assert_eq!(
+            (initial.chapter_number, initial.chapter_count),
+            (Some(1), Some(3))
+        );
+        assert_eq!(initial.page, 1);
         app.draw(&mut frame);
         let chapter0_pixels = frame.pixels().to_vec();
 
@@ -1843,6 +1907,7 @@ mod tests {
         seconds.set(5);
         assert_eq!(handle_key(&mut app, &t, &frame), Change::Opened);
         assert!(app.menu_open());
+        assert!(app.reading_status().is_none());
         let toc_title = title("", &frame, &app);
         assert!(toc_title.contains("Contents") && toc_title.contains("Chapter 1/3"));
         // Other overlays and page turns are blocked while TOC is open.
@@ -1913,6 +1978,14 @@ mod tests {
         assert_eq!(handle_key(&mut app, &enter, &frame), Change::Closed);
         assert!(!app.menu_open());
         assert_eq!(app.content().chapter_title(), Some("The Other Key"));
+        let jumped = app.reading_status().unwrap();
+        assert_eq!(
+            (jumped.chapter_number, jumped.chapter_count),
+            (Some(3), Some(3))
+        );
+        assert_eq!(jumped.chapter, "The Other Key");
+        assert_eq!(jumped.page, 1);
+        assert!(jumped.book_permille > initial.book_permille);
         assert!(title("", &frame, &app).contains("The Other Key"));
         app.draw(&mut frame);
         assert_ne!(frame.pixels(), chapter0_pixels);

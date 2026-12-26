@@ -410,6 +410,15 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
 }
 
 impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Browser<'a, F> {
+    #[cfg(any(target_os = "macos", test))]
+    fn reading_status(&self) -> Option<crate::window::ReadingStatus> {
+        #[cfg(feature = "networking")]
+        if self.services.is_some() {
+            return None;
+        }
+        self.reader.as_ref()?.reading_status()
+    }
+
     fn content(&self) -> &dyn View {
         match &self.reader {
             Some(view) => view.content(),

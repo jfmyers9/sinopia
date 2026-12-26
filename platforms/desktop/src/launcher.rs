@@ -476,6 +476,19 @@ impl<'a> Launcher<'a> {
 }
 
 impl WindowView for Launcher<'_> {
+    #[cfg(any(target_os = "macos", test))]
+    fn reading_status(&self) -> Option<crate::window::ReadingStatus> {
+        #[cfg(feature = "networking")]
+        if self.services.is_some() {
+            return None;
+        }
+        match &self.mode {
+            Mode::Library(browser) => browser.reading_status(),
+            Mode::Book { view, .. } => view.reading_status(),
+            Mode::Welcome { .. } | Mode::Calibration(_) => None,
+        }
+    }
+
     fn content(&self) -> &dyn View {
         match &self.mode {
             Mode::Welcome { .. } => &self.fallback,
@@ -1033,11 +1046,13 @@ mod tests {
         );
 
         // Open a book from Welcome: must NOT save a library folder.
+        assert!(launcher.reading_status().is_none());
         assert_eq!(launcher.command(Down, &frame), Change::Redraw);
         assert_eq!(launcher.command(Select, &frame), Change::Redraw);
         assert!(state::load_library_dir(&env.settings()).is_none());
         assert_eq!(launcher.content().page_number(), Some(1));
         assert_eq!(launcher.command(Right, &frame), Change::Turned);
+        assert_eq!(launcher.reading_status().unwrap().page, 2);
 
         // Esc returns from book to Welcome and closes the session.
         assert_eq!(launcher.command(Back, &frame), Change::Redraw);
@@ -1055,8 +1070,19 @@ mod tests {
         );
         while launcher.advance() {}
         assert!(launcher.library_title().unwrap().contains("The Tide Clock"));
+        assert!(launcher.reading_status().is_none());
         launcher.draw(&mut frame);
         assert!(frame.pixels().iter().any(|&p| p != 255));
+
+        assert_eq!(launcher.command(Select, &frame), Change::Redraw);
+        assert_eq!(launcher.reading_status().unwrap().chapter_number, Some(1));
+        #[cfg(feature = "networking")]
+        {
+            assert_eq!(launcher.shortcut(Shortcut::Sync, &frame), Change::Opened);
+            assert!(launcher.reading_status().is_none());
+            assert_eq!(launcher.shortcut(Shortcut::Sync, &frame), Change::Closed);
+            assert_eq!(launcher.reading_status().unwrap().page, 1);
+        }
     }
 
     #[test]
