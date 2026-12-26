@@ -4,19 +4,19 @@ use sinopia_core::{
     controls::{Change, Command::*, ReaderScreen},
 };
 use sinopia_storage::{FileCache, FileProgressStore};
-use std::time::SystemTime;
 
 struct Fixture(PathBuf);
 
 impl Fixture {
     fn new() -> Self {
-        let stamp = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = env::temp_dir().join(format!("sinopia-aa-{}-{stamp}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
-        Self(dir)
+        // Parallel tests can share the same system clock tick on macOS.
+        Self(
+            tempfile::Builder::new()
+                .prefix("sinopia-aa-")
+                .tempdir()
+                .unwrap()
+                .keep(),
+        )
     }
 
     fn load(&self, frame: &Frame, options: Overrides) -> Typography {
@@ -667,4 +667,180 @@ fn unknown_saved_face_and_invalid_draft_keep_the_last_readable_layout() {
     assert_eq!(book.handle(Select, &frame), Ok(Change::Reflow));
     assert_eq!(book.settings().font, 1);
     assert_passage(&book, anchor);
+}
+
+#[test]
+fn advanced_defaults_override_restart_and_reset_preserve_the_anchor() {
+    let mut frame = Frame::new(480, 800, 384_000).unwrap();
+    let fixture = Fixture::new();
+    let types = fixture.load(&frame, Overrides::default());
+    let mut book = fixture.epub(&types, &frame);
+    assert_eq!(book.handle(Right, &frame), Ok(Change::Turned));
+    let anchor = book.anchor();
+    let id = book.reader().book_id();
+    FileProgressStore::new(fixture.0.join("progress"))
+        .save(id, anchor)
+        .unwrap();
+    let mut panel = Advanced::open(&types, &book);
+    panel.draw(&mut frame);
+    for _ in 0..9 {
+        panel.command(Down, &mut book, &frame);
+        panel.command(Right, &mut book, &frame);
+    }
+    assert_eq!(panel.command(Select, &mut book, &frame), Change::Reflow);
+    let layout = book.reader().layout_options();
+    assert_eq!(
+        [layout.left, layout.right, layout.top, layout.bottom],
+        [Some(31); 4]
+    );
+    assert_eq!((layout.paragraph_gap, layout.indent), (1, 1));
+    assert!(layout.hyphenate && layout.bold && book.reader().justified());
+    assert_passage(&book, anchor);
+
+    let types = fixture.load(&frame, Overrides::default());
+    let mut book = fixture.epub(&types, &frame);
+    assert_eq!(book.reader().layout_options(), layout);
+    assert!(book.reader().justified());
+    let mut panel = Advanced::open(&types, &book);
+    for action in [Right, Down, Right] {
+        panel.command(action, &mut book, &frame);
+    }
+    assert_eq!(panel.command(Select, &mut book, &frame), Change::Reflow);
+    assert_eq!(book.reader().layout_options().left, Some(32));
+    for action in [Menu, Right, Down, Right, Select] {
+        book.handle(action, &frame).unwrap();
+    }
+    assert_passage(&book, anchor);
+    assert_eq!(book.settings().font, 1);
+    let types = fixture.load(&frame, Overrides::default());
+    let mut book = fixture.epub(&types, &frame);
+    assert_eq!((book.size(), book.settings().font), (25, 1));
+    assert_eq!(book.reader().layout_options().left, Some(32));
+    assert_passage(&book, anchor);
+    let other = text(&types, &frame);
+    assert_eq!((other.size(), other.settings().font), (24, 0));
+    assert_eq!(other.reader().layout_options(), layout);
+    let retina = Frame::new(960, 1600, 1_536_000).unwrap();
+    assert!(book.resize(&retina, 200).unwrap());
+    assert_eq!(book.reader().layout_options().left, Some(64));
+    assert_eq!(book.reader().layout_options().paragraph_gap, 2);
+    assert!(book.resize(&frame, 100).unwrap());
+    assert_passage(&book, anchor);
+
+    let mut panel = Advanced::open(&types, &book);
+    for _ in 0..10 {
+        panel.command(Down, &mut book, &frame);
+    }
+    assert_eq!(panel.command(Select, &mut book, &frame), Change::Redraw);
+    assert_eq!(panel.command(Select, &mut book, &frame), Change::Reflow);
+    assert_passage(&book, anchor);
+    assert_eq!(book.reader().layout_options(), layout);
+    assert_eq!(book.settings(), other.settings());
+    let types = fixture.load(&frame, Overrides::default());
+    let book = fixture.epub(&types, &frame);
+    assert_eq!(book.reader().layout_options(), layout);
+    assert_eq!(book.settings(), other.settings());
+    assert_passage(&book, anchor);
+}
+
+#[test]
+fn advanced_cli_zero_cancel_invalid_layout_and_failed_write_are_isolated() {
+    let frame = Frame::new(480, 800, 384_000).unwrap();
+    let fixture = Fixture::new();
+    let layout = Layout {
+        values: sinopia_core::LayoutOptions {
+            indent: 12,
+            paragraph_gap: 6,
+            top: Some(15),
+            bold: true,
+            ..Default::default()
+        },
+        justified: true,
+    };
+    layout.save(&fixture.0, None).unwrap();
+    let cli = Overrides {
+        paragraph_gap_set: true,
+        indent_set: true,
+        margin: Some(18),
+        ..Default::default()
+    };
+    let types = fixture.load(&frame, cli);
+    let mut book = text(&types, &frame);
+    let active = book.reader().layout_options();
+    assert!(active.bold && book.reader().justified());
+    assert_eq!(
+        (active.indent, active.paragraph_gap, active.top),
+        (0, 0, None)
+    );
+    let mut panel = Advanced::open(&types, &book);
+    panel.command(Down, &mut book, &frame);
+    panel.command(Right, &mut book, &frame);
+    assert_eq!(panel.command(Back, &mut book, &frame), Change::Closed);
+    assert_eq!(book.reader().layout_options(), active);
+    let staged = fixture
+        .0
+        .join(format!(".{}-{}.tmp", layout::RECORD, std::process::id()));
+    fs::write(staged, b"interrupted").unwrap();
+    assert_eq!(panel.command(Select, &mut book, &frame), Change::Redraw);
+    assert_eq!(book.reader().layout_options(), active);
+    assert_eq!(Layout::load(&fixture.0).unwrap().0, layout);
+    let bad = Layout {
+        values: sinopia_core::LayoutOptions {
+            left: Some(600),
+            ..layout.values
+        },
+        ..layout
+    };
+    fs::write(
+        fixture.0.join(layout::RECORD),
+        "600 - - - 6 12 true false true",
+    )
+    .unwrap();
+    let types = fixture.load(&frame, Overrides::default());
+    let mut book = text(&types, &frame);
+    assert_eq!(book.reader().layout_options(), Default::default());
+    let mut panel = Advanced::open(&types, &book);
+    assert_eq!(panel.command(Select, &mut book, &frame), Change::Redraw);
+    assert_ne!(book.reader().layout_options(), bad.values);
+    let headless = Typography::load(&frame, 24, Overrides::default(), None).unwrap();
+    assert_eq!(
+        text(&headless, &frame).reader().layout_options(),
+        Default::default()
+    );
+}
+
+#[test]
+fn pointer_targets_match_visible_advanced_rows_at_both_scales() {
+    use sinopia_core::touch::Gesture;
+    for (w, h, scale) in [(800, 480, 100), (1280, 1720, 200)] {
+        let mut frame = Frame::with_format(w, h, PixelFormat::Mono1, usize::MAX).unwrap();
+        let fixture = Fixture::new();
+        let types = fixture.load(&frame, Overrides::default());
+        let (font, style) = types.layout_scaled(scale);
+        let mut book = types.screen_scaled(
+            TextReader::new("A short paragraph.", font, &frame, style).unwrap(),
+            scale,
+        );
+        let mut panel = Advanced::open(&types, &book);
+        panel.draw(&mut frame);
+        let row = (scale * 32 / 100).min(w / 14).min(h / 17);
+        let y = h / 2 - 6 * row + row / 2;
+        assert_eq!(
+            panel.touch(Gesture::Tap(0, 0), &mut book, &frame),
+            Change::None
+        );
+        assert_eq!(
+            panel.touch(
+                Gesture::Tap(w / 2 + 5 * row, y + 7 * row),
+                &mut book,
+                &frame
+            ),
+            Change::Redraw
+        );
+        assert_eq!(
+            panel.touch(Gesture::Tap(w / 2, y + 11 * row), &mut book, &frame),
+            Change::Reflow
+        );
+        assert!(book.reader().layout_options().bold);
+    }
 }
