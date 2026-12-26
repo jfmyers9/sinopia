@@ -1,10 +1,14 @@
 //! One sink per desktop book opening. No clocks or files are opened by exports.
+mod import;
+
 use super::{EventSink, Summary};
 use sinopia_core::{
     BookId,
     controls::{Cause, ReadingEvent},
 };
-use sinopia_statistics::{Cause as Action, Day, Event, FileStore, History, Session, Update};
+use sinopia_statistics::{
+    Cause as Action, Day, Device, Event, FileStore, History, Session, Totals, Update,
+};
 use std::{
     env,
     fs::{self, File},
@@ -22,7 +26,26 @@ pub struct Statistics {
     opened: Option<Opened>,
 }
 
+pub(crate) fn sources(x4: bool, kindle: bool) -> Option<&'static str> {
+    match (x4, kindle) {
+        (true, true) => Some("With X4 Pro + Kindle"),
+        (true, false) => Some("With X4 Pro"),
+        (false, true) => Some("With Kindle"),
+        _ => None,
+    }
+}
+
+pub(crate) fn week_label(combined: bool, compact: bool) -> &'static str {
+    match (combined, compact) {
+        (true, true) => "Desktop 7d",
+        (true, false) => "Last 7 days (Desktop)",
+        _ => "Last 7 days",
+    }
+}
+
 struct Opened {
+    imported: Totals,
+    sources: Option<&'static str>,
     history: History,
     session: Session,
     writer: Option<Writer>,
@@ -77,6 +100,10 @@ impl Statistics {
         }
     }
 
+    pub(crate) fn directory(&self) -> Option<PathBuf> {
+        self.directory.clone()
+    }
+
     /// Read saved history without acquiring a session writer.
     pub(crate) fn overview(&self) -> io::Result<Option<sinopia_statistics::OverviewScan>> {
         self.directory
@@ -100,7 +127,26 @@ impl Statistics {
                 .ok()
         });
         let (writer, history, id) = loaded.unwrap_or_else(|| (None, History::new(open.book), 1));
+        let mut imported = Totals::default();
+        let mut sources_label = None;
+        if let Some(directory) = &self.directory {
+            let store = FileStore::new(directory);
+            let mut include = |device| match store.load_device(open.book, device) {
+                Ok(Some(saved)) => {
+                    imported.include_undated(&saved);
+                    true
+                }
+                Ok(None) => false,
+                Err(e) => {
+                    eprintln!("sinopia: cannot read {device:?} history: {e}");
+                    false
+                }
+            };
+            sources_label = sources(include(Device::X4Pro), include(Device::Kindle));
+        }
         Opened {
+            imported,
+            sources: sources_label,
             session: Session::start(id, open, IDLE_MS).expect("open event"),
             writer,
             history,
@@ -165,12 +211,12 @@ impl EventSink for Statistics {
     fn summary(&self) -> Option<Summary> {
         let opened = self.opened.as_ref()?;
         let aggregate = opened.history.aggregate((self.calendar)().map(day));
-        let summary = Summary::new(
-            aggregate.totals(),
-            opened.writer.is_some() && !opened.failed,
-        );
+        let mut totals = aggregate.totals();
+        totals.include_undated(&opened.imported);
+        let summary = Summary::new(totals, opened.writer.is_some() && !opened.failed);
         Some(
             summary
+                .with_sources(opened.sources)
                 .with_week(aggregate.last_seven_days())
                 .with_session(opened.session.record()),
         )

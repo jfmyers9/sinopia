@@ -109,6 +109,33 @@ directory or another writer for the same book leaves this opening in
 memory. A later write failure is retried on the next cumulative checkpoint.
 The summary flags unsaved data. Exports and calibration cards bypass the sink.
 
+## Importing offline reader history
+
+Import from each reader's Sinopia state directory while that reader is idle.
+Use the same slot for each refresh, including imports from copies of the card.
+The file format has no unique device identifier. Assigning one history to
+both slots would count it twice. Each slot represents one continuous history.
+
+- Both Desktop statistics panels include imported sessions, turns and time.
+  The session view still times the current opening. Reader counters are
+  undated, so only Desktop activity contributes to today and the last week.
+- The [worker](../../platforms/desktop/src/progress/statistics/import.rs)
+  reads up to two 65-byte records per directory entry, including recovery
+  from the reader's backup. It checks cancellation before every entry.
+  A missing or unreadable book never deletes a previous snapshot.
+- Each book directory has up to two separate checksummed files,
+  `x4-pro.device` and `kindle.device`, of at most 128 bytes each. Local
+  session records stay unchanged. A refresh compares the counters under
+  the import lock. Older or identical data has no effect. Inconsistent
+  counters, such as more sessions but fewer turns, report an error.
+- A replacement is atomic per book. Already published books remain after
+  cancellation or an error. Retry the same import to finish. The library
+  totals count each book ID once, regardless of the number of sources.
+
+```sh
+cargo test --locked -p sinopia --bin sinopia progress::statistics::tests::import -- --nocapture
+```
+
 ## Integration with B, A and E
 
 - **Book switch.** Construct a fresh [ReadingView](../../platforms/desktop/src/progress.rs)

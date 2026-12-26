@@ -122,11 +122,28 @@ fn recovers_once_per_book_without_publishing_staging_or_repairing_files() {
 
     let before = card.snapshot();
     let mut scan = OverviewScan::open(&card.0).unwrap();
+    let mut recovered = Vec::new();
     for _ in &before {
         // Directories can enumerate backups, junk and staging in any order.
         // Each consumes exactly one slot, with no extra EOF probe.
-        assert!(!scan.advance(1).unwrap());
+        assert!(
+            !scan
+                .advance_with(1, |id, totals| {
+                    recovered.push((id.to_string(), totals.turns));
+                    Ok(())
+                })
+                .unwrap()
+        );
     }
+    recovered.sort();
+    assert_eq!(
+        recovered,
+        [
+            ("000000000000000a".into(), 2),
+            ("000000000000000b".into(), 1),
+            ("000000000000000c".into(), 1),
+        ]
+    );
     assert!(scan.advance(1).unwrap());
     assert_eq!(scan.skipped(), 3);
     assert_eq!(scan.overview().books, 3);

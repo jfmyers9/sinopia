@@ -20,7 +20,7 @@ extern crate std;
 #[cfg(any(test, feature = "filesystem"))]
 mod filesystem;
 #[cfg(feature = "filesystem")]
-pub use filesystem::FileStore;
+pub use filesystem::{Device, FileStore};
 
 use alloc::collections::BTreeMap;
 use sinopia_core::{

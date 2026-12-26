@@ -14,6 +14,7 @@ use std::{
 };
 
 mod aa;
+mod import;
 
 const TEXT: &str = include_str!("../../../tests/fixtures/the-tide-clock.txt");
 

@@ -2,7 +2,7 @@
 //! cursors, one file, one bounded decoded record and two fixed summaries are
 //! live. Totals reflect files as visited. Use a stable directory tree during
 //! a scan. Simultaneous replacements are not an atomic snapshot.
-use crate::{BookId, DailyTime, Day, Overview, Record, Totals};
+use crate::{BookId, DailyTime, Day, Device, Overview, Record, Totals};
 use alloc::{string::ToString, vec::Vec};
 use std::{
     fs::{self, DirEntry, File, ReadDir},
@@ -17,6 +17,7 @@ pub struct OverviewScan {
     today: Option<Day>,
     overview: Overview,
     skipped: u64,
+    devices: [bool; 2],
 }
 
 struct Book {
@@ -114,6 +115,7 @@ impl OverviewScan {
             today,
             overview: Overview::new(today),
             skipped: 0,
+            devices: [false; 2],
         })
     }
 
@@ -126,7 +128,19 @@ impl OverviewScan {
         for _ in 0..budget {
             if let Some(book) = &mut self.current {
                 if let Some(entry) = book.entries.next() {
-                    match checkpoint(entry?, book.id, &mut self.buffer) {
+                    let entry = entry?;
+                    if let Some(device) = entry.file_name().to_str().and_then(Device::from_filename)
+                    {
+                        match device.read(&entry.path(), book.id) {
+                            Ok(Some(saved)) => {
+                                self.devices[device as usize] = true;
+                                book.totals.include_undated(&saved);
+                            }
+                            _ => self.skipped = self.skipped.saturating_add(1),
+                        }
+                        continue;
+                    }
+                    match checkpoint(entry, book.id, &mut self.buffer) {
                         Ok(Some(record)) => book.add(&record, self.today),
                         Ok(None) => {}
                         Err(_) => self.skipped = self.skipped.saturating_add(1),
@@ -147,6 +161,11 @@ impl OverviewScan {
             }
         }
         Ok(self.entries.is_none())
+    }
+
+    /// Which reader snapshots were readable in this scan.
+    pub fn includes(&self, device: Device) -> bool {
+        self.devices[device as usize]
     }
 
     /// Only completely visited books contribute to this result.
@@ -463,5 +482,47 @@ mod tests {
         assert_eq!(scan.overview(), &Overview::new(None));
         assert_eq!(scan.skipped(), 0);
         assert_eq!(fs::read_to_string(saved.join("1.session")).unwrap(), data);
+    }
+
+    fn saved(n: u64) -> Totals {
+        Totals {
+            sessions: n,
+            turns: n,
+            active_ms: n,
+            undated_ms: n,
+            today_ms: None,
+        }
+    }
+
+    #[test]
+    fn inconsistent_counters_and_swapped_or_oversize_snapshots_never_replace_good_data() {
+        use crate::Device::*;
+        let fixture = Root::new();
+        let root = &fixture.0;
+        let store = FileStore::new(root);
+        let book = BookId::for_text("Atlantic");
+        let other = BookId::for_text("Pacific");
+        assert!(store.save_device(book, Kindle, &saved(2)).unwrap());
+        assert!(!store.save_device(book, Kindle, &saved(1)).unwrap());
+        let mixed = Totals {
+            sessions: 3,
+            ..saved(1)
+        };
+        assert!(store.save_device(book, Kindle, &mixed).is_err());
+        let path = root.join(book.to_string()).join("kindle.device");
+        let raw = fs::read(&path).unwrap();
+        fs::write(path.with_file_name("x4-pro.device"), &raw).unwrap();
+        let other_dir = root.join(other.to_string());
+        fs::create_dir(&other_dir).unwrap();
+        fs::write(other_dir.join("kindle.device"), &raw).unwrap();
+        fs::write(other_dir.join("x4-pro.device"), [b'0'; 4096]).unwrap();
+        assert!(store.save_device(other, X4Pro, &saved(42)).is_err());
+        let mut scan = OverviewScan::open(root, None).unwrap();
+        while !scan.advance(1).unwrap() {}
+        assert_eq!(scan.skipped(), 3);
+        assert_eq!(scan.overview().totals, saved(2));
+        assert!(scan.includes(Kindle));
+        assert!(!scan.includes(X4Pro));
+        assert_eq!(scan.overview().books, 1);
     }
 }

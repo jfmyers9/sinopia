@@ -6,7 +6,7 @@
 //! orphan backup owns a separate visit, so directory order is immaterial.
 use crate::history::saved_totals;
 use sinopia_core::BookId;
-use sinopia_statistics::Overview;
+use sinopia_statistics::{Overview, Totals};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -38,6 +38,17 @@ impl OverviewScan {
     /// names. Each candidate can read at most two 65-byte records. No
     /// lookahead at the budget boundary. Drop between calls to cancel.
     pub fn advance(&mut self, budget: usize) -> io::Result<bool> {
+        self.advance_with(budget, |_, _| Ok(()))
+    }
+
+    /// Visit each recovered book once, using the same validation, recovery
+    /// and budget as [Self::advance]. On a visitor error, discard this scan.
+    /// Check [Self::skipped] after completion for unreadable records.
+    pub fn advance_with(
+        &mut self,
+        budget: usize,
+        mut visitor: impl FnMut(BookId, &Totals) -> io::Result<()>,
+    ) -> io::Result<bool> {
         if self.entries.is_none() {
             return Ok(true);
         }
@@ -53,26 +64,31 @@ impl OverviewScan {
                 self.entries = None;
                 return Ok(true);
             };
-            if self.visit(entry?).is_err() {
-                self.skipped = self.skipped.saturating_add(1);
+            match self.visit(entry?) {
+                Ok(Some((book, totals))) => {
+                    visitor(book, &totals)?;
+                    self.overview.push(&totals, None);
+                }
+                Ok(None) => {}
+                Err(_) => self.skipped = self.skipped.saturating_add(1),
             }
         }
         Ok(false)
     }
 
-    fn visit(&mut self, entry: fs::DirEntry) -> io::Result<()> {
+    fn visit(&self, entry: fs::DirEntry) -> io::Result<Option<(BookId, Totals)>> {
         let mut path = entry.path();
         let backup = match path.extension().and_then(|s| s.to_str()) {
             Some("txt") => false,
             Some("bak") => true,
-            _ => return Ok(()),
+            _ => return Ok(None),
         };
         let Some(book) = path
             .file_stem()
             .and_then(|s| s.to_str())
             .and_then(BookId::from_key)
         else {
-            return Ok(());
+            return Ok(None);
         };
 
         // Check both names before the FAT reader can follow either one.
@@ -80,15 +96,14 @@ impl OverviewScan {
         path.set_extension("txt");
         let primary = metadata(&path)?;
         if backup && primary.is_some() {
-            return Ok(());
+            return Ok(None);
         }
         path.set_extension("bak");
         if primary.is_some_and(|m| !m.is_file()) || metadata(&path)?.is_some_and(|m| !m.is_file()) {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let totals = saved_totals(&self.root, book)?.ok_or(io::ErrorKind::NotFound)?;
-        self.overview.push(&totals, None);
-        Ok(())
+        Ok(Some((book, totals)))
     }
 
     pub fn overview(&self) -> &Overview {
