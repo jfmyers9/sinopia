@@ -1,6 +1,6 @@
 //! Discretionary breaks are layout decisions. They never enter page text,
 //! highlights, lookup offsets or stored positions.
-use super::{Metrics, SpanCursor, StyleSpan, StyledPen};
+use super::{Metrics, SpanCursor, StyleFlags, StyleSpan, StyledPen};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) fn paragraph(previous: &str, epub: bool) -> bool {
@@ -60,7 +60,10 @@ impl Metrics<'_> {
             let end = at + cluster.len();
             if enabled && cluster == "\u{ad}" {
                 automatic = false;
-                if has_word && at > word_start && pen.fits_hyphen(self.typeface(heading), width) {
+                if has_word
+                    && at > word_start
+                    && pen.fits_hyphen(self.run(heading, StyleFlags::NONE), width)
+                {
                     wrap = Some((end, true));
                 }
                 continue;
@@ -71,7 +74,8 @@ impl Metrics<'_> {
                     recent[end % 3] = pen;
                     if word.len() >= 6
                         && candidate(word)
-                        && recent[(end - 2) % 3].fits_hyphen(self.typeface(heading), width)
+                        && recent[(end - 2) % 3]
+                            .fits_hyphen(self.run(heading, StyleFlags::NONE), width)
                     {
                         wrap = Some((end - 3, true));
                     }
@@ -81,8 +85,7 @@ impl Metrics<'_> {
             }
             for (ch_off, ch) in cluster.char_indices() {
                 let flags = cursor.flags_at(base + at + ch_off);
-                let (face, face_id, _, _) = self.resolve_face(heading, flags);
-                pen.advance(face, face_id, ch);
+                pen.advance(self.run(heading, flags), ch);
             }
             let space = cluster.trim().is_empty() && !matches!(cluster, "\u{a0}" | "\u{202f}");
             if space {

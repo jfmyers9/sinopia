@@ -244,7 +244,7 @@ fn buttons_walk_the_entire_epub_in_both_directions_without_refreshing_at_edges()
 
     // Independent 800 × 480 desktop exports of the six pages of The Tide Clock.
     let pages = [
-        0xe25c_794c,
+        0x5ccc_95f2,
         0x4a40_6388,
         0x2a73_5e3d,
         0xa10f_631e,

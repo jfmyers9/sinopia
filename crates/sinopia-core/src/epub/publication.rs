@@ -814,6 +814,11 @@ mod streaming_tests {
         xml.push_str("<hr/>");
         xml.push_str("<blockquote>");
         for i in 0..160 {
+            if i % 4 == 0 {
+                xml.push_str(
+                    "<p style='text-align:right'>Tide <sup>2</sup> and H<sub>2</sub>O.</p>",
+                );
+            }
             write!(
                 xml,
                 "<p>Quoted <em>italic {i}</em> and <strong>bold {i}</strong> passage crossing cache blocks.</p>"
@@ -889,7 +894,7 @@ mod streaming_tests {
         let mut bad = cache.records.borrow().get(&key).unwrap().clone();
         let payload_len = bad.len() - 16;
         // First span entry's flags byte sits at HEADER (6) + start (2) + end (2) = 10.
-        bad[10] = 0x80;
+        bad[10] = 0xc0; // simultaneous superscript and subscript
         let crc = crc32fast::hash(&bad[..payload_len + 12]).to_le_bytes();
         bad[payload_len + 12..].copy_from_slice(&crc);
         cache.records.borrow_mut().insert(key, bad);

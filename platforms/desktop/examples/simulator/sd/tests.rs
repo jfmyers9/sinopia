@@ -103,8 +103,8 @@ fn turn_reflow_and_restart() {
     // At 24 px the portrait turn opens "The Green Buoy". In landscape
     // the next page starts at "been, a narrow road" in the opening chapter.
     for (device, expected, opening) in [
-        (Device::X4Pro, "2:1:0", 0x221c_2c74),
-        (Device::Waveshare, "2:0:519", 0xe25c_794c),
+        (Device::X4Pro, "2:1:0", 0x040b_165d),
+        (Device::Waveshare, "2:0:519", 0x5ccc_95f2),
     ] {
         let root = card();
         let state = root.path().join("Sinopia");

@@ -148,6 +148,7 @@ struct Line {
     heading: bool,
     blockquote: bool,
     centered: bool,
+    right_aligned: bool,
     // A streamed page snapshot can end halfway through a paragraph.
     soft_wrap: bool,
     indent: u16,
@@ -183,7 +184,6 @@ struct StyledFaces<'a> {
     heading_italic: Option<Typeface<'a>>,
     heading_bold: Option<Typeface<'a>>,
     heading_bold_italic: Option<Typeface<'a>>,
-    synthetic: bool,
 }
 
 struct Metrics<'a> {
@@ -199,6 +199,7 @@ struct Metrics<'a> {
     quote_indent: usize,
     heading_font: Option<Box<Typeface<'a>>>,
     styled: Option<Box<StyledFaces<'a>>>,
+    synthetic: bool,
     first_inset: usize,
     bottom_inset: usize,
 }
@@ -280,13 +281,20 @@ impl<'a> TextReader<'a> {
     }
 
     /// Reuse the parsed publication across font and viewport changes.
+    /// Single-font EPUB constructors synthesize italics and bold. Supply
+    /// an explicit regular-only family to suppress this fallback.
     pub fn from_epub(
         book: Rc<Epub>,
         font_bytes: &'a [u8],
         frame: &Frame,
         style: TextStyle,
     ) -> Result<Self, TextError> {
-        Self::from_epub_with_fonts(book, FontFamily::regular(font_bytes), frame, style)
+        Self::from_epub_with_fonts(
+            book,
+            FontFamily::regular(font_bytes).with_synthetic_styles(),
+            frame,
+            style,
+        )
     }
 
     /// Reuse the parsed publication with optional italic and bold faces.
@@ -311,7 +319,7 @@ impl<'a> TextReader<'a> {
         Self::from_publication_with_fonts(
             book,
             chapter,
-            FontFamily::regular(font_bytes),
+            FontFamily::regular(font_bytes).with_synthetic_styles(),
             frame,
             style,
         )
@@ -350,7 +358,7 @@ impl<'a> TextReader<'a> {
         Self::open_chapter(
             book,
             chapter,
-            FontFamily::regular(font_bytes),
+            FontFamily::regular(font_bytes).with_synthetic_styles(),
             (frame.width(), frame.height()),
             style,
             bottom_inset,
@@ -454,7 +462,12 @@ impl<'a> TextReader<'a> {
         style: TextStyle,
         anchor: ReadingPosition,
     ) -> Result<bool, EpubError> {
-        self.try_reflow_with_fonts(FontFamily::regular(font_bytes), frame, style, anchor)
+        self.try_reflow_with_fonts(
+            FontFamily::regular(font_bytes).with_synthetic_styles(),
+            frame,
+            style,
+            anchor,
+        )
     }
 
     /// Rebuild the layout around a source position with styled faces.
@@ -481,7 +494,10 @@ impl<'a> TextReader<'a> {
         font_bytes: &'a [u8],
         style: TextStyle,
     ) -> Result<bool, EpubError> {
-        self.try_restyle_with_fonts(FontFamily::regular(font_bytes), style)
+        self.try_restyle_with_fonts(
+            FontFamily::regular(font_bytes).with_synthetic_styles(),
+            style,
+        )
     }
 
     /// Apply a book's preferred style and styled faces without a frame buffer.
@@ -511,7 +527,7 @@ impl<'a> TextReader<'a> {
     ) -> Result<bool, EpubError> {
         let panel = frame.map_or(self.metrics.panel, |frame| (frame.width(), frame.height()));
         self.reflow(
-            FontFamily::regular(font_bytes),
+            FontFamily::regular(font_bytes).with_synthetic_styles(),
             panel,
             style,
             anchor,
@@ -758,6 +774,7 @@ impl<'a> TextReader<'a> {
             extra: 0.0,
         };
         if !line.centered
+            && !line.right_aligned
             && (!self.justified || !line.soft_wrap || line.heading || !text.contains(' '))
         {
             return place;
@@ -767,6 +784,8 @@ impl<'a> TextReader<'a> {
         let spare = (avail - measured).max(0.0);
         if line.centered {
             place.left += (spare * 0.5) as usize;
+        } else if line.right_aligned {
+            place.left += spare as usize;
         } else if gaps > 0 {
             // Do not turn a sparse line before a long word into islands.
             let space = self.metrics.font.h_advance(self.metrics.font.glyph_id(' '));
@@ -797,10 +816,7 @@ impl<'a> TextReader<'a> {
         if x >= self.metrics.line_width(line.blockquote) - f32::from(line.indent) {
             return None;
         }
-        if !self.metrics.has_distinct_faces()
-            && place.extra == 0.0
-            && !self.metrics.options.hyphenate
-        {
+        if spans.is_empty() && place.extra == 0.0 && !self.metrics.options.hyphenate {
             let mut pen = Pen::default();
             for (at, ch) in text.char_indices() {
                 if let Some((_, origin)) = pen.advance(font, ch)
@@ -814,8 +830,8 @@ impl<'a> TextReader<'a> {
             let mut cursor = SpanCursor::new(spans, from);
             for (at, ch) in text.char_indices() {
                 let flags = cursor.flags_at(from + at);
-                let (face, face_id, _, _) = self.metrics.resolve_face(line.heading, flags);
-                if let Some((_, origin)) = pen.advance(face, face_id, ch)
+                let run = self.metrics.run(line.heading, flags);
+                if let Some((_, origin)) = pen.advance(run, ch)
                     && (origin..pen.x).contains(&x)
                 {
                     return Some(from - start + at);
@@ -866,7 +882,7 @@ impl<'a> TextReader<'a> {
                 }
             }
             let place = self.placement(line, start, text, spans);
-            if self.metrics.styled.is_none()
+            if spans.is_empty()
                 && place.extra == 0.0
                 && !self.metrics.options.bold
                 && !self.metrics.options.hyphenate
@@ -891,10 +907,7 @@ impl<'a> TextReader<'a> {
                     && page.is_char_boundary(word.start)
                     && page.is_char_boundary(word.end.min(page.len()))
                 {
-                    if !self.metrics.has_distinct_faces()
-                        && place.extra == 0.0
-                        && !self.metrics.options.hyphenate
-                    {
+                    if spans.is_empty() && place.extra == 0.0 && !self.metrics.options.hyphenate {
                         underline(frame, font, place.left, top, text, from..to);
                     } else {
                         self.metrics.underline_styled(
@@ -1269,7 +1282,6 @@ impl<'a> StyledFaces<'a> {
             heading_italic,
             heading_bold,
             heading_bold_italic,
-            synthetic: fonts.synthetic_styles,
         }))
     }
 }
@@ -1301,10 +1313,7 @@ impl<'a> Metrics<'a> {
         let heading_font =
             epub.then(|| Box::new(face.clone().into_scaled((scale * 1.35).min(height as f32))));
         let styled = if epub
-            && (fonts.italic.is_some()
-                || fonts.bold.is_some()
-                || fonts.bold_italic.is_some()
-                || fonts.synthetic_styles)
+            && (fonts.italic.is_some() || fonts.bold.is_some() || fonts.bold_italic.is_some())
         {
             Some(StyledFaces::load(fonts, style.font_size, height)?)
         } else {
@@ -1324,6 +1333,7 @@ impl<'a> Metrics<'a> {
             quote_indent,
             heading_font,
             styled,
+            synthetic: epub && fonts.synthetic_styles,
             first_inset,
             bottom_inset,
         })
@@ -1336,12 +1346,6 @@ impl<'a> Metrics<'a> {
         &self.font
     }
 
-    fn has_distinct_faces(&self) -> bool {
-        self.styled
-            .as_ref()
-            .is_some_and(|s| s.italic.is_some() || s.bold.is_some() || s.bold_italic.is_some())
-    }
-
     fn line_width(&self, blockquote: bool) -> f32 {
         if blockquote {
             (self.width - self.quote_indent as f32).max(1.0)
@@ -1350,13 +1354,31 @@ impl<'a> Metrics<'a> {
         }
     }
 
+    fn run(&self, heading: bool, flags: StyleFlags) -> Run<'_, 'a> {
+        let (font, variant, italic, bold) = self.resolve_face(heading, flags);
+        Run {
+            font,
+            variant,
+            italic,
+            bold,
+            script: flags.intersection(StyleFlags::SCRIPT),
+        }
+    }
+
     fn resolve_face(&self, heading: bool, flags: StyleFlags) -> (&Typeface<'a>, u8, bool, bool) {
         let want_italic = flags.contains(StyleFlags::ITALIC);
         let want_bold = flags.contains(StyleFlags::BOLD);
-        if (!want_italic && !want_bold) || self.styled.is_none() {
+        if !want_italic && !want_bold {
             return (self.typeface(heading), 0, false, false);
         }
-        let s = self.styled.as_deref().unwrap();
+        let Some(s) = self.styled.as_deref() else {
+            return (
+                self.typeface(heading),
+                0,
+                self.synthetic && want_italic,
+                self.synthetic && want_bold,
+            );
+        };
         let (italic, bold, bold_italic) = if heading {
             (
                 s.heading_italic.as_ref(),
@@ -1371,25 +1393,25 @@ impl<'a> Metrics<'a> {
                 if let Some(f) = bold_italic {
                     (f, 3, false, false)
                 } else if let Some(f) = bold {
-                    (f, 2, s.synthetic, false)
+                    (f, 2, self.synthetic, false)
                 } else if let Some(f) = italic {
-                    (f, 1, false, s.synthetic)
+                    (f, 1, false, self.synthetic)
                 } else {
-                    (self.typeface(heading), 0, s.synthetic, s.synthetic)
+                    (self.typeface(heading), 0, self.synthetic, self.synthetic)
                 }
             }
             (true, false) => {
                 if let Some(f) = italic {
                     (f, 1, false, false)
                 } else {
-                    (self.typeface(heading), 0, s.synthetic, false)
+                    (self.typeface(heading), 0, self.synthetic, false)
                 }
             }
             (false, true) => {
                 if let Some(f) = bold {
                     (f, 2, false, false)
                 } else {
-                    (self.typeface(heading), 0, false, s.synthetic)
+                    (self.typeface(heading), 0, false, self.synthetic)
                 }
             }
             (false, false) => (self.typeface(heading), 0, false, false),
@@ -1412,11 +1434,10 @@ impl<'a> Metrics<'a> {
         for (offset, ch) in text.char_indices() {
             count += usize::from(gaps.starts_gap(ch));
             let flags = cursor.flags_at(base + offset);
-            let (face, face_id, _, _) = self.resolve_face(line.heading, flags);
-            pen.advance(face, face_id, ch);
+            pen.advance(self.run(line.heading, flags), ch);
         }
         if line.hyphen {
-            pen.advance(self.typeface(line.heading), 0, '-');
+            pen.advance(self.run(line.heading, StyleFlags::NONE), '-');
         }
         (pen.x, count)
     }
@@ -1442,21 +1463,22 @@ impl<'a> Metrics<'a> {
             } else {
                 cursor.flags_at(base + offset)
             };
-            let (font, face_id, faux_italic, faux_bold) = self.resolve_face(heading, flags);
-            let Some((id, x)) = pen.advance(font, face_id, ch) else {
+            let run = self.run(heading, flags);
+            let Some((id, x)) = pen.advance(run, ch) else {
                 continue;
             };
             let x = match frame.format() {
                 PixelFormat::Gray8 => x,
                 PixelFormat::Mono1 => (x + 0.5f32.copysign(x)) as i32 as f32,
             };
+            let baseline = baseline + run.shift();
             let position = point(place.left as f32 + x, baseline);
-            let glyph = id.with_scale_and_position(font.scale(), position);
-            if let Some(outline) = font.outline_glyph(glyph) {
+            let glyph = id.with_scale_and_position(run.font.scale().y * run.factor(), position);
+            if let Some(outline) = run.font.outline_glyph(glyph) {
                 let corner = outline.px_bounds().min;
                 outline.draw(|dx, dy, coverage| {
                     let py = corner.y as i32 + dy as i32;
-                    let shear = if faux_italic {
+                    let shear = if run.italic {
                         let shift = (baseline - py as f32) * 0.20;
                         (shift + 0.5f32.copysign(shift)) as i32
                     } else {
@@ -1464,7 +1486,7 @@ impl<'a> Metrics<'a> {
                     };
                     let px = corner.x as i32 + dx as i32 + shear;
                     frame.blend_black(px, py, coverage);
-                    if faux_bold || self.options.bold {
+                    if run.bold || self.options.bold {
                         frame.blend_black(px + bold_dx, py, coverage);
                     }
                 });
@@ -1489,8 +1511,7 @@ impl<'a> Metrics<'a> {
         let mut start = None;
         for (at, ch) in text[..word.end].char_indices() {
             let flags = cursor.flags_at(base + at);
-            let (face, face_id, _, _) = self.resolve_face(heading, flags);
-            let glyph = pen.advance(face, face_id, ch);
+            let glyph = pen.advance(self.run(heading, flags), ch);
             if at == word.start {
                 start = Some(glyph.map_or(pen.x, |(_, x)| x));
             }
@@ -1527,6 +1548,7 @@ impl<'a> Metrics<'a> {
             let heading = flags.contains(StyleFlags::HEADING);
             let blockquote = flags.contains(StyleFlags::BLOCKQUOTE);
             let centered = flags.contains(StyleFlags::CENTER);
+            let right_aligned = flags.contains(StyleFlags::RIGHT);
             let font = self.typeface(heading);
             let scale = font.height();
             if (self.height.saturating_sub(top) as f32) < scale {
@@ -1535,13 +1557,13 @@ impl<'a> Metrics<'a> {
             let y = top;
             let whole = scale as usize;
             top += whole + usize::from(scale > whole as f32) + self.gap;
-            let indent = if paragraph && !heading && !centered && !blockquote {
+            let indent = if paragraph && !heading && !centered && !right_aligned && !blockquote {
                 self.options.indent
             } else {
                 0
             };
             let width = self.line_width(blockquote) - f32::from(indent);
-            let (len, hyphen) = if self.options.hyphenate || (epub && self.has_distinct_faces()) {
+            let (len, hyphen) = if self.options.hyphenate || (epub && !spans.is_empty()) {
                 self.line_len_styled(heading, span_base + at, &text[at..], width, spans)
             } else {
                 (line_len(font, &text[at..], width), false)
@@ -1570,6 +1592,7 @@ impl<'a> Metrics<'a> {
                 heading,
                 blockquote,
                 centered,
+                right_aligned,
                 soft_wrap: at < chapter_end
                     && !text[..at].ends_with(['\n', '\r', '\u{2028}', '\u{2029}']),
             })
@@ -1691,18 +1714,43 @@ impl Pen {
     }
 }
 
+// The script uses the existing face at a reduced size within its original
+// line box. The same factor drives wrapping, hit testing, underlines and ink.
+#[derive(Clone, Copy)]
+struct Run<'r, 'a> {
+    font: &'r Typeface<'a>,
+    variant: u8,
+    script: StyleFlags,
+    italic: bool,
+    bold: bool,
+}
+
+impl Run<'_, '_> {
+    fn factor(self) -> f32 {
+        if self.script.is_empty() { 1.0 } else { 0.70 }
+    }
+
+    fn shift(self) -> f32 {
+        match self.script {
+            StyleFlags::SUPER => -0.30 * self.font.ascent(),
+            StyleFlags::SUB => -0.50 * self.font.descent(),
+            _ => 0.0,
+        }
+    }
+}
+
 #[derive(Default, Clone, Copy)]
 struct StyledPen {
     x: f32,
-    previous: Option<(u8, GlyphId)>,
+    previous: Option<(u8, StyleFlags, GlyphId)>,
     extra: f32,
     gaps: Gaps,
     hide_soft: bool,
 }
 
 impl StyledPen {
-    fn fits_hyphen(mut self, font: &Typeface<'_>, width: f32) -> bool {
-        self.advance(font, 0, '-');
+    fn fits_hyphen(mut self, run: Run<'_, '_>, width: f32) -> bool {
+        self.advance(run, '-');
         self.x <= width
     }
 
@@ -1716,7 +1764,8 @@ impl StyledPen {
         }
     }
 
-    fn advance(&mut self, font: &Typeface<'_>, face_id: u8, ch: char) -> Option<(GlyphId, f32)> {
+    fn advance(&mut self, run: Run<'_, '_>, ch: char) -> Option<(GlyphId, f32)> {
+        let font = run.font;
         if self.hide_soft && ch == '\u{ad}' {
             return None;
         }
@@ -1724,7 +1773,7 @@ impl StyledPen {
             self.x += self.extra;
         }
         if ch == '\t' {
-            self.x += 4.0 * font.h_advance(font.glyph_id(' '));
+            self.x += 4.0 * run.factor() * font.h_advance(font.glyph_id(' '));
             self.previous = None;
             return None;
         }
@@ -1732,14 +1781,15 @@ impl StyledPen {
             return None;
         }
         let id = font.glyph_id(ch);
-        if let Some((prev_face, prev_id)) = self.previous
-            && prev_face == face_id
+        if let Some((prev_face, prev_script, prev_id)) = self.previous
+            && prev_face == run.variant
+            && prev_script == run.script
         {
-            self.x += font.kern(prev_id, id);
+            self.x += run.factor() * font.kern(prev_id, id);
         }
         let origin = self.x;
-        self.x += font.h_advance(id);
-        self.previous = Some((face_id, id));
+        self.x += run.factor() * font.h_advance(id);
+        self.previous = Some((run.variant, run.script, id));
         Some((id, origin))
     }
 }
@@ -1809,6 +1859,7 @@ pub(crate) fn line_len(font: &Typeface<'_>, text: &str, width: f32) -> usize {
 mod tests {
     mod justification;
     mod options;
+    mod publisher;
     mod search;
     use super::*;
     const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
@@ -2192,7 +2243,7 @@ Café, ÄÖÜ. To AV fi — 123";
     }
 
     #[test]
-    fn inline_emphasis_and_strong_preserve_default_pixels_and_style_when_enabled() {
+    fn single_font_synthesizes_emphasis_unless_family_explicitly_requests_regular() {
         let plain = epub_with_body("<p>Harbour</p>");
         let italic = epub_with_body("<p><em>Harbour</em></p>");
         let bold = epub_with_body("<p><strong>Harbour</strong></p>");
@@ -2203,20 +2254,19 @@ Café, ÄÖÜ. To AV fi — 123";
             let mut p1 = Frame::with_format(240, 120, format, 240 * 120).unwrap();
             let mut p2 = Frame::with_format(240, 120, format, 240 * 120).unwrap();
 
-            // Default single-font rendering stays byte-identical to plain text.
+            // An explicit regular-only family stays byte-identical to plain text.
             TextReader::from_epub(plain.clone(), FONT, &p1, style)
                 .unwrap()
                 .render(&mut p1);
-            TextReader::from_epub(italic.clone(), FONT, &p2, style)
+            TextReader::from_epub_with_fonts(italic.clone(), FontFamily::regular(FONT), &p2, style)
                 .unwrap()
                 .render(&mut p2);
             assert_eq!(p1.pixels(), p2.pixels(), "default {format:?}");
 
-            // Opt-in synthetic styles differentiate italic, bold, and bold-italic.
-            let synth = FontFamily::regular(FONT).with_synthetic_styles();
+            // All host adapters use a single font by default.
             let render_synth = |book: &Rc<Epub>| {
                 let mut f = Frame::with_format(240, 120, format, 240 * 120).unwrap();
-                TextReader::from_epub_with_fonts(book.clone(), synth, &f, style)
+                TextReader::from_epub(book.clone(), FONT, &f, style)
                     .unwrap()
                     .render(&mut f);
                 f.pixels().to_vec()

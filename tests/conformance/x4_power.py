@@ -73,7 +73,7 @@ class Power(unittest.TestCase):
         else:
             log = UART.read_text()
             self.assertEqual([line for line in log.splitlines() if line.startswith("SINOPIA ")],
-                             ["SINOPIA esp32s3 psram_bytes=8388608", "SINOPIA PASS crc32=221c2c74"])
+                             ["SINOPIA esp32s3 psram_bytes=8388608", "SINOPIA PASS crc32=040b165d"])
         rows = [dict(field.split("=", 1) for field in line.split()[1:])
                 for line in log.splitlines() if line.startswith("X4 ")]
         # The final rejected transfer attempted page two. Only the first
@@ -103,7 +103,7 @@ class Power(unittest.TestCase):
             self.assertNotEqual(first, second)
             self.assertTrue(second == woke and first == previous)
             pages = [checksums(first), checksums(second)]
-            self.assertEqual(pages[0][0], "221c2c74")
+            self.assertEqual(pages[0][0], "040b165d")
             self.compare_trace(pages)
             resumed, = replay(card, "x4-pro", [], frames=folder / "restart")
             self.assertTrue(resumed.read_bytes() == first)

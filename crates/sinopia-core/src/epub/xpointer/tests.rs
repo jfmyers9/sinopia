@@ -565,7 +565,7 @@ fn rich_formatting_keeps_source_offsets_exact_and_excludes_generated_markers() {
     let epub = fixture(
         "<ol start='5'><li>Alpha<ul><li>Nested</li></ul></li><li>Beta</li></ol>\
          <hr/>\
-         <blockquote><p>Quoted <strong>bold</strong> text</p></blockquote>\
+         <blockquote><p align='right'>Quoted <strong style='font-style:italic'>bold</strong> <sup>text</sup></p></blockquote>\
          <dl><dt>Term</dt><dd>Desc</dd></dl>",
         "",
     );
@@ -612,6 +612,10 @@ fn rich_formatting_keeps_source_offsets_exact_and_excludes_generated_markers() {
         (
             "bold",
             "/body[1]/DocFragment[1]/body[1]/blockquote[1]/p[1]/strong[1]/text()[1].0",
+        ),
+        (
+            "text",
+            "/body[1]/DocFragment[1]/body[1]/blockquote[1]/p[1]/sup[1]/text()[1].0",
         ),
         (
             "Term",

@@ -4,6 +4,8 @@ use super::{EpubError, Result};
 use alloc::{borrow::Cow, string::String, vec::Vec};
 use xmlparser::{ElementEnd, Reference, Stream, Token, Tokenizer};
 
+pub(super) const MAX_DEPTH: usize = 128;
+
 pub(super) struct Tag<'a, 'b> {
     pub name: &'a str,
     pub parent: &'a str,
@@ -84,7 +86,7 @@ impl Walker {
                     visit(Event::Close(local.as_str()))?;
                 }
                 Token::ElementEnd { end, .. } => {
-                    if self.stack.len() >= 128 {
+                    if self.stack.len() >= MAX_DEPTH {
                         return Err(EpubError::Limit);
                     }
                     if self.stack.is_empty() {
@@ -433,7 +435,8 @@ mod tests {
     #[test]
     fn rich_formatting_spans_are_independent_of_fragment_splits() {
         let doc = "<html><body>\
-            <h1>Title <em>one</em></h1>\
+            <h1 style='text-align:center'>Title <em>one</em></h1>\
+            <p align='right'>H<sub>2</sub>O <span style='vertical-align: super'>é</span></p>\
             <ol start='4'><li>Four<ul><li>Nested <strong>bold</strong></li></ul></li><li>Five</li></ol>\
             <hr/>\
             <blockquote><p>Quoted <i>italic</i></p><p><b>Bold</b> line</p></blockquote>\
