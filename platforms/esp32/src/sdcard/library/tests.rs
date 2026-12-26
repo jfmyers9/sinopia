@@ -6,7 +6,7 @@ mod card {
     include!("../../../tests/support/card.rs");
 }
 
-use super::{Session, ShelfLabels};
+use super::{Layout, Session, ShelfLabels};
 use crate::{
     sdcard::three_button_labels,
     waveshare::Button::{self, HoldMiddle, Middle, Page, Tools},
@@ -25,6 +25,9 @@ const DAILY: ShelfLabels = ShelfLabels {
     daily: true,
     ..SHELF_LABELS
 };
+const LAYOUT: Gesture = Tap(430, 32);
+const SORT: Gesture = Tap(350, 100);
+const FILTER: Gesture = Tap(120, 100);
 const HEADER: Gesture = Tap(240, 30);
 const PREV: Button = Page(Input::Previous);
 const NEXT: Button = Page(Input::Next);
@@ -73,10 +76,10 @@ impl<'a> Fixture<'a> {
         assert!(!self.session.collection_loading());
     }
 
-    fn view(&mut self, row: u16) {
-        self.touch(HEADER);
+    fn view(&mut self, menu: Gesture, row: u16) {
+        self.touch(menu);
         assert!(self.session.shelf_actions_open());
-        self.touch(Tap(240, 256 + 48 * row));
+        self.touch(Tap(240, 352 + 48 * row));
     }
 
     fn preference(&self) -> super::Preference {
@@ -111,39 +114,41 @@ fn grid_preserves_exact_copy_across_sort_pager_and_modal_actions() {
     assert_eq!(f.selected(), original);
     f.key(PREV);
     assert!(f.session.shelf_actions_open());
+    f.key(NEXT);
     f.key(Middle);
-    assert!(f.session.browser.as_ref().unwrap().grid.is_some());
-    f.view(2);
+    assert_eq!(f.preference().layout, Layout::Grid);
+    f.view(SORT, 1);
     assert_eq!(f.selected(), original);
-    assert_eq!(f.session.shelf().unwrap().books().len(), 5);
-    f.touch(Tap(400, 530)); // empty sixth slot
+    assert_eq!(f.session.shelf().unwrap().books().len(), 4);
     f.touch(Tap(400, 764));
-    assert_eq!(f.selected(), card.0.join("z.epub"));
-    f.touch(Tap(80, 764));
     assert_eq!(f.selected(), card.0.join("y.epub"));
-    f.touch(Hold(240, 172));
+    f.touch(Tap(400, 530)); // empty fourth slot
+    f.touch(Tap(80, 764));
+    assert_eq!(f.selected(), card.0.join("x.epub"));
+    f.touch(Hold(350, 180));
     assert_eq!(f.selected(), other);
     f.touch(HEADER); // long press menu owns the whole surface
     assert!(f.session.shelf_actions_open());
     f.key(HoldMiddle);
-    f.view(3);
+    f.view(SORT, 2);
     assert_eq!(f.selected(), other);
     f.session.refresh_shelf(&mut f.frame, &DAILY).unwrap();
     assert_eq!(f.selected(), other);
-    assert_eq!(f.session.shelf().unwrap().focus(), 4);
+    assert_eq!(f.session.shelf().unwrap().focus(), 0);
     assert!(f.session.browser.as_ref().unwrap().grid.is_some());
-    f.view(0);
+    f.view(LAYOUT, 2);
+    assert_eq!(f.preference().layout, Layout::Compact);
     assert!(f.session.browser.as_ref().unwrap().grid.is_none());
     assert_eq!(f.selected(), other);
-    f.view(0);
-    f.touch(Tap(240, 510)); // row 5 of descending page 1
+    f.view(LAYOUT, 1);
+    f.touch(Tap(120, 180)); // first slot of descending page 2
     assert_eq!(f.session.path(), Some(other.as_path()));
     f.session
         .present_library(&mut f.frame, &mut Panel, &DAILY)
         .unwrap();
     assert!(f.session.browser.as_ref().unwrap().grid.is_some());
     assert_eq!(f.selected(), other);
-    assert_eq!(f.session.shelf().unwrap().focus(), 4);
+    assert_eq!(f.session.shelf().unwrap().focus(), 0);
 }
 
 #[test]
@@ -161,11 +166,11 @@ fn real_library_thumbnails_match_the_home_decoder() {
         let card = fixture(name);
         fs::write(card.0.join("one.epub"), bytes).unwrap();
         let mut f = Fixture::new(&card.0);
-        f.view(0);
+        f.view(LAYOUT, 1);
         let expected = crate::x4::daily::cover::thumbnail(f.selected()).unwrap();
         for y in 0..224 {
             for x in 0..144 {
-                assert_eq!(f.frame.gray_at(8 + x, 80 + y), expected.gray_at(x, y));
+                assert_eq!(f.frame.gray_at(54 + x, 139 + y), expected.gray_at(x, y));
             }
         }
     }
@@ -195,28 +200,28 @@ fn collection_batches_cancel_then_find_renamed_marks_and_prune_copies() {
     card::another_epub(&renamed, &card.0.join("different.epub"));
     f.session.refresh_shelf(&mut f.frame, &DAILY).unwrap();
     let first = f.selected().to_path_buf();
-    f.view(5);
+    f.view(FILTER, 1);
     assert!(f.session.shelf_actions_open());
     f.key(HoldMiddle);
     assert_eq!(f.selected(), first);
     assert!(!f.session.shelf_actions_open());
-    f.view(6);
+    f.view(FILTER, 2);
     f.finish_scan();
     assert!(f.session.shelf().unwrap().books().is_empty());
     f.key(PREV);
-    for _ in 0..5 {
+    for _ in 0..7 {
         f.key(NEXT);
     }
     f.key(Middle);
     f.finish_scan();
     assert_eq!(f.session.shelf().unwrap().books().len(), 5);
-    f.view(2);
+    f.view(SORT, 1);
     f.touch(Tap(400, 764));
     assert_eq!(f.selected(), renamed);
     f.key(Tools);
     f.key(NEXT);
     f.key(Middle); // finished too
-    f.view(6);
+    f.view(FILTER, 2);
     f.finish_scan();
     assert_eq!(f.selected(), renamed);
     f.key(Tools);
@@ -224,7 +229,7 @@ fn collection_batches_cancel_then_find_renamed_marks_and_prune_copies() {
     f.key(Middle); // removing Finished prunes every copy
     assert!(f.session.shelf().unwrap().books().is_empty());
     assert!(marks::load(&card.0.join("Sinopia"), id).unwrap().favourite);
-    f.view(4);
+    f.view(FILTER, 0);
     assert_eq!(f.session.shelf().unwrap().books().len(), 5);
     assert!(f.session.displayed().is_none());
 }
@@ -235,8 +240,8 @@ fn cache_paints_pixels_and_remembers_misses_on_focus_change() {
     fs::write(card.0.join("Books/one.epub"), EPUB).unwrap();
     fs::write(card.0.join("two.epub"), EPUB).unwrap();
     let mut f = Fixture::new(&card.0);
-    f.view(0);
-    assert_eq!(f.frame.gray_at(8, 80), 0); // fallback spine
+    f.view(LAYOUT, 1);
+    assert_eq!(f.frame.gray_at(54, 139), 0); // fallback spine
     let browser = f.session.browser.as_mut().unwrap();
     let mut calls = 0;
     browser
@@ -255,9 +260,9 @@ fn cache_paints_pixels_and_remembers_misses_on_focus_change() {
     assert_eq!(calls, 2);
     for key in [NEXT, PREV] {
         f.key(key);
-        assert_eq!(f.frame.gray_at(8, 80), 255);
-        assert_eq!(f.frame.gray_at(8 + 47, 80 + 139), 0);
-        assert_eq!(f.frame.gray_at(168, 80), 0);
+        assert_eq!(f.frame.gray_at(54, 139), 255);
+        assert_eq!(f.frame.gray_at(54 + 47, 139 + 139), 0);
+        assert_eq!(f.frame.gray_at(282, 139), 0);
     }
 }
 
@@ -270,7 +275,7 @@ fn index_limit_keeps_card_order_and_reader_available() {
         fs::write(card.0.join(format!("{n}.epub")), b"broken").unwrap();
     }
     let mut f = Fixture::new(&card.0);
-    f.view(2);
+    f.view(SORT, 1);
     assert!(!f.session.shelf_actions_open());
     assert!(f.session.browser.as_ref().unwrap().message.is_some());
     assert_eq!(f.selected(), original);
@@ -286,7 +291,7 @@ fn five_jackets_fit_one_cache_even_across_reloads() {
         fs::write(card.0.join(format!("{i}.epub")), EPUB).unwrap();
     }
     let mut f = Fixture::new(&card.0);
-    f.view(2); // one choice per path
+    f.view(SORT, 1); // one choice per path
     let shelf = f.session.shelf().unwrap();
     let mut calls = 0;
     let used = allocation_counter::measure(|| {
@@ -313,34 +318,41 @@ fn every_copy_has_a_row_and_the_same_total_in_card_list_grid_and_file_order() {
     fs::write(dir.join(".hidden.epub"), EPUB).unwrap();
     fs::write(dir.join("note.txt"), EPUB).unwrap();
     let mut f = Fixture::new(&card.0);
-    for view in [None, Some(0), Some(2), Some(0), Some(3)] {
-        if let Some(row) = view {
-            f.view(row);
-        }
+    for (menu, row, size) in [
+        (LAYOUT, 0, 5usize),
+        (LAYOUT, 1, 4),
+        (SORT, 1, 4),
+        (LAYOUT, 2, 8),
+        (SORT, 2, 8),
+        (LAYOUT, 0, 5),
+    ] {
+        f.view(menu, row);
+        let total = 13_usize.div_ceil(size);
         // Changing sort retains the file, which may have moved to page 3.
         while f.session.shelf().unwrap().page_number() > 1 {
             f.touch(Tap(72, 764));
         }
         let mut seen = std::collections::BTreeSet::new();
-        for (page, n) in [5, 5, 3].into_iter().enumerate() {
+        for page in 0..total {
+            let n = (13 - page * size).min(size);
             let shelf = f.session.shelf().unwrap();
             assert_eq!(
                 (shelf.page_number(), shelf.page_count()),
-                (page + 1, Some(3))
+                (page + 1, Some(total))
             );
             assert_eq!(shelf.books().len(), n);
             for (i, book) in shelf.books().iter().enumerate() {
                 assert_eq!(book.locations.len(), 1);
                 assert_eq!(
                     super::copy_label(shelf, i),
-                    book.locations[0].file_stem().unwrap().to_str()
+                    (n > 1).then(|| book.locations[0].file_stem().unwrap().to_str().unwrap())
                 );
                 assert!(seen.insert(book.locations[0].clone()));
             }
             f.touch(Tap(402, 764));
         }
         assert_eq!(seen.len(), 13);
-        assert_eq!(f.session.shelf().unwrap().page_number(), 3);
+        assert_eq!(f.session.shelf().unwrap().page_number(), total);
         assert!(f.session.displayed().is_none());
     }
     assert_eq!(f.session.tools().totals().turns, 0);
@@ -357,11 +369,11 @@ fn view_survives_restart_and_uses_the_last_committed_backup() {
     let backup = record.with_extension("bak");
     let mut f = Fixture::new(&card.0);
     f.key(NEXT);
-    f.view(1); // already in card order
+    f.view(SORT, 0); // already in card order
     assert!(!record.exists());
-    f.view(0);
-    assert!(f.preference().grid);
-    f.view(3);
+    f.view(LAYOUT, 1);
+    assert!(f.preference().layout == Layout::Grid);
+    f.view(SORT, 2);
     let selected = f.selected().to_path_buf();
     f.key(Middle);
     assert_eq!(f.session.path(), Some(selected.as_path()));
@@ -369,28 +381,28 @@ fn view_survives_restart_and_uses_the_last_committed_backup() {
     drop(f);
 
     let mut f = Fixture::new(&card.0);
-    assert!(f.preference().grid && f.preference().order == Order::Descending);
+    assert!(f.preference().layout == Layout::Grid && f.preference().order == Order::Descending);
     assert_eq!(f.selected(), selected);
     assert_eq!(
         f.session.shelf().unwrap().books()[0].locations[0],
         card.0.join("B.epub")
     );
     let previous = fs::read(&backup).unwrap();
-    f.view(5); // collection deliberately does not survive a restart
+    f.view(FILTER, 1); // collection deliberately does not survive a restart
     assert_eq!(f.session.shelf().unwrap().page_count(), Some(0));
-    f.view(4);
-    f.view(3);
+    f.view(FILTER, 0);
+    f.view(SORT, 2);
     assert_eq!(fs::read(&backup).unwrap(), previous);
     drop(f);
 
     fs::write(&record, b"incomplete").unwrap();
     fs::write(record.with_extension("new"), b"v1 list az\n").unwrap();
     let f = Fixture::new(&card.0);
-    assert!(f.preference().grid && f.preference().order == Order::Card);
+    assert!(f.preference().layout == Layout::Grid && f.preference().order == Order::Card);
     drop(f);
     fs::write(&backup, b"bad").unwrap();
     let f = Fixture::new(&card.0);
-    assert!(!f.preference().grid && f.preference().order == Order::Card);
+    assert!(f.preference().layout == Layout::List && f.preference().order == Order::Card);
     assert_eq!(fs::read(&record).unwrap(), b"incomplete");
 }
 
@@ -406,10 +418,11 @@ fn rejected_view_change_never_publishes_a_preference() {
     let card = fixture("reject");
     fs::write(card.0.join("one.epub"), EPUB).unwrap();
     let mut f = Fixture::new(&card.0);
-    f.view(2);
+    f.view(SORT, 1);
     let record = card.0.join("Sinopia/x4view.txt");
     let before = fs::read(&record).unwrap();
-    f.touch(HEADER);
+    f.touch(LAYOUT);
+    f.key(NEXT);
     assert!(
         f.session
             .press_with_shelf_labels(&mut f.frame, &mut Reject, Middle, &DAILY)
@@ -418,7 +431,7 @@ fn rejected_view_change_never_publishes_a_preference() {
     drop(f);
     assert_eq!(fs::read(&record).unwrap(), before);
     assert!(!record.with_extension("bak").exists());
-    assert!(!Fixture::new(&card.0).preference().grid);
+    assert!(Fixture::new(&card.0).preference().layout == Layout::List);
 }
 
 #[cfg(unix)]
@@ -433,9 +446,9 @@ fn linked_view_file_is_never_followed_or_replaced() {
     let record = card.0.join("Sinopia/x4view.txt");
     symlink(&other, &record).unwrap();
     let mut f = Fixture::new(&card.0);
-    assert!(!f.preference().grid);
-    f.view(0);
-    assert!(f.preference().grid);
+    assert!(f.preference().layout == Layout::List);
+    f.view(LAYOUT, 1);
+    assert!(f.preference().layout == Layout::Grid);
     assert!(f.session.browser.as_ref().unwrap().message.is_some());
     assert!(record.is_symlink());
     assert_eq!(fs::read(&other).unwrap(), b"v1 grid za\n");
@@ -450,7 +463,7 @@ fn oversized_shelf_falls_back_without_erasing_the_saved_order() {
     fs::write(card.0.join("Books/read.epub"), EPUB).unwrap();
     let record = card.0.join("Sinopia/x4view.txt");
     let mut f = Fixture::new(&card.0);
-    f.view(2);
+    f.view(SORT, 1);
     drop(f);
     let saved = fs::read(&record).unwrap();
     for i in 0..128 {

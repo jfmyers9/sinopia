@@ -331,8 +331,9 @@ fn daily_library_pages_twelve_plus_one_across_the_download_boundary() {
         app.step(&mut panel, Event::Touch(Tap(x, 764)), &DAILY)
             .unwrap();
         expect(&app, page, focus);
-        // The old folder fraction and icon no longer occupy the header.
-        assert!((10..55).all(|y| (374..470).all(|x| app.frame().gray_at(x, y) == 255)));
+        // A fixed button in the top right now shows the Cover list icon.
+        assert_eq!(app.frame().gray_at(411, 17), 0);
+        assert_eq!(app.frame().gray_at(411, 34), 0);
     }
     // Go forward by key, then select the downloaded row by touch.
     for index in 5..=10 {
