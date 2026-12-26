@@ -24,6 +24,23 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## X4 Pro interface pass
+
+Starting from `302bc22`, three workstreams and integration updated the
+daily reader. The [combined trial](x4-batch.md) includes these changes.
+
+- Integration built Current book Home and a Settings list showing current
+  values. The full app groups tap zones and font transfer in Device & USB.
+- Library made Cover list the default and kept Cover grid and Compact
+  list. Changing the layout retains focus and updates page totals.
+- Reader Experience added Quiet page alongside the default Book page.
+  Toggling the footer keeps the text in place and preserves book overrides.
+- Networking added author labels, title jackets and separate actions for
+  new and recognized books. Selecting a new book still requires confirmation.
+
+See [validation](parity.md#x4-interface-validation) for the host and build
+checks. Physical review remains pending.
+
 ## Round 42 · X4 Library paging and preferences
 
 Integrated from `c5c8b9a`. Shared shelf `8992853` streams one entry per

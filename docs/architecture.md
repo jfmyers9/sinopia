@@ -758,7 +758,7 @@ after a successful repaint.
 [Home](../platforms/esp32/src/x4/daily/home.rs) shows the current book’s
 title, author and active totals. With no saved book the reader draws Home
 before opening the shelf. The [portrait shelf](../platforms/esp32/src/sdcard/library/portrait.rs)
-uses five cached rows and the core’s hit targets. Home, menus and quick
+uses the selected layout for paging, drawing and hit targets. Home, menus and quick
 settings share the retained overlay. Only a turn from an unobscured
 reading page is eligible for differential refresh on `x4-fast`.
 [Key sampling](../platforms/esp32/firmware/src/x4_board/daily/input.rs)
@@ -773,8 +773,9 @@ caps input at 192 KiB, 1,600 pixels per side and 1,280,000 pixels total.
 PNG rows feed one grayscale plane. JPEG preflight checks sampling,
 coefficient storage and at most 16 scans, including progressive images.
 The output is dithered to 144 × 224 Mono1. Home and its cache share one
-immutable 4,032-byte thumbnail. The optional Library grid caches a single
-five-book window, at most 20,160 pixel bytes. A page loads synchronously,
+immutable 4,032-byte thumbnail. Library caches only the visible window.
+Cover list uses up to five thumbnails (20,160 pixel bytes), Cover grid
+four and Compact list none for its eight rows. A page loads synchronously,
 one decoder at a time. The next input can cancel a collection scan between
 batches of five publications. Sorting and collection discovery first
 read at most 128 EPUB paths with 24 KiB of names, rejecting overflow.

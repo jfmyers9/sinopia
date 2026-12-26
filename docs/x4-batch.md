@@ -1,4 +1,4 @@
-# X4 Pro combined trial · rounds 37–42
+# X4 Pro combined trial · rounds 37–42 and interface pass
 
 **Pending.** Round 36 is installed. This checklist covers one later full
 app update. Only the main session handles USB, after explicit approval for
@@ -12,20 +12,24 @@ files. The flash backup excludes the card. Keep writes under `/Sinopia`.
 2. **Try the layout.** In Reading defaults choose Advanced layout. Change
    one margin and the paragraph gap. Try indent, bold, justification and
    hyphens on a paragraph. In the book, cancel a change, apply one, then
-   use reading defaults. Check the same sentence and the footer.
-3. **Browse covers.** From Library tap its heading → Show covers. Try
-   File A–Z and open a book. Compare the jacket on Home. Return to the
-   grid. Check the page total, five files per full page and the final
-   partial page if there is one. Sleep and wake, then reopen Library.
-   Check the grid and sort order survived. Try Favourites or Finished,
-   then return to All books.
+   use reading defaults. Switch from Book page to Quiet page and back.
+   Check that the footer disappears and the same lines stay on screen.
+3. **Browse covers.** From Home check the current book, progress and
+   reading totals. Choose Settings → Library → Cover list. Open Library
+   and try File A–Z. Use the top-right button to compare Cover list (five
+   books), Compact list (eight) and Cover grid (four). Check page totals
+   and the final page. Try the … button and both page keys together.
+   Open a book and compare the jacket on Home. Sleep and wake, then
+   check that the grid, book and sort order survived. Try Favourites or
+   Finished, then return to All books.
 4. **Save a passage.** Note the turn count. Add a bookmark and highlight
    two or more words via the reading menu. Turn once and use Saved passages
    to go back. Change size, sleep and wake. Check the highlight, then
    test Cancel and Remove on a new mark. Try the footer chapter controls.
    Only the page turn should increase the turn count.
-5. **Check input and stability.** Try a different Tap zones setting and
-   restore it. Check side buttons, swipe and dictionary hold. Switch
+5. **Check input and stability.** Under Settings → Device & USB, change
+   Tap zones and restore it. Check side buttons, swipe and dictionary
+   hold with lookup enabled and disabled under Dictionaries. Switch
    books and return Home several times. Check the monitor for resets,
    stack and heap warnings. With USB disconnected, check Power sleep,
    wake, light level and passage.
@@ -33,6 +37,9 @@ files. The flash backup excludes the card. Keep writes under `/Sinopia`.
    save and the previously unmatched EPUB, then cancel. Check the
    excerpts before trusting a match. No upload, replacement or enrollment
    is required for this checklist. Stop at any unexpected prompt.
+7. **Optional catalog check.** Open Home → Catalog. Check a recognized
+   download via In Library → Open. Tap + Add on another book, then Cancel
+   and check the same catalog page returns without a download.
 
-Record physical results separately in the [parity tracker](parity.md#round-42-validation).
+Record physical results separately in the [parity tracker](parity.md#x4-interface-validation).
 Keep private book text, sign-in links and raw logs out of Git.

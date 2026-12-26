@@ -10,7 +10,8 @@ has passed a virtual serial test and awaits a physical trial.
 1. Build the desktop command from the repository root before opening the
    transfer screen. Run `cargo build --locked -p sinopia --bin sinopia`.
 2. Close any serial monitor, connect the reader to a trusted computer and
-   choose **Home → Settings → Reading defaults → Install via USB**.
+   choose **Home → Settings → Device & USB → Install font via USB**.
+   **Reading defaults → Install via USB** also works from round 37.
 3. When **Waiting for font** appears, run the following within two minutes.
    Use the actual path to a standalone TrueType font you have permission to use.
 

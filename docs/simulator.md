@@ -19,17 +19,21 @@ passage. From a page, **Enter → ↑ → Enter** opens Contents with the
 current chapter highlighted. Choose with **↑ / ↓** and **Enter**, or
 press **Esc** to stay put.
 
-In **Library**, tap a row to read or long-press it for **Book actions**.
+In **Library**, tap a row to read. Tap **…** or long-press a book for **Book actions**.
 Choose **Back** to keep the same row highlighted. Use **Previous** and
 **Next** to change pages. The center label shows the current page and
 total. Each file takes one slot, even when copies share a reading position.
 
-Tap the Library heading for **Show covers**, file order or a collection.
-Choose a view and file order, then press **P** twice to sleep and wake.
+Use the top-right layout button for **Cover list** (the default, five books),
+**Cover grid** (four) or **Compact list** (eight). Use **All books** and
+**Card order** below the title to change collection and file order.
+Choose a layout and file order, then press **P** twice to sleep and wake.
 Reopen Library to check the same settings. Filters reset to All books.
 In a book, tap the page center → **Bookmarks → Highlight text**. Tap two
 words, then **Save highlight**. Turn a page and return via **Bookmarks →
-Saved passages**. Tap the footer for chapter shortcuts. To reverse the
+Saved passages**. In **Book page**, tap the footer for chapter shortcuts.
+Try **Quiet page** in **Reading defaults** or **Text & layout** to hide
+the footer while keeping the same lines on the page. To reverse the
 left and right edge taps, use **Home → Settings → Tap zones**.
 
 Try **Home → Settings → Reading defaults → Advanced layout**. Change
@@ -37,7 +41,7 @@ paragraph spacing or an individual margin and apply. Open **Text & layout** in t
 **Use reading defaults** to reset it. To try a custom font, put a
 standalone TTF in the virtual card’s `Sinopia/Fonts/` and restart the simulator.
 
-Choose **Home → Settings → Frontlight & battery** or open the same control
+Choose **Home → Settings → Frontlight** or open the same control
 in the reading menu. Try 50% brightness, change Warmth and choose **Close**. Click
 **Power** once to sleep and again to wake. The simulator creates a fresh reader and
 reopens the saved passage. It stores light settings, but cannot model

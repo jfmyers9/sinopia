@@ -1,5 +1,10 @@
 # Feature parity by platform
 
+**[X4 interface pass](roadmap.md#x4-pro-interface-pass) ready for the
+[combined device trial](x4-batch.md).** Current book Home, three Library
+layouts, Book page and Quiet page, the Settings list and the OPDS catalog
+passed [host and build checks](#x4-interface-validation).
+
 **[Round 42](roadmap.md#round-42--x4-library-paging-and-preferences) passed [virtual card and build checks](#round-42-validation).** The X4 Library keeps one slot per file, displays page totals and restores list or covers and sort order after sleep.
 
 **[Rounds 38–41](roadmap.md#rounds-3841--daily-reading-batch) passed [host and build checks](#rounds-3841-validation).** The [combined X4 trial](x4-batch.md) starts with round 37 USB font installation. The new build has not been flashed.
@@ -93,6 +98,21 @@ keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
+
+### X4 interface validation
+
+- The [daily simulator](../tests/conformance/x4_daily.py) passed all 15
+  scenarios including the native window check. A sorted grid restored
+  the selected copy, focus and passage on wake, with its status updated
+  to Reading. The [Library tests](../platforms/esp32/src/sdcard/library/tests.rs)
+  cover page sizes of five, four and eight, saved layouts and write failures.
+- Virtual cards exercised Home, global settings, per-book overrides,
+  hidden footer hit targets, dictionary lookup preferences and USB entry.
+  Local OPDS fixtures covered author limits, recognized downloads and
+  confirmation. The index cannot identify every previously sideloaded EPUB.
+- The full ESP32-S3 image built at 3,471,776 bytes with a valid checksum
+  and validation hash. All 140 full-profile firmware host tests passed.
+  No device flash, physical panel test or live catalog request was performed.
 
 ### Round 42 validation
 

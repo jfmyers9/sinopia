@@ -350,7 +350,7 @@ round 24 build uses a short Power press for settings and a hold for sleep.
 **Home.** On first use, tap **Library** to browse the card. Tap a row
 to read or hold it for actions. Previous and Next below the list change
 pages. Tap Home at the top left to leave the shelf. Connected builds
-also offer [Browse OPDS books](x4-networking.md#download-books-from-bookorbit)
+also offer [Catalog](x4-networking.md#download-books-from-bookorbit)
 on Home. The current book’s jacket uses its declared PNG or JPEG cover when
 it fits the [memory limits](../../docs/architecture.md#x4-pro-application).
 Other books use a monochrome illustration. Tap the reading totals for
@@ -358,21 +358,23 @@ this book’s activity and the current session. Tap **Back** to return.
 Tap the jacket or **Continue reading**
 to go back. On startup, an available saved book reopens directly.
 
-**Library views.** Tap the heading in the middle of the top bar, or press
-Previous above the first book on page one. Choose **Show covers**, file
-order, **Favourites** or **Finished**. Hold a book or both page keys to
-change its marks. Choose **All books** to clear a collection. The reader
-remembers list or covers and the file order across sleep. A new Library
+**Library views.** Use the top-right layout button or **Settings → Library**
+to choose **Cover list** (default, five books), **Cover grid** (four) or
+**Compact list** (eight). Below the title, choose a collection or file
+order. Tap **…**, hold a book or hold both page keys to change its marks.
+Choose **All books** to leave **Favourites** or **Finished**. The reader
+remembers the layout and file order across sleep. A new Library
 opens on All books so a previous filter cannot hide new additions.
 The footer shows the current page and total. Each file gets its own slot,
 including copies that share a reading position. The list uses filenames
 to distinguish copies on the same page. Sorted views and collections
 cover up to 128 paths and 24 KiB of path names.
-Use card order for larger libraries. Cover view decodes up to five jackets
+Use card order for larger libraries. Cover layouts decode up to five jackets
 per page. A missing or oversized image gets a fallback.
 
 **While reading**, tap the left or right third to turn or swipe horizontally.
-**Home → Settings → Tap zones** can reverse the sides or make both advance.
+**Home → Settings → Device & USB → Tap zones** can reverse the sides or make
+both advance. On hosts without USB transfer, **Tap zones** is in Settings.
 Swipes and page buttons keep their usual directions.
 Tap the center for the [reading menu](src/x4/menu.rs). Choose Contents,
 Home, Library, Text & layout, Reading tools, Frontlight, Sleep or Resume.
@@ -431,11 +433,12 @@ entries, reads up to 4 MiB and keeps up to four usable faces (1.5 MiB
 each, 2 MiB total). A missing font falls back to the built-in serif.
 Font files stay on the card. No custom fonts ship in the app.
 
-Hold a word in the book to
-[look it up](../../docs/dictionaries.md) without leaving the page.
+Hold a word in the book to [look it up](../../docs/dictionaries.md)
+without leaving the page. **Home → Settings → Dictionaries** shows the
+installed count and lets you turn long-press lookup on or off.
 
 **Frontlight and battery.** The frontlight illuminates the page in dim
-rooms. Choose **Home → Settings → Frontlight & battery** or open the same
+rooms. Choose **Home → Settings → Frontlight** or open the same
 control in the reading menu. Tap halfway along Brightness for 50%. Warmth shifts the light from
 cool white to amber. Close, Home and sleep save changes. Battery appears
 only after a valid gauge reading. The frontlight starts off.
