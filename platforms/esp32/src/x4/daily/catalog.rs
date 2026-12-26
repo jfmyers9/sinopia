@@ -13,11 +13,15 @@ use sinopia_core::{BookId, Input as Key};
 pub use sinopia_reader::opds::catalog::{Entry, parse};
 use std::io;
 
+mod draw;
+
 #[cfg(all(test, not(target_os = "espidf")))]
 mod tests;
 
 const ROOT: &str = "/api/v1/opds";
-const ROWS: usize = 4;
+const ROWS: usize = 5;
+const PREV: Target = Target::Row(ROWS);
+const NEXT_PAGE: Target = Target::Row(ROWS + 1);
 const DEPTH: usize = 12;
 
 pub enum Reply {
@@ -61,7 +65,7 @@ impl Browser {
     fn count(&self) -> usize {
         self.entries.len().saturating_sub(self.top).min(ROWS)
     }
-    // Bound card reads to the four visible rows. Moving button focus
+    // Bound card reads to the five visible rows. Moving button focus
     // within a page never scans the shelf or reloads the index.
     fn identify(&mut self, root: &std::path::Path) {
         self.local = [None; ROWS];
@@ -86,8 +90,8 @@ impl Browser {
         let confirm = matches!(self.mode, Mode::Confirm(_) | Mode::Notice(_, Some(_)));
         (0..rows)
             .map(Target::Row)
-            .chain((list && self.top > 0).then_some(Target::Row(4)))
-            .chain((list && self.top + ROWS < self.entries.len()).then_some(Target::Row(5)))
+            .chain((list && self.top > 0).then_some(PREV))
+            .chain((list && self.top + ROWS < self.entries.len()).then_some(NEXT_PAGE))
             .chain((!known).then_some(Target::Cancel))
             .chain(confirm.then_some(Target::Confirm))
             .chain(retry.then_some(Target::Reader))
@@ -100,8 +104,7 @@ impl Browser {
     ) -> Result<()> {
         self.presented = false;
         let current = self.targets().nth(self.focus).unwrap_or(Target::Cancel);
-        let mut screen = Screen::new(frame, "OPDS books")?;
-        let mut cancel = "Home";
+        let mut screen = Screen::new(frame, "Catalog")?;
         match self.mode {
             Mode::Waiting(_, download) => {
                 screen.center(
@@ -114,9 +117,6 @@ impl Browser {
                     },
                 )?;
                 screen.button(Target::Dismiss, "Cancel", true)?;
-                panel.present(frame)?;
-                self.presented = true;
-                return Ok(());
             }
             Mode::Notice(message, id) => {
                 screen.center(270, 29, message)?;
@@ -125,64 +125,11 @@ impl Browser {
                 } else {
                     screen.center(338, 25, "Check Library for this book.")?;
                 }
+                screen.button(Target::Cancel, "Home", current == Target::Cancel)?;
             }
-            Mode::List => {
-                if self.entries.is_empty() {
-                    screen.center(260, 27, "No books or folders here.")?;
-                }
-                for (i, item) in self.entries.iter().skip(self.top).take(ROWS).enumerate() {
-                    screen.row(
-                        i,
-                        &item.title,
-                        if self.local[i].is_some() {
-                            "On device"
-                        } else if item.epub {
-                            "EPUB"
-                        } else {
-                            "Open catalog"
-                        },
-                        current == Target::Row(i),
-                    )?;
-                }
-                if self.top > 0 {
-                    screen.button(Target::Row(4), "Previous", current == Target::Row(4))?;
-                }
-                if self.top + ROWS < self.entries.len() {
-                    screen.button(Target::Row(5), "Next", current == Target::Row(5))?;
-                }
-                if self.history.len() > 1 {
-                    cancel = "Back";
-                }
-            }
-            Mode::Confirm(i) | Mode::Missing(i) => {
-                let known = self.local[i - self.top].is_some();
-                let missing = matches!(self.mode, Mode::Missing(_));
-                screen.center(
-                    156,
-                    30,
-                    if missing {
-                        "Local copy unavailable"
-                    } else if known {
-                        "On device"
-                    } else {
-                        "Download this book?"
-                    },
-                )?;
-                screen.passage(290, &self.entries[i].title)?;
-                if !missing {
-                    screen.button(
-                        Target::Confirm,
-                        if known { "Open" } else { "Add to Library" },
-                        current == Target::Confirm,
-                    )?;
-                }
-                if known || missing {
-                    screen.button(Target::Reader, "Download again", current == Target::Reader)?;
-                }
-                cancel = "Cancel";
-            }
+            Mode::List => self.draw_list(&mut screen, current)?,
+            Mode::Confirm(i) | Mode::Missing(i) => self.draw_book(&mut screen, current, i)?,
         }
-        screen.button(Target::Cancel, cancel, current == Target::Cancel)?;
         panel.present(frame)?;
         self.presented = true;
         Ok(())
@@ -192,7 +139,13 @@ impl Browser {
             return Action::Idle;
         }
         let target = match event {
-            Event::Touch(Gesture::Tap(x, y)) => self.targets().find(|t| t.contains(x, y)),
+            Event::Touch(Gesture::Tap(x, y)) => self.targets().find(|&target| {
+                if matches!(self.mode, Mode::List | Mode::Confirm(_) | Mode::Missing(_)) {
+                    self.area(target).contains(x, y)
+                } else {
+                    target.contains(x, y)
+                }
+            }),
             Event::Button(Button::HoldMiddle) => Some(Target::Cancel),
             Event::Button(Button::Middle) => self.targets().nth(self.focus),
             Event::Button(Button::Page(key)) => {
@@ -210,8 +163,8 @@ impl Browser {
             _ => None,
         };
         match (&self.mode, target) {
-            (Mode::List, Some(Target::Row(4))) => self.top -= ROWS,
-            (Mode::List, Some(Target::Row(5))) => self.top += ROWS,
+            (Mode::List, Some(PREV)) => self.top -= ROWS,
+            (Mode::List, Some(NEXT_PAGE)) => self.top += ROWS,
             (Mode::List, Some(Target::Row(row))) => {
                 let i = self.top + row;
                 if self.entries[i].epub {

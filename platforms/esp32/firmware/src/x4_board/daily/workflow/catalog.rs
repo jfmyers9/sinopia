@@ -42,7 +42,7 @@ fn empty_card_browse_confirm_restart_offline() {
             fs::read(&file).unwrap(),
             include_bytes!("../../../../../../../examples/the-tide-clock.epub")
         );
-        for input in [SELECT, tap(128, 646), tap(240, 130)] {
+        for input in [SELECT, tap(92, 714), tap(120, 180)] {
             reader.step(&mut panel, input, &mut board).unwrap();
         }
         assert!(reader.reading());
@@ -63,8 +63,8 @@ fn empty_card_browse_confirm_restart_offline() {
         reader.step(&mut panel, CATALOG, &mut board).unwrap();
         assert!(board.review.catalog.is_some());
         settle(&mut reader, &mut panel, &mut board);
-        assert_ne!(panel.0, feed); // On device replaces EPUB.
-        for input in [SELECT, tap(240, 624)] {
+        assert_ne!(panel.0, feed); // In Library replaces Add.
+        for input in [SELECT, tap(355, 744)] {
             // Download again.
             reader.step(&mut panel, input, &mut board).unwrap();
         }
