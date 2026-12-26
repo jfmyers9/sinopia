@@ -7,6 +7,7 @@ use crate::{
 use ab_glyph::{Font, FontRef, ScaleFont};
 use alloc::{format, string::String};
 
+pub mod bookshelf;
 mod typography;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -736,7 +737,7 @@ pub struct PortraitRow<'a> {
 impl PortraitRow<'_> {
     // Imported books use a canonical local BookId as the filename. It can
     // appear in either field when the EPUB does not supply a title.
-    fn labels(&self) -> (&str, &str) {
+    pub fn labels(&self) -> (&str, &str) {
         fn stem(name: &str) -> &str {
             if let Some((base, ext)) = name.rsplit_once('.')
                 && ext.eq_ignore_ascii_case("epub")
@@ -785,43 +786,9 @@ impl PortraitLibrary<'_> {
             return Err(TextError::PageTooSmall);
         }
         let face = FontRef::try_from_slice(font).map_err(|_| TextError::InvalidFont)?;
-        let width = |font: &ab_glyph::PxScaleFont<FontRef<'_>>, text: &str| {
-            text.chars()
-                .map(|ch| font.h_advance(font.glyph_id(ch)))
-                .sum::<f32>() as usize
-        };
-        let line = |frame: &mut Frame,
-                    size: f32,
-                    text: &str,
-                    left: usize,
-                    right: usize,
-                    cy: usize,
-                    centered: bool| {
-            let font = face.clone().into_scaled(size);
-            let w = right - left;
-            let baseline = cy as f32 + font.ascent() - font.height() / 2.0;
-            let cut = crate::text::line_len(&font, text, w as f32);
-            if cut < text.len() {
-                let end = right.saturating_sub(width(&font, "…")).max(left);
-                let n = crate::text::line_len(&font, text, (end - left) as f32);
-                let part = text[..n].trim_end();
-                draw_line(frame, &font, left, baseline, part, Some(end));
-                draw_line(
-                    frame,
-                    &font,
-                    end.min(left + width(&font, part)),
-                    baseline,
-                    "…",
-                    Some(right),
-                );
-            } else {
-                let x = if centered {
-                    left + w.saturating_sub(width(&font, text)) / 2
-                } else {
-                    left
-                };
-                draw_line(frame, &font, x, baseline, text, Some(right));
-            }
+        let labels = bookshelf::Labels(face.clone());
+        let line = |frame: &mut Frame, size, text: &str, left, right, cy, centered| {
+            labels.line(frame, size, text, left..right, cy, centered);
         };
         let rule = |frame: &mut Frame, y| {
             for x in 12..468 {
@@ -901,7 +868,7 @@ impl PortraitLibrary<'_> {
             let cy = y + if long { 96 } else { 85 };
             let mut end = 452;
             if !status.is_empty() {
-                let w = width(&face.clone().into_scaled(24.0), status).min(192);
+                let w = bookshelf::Labels::width(&face.clone().into_scaled(24.0), status).min(192);
                 let x = 452 - w;
                 line(frame, 24.0, status, x, 454, cy, false);
                 if !secondary.is_empty() {

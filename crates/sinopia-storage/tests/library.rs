@@ -611,3 +611,39 @@ fn recent_scan_never_promotes_a_symlink_or_writes_through_a_staging_link() {
     assert!(shelf.remember(local).is_err());
     assert_eq!(fs::read(&outside).unwrap(), original);
 }
+
+#[test]
+fn bounded_layout_window_applies_to_focus_steps_and_wrap() {
+    type Shelf = EpubShelf<8>;
+    let dir = TempDir::new();
+    for i in 0..13 {
+        fs::write(dir.0.join(format!("{i}.epub")), SAMPLE).unwrap();
+    }
+    let paths: Vec<_> = EpubFiles::open(&dir.0)
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for size in [0, 9] {
+        assert!(Shelf::open_directory_window(vec![dir.0.clone()], Some(13), None, size).is_err());
+        assert!(Shelf::open_paths_window(vec![], None, size).is_err());
+    }
+    for size in [4, 5, 8] {
+        let mut shelf =
+            Shelf::open_directory_window(vec![dir.0.clone()], Some(13), Some(&paths[12]), size)
+                .unwrap();
+        assert_eq!(shelf.focus(), 12 % size);
+        assert_eq!(shelf.page_count(), Some(13_usize.div_ceil(size)));
+        assert_eq!(shelf.books().len(), 13 % size);
+        shelf.focus_row(0);
+        assert!(shelf.step(Input::Previous).unwrap());
+        assert_eq!(shelf.focus(), size - 1);
+        assert!(shelf.step(Input::Next).unwrap());
+        let mut wrapped = shelf.next_window().unwrap();
+        assert_eq!(wrapped.page_number(), 1);
+        assert_eq!(wrapped.books().len(), size);
+        assert_eq!(
+            wrapped.next_window().unwrap().selected().unwrap().locations[0],
+            paths[size]
+        );
+    }
+}
