@@ -11,11 +11,12 @@ closing books stays offline.
 
 ## Download books from BookOrbit
 
-Choose **Home → Browse OPDS books**. With a saved account this opens the
-catalog directly. Select an EPUB and confirm **Add to Library**. Open it
-later from **Library** without connecting.
+Choose **Home → Catalog**. With a saved account this opens the catalog
+directly. Each page shows up to five entries. Select a folder to browse
+or tap a book marked **+ Add**. Choose **Cancel** to return to the list
+or **Add to Library** to download. Open it later from **Library** offline.
 
-For recognized downloads, choose **On device → Open** to resume the local
+For recognized downloads, choose **In Library → Open** to resume the local
 copy. **Download again** is a separate action. A small index records new
 imports and confirmed duplicates by server, acquisition and edition.
 Downloads from earlier builds, unknown links and missing index entries
@@ -26,7 +27,13 @@ This client reads OPDS 1 Atom under `/api/v1/opds` on the configured
 server. It follows supported relative links and rejects redirects.
 Search and arbitrary server paths are unavailable. Each feed can contain
 up to 64 KiB and 128 entries, with 24 KiB for returned text and paths.
-Back retains up to twelve paths and fetches the previous feed again.
+The list shows the first plain author name when supplied. Titles are
+limited to 256 UTF-8 bytes. Names over 128 bytes are omitted, as are all
+names if needed to stay within the 24 KiB budget. Jackets use the title,
+so browsing doesn't request artwork. **Prev** and **Next** page through the
+loaded entries without contacting the server. A **Next page** folder
+requests a new feed. Back retains up to twelve paths and fetches the
+previous feed again.
 EPUBs up to 32 MiB stream to a temporary file in `/Sinopia/Books`.
 From round 35, the reader groups network fragments of up to 512 bytes
 into 4 KiB writes. It checks cancellation between fragments, around

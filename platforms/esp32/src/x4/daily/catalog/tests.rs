@@ -60,6 +60,7 @@ impl Reviewer for Station {
             for number in [9, 8] {
                 entries.push(Entry {
                     title: "Same title".into(),
+                    author: "Mara Vale".into(),
                     path: std::format!("{ROOT}/{number}/download"),
                     epub: true,
                 });
@@ -123,6 +124,76 @@ fn failed_catalog_refresh_retires_controls_and_keeps_empty_home_reachable() {
 
 const CHOOSE: Event = Event::Button(Button::Middle);
 const NEXT: Event = Event::Button(Button::Page(Key::Next));
+
+fn tap(x: u16, y: u16) -> Event {
+    Event::Touch(Gesture::Tap(x, y))
+}
+
+#[test]
+fn five_rows_share_touch_and_focus_geometry_without_confirming_repeated_taps() {
+    let entries = [
+        ("Authors", ""),
+        ("The Tide Clock", "Mara Vale"),
+        ("Night Atlas", "Theo North"),
+        ("The Long Way to the Northern Sea", "Lila Moss"),
+        ("Paper Moons", "Kai Rowan"),
+        ("Last book", "An author"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (title, author))| Entry {
+        title: title.into(),
+        path: std::format!("{ROOT}/{i}/download"),
+        epub: i != 0,
+        author: author.into(),
+    })
+    .collect();
+    let mut catalog = Browser {
+        mode: Mode::List,
+        form: None,
+        entries,
+        history: Vec::new(),
+        local: [None; ROWS],
+        acquisition: None,
+        top: 0,
+        focus: 0,
+        presented: false,
+    };
+    catalog.local[1] = Some(BookId::from_key("1234567890abcdef").unwrap());
+    let mut frame = sinopia_reader::Limits::embedded().frame(480, 800).unwrap();
+    let mut panel = Panel::default();
+    catalog.present(&mut frame, &mut panel).unwrap();
+    // Only the unowned book has a boxed Add action. Both include an
+    // author line and a jacket within their own row.
+    for (cy, gray) in [(267, 255), (389, 0)] {
+        assert_eq!(frame.gray_at(346, cy), gray);
+        assert_eq!(frame.gray_at(26, cy), 0);
+        assert!((cy + 10..cy + 25).any(|y| (96..328).any(|x| frame.gray_at(x, y) == 0)));
+    }
+    let mut step = |catalog: &mut Browser, event| {
+        catalog.present(&mut frame, &mut panel).unwrap();
+        catalog.input(event)
+    };
+    assert_eq!(catalog.count(), 5);
+    // The last visible book is entirely above both download controls.
+    let choose = tap(393, 633);
+    assert!(matches!(step(&mut catalog, choose), Action::Redraw));
+    assert!(matches!(catalog.mode, Mode::Confirm(4)));
+    assert!(matches!(step(&mut catalog, choose), Action::Idle));
+    assert!(matches!(step(&mut catalog, tap(80, 42)), Action::Redraw));
+    assert_eq!(catalog.focus, 4);
+    assert!(matches!(step(&mut catalog, NEXT), Action::Redraw));
+    assert!(matches!(step(&mut catalog, CHOOSE), Action::Redraw));
+    assert_eq!((catalog.top, catalog.count()), (5, 1));
+    assert!(matches!(step(&mut catalog, tap(400, 745)), Action::Idle));
+    assert!(matches!(step(&mut catalog, tap(90, 745)), Action::Redraw));
+    assert_eq!((catalog.top, catalog.count()), (0, 5));
+    assert!(matches!(step(&mut catalog, tap(400, 745)), Action::Redraw));
+    assert!(matches!(step(&mut catalog, CHOOSE), Action::Redraw));
+    assert!(
+        matches!(step(&mut catalog, tap(240, 744)), Action::Get(path, true) if path.ends_with("/5/download"))
+    );
+}
 
 fn feed(reader: &mut Reader<'_>, panel: &mut Panel, host: &mut Station) {
     reader.open_setup(panel, host, true).unwrap();
@@ -192,11 +263,11 @@ fn on_device_opens_without_download_preserves_focus_and_resumes_after_restart() 
     reader.start(&mut panel).unwrap();
     assert_eq!(reader.app().session().displayed(), Some(passage));
     feed(&mut reader, &mut panel, &mut host);
-    for y in [230, 544] {
+    for (x, y) in [(240, 230), (105, 744)] {
         reader
             .step(
                 &mut panel,
-                Input::Reader(Event::Touch(Gesture::Tap(240, y))),
+                Input::Reader(Event::Touch(Gesture::Tap(x, y))),
                 &mut host,
             )
             .unwrap();
@@ -236,7 +307,7 @@ fn deleted_after_confirmation_cannot_open_or_trigger_download_on_repeated_tap() 
         reader
             .step(
                 &mut panel,
-                Input::Reader(Event::Touch(Gesture::Tap(240, 544))),
+                Input::Reader(Event::Touch(Gesture::Tap(105, 744))),
                 &mut host,
             )
             .unwrap();
