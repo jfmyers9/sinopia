@@ -2,18 +2,35 @@ const globalKey = 'sinopia:preferences:v1:global';
 const bookKey = id => 'sinopia:preferences:v1:book:' + id;
 const storage = () => (globalThis.window ?? globalThis).localStorage;
 
+// Panel pixels. Missing edge values inherit the main Margins preset.
+const edges = [2, 24, 48];
+export const layoutChoices = {
+  left: edges, right: edges, top: edges, bottom: edges,
+  indent: [24, 48], paragraphGap: [12, 24],
+};
+export const layoutFlags = ['bold', 'hyphenate', 'justify'];
+
 // Only persist presentation settings. The key identifies the scope.
 function settings(value, reading = false) {
   // Older v1 records used the original Serif face and two-pixel inset.
   // Recover unknown choices independently without discarding size or theme.
   const { size, spacing, theme, face = 'serif', margin = 2 } = value ?? {};
   const knownFace = ['serif', 'sans'].includes(face);
-  const knownMargin = [2, 24, 48].includes(margin);
+  const knownMargin = edges.includes(margin);
   if (!reading && (!knownFace || !knownMargin)) return;
   if (Number.isFinite(size) && size >= 14 && size <= 34 &&
       ['0.18', '0.39', '0.64'].includes(spacing) &&
       ['paper', 'night', 'light'].includes(theme)) {
-    return { size, spacing, theme, face: knownFace ? face : 'serif', margin: knownMargin ? margin : 2 };
+    const prefs = { size, spacing, theme, face: knownFace ? face : 'serif', margin: knownMargin ? margin : 2 };
+    for (const [key, choices] of Object.entries(layoutChoices)) {
+      if (choices.includes(value[key])) prefs[key] = value[key];
+      else if (!reading && value[key] !== undefined) return;
+    }
+    for (const key of layoutFlags) {
+      if (value[key] === true) prefs[key] = true;
+      else if (!reading && value[key] !== undefined && value[key] !== false) return;
+    }
+    return prefs;
   }
 }
 
@@ -60,7 +77,7 @@ export class Preferences {
     }
     this.#memory.delete(key);
     // Bound parsing even if another tab or an older build wrote the record.
-    if (!raw || raw.length > 128) return;
+    if (!raw || raw.length > 256) return;
     try {
       const value = settings(JSON.parse(raw), true);
       if (value) this.#memory.set(key, { value });

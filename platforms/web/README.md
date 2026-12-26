@@ -232,6 +232,12 @@ reading area. Narrow keeps the original layout, while Medium and Wide
 add more space. The three insets are 1, 12 and 24 CSS pixels respectively.
 You can also change text size, line spacing and page color.
 
+Expand **Advanced layout** to adjust each edge independently. **Use preset**
+follows the main **Margins** choice for that edge. Set the first-line
+indent and paragraph gap in CSS pixels, or choose **None**. Bold text,
+hyphenation and paragraph justification can each be switched on separately.
+All advanced settings start off or inherit the preset.
+
 Use Tab to move between controls and Escape to close settings. Each
 choice applies immediately and keeps your place, even when the passage
 moves partway down a page. Changing settings never counts as a page turn.

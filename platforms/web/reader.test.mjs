@@ -887,3 +887,23 @@ test('WASM word hit testing follows the rendered EPUB layout and text heading in
   assert.equal(plain.word_at(80, 80), 'café');
   for (const item of [serif, sans, plain, book]) item.free();
 });
+
+test('WASM justification changes the paint of both formats without changing page boundaries', () => {
+  const book = new EpubBook(readFileSync('examples/the-tide-clock.epub'));
+  const text = readFileSync('examples/the-tide-clock.txt', 'utf8');
+  for (const layout of [
+    prefs => book.layout(480, 800, 24, 30, 6, 0, 'serif', prefs),
+    prefs => new Reader(text, 480, 800, 24, 30, 6, 0, 'serif', prefs),
+  ]) {
+    const baseline = layout();
+    const inherited = layout({});
+    const justified = layout({ justify: true });
+    const pixels = baseline.render();
+    assert.deepEqual(inherited.render(), pixels);
+    assert.ok(!Buffer.from(justified.render()).equals(pixels));
+    assert.equal(justified.content, baseline.content);
+    assert.equal(justified.index_more(100), baseline.index_more(100));
+    for (const reader of [baseline, inherited, justified]) reader.free();
+  }
+  book.free();
+});

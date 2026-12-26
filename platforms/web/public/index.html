@@ -91,6 +91,20 @@
           <span class="touch-help">Tap Aa to close. Swipe or tap either side to turn. Tap bottom center for Library. Hold a word to look it up.</span>
           <span class="key-help">Esc closes settings. On the page, use ← and → to turn and L for Library.</span>
         </p>
+        <details id="layout-options">
+          <summary>Advanced layout</summary>
+          <div class="layout-grid">
+            <label>Left margin<select id="left"><option value="">Use preset</option></select></label>
+            <label>Right margin<select id="right"><option value="">Use preset</option></select></label>
+            <label>Top margin<select id="top"><option value="">Use preset</option></select></label>
+            <label>Bottom margin<select id="bottom"><option value="">Use preset</option></select></label>
+            <label>First-line indent<select id="indent"><option value="">None</option></select></label>
+            <label>Paragraph gap<select id="paragraphGap"><option value="">None</option></select></label>
+          </div>
+          <label><input id="bold" type="checkbox"> Bold text</label>
+          <label><input id="hyphenate" type="checkbox"> Hyphenate words</label>
+          <label><input id="justify" type="checkbox"> Justify paragraphs</label>
+        </details>
         <fieldset>
           <legend>Page color</legend>
           <label><input type="radio" name="theme" value="light">White</label>

@@ -176,3 +176,35 @@ test('failed writes and resets mask stale storage until a successful retry', t =
   assert.equal(prefs.save('a', large), true);
   assert.deepEqual(new Preferences(defaults).get('a'), large);
 });
+
+test('optional layout fields follow scope and survive blocked writes without losing legacy settings', t => {
+  const { records, storage } = mockStorage(t);
+  const prefs = new Preferences(defaults);
+  const layout = {
+    left: 2, right: 24, top: 48, bottom: 2, indent: 48, paragraphGap: 12,
+    bold: true, hyphenate: true, justify: true,
+  };
+  const global = { ...globalStyle, ...layout };
+  assert.equal(prefs.save('a', global), true);
+  assert.equal(prefs.save('b', compact), true);
+  const reopened = new Preferences(defaults);
+  assert.deepEqual(reopened.get('a'), global);
+  assert.deepEqual(reopened.get('b'), compact);
+  const key = 'sinopia:preferences:v1:book:b';
+  for (const [field, bad] of Object.entries({ left: -1, right: '2', top: null, bottom: 500,
+    indent: 100, paragraphGap: 48, bold: 'true', hyphenate: 1, justify: {} })) {
+    const broken = { ...layout, ...compact, [field]: bad };
+    assert.equal(reopened.save('b', broken), false);
+    const raw = JSON.stringify(broken);
+    records.set(key, raw);
+    delete broken[field];
+    assert.deepEqual(reopened.get('b'), broken);
+    assert.equal(records.get(key), raw);
+  }
+  assert.equal(reopened.reset('b'), true);
+  storage.setItem = () => { throw Error('quota'); };
+  const local = { ...compact, indent: 24, justify: true };
+  assert.equal(reopened.save('b', local), false);
+  assert.deepEqual(reopened.get('b'), local);
+  assert.deepEqual(new Preferences(defaults).get('b'), global);
+});

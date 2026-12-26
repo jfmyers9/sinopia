@@ -4,7 +4,7 @@ import { createLibrary, offlineSetup } from './library.mjs';
 import { createShelf } from './shelf.mjs';
 import { createStatistics } from './statistics.mjs';
 import { createDictionary } from './dictionary.mjs';
-import { Preferences } from './preferences.mjs';
+import { Preferences, layoutChoices, layoutFlags } from './preferences.mjs';
 import { createPositionReview } from './position.mjs';
 import { createSync } from './sync.mjs';
 import init, { EpubBook, Reader, library_matches, library_route } from './sinopia_web.js';
@@ -346,15 +346,20 @@ function startIndex(reflow) {
 }
 
 function typeSettings() {
-  return { size, face: $('face').value, margin: Number($('margin').value), spacing: $('spacing').value };
+  const prefs = { size, face: $('face').value, margin: Number($('margin').value), spacing: $('spacing').value };
+  // Include unset keys in the plain-text comparison after resolving book identity.
+  for (const id of Object.keys(layoutChoices)) prefs[id] = Number($(id).value) || undefined;
+  for (const id of layoutFlags) prefs[id] = $(id).checked || undefined;
+  return prefs;
 }
 
 const scale = 2;
-function makeLayout(width, height, { size, spacing, face, margin }, target) {
+function makeLayout(width, height, prefs, target) {
+  const { size, spacing, face, margin } = prefs;
   const gap = Math.round(size * scale * Number(spacing));
   return source instanceof EpubBook
-    ? source.layout(width, height, scale * size, margin, gap, target, face)
-    : new Reader(source, width, height, scale * size, margin, gap, $('frontispiece').offsetHeight * scale, face);
+    ? source.layout(width, height, scale * size, margin, gap, target, face, prefs)
+    : new Reader(source, width, height, scale * size, margin, gap, $('frontispiece').offsetHeight * scale, face, prefs);
 }
 
 function layout(opening = false, expectedId) {
@@ -653,6 +658,8 @@ function applyPreferences(prefs) {
   $('face').value = prefs.face;
   $('margin').value = prefs.margin;
   $('spacing').value = prefs.spacing;
+  for (const id of Object.keys(layoutChoices)) $(id).value = prefs[id] ?? '';
+  for (const id of layoutFlags) $(id).checked = Boolean(prefs[id]);
   document.documentElement.dataset.theme = prefs.theme;
   document.querySelector('input[name=theme][value="' + prefs.theme + '"]').checked = true;
   $('per-book').checked = prefs.perBook;
@@ -691,6 +698,10 @@ function changeSize(delta) {
 changeSize(0);
 $('smaller').onclick = () => changeSize(-1);
 $('larger').onclick = () => changeSize(1);
+for (const [id, choices] of Object.entries(layoutChoices)) {
+  for (const pixels of choices) $(id).append(new Option(pixels / scale + ' px', pixels));
+}
+$('layout-options').onchange = () => savePreferences(true);
 for (const id of ['face', 'margin', 'spacing']) $(id).onchange = () => savePreferences(true);
 document.querySelector('fieldset').onchange = event => {
   document.documentElement.dataset.theme = event.target.value;
