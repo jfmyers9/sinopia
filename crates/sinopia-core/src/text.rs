@@ -206,6 +206,16 @@ pub struct TextReader<'a> {
 }
 
 impl<'a> TextReader<'a> {
+    pub fn layout_options(&self) -> crate::LayoutOptions {
+        crate::LayoutOptions::default()
+    }
+    pub fn with_layout(self, options: crate::LayoutOptions) -> Result<Self, EpubError> {
+        if options != crate::LayoutOptions::default() {
+            return Err(EpubError::Layout(TextError::PageTooSmall));
+        }
+        Ok(self)
+    }
+
     /// Applied body size in panel pixels for accessible reading overlays.
     pub fn font_size(&self) -> u16 {
         self.metrics.font_size

@@ -8,6 +8,11 @@ use zune_jpeg::{
     zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
 };
 
+#[allow(dead_code)]
+pub(crate) fn thumbnail(_path: &Path) -> Option<Frame> {
+    None
+}
+
 const WIDTH: usize = 144;
 const HEIGHT: usize = 224;
 const THUMB: usize = WIDTH * HEIGHT / 8;

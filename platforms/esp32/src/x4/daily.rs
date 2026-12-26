@@ -3,7 +3,7 @@
 //! sleep is a host effect. The next boot opens a new reader from the card.
 #[cfg(feature = "catalog")]
 pub mod catalog;
-mod cover;
+pub(crate) mod cover;
 mod device;
 mod reading;
 mod usb;

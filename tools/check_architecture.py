@@ -46,7 +46,7 @@ EXTERNAL = {
     "sinopia-statistics": {"crc32fast"},
     "sinopia-storage": {"wasm-bindgen"},
     "sinopia-device": set(),
-    "sinopia-esp32": {"crc32fast", "zune-jpeg"},
+    "sinopia-esp32": {"crc32fast", "zune-jpeg", "png"},
     "sinopia-kindle": set(),
 }
 
@@ -75,7 +75,7 @@ def check_package(package, paths):
     allowed = {"normal": LOCAL[name], "dev": DEV.get(name, set())}
     for dep in package["dependencies"]:
         target = dep["name"]
-        if name == "sinopia-esp32" and target == "zune-jpeg":
+        if name == "sinopia-esp32" and target in ("zune-jpeg", "png"):
             if not dep.get("optional") or dep.get("uses_default_features", True):
                 yield "sinopia-esp32: keep cover decoding optional without SIMD or std defaults"
         if name == "sinopia-reader" and target == "xmlparser":

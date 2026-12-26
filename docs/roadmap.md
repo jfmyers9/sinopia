@@ -24,6 +24,20 @@ failed connection and return to sleep. The simulator uses the host network
 and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
+## Rounds 38–41 · Daily reading batch
+
+Start from local main `4978b6c`. Integrate independent work in parallel.
+Use the same full X4 app and one later physical trial, including the
+round 37 USB installer. Development uses host fixtures and offline builds.
+The following ownership applies to this batch.
+
+| Round | Owner | Acceptance |
+| --- | --- | --- |
+| 38 · Typography | Reader Experience owns core text layout. Reading Statistics owns the X4 appearance editor, records, reflow and sync preference hooks. Integration owns core exports and desktop. | Compare layouts at matching geometry. Adjust margins, spacing, indent, weight, justification and hyphenation without moving the saved passage or breaking lookup. |
+| 39 · Library | Hardware owns EPUB cover extraction and X4 thumbnails. Library owns SD browsing, grid, sorting and collections, including storage and shelf touch handling. | Decode bounded PNG and progressive JPEG covers, show fallbacks, preserve selection across view changes and reopen the right copy. |
+| 40 · Reading tools | Device typography (Kindle session) owns shared annotations and their filesystem records. Dictionaries owns configurable reading tap zones and their controls. Integration owns the daily overlays, dispatch, footer, progress, navigation and touch routing. | Save and revisit bookmarks and highlights, navigate by chapter, show progress and change tap zones without counting extra turns. |
+| 41 · Compatibility and stability | KOReader owns exact mapping and protocol fixtures. Networking owns broader EPUB ingestion in core package and XHTML modules. Integration owns repeated lifecycle checks, comparisons, manifests, full builds, documentation and handoff. | Exercise mismatched saves and additional EPUB structures. Reject ambiguous matches. Check combined memory use, interrupted writes, wake, layout and passage preservation. |
+
 ## Round 37 · USB device management
 
 Integrated from `a1d666b`, including the intervening main changes through

@@ -35,6 +35,11 @@ class ArchitectureTests(unittest.TestCase):
         self.assertTrue(self.check("sinopia-core", "reqwest", optional=True))
         self.assertTrue(self.check("sinopia-storage", "wasm-bindgen", optional=False))
 
+    def test_png_is_only_for_optional_sd_readers(self):
+        self.assertFalse(self.check("sinopia-esp32", "png", optional=True, uses_default_features=False))
+        self.assertTrue(self.check("sinopia-esp32", "png", optional=False, uses_default_features=False))
+        self.assertTrue(self.check("sinopia-esp32", "png", optional=True, uses_default_features=True))
+
     def test_device_service_features_stay_opt_in(self):
         self.assertFalse(self.check("sinopia-esp32", "zune-jpeg", optional=True, uses_default_features=False))
         self.assertTrue(self.check("sinopia-esp32", "zune-jpeg", optional=False, uses_default_features=False))

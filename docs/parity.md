@@ -1,5 +1,7 @@
 # Feature parity by platform
 
+**[Rounds 38–41](roadmap.md#rounds-3841--daily-reading-batch) in development.** The next combined device trial starts with round 37 USB font installation.
+
 **[Round 37 · USB font installation](usb.md) passed virtual serial testing.**
 The desktop command and X4 reader installed and selected Literata on a
 temporary card. [Physical USB testing is pending](#round-37-validation).
