@@ -194,6 +194,7 @@ pub struct ReaderScreen<'a> {
     // The visible page may begin before this byte after resume or reflow.
     anchor: ReadingPosition,
     menu: Option<Aa>,
+    highlights: alloc::vec::Vec<(ReadingPosition, u64)>,
 }
 
 impl<'a> ReaderScreen<'a> {
@@ -208,6 +209,7 @@ impl<'a> ReaderScreen<'a> {
                 style: TextStyle::new(size),
             },
             scale_percent: 100,
+            highlights: alloc::vec::Vec::new(),
             menu: None,
         }
     }
@@ -234,6 +236,7 @@ impl<'a> ReaderScreen<'a> {
             anchor: reader.position(),
             reader,
             mode: Mode::Full(catalog),
+            highlights: alloc::vec::Vec::new(),
             settings,
             scale_percent: if scale_percent == 0 {
                 100
@@ -242,6 +245,11 @@ impl<'a> ReaderScreen<'a> {
             },
             menu: None,
         }
+    }
+
+    /// The host supplies a bounded list of chapter-local ranges for this book.
+    pub fn set_highlights(&mut self, ranges: alloc::vec::Vec<(ReadingPosition, u64)>) {
+        self.highlights = ranges;
     }
 
     pub fn settings(&self) -> TypeSettings {
@@ -476,7 +484,12 @@ impl<'a> ReaderScreen<'a> {
         ui_font: &[u8],
         labels: TypeLabels<'_>,
     ) -> Result<(), TextError> {
-        self.reader.render(frame);
+        if self.highlights.is_empty() {
+            self.reader.render(frame);
+        } else {
+            let ranges = crate::selection::visible(&self.reader, &self.highlights);
+            self.reader.render_highlights(frame, &ranges);
+        }
         if let Some(menu) = &self.menu {
             let style = menu.draft.style;
             if let Mode::Full(catalog) = self.mode {

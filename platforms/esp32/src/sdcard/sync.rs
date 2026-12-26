@@ -202,6 +202,11 @@ impl Session<'_> {
                 self.bottom_inset,
             )?
         };
+        if self.bottom_inset != 0
+            && let Some(card) = &self.card
+        {
+            super::load_marks(card.root, &mut next);
+        }
         // Startup can skip empty items or use a fallback layout. Explicit
         // navigation must reach the requested byte with the current type.
         if next.settings() != settings

@@ -65,6 +65,14 @@ impl<'a> Fixture<'a> {
             .unwrap();
     }
 
+    fn finish_scan(&mut self) {
+        assert!(self.session.collection_loading());
+        self.session
+            .poll_collection(&mut self.frame, &mut Panel, &DAILY)
+            .unwrap();
+        assert!(!self.session.collection_loading());
+    }
+
     fn view(&mut self, row: u16) {
         self.touch(HEADER);
         assert!(self.session.shelf_actions_open());
@@ -126,6 +134,37 @@ fn grid_preserves_exact_copy_across_sort_pager_and_modal_actions() {
     f.view(0);
     f.touch(Tap(240, 510)); // row 5 of descending page 1
     assert_eq!(f.session.path(), Some(other.as_path()));
+    f.session
+        .present_library(&mut f.frame, &mut Panel, &DAILY)
+        .unwrap();
+    assert!(f.session.browser.as_ref().unwrap().grid.is_some());
+    assert_eq!(f.selected(), other);
+    assert_eq!(f.session.shelf().unwrap().focus(), 4);
+}
+
+#[test]
+fn real_library_thumbnails_match_the_home_decoder() {
+    for (name, bytes) in [
+        (
+            "png",
+            include_bytes!("../../x4/daily/cover/transparent.epub").as_slice(),
+        ),
+        (
+            "jpeg",
+            include_bytes!("../../x4/daily/cover/progressive.epub").as_slice(),
+        ),
+    ] {
+        let card = fixture(name);
+        fs::write(card.0.join("one.epub"), bytes).unwrap();
+        let mut f = Fixture::new(&card.0);
+        f.view(0);
+        let expected = crate::x4::daily::cover::thumbnail(f.selected()).unwrap();
+        for y in 0..224 {
+            for x in 0..144 {
+                assert_eq!(f.frame.gray_at(8 + x, 80 + y), expected.gray_at(x, y));
+            }
+        }
+    }
 }
 
 #[test]
@@ -158,14 +197,14 @@ fn collection_batches_cancel_then_find_renamed_marks_and_prune_copies() {
     assert_eq!(f.selected(), first);
     assert!(!f.session.shelf_actions_open());
     f.view(6);
-    f.touch(Tap(240, 400)); // Continue
+    f.finish_scan();
     assert!(f.session.shelf().unwrap().books().is_empty());
     f.key(PREV);
     for _ in 0..5 {
         f.key(NEXT);
     }
     f.key(Middle);
-    f.key(Middle);
+    f.finish_scan();
     assert_eq!(f.session.shelf().unwrap().books().len(), 5);
     f.view(2);
     f.touch(Tap(400, 764));
@@ -174,7 +213,7 @@ fn collection_batches_cancel_then_find_renamed_marks_and_prune_copies() {
     f.key(NEXT);
     f.key(Middle); // finished too
     f.view(6);
-    f.key(Middle);
+    f.finish_scan();
     assert_eq!(f.selected(), renamed);
     f.key(Tools);
     f.key(NEXT);

@@ -55,6 +55,14 @@ impl ShelfLabels {
     };
 }
 
+// Retain presentation across book changes, without keeping any paths or
+// applying an old collection filter to a freshly opened Library.
+#[derive(Default)]
+pub(super) struct Preference {
+    order: views::Order,
+    grid: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Browser {
     pub shelf: Option<Shelf>,
@@ -302,6 +310,36 @@ impl Browser {
 }
 
 impl Session<'_> {
+    pub(crate) fn collection_loading(&self) -> bool {
+        self.browser.as_ref().is_some_and(|b| b.views.scanning())
+    }
+
+    pub(crate) fn poll_collection<D: Display>(
+        &mut self,
+        frame: &mut Frame,
+        display: &mut D,
+        labels: &ShelfLabels,
+    ) -> Result<()>
+    where
+        D::Error: core::error::Error + 'static,
+    {
+        if !self.collection_loading() {
+            return Ok(());
+        }
+        if let (Some(browser), Some(card)) = (&mut self.browser, &self.card) {
+            let current = Current {
+                path: self.path.as_deref(),
+                id: self.screen.reader().book_id(),
+            };
+            browser.advance_view(0, card, current);
+            if !browser.views.scanning() {
+                browser.render(frame, labels, None)?;
+                display.present(frame)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn library_open(&self) -> bool {
         self.browser.is_some()
     }
@@ -478,6 +516,10 @@ impl Session<'_> {
         }
         browser.render(frame, labels, None)?;
         display.present(frame)?;
+        self.library_view = Preference {
+            order: browser.views.order,
+            grid: browser.grid.is_some(),
+        };
         Ok(Change::Redraw)
     }
 
@@ -515,12 +557,15 @@ impl Session<'_> {
             path: self.path(),
             id: self.reader().book_id(),
         };
-        let browser = Browser::open(
+        let mut browser = Browser::open(
             self.card.as_ref(),
             current,
             current.path,
-            Default::default(),
+            self.library_view.order,
         );
+        if self.library_view.grid && labels.portrait(frame) {
+            browser.toggle_grid();
+        }
         browser.render(frame, labels, None)?;
         display.present(frame)?;
         self.browser = Some(browser);

@@ -203,6 +203,10 @@ impl<'a> App<'a> {
                 self.session
                     .touch(&mut self.frame, display, gesture, labels)?;
             }
+            Event::Poll if self.session.collection_loading() => {
+                self.session
+                    .poll_collection(&mut self.frame, display, labels)?;
+            }
             Event::Poll if self.session.tools().loading() => {
                 self.session.poll_tools(&mut self.frame, display)?;
             }

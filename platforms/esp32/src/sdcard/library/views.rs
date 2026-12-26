@@ -1,8 +1,8 @@
 //! Daily-only views. Card order needs no index. Sorting reads names only.
 //! Only explicit collection requests inspect publication identities, with
-//! one cancellable batch per input. No index is saved to the card.
+//! one cancellable batch per poll. No index is saved to the card.
 use super::{Browser, Button, Card, Current, FONT, Shelf, WINDOW, book_dirs};
-use alloc::{boxed::Box, format, vec::Vec};
+use alloc::{boxed::Box, vec::Vec};
 use sinopia_core::{BookId, EpubLimits, Frame, Input, Publication, TextError, controls::draw_list};
 use sinopia_storage::{
     ReadSeekReader,
@@ -55,7 +55,6 @@ struct Collection {
 struct Scan {
     result: Collection,
     files: alloc::vec::IntoIter<Arc<Path>>,
-    total: usize,
 }
 
 fn names(card: &Card<'_>) -> io::Result<Paths> {
@@ -88,7 +87,6 @@ impl Scan {
             .map_err(io::Error::other)?;
         Ok(Self {
             result: Collection { filter, members },
-            total: paths.len(),
             files: paths.into_iter(),
         })
     }
@@ -96,7 +94,7 @@ impl Scan {
     fn advance(&mut self, card: &Card<'_>) -> io::Result<bool> {
         let root = card.root.join("Sinopia");
         for path in self.files.by_ref().take(WINDOW) {
-            // The card may have changed while Continue was on screen.
+            // The card may have changed between polls.
             #[cfg(not(target_os = "espidf"))]
             if !path.symlink_metadata()?.is_file() {
                 return Err(io::ErrorKind::NotFound.into());
@@ -150,8 +148,12 @@ impl Views {
         self.collection.as_ref().map(|c| c.filter.title())
     }
 
+    pub(super) fn scanning(&self) -> bool {
+        self.scan.is_some()
+    }
+
     fn count(&self) -> usize {
-        if self.scan.is_some() { 2 } else { OPTIONS }
+        if self.scanning() { 1 } else { OPTIONS }
     }
 
     pub(super) fn tap(&mut self, frame: &Frame, x: u16, y: u16) -> bool {
@@ -166,8 +168,11 @@ impl Views {
         frame.clear();
         let focus = self.focus.unwrap_or_default();
         if let Some(scan) = &self.scan {
-            let title = format!("Checked {}/{}", scan.total - scan.files.len(), scan.total);
-            return draw_list(frame, FONT, &title, &["Continue", "Cancel"], focus);
+            let title = match scan.result.filter {
+                Filter::Favourites => "Finding favourites…",
+                Filter::Finished => "Finding finished books…",
+            };
+            return draw_list(frame, FONT, title, &["Cancel"], focus);
         }
         let filter = self.collection.as_ref().map(|c| c.filter);
         let rows = [
@@ -273,6 +278,13 @@ impl Browser {
             return false;
         };
         self.message = None;
+        if self.views.scanning() {
+            if matches!(button, Button::Page(_)) {
+                return false;
+            }
+            self.views.close();
+            return true;
+        }
         match button {
             Button::Page(direction) => {
                 let count = self.views.count();
@@ -285,21 +297,26 @@ impl Browser {
                 return true;
             }
             Button::Middle => {
-                if let Err(error) = self.apply_view(focus, card, current) {
-                    self.message = Some(match error.kind() {
-                        io::ErrorKind::FileTooLarge => "View too large · Use card order",
-                        io::ErrorKind::InvalidData => "Cannot read library marks",
-                        _ => "Cannot read library view",
-                    });
-                }
-                if self.views.scan.is_some() && self.message.is_none() {
-                    return true;
-                }
+                self.advance_view(focus, card, current);
+                return true;
             }
             Button::HoldMiddle | Button::Tools => {}
         }
         self.views.close();
         true
+    }
+
+    pub(super) fn advance_view(&mut self, focus: usize, card: &Card<'_>, current: Current<'_>) {
+        if let Err(error) = self.apply_view(focus, card, current) {
+            self.message = Some(match error.kind() {
+                io::ErrorKind::FileTooLarge => "View too large · Use card order",
+                io::ErrorKind::InvalidData => "Cannot read library marks",
+                _ => "Cannot read library view",
+            });
+        }
+        if !self.views.scanning() || self.message.is_some() {
+            self.views.close();
+        }
     }
 
     fn apply_view(
@@ -311,12 +328,7 @@ impl Browser {
         let mut order = self.views.order;
         let mut collection = None;
         let mut keep = false;
-        if self.views.scan.is_some() {
-            if index != 0 {
-                self.views.close();
-                return Ok(());
-            }
-        } else {
+        if !self.views.scanning() {
             match index {
                 0 => {
                     self.toggle_grid();

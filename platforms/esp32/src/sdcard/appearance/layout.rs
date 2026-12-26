@@ -89,6 +89,7 @@ impl Session<'_> {
             catalog(root),
             self.bottom_inset,
         )?;
+        crate::sdcard::load_marks(root, &mut next);
         if !next.restore(anchor)?
             || next.reader().chapter_index() != Some(chapter)
             || !next

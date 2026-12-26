@@ -14,6 +14,7 @@ pub use epub::xpointer;
 #[cfg(feature = "sync")]
 pub mod location;
 mod position;
+pub mod selection;
 /// Optional refinements to the base text style, in panel pixels. Unset
 /// margins inherit the style. All defaults preserve the original layout.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

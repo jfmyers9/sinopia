@@ -84,7 +84,6 @@ impl<'a> Screen<'a> {
         self.label(cy, 28, label, if focused { 255 } else { 0 })
     }
 
-    #[cfg(feature = "catalog")]
     pub fn row(&mut self, index: usize, title: &str, kind: &str, focused: bool) -> Result<()> {
         let target = Target::Row(index);
         self.button(target, "", focused)?;

@@ -5,6 +5,7 @@
 pub mod catalog;
 pub(crate) mod cover;
 mod device;
+mod marks;
 mod reading;
 mod usb;
 use crate::sdcard::appearance;
@@ -85,6 +86,7 @@ enum View {
     Finding(Box<connect::Form>),
     Home(home::Home),
     Statistics,
+    Marks(Box<marks::Panel>),
     #[cfg(feature = "catalog")]
     Catalog(Box<catalog::Browser>),
     Menu(menu::Menu),
@@ -130,6 +132,7 @@ pub struct Reader<'a> {
     root: &'a Path,
     app: App<'a>,
     cover: cover::Cache,
+    zones: touch::TapZones,
     overlay: Option<Overlay>,
     levels: (u8, u8),
     saved: (u8, u8),
@@ -191,6 +194,7 @@ impl<'a> Reader<'a> {
             app,
             overlay,
             cover: cover::Cache::default(),
+            zones: device::load_zones(root),
             levels,
             saved: levels,
             battery,
@@ -216,7 +220,19 @@ impl<'a> Reader<'a> {
     /// The panel may only use a differential transition between reading
     /// pages. Menu presses, held words and shelf taps always need a full draw.
     pub fn is_page_turn(&self, input: Input) -> bool {
-        self.turn_direction(input).is_some()
+        self.turn_direction(self.map_input(input)).is_some()
+    }
+
+    fn map_input(&self, input: Input) -> Input {
+        if self.reading()
+            && let Input::Reader(Event::Touch(g)) = input
+        {
+            if matches!(g, Gesture::Tap(0..480, 752..800)) {
+                return input;
+            }
+            return Input::Reader(Event::Touch(self.zones.map(self.app.frame(), g)));
+        }
+        input
     }
 
     fn turn_direction(&self, input: Input) -> Option<sinopia_core::Input> {
@@ -225,6 +241,7 @@ impl<'a> Reader<'a> {
         }
         match input {
             Input::Reader(Event::Button(Button::Page(key))) => Some(key),
+            Input::Reader(Event::Touch(Gesture::Tap(0..480, 752..800))) => None,
             Input::Reader(Event::Touch(g)) => match touch::page(self.app.frame(), g) {
                 Some(PageAction::Turn(key)) => Some(key),
                 _ => None,
@@ -256,7 +273,9 @@ impl<'a> Reader<'a> {
         ) || self.usb_active()
             || self.checking()
             || self.scanning()
-            || (self.overlay.is_none() && self.app.session().tools().loading())
+            || (self.overlay.is_none()
+                && (self.app.session().tools().loading()
+                    || self.app.session().collection_loading()))
     }
 
     /// Inspect input before dispatch. All non-editor transitions require
@@ -351,6 +370,7 @@ impl<'a> Reader<'a> {
             View::Appearance(editor, _) => {
                 editor.draw(&mut overlay.frame, appearance::catalog(self.root))?
             }
+            View::Marks(marks) => marks.draw(&mut overlay.frame, self.app.session().reader())?,
             View::Usb(usb) => usb.draw(&mut overlay.frame)?,
             View::Device(menu) => menu.draw(&mut overlay.frame)?,
             View::Finding(_) => {
@@ -695,7 +715,7 @@ impl<'a> Reader<'a> {
         input: Input,
         host: &mut impl Host,
     ) -> Result<bool> {
-        let result = self.dispatch(panel, input, host);
+        let result = self.dispatch(panel, self.map_input(input), host);
         if result.is_err() && self.usb_active() {
             self.abort_usb(host);
         }
@@ -881,6 +901,9 @@ impl<'a> Reader<'a> {
                     || ((shelf || self.plain_page()) && event == Event::Button(Button::HoldMiddle))
                 {
                     return self.home(panel, host);
+                }
+                if self.reading() && matches!(event, Event::Touch(Gesture::Tap(0..480, 752..800))) {
+                    return self.open_marks(panel, host, true);
                 }
                 let open = match event {
                     Event::Touch(g) => {
@@ -1081,11 +1104,13 @@ impl<'a> Reader<'a> {
                     _ => Ok(false),
                 };
             }
+            Some((View::Marks(_), _)) => return self.marks_input(panel, host, event),
             Some((View::Menu(menu), _)) => {
                 let next = match menu.input(event) {
                     M::None => return Ok(false),
                     M::Redraw => return self.redraw(panel),
                     M::Close => return self.close(panel, host),
+                    M::Marks => return self.open_marks(panel, host, false),
                     M::Contents => {
                         let mut toc = sinopia_core::toc::TocOverlay::default();
                         toc.open(self.app.session().reader());

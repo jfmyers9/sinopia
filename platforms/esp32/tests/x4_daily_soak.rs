@@ -110,6 +110,19 @@ impl Passage {
         assert_eq!(reader.app().session().screen().settings(), settings);
         self.check(reader, panel);
 
+        for input in [
+            SELECT,
+            tap(80, 54),
+            tap(240, 317),
+            BACK,
+            BACK,
+            tap(240, 775),
+            BACK,
+        ] {
+            send(reader, panel, input);
+        }
+        self.check(reader, panel);
+
         // Hold "Green" in the second chapter. A one-entry dictionary
         // completes in the opening frame, without a background poll.
         send(
@@ -194,8 +207,33 @@ fn daily_cycles_keep_a_stable_heap_and_resume_the_same_passage() {
     for input in [SELECT, SELECT, NEXT] {
         send(&mut reader, &mut panel, input);
     }
+    // Save a multi-word highlight, then reflow it before every cold mount.
+    for input in [
+        SELECT,
+        tap(80, 54),
+        tap(240, 230),
+        SELECT,
+        NEXT,
+        SELECT,
+        SELECT,
+        tap(240, 276),
+        tap(240, 128),
+        tap(372, 400),
+        tap(372, 448),
+        tap(240, 496),
+    ] {
+        send(&mut reader, &mut panel, input);
+    }
     let session = reader.app().session();
+    assert!(session.reader().layout_options().bold && session.reader().layout_options().hyphenate);
     assert!(session.reader().page_text().starts_with("The Green Buoy"));
+    assert_eq!(
+        sinopia_device::annotations::Marks::load(&state, session.reader().book_id())
+            .unwrap()
+            .entries()[0]
+            .excerpt,
+        "The Green"
+    );
     let mut passage = Passage {
         anchor: session.displayed().unwrap(),
         pixels: panel.0,

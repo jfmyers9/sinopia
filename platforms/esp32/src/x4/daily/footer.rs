@@ -169,6 +169,32 @@ fn stamp(
     Ok(width)
 }
 
+pub(super) fn picker(frame: &mut Frame, anchored: bool) -> Result<(), TextError> {
+    let mut strip = Frame::with_format(256, 32, PixelFormat::Mono1, 1024)
+        .map_err(|_| TextError::PageTooSmall)?;
+    for (x, w, title) in [
+        (0, 160, "Cancel"),
+        (
+            168,
+            312,
+            if anchored {
+                "Save highlight"
+            } else {
+                "Start selection"
+            },
+        ),
+    ] {
+        for y in [748, 798] {
+            fill(frame, x, y, w, 2, INK);
+        }
+        for left in [x, x + w - 2] {
+            fill(frame, left, 748, 2, 52, INK);
+        }
+        stamp(frame, &mut strip, x + w / 2, 774, 23, title, Align::Center)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

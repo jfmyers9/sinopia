@@ -67,6 +67,7 @@ pub struct Session<'a> {
     path: Option<PathBuf>,
     card: Option<Card<'a>>,
     browser: Option<Browser>,
+    library_view: library::Preference,
     button_labels: fn() -> TypeLabels<'static>,
     bottom_inset: u16,
     reading_footer: bool,
@@ -166,6 +167,7 @@ impl<'a> Session<'a> {
             path: None,
             card,
             browser: None,
+            library_view: Default::default(),
             button_labels: three_button_labels,
             bottom_inset: 0,
             reading_footer: false,
@@ -224,6 +226,7 @@ impl<'a> Session<'a> {
             path: Some(path),
             card: Some(card),
             browser: None,
+            library_view: Default::default(),
             button_labels: three_button_labels,
             bottom_inset: 0,
             reading_footer: false,
@@ -269,6 +272,16 @@ impl<'a> Session<'a> {
         let changed = self.battery != battery;
         self.battery = battery;
         changed
+    }
+
+    pub(crate) fn update_highlights(
+        &mut self,
+        frame: &mut Frame,
+        marks: &sinopia_device::annotations::Marks,
+    ) -> Result<()> {
+        apply_marks(&mut self.screen, marks);
+        self.render_page(frame)?;
+        Ok(())
     }
 
     pub(crate) fn render_page(
@@ -846,7 +859,7 @@ fn open_epub(
             appearance::load(card.root, Some(id), fonts, settings),
         )
     });
-    let open = |chapter| {
+    let layout = |chapter| {
         if let Some((fonts, prefs)) = daily {
             match appearance::open(&book, frame, chapter, prefs, fonts, bottom_inset) {
                 Err(EpubError::Layout(_)) => (),
@@ -854,6 +867,13 @@ fn open_epub(
             }
         }
         open_chapter(&book, frame, chapter, settings, size, bottom_inset)
+    };
+    let open = |chapter| {
+        let mut screen = layout(chapter)?;
+        if daily.is_some() {
+            load_marks(card.root, &mut screen);
+        }
+        Ok::<_, EpubError>(screen)
     };
     // Start at the saved spine item without paginating preceding chapters.
     match card.progress.load(id) {
@@ -871,6 +891,27 @@ fn open_epub(
         Ok(None) => {}
     }
     Ok(Some(open(0)?))
+}
+
+fn apply_marks(screen: &mut ReaderScreen<'_>, marks: &sinopia_device::annotations::Marks) {
+    let mut ranges = alloc::vec::Vec::new();
+    if ranges.try_reserve_exact(marks.entries().len()).is_ok() {
+        ranges.extend(
+            marks
+                .entries()
+                .iter()
+                .filter_map(|m| Some((m.start, m.end?))),
+        );
+    }
+    screen.set_highlights(ranges);
+}
+
+fn load_marks(root: &Path, screen: &mut ReaderScreen<'_>) {
+    if let Ok(marks) =
+        sinopia_device::annotations::Marks::load(&root.join("Sinopia"), screen.reader().book_id())
+    {
+        apply_marks(screen, &marks);
+    }
 }
 
 pub(super) fn render_screen_with_footer(
