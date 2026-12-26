@@ -1,3 +1,4 @@
+mod styles;
 use super::{
     EpubError, Result,
     xml::{Event, walk},
@@ -17,13 +18,22 @@ impl StyleFlags {
     pub const BOLD: Self = Self(1 << 3);
     pub const CENTER: Self = Self(1 << 4);
 
+    pub const RIGHT: Self = Self(1 << 5);
+    pub const SUPER: Self = Self(1 << 6);
+    pub const SUB: Self = Self(1 << 7);
+    const ALIGN: Self = Self::CENTER.union(Self::RIGHT);
+    pub const SCRIPT: Self = Self::SUPER.union(Self::SUB);
+
+    fn set(&mut self, mask: Self, flags: Self) {
+        self.0 = (self.0 & !mask.0) | flags.0;
+    }
+
     pub const fn from_bits(bits: u8) -> Option<Self> {
-        let valid =
-            Self::HEADING.0 | Self::BLOCKQUOTE.0 | Self::ITALIC.0 | Self::BOLD.0 | Self::CENTER.0;
-        if bits & !valid == 0 {
-            Some(Self(bits))
-        } else {
+        let flags = Self(bits);
+        if flags.contains(Self::ALIGN) || flags.contains(Self::SCRIPT) {
             None
+        } else {
+            Some(flags)
         }
     }
 
@@ -127,8 +137,7 @@ pub(super) struct Flow {
     heading_count: usize,
     blockquote: usize,
     blockquote_started: bool,
-    italic: usize,
-    bold: usize,
+    styles: styles::Styles,
     after_dd: bool,
     name: String,
     name_complete: bool,
@@ -156,17 +165,6 @@ impl Flow {
         self.gap = self.gap.max(lines);
         self.space = false;
         self.space_flags = StyleFlags::NONE;
-    }
-
-    fn inline_flags(&self) -> StyleFlags {
-        let mut flags = StyleFlags::NONE;
-        if self.italic > 0 {
-            flags = flags.union(StyleFlags::ITALIC);
-        }
-        if self.bold > 0 {
-            flags = flags.union(StyleFlags::BOLD);
-        }
-        flags
     }
 
     fn sep_flags(&self, inline: StyleFlags) -> StyleFlags {
@@ -213,7 +211,7 @@ impl Flow {
         let Some(prefix) = self.prefix.take() else {
             return Ok(());
         };
-        let mut flags = StyleFlags::NONE;
+        let mut flags = self.styles.current.intersection(StyleFlags::ALIGN);
         if self.heading {
             self.heading_started = true;
             flags = flags.union(StyleFlags::HEADING);
@@ -263,7 +261,7 @@ impl Flow {
     }
 
     fn push(&mut self, out: &mut Output, text: &str) -> Result<()> {
-        let inline = self.inline_flags();
+        let inline = self.styles.current;
         for ch in text.chars() {
             if ch == '\u{ad}' {
                 continue;
@@ -302,10 +300,14 @@ impl Flow {
                 if self.seen_body {
                     return Err(EpubError::Xml);
                 }
+                self.styles.open(&tag)?;
                 self.body = true;
                 self.seen_body = true;
             }
-            Event::Close("body") => self.body = false,
+            Event::Close("body") => {
+                self.styles.close();
+                self.body = false;
+            }
             Event::Open(tag) if !self.body => {
                 self.in_title = tag.parent == "head" && tag.name == "title"
             }
@@ -330,6 +332,7 @@ impl Flow {
                     self.hidden = 1;
                     return Ok(());
                 }
+                self.styles.open(&tag)?;
                 if matches!(tag.name, "ul" | "ol") {
                     self.block(if self.list_depth == 0 { 2 } else { 1 });
                 } else if tag.name == "dt" {
@@ -407,8 +410,6 @@ impl Flow {
                         }
                         self.blockquote += 1;
                     }
-                    "em" | "i" => self.italic += 1,
-                    "strong" | "b" => self.bold += 1,
                     h if HEADINGS.contains(&h) => {
                         self.heading = true;
                         self.heading_started = false;
@@ -418,6 +419,7 @@ impl Flow {
             }
             Event::Text(s) => self.push(out, s)?,
             Event::Close(tag) => {
+                self.styles.close();
                 if HEADINGS.contains(&tag) && self.heading {
                     if self.heading_started {
                         self.heading_count += 1;
@@ -436,8 +438,6 @@ impl Flow {
                             self.blockquote_started = false;
                         }
                     }
-                    "em" | "i" => self.italic = self.italic.saturating_sub(1),
-                    "strong" | "b" => self.bold = self.bold.saturating_sub(1),
                     "li" => self.prefix = None,
                     "dd" => {
                         self.prefix = None;
@@ -712,5 +712,59 @@ mod tests {
                 flags: StyleFlags::ITALIC,
             }
         );
+    }
+
+    #[test]
+    fn publisher_styles_restore_inherited_settings_without_changing_text() {
+        use StyleFlags as F;
+        let out = parse(
+            "<div style='FONT-STYLE: Oblique; text-align: center'>\
+             <p align='right'>A<strong style='font-weight:normal'>B</strong>\
+             <span style='font-weight:700 !important; font-weight:400'>\
+             C<sub>D<sup>E</sup>F</sub>G</span>H</p>\
+             <p style='text-align:left; font-style:normal'><cite>I</cite>J</p>\
+             <p hidden=''><b>Hidden</b></p><p>K</p></div><p>L</p>",
+        );
+        assert_eq!(out.text, "ABCDEFGH\n\nIJ\n\nK\n\nL");
+        let right = F::RIGHT.union(F::ITALIC);
+        let heavy = right.union(F::BOLD);
+        for (c, expected) in [
+            ('A', right),
+            ('B', right),
+            ('C', heavy),
+            ('D', heavy.union(F::SUB)),
+            ('E', heavy.union(F::SUPER)),
+            ('F', heavy.union(F::SUB)),
+            ('G', heavy),
+            ('H', right),
+            ('I', F::ITALIC),
+            ('J', F::NONE),
+            ('K', F::ITALIC.union(F::CENTER)),
+            ('L', F::NONE),
+        ] {
+            assert_eq!(
+                flags_at(&out.spans, out.text.find(c).unwrap()),
+                expected,
+                "{c}"
+            );
+        }
+    }
+
+    #[test]
+    fn unsupported_and_excessive_styles_leave_content_intact_and_storage_fixed() {
+        let body = alloc::format!(
+            "<p style='font-weight:99em'>A</p><p style='color:url(;font-style:italic;)'>B</p>\
+             <p style='font-weight:bold;{}'>C</p>",
+            "x".repeat(4096)
+        );
+        let out = parse(&body);
+        assert_eq!(out.text, "A\n\nB\n\nC");
+        assert!(out.spans.is_empty());
+        // Inline style state only, excluding XML tokens and the output spans.
+        assert!(size_of::<styles::Styles>() <= 144);
+        let deep = alloc::format!("{}A{}B", "<em>".repeat(126), "</em>".repeat(126));
+        let out = parse(&deep);
+        assert_eq!(out.spans.len(), 1);
+        assert_eq!(out.spans[0].range, 0..1);
     }
 }

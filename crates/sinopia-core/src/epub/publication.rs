@@ -889,7 +889,7 @@ mod streaming_tests {
         let mut bad = cache.records.borrow().get(&key).unwrap().clone();
         let payload_len = bad.len() - 16;
         // First span entry's flags byte sits at HEADER (6) + start (2) + end (2) = 10.
-        bad[10] = 0x80;
+        bad[10] = 0xc0; // simultaneous superscript and subscript
         let crc = crc32fast::hash(&bad[..payload_len + 12]).to_le_bytes();
         bad[payload_len + 12..].copy_from_slice(&crc);
         cache.records.borrow_mut().insert(key, bad);
