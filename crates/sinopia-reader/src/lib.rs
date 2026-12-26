@@ -4,6 +4,7 @@
 #![no_std]
 
 pub mod app;
+pub mod history;
 
 #[cfg(feature = "opds")]
 pub mod opds;
