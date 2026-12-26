@@ -1,0 +1,346 @@
+// Native window furniture only. All book actions go back through winit.
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+
+typedef void (*Handler)(const char *, const char *);
+
+@interface Sinopia : NSObject <NSToolbarDelegate, NSMenuItemValidation, NSToolbarItemValidation>
+@property Handler send;
+@property BOOL network;
+@property (weak) NSWindow *window;
+@property (copy) NSString *context;
+@property (copy) NSArray<NSString *> *options;
+@property NSView *footer;
+@property NSTextField *detail, *percent;
+@property NSProgressIndicator *progress;
+@property NSToolbar *toolbar;
+@end
+
+static Sinopia *app;
+static NSArray *themes(void) { return @[@"System", @"Paper", @"Sepia", @"Dark"]; }
+static NSArray *widths(void) { return @[@"Narrow", @"Medium", @"Wide", @"Full"]; }
+static NSColor *rgb(uint32_t color) {
+    return [NSColor colorWithSRGBRed:(color >> 16) / 255.0 green:((color >> 8) & 255) / 255.0
+                              blue:(color & 255) / 255.0 alpha:1];
+}
+
+@implementation Sinopia
+
+- (void)emit:(NSString *)name value:(NSString *)value {
+    self.send(name.UTF8String, value.UTF8String);
+}
+
+- (void)willLaunch:(NSNotification *)notification {
+    [NSAppleEventManager.sharedAppleEventManager setEventHandler:self
+        andSelector:@selector(openDocuments:reply:) forEventClass:kCoreEventClass andEventID:kAEOpenDocuments];
+}
+
+- (void)openDocuments:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
+    // Single document window. Do not open and immediately close extra books.
+    NSAppleEventDescriptor *list = [event paramDescriptorForKeyword:keyDirectObject];
+    for (NSInteger index = 1; index <= list.numberOfItems; index++) {
+        NSURL *url = [list descriptorAtIndex:index].fileURLValue;
+        if (url.isFileURL && url.path) {
+            [self emit:@"path" value:url.path];
+            break;
+        }
+    }
+}
+
+- (void)openPanel:(BOOL)folder {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = folder;
+    panel.canChooseFiles = !folder;
+    panel.allowsMultipleSelection = NO;
+    panel.prompt = folder ? @"Choose Library" : @"Open";
+    if (!folder) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        panel.allowedFileTypes = @[@"epub", @"txt"];
+#pragma clang diagnostic pop
+    }
+    [self emit:@"pause" value:@""];
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        [self emit:@"resume" value:@""];
+        if (response == NSModalResponseOK && panel.URL.path)
+            [self emit:@"path" value:panel.URL.path];
+    }];
+}
+
+- (void)settings {
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 428, 254)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    panel.title = @"Reading Settings";
+    for (NSInteger i = 0; i < 2; i++) {
+        NSTextField *label = [NSTextField labelWithString:i ? @"Page width" : @"Appearance"];
+        label.frame = NSMakeRect(22, 205 - i * 44, 90, 20);
+        label.alignment = NSTextAlignmentRight;
+        [panel.contentView addSubview:label];
+        NSArray *values = i ? widths() : themes();
+        NSSegmentedControl *choices = [NSSegmentedControl segmentedControlWithLabels:values
+            trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(setting:)];
+        choices.tag = i;
+        choices.selectedSegment = [values indexOfObject:self.options[i]];
+        choices.frame = NSMakeRect(124, 201 - i * 44, 284, 28);
+        choices.accessibilityLabel = label.stringValue;
+        [panel.contentView addSubview:choices];
+    }
+    for (NSInteger i = 0; i < 2; i++) {
+        NSButton *check = [NSButton checkboxWithTitle:i ? @"Show reading progress" : @"Show toolbar"
+            target:self action:@selector(setting:)];
+        check.tag = 2 + i;
+        check.state = [self.options[2+i] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+        check.frame = NSMakeRect(126, 116 - i * 30, 280, 22);
+        [panel.contentView addSubview:check];
+    }
+    NSButton *done = [NSButton buttonWithTitle:@"Done" target:self action:@selector(done:)];
+    done.frame = NSMakeRect(318, 14, 90, 32);
+    done.keyEquivalent = @"\r";
+    [panel.contentView addSubview:done];
+    [self emit:@"pause" value:@""];
+    [self.window beginSheet:panel completionHandler:^(NSModalResponse __unused result) {
+        [self emit:@"resume" value:@""];
+    }];
+}
+
+- (void)done:(NSButton *)sender { [self.window endSheet:sender.window]; }
+
+- (void)setting:(NSControl *)sender {
+    if (sender.tag < 2) {
+        NSSegmentedControl *choice = (NSSegmentedControl *)sender;
+        [self emit:sender.tag ? @"width" : @"theme" value:[choice labelForSegment:choice.selectedSegment]];
+    } else {
+        [self emit:sender.tag == 2 ? @"toolbar" : @"footer" value:@""];
+    }
+}
+
+- (void)perform:(id)sender {
+    NSString *key = [sender isKindOfClass:NSToolbarItem.class] ? [sender itemIdentifier] : [sender representedObject];
+    if ([key isEqual:@"open"] || [key isEqual:@"folder"]) [self openPanel:[key isEqual:@"folder"]];
+    else if ([key isEqual:@"settings"]) [self settings];
+    else if ([key isEqual:@"fullscreen"]) [self.window toggleFullScreen:nil];
+    else if ([themes() containsObject:key]) [self emit:@"theme" value:key];
+    else [self emit:key value:@""];
+}
+
+- (BOOL)enabled:(NSString *)key {
+    if (!self.window || self.window.attachedSheet) return NO;
+    BOOL reading = [self.context hasPrefix:@"book"];
+    BOOL library = [self.context isEqual:@"shelf"];
+    if ([key isEqual:@"back"]) return reading || [self.context isEqual:@"overlay"];
+    if ([key isEqual:@"stats"]) return reading || library;
+    if ([key isEqual:@"opds"]) return library || [self.context hasSuffix:@"-shelf"];
+    if ([key isEqual:@"sync"]) return library || [self.context hasPrefix:@"book-epub"];
+    if ([key isEqual:@"search"] || [key isEqual:@"rescan"]) return library;
+    if ([key isEqual:@"contents"]) return [self.context hasPrefix:@"book-epub"];
+    if ([@[@"previous", @"next", @"type", @"lookup", @"larger", @"smaller", @"reset"] containsObject:key])
+        return reading;
+    return YES;
+}
+
+- (BOOL)validateToolbarItem:(NSToolbarItem *)item { return [self enabled:item.itemIdentifier]; }
+
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    NSString *key = item.representedObject;
+    if ([themes() containsObject:key]) item.state = [key isEqual:self.options[0]];
+    if ([key isEqual:@"toolbar"]) item.title = [self.options[2] boolValue] ? @"Hide Toolbar" : @"Show Toolbar";
+    if ([key isEqual:@"footer"]) item.title = [self.options[3] boolValue] ? @"Hide Reading Progress" : @"Show Reading Progress";
+    if ([key isEqual:@"fullscreen"]) item.title = (self.window.styleMask & NSWindowStyleMaskFullScreen)
+        ? @"Exit Full Screen" : @"Enter Full Screen";
+    if ([key isEqual:@"back"]) item.title = [self.context isEqual:@"overlay"] ? @"Close Panel" : @"Back to Library";
+    return [self enabled:key];
+}
+
+- (NSMenu *)menu:(NSString *)title {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:title];
+    NSMenuItem *root = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+    [NSApp.mainMenu addItem:root];
+    root.submenu = menu;
+    return menu;
+}
+
+- (NSMenuItem *)add:(NSMenu *)menu title:(NSString *)title key:(NSString *)key action:(NSString *)action {
+    NSMenuItem *item = [menu addItemWithTitle:title action:@selector(perform:) keyEquivalent:key];
+    item.target = self;
+    item.representedObject = action;
+    return item;
+}
+
+- (void)menus {
+    NSApp.mainMenu = [NSMenu new];
+    NSMenu *main = [self menu:@"Sinopia"];
+    [main addItemWithTitle:@"About Sinopia" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [main addItem:NSMenuItem.separatorItem];
+    [self add:main title:@"Settings…" key:@"," action:@"settings"];
+    [main addItem:NSMenuItem.separatorItem];
+    [main addItemWithTitle:@"Hide Sinopia" action:@selector(hide:) keyEquivalent:@"h"];
+    [main addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"]
+        .keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    [main addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
+    [main addItem:NSMenuItem.separatorItem];
+    [self add:main title:@"Quit Sinopia" key:@"q" action:@"quit"];
+    NSMenu *file = [self menu:@"File"];
+    [self add:file title:@"Open Book…" key:@"o" action:@"open"];
+    [self add:file title:@"Open Library Folder…" key:@"O" action:@"folder"];
+    [file addItem:NSMenuItem.separatorItem];
+    [self add:file title:@"Search Library" key:@"f" action:@"search"];
+    [self add:file title:@"Rescan Library" key:@"r" action:@"rescan"];
+    if (self.network) {
+        [file addItem:NSMenuItem.separatorItem];
+        [self add:file title:@"OPDS Catalog…" key:@"K" action:@"opds"];
+        [self add:file title:@"KOReader Sync…" key:@"k" action:@"sync"];
+    }
+    [file addItem:NSMenuItem.separatorItem];
+    [file addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
+    NSMenu *view = [self menu:@"View"];
+    for (NSString *theme in themes()) [self add:view title:theme key:@"" action:theme];
+    [view addItem:NSMenuItem.separatorItem];
+    [self add:view title:@"Show Toolbar" key:@"t" action:@"toolbar"].keyEquivalentModifierMask =
+        NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    [self add:view title:@"Show Reading Progress" key:@"p" action:@"footer"].keyEquivalentModifierMask =
+        NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    [view addItem:NSMenuItem.separatorItem];
+    [self add:view title:@"Enter Full Screen" key:@"f" action:@"fullscreen"].keyEquivalentModifierMask =
+        NSEventModifierFlagControl | NSEventModifierFlagCommand;
+    NSMenu *read = [self menu:@"Reading"];
+    [self add:read title:@"Back to Library" key:@"[" action:@"back"];
+    [self add:read title:@"Table of Contents" key:@"t" action:@"contents"];
+    [self add:read title:@"Previous Page" key:@"" action:@"previous"];
+    [self add:read title:@"Next Page" key:@"" action:@"next"];
+    [read addItem:NSMenuItem.separatorItem];
+    [self add:read title:@"Text & Layout…" key:@"" action:@"type"];
+    [self add:read title:@"Larger Text" key:@"+" action:@"larger"];
+    [self add:read title:@"Smaller Text" key:@"-" action:@"smaller"];
+    [self add:read title:@"Actual Size" key:@"0" action:@"reset"];
+    [read addItem:NSMenuItem.separatorItem];
+    [self add:read title:@"Dictionary" key:@"d" action:@"lookup"];
+    [self add:read title:@"Reading Statistics" key:@"i" action:@"stats"];
+    NSMenu *window = [self menu:@"Window"];
+    [window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [window addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
+    NSApp.windowsMenu = window;
+}
+
+- (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    NSMutableArray *items = [@[@"back", @"open", @"folder", NSToolbarFlexibleSpaceItemIdentifier,
+                               @"contents", @"type", @"lookup", @"stats"] mutableCopy];
+    if (self.network) [items addObject:@"sync"];
+    [items addObject:@"settings"];
+    return items;
+}
+
+- (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSString *)key
+    willBeInsertedIntoToolbar:(BOOL)flag {
+    NSDictionary *items = @{
+        @"back": @[@"Back", @"chevron.left"], @"open": @[@"Open Book", @"book"],
+        @"folder": @[@"Open Library Folder", @"folder"], @"contents": @[@"Contents", @"list.bullet"],
+        @"type": @[@"Text & Layout", @"textformat.size"], @"lookup": @[@"Dictionary", @"character.book.closed"],
+        @"stats": @[@"Reading Statistics", @"chart.bar"], @"sync": @[@"KOReader Sync", @"arrow.triangle.2.circlepath"],
+        @"settings": @[@"Settings", @"gearshape"]
+    };
+    NSArray *info = items[key];
+    if (!info) return nil;
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:key];
+    item.label = item.toolTip = info[0];
+    if (@available(macOS 11, *)) {
+        item.image = [NSImage imageWithSystemSymbolName:info[1] accessibilityDescription:info[0]];
+        if (!item.image) item.image = [NSImage imageWithSystemSymbolName:@"text.book.closed" accessibilityDescription:info[0]];
+    }
+    item.target = self;
+    item.action = @selector(perform:);
+    return item;
+}
+
+- (void)attach:(NSWindow *)window {
+    self.window = window;
+    self.toolbar = [[NSToolbar alloc] initWithIdentifier:@"SinopiaReading"];
+    self.toolbar.delegate = self;
+    self.toolbar.displayMode = NSToolbarDisplayModeLabelOnly;
+    if (@available(macOS 11, *)) {
+        window.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+        self.toolbar.displayMode = NSToolbarDisplayModeIconOnly;
+    }
+    window.toolbar = self.toolbar;
+    NSView *bar = self.footer = [NSView new];
+    bar.wantsLayer = YES;
+    self.detail = [NSTextField labelWithString:@""];
+    self.percent = [NSTextField labelWithString:@""];
+    self.percent.alignment = NSTextAlignmentRight;
+    self.detail.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.detail.font = [NSFont systemFontOfSize:12];
+    self.percent.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
+    self.progress = [NSProgressIndicator new];
+    self.progress.indeterminate = NO;
+    self.progress.controlSize = NSControlSizeSmall;
+    self.progress.maxValue = 1000;
+    self.progress.accessibilityLabel = @"Estimated book progress";
+    NSView *page = window.contentView;
+    [page addSubview:bar];
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    for (NSView *child in @[self.detail, self.progress, self.percent]) {
+        child.translatesAutoresizingMaskIntoConstraints = NO;
+        [bar addSubview:child];
+        [child.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor].active = YES;
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [bar.bottomAnchor constraintEqualToAnchor:page.bottomAnchor],
+        [bar.leadingAnchor constraintEqualToAnchor:page.leadingAnchor],
+        [bar.trailingAnchor constraintEqualToAnchor:page.trailingAnchor],
+        [bar.heightAnchor constraintEqualToConstant:36],
+        [self.detail.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:20],
+        [self.detail.trailingAnchor constraintEqualToAnchor:self.progress.leadingAnchor constant:-14],
+        [self.progress.widthAnchor constraintEqualToAnchor:bar.widthAnchor multiplier:0.24],
+        [self.progress.trailingAnchor constraintEqualToAnchor:self.percent.leadingAnchor constant:-10],
+        [self.percent.widthAnchor constraintEqualToConstant:42],
+        [self.percent.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-20]
+    ]];
+}
+@end
+
+bool sinopia_install(Handler handler, bool network) {
+    if (!NSThread.isMainThread || !NSApp) return false;
+    app = [Sinopia new];
+    app.network = network;
+    app.send = handler;
+    // AppKit installs its own standard Apple event handlers during startup.
+    // Replace only open-documents after those handlers have been registered,
+    // before the initial Finder request. winit keeps its application delegate.
+    [NSNotificationCenter.defaultCenter addObserver:app selector:@selector(willLaunch:)
+        name:NSApplicationWillFinishLaunchingNotification object:NSApp];
+    [app menus];
+    return true;
+}
+
+void sinopia_update(const char *context, const char *options, const char *detail,
+                    int32_t progress, uint32_t paper, uint32_t ink) {
+    if (!app.window) {
+        NSWindow *window = NSApp.mainWindow ?: NSApp.keyWindow ?: NSApp.windows.firstObject;
+        if (!window) return;
+        [app attach:window];
+    }
+    app.context = @(context);
+    app.options = [@(options) componentsSeparatedByString:@" "];
+    BOOL visible = [app.options[2] boolValue];
+    if (app.toolbar.visible != visible) app.toolbar.visible = visible;
+    [app.toolbar validateVisibleItems];
+    app.footer.hidden = progress < 0;
+    if (progress < 0) return;
+    app.detail.stringValue = @(detail);
+    app.detail.toolTip = app.detail.stringValue;
+    app.progress.doubleValue = progress;
+    app.percent.stringValue = [NSString stringWithFormat:@"%d%%", progress / 10];
+    app.percent.toolTip = @"Estimated book progress";
+    app.footer.layer.backgroundColor = rgb(paper).CGColor;
+    app.detail.textColor = [rgb(ink) colorWithAlphaComponent:0.75];
+    app.percent.textColor = rgb(ink);
+}
+
+void sinopia_error(const char *message) {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @(message);
+    [alert beginSheetModalForWindow:app.window completionHandler:nil];
+}

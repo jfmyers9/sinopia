@@ -58,6 +58,13 @@ class ArchitectureTests(unittest.TestCase):
         self.assertFalse(self.check("sinopia-s3", "sinopia-esp32"))
         self.assertTrue(self.check("sinopia-s3", "sinopia-kindle"))
 
+    def test_appkit_is_only_for_mac_windows(self):
+        mac = 'cfg(target_os = "macos")'
+        self.assertFalse(self.check("sinopia", "sinopia-appkit", optional=True, target=mac))
+        self.assertTrue(self.check("sinopia", "sinopia-appkit", optional=True))
+        self.assertTrue(self.check("sinopia", "sinopia-appkit", optional=False, target=mac))
+        self.assertTrue(self.check("sinopia-core", "sinopia-appkit", optional=True, target=mac))
+
     def test_desktop_keeps_kosync_optional(self):
         self.assertFalse(self.check("sinopia", "sinopia-kosync", optional=True))
         self.assertTrue(self.check("sinopia", "sinopia-kosync", optional=False))

@@ -1571,6 +1571,7 @@ dependencies = [
  "ctrlc",
  "nix",
  "roxmltree",
+ "sinopia-appkit",
  "sinopia-core",
  "sinopia-device",
  "sinopia-esp32",
@@ -1586,6 +1587,13 @@ dependencies = [
  "ureq",
  "url",
  "winit",
+]
+
+[[package]]
+name = "sinopia-appkit"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

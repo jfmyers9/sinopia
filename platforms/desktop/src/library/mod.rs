@@ -410,6 +410,17 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
 }
 
 impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Browser<'a, F> {
+    #[cfg(target_os = "macos")]
+    fn library_folder(&self) -> Option<&std::path::Path> {
+        Some(self.catalog.root())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn book_name(&self) -> Option<String> {
+        self.reader.as_ref()?;
+        self.active_book.as_ref().map(|(_, title, _)| title.clone())
+    }
+
     #[cfg(any(target_os = "macos", test))]
     fn reading_status(&self) -> Option<crate::window::ReadingStatus> {
         #[cfg(feature = "networking")]

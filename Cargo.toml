@@ -7,6 +7,7 @@ members = [
     "crates/sinopia-statistics",
     "crates/sinopia-storage",
     "platforms/desktop",
+    "platforms/desktop/appkit",
     "platforms/esp32",
     "platforms/kindle",
     "platforms/web",

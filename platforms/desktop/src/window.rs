@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+mod macos;
+
 use crate::Result;
 use sinopia_core::{
     Card, Display, Frame, Input, PixelFormat, View,
@@ -45,6 +48,8 @@ struct Screen {
     window: Rc<Window>,
     surface: Surface<Rc<Window>, Rc<Window>>,
     presented: Option<Viewport>,
+    #[cfg(target_os = "macos")]
+    appearance: Option<(PhysicalSize<u32>, [u32; 256])>,
 }
 
 impl Screen {
@@ -77,6 +82,8 @@ impl Screen {
             window,
             surface,
             presented: None,
+            #[cfg(target_os = "macos")]
+            appearance: None,
         })
     }
 }
@@ -92,12 +99,16 @@ impl Display for Screen {
         };
         self.surface.resize(w, h)?;
         let mut buffer = self.surface.buffer_mut()?;
-        let viewport = blit(
-            frame,
-            &mut buffer,
-            size.width as usize,
-            size.height as usize,
-        );
+        let (width, height) = (size.width as usize, size.height as usize);
+        #[cfg(target_os = "macos")]
+        let viewport = match &self.appearance {
+            Some((page, palette)) => {
+                macos::paint(frame, &mut buffer, width, height, *page, palette)
+            }
+            None => blit(frame, &mut buffer, width, height),
+        };
+        #[cfg(not(target_os = "macos"))]
+        let viewport = blit(frame, &mut buffer, width, height);
         buffer.present()?;
         self.presented = Some(viewport);
         Ok(())
@@ -391,6 +402,18 @@ pub struct ReadingStatus {
 }
 
 pub trait WindowView {
+    #[cfg(target_os = "macos")]
+    fn library_folder(&self) -> Option<&std::path::Path> {
+        None
+    }
+    #[cfg(target_os = "macos")]
+    fn book_name(&self) -> Option<String> {
+        None
+    }
+    #[cfg(target_os = "macos")]
+    fn native_back(&mut self, frame: &Frame) -> Change {
+        self.command(Command::Back, frame)
+    }
     #[cfg(any(target_os = "macos", test))]
     fn reading_status(&self) -> Option<ReadingStatus> {
         None
@@ -601,6 +624,8 @@ fn editing_key(key: Key, text: Option<Key>, modifiers: ModifiersState) -> Option
 }
 
 struct App<'a> {
+    #[cfg(target_os = "macos")]
+    mac: Option<macos::Mac>,
     profile: String,
     mode: WindowMode,
     view: &'a mut dyn WindowView,
@@ -629,6 +654,12 @@ impl App<'_> {
             return false;
         }
         let scale = scale_percent(screen.window.scale_factor());
+        #[cfg(target_os = "macos")]
+        let size = if let Some(mac) = &self.mac {
+            mac.page_size(size, scale, self.view.content().page_number().is_some())
+        } else {
+            size
+        };
         let target = (size.width, size.height, scale);
         if self.attempted_viewport == Some(target) {
             return false;
@@ -658,6 +689,19 @@ impl App<'_> {
 }
 
 pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> String {
+    #[cfg(target_os = "macos")]
+    if profile == "desktop" && !view.menu_open() && !view.search_focused() {
+        if let Some(book) = view.book_name() {
+            return book;
+        }
+        if let Some(folder) = view.library_folder() {
+            return format!(
+                "Library — {}",
+                folder.file_name().unwrap_or_default().to_string_lossy()
+            );
+        }
+        return "Sinopia".to_owned();
+    }
     if let Some(title) = view.service_title() {
         return title;
     }
@@ -690,7 +734,11 @@ pub(crate) fn title(profile: &str, frame: &Frame, view: &dyn WindowView) -> Stri
     )
 }
 
-impl ApplicationHandler for App<'_> {
+impl ApplicationHandler<(String, String)> for App<'_> {
+    #[cfg(target_os = "macos")]
+    fn user_event(&mut self, events: &ActiveEventLoop, (action, value): (String, String)) {
+        self.native_action(events, &action, value);
+    }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         if self.more_batches
             && self.pointer.active.is_none()
@@ -773,10 +821,19 @@ impl ApplicationHandler for App<'_> {
                 if !hidden {
                     screen.window.request_redraw();
                 }
+                #[cfg(target_os = "macos")]
+                if let Some(mac) = &mut self.mac {
+                    mac.occluded = hidden;
+                    if mac.sheet {
+                        return;
+                    }
+                }
                 self.view
                     .lifecycle(if hidden { Cause::Hidden } else { Cause::Shown });
                 return;
             }
+            #[cfg(target_os = "macos")]
+            WindowEvent::ThemeChanged(_) => return screen.window.request_redraw(),
             WindowEvent::CloseRequested => return events.exit(),
             WindowEvent::Focused(false) => {
                 self.pointer.cancel();
@@ -813,6 +870,17 @@ impl ApplicationHandler for App<'_> {
                             .window
                             .set_title(&title(&self.profile, &self.frame, self.view));
                     }
+                }
+                #[cfg(target_os = "macos")]
+                if let Some(mac) = &self.mac {
+                    let window = &screen.window;
+                    let palette = mac.refresh(self.view, window);
+                    let page = mac.page_size(
+                        window.inner_size(),
+                        scale_percent(window.scale_factor()),
+                        self.view.content().page_number().is_some(),
+                    );
+                    screen.appearance = Some((page, palette));
                 }
                 if let Err(error) = screen.present(&self.frame) {
                     self.error = Some(error.into());
@@ -877,6 +945,15 @@ impl ApplicationHandler for App<'_> {
                 self.view.touch(gesture, &self.frame)
             }
         };
+        self.changed(events, searching, change);
+    }
+}
+
+impl App<'_> {
+    fn changed(&mut self, events: &ActiveEventLoop, searching: bool, change: Change) {
+        let Some(screen) = &mut self.screen else {
+            return;
+        };
         match change {
             Change::None => return,
             Change::Exit => return events.exit(),
@@ -906,10 +983,20 @@ pub fn run(
     view: &mut dyn WindowView,
     mut frame: Frame,
 ) -> Result<()> {
-    let events = EventLoop::new()?;
+    let mut builder = EventLoop::<(String, String)>::with_user_event();
+    #[cfg(target_os = "macos")]
+    if mode == WindowMode::Fluid {
+        use winit::platform::macos::EventLoopBuilderExtMacOS;
+        builder.with_default_menu(false);
+    }
+    let events = builder.build()?;
     events.set_control_flow(ControlFlow::Wait);
     view.draw(&mut frame);
     let mut app = App {
+        #[cfg(target_os = "macos")]
+        mac: (mode == WindowMode::Fluid)
+            .then(|| macos::Mac::new(events.create_proxy()))
+            .transpose()?,
         profile,
         mode,
         view,

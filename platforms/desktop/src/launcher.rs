@@ -476,6 +476,37 @@ impl<'a> Launcher<'a> {
 }
 
 impl WindowView for Launcher<'_> {
+    #[cfg(target_os = "macos")]
+    fn library_folder(&self) -> Option<&Path> {
+        match &self.mode {
+            Mode::Library(browser) => browser.library_folder(),
+            _ => None,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn book_name(&self) -> Option<String> {
+        match &self.mode {
+            Mode::Library(browser) => browser.book_name(),
+            Mode::Book { path, .. } => {
+                Some(path.as_ref()?.file_stem()?.to_string_lossy().into_owned())
+            }
+            _ => None,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn native_back(&mut self, frame: &Frame) -> Change {
+        if !self.menu_open()
+            && let Mode::Book {
+                return_to_welcome, ..
+            } = &mut self.mode
+        {
+            *return_to_welcome = true;
+        }
+        self.command(Command::Back, frame)
+    }
+
     #[cfg(any(target_os = "macos", test))]
     fn reading_status(&self) -> Option<crate::window::ReadingStatus> {
         #[cfg(feature = "networking")]

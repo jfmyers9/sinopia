@@ -32,7 +32,7 @@ impl Order {
 }
 
 pub struct Catalog {
-    #[cfg(feature = "networking")]
+    #[cfg(any(feature = "networking", target_os = "macos"))]
     root: PathBuf,
     folder: Folder,
     recent: Recent,
@@ -77,7 +77,7 @@ impl Catalog {
         let favourites = load(Mark::Favourite, "favourites");
         let finished = load(Mark::Finished, "finished books");
         Self {
-            #[cfg(feature = "networking")]
+            #[cfg(any(feature = "networking", target_os = "macos"))]
             root: root.clone(),
             folder: Folder::new(root),
             recent: Recent::load(state.clone()),
@@ -98,7 +98,7 @@ impl Catalog {
         }
     }
 
-    #[cfg(feature = "networking")]
+    #[cfg(any(feature = "networking", target_os = "macos"))]
     pub fn root(&self) -> &Path {
         &self.root
     }
