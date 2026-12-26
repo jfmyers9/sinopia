@@ -7,6 +7,7 @@ use crate::{
 use ab_glyph::{Font, FontRef, ScaleFont};
 use alloc::{format, string::String};
 
+pub mod labels;
 mod typography;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
