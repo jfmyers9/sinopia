@@ -376,7 +376,25 @@ impl ScrollWheel {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+mod appearance;
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReadingStatus {
+    pub chapter: String,
+    pub page: usize,
+    pub pages: Option<usize>,
+    pub chapter_number: Option<usize>,
+    pub chapter_count: Option<usize>,
+    pub book_permille: u16,
+}
+
 pub trait WindowView {
+    #[cfg(any(target_os = "macos", test))]
+    fn reading_status(&self) -> Option<ReadingStatus> {
+        None
+    }
     fn content(&self) -> &dyn View;
     fn command(&mut self, command: Command, frame: &Frame) -> Change;
     fn touch(&mut self, _gesture: Gesture, _frame: &Frame) -> Change {
