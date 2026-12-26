@@ -3,6 +3,8 @@
 //! and Desktop's progress store with guarded GET/PUT rechecks, read-back
 //! verification, and undo.
 
+pub mod automatic;
+
 use crate::progress::LocalProgress;
 use sinopia::networking::{Cancellation, kosync};
 use sinopia_core::{
@@ -462,11 +464,15 @@ struct GuardedSender<'a, S> {
     inner: S,
     snapshot: &'a DesktopSnapshot,
     cancel: &'a Cancellation,
+    baseline: Option<&'a automatic::Baseline>,
 }
 
 impl<S: Sender> Sender for GuardedSender<'_, S> {
     fn send(&mut self, request: Request) -> Result<Response, TransportError> {
-        if self.cancel.check().is_err() || (request.method == "PUT" && !self.snapshot.unchanged()) {
+        if self.cancel.check().is_err()
+            || self.baseline.is_some_and(|b| b.check().is_err())
+            || (request.method == "PUT" && !self.snapshot.unchanged())
+        {
             return Err(TransportError::Cancelled);
         }
         let check = request.method == "GET" && request.url.contains("/syncs/progress/");
@@ -557,6 +563,7 @@ pub fn run_review_worker(
     let mut client = match Client::loopback(
         GuardedSender {
             inner: sender,
+            baseline: None,
             snapshot: &snapshot,
             cancel: &cancel,
         },
