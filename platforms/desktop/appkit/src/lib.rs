@@ -96,3 +96,54 @@ impl Application {
         unsafe { sinopia_error(string(message).as_ptr()) };
     }
 }
+
+/// Local, non-synchronizing Keychain items for the desktop KOReader login.
+/// Each new login has a unique slot. A stale edit cannot recreate a deletion.
+pub mod keychain {
+    use std::ffi::{CString, c_char};
+
+    unsafe extern "C" {
+        fn sinopia_keychain_id(output: *mut u8) -> bool;
+        fn sinopia_keychain_read(slot: *const c_char, output: *mut u8, length: *mut usize) -> bool;
+        fn sinopia_keychain_save(
+            slot: *const c_char,
+            input: *const u8,
+            length: usize,
+            update: bool,
+        ) -> bool;
+        fn sinopia_keychain_delete(slot: *const c_char) -> bool;
+    }
+
+    pub fn new_id() -> Option<[u8; 16]> {
+        let mut bytes = [0; 16];
+        // SAFETY: the function writes exactly 16 bytes into our output buffer.
+        unsafe { sinopia_keychain_id(bytes.as_mut_ptr()) }.then_some(bytes)
+    }
+
+    fn slot(value: &str) -> Option<CString> {
+        value.is_ascii().then(|| CString::new(value).ok()).flatten()
+    }
+
+    pub fn read(id: &str, output: &mut [u8]) -> Option<usize> {
+        let slot = slot(id)?;
+        let mut length = output.len();
+        // SAFETY: the synchronous call checks the supplied capacity before
+        // copying data. No input or output pointer escapes the call.
+        unsafe { sinopia_keychain_read(slot.as_ptr(), output.as_mut_ptr(), &mut length) }
+            .then_some(length)
+    }
+
+    pub fn save(id: &str, input: &[u8], update: bool) -> bool {
+        slot(id).is_some_and(|slot| {
+            // SAFETY: both inputs are borrowed for one synchronous copy.
+            unsafe { sinopia_keychain_save(slot.as_ptr(), input.as_ptr(), input.len(), update) }
+        })
+    }
+
+    pub fn delete(id: &str) -> bool {
+        slot(id).is_some_and(|slot| {
+            // SAFETY: the C string remains valid through the call.
+            unsafe { sinopia_keychain_delete(slot.as_ptr()) }
+        })
+    }
+}

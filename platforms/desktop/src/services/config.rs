@@ -1,13 +1,14 @@
-//! Independent OPDS catalog and KOReader Sync persistence plus in-memory
-//! session credentials.
+//! Independent OPDS catalog and KOReader Sync preferences.
 //!
-//! Only validated endpoints (and sync protocol mode) are persisted:
+//! Settings contain validated endpoints and optionally an opaque Keychain slot.
 //! - `opds.url`: `Sinopia OPDS v1\n<url>\n`
 //! - `koreader-sync.conf`: `Sinopia KOReader Sync v1\n<kosync|bookorbit>\n<origin>\n`
 //!
 //! Legacy `bookorbit.origin` files remain readable as a fallback when the
-//! dedicated file for a service is absent. OPDS and KOReader logins stay
-//! strictly separate and in memory only.
+//! dedicated file for a service is absent. OPDS credentials are session-only.
+//! Saving a KOReader login on macOS requires a separate explicit choice.
+
+mod account;
 
 use sinopia::networking::{MAX_URL, Url};
 use sinopia_kosync::Service;
@@ -369,8 +370,7 @@ pub fn device_id(settings_dir: Option<&Path>) -> String {
 }
 
 /// Session-scoped configuration for independent OPDS Catalog and KOReader Sync
-/// services. Credentials live only in memory and are never loaded automatically
-/// from ambient shell environment variables.
+/// services. The window never reads credentials from shell variables.
 pub struct SessionConfig {
     pub opds_url: Option<String>,
     pub opds_remembered: bool,
@@ -384,6 +384,7 @@ pub struct SessionConfig {
     pub sync_auth: Option<(String, String)>,
 
     settings_dir: Option<PathBuf>,
+    account: account::Account,
 }
 
 impl Default for SessionConfig {
@@ -399,6 +400,7 @@ impl Default for SessionConfig {
             sync_from_legacy: false,
             sync_auth: None,
             settings_dir: None,
+            account: account::Account::default(),
         }
     }
 }
@@ -436,6 +438,7 @@ impl SessionConfig {
                 config.sync_origin = Some(endpoint.origin);
                 config.sync_service = endpoint.service;
                 config.sync_remembered = true;
+                config.load_login(dir);
             }
             Ok(None) => {
                 if let Some(origin) = legacy {
@@ -477,7 +480,9 @@ impl SessionConfig {
 
     pub fn set_sync(&mut self, origin: String, service: Service, remembered: bool) {
         if self.sync_origin.as_deref() != Some(origin.as_str()) || self.sync_service != service {
-            self.sync_auth = None;
+            self.sign_out_sync();
+        } else if self.sync_remembered && !remembered {
+            let _ = self.forget_login();
         }
         self.sync_origin = Some(origin);
         self.sync_service = service;
@@ -487,13 +492,13 @@ impl SessionConfig {
 
     pub fn set_sync_service(&mut self, service: Service) {
         if self.sync_service != service {
-            self.sync_auth = None;
+            self.sign_out_sync();
             self.sync_service = service;
         }
     }
 
     pub fn clear_sync(&mut self) {
-        self.sync_auth = None;
+        self.sign_out_sync();
         self.sync_origin = None;
         self.sync_service = Service::KoSync;
         self.sync_remembered = false;
@@ -502,6 +507,7 @@ impl SessionConfig {
 
     pub fn sign_out_sync(&mut self) {
         self.sync_auth = None;
+        let _ = self.forget_login();
     }
 
     /// Populate both OPDS (`<origin>/api/v1/opds`) and KOReader Sync
