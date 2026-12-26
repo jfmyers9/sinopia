@@ -1,0 +1,111 @@
+//! Bookmarks and highlights for a single book. One writer per state root.
+//! Coordinates are in normalized chapter text. The host with the open book
+//! checks chapter membership and source character boundaries when navigating.
+mod record;
+mod store;
+#[cfg(test)]
+mod tests;
+
+use sinopia_core::{BookId, ReadingPosition};
+use std::{
+    io::{self, ErrorKind},
+    path::{Path, PathBuf},
+};
+
+pub const MAX_MARKS: usize = 32;
+pub const MAX_EXCERPT_BYTES: usize = 96;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Mark {
+    pub start: ReadingPosition,
+    /// Exclusive byte offset in the same chapter. None denotes a bookmark.
+    pub end: Option<u64>,
+    pub excerpt: String,
+}
+
+impl Mark {
+    fn key(&self) -> (Option<u32>, u64, Option<u64>) {
+        (self.start.chapter, self.start.byte_offset, self.end)
+    }
+
+    fn valid(&self) -> bool {
+        self.start.chapter != Some(u32::MAX)
+            && self.start.byte_offset != u64::MAX
+            && self
+                .end
+                .is_none_or(|end| end > self.start.byte_offset && end != u64::MAX)
+            && self.excerpt.len() <= MAX_EXCERPT_BYTES
+            && !self.excerpt.contains('\0')
+    }
+}
+
+pub struct Marks {
+    root: PathBuf,
+    id: BookId,
+    entries: Vec<Mark>,
+}
+
+impl Marks {
+    /// Read without creating any files. Interrupted rotation can leave a
+    /// backup as the sole committed record. Corrupt records are errors.
+    pub fn load(root: &Path, id: BookId) -> io::Result<Self> {
+        Ok(Self {
+            root: root.to_owned(),
+            id,
+            entries: store::load(root, id)?,
+        })
+    }
+
+    /// Sorted by chapter, then starting byte, then ending byte. Bookmarks
+    /// precede highlights starting at the same position.
+    pub fn entries(&self) -> &[Mark] {
+        &self.entries
+    }
+
+    /// Save before exposing the edit. The same range cannot be added twice,
+    /// even with a different excerpt. Excerpts are never silently truncated.
+    pub fn add(&mut self, mut mark: Mark) -> io::Result<()> {
+        if !mark.valid() {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let index = match self.entries.binary_search_by_key(&mark.key(), Mark::key) {
+            Ok(_) => return Err(ErrorKind::AlreadyExists.into()),
+            Err(i) => i,
+        };
+        if self.entries.len() == MAX_MARKS {
+            return Err(ErrorKind::StorageFull.into());
+        }
+        // Do not retain a whole chapter's allocation for a short excerpt.
+        if mark.excerpt.capacity() > MAX_EXCERPT_BYTES {
+            mark.excerpt = excerpt(&mark.excerpt)?;
+        }
+        self.entries
+            .try_reserve_exact(1)
+            .map_err(|_| ErrorKind::OutOfMemory)?;
+        let (left, right) = self.entries.split_at(index);
+        store::commit(self, left.iter().chain([&mark]).chain(right))?;
+        self.entries.insert(index, mark);
+        Ok(())
+    }
+
+    /// Removing the last entry commits an empty list, so a backup cannot
+    /// bring a deliberately removed mark back on the next boot.
+    pub fn remove(&mut self, index: usize) -> io::Result<()> {
+        if index >= self.entries.len() {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let (left, right) = self.entries.split_at(index);
+        store::commit(self, left.iter().chain(&right[1..]))?;
+        self.entries.remove(index);
+        Ok(())
+    }
+}
+
+fn excerpt(text: &str) -> io::Result<String> {
+    let mut value = String::new();
+    value
+        .try_reserve_exact(text.len())
+        .map_err(|_| ErrorKind::OutOfMemory)?;
+    value.push_str(text);
+    Ok(value)
+}
