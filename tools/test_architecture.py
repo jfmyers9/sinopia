@@ -58,6 +58,12 @@ class ArchitectureTests(unittest.TestCase):
         self.assertFalse(self.check("sinopia-s3", "sinopia-esp32"))
         self.assertTrue(self.check("sinopia-s3", "sinopia-kindle"))
 
+    def test_annotation_store_and_clipboard_stay_optional_on_desktop(self):
+        for dependency in ("sinopia-device", "arboard"):
+            self.assertFalse(self.check("sinopia", dependency, optional=True))
+            self.assertTrue(self.check("sinopia", dependency, optional=False))
+            self.assertTrue(self.check("sinopia-reader", dependency, optional=True))
+
     def test_appkit_is_only_for_mac_windows(self):
         mac = 'cfg(target_os = "macos")'
         self.assertFalse(self.check("sinopia", "sinopia-appkit", optional=True, target=mac))

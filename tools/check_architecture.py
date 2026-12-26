@@ -21,7 +21,7 @@ LOCAL = {
     "sinopia-storage": {"sinopia-core", "sinopia-tinyzip"},
     "sinopia-device": {"sinopia-core", "sinopia-fonts", "sinopia-statistics", "sinopia-storage"},
     "sinopia-appkit": set(),
-    "sinopia": {"sinopia-appkit", "sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-statistics", "sinopia-storage", "sinopia-kosync"},
+    "sinopia": {"sinopia-device", "sinopia-appkit", "sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-statistics", "sinopia-storage", "sinopia-kosync"},
     "sinopia-web": {"sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-statistics", "sinopia-storage"},
     "sinopia-esp32": {"sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-storage", "sinopia-device"},
     "sinopia-kindle": {"sinopia-core", "sinopia-reader", "sinopia-storage", "sinopia-device"},
@@ -86,6 +86,9 @@ def check_package(package, paths):
             if not dep.get("optional") or package["features"].get("default"):
                 yield "sinopia-s3: keep the BookOrbit adapter opt-in"
         kind = dep["kind"] or "normal"
+        if name == "sinopia" and target in ("sinopia-device", "arboard") and kind == "normal":
+            if not dep.get("optional"):
+                yield f"sinopia: keep {target} optional behind window"
         if name == "sinopia" and target == "sinopia-appkit":
             if not dep.get("optional") or dep.get("target") != 'cfg(target_os = "macos")':
                 yield "sinopia: keep AppKit optional and macOS-only"
