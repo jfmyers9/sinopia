@@ -732,6 +732,19 @@ fn passages_exchange_reflows_and_acknowledges_jump_without_turning() {
         })
         .unwrap();
     saved.import_from(&desktop).unwrap();
+    // The sixth frame is the requested jump, after the shelf, the page,
+    // the passages panel and two focus moves. A failed refresh must
+    // leave the last acknowledged position intact on disk.
+    let mut rejected = Panel {
+        fail_at: 6,
+        ..Panel::default()
+    };
+    let commands = [Select, Down, Down, Down, Select];
+    let result = dir
+        .open()
+        .run(PROFILE, FONT, &Limits::embedded(), &mut rejected, commands);
+    assert!(matches!(result, Err(Error::Display(_))));
+    assert_eq!(FileHost::new(&dir.state()).load(id).unwrap(), Some(anchor));
     let observed = Rc::new(RefCell::new(Vec::new()));
     let log = observed.clone();
     let mut resumed = dir.open();
@@ -746,7 +759,7 @@ fn passages_exchange_reflows_and_acknowledges_jump_without_turning() {
             FONT,
             &Limits::embedded(),
             &mut panel,
-            [Select, Down, Down, Down, Select],
+            commands,
         )
         .unwrap()
         .unwrap();
