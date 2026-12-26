@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from simulator import ID
+from simulator import BOOK, ID
 from touch import dictionaries, replay, tap
 
 
@@ -131,6 +131,24 @@ class Daily(unittest.TestCase):
         self.assertNotEqual(frames[1], frames[2])
         self.assertEqual((self.state / "last.id").read_text(), ID)
         self.assertFalse((self.state / "recent.ids").exists())
+
+    def test_grid_order_and_exact_copy_after_sleep(self):
+        self.capture("one", [LIBRARY, OPEN])
+        for n in range(1, 13):
+            (self.card / "Books" / f"Volume {n:02}.epub").write_bytes(BOOK.read_bytes())
+        heading = tap(240, 32)
+        frames = self.capture("copies", [
+            MENU, tap(240, 160), heading, tap(240, 352),  # File A–Z
+            heading, tap(240, 256), tap(405, 764),      # covers, page 2
+            tap(80, 168), "right", "power", "wake", MENU, tap(240, 160),
+        ])
+        self.assertEqual(len(frames), 14)
+        self.assertTrue(frames[7] == frames[-1], "wake lost grid, order or focused file")
+        self.assertTrue(frames[9] == frames[11], "wake lost the reading passage")
+        self.assertEqual((self.state / "last.txt").read_text(), "Volume 05.epub")
+        self.assertEqual((self.state / "x4view.txt").read_text(), "v1 grid az\n")
+        self.assertEqual((self.state / f"{ID}.position").read_text(), "2:1:0")
+        self.assertEqual((self.state / f"statistics/{ID}.txt").read_text().split()[3], "1")
 
     def test_home_returns_to_the_current_book_from_reader_or_shelf(self):
         frames = self.capture("home", [

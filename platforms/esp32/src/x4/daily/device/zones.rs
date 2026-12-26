@@ -1,6 +1,7 @@
 //! One device preference shared by all books, independent of network profiles.
-use super::{Frame, Item, Page, Panel, Result, TapZones, fat, fs, io, profile};
-use std::path::{Path, PathBuf};
+use super::{Frame, Item, Page, Panel, Result, TapZones, fat, io};
+use crate::x4::preference_path;
+use std::path::Path;
 
 const FILE: &str = "x4zones.txt";
 const CHOICES: [(TapZones, &str, &str); 3] = [
@@ -13,26 +14,8 @@ fn decode(line: &str) -> Option<TapZones> {
     CHOICES.iter().find(|c| c.2 == line).map(|c| c.0)
 }
 
-fn record(root: &Path, writing: bool) -> io::Result<PathBuf> {
-    let dir = root.join("Sinopia");
-    if !profile::inspect(&dir, true, writing)? && writing {
-        fs::create_dir(&dir)?;
-    }
-    let path = dir.join(FILE);
-    // Host cards may contain links or special files that FAT cannot represent.
-    #[cfg(not(target_os = "espidf"))]
-    {
-        profile::inspect(&path, false, writing)?;
-        profile::inspect(&path.with_extension("bak"), false, writing)?;
-        if writing {
-            profile::inspect(&path.with_extension("new"), false, true)?;
-        }
-    }
-    Ok(path)
-}
-
 pub(super) fn load(root: &Path) -> io::Result<TapZones> {
-    Ok(fat::load(&record(root, false)?, decode)?.unwrap_or_default())
+    Ok(fat::load(&preference_path(root, FILE, false)?, decode)?.unwrap_or_default())
 }
 
 pub(super) fn save(root: &Path, zones: TapZones) -> io::Result<()> {
@@ -41,7 +24,7 @@ pub(super) fn save(root: &Path, zones: TapZones) -> io::Result<()> {
         .find(|c| c.0 == zones)
         .ok_or(io::ErrorKind::InvalidInput)?
         .2;
-    fat::save(&record(root, true)?, value, decode)
+    fat::save(&preference_path(root, FILE, true)?, value, decode)
 }
 
 pub(super) fn menu(active: TapZones) -> Result<Panel> {

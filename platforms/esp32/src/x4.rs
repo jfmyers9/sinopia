@@ -21,6 +21,29 @@ use std::{io, path::Path};
 
 type Result<T> = core::result::Result<T, Box<dyn core::error::Error>>;
 
+/// Fixed names for small FAT preferences, including both rotation siblings.
+pub(crate) fn preference_path(
+    root: &Path,
+    filename: &str,
+    writing: bool,
+) -> io::Result<std::path::PathBuf> {
+    let dir = root.join("Sinopia");
+    if !profile::inspect(&dir, true, writing)? && writing {
+        std::fs::create_dir(&dir)?;
+    }
+    let path = dir.join(filename);
+    // Host cards may contain links or special files that FAT cannot represent.
+    #[cfg(not(target_os = "espidf"))]
+    {
+        profile::inspect(&path, false, writing)?;
+        profile::inspect(&path.with_extension("bak"), false, writing)?;
+        if writing {
+            profile::inspect(&path.with_extension("new"), false, true)?;
+        }
+    }
+    Ok(path)
+}
+
 /// Labels for the X4 Pro shelf.
 pub const SHELF_LABELS: ShelfLabels = ShelfLabels {
     daily: false,
@@ -37,7 +60,7 @@ pub enum Event {
     Touch(Gesture),
     Sleep,
     Wake,
-    /// Advance at most one pending dictionary batch.
+    /// Advance at most one pending collection or dictionary batch.
     Poll,
 }
 

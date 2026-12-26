@@ -67,7 +67,7 @@ pub struct Session<'a> {
     path: Option<PathBuf>,
     card: Option<Card<'a>>,
     browser: Option<Browser>,
-    library_view: library::Preference,
+    library_view: Option<library::Preference>,
     button_labels: fn() -> TypeLabels<'static>,
     bottom_inset: u16,
     reading_footer: bool,
@@ -167,7 +167,7 @@ impl<'a> Session<'a> {
             path: None,
             card,
             browser: None,
-            library_view: Default::default(),
+            library_view: None,
             button_labels: three_button_labels,
             bottom_inset: 0,
             reading_footer: false,
@@ -226,7 +226,7 @@ impl<'a> Session<'a> {
             path: Some(path),
             card: Some(card),
             browser: None,
-            library_view: Default::default(),
+            library_view: None,
             button_labels: three_button_labels,
             bottom_inset: 0,
             reading_footer: false,
@@ -654,18 +654,26 @@ fn download_dir(root: &Path, create: bool) -> io::Result<Option<PathBuf>> {
 // Both mounted startup and the shelf use this same bounded list. Keep
 // Waveshare and explicit simulator opens on their original flat directory.
 fn book_dirs(card: &Card<'_>) -> io::Result<Vec<PathBuf>> {
-    scan_dirs(card, &|| Ok(()))
+    Ok(scan_dirs(card, &|| Ok(()))?.0)
 }
 
-fn scan_dirs(card: &Card<'_>, check: &dyn Fn() -> io::Result<()>) -> io::Result<Vec<PathBuf>> {
+// Mounted cards already enumerate every directory entry. Count the same
+// eligible EPUBs here without retaining paths or repeating the walk.
+fn scan_dirs(
+    card: &Card<'_>,
+    check: &dyn Fn() -> io::Result<()>,
+) -> io::Result<(Vec<PathBuf>, Option<usize>)> {
     let root = card.root;
     if !card.mounted_shelf {
         let books = root.join("Books");
-        return Ok(alloc::vec![if books.is_dir() {
-            books
-        } else {
-            root.to_path_buf()
-        }]);
+        return Ok((
+            alloc::vec![if books.is_dir() {
+                books
+            } else {
+                root.to_path_buf()
+            }],
+            None,
+        ));
     }
 
     // Queue names only, never books or open directory handles. One level of
@@ -684,6 +692,7 @@ fn scan_dirs(card: &Card<'_>, check: &dyn Fn() -> io::Result<()>) -> io::Result<
     folders
         .try_reserve_exact(MAX_DIRS)
         .map_err(io::Error::other)?;
+    let mut files = 0;
     let mut left = MAX_ENTRIES;
     let mut index = 0;
     let limit = || {
@@ -713,6 +722,7 @@ fn scan_dirs(card: &Card<'_>, check: &dyn Fn() -> io::Result<()>) -> io::Result<
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
             {
                 found = true;
+                files += 1;
             } else if kind.is_dir()
                 && ((top
                     && ["Books", "eBooks", "EPUB", "EPUBs", "Library", "Documents"]
@@ -746,7 +756,7 @@ fn scan_dirs(card: &Card<'_>, check: &dyn Fn() -> io::Result<()>) -> io::Result<
     }) {
         folders[..=i].rotate_right(1);
     }
-    Ok(folders)
+    Ok((folders, Some(files)))
 }
 
 enum Fallback {

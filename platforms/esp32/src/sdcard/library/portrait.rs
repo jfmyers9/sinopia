@@ -86,17 +86,20 @@ impl Browser {
             }
             return Ok(());
         };
-        let page = format!(
-            "{} {}",
-            self.views.collection().unwrap_or("Page"),
-            shelf.page_number()
-        );
+        let number = shelf.page_number();
+        let label = self.views.collection().unwrap_or("Page");
+        let page = match shelf.page_count() {
+            Some(total) => format!("{label} {number}/{total}"),
+            None => format!("{label} {number}"),
+        };
         let mut rows = [PortraitRow::default(); super::WINDOW];
         for (i, book) in shelf.books().iter().enumerate() {
             let row = &self.rows[i];
             rows[i] = PortraitRow {
                 title: &book.title,
-                author: &book.author,
+                author: super::copy_label(shelf, i)
+                    .filter(|label| *label != book.title)
+                    .unwrap_or(&book.author),
                 filename: &row.detail[row.filename_start..],
                 status: self.actions.status(i, row.fallback),
             };

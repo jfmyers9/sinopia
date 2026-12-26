@@ -1,6 +1,7 @@
 //! Five file slots per window, including duplicate copies and damaged EPUBs.
 mod grid;
 mod portrait;
+mod preference;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -57,7 +58,7 @@ impl ShelfLabels {
 
 // Retain presentation across book changes, without keeping any paths or
 // applying an old collection filter to a freshly opened Library.
-#[derive(Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Preference {
     order: views::Order,
     grid: bool,
@@ -110,6 +111,30 @@ impl Current<'_> {
             _ => Selection::Unavailable,
         }
     }
+}
+
+// Repeated title/author pairs are indistinguishable in a list. Prefer a
+// filename, or the containing folder when the names also match. Avoid
+// displaying the generated identity used by catalog downloads.
+fn copy_label(shelf: &Shelf, index: usize) -> Option<&str> {
+    let book = &shelf.books()[index];
+    let path = &book.locations[0];
+    let mut duplicate = false;
+    let mut same_name = false;
+    for (i, other) in shelf.books().iter().enumerate() {
+        if i != index && other.title == book.title && other.author == book.author {
+            duplicate = true;
+            same_name |= other.locations[0].file_name() == path.file_name();
+        }
+    }
+    if !duplicate {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?;
+    if !same_name && BookId::from_key(stem).is_none() {
+        return Some(stem);
+    }
+    path.parent()?.file_name()?.to_str()
 }
 
 impl Browser {
@@ -511,15 +536,26 @@ impl Session<'_> {
             path: self.path.as_deref(),
             id: self.screen.reader().book_id(),
         };
+        let before = browser.preference();
         if !browser.controls(button, self.card.as_ref(), current, labels) {
             return Ok(Change::None);
         }
         browser.render(frame, labels, None)?;
         display.present(frame)?;
-        self.library_view = Preference {
-            order: browser.views.order,
-            grid: browser.grid.is_some(),
-        };
+        // Only a confirmed, visible change should write the preference.
+        // In particular a large-card fallback is not a change of user intent.
+        let after = browser.preference();
+        if labels.portrait(frame)
+            && before != after
+            && let Some(card) = &self.card
+        {
+            self.library_view = Some(after);
+            if after.save(card.root).is_err() {
+                browser.message = Some("View saved for this session only");
+                browser.render(frame, labels, None)?;
+                display.present(frame)?;
+            }
+        }
         Ok(Change::Redraw)
     }
 
@@ -553,17 +589,22 @@ impl Session<'_> {
     where
         D::Error: core::error::Error + 'static,
     {
+        let preference = if labels.portrait(frame)
+            && let Some(card) = &self.card
+        {
+            *self
+                .library_view
+                .get_or_insert_with(|| Preference::load(card.root))
+        } else {
+            Preference::default()
+        };
         let current = Current {
             path: self.path(),
             id: self.reader().book_id(),
         };
-        let mut browser = Browser::open(
-            self.card.as_ref(),
-            current,
-            current.path,
-            self.library_view.order,
-        );
-        if self.library_view.grid && labels.portrait(frame) {
+        let mut browser =
+            Browser::open(self.card.as_ref(), current, current.path, preference.order);
+        if preference.grid {
             browser.toggle_grid();
         }
         browser.render(frame, labels, None)?;

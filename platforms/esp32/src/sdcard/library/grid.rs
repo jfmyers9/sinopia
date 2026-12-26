@@ -110,21 +110,17 @@ impl Grid {
                 }
                 lines(frame, &mut strip, x + 75, y + 112, &book.title, 24, 5)?;
             }
-            // A shared jacket is common for copies. Use their filenames
-            // instead of repeating the same caption on adjacent tiles.
-            let duplicate = shelf
-                .books()
-                .iter()
-                .enumerate()
-                .any(|(j, b)| i != j && b.title == book.title);
             let caption = if book.id.is_none() {
                 "Unavailable"
-            } else if cover.is_some() && !duplicate {
+            } else if let Some(label) = super::copy_label(shelf, i) {
+                label
+            } else if cover.is_some() {
                 &book.title
             } else {
                 book.locations[0]
                     .file_stem()
                     .and_then(|s| s.to_str())
+                    .filter(|s| sinopia_core::BookId::from_key(s).is_none())
                     .unwrap_or(&book.title)
             };
             lines(frame, &mut strip, x + 72, y + 255, caption, 21, 2)?;

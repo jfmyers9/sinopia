@@ -14,7 +14,7 @@ const MAX_FILES: usize = 128;
 const PATH_BYTES: usize = 24 * 1024;
 const OPTIONS: usize = 8;
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Order {
     #[default]
     Card,
@@ -213,6 +213,14 @@ impl Views {
     }
 }
 
+fn card_order(card: &Card<'_>, focus: Option<&Path>) -> io::Result<Shelf> {
+    let (dirs, count) = super::super::scan_dirs(card, &|| Ok(()))?;
+    match count {
+        Some(n) => Shelf::open_file_rows(dirs, n, focus),
+        None => Shelf::open_folders(dirs, focus),
+    }
+}
+
 fn ordered(
     card: &Card<'_>,
     order: Order,
@@ -227,7 +235,7 @@ fn ordered(
         paths.extend(collection.members.iter().map(|(path, _)| path.clone()));
         paths
     } else if order == Order::Card {
-        return Shelf::open_folders(book_dirs(card)?, focus);
+        return card_order(card, focus);
     } else {
         names(card)?
     };
@@ -261,7 +269,7 @@ impl Browser {
             }
             Err(_) if order != Order::Card => {
                 browser.message = Some("Using card order");
-                Shelf::open_folders(book_dirs(card)?, focus)?
+                card_order(card, focus)?
             }
             Err(e) => return Err(e),
         });
