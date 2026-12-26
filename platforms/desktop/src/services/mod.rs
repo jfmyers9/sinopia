@@ -172,6 +172,13 @@ enum Screen {
         focus: usize,
         after: PendingTarget,
     },
+    SyncServerSettings {
+        focus: usize,
+    },
+    SyncEnable {
+        focus: usize,
+        return_to: usize,
+    },
     SyncServerInput {
         field: TextField,
         service: Service,
@@ -412,6 +419,10 @@ impl ServicesPanel {
                     "KOReader sync  •  {server} ({mode})  •  ↑ ↓ select  •  Enter open  •  Esc close"
                 )
             }
+            Screen::SyncEnable { .. } => "Automatic sync  •  Enter select  •  Esc cancel".into(),
+            Screen::SyncServerSettings { .. } => {
+                "KOReader sync server  •  Enter select  •  Esc back".into()
+            }
             Screen::SyncServerInput { field, .. } => format!(
                 "Sync server “{}”  •  Enter continue  •  Ctrl+U clear  •  Esc cancel",
                 field.value()
@@ -580,7 +591,7 @@ impl ServicesPanel {
         }
 
         match command {
-            Command::Back => self.go_back(config),
+            Command::Back => self.go_back(),
             Command::Select => {
                 let focus = self.current_focus();
                 self.activate(focus, config)
@@ -642,7 +653,7 @@ impl ServicesPanel {
         }
     }
 
-    fn go_back(&mut self, _config: &mut SessionConfig) -> Effect {
+    fn go_back(&mut self) -> Effect {
         match &self.screen {
             Screen::OpdsSettings { .. } => {
                 if self.catalog.is_some() {
@@ -660,6 +671,20 @@ impl ServicesPanel {
             Screen::SyncSettings { .. } => {
                 self.cancel_in_flight();
                 Effect::Closed
+            }
+            Screen::SyncEnable { return_to, .. } => {
+                self.screen = Screen::SyncSettings {
+                    focus: *return_to,
+                    after: PendingTarget::None,
+                };
+                Effect::Redraw
+            }
+            Screen::SyncServerSettings { .. } => {
+                self.screen = Screen::SyncSettings {
+                    focus: 0,
+                    after: PendingTarget::None,
+                };
+                Effect::Redraw
             }
             Screen::SyncServerInput { after, .. } | Screen::SyncServerConfirm { after, .. } => {
                 let after = after.clone();
@@ -818,6 +843,8 @@ impl ServicesPanel {
             | Screen::OpdsUrlInput { focus, .. }
             | Screen::OpdsUrlConfirm { focus, .. }
             | Screen::SyncSettings { focus, .. }
+            | Screen::SyncEnable { focus, .. }
+            | Screen::SyncServerSettings { focus }
             | Screen::SyncServerInput { focus, .. }
             | Screen::SyncServerConfirm { focus, .. }
             | Screen::BookOrbitPresetInput { focus, .. }
@@ -842,6 +869,8 @@ impl ServicesPanel {
             | Screen::OpdsUrlInput { focus, .. }
             | Screen::OpdsUrlConfirm { focus, .. }
             | Screen::SyncSettings { focus, .. }
+            | Screen::SyncEnable { focus, .. }
+            | Screen::SyncServerSettings { focus }
             | Screen::SyncServerInput { focus, .. }
             | Screen::SyncServerConfirm { focus, .. }
             | Screen::BookOrbitPresetInput { focus, .. }
@@ -1015,7 +1044,17 @@ impl ServicesPanel {
     fn activate(&mut self, index: usize, config: &mut SessionConfig) -> Effect {
         match &self.screen {
             Screen::OpdsSettings { .. } => self.activate_opds_settings(index, config),
-            Screen::SyncSettings { .. } => self.activate_sync_settings(index, config),
+            Screen::SyncSettings { .. } | Screen::SyncServerSettings { .. } => {
+                self.activate_sync_settings(index, config)
+            }
+            Screen::SyncEnable { .. } => {
+                if index == 0 {
+                    self.go_back();
+                    self.sync_action(config.set_automatic_sync(true))
+                } else {
+                    self.go_back()
+                }
+            }
             Screen::OpdsUrlInput { .. }
             | Screen::SyncServerInput { .. }
             | Screen::BookOrbitPresetInput { .. }
@@ -1025,7 +1064,7 @@ impl ServicesPanel {
                 if index == 0 {
                     self.submit_text_field()
                 } else {
-                    self.go_back(config)
+                    self.go_back()
                 }
             }
             Screen::OpdsUrlConfirm { url, .. } => {
@@ -1056,7 +1095,7 @@ impl ServicesPanel {
                         self.screen = Screen::OpdsSettings { focus: 0 };
                         Effect::Redraw
                     }
-                    _ => self.go_back(config),
+                    _ => self.go_back(),
                 }
             }
             Screen::SyncServerConfirm {
@@ -1091,7 +1130,7 @@ impl ServicesPanel {
                         config.set_sync(origin, service, false);
                         self.finish_sync_pending(after, config)
                     }
-                    _ => self.go_back(config),
+                    _ => self.go_back(),
                 }
             }
             Screen::BookOrbitPresetConfirm {
@@ -1159,7 +1198,7 @@ impl ServicesPanel {
                         self.catalog = None;
                         self.finish_preset_pending(return_to, after, config)
                     }
-                    _ => self.go_back(config),
+                    _ => self.go_back(),
                 }
             }
             Screen::AuthConfirm {
@@ -1170,7 +1209,7 @@ impl ServicesPanel {
                 ..
             } => {
                 if index != 0 {
-                    return self.go_back(config);
+                    return self.go_back();
                 }
                 let service = *service;
                 let user = user.clone();
@@ -1192,7 +1231,7 @@ impl ServicesPanel {
                         self.spawn_download(url, title, false);
                         Effect::Redraw
                     }
-                    _ => self.go_back(config),
+                    _ => self.go_back(),
                 }
             }
             Screen::SyncPickBook { books, .. } => {
@@ -1254,7 +1293,7 @@ impl ServicesPanel {
                     };
                     Effect::Redraw
                 } else {
-                    self.go_back(config)
+                    self.go_back()
                 }
             }
             Screen::SyncUndo { .. } => match index {
@@ -1277,7 +1316,7 @@ impl ServicesPanel {
                     Effect::Redraw
                 }
             },
-            Screen::Note { .. } => self.go_back(config),
+            Screen::Note { .. } => self.go_back(),
             Screen::Busy { .. } => Effect::None,
         }
     }
@@ -1423,7 +1462,7 @@ impl ServicesPanel {
                 };
                 Effect::Redraw
             }
-            OpdsSettingsAction::BackOrClose => self.go_back(config),
+            OpdsSettingsAction::BackOrClose => self.go_back(),
         }
     }
 
@@ -1436,26 +1475,52 @@ impl ServicesPanel {
                 SyncSettingsAction::BackOrClose,
             ];
         }
+        // Keep every settings action directly tappable on a single page.
+        if matches!(self.screen, Screen::SyncServerSettings { .. }) {
+            return vec![
+                SyncSettingsAction::EditServer,
+                SyncSettingsAction::ToggleMode,
+                SyncSettingsAction::BookOrbitPreset,
+                SyncSettingsAction::ForgetServer,
+                SyncSettingsAction::BackOrClose,
+            ];
+        }
         let mut actions = Vec::new();
         if let Some(book) = &self.context.active_book {
             actions.push(SyncSettingsAction::SyncBook(book.clone()));
         } else if !self.context.library_epubs.is_empty() {
             actions.push(SyncSettingsAction::PickBook);
         }
-        actions.push(if config.sync_auth.is_some() {
-            SyncSettingsAction::SignOutSync
+        if config.sync_auth.is_some() {
+            actions.push(SyncSettingsAction::Automatic);
+            if config.login_remembered() {
+                actions.push(SyncSettingsAction::ForgetLogin);
+            } else if config.can_remember_login() {
+                actions.push(SyncSettingsAction::RememberLogin);
+            }
+            actions.push(SyncSettingsAction::SignOutSync);
         } else {
-            SyncSettingsAction::SignInSync
-        });
-        actions.push(SyncSettingsAction::ToggleMode);
-        actions.push(SyncSettingsAction::EditServer);
+            actions.push(SyncSettingsAction::SignInSync);
+        }
         if (!config.sync_remembered || config.sync_from_legacy) && config.settings_dir().is_some() {
             actions.push(SyncSettingsAction::RememberServer);
         }
-        actions.push(SyncSettingsAction::ForgetServer);
-        actions.push(SyncSettingsAction::BookOrbitPreset);
+        actions.push(SyncSettingsAction::ServerSettings);
         actions.push(SyncSettingsAction::BackOrClose);
+        debug_assert!(actions.len() <= PAGE_SIZE);
         actions
+    }
+
+    fn sync_action(&mut self, result: Result<(), &'static str>) -> Effect {
+        self.sync_status = None;
+        if let Err(message) = result {
+            self.screen = Screen::Note {
+                title: "Sync settings".into(),
+                message: message.into(),
+                next: NoteNext::SyncSettings,
+            };
+        }
+        Effect::Redraw
     }
 
     fn activate_sync_settings(&mut self, index: usize, config: &mut SessionConfig) -> Effect {
@@ -1488,16 +1553,49 @@ impl ServicesPanel {
                 };
                 Effect::Redraw
             }
+            SyncSettingsAction::ServerSettings => {
+                self.screen = Screen::SyncServerSettings { focus: 0 };
+                Effect::Redraw
+            }
+            SyncSettingsAction::Automatic if config.automatic_sync() => {
+                self.sync_action(config.set_automatic_sync(false))
+            }
+            SyncSettingsAction::Automatic => {
+                self.screen = Screen::SyncEnable {
+                    focus: 0,
+                    return_to: index,
+                };
+                Effect::Redraw
+            }
+            SyncSettingsAction::RememberLogin => {
+                let was_automatic = config.automatic_sync();
+                let result = config.remember_login();
+                if result.is_ok() && was_automatic {
+                    self.screen = Screen::Note {
+                        title: "Saved in Keychain".into(),
+                        message: "Automatic sync is off. Turn it on again to use it after restart."
+                            .into(),
+                        next: NoteNext::SyncSettings,
+                    };
+                }
+                self.sync_action(result)
+            }
+            SyncSettingsAction::ForgetLogin => self.sync_action(config.forget_login()),
             SyncSettingsAction::SignOutSync => {
                 config.sign_out_sync();
+                self.sync_status = None;
                 self.screen = Screen::Note {
                     title: "KOReader signed out".into(),
-                    message: "Cleared in-memory KOReader credentials.".into(),
+                    message: config
+                        .account_warning()
+                        .unwrap_or("Automatic sync is off.")
+                        .into(),
                     next: NoteNext::SyncSettings,
                 };
                 Effect::Redraw
             }
             SyncSettingsAction::ToggleMode => {
+                self.sync_status = None;
                 let next_service = config::other_service(config.sync_service);
                 if let (Some(dir), Some(origin)) =
                     (config.settings_dir(), config.sync_origin.clone())
@@ -1534,8 +1632,7 @@ impl ServicesPanel {
                 {
                     match config::save_sync_config(dir, &origin, config.sync_service) {
                         Ok(_) => {
-                            config.sync_remembered = true;
-                            config.sync_from_legacy = false;
+                            config.set_sync(origin, config.sync_service, true);
                             self.screen = Screen::Note {
                                 title: "Sync server saved".into(),
                                 message: "Saved sync server in koreader-sync.conf.".into(),
@@ -1576,6 +1673,10 @@ impl ServicesPanel {
                     }
                 }
                 config.clear_sync();
+                self.sync_status = None;
+                if let Some(message) = config.account_warning() {
+                    return self.sync_action(Err(message));
+                }
                 self.screen = Screen::Note {
                     title: if failed {
                         "Signed out"
@@ -1586,7 +1687,7 @@ impl ServicesPanel {
                     message: if failed {
                         "Cleared session login, but could not remove saved sync config."
                     } else {
-                        "Removed saved sync server and cleared in-memory login."
+                        "Removed the saved sync server and signed out."
                     }
                     .into(),
                     next: NoteNext::SyncSettings,
@@ -1602,11 +1703,15 @@ impl ServicesPanel {
                 };
                 Effect::Redraw
             }
-            SyncSettingsAction::BackOrClose => self.go_back(config),
+            SyncSettingsAction::BackOrClose => self.go_back(),
         }
     }
 
     fn finish_sync_pending(&mut self, after: PendingTarget, config: &SessionConfig) -> Effect {
+        self.sync_status = None;
+        if let Some(message) = config.account_warning() {
+            return self.sync_action(Err(message));
+        }
         match after {
             PendingTarget::None => {
                 self.screen = Screen::SyncSettings {
@@ -1628,6 +1733,15 @@ impl ServicesPanel {
         after: PendingTarget,
         config: &SessionConfig,
     ) -> Effect {
+        self.sync_status = None;
+        if let Some(message) = config.account_warning() {
+            self.screen = Screen::Note {
+                title: "Sync account".into(),
+                message: message.into(),
+                next: self.fallback_note_next(),
+            };
+            return Effect::Redraw;
+        }
         match after {
             PendingTarget::StartSync(book) => {
                 self.start_sync_flow(book, config);
@@ -1955,7 +2069,10 @@ impl ServicesPanel {
                 after,
             } => match result {
                 Ok(()) => {
-                    config.sync_auth = Some((user, password));
+                    if let Err(message) = config.set_sync_auth(user, password) {
+                        return self.sync_action(Err(message));
+                    }
+                    self.sync_status = None;
                     match after {
                         PendingTarget::StartSync(book) => {
                             self.start_sync_flow(book, config);
@@ -2188,33 +2305,67 @@ impl ServicesPanel {
                 selected: Some(*focus),
                 page_start: 0,
             },
-            Screen::SyncSettings { focus, .. } => {
+            Screen::SyncEnable { focus, .. } => {
+                let scope = if config.login_remembered() {
+                    "Also after restart"
+                } else {
+                    "Until you quit"
+                };
+                RenderedList {
+                    title: "Sync EPUB progress?".into(),
+                    info: vec![
+                        truncate_line(config.sync_origin.as_deref().unwrap_or_default(), 24),
+                        "All EPUBs from next open".into(),
+                        "Resume on open".into(),
+                        "Send position on close".into(),
+                        "Review conflicts first".into(),
+                        scope.into(),
+                    ],
+                    actions: vec!["Turn on".into(), "Cancel".into()],
+                    selected: Some(*focus),
+                    page_start: 0,
+                }
+            }
+            Screen::SyncSettings { focus, .. } | Screen::SyncServerSettings { focus } => {
+                let server_menu = matches!(self.screen, Screen::SyncServerSettings { .. });
                 let mut info = Vec::new();
                 let mode = config::mode_label(config.sync_service);
                 if let Some(origin) = &config.sync_origin {
-                    info.push(truncate_line(origin, 44));
-                    let scope = if config.sync_from_legacy {
-                        "legacy"
-                    } else if config.sync_remembered {
-                        "saved"
+                    info.push(truncate_line(origin, 24));
+                    if server_menu {
+                        info.push(mode.into());
+                        if config.sync_auth.is_some() {
+                            info.push("Changes sign you out".into());
+                        }
                     } else {
-                        "session"
-                    };
-                    let auth = if config.sync_auth.is_some() {
-                        "Signed in"
-                    } else {
-                        "Signed out"
-                    };
-                    info.push(format!("{mode} ({scope}) · {auth}"));
+                        let auth = if config.login_remembered() {
+                            "Keychain"
+                        } else if config.sync_auth.is_some() {
+                            "Session login"
+                        } else {
+                            "Signed out"
+                        };
+                        let protocol = match config.sync_service {
+                            Service::BookOrbit => "BookOrbit",
+                            Service::KoSync => "KOSync",
+                        };
+                        info.push(format!("{protocol} · {auth}"));
+                    }
                 } else {
                     info.push("No sync server configured".into());
-                    info.push(format!("Protocol mode: {mode}"));
+                    info.push(mode.into());
                 }
-                let other_mode = config::mode_label(config::other_service(config.sync_service));
-                if let Some(message) = self.sync_status
+                let other_mode = match config.sync_service {
+                    Service::BookOrbit => "KOSync",
+                    Service::KoSync => "BookOrbit",
+                };
+                if let Some(message) = config.account_warning() {
+                    info.extend(wrap_lines(message, 22, 4));
+                } else if let Some(message) = self.sync_status
                     && !self.reviewed_sync()
+                    && !server_menu
                 {
-                    info.extend(wrap_lines(message, 23, 3));
+                    info.extend(wrap_lines(message, 22, 4));
                 }
                 let actions: Vec<String> = self
                     .sync_settings_actions(config)
@@ -2225,11 +2376,21 @@ impl ServicesPanel {
                         }
                         SyncSettingsAction::PickBook => "Review EPUB sync…".into(),
                         SyncSettingsAction::SignInSync => "KOReader · Sign in".into(),
+                        SyncSettingsAction::SignOutSync if config.login_remembered() => {
+                            "Sign out and forget login".into()
+                        }
                         SyncSettingsAction::SignOutSync => "KOReader · Sign out".into(),
+                        SyncSettingsAction::ServerSettings => "Server settings…".into(),
+                        SyncSettingsAction::Automatic => {
+                            let state = if config.automatic_sync() { "On" } else { "Off" };
+                            format!("Automatic sync · {state}")
+                        }
+                        SyncSettingsAction::RememberLogin => "Save login in Keychain".into(),
+                        SyncSettingsAction::ForgetLogin => "Forget Keychain login".into(),
                         SyncSettingsAction::ToggleMode if config.sync_origin.is_some() => {
                             format!("Switch to {other_mode}")
                         }
-                        SyncSettingsAction::ToggleMode => format!("Mode: {mode} (switch)"),
+                        SyncSettingsAction::ToggleMode => format!("Use {other_mode}"),
                         SyncSettingsAction::EditServer if config.sync_origin.is_some() => {
                             "Change sync server…".into()
                         }
@@ -2237,13 +2398,16 @@ impl ServicesPanel {
                         SyncSettingsAction::RememberServer => "Remember sync server".into(),
                         SyncSettingsAction::ForgetServer => "Forget sync server".into(),
                         SyncSettingsAction::BookOrbitPreset => "Quick setup: BookOrbit…".into(),
+                        SyncSettingsAction::BackOrClose if server_menu => "Back".into(),
                         SyncSettingsAction::BackOrClose => "Close".into(),
                     })
                     .collect();
                 let sel = (*focus).min(actions.len().saturating_sub(1));
                 let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
                 RenderedList {
-                    title: if config.sync_origin.is_some() {
+                    title: if server_menu {
+                        "Sync server"
+                    } else if config.sync_origin.is_some() {
                         "KOReader sync settings"
                     } else {
                         "KOReader sync"
@@ -2282,10 +2446,8 @@ impl ServicesPanel {
                 title: "Trust this sync server?".into(),
                 info: vec![
                     truncate_line(origin, 44),
-                    format!(
-                        "{} · Passwords stay in memory.",
-                        config::mode_label(*service)
-                    ),
+                    config::mode_label(*service).into(),
+                    "Save only the server".into(),
                 ],
                 actions: vec![
                     "Remember sync server".into(),
@@ -2314,7 +2476,7 @@ impl ServicesPanel {
                         44,
                     ),
                     truncate_line(&format!("Sync: {origin} (BookOrbit)"), 44),
-                    "Passwords stay in memory only.".into(),
+                    "Save only the addresses".into(),
                 ],
                 actions: vec![
                     "Remember both".into(),
@@ -2356,8 +2518,9 @@ impl ServicesPanel {
                 RenderedList {
                     title: format!("{} sign-in", service.label()),
                     info: vec![
-                        truncate_line(target, 44),
-                        "Read-only check. Password stays in memory.".into(),
+                        truncate_line(target, 24),
+                        "Read-only sign-in test".into(),
+                        "Login for this session".into(),
                     ],
                     actions: vec!["Test and sign in".into(), "Cancel".into()],
                     selected: Some(*focus),
@@ -2536,7 +2699,7 @@ impl ServicesPanel {
             },
             Screen::Note { title, message, .. } => RenderedList {
                 title: title.clone(),
-                info: wrap_lines(message, 44, 2),
+                info: wrap_lines(message, 22, 5),
                 actions: vec!["Continue".into()],
                 selected: Some(0),
                 page_start: 0,
@@ -2563,6 +2726,10 @@ enum SyncSettingsAction {
     PickBook,
     SignInSync,
     SignOutSync,
+    ServerSettings,
+    Automatic,
+    RememberLogin,
+    ForgetLogin,
     ToggleMode,
     EditServer,
     RememberServer,

@@ -942,6 +942,143 @@ fn sync_settings_open_offline_and_show_status_even_for_a_new_book() {
     }
 }
 
+/// Exercise the visible actions using the same geometry as a tap. A short
+/// viewport still has to expose every account control without keyboard paging.
+fn tap_sync_action(panel: &mut ServicesPanel, config: &mut SessionConfig, label: &str) {
+    let mut frame = Frame::new(320, 400, 128_000).unwrap();
+    let view = panel.build_view(config);
+    assert_eq!(view.page_start, 0);
+    assert!(view.actions.len() <= super::PAGE_SIZE);
+    let (rows, focus) = view.visible_rows();
+    assert!(focus < rows.len());
+    // Shared draw_list uses a 12-unit text area with a 1.25-unit font.
+    for action in &view.actions {
+        let consumed = sinopia_core::controls::labels::draw(
+            &mut frame,
+            crate::DEFAULT_FONT,
+            action,
+            0,
+            0,
+            25,
+            240,
+        );
+        assert_eq!(consumed, action.len(), "clipped action: {action}");
+    }
+    assert!(!rows.join(" ").contains("private-password"));
+    let index = view
+        .actions
+        .iter()
+        .position(|action| action == label)
+        .unwrap_or_else(|| panic!("missing {label} in {:?}", view.actions));
+    let x = 160;
+    let y = (0..400)
+        .find(|&y| view.map_tap(&frame, x, y) == Some(index))
+        .unwrap();
+    panel.draw(&mut frame, config);
+    assert_eq!(
+        panel.touch(Gesture::Tap(x, y), &frame, config),
+        Effect::Redraw
+    );
+    assert!(!panel.pending_work() && !panel.reviewed_sync());
+}
+
+#[test]
+fn automatic_sync_requires_consent_and_a_saved_login_to_survive_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = temp.path();
+    let origin = "https://sync.example.org";
+    // SessionConfig's test backend keeps Keychain operations in memory.
+    config::save_sync_config(settings, origin, Service::KoSync).unwrap();
+    let load = || SessionConfig::load(Some(settings.to_path_buf()));
+    let mut config = load();
+    config
+        .set_sync_auth("reader".into(), "private-password".into())
+        .unwrap();
+    let mut panel = ServicesPanel::open_sync(HostContext::default(), &config);
+    assert!(!config.automatic_sync());
+    assert_eq!(panel.command(Select, &mut config), Effect::Redraw);
+    assert!(
+        panel
+            .build_view(&config)
+            .info
+            .contains(&"Until you quit".into())
+    );
+    assert!(!config.automatic_sync());
+    assert_eq!(panel.command(Back, &mut config), Effect::Redraw);
+    assert!(!config.automatic_sync());
+
+    tap_sync_action(&mut panel, &mut config, "Automatic sync · Off");
+    tap_sync_action(&mut panel, &mut config, "Turn on");
+    assert!(config.automatic_sync());
+    let cold = load();
+    assert!(cold.sync_auth.is_none() && !cold.automatic_sync());
+
+    tap_sync_action(&mut panel, &mut config, "Save login in Keychain");
+    assert!(config.login_remembered());
+    assert!(!config.automatic_sync());
+    tap_sync_action(&mut panel, &mut config, "Continue");
+    tap_sync_action(&mut panel, &mut config, "Automatic sync · Off");
+    assert!(
+        panel
+            .build_view(&config)
+            .info
+            .contains(&"Also after restart".into())
+    );
+    tap_sync_action(&mut panel, &mut config, "Turn on");
+    let mut cold = load();
+    assert!(cold.login_remembered() && cold.automatic_sync());
+    let mut panel = ServicesPanel::open_sync(HostContext::default(), &cold);
+    tap_sync_action(&mut panel, &mut cold, "Automatic sync · On");
+    assert!(!load().automatic_sync());
+    tap_sync_action(&mut panel, &mut cold, "Forget Keychain login");
+    assert!(cold.sync_auth.is_some() && !cold.login_remembered());
+    assert!(load().sync_auth.is_none());
+    tap_sync_action(&mut panel, &mut cold, "Save login in Keychain");
+    tap_sync_action(&mut panel, &mut cold, "Sign out and forget login");
+    assert!(cold.sync_auth.is_none() && load().sync_auth.is_none());
+}
+
+#[test]
+fn server_menu_and_failed_changes_keep_the_sync_settings_reachable() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut config = SessionConfig::load(Some(temp.path().to_path_buf()));
+    config.set_sync("https://sync.example.org".into(), Service::KoSync, false);
+    config
+        .set_sync_auth("reader".into(), "private-password".into())
+        .unwrap();
+    let mut panel = ServicesPanel::open_sync(
+        HostContext {
+            active_book: Some(SyncCandidate {
+                path: "test.epub".into(),
+                title: "Test".into(),
+                has_save: false,
+            }),
+            ..Default::default()
+        },
+        &config,
+    );
+    assert!(!config.can_remember_login());
+    tap_sync_action(&mut panel, &mut config, "Remember sync server");
+    tap_sync_action(&mut panel, &mut config, "Continue");
+    assert!(config.can_remember_login());
+    // A second instance changed the endpoint. The panel must surface the
+    // refusal to persist this login, without losing the active session.
+    config::save_sync_config(temp.path(), "https://other.example.org", Service::KoSync).unwrap();
+    tap_sync_action(&mut panel, &mut config, "Save login in Keychain");
+    let view = panel.build_view(&config);
+    assert!(view.info.join(" ").contains("Sync settings changed"));
+    config::save_sync_config(temp.path(), "https://sync.example.org", Service::KoSync).unwrap();
+    tap_sync_action(&mut panel, &mut config, "Continue");
+    assert!(!config.login_remembered());
+    tap_sync_action(&mut panel, &mut config, "Automatic sync · Off");
+    tap_sync_action(&mut panel, &mut config, "Turn on");
+    tap_sync_action(&mut panel, &mut config, "Server settings…");
+    tap_sync_action(&mut panel, &mut config, "Switch to BookOrbit");
+    assert!(config.sync_auth.is_none() && !config.automatic_sync());
+    tap_sync_action(&mut panel, &mut config, "Back");
+    assert_eq!(panel.command(Back, &mut config), Effect::Closed);
+}
+
 #[test]
 fn koreader_sync_works_end_to_end_for_both_standard_kosync_and_bookorbit() {
     for service in [Service::KoSync, Service::BookOrbit] {
@@ -1492,6 +1629,7 @@ fn separate_opds_and_koreader_sign_in_sign_out_and_single_book_k_shortcut() {
 
             // 4. Sign out KOReader.
             assert_eq!(sync_panel.command(Select, &mut config), Effect::Redraw); // dismiss note
+            assert_eq!(sync_panel.command(Down, &mut config), Effect::Redraw); // past Automatic sync
             assert_eq!(sync_panel.command(Select, &mut config), Effect::Redraw); // KOReader · Sign out
             assert!(config.sync_auth.is_none());
         },
