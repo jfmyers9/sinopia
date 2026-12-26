@@ -112,6 +112,29 @@ break before each fragment. It omits libunibreak. Other libraries, fonts,
 styles or KOReader settings may change page breaks. Investigate differences
 before replacing any capture.
 
+### Wrapped text and spine changes
+
+Run the manual transfer regressions from `tools/koreader` with
+`cargo test --offline --locked --manifest-path kosync/Cargo.toml --test protocol -- manual::wrapped`.
+Python generates disposable EPUBs from the bundled book. These variants
+are synthetic. The optional `--engine` command above adds 16 lookups on
+two of them. Only the original has saved crengine observations.
+
+The first variant replaces one space after “We’ll” with a line feed.
+The second also nests the prose in a division and section and moves the
+non-linear Contents, shifting the target from fragment 3 to 2. Both service
+fixtures use the copy's own digest, restore byte 448 and publish byte 439
+with read-back. The mapper counts an isolated line feed within prose only
+if the reader emits exactly one space. It never targets that generated
+space. Trailing indentation leaves earlier character offsets intact.
+
+A third copy indents the next line. Its normalized chapter is identical,
+but its file identity changes and its offsets can drift. Manual review
+reports `WrongDocument` on a changed identity, `LocalUnmapped` when the
+saved position cannot be encoded and `RemoteUnmapped` when the returned
+pointer cannot be resolved uniquely. These cases produce no restore
+candidate or PUT. The server percentage cannot override them.
+
 ## What passed
 
 | File | Bytes | KOReader partial MD5 | Sinopia BookId |

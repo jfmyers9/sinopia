@@ -130,6 +130,52 @@ def check_unicode(work):
     print("8 additional reverse lookups passed on the Unicode variant")
 
 
+def wrapped(output, variant):
+    """Synthetic variants. Keep the original capture and book untouched."""
+    if variant not in ("wrapped", "nested", "indented"):
+        raise ValueError("unknown variant")
+    with ZipFile(compat.SAMPLE) as src, ZipFile(output, "w") as dst:
+        for entry in src.infolist():
+            data = src.read(entry)
+            if entry.filename == "OPS/text/part 2.xhtml":
+                separator = b"\n  " if variant == "indented" else b"\n"
+                expect(data.count(b" need the other key"), 1)
+                data = data.replace(b" need the other key", separator + b"need the other key")
+                if variant == "nested":
+                    data = data.replace(b"<body>", b"<body><div><section>")
+                    data = data.replace(b"</body>", b"</section></div></body>")
+            if entry.filename == "OPS/package/book.opf" and variant == "nested":
+                # Move the non-linear Contents after the second chapter.
+                nav = b'<itemref idref="nav" linear="no"/>'
+                data = data.replace(nav, b"").replace(
+                    b'<itemref idref="p2"/>', b'<itemref idref="p2" linear="yes"/>' + nav)
+            dst.writestr(entry, data)
+
+
+def check_wrapped(work):
+    # The real engine must resolve both spellings at the exact suffix.
+    # These generated cases are separate from the checked-in observations.
+    for variant in ("wrapped", "nested"):
+        book = work / compat.SAMPLE.name
+        wrapped(book, variant)
+        _, text = compat.sinopia(book, 1, [439, 448])
+        full = "/body[1]/DocFragment[3]/body[1]"
+        short = "/body/DocFragment[3]/body"
+        if variant == "nested":
+            full = "/body[1]/DocFragment[2]/body[1]/div[1]/section[1]"
+            short = "/body/DocFragment[2]/body/div/section"
+        targets = {}
+        for at, offset, excerpt in [(439, 25, "need the other key.”"), (448, 34, "other key.”")]:
+            expect(text[at:].decode().startswith(excerpt), True)
+            targets[at] = (f"{full}/p[5]/text()[1].{offset}", f"{short}/p[5]/text().{offset}", excerpt)
+        for dom in (CURRENT, 20240114):
+            _, results = observe(work, dom, 24, targets)
+            for pair in targets.values():
+                for pointer in pair[:2]:
+                    expect(results[pointer][:2], (pair[0 if dom == CURRENT else 1], pair[2]))
+    print("16 additional reverse lookups passed on the wrapped variants")
+
+
 def run(work):
     targets = positions()
     with (HERE.parent / "synthetic.tsv").open(encoding="utf-8") as source:
@@ -157,6 +203,7 @@ def run(work):
     if work:
         print(f"{len(targets)*2*len(LAYOUTS)} crengine reverse lookups passed")
         check_unicode(work)
+        check_wrapped(work)
 
 
 def main():
