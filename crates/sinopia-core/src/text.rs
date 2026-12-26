@@ -1,9 +1,12 @@
 //! Incremental, left-to-right layout. Source ranges refer to the original
 //! plain text or normalized EPUB text, including consumed whitespace.
 use crate::{
-    BookId, Epub, EpubError, Frame, Input, PixelFormat, Publication, ReadingPosition, View,
+    BookId, Epub, EpubError, Frame, Input, LayoutOptions, PixelFormat, Publication,
+    ReadingPosition, View,
     epub::{StyleFlags, StyleSpan, Window, flags_at},
 };
+mod breaks;
+mod layout;
 mod pages;
 use ab_glyph::{Font, FontRef, GlyphId, PxScaleFont, ScaleFont, point};
 use alloc::{borrow::Cow, boxed::Box, rc::Rc, vec::Vec};
@@ -145,17 +148,20 @@ struct Line {
     centered: bool,
     // A streamed page snapshot can end halfway through a paragraph.
     soft_wrap: bool,
+    indent: u16,
+    hyphen: bool,
 }
 
 #[derive(Clone, Copy)]
 struct Placement {
     left: usize,
+    hyphen: bool,
     extra: f32,
 }
 
 // One stretchable gap per run of ordinary spaces between words. Callers
 // trim the end of the line. Preserve indentation and non-breaking spaces.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Gaps {
     after_word: bool,
 }
@@ -180,6 +186,8 @@ struct StyledFaces<'a> {
 
 struct Metrics<'a> {
     layout_id: u64,
+    panel: (usize, usize),
+    options: LayoutOptions,
     font_size: u16,
     font: Typeface<'a>,
     margin: usize,
@@ -206,12 +214,22 @@ pub struct TextReader<'a> {
 }
 
 impl<'a> TextReader<'a> {
-    pub fn layout_options(&self) -> crate::LayoutOptions {
-        crate::LayoutOptions::default()
+    pub fn layout_options(&self) -> LayoutOptions {
+        self.metrics.options
     }
-    pub fn with_layout(self, options: crate::LayoutOptions) -> Result<Self, EpubError> {
-        if options != crate::LayoutOptions::default() {
-            return Err(EpubError::Layout(TextError::PageTooSmall));
+
+    /// Configure a freshly opened reader before restoring its saved position.
+    /// Only measure the first page of the active chapter. Reflows and chapter
+    /// changes retain these options.
+    pub fn with_layout(mut self, options: LayoutOptions) -> Result<Self, EpubError> {
+        if options != self.metrics.options {
+            self.metrics.configure(options).map_err(EpubError::Layout)?;
+            if let Source::Stream(book, pages) = &mut self.source {
+                pages.relayout(book, &self.metrics)?;
+            } else {
+                self.page_ends.clear();
+                self.layout(0);
+            }
         }
         Ok(self)
     }
@@ -312,6 +330,7 @@ impl<'a> TextReader<'a> {
             (frame.width(), frame.height()),
             style,
             0,
+            LayoutOptions::default(),
         )
     }
 
@@ -333,6 +352,7 @@ impl<'a> TextReader<'a> {
             (frame.width(), frame.height()),
             style,
             bottom_inset,
+            LayoutOptions::default(),
         )
     }
 
@@ -343,6 +363,7 @@ impl<'a> TextReader<'a> {
         panel: (usize, usize),
         style: TextStyle,
         bottom_inset: u16,
+        options: LayoutOptions,
     ) -> Result<Self, EpubError> {
         if chapter >= book.spine().len() {
             return Err(EpubError::Chapter);
@@ -350,8 +371,8 @@ impl<'a> TextReader<'a> {
         let section = book
             .first_readable(chapter..book.spine().len())?
             .ok_or(EpubError::Empty)?;
-        let mut metrics =
-            Metrics::new(fonts, panel, style, 0, bottom_inset, true).map_err(EpubError::Layout)?;
+        let mut metrics = Metrics::new(fonts, panel, style, 0, bottom_inset, true, options)
+            .map_err(EpubError::Layout)?;
         if book.cache.is_some() {
             // Page breaks depend on the actual fonts, even at identical em sizes.
             let mut id = BookId(u64::from(crc32fast::hash(fonts.regular)));
@@ -407,6 +428,7 @@ impl<'a> TextReader<'a> {
             inset,
             0,
             !matches!(source, Source::Plain(_)),
+            LayoutOptions::default(),
         )?;
         let mut reader = Self {
             source,
@@ -460,13 +482,7 @@ impl<'a> TextReader<'a> {
         fonts: FontFamily<'a>,
         style: TextStyle,
     ) -> Result<bool, EpubError> {
-        let panel = (
-            self.metrics.width as usize + 2 * self.metrics.margin,
-            self.metrics.height
-                + self.metrics.margin
-                + self.metrics.margin.max(self.metrics.bottom_inset),
-        );
-        self.reflow(fonts, panel, style, self.position())
+        self.reflow(fonts, self.metrics.panel, style, self.position())
     }
 
     fn reflow(
@@ -486,6 +502,7 @@ impl<'a> TextReader<'a> {
                 panel,
                 style,
                 bottom_inset,
+                self.metrics.options,
             )?;
             if !next.try_restore_position(anchor)? {
                 return Ok(false);
@@ -507,11 +524,20 @@ impl<'a> TextReader<'a> {
             self.metrics.first_inset as u16,
             bottom_inset,
             matches!(self.source, Source::Epub(_)),
+            self.metrics.options,
         )
         .map_err(EpubError::Layout)?;
         self.page_ends.clear();
         self.layout(0);
         Ok(self.restore_local(anchor))
+    }
+
+    /// Borrow the active streaming publication without reopening the archive.
+    pub fn publication(&self) -> Option<&Publication<'a>> {
+        match &self.source {
+            Source::Stream(book, _) => Some(book),
+            _ => None,
+        }
     }
 
     /// Borrow the title already decoded at open time. No additional file I/O.
@@ -686,7 +712,9 @@ impl<'a> TextReader<'a> {
 
     fn placement(&self, line: &Line, from: usize, text: &str, spans: &[StyleSpan]) -> Placement {
         let mut place = Placement {
-            left: self.metrics.margin
+            hyphen: line.hyphen,
+            left: self.metrics.left()
+                + usize::from(line.indent)
                 + if line.blockquote {
                     self.metrics.quote_indent
                 } else {
@@ -699,21 +727,23 @@ impl<'a> TextReader<'a> {
         {
             return place;
         }
-        let avail = self.metrics.line_width(line.blockquote);
-        let (measured, gaps) = self.metrics.measure_line(line.heading, from, text, spans);
+        let avail = self.metrics.line_width(line.blockquote) - f32::from(line.indent);
+        let (measured, gaps) = self.metrics.measure_line(line, from, text, spans);
         let spare = (avail - measured).max(0.0);
         if line.centered {
             place.left += (spare * 0.5) as usize;
         } else if gaps > 0 {
-            place.extra = spare / gaps as f32;
+            // Do not turn a sparse line before a long word into islands.
+            let space = self.metrics.font.h_advance(self.metrics.font.glyph_id(' '));
+            place.extra = (spare / gaps as f32).min(space * 1.5);
         }
         place
     }
 
     /// Page-relative UTF-8 byte under a pixel. Use the rendered line box
     /// and glyph advances, so spaces between lines and after text miss.
-    pub(crate) fn page_byte_at(&self, x: u16, y: u16) -> Option<usize> {
-        let y = usize::from(y).checked_sub(self.metrics.margin)?;
+    pub fn page_byte_at(&self, x: u16, y: u16) -> Option<usize> {
+        let y = usize::from(y).checked_sub(self.metrics.top())?;
         if y >= self.metrics.height {
             return None;
         }
@@ -729,10 +759,13 @@ impl<'a> TextReader<'a> {
         let spans = self.source.spans();
         let place = self.placement(line, from, text, spans);
         let x = usize::from(x).checked_sub(place.left)? as f32 + 0.5;
-        if x >= self.metrics.line_width(line.blockquote) {
+        if x >= self.metrics.line_width(line.blockquote) - f32::from(line.indent) {
             return None;
         }
-        if !self.metrics.has_distinct_faces() && place.extra == 0.0 {
+        if !self.metrics.has_distinct_faces()
+            && place.extra == 0.0
+            && !self.metrics.options.hyphenate
+        {
             let mut pen = Pen::default();
             for (at, ch) in text.char_indices() {
                 if let Some((_, origin)) = pen.advance(font, ch)
@@ -742,7 +775,7 @@ impl<'a> TextReader<'a> {
                 }
             }
         } else {
-            let mut pen = StyledPen::spaced(place.extra);
+            let mut pen = StyledPen::spaced(place.extra, self.metrics.options.hyphenate);
             let mut cursor = SpanCursor::new(spans, from);
             for (at, ch) in text.char_indices() {
                 let flags = cursor.flags_at(from + at);
@@ -759,22 +792,30 @@ impl<'a> TextReader<'a> {
 
     /// Draw the existing page with a page-relative UTF-8 range underlined.
     pub(crate) fn render_selection(&self, frame: &mut Frame, selection: Option<Range<usize>>) {
+        self.render_highlights(frame, selection.as_slice());
+    }
+
+    /// Render the current page and underline page-relative UTF-8 ranges.
+    /// Ignore invalid boundaries and clip ranges at the end of the page.
+    /// The ranges are borrowed and never retained by the reader.
+    pub fn render_highlights(&self, frame: &mut Frame, ranges: &[Range<usize>]) {
         frame.clear();
         let (mut start, lines) = self.visible_lines();
         let page_start = start;
+        let page = self.page_text();
         let spans = self.source.spans();
         for (i, line) in lines.iter().enumerate() {
             let end = line.end;
             let font = self.metrics.typeface(line.heading);
-            let top = self.metrics.margin + line.top;
+            let top = self.metrics.top() + line.top;
             let baseline = top as f32 + font.ascent();
             let text = self.source.text()[start..end].trim_end();
             if line.blockquote && self.metrics.quote_indent > 0 {
-                let bar_x = self.metrics.margin + self.metrics.quote_indent / 4;
+                let bar_x = self.metrics.left() + self.metrics.quote_indent / 4;
                 let bar_w = (usize::from(self.metrics.font_size) / 12).clamp(1, 3);
                 let line_bottom = top + font.height() as usize;
                 let bar_bottom = if lines.get(i + 1).is_some_and(|next| next.blockquote) {
-                    self.metrics.margin + lines[i + 1].top
+                    self.metrics.top() + lines[i + 1].top
                 } else {
                     line_bottom
                 }
@@ -790,7 +831,11 @@ impl<'a> TextReader<'a> {
                 }
             }
             let place = self.placement(line, start, text, spans);
-            if self.metrics.styled.is_none() && place.extra == 0.0 {
+            if self.metrics.styled.is_none()
+                && place.extra == 0.0
+                && !self.metrics.options.bold
+                && !self.metrics.options.hyphenate
+            {
                 draw_line(frame, font, place.left, baseline, text, None);
             } else {
                 self.metrics.draw_styled_line(
@@ -803,12 +848,18 @@ impl<'a> TextReader<'a> {
                     spans,
                 );
             }
-            if let Some(word) = &selection {
+            for word in ranges {
                 let relative = start - page_start;
                 let from = word.start.saturating_sub(relative);
                 let to = word.end.saturating_sub(relative).min(text.len());
-                if from < to {
-                    if !self.metrics.has_distinct_faces() && place.extra == 0.0 {
+                if from < to
+                    && page.is_char_boundary(word.start)
+                    && page.is_char_boundary(word.end.min(page.len()))
+                {
+                    if !self.metrics.has_distinct_faces()
+                        && place.extra == 0.0
+                        && !self.metrics.options.hyphenate
+                    {
                         underline(frame, font, place.left, top, text, from..to);
                     } else {
                         self.metrics.underline_styled(
@@ -979,8 +1030,16 @@ impl<'a> TextReader<'a> {
             .and_then(|b| b.chapters().get(b.chapter_at(at) + 1))
             .map_or(text.len(), |c| c.start);
         let spans = book.map_or(&[][..], |b| b.spans());
-        self.metrics
-            .lines(&text[..end], at, book.is_some(), 0, spans)
+        self.metrics.lines(
+            &text[..end],
+            at,
+            book.is_some(),
+            0,
+            spans,
+            at == 0
+                || book.is_some_and(|b| b.chapters()[b.chapter_at(at)].start == at)
+                || breaks::paragraph(&text[..at], book.is_some()),
+        )
     }
 
     // The caller has either indexed this page or reached it via Next.
@@ -1188,6 +1247,7 @@ impl<'a> Metrics<'a> {
         inset: u16,
         bottom_inset: u16,
         epub: bool,
+        options: LayoutOptions,
     ) -> Result<Self, TextError> {
         if style.font_size == 0 {
             return Err(TextError::InvalidSize);
@@ -1196,11 +1256,11 @@ impl<'a> Metrics<'a> {
 
         let margin = usize::from(style.margin);
         let bottom_inset = usize::from(bottom_inset);
-        let bottom = margin.max(bottom_inset);
-        let width = panel.0.saturating_sub(2 * margin);
-        let height = panel.1.saturating_sub(margin.saturating_add(bottom));
+        let (width, height) = layout::geometry(panel, margin, bottom_inset, options);
         let first_inset = usize::from(inset);
-        if width == 0 || (height.saturating_sub(first_inset) as f32) < scale {
+        if width <= usize::from(options.indent)
+            || (height.saturating_sub(first_inset) as f32) < scale
+        {
             return Err(TextError::PageTooSmall);
         }
         let heading_font =
@@ -1215,13 +1275,11 @@ impl<'a> Metrics<'a> {
         } else {
             None
         };
-        let quote_indent = if epub && width > 24 {
-            (usize::from(style.font_size) * 3 / 4).max(8).min(width / 3)
-        } else {
-            0
-        };
+        let quote_indent = layout::quote_indent(epub, style.font_size, width);
         Ok(Self {
             layout_id: 0,
+            options,
+            panel,
             font_size: style.font_size,
             font: face.into_scaled(scale),
             margin,
@@ -1307,73 +1365,25 @@ impl<'a> Metrics<'a> {
     // is no per-word allocation or extra source access for streamed pages.
     fn measure_line(
         &self,
-        heading: bool,
+        line: &Line,
         base: usize,
         text: &str,
         spans: &[StyleSpan],
     ) -> (f32, usize) {
         let mut gaps = Gaps::default();
         let mut count = 0;
-        let chars = text.char_indices().inspect(|&(_, ch)| {
-            count += usize::from(gaps.starts_gap(ch));
-        });
-        if !self.has_distinct_faces() {
-            let font = self.typeface(heading);
-            let mut pen = Pen::default();
-            for (_, ch) in chars {
-                pen.advance(font, ch);
-            }
-            return (pen.x, count);
-        }
-        let mut pen = StyledPen::default();
+        let mut pen = StyledPen::spaced(0.0, self.options.hyphenate);
         let mut cursor = SpanCursor::new(spans, base);
-        for (offset, ch) in chars {
+        for (offset, ch) in text.char_indices() {
+            count += usize::from(gaps.starts_gap(ch));
             let flags = cursor.flags_at(base + offset);
-            let (face, face_id, _, _) = self.resolve_face(heading, flags);
+            let (face, face_id, _, _) = self.resolve_face(line.heading, flags);
             pen.advance(face, face_id, ch);
         }
-        (pen.x, count)
-    }
-
-    fn line_len_styled(
-        &self,
-        heading: bool,
-        base: usize,
-        text: &str,
-        width: f32,
-        spans: &[StyleSpan],
-    ) -> usize {
-        let mut pen = StyledPen::default();
-        let mut cursor = SpanCursor::new(spans, base);
-        let mut wrap = None;
-        let mut has_word = false;
-        for (at, cluster) in text.grapheme_indices(true) {
-            if matches!(cluster, "\n" | "\r" | "\r\n" | "\u{2028}" | "\u{2029}") {
-                return at + cluster.len();
-            }
-            for (ch_off, ch) in cluster.char_indices() {
-                let flags = cursor.flags_at(base + at + ch_off);
-                let (face, face_id, _, _) = self.resolve_face(heading, flags);
-                pen.advance(face, face_id, ch);
-            }
-            let space = cluster.trim().is_empty() && !matches!(cluster, "\u{a0}" | "\u{202f}");
-            if space {
-                if has_word {
-                    wrap = Some(at + cluster.len());
-                } else if pen.x > width {
-                    return at + cluster.len();
-                }
-                continue;
-            }
-            if pen.x > width && at > 0 {
-                return wrap.unwrap_or(at);
-            }
-            has_word = true;
-            if cluster == "-" {
-                wrap = Some(at + 1);
-            }
+        if line.hyphen {
+            pen.advance(self.typeface(line.heading), 0, '-');
         }
-        text.len()
+        (pen.x, count)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1387,11 +1397,16 @@ impl<'a> Metrics<'a> {
         text: &str,
         spans: &[StyleSpan],
     ) {
-        let mut pen = StyledPen::spaced(place.extra);
+        let mut pen = StyledPen::spaced(place.extra, self.options.hyphenate);
         let mut cursor = SpanCursor::new(spans, base);
         let bold_dx = (usize::from(self.font_size) / 24).max(1) as i32;
-        for (offset, ch) in text.char_indices() {
-            let flags = cursor.flags_at(base + offset);
+        let suffix = place.hyphen.then_some((text.len(), '-'));
+        for (offset, ch) in text.char_indices().chain(suffix) {
+            let flags = if offset == text.len() {
+                StyleFlags::NONE
+            } else {
+                cursor.flags_at(base + offset)
+            };
             let (font, face_id, faux_italic, faux_bold) = self.resolve_face(heading, flags);
             let Some((id, x)) = pen.advance(font, face_id, ch) else {
                 continue;
@@ -1414,7 +1429,7 @@ impl<'a> Metrics<'a> {
                     };
                     let px = corner.x as i32 + dx as i32 + shear;
                     frame.blend_black(px, py, coverage);
-                    if faux_bold {
+                    if faux_bold || self.options.bold {
                         frame.blend_black(px + bold_dx, py, coverage);
                     }
                 });
@@ -1434,7 +1449,7 @@ impl<'a> Metrics<'a> {
         spans: &[StyleSpan],
         word: Range<usize>,
     ) {
-        let mut pen = StyledPen::spaced(place.extra);
+        let mut pen = StyledPen::spaced(place.extra, self.options.hyphenate);
         let mut cursor = SpanCursor::new(spans, base);
         let mut start = None;
         for (at, ch) in text[..word.end].char_indices() {
@@ -1461,6 +1476,7 @@ impl<'a> Metrics<'a> {
         epub: bool,
         span_base: usize,
         spans: &'b [StyleSpan],
+        mut paragraph: bool,
     ) -> impl Iterator<Item = Line> + 'b {
         let mut top = if at == 0 { self.first_inset } else { 0 };
         let chapter_end = text.len();
@@ -1484,25 +1500,36 @@ impl<'a> Metrics<'a> {
             let y = top;
             let whole = scale as usize;
             top += whole + usize::from(scale > whole as f32) + self.gap;
-            let width = self.line_width(blockquote);
-            at += if epub && self.has_distinct_faces() {
-                self.line_len_styled(
-                    heading,
-                    span_base + at,
-                    &text[at..chapter_end],
-                    width,
-                    spans,
-                )
+            let indent = if paragraph && !heading && !centered && !blockquote {
+                self.options.indent
             } else {
-                line_len(font, &text[at..chapter_end], width)
+                0
             };
-            // Paragraph spacing at a page boundary belongs to the previous page.
-            if epub && (self.height.saturating_sub(top) as f32) < self.font.height() {
+            let width = self.line_width(blockquote) - f32::from(indent);
+            let (len, hyphen) = if self.options.hyphenate || (epub && self.has_distinct_faces()) {
+                self.line_len_styled(heading, span_base + at, &text[at..], width, spans)
+            } else {
+                (line_len(font, &text[at..], width), false)
+            };
+            at += len;
+            // A nonzero explicit gap replaces the blank line encoded by
+            // the normalizer. Still consume both original separator bytes.
+            let custom = self.options.paragraph_gap != 0;
+            if epub
+                && ((custom && text[..at].ends_with('\n'))
+                    || (self.height.saturating_sub(top) as f32) < self.font.height())
+            {
                 while at < chapter_end && text.as_bytes()[at] == b'\n' {
                     at += 1;
                 }
             }
+            paragraph = breaks::paragraph(&text[..at], epub);
+            if paragraph {
+                top += usize::from(self.options.paragraph_gap);
+            }
             Some(Line {
+                indent,
+                hyphen,
                 end: at,
                 top: y,
                 heading,
@@ -1629,25 +1656,35 @@ impl Pen {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct StyledPen {
     x: f32,
     previous: Option<(u8, GlyphId)>,
     extra: f32,
     gaps: Gaps,
+    hide_soft: bool,
 }
 
 impl StyledPen {
+    fn fits_hyphen(mut self, font: &Typeface<'_>, width: f32) -> bool {
+        self.advance(font, 0, '-');
+        self.x <= width
+    }
+
     // All justified lines, even single-face text, use this same pen for
     // drawing, hit testing and underlining. Wrapping uses natural advances.
-    fn spaced(extra: f32) -> Self {
+    fn spaced(extra: f32, hide_soft: bool) -> Self {
         Self {
             extra,
+            hide_soft,
             ..Self::default()
         }
     }
 
     fn advance(&mut self, font: &Typeface<'_>, face_id: u8, ch: char) -> Option<(GlyphId, f32)> {
+        if self.hide_soft && ch == '\u{ad}' {
+            return None;
+        }
         if self.extra > 0.0 && self.gaps.starts_gap(ch) {
             self.x += self.extra;
         }
@@ -1736,6 +1773,7 @@ pub(crate) fn line_len(font: &Typeface<'_>, text: &str, width: f32) -> usize {
 #[cfg(test)]
 mod tests {
     mod justification;
+    mod options;
     use super::*;
     const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
 
