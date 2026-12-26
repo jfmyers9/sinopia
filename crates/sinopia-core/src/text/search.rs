@@ -1,0 +1,300 @@
+//! Resumable substring search over the same normalized text as pagination.
+//! The caller owns the scan and can cancel between any two steps by dropping it.
+use super::{Source, TextReader, Window};
+use crate::{EpubError, ReadingPosition};
+use alloc::{collections::VecDeque, rc::Rc, string::String, vec::Vec};
+use core::fmt;
+
+const CHUNK: usize = 4096;
+const PREFIX: usize = 12;
+const EXCERPT: usize = 64;
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum SearchError {
+    Empty,
+    Limit,
+    Changed,
+    Epub(EpubError),
+}
+
+impl fmt::Display for SearchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("Enter a search term"),
+            Self::Limit => f.write_str("Search exceeds reader limits"),
+            Self::Changed => f.write_str("Book changed during search"),
+            Self::Epub(error) => error.fmt(f),
+        }
+    }
+}
+
+impl core::error::Error for SearchError {}
+
+impl From<EpubError> for SearchError {
+    fn from(error: EpubError) -> Self {
+        Self::Epub(error)
+    }
+}
+
+impl From<alloc::collections::TryReserveError> for SearchError {
+    fn from(_: alloc::collections::TryReserveError) -> Self {
+        Self::Limit
+    }
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct SearchHit {
+    pub start: ReadingPosition,
+    /// Exclusive UTF-8 byte offset in the same chapter as start.
+    pub end: u64,
+    /// A short single-line excerpt in the book's original case.
+    pub excerpt: String,
+}
+
+/// A scan retains one independent stream decoder, a query-sized rolling
+/// buffer and at most the requested number of hits (64 scalars per excerpt).
+/// No pagination, visible window, reading position or cache is changed.
+pub struct Search {
+    source: Option<usize>,
+    chapter: usize,
+    offset: usize,
+    window: Option<Window>,
+    matcher: Matcher,
+    finished: bool,
+}
+
+impl Search {
+    pub const MAX_QUERY_BYTES: usize = 256;
+    pub const MAX_RESULTS: usize = 256;
+
+    pub fn new(query: &str) -> Result<Self, SearchError> {
+        Self::with_limit(query, Self::MAX_RESULTS)
+    }
+
+    pub fn with_limit(query: &str, limit: usize) -> Result<Self, SearchError> {
+        if query.len() > Self::MAX_QUERY_BYTES || !(1..=Self::MAX_RESULTS).contains(&limit) {
+            return Err(SearchError::Limit);
+        }
+        Ok(Self {
+            source: None,
+            chapter: 0,
+            offset: 0,
+            window: None,
+            matcher: Matcher::new(query.trim(), limit)?,
+            finished: false,
+        })
+    }
+
+    pub fn results(&self) -> &[SearchHit] {
+        &self.matcher.hits
+    }
+
+    /// True only after finding a further hit beyond the caller's limit.
+    pub fn truncated(&self) -> bool {
+        self.matcher.truncated
+    }
+
+    /// Pass the same reader throughout. Returns true at EOF or truncation.
+    /// One step visits at most one chapter, processing 4 KiB of plain or
+    /// eager text or one 4 KiB ZIP input/output block plus bounded pending
+    /// XML and its normalized output. A step can produce no visible text.
+    /// On read error drop the scan. No wall-clock or storage latency bound.
+    pub fn advance(&mut self, reader: &TextReader<'_>) -> Result<bool, SearchError> {
+        if self.finished {
+            return Ok(true);
+        }
+        // Check the active allocation, not a content hash. Computing a new
+        // plain-text BookId would scan the entire input before the first step.
+        let source = match &reader.source {
+            Source::Plain(text) => text.as_ptr() as usize,
+            Source::Epub(book) => Rc::as_ptr(book) as usize,
+            Source::Stream(book, _) => Rc::as_ptr(book) as usize,
+        };
+        if *self.source.get_or_insert(source) != source {
+            return Err(SearchError::Changed);
+        }
+        let count = reader.chapter_count().max(1);
+        let chapter = reader.chapter_index().map(|_| self.chapter as u32);
+        let done = match &reader.source {
+            Source::Stream(book, _) => {
+                if self.window.is_none() {
+                    self.window = Some(book.search_window(self.chapter)?);
+                }
+                let window = self.window.as_mut().ok_or(SearchError::Changed)?;
+                window.search_step(book)?;
+                self.matcher
+                    .feed(chapter, window.base, window.section.text())?;
+                window.done()
+            }
+            source => {
+                let mut text = source.text();
+                if let Source::Epub(book) = source {
+                    let chapters = book.chapters();
+                    let start = chapters
+                        .get(self.chapter)
+                        .ok_or(SearchError::Changed)?
+                        .start;
+                    let end = chapters
+                        .get(self.chapter + 1)
+                        .map_or(text.len(), |c| c.start);
+                    text = &text[start..end];
+                }
+                let end = text.floor_char_boundary(self.offset.saturating_add(CHUNK));
+                let chunk = text.get(self.offset..end).ok_or(SearchError::Changed)?;
+                self.matcher.feed(chapter, self.offset, chunk)?;
+                self.offset = end;
+                end == text.len()
+            }
+        };
+        if done {
+            self.chapter += 1;
+            self.offset = 0;
+            self.matcher.reset();
+        }
+        self.finished = self.chapter >= count || self.truncated();
+        if done || self.finished {
+            self.window = None;
+        }
+        Ok(self.finished)
+    }
+}
+
+// A case mapping may yield multiple scalars. Preserve the original character
+// once, and only accept matches on source character boundaries.
+fn fold(ch: char) -> impl Iterator<Item = char> {
+    ch.to_lowercase().flat_map(char::to_uppercase)
+}
+
+fn collapse(ch: char, space: &mut bool) -> Option<char> {
+    let previous = *space;
+    *space = ch.is_whitespace();
+    if *space {
+        (!previous).then_some(' ')
+    } else {
+        Some(ch)
+    }
+}
+
+// Knuth-Morris-Pratt keeps matching linear even for long repeated prefixes.
+// The ring remembers source offsets across blocks and arbitrary whitespace.
+struct Matcher {
+    pattern: Vec<char>,
+    failure: Vec<usize>,
+    matched: usize,
+    space: bool,
+    recent: VecDeque<(usize, Option<char>)>,
+    hits: Vec<SearchHit>,
+    limit: usize,
+    truncated: bool,
+}
+
+impl Matcher {
+    fn new(query: &str, limit: usize) -> Result<Self, SearchError> {
+        if query.is_empty() {
+            return Err(SearchError::Empty);
+        }
+        let mut space = false;
+        let mut pattern = Vec::new();
+        for ch in query
+            .chars()
+            .filter_map(|c| collapse(c, &mut space))
+            .flat_map(fold)
+        {
+            pattern.try_reserve(1)?;
+            pattern.push(ch);
+        }
+        let mut recent = VecDeque::new();
+        recent.try_reserve_exact(pattern.len() + PREFIX)?;
+        let mut failure = Vec::new();
+        failure.try_reserve_exact(pattern.len())?;
+        failure.push(0);
+        for i in 1..pattern.len() {
+            let mut k = failure[i - 1];
+            while k > 0 && pattern[k] != pattern[i] {
+                k = failure[k - 1];
+            }
+            failure.push(k + usize::from(pattern[k] == pattern[i]));
+        }
+        Ok(Self {
+            pattern,
+            failure,
+            matched: 0,
+            space: false,
+            recent,
+            hits: Vec::new(),
+            limit,
+            truncated: false,
+        })
+    }
+
+    fn reset(&mut self) {
+        self.matched = 0;
+        self.space = false;
+        self.recent.clear();
+    }
+
+    fn feed(&mut self, chapter: Option<u32>, base: usize, text: &str) -> Result<(), SearchError> {
+        for (i, original) in text.char_indices() {
+            let Some(ch) = collapse(original, &mut self.space) else {
+                continue;
+            };
+            let mut folded = fold(ch).peekable();
+            let mut raw = Some(ch);
+            while let Some(unit) = folded.next() {
+                if self.recent.len() == self.pattern.len() + PREFIX {
+                    self.recent.pop_front();
+                }
+                self.recent.push_back((base + i, raw.take()));
+                while self.matched > 0 && self.pattern[self.matched] != unit {
+                    self.matched = self.failure[self.matched - 1];
+                }
+                self.matched += usize::from(self.pattern[self.matched] == unit);
+                if self.matched != self.pattern.len() {
+                    continue;
+                }
+                self.matched = self.failure[self.matched - 1];
+                let (offset, first) = self.recent[self.recent.len() - self.pattern.len()];
+                if first.is_none() || folded.peek().is_some() {
+                    continue;
+                }
+                if self.hits.len() == self.limit {
+                    self.truncated = true;
+                    return Ok(());
+                }
+                let end = i + original.len_utf8();
+                self.hits.try_reserve(1)?;
+                self.hits.push(SearchHit {
+                    start: ReadingPosition {
+                        chapter,
+                        byte_offset: offset as u64,
+                    },
+                    end: (base + end) as u64,
+                    excerpt: self.excerpt(&text[end..])?,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn excerpt(&self, tail: &str) -> Result<String, SearchError> {
+        let mut excerpt = String::new();
+        excerpt.try_reserve_exact(4 * EXCERPT)?;
+        let mut space = false;
+        let next = tail
+            .chars()
+            .take(EXCERPT)
+            .filter_map(|c| collapse(c, &mut space));
+        for c in self
+            .recent
+            .iter()
+            .filter_map(|(_, c)| *c)
+            .chain(next)
+            .skip_while(|c| *c == ' ')
+            .take(EXCERPT)
+        {
+            excerpt.push(c);
+        }
+        excerpt.truncate(excerpt.trim_end().len());
+        Ok(excerpt)
+    }
+}

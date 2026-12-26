@@ -8,10 +8,12 @@ use crate::{
 mod breaks;
 mod layout;
 mod pages;
+mod search;
 use ab_glyph::{Font, FontRef, GlyphId, PxScaleFont, ScaleFont, point};
 use alloc::{borrow::Cow, boxed::Box, rc::Rc, vec::Vec};
 use core::{cell::OnceCell, fmt, ops::Range};
 use pages::Pages;
+pub use search::{Search, SearchError, SearchHit};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1774,6 +1776,7 @@ pub(crate) fn line_len(font: &Typeface<'_>, text: &str, width: f32) -> usize {
 mod tests {
     mod justification;
     mod options;
+    mod search;
     use super::*;
     const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
 

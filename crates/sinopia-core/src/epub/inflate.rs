@@ -60,6 +60,17 @@ impl EntryReader {
     }
 
     pub fn read(&mut self, read: &PayloadRead<'_>, out: &mut [u8]) -> Result<(usize, bool)> {
+        self.read_blocks(read, out, false)
+    }
+
+    // One inflate step can yield without any output, e.g. empty DEFLATE
+    // blocks. Let interactive scans return control before fetching more.
+    pub fn read_blocks(
+        &mut self,
+        read: &PayloadRead<'_>,
+        out: &mut [u8],
+        single: bool,
+    ) -> Result<(usize, bool)> {
         let mut written = 0;
         let done = if let Some(d) = &mut self.deflate {
             loop {
@@ -93,7 +104,7 @@ impl EntryReader {
                     TINFLStatus::HasMoreOutput | TINFLStatus::NeedsMoreInput
                         if consumed > 0 || produced > 0 =>
                     {
-                        if written == out.len() {
+                        if single || written == out.len() {
                             break false;
                         }
                     }
@@ -123,6 +134,50 @@ impl EntryReader {
 mod tests {
     use super::*;
     use alloc::vec::Vec;
+
+    #[test]
+    fn empty_deflate_blocks_still_yield_before_fetching_another_input_block() {
+        // Stored DEFLATE blocks with no payload, followed by a final block
+        // with enough output to satisfy the ZIP expansion ratio.
+        let mut compressed = [0, 0, 0, 255, 255].repeat(1000);
+        let payload = [b'x'; 48_000];
+        compressed.push(1);
+        let len = payload.len() as u16;
+        compressed.extend(len.to_le_bytes());
+        compressed.extend((!len).to_le_bytes());
+        compressed.extend(payload);
+        let entry = Resource {
+            offset: 0,
+            compressed: compressed.len() as u64,
+            expanded: payload.len() as u64,
+            compression: Compression::Deflated,
+            crc: crc32fast::hash(&payload),
+        };
+        let calls = core::cell::Cell::new(0);
+        let read = |pos: u64, bytes: &mut [u8]| {
+            calls.set(calls.get() + 1);
+            bytes.copy_from_slice(&compressed[pos as usize..][..bytes.len()]);
+            Ok(())
+        };
+        let mut stream = EntryReader::new(&entry, 64 << 10).unwrap();
+        let mut block = [0; BLOCK];
+        assert_eq!(
+            stream.read_blocks(&read, &mut block, true).unwrap(),
+            (0, false)
+        );
+        assert_eq!(calls.get(), 1);
+        let mut total = 0;
+        loop {
+            calls.set(0);
+            let (n, done) = stream.read_blocks(&read, &mut block, true).unwrap();
+            assert!(calls.get() <= 1);
+            total += n;
+            if done {
+                break;
+            }
+        }
+        assert_eq!(total, payload.len());
+    }
 
     #[test]
     fn deflated_entry_wraps_history_and_rejects_inexact_streams() {

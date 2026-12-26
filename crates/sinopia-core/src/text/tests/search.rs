@@ -1,0 +1,211 @@
+use super::*;
+use crate::{CacheKey, EpubLimits, ReadAt, ReaderCache};
+use alloc::format;
+use core::cell::Cell;
+
+fn find(reader: &TextReader<'_>, query: &str) -> Vec<SearchHit> {
+    let mut search = Search::new(query).unwrap();
+    while !search.advance(reader).unwrap() {}
+    assert!(search.advance(reader).unwrap());
+    search.results().to_vec()
+}
+
+#[test]
+fn whitespace_case_expansions_and_overlaps_keep_source_boundaries() {
+    let text = "☀ Straße\t \nΣίγμα Straße\u{2002}σίγμα. Banana";
+    let book = reader(text, &frame(240, 320));
+    let hits = find(&book, "  STRASSE    ΣΊΓΜΑ ");
+    assert_eq!(hits.len(), 2);
+    for hit in hits {
+        assert_eq!(hit.start.chapter, None);
+        let raw = &text[hit.start.byte_offset as usize..hit.end as usize];
+        assert!(matches!(raw, "Straße\t \nΣίγμα" | "Straße\u{2002}σίγμα"));
+        assert!(hit.excerpt.contains("Straße "));
+        assert!(!hit.excerpt.contains(['\n', '\t']));
+    }
+    // A search for one S cannot select only half of ß.
+    assert_eq!(find(&book, "s").len(), 2);
+    let hits = find(&book, "ANA");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].start.byte_offset + 2, hits[1].start.byte_offset);
+    assert!(matches!(Search::new(" \t\n"), Err(SearchError::Empty)));
+    assert!(matches!(
+        Search::new(&"x".repeat(257)),
+        Err(SearchError::Limit)
+    ));
+    assert!(matches!(
+        Search::with_limit("x", 0),
+        Err(SearchError::Limit)
+    ));
+}
+
+#[test]
+fn long_txt_matches_across_utf8_and_whitespace_splits_with_no_indexing() {
+    let text = format!("{}🌊Blue{}GREEN", "x".repeat(4095), "\r\n".repeat(40_000));
+    let book = reader(&text, &frame(240, 320));
+    let before = (book.position(), book.indexed_pages());
+    let mut scan = Search::new("🌊blue green").unwrap();
+    assert!(!scan.advance(&book).unwrap());
+    assert!(scan.results().is_empty());
+    assert!(matches!(
+        scan.advance(&reader("different book", &frame(240, 320))),
+        Err(SearchError::Changed)
+    ));
+    while !scan.advance(&book).unwrap() {}
+    assert_eq!(scan.results().len(), 1);
+    assert_eq!(scan.results()[0].start.byte_offset, 4095);
+    assert_eq!(scan.results()[0].end, text.len() as u64);
+    assert_eq!(before, (book.position(), book.indexed_pages()));
+    assert!(
+        book.id.get().is_none(),
+        "search must not hash the full text"
+    );
+}
+
+#[test]
+fn caller_limit_stops_only_on_an_additional_match() {
+    for (text, truncated) in [("aaaa", false), ("aaaaa", true)] {
+        let book = reader(text, &frame(240, 320));
+        let mut scan = Search::with_limit("aa", 3).unwrap();
+        assert!(scan.advance(&book).unwrap());
+        assert_eq!(scan.results().len(), 3);
+        assert_eq!(scan.truncated(), truncated);
+    }
+    let text = "a".repeat(100_000);
+    let book = reader(&text, &frame(240, 320));
+    let mut scan = Search::new("a").unwrap();
+    assert!(scan.advance(&book).unwrap());
+    assert_eq!(scan.results().len(), Search::MAX_RESULTS);
+    assert!(scan.truncated());
+}
+
+#[test]
+fn eager_and_streamed_books_find_the_same_other_chapter_and_restore() {
+    let bytes = &include_bytes!("../../../tests/fixtures/the-tide-clock.epub")[..];
+    let panel = frame(320, 480);
+    let eager = TextReader::from_epub(
+        Rc::new(Epub::load(bytes).unwrap()),
+        FONT,
+        &panel,
+        TextStyle::new(24),
+    )
+    .unwrap();
+    let mut streamed = TextReader::from_publication(
+        Rc::new(Publication::open(bytes).unwrap()),
+        0,
+        FONT,
+        &panel,
+        TextStyle::new(24),
+    )
+    .unwrap();
+    let before = (streamed.position(), streamed.indexed_pages());
+    let hits = find(&streamed, "green buoy");
+    assert_eq!(hits, find(&eager, "GREEN BUOY"));
+    assert_eq!(before, (streamed.position(), streamed.indexed_pages()));
+    let hit = &hits[0];
+    assert_eq!(hit.start.chapter, Some(1));
+    assert!(streamed.try_restore_position(hit.start).unwrap());
+    assert!(streamed.page_text().contains("Green Buoy"));
+    let gap = eager.source.text();
+    let boundary = Epub::load(bytes).unwrap().chapters()[1].start;
+    let left = gap[..boundary].split_whitespace().next_back().unwrap();
+    assert!(find(&streamed, &format!("{left} The Green Buoy")).is_empty());
+}
+
+struct Counted<'a> {
+    bytes: &'a [u8],
+    read: &'a Cell<usize>,
+    fail: &'a Cell<bool>,
+}
+
+impl ReadAt for Counted<'_> {
+    type Error = &'static str;
+    fn size(&self) -> Result<u64, Self::Error> {
+        Ok(self.bytes.len() as u64)
+    }
+    fn read_exact_at(&self, pos: u64, buf: &mut [u8]) -> Result<(), Self::Error> {
+        if self.fail.get() {
+            return Err("unavailable");
+        }
+        self.read.set(self.read.get() + buf.len());
+        self.bytes.read_exact_at(pos, buf).map_err(|_| "read")
+    }
+}
+
+struct Cache<'a>(&'a Cell<usize>);
+impl ReaderCache for Cache<'_> {
+    fn load(&self, _: CacheKey) -> Option<Vec<u8>> {
+        self.0.set(self.0.get() + 1);
+        None
+    }
+    fn store(&self, _: CacheKey, _: &[u8]) {
+        self.0.set(self.0.get() + 1);
+    }
+}
+
+#[test]
+fn hidden_xhtml_yields_each_block_and_never_collects_the_section_or_writes_cache() {
+    let body = format!(
+        "<script>{}</script><p>{}Colour <em>blue</em> &amp; gold.</p>",
+        "x".repeat(128 << 10),
+        "z".repeat(4096 - 40)
+    );
+    let bytes = epub_bytes(&body);
+    let (read, cache, fail) = (Cell::new(0), Cell::new(0), Cell::new(false));
+    let limits = EpubLimits {
+        collected_chapter_bytes: 1,
+        ..EpubLimits::embedded()
+    };
+    let publication = Publication::with_limits(
+        Counted {
+            bytes: &bytes,
+            read: &read,
+            fail: &fail,
+        },
+        limits,
+    )
+    .unwrap()
+    .with_cache(Cache(&cache));
+    assert!(matches!(publication.open_chapter(0), Err(EpubError::Limit)));
+    let book = TextReader::from_publication(
+        Rc::new(publication),
+        0,
+        FONT,
+        &frame(240, 320),
+        TextStyle::new(20),
+    )
+    .unwrap();
+    let before = (book.position(), book.indexed_pages());
+    cache.set(0);
+    let mut scan = Search::with_limit("COLOUR blue & gold", 1).unwrap();
+    for _ in 0..32 {
+        read.set(0);
+        assert!(!scan.advance(&book).unwrap());
+        assert_eq!(read.get(), 4096);
+        assert!(scan.results().is_empty());
+    }
+    loop {
+        read.set(0);
+        let done = scan.advance(&book).unwrap();
+        assert!(read.get() <= 4096);
+        if done {
+            break;
+        }
+    }
+    assert_eq!(scan.results().len(), 1);
+    let hit = &scan.results()[0];
+    assert_eq!(hit.start.byte_offset, 4096 - 40);
+    assert_eq!(
+        hit.end,
+        hit.start.byte_offset + "Colour blue & gold".len() as u64
+    );
+    assert!(hit.excerpt.contains("Colour blue & gold"));
+    fail.set(true);
+    let mut failed = Search::new("blue").unwrap();
+    assert!(matches!(
+        failed.advance(&book),
+        Err(SearchError::Epub(EpubError::Storage(_)))
+    ));
+    assert_eq!(before, (book.position(), book.indexed_pages()));
+    assert_eq!(cache.get(), 0);
+}
