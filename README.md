@@ -118,6 +118,48 @@ on Desktop, Web or either filesystem reader.
 
 ## Install the desktop app
 
+### macOS app bundle
+
+With Rust, Python 3 and Apple's Command Line Tools installed, run this from
+the repository root on a Mac.
+
+```sh
+python3 platforms/desktop/macos/build.py
+open target/release/Sinopia.app
+```
+
+The script prints the actual bundle path if you use a custom Cargo target
+directory. You can copy **Sinopia.app** into Applications. The local build
+is ad hoc signed and has no Developer ID signature or notarization.
+Choose **Open With → Sinopia** in Finder for an EPUB or UTF-8 text file.
+The app uses one window. Opening another file closes the current reading
+session. When multiple files arrive together, it opens the first.
+
+On a fresh launch, choose a library folder, open a book or try **Read The
+Tide Clock**. The app remembers a chosen library folder. The toolbar has
+Back, open book and folder, contents, typography, dictionary, statistics,
+KOReader Sync and settings. The File menu also offers OPDS from a library.
+
+| Shortcut | Action |
+| --- | --- |
+| ⌘O / ⇧⌘O | Open a book / choose a library folder |
+| ⌘, | Show Settings. Pick System, Paper, Sepia or Dark and a maximum reading width. |
+| ⌃⌘F | Enter or leave full screen |
+| ⌥⌘T / ⌥⌘P | Show or hide the toolbar / reading progress |
+| ⌘[ / ⌘T | Go back / show contents |
+| ⌘D / ⌘I | Open the dictionary / show reading statistics |
+| ⌘K / ⇧⌘K | Review KOReader sync / open the OPDS catalog |
+| ⌘W / ⌘Q | Close the window / quit |
+
+The footer shows the current page in the chapter and its page count when
+known. The bar and percentage estimate progress through the whole book.
+Changing the page width reflows text around the saved passage. Appearance,
+width and bar visibility are saved in `appearance-v1` in the settings
+directory. Fixed panel previews and exported images keep their original
+geometry and grayscale values. Use `--card cover` for calibration.
+
+### Command-line installation
+
 With Rust installed, install Sinopia 0.1.0 from crates.io and open an EPUB.
 
 ```sh

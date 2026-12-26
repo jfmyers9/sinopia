@@ -727,6 +727,11 @@ measurement includes SDMMC and the panel driver. It excludes quick settings. **K
 
 ## What you can do
 
+[The macOS bundle](../README.md#macos-app-bundle) adds native menus,
+a toolbar, Finder opening, full screen, persistent appearance settings and
+an optional progress footer. The normal desktop build includes OPDS and
+manual sync in the window. Service logins are session-only.
+
 Yes means the workflow is implemented on that host. “SD” means the
 portrait profile inherits the SD implementation. See the evidence below
 for the subset exercised specifically at portrait size. The X4 column
@@ -747,15 +752,15 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | Next matching mark in `x4-pro`. Browse by page in the daily reader. |
 | [Statistics](roadmap.md#parity-after-round-nine) · book, session and all books | Yes | Yes | Yes | Yes | SD |
 | Seven-day history | Yes | Yes | No | No | No |
-| [BookOrbit setup](bookorbit.md) | Same-origin HTTPS for sync | CLI | In app | In app | In app |
-| BookOrbit text entry | Browser fields | CLI | On-screen keyboard | On-screen keyboard | On-screen keyboard |
-| [BookOrbit OPDS](bookorbit.md) · browse and import | Same-origin Web library | CLI | BookOrbit | BookOrbit | Simulator and connected firmware from round 32 |
-| Search advertised OPDS feeds | No | CLI | BookOrbit | BookOrbit | Simulator only |
-| [BookOrbit KOReader progress](sync.md) · compare | Reading settings → KOReader Sync | CLI | BookOrbit | BookOrbit | BookOrbit in simulator, KOReader Sync in experimental firmware |
-| Exact restore, local undo and push | In app | CLI | In app | In app | In app |
-| Approximate local jump after confirmation | Yes | CLI | Yes | Yes | Yes |
+| [BookOrbit setup](bookorbit.md) | Same-origin HTTPS for sync | File menu | In app | In app | In app |
+| BookOrbit text entry | Browser fields | In app | On-screen keyboard | On-screen keyboard | On-screen keyboard |
+| [BookOrbit OPDS](bookorbit.md) · browse and import | Same-origin Web library | O in library | BookOrbit | BookOrbit | Simulator and connected firmware from round 32 |
+| Search advertised OPDS feeds | No | In app | BookOrbit | BookOrbit | Simulator only |
+| [BookOrbit KOReader progress](sync.md) · compare | Reading settings → KOReader Sync | K | BookOrbit | BookOrbit | BookOrbit in simulator, KOReader Sync in experimental firmware |
+| Exact restore, local undo and push | In app | In app | In app | In app | In app |
+| Approximate local jump after confirmation | Yes | In app | Yes | Yes | Yes |
 | Optional sync for a reading session | [Opt in per tab, explicit Finish](../platforms/web/README.md#optional-automatic-sync) | [`sync --read`](sync.md#read-on-desktop) | Read with sync | Read with sync | Read with sync |
-| Standalone KOSync | File exchange | CLI | Host CLI | Host CLI | Host CLI and experimental firmware comparison, restore and send |
+| Standalone KOSync | File exchange | K | Host CLI | Host CLI | Host CLI and experimental firmware comparison, restore and send |
 | [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import or optional Tailscale in the full app |
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | All four in daily firmware, host tested |
 | User-installed fonts | No | Yes | No | No | Daily firmware and daily simulator · up to four user TTFs in `/Sinopia/Fonts` |

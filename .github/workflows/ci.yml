@@ -17,6 +17,11 @@ jobs:
       - run: cargo fmt --manifest-path platforms/esp32/firmware/Cargo.toml --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      - name: Build macOS app and check Finder document delivery
+        if: runner.os == 'macOS'
+        run: |
+          python3 platforms/desktop/macos/build.py
+          python3 platforms/desktop/macos/verify_open.py
       - run: cargo test --locked --workspace --no-default-features
       - run: cargo test --locked -p sinopia-reader --all-features
       - run: cargo test --locked -p sinopia-core --features sync

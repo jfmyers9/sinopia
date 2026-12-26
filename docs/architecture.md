@@ -49,6 +49,26 @@ a Cargo target directory. The verification scripts build a minimal
 desktop executable at the same path the networking tests launch. For
 parallel runs, give the workspace tests a separate `CARGO_TARGET_DIR`.
 
+### macOS window
+
+The optional `sinopia-appkit` package is a macOS-only dependency of the
+desktop window. It builds Objective-C with the host toolchain. The small
+Rust FFI boundary holds a main-thread token, copies incoming strings and
+queues actions through the winit event loop. Other crates keep their
+workspace ban on unsafe Rust. AppKit handles the menus, toolbar, document
+picker, settings, welcome screen and footer. Reader state and file access
+stay in the desktop host. The bundled sample is treated as a local EPUB.
+The window keeps winit’s delegate and registers the document event handler
+during `NSApplicationWillFinishLaunchingNotification`. Installing it before
+that notification can let AppKit replace it and reject Finder launches.
+
+The Mac host maps the grayscale frame to a 256-entry palette as it presents
+the page. The centered reading column and footer use the same physical
+viewport for rendering and pointer mapping. Width changes use existing
+reflow. Progress reads chapter metadata and the visible range without
+indexing more text. Opening a settings or file sheet pauses reading until
+both the sheet and any window occlusion have ended.
+
 ## Application navigation
 
 After resolving a modal, the host passes the current surface and one
