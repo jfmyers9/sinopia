@@ -1,4 +1,4 @@
-//! Five file slots per window, including duplicate copies and damaged EPUBs.
+//! Layout-bounded file windows, including duplicate copies and damaged EPUBs.
 mod grid;
 mod portrait;
 mod preference;
@@ -9,11 +9,12 @@ mod views;
 use super::{Card, Result, Session, book_dirs, card_tools, open_epub, render_screen_with_footer};
 use crate::{FONT, waveshare::Button};
 use alloc::{format, string::String, vec::Vec};
+use preference::Layout;
 use sinopia_core::{
     BookId, Display, Frame, ProgressStore, TextError,
     controls::{Change, LibraryRow, draw_library},
 };
-use sinopia_device::shelf::Actions;
+use sinopia_device::shelf::ShelfActions as Actions;
 use sinopia_reader::app::{Intent, Return, Route, Selection, Surface, navigate};
 use sinopia_storage::library::{Availability, Book, EpubShelf};
 use std::{
@@ -22,7 +23,7 @@ use std::{
     println,
 };
 
-const WINDOW: usize = 5;
+const WINDOW: usize = 8;
 pub type Shelf = EpubShelf<WINDOW>;
 
 /// The host supplies the shortcuts it actually handles. The board defaults
@@ -61,13 +62,14 @@ impl ShelfLabels {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Preference {
     order: views::Order,
-    grid: bool,
+    layout: Layout,
 }
 
 #[derive(Default)]
 pub(super) struct Browser {
     pub shelf: Option<Shelf>,
-    actions: Actions,
+    actions: Actions<WINDOW>,
+    layout: Layout,
     views: views::Views,
     grid: Option<grid::Grid>,
     rows: [Row; WINDOW],
@@ -79,6 +81,7 @@ struct Row {
     detail: String,
     filename_start: usize,
     fallback: &'static str,
+    progress: Option<u16>,
 }
 
 // A copy on another page shares progress but is a separate file choice.
@@ -87,6 +90,7 @@ struct Row {
 struct Current<'a> {
     path: Option<&'a Path>,
     id: BookId,
+    progress: u16,
 }
 
 impl Current<'_> {
@@ -142,7 +146,8 @@ impl Browser {
         card: Option<&Card<'_>>,
         current: Current<'_>,
         focus: Option<&Path>,
-        order: views::Order,
+        preference: Preference,
+        portrait: bool,
     ) -> Self {
         let Some(card) = card else {
             return Self {
@@ -150,9 +155,11 @@ impl Browser {
                 ..Self::default()
             };
         };
-        match Self::rescan(card, focus, order) {
+        match Self::rescan(card, focus, preference) {
             Ok(mut browser) => {
                 browser.actions = Actions::on_fat(&card.root.join("Sinopia"));
+                browser.grid =
+                    (portrait && preference.layout != Layout::Compact).then(grid::Grid::default);
                 browser.refresh(card, current);
                 browser
             }
@@ -194,6 +201,7 @@ impl Browser {
             row.filename_start = row.detail.len() - bytes;
             if reading.is_some() {
                 row.fallback = "Reading";
+                row.progress = Some(current.progress);
                 continue;
             }
             let resume = book.id.is_some_and(
@@ -355,6 +363,7 @@ impl Session<'_> {
             let current = Current {
                 path: self.path.as_deref(),
                 id: self.screen.reader().book_id(),
+                progress: self.screen.reader().progress().book_permille,
             };
             browser.advance_view(0, card, current);
             if !browser.views.scanning() {
@@ -416,6 +425,7 @@ impl Session<'_> {
                 let current = Current {
                     path: self.path.as_deref(),
                     id: self.screen.reader().book_id(),
+                    progress: self.screen.reader().progress().book_permille,
                 };
                 if !browser.after_navigation(page, change, card, current) {
                     return Ok(Change::None);
@@ -424,17 +434,21 @@ impl Session<'_> {
                 display.present(frame)?;
                 return Ok(Change::Redraw);
             }
-            Gesture::Tap(112..=367, 0..=63) if labels.portrait(frame) => {
-                browser.views.open();
+            Gesture::Tap(x, y) if labels.portrait(frame) && views::Menu::at(x, y).is_some() => {
+                browser.views.open(views::Menu::at(x, y).unwrap());
                 browser.render(frame, labels, None)?;
                 display.present(frame)?;
                 return Ok(Change::Redraw);
             }
             Gesture::Tap(x, y) | Gesture::Hold(x, y) => {
                 let tap = matches!(gesture, Gesture::Tap(..));
+                let mut actions = false;
                 let row = if labels.portrait(frame) {
-                    let target = if browser.grid.is_some() && y < 732 {
-                        grid::Grid::hit(x, y).map(ShelfTarget::Row)
+                    let target = if y < 732 {
+                        browser.layout.hit(x, y).map(|(i, more)| {
+                            actions = more;
+                            ShelfTarget::Row(i)
+                        })
                     } else {
                         portrait_shelf(x, y)
                     };
@@ -444,6 +458,7 @@ impl Session<'_> {
                             let current = Current {
                                 path: self.path.as_deref(),
                                 id: self.screen.reader().book_id(),
+                                progress: self.screen.reader().progress().book_permille,
                             };
                             if !browser.page(input, card, current, labels) {
                                 return Ok(Change::None);
@@ -459,7 +474,7 @@ impl Session<'_> {
                 } else {
                     return Ok(Change::None);
                 };
-                if tap {
+                if tap && !actions {
                     return self.leave_library(frame, display, Some(row), labels);
                 }
                 if row != shelf.focus() {
@@ -514,7 +529,7 @@ impl Session<'_> {
                             .as_ref()
                             .is_some_and(|s| s.page_number() == 1 && s.focus() == 0) =>
                 {
-                    browser.views.open();
+                    browser.views.open(views::Menu::All);
                     browser.render(frame, labels, None)?;
                     display.present(frame)?;
                     return Ok(Change::Redraw);
@@ -535,6 +550,7 @@ impl Session<'_> {
         let current = Current {
             path: self.path.as_deref(),
             id: self.screen.reader().book_id(),
+            progress: self.screen.reader().progress().book_permille,
         };
         let before = browser.preference();
         if !browser.controls(button, self.card.as_ref(), current, labels) {
@@ -601,12 +617,15 @@ impl Session<'_> {
         let current = Current {
             path: self.path(),
             id: self.reader().book_id(),
+            progress: self.reader().progress().book_permille,
         };
-        let mut browser =
-            Browser::open(self.card.as_ref(), current, current.path, preference.order);
-        if preference.grid {
-            browser.toggle_grid();
-        }
+        let browser = Browser::open(
+            self.card.as_ref(),
+            current,
+            current.path,
+            preference,
+            labels.portrait(frame),
+        );
         browser.render(frame, labels, None)?;
         display.present(frame)?;
         self.browser = Some(browser);
@@ -636,6 +655,7 @@ impl Session<'_> {
                 let current = Current {
                     path: self.path.as_deref(),
                     id: self.screen.reader().book_id(),
+                    progress: self.screen.reader().progress().book_permille,
                 };
                 Intent::Open(current.selection(selected))
             }

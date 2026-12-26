@@ -1,7 +1,7 @@
 //! Daily-only views. Card order needs no index. Sorting reads names only.
 //! Only explicit collection requests inspect publication identities, with
 //! one cancellable batch per poll. No index is saved to the card.
-use super::{Browser, Button, Card, Current, FONT, Shelf, WINDOW, book_dirs};
+use super::{Browser, Button, Card, Current, Layout, Preference, Shelf, book_dirs};
 use alloc::{boxed::Box, vec::Vec};
 use sinopia_core::{BookId, EpubLimits, Frame, Input, Publication, TextError, controls::draw_list};
 use sinopia_storage::{
@@ -12,7 +12,7 @@ use std::{fs::File, io, path::Path, sync::Arc};
 
 const MAX_FILES: usize = 128;
 const PATH_BYTES: usize = 24 * 1024;
-const OPTIONS: usize = 8;
+const SCAN_BATCH: usize = 5;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Order {
@@ -93,7 +93,7 @@ impl Scan {
 
     fn advance(&mut self, card: &Card<'_>) -> io::Result<bool> {
         let root = card.root.join("Sinopia");
-        for path in self.files.by_ref().take(WINDOW) {
+        for path in self.files.by_ref().take(SCAN_BATCH) {
             // The card may have changed between polls.
             #[cfg(not(target_os = "espidf"))]
             if !path.symlink_metadata()?.is_file() {
@@ -116,11 +116,52 @@ impl Scan {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) enum Menu {
+    #[default]
+    All,
+    Layout,
+    Order,
+    Filter,
+}
+
+impl Menu {
+    fn options(self) -> (&'static str, core::ops::Range<usize>) {
+        match self {
+            Self::All => ("Library view", 0..9),
+            Self::Layout => ("Layout", 0..3),
+            Self::Order => ("Sort by", 3..6),
+            Self::Filter => ("Collection", 6..9),
+        }
+    }
+
+    pub(super) fn at(x: u16, y: u16) -> Option<Self> {
+        match (x, y) {
+            (112..=367, 0..=63) => Some(Self::All),
+            (388..=467, 0..=63) => Some(Self::Layout),
+            (12..=231, 70..=125) => Some(Self::Filter),
+            (248..=467, 70..=125) => Some(Self::Order),
+            _ => None,
+        }
+    }
+}
+
+impl Order {
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::Card => "Card order",
+            Self::Ascending => "File A–Z",
+            Self::Descending => "File Z–A",
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Views {
     pub(super) order: Order,
     collection: Option<Collection>,
     focus: Option<usize>,
+    menu: Menu,
     scan: Option<Box<Scan>>,
 }
 
@@ -128,7 +169,8 @@ impl Views {
     pub(super) fn active(&self) -> bool {
         self.focus.is_some()
     }
-    pub(super) fn open(&mut self) {
+    pub(super) fn open(&mut self, menu: Menu) {
+        self.menu = menu;
         self.focus = Some(0);
     }
     pub(super) fn close(&mut self) {
@@ -153,7 +195,11 @@ impl Views {
     }
 
     fn count(&self) -> usize {
-        if self.scanning() { 1 } else { OPTIONS }
+        if self.scanning() {
+            1
+        } else {
+            self.menu.options().1.len() + 1
+        }
     }
 
     pub(super) fn tap(&mut self, frame: &Frame, x: u16, y: u16) -> bool {
@@ -164,7 +210,8 @@ impl Views {
         true
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame, grid: bool) -> Result<(), TextError> {
+    pub(super) fn draw(&self, frame: &mut Frame, layout: Layout) -> Result<(), TextError> {
+        const FONT: &[u8] = sinopia_fonts::SANS;
         frame.clear();
         let focus = self.focus.unwrap_or_default();
         if let Some(scan) = &self.scan {
@@ -176,7 +223,21 @@ impl Views {
         }
         let filter = self.collection.as_ref().map(|c| c.filter);
         let rows = [
-            if grid { "Show list" } else { "Show covers" },
+            if layout == Layout::List {
+                "• Cover list"
+            } else {
+                "Cover list"
+            },
+            if layout == Layout::Grid {
+                "• Cover grid"
+            } else {
+                "Cover grid"
+            },
+            if layout == Layout::Compact {
+                "• Compact list"
+            } else {
+                "Compact list"
+            },
             if self.order == Order::Card {
                 "• Card order"
             } else {
@@ -207,23 +268,23 @@ impl Views {
             } else {
                 "Finished"
             },
-            "Back",
         ];
-        draw_list(frame, FONT, "Library view", &rows, focus)
+        let (title, range) = self.menu.options();
+        let mut shown = ["Back"; 10];
+        shown[..range.len()].copy_from_slice(&rows[range]);
+        draw_list(frame, FONT, title, &shown[..self.count()], focus)
     }
 }
 
-fn card_order(card: &Card<'_>, focus: Option<&Path>) -> io::Result<Shelf> {
+fn card_order(card: &Card<'_>, focus: Option<&Path>, layout: Layout) -> io::Result<Shelf> {
     let (dirs, count) = super::super::scan_dirs(card, &|| Ok(()))?;
-    match count {
-        Some(n) => Shelf::open_file_rows(dirs, n, focus),
-        None => Shelf::open_folders(dirs, focus),
-    }
+    Shelf::open_directory_window(dirs, count, focus, layout.size())
 }
 
 fn ordered(
     card: &Card<'_>,
     order: Order,
+    layout: Layout,
     collection: Option<&Collection>,
     focus: Option<&Path>,
 ) -> io::Result<Shelf> {
@@ -235,7 +296,7 @@ fn ordered(
         paths.extend(collection.members.iter().map(|(path, _)| path.clone()));
         paths
     } else if order == Order::Card {
-        return card_order(card, focus);
+        return card_order(card, focus, layout);
     } else {
         names(card)?
     };
@@ -254,22 +315,30 @@ fn ordered(
             paths.reverse();
         }
     }
-    Shelf::open_paths(paths, focus)
+    Shelf::open_paths_window(paths, focus, layout.size())
 }
 
 impl Browser {
     // A download can invalidate a collection snapshot. Show all files in
     // the chosen order on rescan, without starting a background ID scan.
-    pub(super) fn rescan(card: &Card<'_>, focus: Option<&Path>, order: Order) -> io::Result<Self> {
-        let mut browser = Self::default();
-        browser.shelf = Some(match ordered(card, order, None, focus) {
+    pub(super) fn rescan(
+        card: &Card<'_>,
+        focus: Option<&Path>,
+        pref: Preference,
+    ) -> io::Result<Self> {
+        let Preference { order, layout } = pref;
+        let mut browser = Self {
+            layout,
+            ..Self::default()
+        };
+        browser.shelf = Some(match ordered(card, order, layout, None, focus) {
             Ok(shelf) => {
                 browser.views.order = order;
                 shelf
             }
             Err(_) if order != Order::Card => {
                 browser.message = Some("Using card order");
-                card_order(card, focus)?
+                card_order(card, focus, layout)?
             }
             Err(e) => return Err(e),
         });
@@ -337,20 +406,20 @@ impl Browser {
         let mut collection = None;
         let mut keep = false;
         if !self.views.scanning() {
+            let Some(index) = self.views.menu.options().1.nth(index) else {
+                return Ok(());
+            };
             match index {
-                0 => {
-                    self.toggle_grid();
-                    return Ok(());
-                }
-                1..=3 => {
-                    order = [Order::Card, Order::Ascending, Order::Descending][index - 1];
+                0..=2 => return self.change_layout(Layout::ALL[index], card, current),
+                3..=5 => {
+                    order = [Order::Card, Order::Ascending, Order::Descending][index - 3];
                     keep = true;
                 }
-                4 => {}
-                5 | 6 => {
+                6 => {}
+                7 | 8 => {
                     self.views.scan = Some(Box::new(Scan::new(
                         card,
-                        if index == 5 {
+                        if index == 7 {
                             Filter::Favourites
                         } else {
                             Filter::Finished
@@ -362,7 +431,7 @@ impl Browser {
         }
         if let Some(scan) = &mut self.views.scan {
             if !scan.advance(card)? {
-                self.views.open();
+                self.views.focus = Some(0);
                 return Ok(());
             }
             collection = self.views.scan.take().map(|s| s.result);
@@ -377,12 +446,42 @@ impl Browser {
         } else {
             collection.as_ref()
         };
-        let shelf = ordered(card, order, active, focus)?;
+        let shelf = ordered(card, order, self.layout, active, focus)?;
         self.shelf = Some(shelf);
         if !keep {
             self.views.collection = collection;
         }
         self.views.order = order;
+        self.refresh(card, current);
+        Ok(())
+    }
+
+    pub(super) fn change_layout(
+        &mut self,
+        layout: Layout,
+        card: &Card<'_>,
+        current: Current<'_>,
+    ) -> io::Result<()> {
+        if self.layout == layout {
+            return Ok(());
+        }
+        let focus = self
+            .shelf
+            .as_ref()
+            .and_then(Shelf::selected)
+            .and_then(|book| book.locations.first())
+            .map(|p| p.as_path())
+            .or(current.path);
+        let shelf = ordered(
+            card,
+            self.views.order,
+            layout,
+            self.views.collection.as_ref(),
+            focus,
+        )?;
+        self.shelf = Some(shelf);
+        self.layout = layout;
+        self.grid = (layout != Layout::Compact).then(super::grid::Grid::default);
         self.refresh(card, current);
         Ok(())
     }
@@ -412,7 +511,13 @@ impl Browser {
             .find(|b| b.id != Some(id))
             .map(|b| b.locations[0].as_path());
         collection.members.retain(|(_, member)| *member != id);
-        match ordered(card, self.views.order, Some(collection), neighbour) {
+        match ordered(
+            card,
+            self.views.order,
+            self.layout,
+            Some(collection),
+            neighbour,
+        ) {
             Ok(next) => {
                 self.shelf = Some(next);
                 self.refresh(card, current);
