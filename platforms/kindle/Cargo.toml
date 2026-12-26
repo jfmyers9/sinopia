@@ -1,6 +1,6 @@
 [package]
 name = "sinopia-kindle"
-description = "Headless Paperwhite adapter for Sinopia"
+description = "Paperwhite reader adapter and host simulator for Sinopia"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

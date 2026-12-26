@@ -693,3 +693,73 @@ fn annotations_reopen_at_real_page_anchors_without_changing_resume_or_turns() {
         assert_eq!(overview::counts(&dir), totals);
     }
 }
+
+#[test]
+fn passages_exchange_reflows_and_acknowledges_jump_without_turning() {
+    use sinopia_core::touch::{Direction, Gesture};
+    use sinopia_device::annotations::{Mark, Marks};
+    use sinopia_kindle::Event::{Command, Touch};
+    let dir = Directory::new();
+    fs::write(dir.0.join("book.epub"), EPUB).unwrap();
+    let mut library = dir.open();
+    let id = library.shelf().selected().unwrap().id.unwrap();
+    let mut panel = Panel::default();
+    let anchor = library
+        .run_inputs(
+            PROFILE,
+            FONT,
+            &Limits::embedded(),
+            &mut panel,
+            [
+                Command(Select),
+                Touch(Gesture::Swipe(Direction::Up)),
+                Command(Select),
+                Command(Right),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+    let mut saved = Marks::load(&dir.state(), id).unwrap();
+    let first = saved.entries()[0].start;
+    assert_ne!(anchor, first);
+    let mut desktop = Marks::load(&dir.0.join("desktop"), id).unwrap();
+    desktop.import_from(&saved).unwrap();
+    desktop
+        .add(Mark {
+            start: first,
+            end: Some(first.byte_offset + 3),
+            excerpt: "The".into(),
+        })
+        .unwrap();
+    saved.import_from(&desktop).unwrap();
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let log = observed.clone();
+    let mut resumed = dir.open();
+    resumed.on_event(move |_, _, cause| log.borrow_mut().push(cause));
+    let mut panel = Panel::default();
+    let end = resumed
+        .run(
+            Profile {
+                font_size: 32,
+                ..PROFILE
+            },
+            FONT,
+            &Limits::embedded(),
+            &mut panel,
+            [Select, Down, Down, Down, Select],
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(end, first);
+    assert_eq!(FileHost::new(&dir.state()).load(id).unwrap(), Some(first));
+    assert_eq!(
+        observed.borrow().as_slice(),
+        [
+            Cause::Open,
+            Cause::Hidden,
+            Cause::Jump,
+            Cause::Shown,
+            Cause::Close
+        ]
+    );
+}

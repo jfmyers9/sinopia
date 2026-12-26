@@ -1,6 +1,6 @@
 //! One tools context survives a visit to the shelf. Only an acknowledged
 //! first page switches the active book.
-use super::Event;
+use super::{Event, passages::Passages};
 use alloc::boxed::Box;
 use sinopia_core::{
     BookId, Display, EpubError, Frame, ReadingPosition,
@@ -26,6 +26,7 @@ pub(crate) struct Active {
 pub(crate) struct ReadingTools {
     root: PathBuf,
     pub active: Option<Active>,
+    pub passages: Passages,
     pub observer: Option<Observer>,
 }
 
@@ -34,6 +35,7 @@ impl ReadingTools {
         Self {
             root: root.into(),
             active: None,
+            passages: Passages::default(),
             observer: None,
         }
     }
@@ -132,7 +134,20 @@ impl Active {
         screen: &mut ReaderScreen<'_>,
         frame: &Frame,
         font: &[u8],
+        passages: &mut Passages,
     ) -> Result<(Change, Effects), EpubError> {
+        let before = screen.anchor();
+        if !self.tools.active()
+            && !screen.menu_open()
+            && let Some(change) = passages.input(input, screen, frame)
+        {
+            if before != screen.anchor() {
+                let mut jump = self.policy.jumped();
+                jump.events[1] = self.policy.changed(change).events[0];
+                return Ok((change, jump));
+            }
+            return Ok((change, self.policy.changed(change)));
+        }
         let change = match self.route(input, screen, frame) {
             Some(Event::Touch(gesture)) => self.tools.touch(gesture, screen.reader(), frame, font),
             Some(Event::Command(key)) if self.tools.active() => match key {

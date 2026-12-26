@@ -8,6 +8,8 @@ extern crate std;
 #[cfg(feature = "filesystem")]
 pub mod filesystem;
 #[cfg(feature = "filesystem")]
+mod passages;
+#[cfg(feature = "filesystem")]
 mod tools;
 
 use alloc::rc::Rc;
@@ -119,7 +121,9 @@ impl<H: Host> Context<'_, H> {
                 .map_err(Error::Display)?;
             return input
                 .zip(library.tools.active.as_mut())
-                .map(|(input, active)| active.dispatch(input, screen, frame, _font))
+                .map(|(input, active)| {
+                    active.dispatch(input, screen, frame, _font, &mut library.tools.passages)
+                })
                 .transpose()
                 .map_err(Error::Book);
         }
@@ -153,6 +157,12 @@ impl<H: Host> Context<'_, H> {
         frame: &mut Frame,
         font: &[u8],
     ) -> Result<(), TextError> {
+        #[cfg(feature = "filesystem")]
+        if let Some(library) = &self.library
+            && library.tools.passages.draw(screen, frame, font)?
+        {
+            return Ok(());
+        }
         #[cfg(feature = "filesystem")]
         if let Some(library) = &self.library
             && let Some(active) = &library.tools.active
@@ -241,6 +251,10 @@ impl Profile {
         mut inputs: impl Iterator<Item = Event>,
     ) -> Result<(ReadingPosition, End), Error<D::Error, H::Error>> {
         let id = screen.reader().book_id();
+        #[cfg(feature = "filesystem")]
+        if let Some(library) = &mut context.library {
+            library.tools.passages = passages::Passages::load(library.tools.root(), &mut screen);
+        }
         context.present(&screen, frame, font, display)?;
         let mut shown = screen.anchor();
         context.event(id, shown, Cause::Open);
