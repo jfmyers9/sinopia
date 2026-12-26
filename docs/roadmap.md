@@ -18,8 +18,9 @@ The entire flow works offline with directional controls, select and back.
 3. **Device switching** · [Optional automatic progress sync](sync.md#sync-in-the-desktop-app)
    on EPUB open and close, Keychain storage, status, offline recovery
    and manual conflict review. Host validation uses local fixtures.
-4. **Library** · Cover artwork, grid and list views, collections, book
-   details, percentages and Continue Reading.
+4. **[Library](../README.md#desktop-library)** · Cover artwork, grid and
+   list views, named collections, book details, percentages and Continue
+   Reading. Verified in the desktop host and packaged Mac app.
 5. **Reading ecosystem** · Cross-device annotations, consolidated
    statistics, EPUB fidelity and physical Kindle support.
 

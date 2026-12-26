@@ -510,6 +510,34 @@ rotates the 31-byte records using the FAT helper. Clearing both marks
 publishes an explicit empty set. Saved totals are read on request
 without starting a reader session.
 
+The [fluid desktop shelf](../platforms/desktop/src/library/shelf.rs)
+uses host RGB pixels for artwork, text and controls. The window feature
+enables `ab_glyph`, the same PNG and JPEG decoders as the SD host, and
+the core location functions for percentages even without networking.
+Fixed panels retain the shared five-row grayscale renderer.
+
+The shelf schedules one visible book per worker, with no backlog. A page
+has at most 16 entries and the cache holds up to 32 previews. A thumbnail
+fits 384 × 576 pixels at four bytes per pixel. A scan, folder change or
+manual restore clears the cache. Leaving a book invalidates its preview.
+The [inspector](../platforms/desktop/src/library/reading.rs) checks file
+identity and reads current position keys without migrating saves or
+starting a session. EPUB source reads share a 128 MiB budget. A verified
+save can require a streaming pass over up to 64 MiB of expanded spine
+items followed by a passage lookup. Text previews read at most 16 MiB.
+Cancellation is checked at EPUB source reads and between 64 KiB text
+reads. A blocking read, in-memory text pass or image decode can finish
+before cancellation takes effect.
+
+The [artwork decoder](../platforms/desktop/src/library/artwork.rs) accepts
+up to 4 MiB of compressed still PNG or JPEG artwork, 4096 pixels per side
+and 8,388,608 pixels in total. Decoded pixels take up to 32 MiB before
+resampling. These limits exclude codec scratch space, metadata, fonts,
+the framebuffer, thread stack and OS buffers. The desktop host stores
+the layout in `library-view-v1` and up to 128 named collections and 8192
+memberships in `library-collections-v1` alongside the recent list. Edits
+compare the previous record under a file lock before publishing.
+
 The shared [shelf actions](../crates/sinopia-device/src/shelf.rs) cache
 marks for five visible rows. Find checks the remaining rows and up to
 one new five-file window per Select. It skips unavailable identities,

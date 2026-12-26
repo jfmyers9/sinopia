@@ -58,8 +58,8 @@ class ArchitectureTests(unittest.TestCase):
         self.assertFalse(self.check("sinopia-s3", "sinopia-esp32"))
         self.assertTrue(self.check("sinopia-s3", "sinopia-kindle"))
 
-    def test_annotation_store_and_clipboard_stay_optional_on_desktop(self):
-        for dependency in ("sinopia-device", "arboard"):
+    def test_window_dependencies_stay_optional_on_desktop(self):
+        for dependency in ("sinopia-device", "arboard", "ab_glyph", "png", "zune-jpeg"):
             self.assertFalse(self.check("sinopia", dependency, optional=True))
             self.assertTrue(self.check("sinopia", dependency, optional=False))
             self.assertTrue(self.check("sinopia-reader", dependency, optional=True))

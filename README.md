@@ -136,18 +136,20 @@ The app uses one window. Opening another file closes the current reading
 session. When multiple files arrive together, it opens the first.
 
 On a fresh launch, choose a library folder, open a book or try **Read The
-Tide Clock**. The app remembers a chosen library folder. The toolbar has
-Back, open book and folder, Find, contents, bookmarks, saved passages,
-typography, dictionary, statistics, KOReader Sync and settings. The File menu also offers OPDS from a library.
+Tide Clock**. The app remembers a chosen library folder. The shelf has
+its own toolbar and **Library** menu. Opening a book switches to reading
+controls. The File menu also offers OPDS from a library.
 
 | Shortcut | Action |
 | --- | --- |
 | ⌘O / ⇧⌘O | Open a book / choose a library folder |
+| ⌘1 / ⌘2 | Show covers in a grid / switch to a list |
+| ⌘U / ⌘J / ⇧⌘I | Continue Reading / Collections / Book Details |
 | ⌘, | Show Settings. Pick System, Paper, Sepia or Dark and a maximum reading width. |
 | ⌃⌘F | Enter or leave full screen |
 | ⌥⌘T / ⌥⌘P | Show or hide the toolbar / reading progress |
 | ⌘[ / ⌘T | Go back / show contents |
-| ⌘F | Find in Book, or Search Library on the shelf. Paste a phrase with ⌘V in Find. |
+| ⌘F | Find in Book, or Search Library on the shelf. Use ⌘V to paste a search or collection name. |
 | ⌘G / ⇧⌘G | Next / previous match |
 | ⌘B / ⇧⌘B | Toggle a bookmark / show bookmarks and highlights |
 | ⌘C / ⇧⌘H | Copy / highlight selected text |
@@ -259,9 +261,9 @@ switching a folder remembers it without clobbering explicit CLI directory runs.
 Turn pages with **←** and **→**, the scroll wheel or trackpad, horizontal swipes
 or a tap on the left or right third of the page. In the middle third, tap the
 center for Aa, the top for statistics or the bottom to return to the folder.
-Hold a word to look it up. In a folder, tap a row to open it, hold for book
-actions, swipe vertically or scroll to change pages, or tap the heading or
-footer for options (including **Switch library folder…**).
+Hold a word to look it up. In a folder, click a cover or row to read.
+The **…** at the top right opens library options, including **Switch
+library folder…**. In a fixed panel preview tap the heading or footer.
 Search accepts keyboard text. **Esc** closes a panel, returns to the
 library or quits. Resizing reflows the page at native display scale while preserving your passage; pass `--profile` or `--frame-budget` to lock a fixed e-ink panel preview instead. The window title shows the page within the current EPUB chapter.
 Use `--chapter N` to jump directly to a linear XHTML spine item. Use
@@ -273,11 +275,36 @@ Use `--typeface serif` or `--typeface sans` to choose one. For a custom
 outline font use `--font path/to/font.ttf`. The default em
 size is 24 panel pixels on X4 Pro and the ESP32-S3 reader, 42 on PW5 and 44 on PW6.
 
+### Desktop library
+
+The resizable window opens in a grid and remembers your choice of grid
+or list. Use **Continue Reading** to see recently opened, available
+books you haven’t marked finished. **All** clears the filters. Click
+**Recent** to cycle through recent, title and author order. Use the
+search field to narrow a shelf or collection.
+
+Right-click a book, hold it or click its **…** to open **Book details**.
+See its cover, author, filename, format, size and saved passage when
+available. Progress estimates the fraction of text before the saved
+position. **Mark finished** displays 100% and keeps your reading place.
+The library uses a title jacket when an embedded cover is unavailable.
+Large books and unverified saves may have no percentage.
+
+Choose **Edit collections** in Book details to add or remove the book.
+**New collection** here includes that book. To start an empty collection,
+use the shelf’s **Collections** tab. Click **…** beside a collection to
+rename or delete it. Deleting a collection leaves books and progress
+intact. Collections are local to this desktop profile. The count includes
+members in other folders, while the shelf shows books in the open folder.
+
 ### Desktop controls
 
 | Key | Action |
 | --- | --- |
-| ↑ / ↓, ← / →, Enter | In a folder, select a book, change pages and open the selection. Tab switches between Continue Reading, title and author. R rescans. |
+| Arrows / Enter | Move through covers and open the selection. In list view use ↑ / ↓ to select and ← / → to page. Page Up / Down changes pages in either view. |
+| 1 / 2 / G | Grid / list / toggle the layout in a resizable window. |
+| I / J / U | Book details / collections / Continue Reading. In Collections use → on a name to rename or delete it. |
+| Tab / R | Cycle sort order / rescan the folder and refresh previews. |
 | / | Search the folder. Enter or Tab returns focus to the results. Ctrl+U or Cmd+U clears the field. Esc clears the search. |
 | F / V | F toggles a favourite. V filters by favourites. |
 | X / C | X toggles Finished. C filters by finished books. Combine with V and search to narrow the list. |
