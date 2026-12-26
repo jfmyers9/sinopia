@@ -230,7 +230,7 @@ impl Scene {
         match self {
             Self::Resolution => 0x8e7e_ed4b,
             Self::Cover => 0xd481_7a03,
-            Self::Page => 0xe25c_794c,
+            Self::Page => 0x5ccc_95f2,
         }
     }
 

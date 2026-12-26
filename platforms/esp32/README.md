@@ -25,8 +25,13 @@ disabled. It repacks the black and white PGM samples independently, then
 compares every byte with the native adapter output for both profiles.
 The default portrait frame
 has 800 rows of 60 bytes, most significant bit first, white set to 1.
-The pinned CRC-32 is `221c2c74`. Review the image and rerun the comparison
+The pinned CRC-32 is `040b165d`. Review the image and rerun the comparison
 before changing `DESKTOP_CRC32` after an intentional rendering change.
+
+The host reference now shows *sea* in italics on the opening page.
+Older firmware before publisher emphasis used `221c2c74` for the X4 Pro
+portrait frame, `51729001` for the rotated panel and `e25c794c` for the
+Waveshare page. Use the matching checkout when verifying an older capture.
 
 ## Build the firmware
 
@@ -187,20 +192,21 @@ The last step rejects acknowledgement after transfer.
 
 | Stage | Attempts | Chapter, byte | Portrait CRC | Panel CRC |
 | --- | ---: | --- | --- | --- |
-| Start | 1 | 0, 0 | `221c2c74` | `51729001` |
+| Start | 1 | 0, 0 | `040b165d` | `a8d765b0` |
 | Swipe left | 2 | 1, 0 | `ac84b6ba` | `7349defa` |
 | Sleep | 2 | 1, 0 | `ac84b6ba` | `7349defa` |
 | Next asleep | 2 | 1, 0 | `ac84b6ba` | `7349defa` |
 | Wake | 3 | 1, 0 | `ac84b6ba` | `7349defa` |
-| Previous | 4 | 0, 0 | `221c2c74` | `51729001` |
+| Previous | 4 | 0, 0 | `040b165d` | `a8d765b0` |
 | Reject Next | 5 | 0, 0 | `ac84b6ba` | `7349defa` |
 
-The release run used one 48,000-byte PSRAM frame. Peak heap deltas
-from the post-boot baseline were 14,728 bytes internal and 92,168 bytes
-external. Both pools returned to baseline. The 32 KiB main task stack
-had 11,976 bytes minimum unused. These numbers exclude boot allocations,
-physical peripheral drivers, card I/O and networking. They cover this
-sample only. This flash-only replay has no persistent save.
+The earlier release run, before publisher emphasis, used one 48,000-byte
+PSRAM frame. Peak heap deltas from the post-boot baseline were 14,728
+bytes internal and 92,168 bytes external. Both pools returned to
+baseline. The 32 KiB main task stack had 11,976 bytes minimum unused.
+These numbers exclude boot allocations, physical peripheral drivers,
+card I/O and networking. They cover this sample only. This flash-only
+replay has no persistent save.
 
 **Do not flash this image to an X4 Pro.** Verify the board revision,
 panel controller and orientation, touch axes, rail sequencing, boot
@@ -1005,13 +1011,13 @@ five seconds after refresh. A full serial dump adds time before each update.
 | --- | --- | --- |
 | Resolution | `8e7eed4b` | Complete perimeter, black-to-white ramp, vertical lines, horizontal lines and checkerboards at 1, 2, 4 and 8 px |
 | Cover | `d4817a03` | Upright artwork and legible wordmark without mirroring |
-| Page | `e25c794c` | “The Harbour Bell” at upper left, dark text on white, no residual pattern or clipping |
+| Page | `5ccc95f2` | “The Harbour Bell” at upper left, dark text on white, no residual pattern or clipping |
 
 `DISPLAY` records separate rendering and presentation times. Presentation
 includes power, reset, both plane writes, the waveform and shutdown. A
 missing BUSY assertion within 100 ms or a high signal lasting 10 seconds
 fails the run. Check the rail, wiring and board version before retrying.
-The startup capture ends with `SINOPIA PASS crc32=e25c794c`, then button
+The startup capture ends with `SINOPIA PASS crc32=5ccc95f2`, then button
 navigation begins. Later turns print checksums only. Check a raw
 single-boot dump from the repository root with
 `python3 platforms/esp32/verify.py --log waveshare-uart.log`.
