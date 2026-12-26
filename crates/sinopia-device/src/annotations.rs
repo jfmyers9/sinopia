@@ -88,6 +88,55 @@ impl Marks {
         Ok(())
     }
 
+    /// Count new ranges without touching either filesystem. The excerpt is
+    /// a display hint and may differ between hosts at the same anchor.
+    pub fn additions_from(&self, source: &Self) -> io::Result<usize> {
+        if self.id != source.id {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let count = source
+            .entries
+            .iter()
+            .filter(|m| {
+                self.entries
+                    .binary_search_by_key(&m.key(), Mark::key)
+                    .is_err()
+            })
+            .count();
+        if self.entries.len() + count > MAX_MARKS {
+            return Err(ErrorKind::StorageFull.into());
+        }
+        Ok(count)
+    }
+
+    /// Copy missing passages from a reviewed snapshot in one rotation.
+    /// Keep local captions and never interpret absence as a deletion.
+    pub fn import_from(&mut self, source: &Self) -> io::Result<usize> {
+        let count = self.additions_from(source)?;
+        if count == 0 {
+            return Ok(0);
+        }
+        let mut merged = Vec::new();
+        merged
+            .try_reserve_exact(self.entries.len() + count)
+            .map_err(|_| ErrorKind::OutOfMemory)?;
+        for m in self.entries.iter().chain(source.entries.iter().filter(|m| {
+            self.entries
+                .binary_search_by_key(&m.key(), Mark::key)
+                .is_err()
+        })) {
+            merged.push(Mark {
+                start: m.start,
+                end: m.end,
+                excerpt: excerpt(&m.excerpt)?,
+            });
+        }
+        merged.sort_unstable_by_key(Mark::key);
+        store::commit(self, merged.iter())?;
+        self.entries = merged;
+        Ok(count)
+    }
+
     /// Removing the last entry commits an empty list, so a backup cannot
     /// bring a deliberately removed mark back on the next boot.
     pub fn remove(&mut self, index: usize) -> io::Result<()> {

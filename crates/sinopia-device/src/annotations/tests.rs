@@ -231,3 +231,50 @@ fn linked_directory_or_record_cannot_redirect_a_save() {
     assert_eq!(fs::read(unrelated).unwrap(), b"personal");
     assert_eq!(card.load().entries(), book.entries());
 }
+
+#[test]
+fn exchange_copies_only_new_ranges_in_one_rotation_and_rejects_stale_writes() {
+    let card = Card::new();
+    let mut target = card.load();
+    target.add(mark(4, None)).unwrap();
+    let mut source = Marks::load(&card.0.join("reader"), id()).unwrap();
+    let mut other_caption = mark(4, None);
+    other_caption.excerpt = "different page".into();
+    source.add(other_caption).unwrap();
+    source.add(mark(4, Some(9))).unwrap();
+    source.add(mark(1, None)).unwrap();
+    assert_eq!(target.additions_from(&source).unwrap(), 2);
+    assert!(!card.path().with_extension("bak").exists());
+    let mut stale = card.load();
+    assert_eq!(target.import_from(&source).unwrap(), 2);
+    let expected = [mark(1, None), mark(4, None), mark(4, Some(9))];
+    assert_eq!(card.load().entries(), expected);
+    assert_eq!(
+        stale.import_from(&source).unwrap_err().kind(),
+        ErrorKind::InvalidData
+    );
+    assert_eq!(target.import_from(&source).unwrap(), 0);
+    assert_eq!(
+        record::decode(id(), &fs::read(card.path().with_extension("bak")).unwrap()).unwrap(),
+        [mark(4, None)]
+    );
+    let wrong = Marks::load(&card.0, BookId::for_text("different")).unwrap();
+    assert_eq!(
+        target.import_from(&wrong).unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
+    for i in 0..MAX_MARKS - 1 {
+        source.add(mark(10 + i as u64, None)).unwrap();
+        if source.entries().len() == MAX_MARKS {
+            break;
+        }
+    }
+    target.add(mark(100, None)).unwrap();
+    let before = fs::read(card.path()).unwrap();
+    assert_eq!(
+        target.import_from(&source).unwrap_err().kind(),
+        ErrorKind::StorageFull
+    );
+    assert_eq!(fs::read(card.path()).unwrap(), before);
+    assert_eq!(card.load().entries(), target.entries());
+}
