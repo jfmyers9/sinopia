@@ -1,4 +1,5 @@
 use super::{
+    collections::{Collection, Collections},
     marks::{self, Mark, Marks},
     recent::Recent,
     search::Search,
@@ -39,6 +40,9 @@ pub struct Catalog {
     state: Option<PathBuf>,
     favourites: Marks,
     finished: Marks,
+    collections: Collections,
+    active_collection: Option<usize>,
+    pub continue_only: bool,
     pub favourites_only: bool,
     pub finished_only: bool,
     pub search: Search,
@@ -76,6 +80,12 @@ impl Catalog {
         };
         let favourites = load(Mark::Favourite, "favourites");
         let finished = load(Mark::Finished, "finished books");
+        let collections = state.as_deref().map_or_else(Collections::default, |dir| {
+            Collections::load(dir).unwrap_or_else(|err| {
+                message = Some(err.into());
+                Collections::default()
+            })
+        });
         Self {
             #[cfg(any(feature = "networking", target_os = "macos"))]
             root: root.clone(),
@@ -84,6 +94,9 @@ impl Catalog {
             state,
             favourites,
             finished,
+            collections,
+            active_collection: None,
+            continue_only: false,
             favourites_only: false,
             finished_only: false,
             search: Search::default(),
@@ -174,6 +187,19 @@ impl Catalog {
         &self.navigation
     }
 
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn set_page_size(&mut self, size: usize) {
+        let selected = self.navigation.selected().unwrap_or(0);
+        self.navigation = PagedSelection::new(
+            self.len(),
+            NonZeroUsize::new(size).unwrap_or(NonZeroUsize::MIN),
+        );
+        self.navigation.restore(self.len(), selected);
+    }
+
     pub fn focus_row(&mut self, row: usize) -> bool {
         let Some(index) = self.navigation.visible().nth(row) else {
             return false;
@@ -188,6 +214,121 @@ impl Catalog {
         self.recent.rank(book).is_some()
     }
 
+    pub fn can_continue(&self, book: &Book<PathBuf>) -> bool {
+        matches!(
+            book.availability,
+            Availability::Available | Availability::Unchecked
+        ) && self.is_recent(book)
+            && !self.is_finished(book)
+    }
+
+    pub fn toggle_continue(&mut self) {
+        self.continue_only = !self.continue_only;
+        self.refilter();
+    }
+
+    pub fn clear_filters(&mut self) {
+        self.active_collection = None;
+        self.continue_only = false;
+        self.favourites_only = false;
+        self.finished_only = false;
+        self.search = Search::default();
+        self.refilter();
+    }
+
+    pub fn collections(&self) -> &[Collection] {
+        self.collections.entries()
+    }
+
+    pub fn active_collection(&self) -> Option<usize> {
+        self.active_collection
+    }
+
+    pub fn set_collection(&mut self, index: Option<usize>) {
+        self.active_collection = index.filter(|&i| i < self.collections().len());
+        self.refilter();
+    }
+
+    pub fn in_collection(&self, index: usize, book: &Book<PathBuf>) -> bool {
+        let Some(collection) = self.collections().get(index) else {
+            return false;
+        };
+        book.id
+            .or_else(|| BookId::from_key(self.collections.key(self.hint(book))?))
+            .is_some_and(|id| collection.contains(id))
+    }
+
+    fn collection_member(&self, frame: &Frame) -> Result<(BookId, Option<String>), &'static str> {
+        let book = self.selected().ok_or("Select a book first")?;
+        marks::identity(book, frame).map_err(|_| "Cannot identify book. R to rescan")
+    }
+
+    fn remember_member(&mut self, hint: Option<String>) {
+        if let Some(hint) = hint
+            && let Some(book) = self.selected()
+        {
+            let path = book.locations[0].clone();
+            self.recent
+                .remember_text(&path, hint, self.folder.library().is_empty());
+        }
+        self.message = None;
+        self.moved = true;
+    }
+
+    pub fn create_collection(
+        &mut self,
+        name: &str,
+        add_selected: bool,
+        frame: &Frame,
+    ) -> Result<usize, &'static str> {
+        let member = add_selected
+            .then(|| self.collection_member(frame))
+            .transpose()?;
+        let index = self.collections.edit(self.state.as_deref(), |next| {
+            let index = next.create(name)?;
+            if let Some((id, hint)) = &member {
+                next.toggle(index, *id, hint.as_deref())?;
+            }
+            Ok(index)
+        })?;
+        self.remember_member(member.and_then(|(_, hint)| hint));
+        Ok(index)
+    }
+
+    pub fn rename_collection(&mut self, index: usize, name: &str) -> Result<(), &'static str> {
+        self.collections
+            .edit(self.state.as_deref(), |next| next.rename(index, name))?;
+        self.message = None;
+        Ok(())
+    }
+
+    pub fn delete_collection(&mut self, index: usize) -> Result<(), &'static str> {
+        self.collections
+            .edit(self.state.as_deref(), |next| next.delete(index))?;
+        self.message = None;
+        if let Some(active) = self.active_collection {
+            if active == index {
+                self.set_collection(None);
+            } else if active > index {
+                self.active_collection = Some(active - 1);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn toggle_collection(&mut self, index: usize, frame: &Frame) -> Result<bool, &'static str> {
+        let (id, hint) = self.collection_member(frame)?;
+        let path = self.selected().ok_or("Select a book first")?.locations[0].clone();
+        let added = self.collections.edit(self.state.as_deref(), |next| {
+            next.toggle(index, id, hint.as_deref())
+        })?;
+        self.remember_member(hint);
+        if self.active_collection == Some(index) {
+            self.refocus_after_removal(id, path);
+        }
+        Ok(added)
+    }
+
     // A stamp is a display hint only. Opening and toggling always use
     // the reader's actual BookId, including on a renamed text file.
     fn hint(&self, book: &Book<PathBuf>) -> Option<&str> {
@@ -200,6 +341,7 @@ impl Catalog {
         self.favourites
             .key(book.id, hint)
             .or_else(|| self.finished.key(book.id, hint))
+            .or_else(|| self.collections.key(hint))
     }
 
     pub fn is_favourite(&self, book: &Book<PathBuf>) -> bool {
@@ -213,6 +355,10 @@ impl Catalog {
     fn matches(&self, book: &Book<PathBuf>) -> bool {
         (!self.favourites_only || self.is_favourite(book))
             && (!self.finished_only || self.is_finished(book))
+            && (!self.continue_only || self.can_continue(book))
+            && self
+                .active_collection
+                .is_none_or(|i| self.in_collection(i, book))
             && (self.search.query().is_empty()
                 || book.locations.iter().any(|path| {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -260,7 +406,7 @@ impl Catalog {
             ),
             Mark::Finished => (
                 &mut self.finished,
-                self.finished_only,
+                self.finished_only || self.continue_only,
                 "Finished not saved. X to retry",
             ),
         };
@@ -276,13 +422,20 @@ impl Catalog {
         self.message = None;
         self.moved = true;
         if filtered {
-            // Removal selects the successor, or the preceding book at EOF.
-            self.filter_rows(None, self.navigation.selected().unwrap_or(0));
-            self.return_focus = self.rows.is_empty().then_some(Selection {
-                key: Some(id.to_string()),
-                path,
-            });
+            self.refocus_after_removal(id, path);
         }
+        if matches!(mark, Mark::Finished) && self.order == Order::Continue {
+            self.reorder(self.selection());
+        }
+    }
+
+    fn refocus_after_removal(&mut self, id: BookId, path: PathBuf) {
+        // Removal selects the successor, or the preceding book at EOF.
+        self.filter_rows(None, self.navigation.selected().unwrap_or(0));
+        self.return_focus = self.rows.is_empty().then_some(Selection {
+            key: Some(id.to_string()),
+            path,
+        });
     }
 
     fn reorder(&mut self, selection: Option<Selection>) {
@@ -297,9 +450,9 @@ impl Catalog {
         let mut rows: Vec<_> = (0..books.len())
             .filter(|&i| {
                 books[i].availability != Availability::Missing
-                    || !self
-                        .mark_key(&books[i])
-                        .is_some_and(|key| live_text.contains(key))
+                    || !books[i]
+                        .id
+                        .is_some_and(|id| live_text.contains(id.to_string().as_str()))
             })
             .collect();
         match self.order {
@@ -311,7 +464,11 @@ impl Catalog {
                 );
                 (
                     unavailable,
-                    self.recent.rank(book).unwrap_or(usize::MAX),
+                    if self.is_finished(book) {
+                        usize::MAX
+                    } else {
+                        self.recent.rank(book).unwrap_or(usize::MAX)
+                    },
                     book.title.to_lowercase(),
                 )
             }),
@@ -373,7 +530,9 @@ impl Catalog {
                 if let Some(preview) = self.folder.preview() {
                     self.recent.observe(
                         &preview.page(0, preview.len())[seen..],
-                        self.favourites.has_text() || self.finished.has_text(),
+                        self.favourites.has_text()
+                            || self.finished.has_text()
+                            || self.collections.has_text(),
                     );
                 }
                 // Previews append in discovery order. A rescan leaves the
@@ -395,7 +554,9 @@ impl Catalog {
                 let library = self.folder.library();
                 self.recent.observe(
                     library.page(0, library.len()),
-                    self.favourites.has_text() || self.finished.has_text(),
+                    self.favourites.has_text()
+                        || self.finished.has_text()
+                        || self.collections.has_text(),
                 );
                 self.recent.commit_scan();
             }
