@@ -471,6 +471,7 @@ struct DiagramLayout<'a> {
     start: usize,
     shift: usize,
     full: bool,
+    terminal: Option<usize>,
     count: usize,
 }
 
@@ -487,6 +488,7 @@ impl<'a> DiagramLayout<'a> {
             start,
             remaining,
             shift: 0,
+            terminal: w.done().then(|| w.end().saturating_sub(1)),
             full: start == 0 && w.done() && w.section.text() == "\n",
             count: 0,
         }
@@ -527,6 +529,7 @@ impl<'a> DiagramLayout<'a> {
         // Four adjacent images share a strip. The chapter list remains
         // available for additional raster references at the same offset.
         let count = n.min(4 - self.count);
+        let trailing = !self.full && Some(self.remaining[0].at) == self.terminal;
         if h > 0 && count > 0 {
             if let Some(dst) = page {
                 dst.figures
@@ -537,14 +540,14 @@ impl<'a> DiagramLayout<'a> {
                     let mut figure = figure.clone();
                     figure.bounds = (
                         m.left() + i * width,
-                        m.top() + line.top,
+                        m.top() + line.top + if trailing { ink + gap } else { 0 },
                         width.saturating_sub(2),
                         h,
                     );
                     dst.figures.push(figure);
                 }
             }
-            if !self.full {
+            if !self.full && !trailing {
                 self.shift += h + gap;
                 line.top += h + gap;
             }

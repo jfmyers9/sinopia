@@ -68,7 +68,7 @@ struct Layout {
 
 impl Illustration {
     pub fn new(bytes: &[u8], label: &str, scale_percent: u16) -> Result<Self, &'static str> {
-        let image = Raster::decode(bytes).ok_or("Cannot open this illustration")?;
+        let image = Raster::illustration(bytes).ok_or("Cannot open this illustration")?;
         let mut caption = String::new();
         caption
             .try_reserve_exact(512)

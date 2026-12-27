@@ -362,6 +362,8 @@ fn run() -> Result<()> {
     #[cfg(not(feature = "window"))]
     let fluid = false;
 
+    #[cfg(feature = "window")]
+    let diagrams = profile.is_none() && card.is_none() && budget.is_none();
     let (_profile_label, width, height, default_size, default_budget) = if fluid {
         #[cfg(feature = "window")]
         {
@@ -391,18 +393,23 @@ fn run() -> Result<()> {
     let mut store = output.is_none().then(progress::local_store).flatten();
     #[cfg(feature = "window")]
     let explicit_start = page.is_some() || chapter.is_some();
-    let export = |view: &dyn View, mut frame: Frame| -> Result<()> {
-        let Some(path) = &output else {
-            return Err("this build requires --output PATH (window feature disabled)".into());
+    let export =
+        |view: &dyn View, mut frame: Frame, _reader: Option<&TextReader<'_>>| -> Result<()> {
+            let Some(path) = &output else {
+                return Err("this build requires --output PATH (window feature disabled)".into());
+            };
+            view.render(&mut frame);
+            #[cfg(feature = "window")]
+            if let Some(reader) = _reader {
+                progress::draw_figures(reader, &mut frame);
+            }
+            if path.as_os_str() == "-" {
+                Pgm(io::stdout().lock()).present(&frame)?;
+            } else {
+                Pgm(File::create(path)?).present(&frame)?;
+            }
+            Ok(())
         };
-        view.render(&mut frame);
-        if path.as_os_str() == "-" {
-            Pgm(io::stdout().lock()).present(&frame)?;
-        } else {
-            Pgm(File::create(path)?).present(&frame)?;
-        }
-        Ok(())
-    };
     let Some(path) = book else {
         #[cfg(feature = "window")]
         if output.is_none() {
@@ -440,7 +447,7 @@ fn run() -> Result<()> {
             launcher.launch_session();
             return window::run(_profile_label, mode, &mut launcher, frame);
         }
-        return export(&card.unwrap_or_default(), frame);
+        return export(&card.unwrap_or_default(), frame, None);
     };
     let settings = output.is_none().then(typography::settings_dir).flatten();
     let typography = typography::Typography::load(&frame, default_size, types, settings.clone())?;
@@ -485,6 +492,12 @@ fn run() -> Result<()> {
     let reader = if epub {
         let publication = Publication::with_limits(FileReader::from(file.into_inner()), limits)
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        #[cfg(feature = "window")]
+        let publication = if diagrams {
+            publication.with_illustrations()
+        } else {
+            publication
+        };
         let publication = match local_cache(output.is_some()) {
             Some(cache) => publication.with_cache(cache),
             None => publication,
@@ -558,7 +571,7 @@ fn run() -> Result<()> {
         return window::run(_profile_label, mode, &mut launcher, frame);
     }
     seek_page(&mut reader, page.unwrap_or(1))?;
-    export(&reader, frame)
+    export(&reader, frame, Some(&reader))
 }
 
 fn main() -> ExitCode {

@@ -2,6 +2,7 @@
 //! the EPUB 2/3 declaration and checks archive integrity. Its source can
 //! cancel during extraction. After that one bounded raster runs to completion.
 //! Keep only the downsampled, opaque RGB pixels in the library cache.
+mod vector;
 use sinopia_core::Publication;
 use sinopia_device::x4_cover;
 use std::io::{self, Cursor};

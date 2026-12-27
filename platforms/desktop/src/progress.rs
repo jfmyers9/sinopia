@@ -1,5 +1,9 @@
 //! Desktop adapter for the shared reading session. Exports bypass this view.
 pub(crate) mod destination;
+pub(crate) fn draw_figures(reader: &sinopia_core::TextReader<'_>, frame: &mut Frame) {
+    figures::Previews::default().draw(reader, frame);
+}
+mod figures;
 mod illustration;
 mod journal;
 mod marks;
@@ -347,6 +351,7 @@ pub struct ReadingView<'a, S, F> {
     dictionary: Option<DictionaryChain>,
     overlay: DictionaryOverlay,
     toc: TocOverlay,
+    previews: figures::Previews,
     navigation: references::Navigation,
     #[cfg(any(target_os = "macos", test))]
     source_title: Option<String>,
@@ -385,6 +390,7 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             dictionary: None,
             overlay: DictionaryOverlay::default(),
             toc: TocOverlay::default(),
+            previews: Default::default(),
             navigation: Default::default(),
             #[cfg(any(target_os = "macos", test))]
             source_title: None,
@@ -975,6 +981,22 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         }
         if !self.menu_open()
             && let Gesture::Tap(x, y) = gesture
+            && let Some(result) =
+                figures::open(self.screen.reader(), x, y, self.screen.scale_percent())
+        {
+            return match result {
+                Ok(image) => {
+                    self.navigation.image = Some(image);
+                    self.overlay_changed(Change::Opened)
+                }
+                Err(message) => {
+                    self.tools.message = Some(message);
+                    Change::Redraw
+                }
+            };
+        }
+        if !self.menu_open()
+            && let Gesture::Tap(x, y) = gesture
             && let Some(index) = self.navigation.hit(self.screen.reader(), x, y)
         {
             return self.follow(index, false);
@@ -1191,6 +1213,10 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         {
             image.paint_color(frame, output, stride, viewport);
         } else if self.recovery.prompt.is_none() && (self.tools.open() || !self.menu_open()) {
+            if !self.menu_open() {
+                self.previews
+                    .paint_color(self.screen.reader(), frame, output, stride, viewport);
+            }
             self.tools.paint_color(
                 self.screen.reader(),
                 self.screen.scale_percent(),
@@ -1240,11 +1266,13 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             Ok(false) => {}
             Err(error) => eprintln!("sinopia: could not draw dictionary: {error}"),
         }
-        if !self.menu_open() && self.navigation.render_links(&self.screen, frame) {
-            return;
-        }
-        if let Err(error) = self.screen.render(frame, DEFAULT_FONT) {
+        if (self.menu_open() || !self.navigation.render_links(&self.screen, frame))
+            && let Err(error) = self.screen.render(frame, DEFAULT_FONT)
+        {
             eprintln!("sinopia: could not draw menu: {error}");
+        }
+        if !self.menu_open() {
+            self.previews.draw(self.screen.reader(), frame);
         }
         if let Some(panel) = &self.advanced {
             panel.draw(frame);

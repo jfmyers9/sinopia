@@ -229,6 +229,19 @@ impl Window {
                     figures.event(book, section.index, start, &event, d.flow.visible());
                 }
                 d.flow.styled(out, event, &book.styles, path)?;
+                // Whitespace before the following paragraph is delayed until
+                // its first visible text. Put figures after that separator.
+                #[cfg(feature = "illustrations")]
+                if let Some(figures) = &mut self.figures
+                    && figures.items.last().is_some_and(|f| f.at == start)
+                    && out.text.len() > start - self.base
+                {
+                    let emitted = &out.text[start - self.base..];
+                    let skip = emitted.len() - emitted.trim_start().len();
+                    for item in figures.items.iter_mut().rev().take_while(|f| f.at == start) {
+                        item.at += skip;
+                    }
+                }
                 #[cfg(feature = "references")]
                 if d.link
                     && let Some(links) = &mut section.links

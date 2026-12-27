@@ -65,6 +65,7 @@ impl<'a> Options<'a> {
             if expected.is_some_and(|id| id != publication.book_id()) {
                 return Err("the saved book has changed".into());
             }
+            let publication = publication.with_illustrations();
             let publication = match cache() {
                 Some(cache) => publication.with_cache(cache),
                 None => publication,
