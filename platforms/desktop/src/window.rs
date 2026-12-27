@@ -455,7 +455,27 @@ pub struct ReadingStatus {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoteEdit {
+    SelectAll,
+    #[cfg(target_os = "macos")]
+    SelectRange(usize, usize),
+    #[cfg(target_os = "macos")]
+    DeleteSelection,
+    Copy,
+    Cut,
+    Undo,
+    Redo,
+    Move {
+        key: NamedKey,
+        extend: bool,
+        word: bool,
+    },
+    DeleteWord(Input),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReaderAction {
+    EditNote(NoteEdit),
     Find,
     Match(Input),
     Bookmark,
@@ -836,6 +856,11 @@ pub(crate) fn handle_key_with_modifiers(
     frame: &Frame,
 ) -> Change {
     if view.search_focused() {
+        if view.reader_tools().title == Some("Edit Note")
+            && let Some(edit) = note_edit(key, modifiers)
+        {
+            return view.shortcut(Shortcut::Reader(ReaderAction::EditNote(edit)), frame);
+        }
         if *key == Key::Named(NamedKey::Paste) {
             return arboard::Clipboard::new()
                 .and_then(|mut clipboard| clipboard.get_text())
@@ -901,6 +926,40 @@ pub(crate) fn handle_key_with_modifiers(
     match key_command(key) {
         Some(command) => view.command(command, frame),
         None => Change::None,
+    }
+}
+
+fn note_edit(key: &Key, modifiers: ModifiersState) -> Option<NoteEdit> {
+    let command = modifiers.super_key() || (modifiers.control_key() && !modifiers.alt_key());
+    let extend = modifiers.shift_key();
+    let word = modifiers.alt_key() || (modifiers.control_key() && !cfg!(target_os = "macos"));
+    match key {
+        Key::Character(c) if command => Some(match c.as_str() {
+            "a" | "A" => NoteEdit::SelectAll,
+            "x" | "X" => NoteEdit::Cut,
+            "c" | "C" => NoteEdit::Copy,
+            "z" | "Z" if extend => NoteEdit::Redo,
+            "z" | "Z" => NoteEdit::Undo,
+            "y" | "Y" => NoteEdit::Redo,
+            _ => return None,
+        }),
+        Key::Named(NamedKey::Cut) => Some(NoteEdit::Cut),
+        Key::Named(NamedKey::Copy) => Some(NoteEdit::Copy),
+        Key::Named(NamedKey::Undo) => Some(NoteEdit::Undo),
+        Key::Named(NamedKey::Redo) => Some(NoteEdit::Redo),
+        Key::Named(NamedKey::Backspace) if word => Some(NoteEdit::DeleteWord(Input::Previous)),
+        Key::Named(NamedKey::Delete) if word => Some(NoteEdit::DeleteWord(Input::Next)),
+        Key::Named(
+            key @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Home | NamedKey::End),
+        ) => {
+            let key = match key {
+                NamedKey::ArrowLeft if modifiers.super_key() => NamedKey::Home,
+                NamedKey::ArrowRight if modifiers.super_key() => NamedKey::End,
+                key => *key,
+            };
+            Some(NoteEdit::Move { key, extend, word })
+        }
+        _ => None,
     }
 }
 
@@ -1431,7 +1490,13 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                 {
                     return mac.native.choose(focus as u32);
                 }
-                if searching {
+                if searching
+                    && self.view.reader_tools().title == Some("Edit Note")
+                    && let Some(edit) = note_edit(&event.logical_key, self.modifiers)
+                {
+                    self.view
+                        .shortcut(Shortcut::Reader(ReaderAction::EditNote(edit)), &self.frame)
+                } else if searching {
                     let Some(key) = editing_key(
                         event.logical_key,
                         event.text.map(Key::Character),
@@ -1458,7 +1523,8 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                     return;
                 }
                 if let WindowEvent::CursorMoved { position, .. } = event
-                    && !self.view.menu_open()
+                    && (!self.view.menu_open()
+                        || self.view.reader_tools().title == Some("Edit Note"))
                     && let Some(to) = screen
                         .presented
                         .and_then(|port| port.point(&self.frame, position))

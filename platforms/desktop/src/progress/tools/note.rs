@@ -2,7 +2,9 @@
 //! dismissing it, so a write failure leaves the note available for editing.
 use super::{Change, EventSink, Frame, Gesture, Key, NamedKey, Panel, ReadingView, Tools};
 use crate::notebook::{Color, Entry, MAX_NOTE_BYTES};
-use crate::window::WindowView;
+use crate::window::{NoteEdit, WindowView};
+mod edit;
+mod field;
 use sinopia_core::controls::labels::draw;
 use sinopia_fonts::{SANS, SERIF};
 use std::fmt::Display;
@@ -14,10 +16,16 @@ pub(super) const COLORS: [Color; 4] = [Color::Yellow, Color::Green, Color::Blue,
 pub(super) struct Draft {
     index: Option<usize>,
     row: Entry,
-    cursor: usize,
+    editor: edit::Editor,
 }
 
 impl Tools {
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn note_draft(&self) -> Option<(&Entry, std::ops::Range<usize>)> {
+        let draft = self.note.as_ref()?;
+        Some((&draft.row, draft.range()))
+    }
+
     pub(crate) fn note_open(&self) -> bool {
         self.note.is_some()
     }
@@ -71,11 +79,7 @@ impl<S: crate::progress::DesktopStore<Error: Display>, F: EventSink> ReadingView
             Err(message) => return self.feedback(message),
         };
         self.tools.message = None;
-        self.tools.note = Some(Draft {
-            index,
-            cursor: row.note.len(),
-            row,
-        });
+        self.tools.note = Some(Draft::new(index, row));
         if from_list {
             Change::Redraw
         } else {
@@ -106,65 +110,55 @@ impl<S: crate::progress::DesktopStore<Error: Display>, F: EventSink> ReadingView
         }
     }
 
+    pub(super) fn note_edit(&mut self, edit: NoteEdit) -> Change {
+        let Some(draft) = self.tools.note.as_mut() else {
+            return Change::None;
+        };
+        self.tools.message = draft.apply(edit, super::copy).err();
+        Change::Redraw
+    }
+
     pub(super) fn note_input(&mut self, key: &Key) -> Change {
         let Some(draft) = self.tools.note.as_mut() else {
             return Change::None;
         };
-        self.tools.message = None;
-        let text = &mut draft.row.note;
-        let at = draft.cursor;
-        let previous = text[..at].char_indices().next_back().map_or(0, |(i, _)| i);
-        let next = text[at..]
-            .chars()
-            .next()
-            .map_or(at, |ch| at + ch.len_utf8());
-        match key {
+        self.tools.message = match key {
             Key::Named(NamedKey::Escape) => return self.finish_note(false),
             Key::Named(NamedKey::Enter) => return self.finish_note(true),
-            Key::Named(NamedKey::Tab) => draft.row.shared = !draft.row.shared,
+            Key::Named(NamedKey::Tab) => draft.toggle_share(),
             Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => {
-                let i = COLORS
-                    .iter()
-                    .position(|&c| c == draft.row.color)
-                    .unwrap_or_default();
-                draft.row.color = COLORS[(i + if *key == Key::Named(NamedKey::ArrowUp) {
-                    3
-                } else {
-                    1
-                }) % 4];
+                draft.cycle_color(*key == Key::Named(NamedKey::ArrowUp))
             }
-            Key::Named(NamedKey::ArrowLeft) => draft.cursor = previous,
-            Key::Named(NamedKey::ArrowRight) => draft.cursor = next,
-            Key::Named(NamedKey::Home) => draft.cursor = 0,
-            Key::Named(NamedKey::End) => draft.cursor = text.len(),
-            Key::Named(NamedKey::Delete) => {
-                text.drain(at..next);
-            }
-            Key::Named(NamedKey::Backspace) => {
-                text.drain(previous..at);
-                draft.cursor = previous;
-            }
-            Key::Named(NamedKey::Clear) => {
-                text.clear();
-                draft.cursor = 0;
-            }
-            Key::Character(_) | Key::Named(NamedKey::Space) => {
-                let input = if let Key::Character(value) = key {
-                    value.as_str()
-                } else {
-                    " "
-                };
-                if input.len() > MAX_NOTE_BYTES - text.len() || input.contains('\0') {
-                    return self.feedback("Note limit is 4,096 bytes.");
-                }
-                if text.try_reserve(input.len()).is_err() {
-                    return self.feedback("Not enough memory.");
-                }
-                text.insert_str(at, input);
-                draft.cursor += input.len();
-            }
+            Key::Named(
+                key @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Home | NamedKey::End),
+            ) => draft.apply(
+                NoteEdit::Move {
+                    key: *key,
+                    extend: false,
+                    word: false,
+                },
+                super::copy,
+            ),
+            Key::Named(NamedKey::Delete) => draft.delete(false, false),
+            Key::Named(NamedKey::Backspace) => draft.delete(true, false),
+            Key::Named(NamedKey::Clear) => draft.clear(),
+            Key::Named(NamedKey::Space) => draft.insert(" "),
+            Key::Character(value) => draft.insert(value),
             _ => return Change::None,
         }
+        .err();
+        Change::Redraw
+    }
+
+    pub(super) fn note_drag(&mut self, from: (u16, u16), to: (u16, u16), frame: &Frame) -> Change {
+        let Some(draft) = self.tools.note.as_mut() else {
+            return Change::None;
+        };
+        let u = unit(frame, self.screen.scale_percent());
+        if !draft.select_points(from, to, frame, u) {
+            return Change::None;
+        }
+        self.tools.message = None;
         Change::Redraw
     }
 
@@ -184,14 +178,15 @@ impl<S: crate::progress::DesktopStore<Error: Display>, F: EventSink> ReadingView
         if y >= bottom - 3 * u {
             return self.finish_note(x >= frame.width() / 2);
         }
-        if y >= bottom - 6 * u {
-            draft.row.shared = !draft.row.shared;
+        self.tools.message = if y >= bottom - 6 * u {
+            draft.toggle_share().err()
         } else if y >= bottom - 9 * u {
-            draft.row.color = COLORS[(x * 4 / frame.width()).min(3)];
+            draft
+                .set_color(COLORS[(x * 4 / frame.width()).min(3)])
+                .err()
         } else {
-            return Change::None;
-        }
-        self.tools.message = None;
+            return self.note_drag((x as u16, y as u16), (x as u16, y as u16), frame);
+        };
         Change::Redraw
     }
 }
@@ -249,36 +244,7 @@ impl Draft {
         );
         let last = h - 10 * u;
         super::list::fill(frame, u / 2, 10 * u + u / 2, last - 10 * u - u / 2, 239);
-        let mut display = self.row.note.clone();
-        display.insert(self.cursor, '│');
-        if self.row.note.is_empty() {
-            display.push_str("  Write a note…");
-        }
-        let mut text = &display[..];
-        // Keep the caret in view. Lay out only the bounded draft.
-        let size = 5 * u / 4;
-        let lines = ((last - 11 * u) / (3 * u / 2)).max(1);
-        let mut starts = Vec::new();
-        let mut offset = 0;
-        while offset <= self.cursor {
-            starts.push(offset);
-            let len =
-                sinopia_core::controls::labels::measure(SANS, &display[offset..], size, edge - u);
-            if len == 0 {
-                break;
-            }
-            offset += len;
-        }
-        if starts.len() > lines {
-            text = &display[starts[starts.len() - lines]..];
-        }
-        for i in 0..lines {
-            let len = draw(frame, SANS, text, u, 11 * u + i * (3 * u / 2), size, edge);
-            text = &text[len..];
-            if text.is_empty() {
-                break;
-            }
-        }
+        self.draw_field(frame, u);
         let choice = format!("Color    ↑ ↓     ·     {}", self.row.color.label());
         draw(frame, SANS, &choice, u, last, u, edge);
         for (i, color) in COLORS.iter().enumerate() {
