@@ -116,7 +116,10 @@ fn upload(
         std::thread::sleep(Duration::from_micros(200));
     }
     let output = cmd.wait_with_output().unwrap();
-    assert_eq!(screen.0, before + 1, "only repaint the result");
+    assert!(
+        (1..=3).contains(&(screen.0 - before)),
+        "bounded transfer updates"
+    );
     assert!(!host.armed && !reader.loading());
     assert!(host.replies >= 4);
     assert_eq!(host.opens, host.closes);
@@ -124,7 +127,7 @@ fn upload(
 }
 
 #[test]
-fn cli_to_card_then_cold_resume_and_select_new_font() {
+fn cli_to_card_preview_apply_and_cold_resume() {
     let tmp = tempfile::tempdir().unwrap();
     let card = tmp.path().join("card");
     fs::create_dir(&card).unwrap();
@@ -170,7 +173,7 @@ fn cli_to_card_then_cold_resume_and_select_new_font() {
     let defaults = [Input::Home, tap(350, 650), tap(240, 126)];
     replay(&mut reader, &mut panel, &mut host, &defaults);
     assert_eq!(host.opens, 0);
-    replay(&mut reader, &mut panel, &mut host, &[tap(240, 628)]);
+    replay(&mut reader, &mut panel, &mut host, &[tap(240, 672)]);
     let output = upload(&mut reader, &mut panel, &mut host, &port, &font);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(host.replies, bytes.len().div_ceil(512) + 3);
@@ -179,7 +182,9 @@ fn cli_to_card_then_cold_resume_and_select_new_font() {
         bytes
     );
     assert_eq!(reader.app().session().displayed(), Some(position));
-    assert!(reader.step(&mut panel, tap(240, 544), &mut host).unwrap());
+    replay(&mut reader, &mut panel, &mut host, &[tap(240, 544)]);
+    assert_eq!(reader.app().session().screen().settings().font, 2);
+    assert!(reader.step(&mut panel, Input::Sleep, &mut host).unwrap());
     drop(reader);
     // Fresh boot catalog. Simulate cleared RAM without sharing a boot cache.
     let reboot = tmp.path().join("reboot");
@@ -187,19 +192,6 @@ fn cli_to_card_then_cold_resume_and_select_new_font() {
     let mut reader = Reader::open(&reboot, &mut host).unwrap();
     reader.start(&mut panel).unwrap();
     assert_eq!(reader.app().session().displayed(), Some(position));
-    replay(&mut reader, &mut panel, &mut host, &defaults);
-    replay(
-        &mut reader,
-        &mut panel,
-        &mut host,
-        &[
-            tap(370, 352),
-            tap(370, 352),
-            tap(240, 496),
-            Input::Home,
-            tap(240, 432),
-        ],
-    );
     let session = reader.app().session();
     assert!(reader.reading());
     assert_eq!(session.screen().settings().font, 2);
@@ -209,7 +201,7 @@ fn cli_to_card_then_cold_resume_and_select_new_font() {
 
     // Re-arm explicitly. Renaming the same content must not use a second slot.
     replay(&mut reader, &mut panel, &mut host, &defaults);
-    replay(&mut reader, &mut panel, &mut host, &[tap(240, 628)]);
+    replay(&mut reader, &mut panel, &mut host, &[tap(240, 672)]);
     let alias = tmp.path().join("Copy.ttf");
     fs::rename(font, &alias).unwrap();
     let output = upload(&mut reader, &mut panel, &mut host, &port, &alias);

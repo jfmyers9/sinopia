@@ -61,7 +61,8 @@ int sinopia_ml_close(void *ctx) {
 }
 
 void *sinopia_ml_open(const char *host) {
-    if (quarantine || !host || !*host || strlen(host) >= sizeof(selection.query)) return NULL;
+    // Empty query is enrollment only. select_peer rejects every peer.
+    if (quarantine || !host || strlen(host) >= sizeof(selection.query)) return NULL;
     session_t *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
     memset(&selection, 0, sizeof(selection));

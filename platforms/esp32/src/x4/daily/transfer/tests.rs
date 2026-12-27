@@ -13,7 +13,11 @@ fn frame() -> Frame {
 }
 
 fn tap(y: u16) -> Event {
-    Event::Touch(Gesture::Tap(240, y))
+    Event::Touch(match y {
+        320 => Gesture::Tap(355, 364),
+        624 => Gesture::Tap(125, 364),
+        _ => Gesture::Tap(240, y),
+    })
 }
 
 fn show(menu: &mut Menu, frame: &mut Frame) {
@@ -55,13 +59,21 @@ fn touch_and_keys_agree_on_both_directions_and_first_upload() {
             (Missing, 624, 1, upload),
         ] {
             for keys in [false, true] {
-                let mut menu =
-                    Menu::new(result, upload).with_passages("The river", Some("The mountain"));
+                let mut menu = Menu::new(result, upload);
                 show(&mut menu, &mut frame);
-                assert_eq!(frame.gray_at(30, y as usize), 255);
+                assert_eq!(
+                    frame.gray_at(
+                        if y == 320 { 256 } else { 30 },
+                        if result == Missing { 364 } else { 300 }
+                    ),
+                    255
+                );
                 if result == Missing {
-                    assert!(menu.server.is_empty());
-                    assert_eq!(menu.input(&frame, tap(320)), Action::None);
+                    assert!(menu.server.is_none());
+                    assert_eq!(
+                        menu.input(&frame, Event::Touch(Gesture::Tap(355, 295))),
+                        Action::None
+                    );
                 }
                 if keys {
                     for _ in 0..steps {
@@ -69,7 +81,13 @@ fn touch_and_keys_agree_on_both_directions_and_first_upload() {
                         assert_eq!(menu.input(&frame, SELECT), Action::None);
                         show(&mut menu, &mut frame);
                     }
-                    assert_eq!(frame.gray_at(30, y as usize), 0);
+                    assert_eq!(
+                        frame.gray_at(
+                            if y == 320 { 256 } else { 30 },
+                            if result == Missing { 364 } else { 300 }
+                        ),
+                        0
+                    );
                     if expected != Restore {
                         assert_eq!(menu.input(&frame, NEXT), Action::None);
                     }
@@ -108,7 +126,10 @@ fn choices_do_not_overlap_confirmation_and_body_text_is_inert() {
         {
             assert!(!Target::Confirm.contains(240, y));
         } else {
-            assert_eq!(menu.input(&frame, tap(y)), Action::None);
+            assert_eq!(
+                menu.input(&frame, Event::Touch(Gesture::Tap(240, y))),
+                Action::None
+            );
         }
     }
     assert_eq!(menu.input(&frame, tap(624)), Action::Redraw);
@@ -174,36 +195,30 @@ fn failed_draw_or_ineligible_review_cannot_authorize_a_transfer() {
 }
 
 #[test]
-fn bounded_excerpts_are_sanitized_and_only_the_chosen_passage_is_confirmed() {
-    assert_eq!(excerpt(" \r\nÀ la\t\u{202e}mer\u{2069}\0 "), "À la mer");
-    assert!(excerpt("\n\t\u{202d}\u{feff}").is_empty());
-    let long = alloc::format!("{}{}", "é".repeat(95), "字".repeat(10_000));
-    assert_eq!(excerpt(&long), alloc::format!("{}…", "é".repeat(95)));
+fn chapters_are_shown_only_when_percentages_tie() {
     let mut frame = frame();
-    let mut pixels = |reader: &str, server: Option<&str>, select| {
-        let mut menu = Menu::new(Behind, Publish).with_passages(reader, server);
+    let mut pixels = |percent, chapter| {
+        let mut menu = Menu::new(Ahead, Publish);
+        menu.reader = Some(Point {
+            percent: 40,
+            chapter: 3,
+        });
+        menu.server = Some(Point { percent, chapter });
         show(&mut menu, &mut frame);
         let before = crate::checksum(&frame);
-        assert_eq!(menu.input(&frame, tap(select)), Action::Redraw);
+        assert_eq!(menu.input(&frame, tap(320)), Action::Redraw);
         show(&mut menu, &mut frame);
         (before, crate::checksum(&frame))
     };
-    let a = pixels("Voilà", Some("Simón"), 320);
-    let b = pixels("", Some("Simón"), 320);
-    assert_ne!(a.0, b.0);
-    assert_eq!(a.1, b.1);
-    let c = pixels(&long, Some("Château"), 624);
-    let d = pixels(&long, None, 624);
-    assert_ne!(c.0, d.0);
-    assert_eq!(c.1, d.1);
-    assert_ne!(d, pixels("", None, 624));
+    assert_eq!(pixels(41, 4), pixels(41, 5));
+    assert_ne!(pixels(40, 4), pixels(40, 5));
 }
 
 #[test]
 fn confirmation_shows_direction_without_a_provider_or_time_prompt() {
     let mut frame = frame();
     let mut prompt = |outcome, upload, y| {
-        let mut menu = Menu::new(outcome, upload).with_passages("Reader text", Some("Server text"));
+        let mut menu = Menu::new(outcome, upload);
         show(&mut menu, &mut frame);
         assert_eq!(menu.input(&frame, tap(y)), Action::Redraw);
         show(&mut menu, &mut frame);

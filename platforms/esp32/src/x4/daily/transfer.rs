@@ -2,8 +2,8 @@
 //! the exact review and must recheck both saves before acting on Confirm.
 use super::review::screen::{Screen, Target, portrait};
 use super::{Button, Event, Frame, Gesture, Outcome, Result, Transfer};
-use alloc::string::String;
-use sinopia_core::Input;
+use alloc::format;
+use sinopia_core::{Input, ReadingPosition, TextReader, controls::bookshelf::Labels};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(super) enum Action {
@@ -23,43 +23,36 @@ enum Stage {
 pub(super) struct Menu {
     result: Outcome,
     upload: Transfer,
-    reader: String,
-    server: String,
+    reader: Option<Point>,
+    server: Option<Point>,
     stage: Stage,
     focus: usize,
     presented: bool,
 }
 
-// Limit the input scan as well as the retained bytes. Drop directional
-// overrides and collapse separators so book text cannot add UI lines.
-fn excerpt(source: &str) -> String {
-    const LIMIT: usize = 192;
-    let mut text = String::new();
-    if source.is_empty() || text.try_reserve_exact(LIMIT + '…'.len_utf8()).is_err() {
-        return text;
-    }
-    let mut gap = false;
-    for (at, ch) in source.char_indices() {
-        if at + ch.len_utf8() > LIMIT {
-            if !text.is_empty() {
-                text.push('…');
-            }
-            break;
-        }
-        if ch.is_whitespace() {
-            gap = !text.is_empty();
-        } else if !ch.is_control()
-            && !matches!(ch, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' |
-                '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-        {
-            if gap {
-                text.push(' ');
-            }
-            gap = false;
-            text.push(ch);
-        }
-    }
-    text
+#[derive(Clone, Copy)]
+struct Point {
+    percent: u8,
+    chapter: u32,
+}
+
+/// Estimate both page starts on the same scale, using only the in-memory
+/// spine. No chapter decompression, excerpt allocation or network access.
+/// Rounding never decides direction or authorizes a transfer.
+fn point(reader: &TextReader<'_>, position: ReadingPosition) -> Option<Point> {
+    let chapter = position.chapter?;
+    let spine = reader.publication()?.spine();
+    let here = spine.get(chapter as usize)?;
+    let total = spine
+        .iter()
+        .try_fold(0u64, |n, s| n.checked_add(s.expanded()))?;
+    let before: u64 = spine[..chapter as usize].iter().map(|s| s.expanded()).sum();
+    let at = before + position.byte_offset.min(here.expanded());
+    let percent = at.checked_mul(1000)?.checked_div(total)?;
+    Some(Point {
+        percent: ((percent + 5) / 10).min(99) as u8,
+        chapter: chapter + 1,
+    })
 }
 
 impl Menu {
@@ -67,19 +60,23 @@ impl Menu {
         Self {
             result,
             upload,
-            reader: String::new(),
-            server: String::new(),
+            reader: None,
+            server: None,
             stage: Stage::Compare,
             focus: 0,
             presented: false,
         }
     }
 
-    pub(super) fn with_passages(mut self, reader: &str, server: Option<&str>) -> Self {
-        self.presented = false;
-        self.reader = excerpt(reader);
+    pub(super) fn with_positions(
+        mut self,
+        book: &TextReader<'_>,
+        reader: Option<ReadingPosition>,
+        server: Option<ReadingPosition>,
+    ) -> Self {
+        self.reader = reader.and_then(|p| point(book, p));
         if self.result != Outcome::Missing {
-            self.server = excerpt(server.unwrap_or_default());
+            self.server = server.and_then(|p| point(book, p));
         }
         self
     }
@@ -93,87 +90,160 @@ impl Menu {
                 (Outcome::Ahead | Outcome::Behind, Transfer::Publish | Transfer::SetNow) => {
                     &[Cancel, Server, Reader]
                 }
-                (Outcome::Missing, Transfer::Publish | Transfer::SetNow) => &[Cancel, Reader],
+                (Outcome::Missing, Transfer::Publish | Transfer::SetNow) => &[Cancel, First],
                 _ => &[Cancel],
             },
         }
     }
 
+    fn positions(&self, page: &mut Screen<'_>, selected: Option<Target>) -> Result<()> {
+        let font = Labels::new(sinopia_fonts::SANS)?;
+        let numbers = Labels::new(crate::x4::UI_FONT)?;
+        let tied = matches!((self.reader,self.server), (Some(a),Some(b)) if a.percent==b.percent);
+        let confirming = selected.is_none();
+        let restore = matches!(self.stage, Stage::Confirm(Transfer::Restore));
+        let forward = (self.result == Outcome::Ahead) == restore;
+        for (target, position) in [(Target::Reader, self.reader), (Target::Server, self.server)] {
+            let (l, r) = target.choice().unwrap();
+            let first = target == Target::Reader;
+            if self.result == Outcome::Missing {
+                if !first {
+                    continue;
+                }
+                let value = position.map(|p| format!("{}%", p.percent));
+                numbers.line(
+                    page.frame,
+                    68.,
+                    value.as_deref().unwrap_or("—"),
+                    24..456,
+                    202,
+                    true,
+                );
+                if confirming {
+                    continue;
+                }
+                // The first upload is a single choice centered over both columns.
+                page.button(
+                    Target::First,
+                    "Save to server",
+                    selected == Some(Target::First),
+                )?;
+                continue;
+            }
+            if confirming {
+                let label = if !tied {
+                    if first { "From" } else { "To" }
+                } else if first == forward {
+                    "Earlier"
+                } else {
+                    "Later"
+                };
+                font.line(page.frame, 30., label, l..r, 147, true);
+            }
+            let p = if confirming && !restore {
+                if first { self.server } else { self.reader }
+            } else {
+                position
+            };
+            let value = p.map(|p| format!("{}%", p.percent));
+            let y = if confirming {
+                210
+            } else if tied {
+                323
+            } else {
+                337
+            };
+            numbers.line(
+                page.frame,
+                68.,
+                value.as_deref().unwrap_or("—"),
+                l..r,
+                y,
+                true,
+            );
+            if let Some(p) = p
+                && tied
+            {
+                font.line(
+                    page.frame,
+                    23.,
+                    &format!("Ch. {}", p.chapter),
+                    l..r,
+                    y + 47,
+                    true,
+                );
+            }
+            if confirming {
+                continue;
+            }
+            for x in [l, r - 2] {
+                page.bar(x, 276, 2, 176);
+            }
+            for y in [276, 450] {
+                page.bar(l, y, r - l, 2);
+            }
+            font.line(
+                page.frame,
+                32.,
+                if first { "Use reader" } else { "Use server" },
+                l + 4..r - 4,
+                411,
+                true,
+            );
+            if selected == Some(target) {
+                for row in page.frame.rows_mut().skip(276).take(176) {
+                    for x in l..r {
+                        row[x / 8] ^= 0x80 >> (x % 8);
+                    }
+                }
+            }
+        }
+        if confirming && self.result != Outcome::Missing {
+            page.bar(225, 209, 30, 3);
+            for i in 0..12 {
+                page.bar(253 - i, 209 + i, 3, 3);
+                page.bar(253 - i, 209 - i, 3, 3);
+            }
+        }
+        Ok(())
+    }
+
     fn compare(&self, frame: &mut Frame) -> Result<()> {
-        let title = if self.result == Outcome::Missing {
-            "KOReader Sync"
-        } else {
-            "Choose a position"
+        let title = match self.result {
+            Outcome::Missing => "No server save",
+            Outcome::Ahead => "Server is ahead",
+            Outcome::Behind => "Reader is ahead",
+            _ => "KOReader Sync",
         };
         let mut page = Screen::new(frame, title)?;
         let selected = self.targets()[self.focus];
         if self.targets().len() == 1 {
             page.center(320, 28, "Check progress again.")?;
         } else {
-            if self.result == Outcome::Missing {
-                page.center(186, 31, "No server position yet")?;
-                page.center(244, 24, "Save this reader’s position to sync")?;
-                page.center(278, 24, "this book with other devices.")?;
-            } else {
-                let server = if self.result == Outcome::Ahead {
-                    "The server is ahead"
-                } else {
-                    "Server"
-                };
-                page.center(126, 30, server)?;
-                page.passage(211, &self.server)?;
-                page.button(
-                    Target::Server,
-                    "Use server position",
-                    selected == Target::Server,
-                )?;
-            }
-            page.rule(388);
-            let reader = if self.result == Outcome::Behind {
-                "This reader is ahead"
-            } else {
-                "This reader"
-            };
-            page.center(434, 30, reader)?;
-            page.passage(516, &self.reader)?;
-            page.button(
-                Target::Reader,
-                "Use reader position",
-                selected == Target::Reader,
-            )?;
+            self.positions(&mut page, Some(selected))?;
         }
         page.button(Target::Cancel, "Cancel", selected == Target::Cancel)
     }
 
     fn confirm(&self, frame: &mut Frame, action: Transfer) -> Result<()> {
         let restore = action == Transfer::Restore;
-        let (title, source) = if restore {
-            ("Use server position?", &self.server)
-        } else {
-            ("Use reader position?", &self.reader)
-        };
+        let mut page = Screen::new(
+            frame,
+            if restore {
+                "Update reader?"
+            } else {
+                "Update server?"
+            },
+        )?;
+        self.positions(&mut page, None)?;
         let (effect, button) = match (restore, self.result) {
-            (true, Outcome::Behind) => ("This reader will move back.", "Replace reader position"),
-            (true, _) => ("This reader will move forward.", "Replace reader position"),
-            (false, Outcome::Missing) => ("Create a new server save.", "Save to server"),
-            (false, Outcome::Ahead) => {
-                ("The server save will move back.", "Replace server position")
-            }
-            (false, _) => (
-                "The server save will move forward.",
-                "Replace server position",
-            ),
+            (true, Outcome::Behind) => ("Move this reader back.", "Update reader"),
+            (true, _) => ("Move this reader forward.", "Update reader"),
+            (false, Outcome::Missing) => ("Create a server save.", "Save to server"),
+            (false, Outcome::Ahead) => ("Move the server save back.", "Update server"),
+            (false, _) => ("Move the server save forward.", "Update server"),
         };
-        let mut page = Screen::new(frame, title)?;
-        page.passage(191, source)?;
-        page.rule(300);
-        page.center(358, 26, effect)?;
-        let detail = if restore {
-            "The server position will stay the same."
-        } else {
-            "Your position here will stay the same."
-        };
-        page.center(418, 23, detail)?;
+        page.center(364, 27, effect)?;
         page.button(Target::Confirm, button, self.focus == 1)?;
         page.button(Target::Cancel, "Cancel", self.focus == 0)
     }
@@ -237,8 +307,8 @@ impl Menu {
                 self.stage = Stage::Done;
                 Action::Confirm(action)
             }
-            (Stage::Compare, Target::Reader | Target::Server) => {
-                self.stage = Stage::Confirm(if target == Target::Reader {
+            (Stage::Compare, Target::Reader | Target::Server | Target::First) => {
+                self.stage = Stage::Confirm(if target != Target::Server {
                     self.upload
                 } else {
                     Transfer::Restore

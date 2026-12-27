@@ -794,6 +794,15 @@ impl<'a> TextReader<'a> {
         place
     }
 
+    /// Bottom of the rendered line containing a page-relative byte. The
+    /// definition panel uses this to leave the selected word visible.
+    pub(crate) fn page_line_bottom(&self, byte: usize) -> Option<usize> {
+        let (start, lines) = self.visible_lines();
+        let absolute = start.checked_add(byte)?;
+        let line = lines.get(lines.partition_point(|line| line.end <= absolute))?;
+        Some(self.metrics.top() + line.top + self.metrics.typeface(line.heading).height() as usize)
+    }
+
     /// Page-relative UTF-8 byte under a pixel. Use the rendered line box
     /// and glyph advances, so spaces between lines and after text miss.
     pub fn page_byte_at(&self, x: u16, y: u16) -> Option<usize> {
@@ -1040,6 +1049,16 @@ impl<'a> TextReader<'a> {
             Source::Plain(_) => 0,
             Source::Stream(book, _) => book.spine().len(),
             Source::Epub(book) => book.chapters().len(),
+        }
+    }
+
+    /// Outermost named group in a streamed EPUB's nested XHTML navigation.
+    /// The identifier distinguishes adjacent groups with identical titles.
+    /// Flat navigation, plain text and eager chapters return None.
+    pub fn chapter_part(&self, index: usize) -> Option<(usize, &str)> {
+        match &self.source {
+            Source::Stream(book, _) => book.part(index),
+            _ => None,
         }
     }
 

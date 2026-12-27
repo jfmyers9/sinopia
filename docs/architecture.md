@@ -244,7 +244,7 @@ the existing global or per-book preferences. Older preferences use Serif
 and the original narrow margins. Layout changes keep the normalized
 source byte even when the new page begins before it.
 
-The [X4 USB installer](usb.md) runs only inside Reading defaults. The
+The [X4 USB installer](usb.md) starts from Device & USB or Reading defaults. The
 desktop and device share filename, size, table and checksum checks in
 `sinopia_storage::font_file`. Each uses the reader parser too. The board
 owns USB Serial/JTAG and the reader retains exclusive card access. Each
@@ -258,8 +258,11 @@ entries and reads up to 2 MiB of existing fonts to detect duplicates.
 The device writes a new temporary file, syncs it, compares its contents
 using a 1 KiB buffer and publishes it under a free name in the same
 directory. The font scan ignores leftover TMP files.
-The catalog borrows immutable bytes for a whole boot. Sleep and wake
-rebuild it so a transfer cannot invalidate a live reader's font.
+The catalog borrows immutable bytes for a whole boot. A successful
+transfer moves the upload buffer into a new immutable slot. Existing
+slots keep their indices until restart. Face IDs survive a new sort order.
+The boot catalog still admits at most four files and 2 MiB total. If it
+cannot admit the new face, the reader offers sleep and wake to reload.
 
 `TextStyle` sets the em size, margin and interline gap in panel pixels.
 The font's ascent and descent determine the line box. Both wrapping and
@@ -839,6 +842,12 @@ and order once per session. Only an acknowledged change writes
 invalid primary record falls back to its backup, then list in card order.
 The record contains neither filenames nor collection membership.
 
+The optional UTC calendar rotates 64 checked daily records. A day is
+recorded only with a plausible device clock. Opening Week or Month reads
+at most 31 slots. Books holds a three-title window and advances the
+all-books history by 16 directory entries per request. Back drops the
+scan. Legacy per-title totals remain usable without dates.
+
 Shared layout works in normalized text bytes. The X4 editor saves
 independent margins, indent, spacing, weight and hyphenation in a
 versioned record and accepts the older defaults. The [selection code](../crates/sinopia-core/src/selection.rs)
@@ -890,6 +899,12 @@ compares the open file against the returned passage without applying it.
 The board keeps polling input and cancels and joins outstanding work
 before leaving the review or unmounting the card. Ordinary opens, turns
 and wakes never start the radio. The offline build omits the transport.
+
+The same exclusive worker checks settings independently of a book.
+An OPDS test parses only the root feed. A KOReader account test accepts
+only the configured service's canonical login GET and returns the form.
+Standalone Tailscale sign-in uses an empty peer selector, stops at the
+authenticated map and releases the station. It never opens service TLS.
 
 The same exclusive worker runs catalog requests. `sinopia-reader/opds`
 uses the no-std XML tokenizer already used for EPUBs to limit Atom
@@ -1113,3 +1128,10 @@ implementations.
 The desktop profiles use the published [Waveshare ESP32-S3-ePaper-3.97 dimensions](https://www.waveshare.com/product/esp32-s3-epaper-3.97.htm)
 and reference [Paperwhite dimensions](https://github.com/dmellok/eink-screens).
 Treat these as simulator defaults until each adapter reports its actual panel.
+
+### X4 approval screen
+
+The ESP32 SD reader uses the optional no-std `qrcodegen-no-heap` encoder
+for validated Tailscale approval links. Version 6 bounds encoding at two
+212-byte work buffers. The panel adapter draws modules into the existing
+frame. No link is sent to a QR service, logged or saved.

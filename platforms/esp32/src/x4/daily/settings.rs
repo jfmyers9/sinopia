@@ -2,10 +2,9 @@
 //! owns the light, battery, sleep sequence and the retained reading frame.
 use crate::{waveshare::Button, x4::Event};
 use sinopia_core::{
-    Frame, Input,
+    Input,
     touch::{Direction, Gesture},
 };
-use std::io;
 
 mod draw;
 pub(super) use draw::sleeping;
@@ -18,7 +17,6 @@ pub(super) enum Action {
     Redraw,
     Light(u8, u8),
     Close,
-    Sleep,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,6 +24,7 @@ pub(super) struct Settings {
     levels: [u8; 2],
     focus: usize,
     adjusting: bool,
+    restore: u8,
 }
 
 // Drawing and tap targets share the same portrait coordinates.
@@ -40,19 +39,19 @@ impl Rect {
 }
 
 const ROWS: [Rect; 4] = [
-    Rect(24, 160, 432, 156),
-    Rect(24, 336, 432, 156),
-    Rect(24, 520, 208, 84),
-    Rect(248, 520, 208, 84),
+    Rect(24, 412, 432, 136),
+    Rect(24, 548, 432, 136),
+    Rect(24, 704, 208, 72),
+    Rect(248, 704, 208, 72),
 ];
-const SLEEP: usize = 2;
+const POWER: usize = 2;
 const TRACK_START: usize = 120;
 const TRACK_WIDTH: usize = 240;
 const THUMB: usize = 12;
 const STEP: u8 = 5;
 
 fn stepper(top: usize, plus: bool) -> Rect {
-    Rect(if plus { 376 } else { 40 }, top + 76, 64, 64)
+    Rect(if plus { 384 } else { 24 }, top + 62, 72, 72)
 }
 
 impl Settings {
@@ -61,11 +60,12 @@ impl Settings {
             levels: [brightness.min(100), warmth.min(100)],
             focus: 0,
             adjusting: false,
+            restore: if brightness > 0 {
+                brightness.min(100)
+            } else {
+                35
+            },
         }
-    }
-
-    pub(super) fn draw(&self, frame: &mut Frame, battery: Option<(u8, bool)>) -> io::Result<()> {
-        self.render(frame, battery)
     }
 
     pub(super) fn input(&mut self, event: Event) -> Action {
@@ -83,6 +83,9 @@ impl Settings {
             }
             Event::Touch(Gesture::Tap(x, y)) => {
                 let (x, y) = (usize::from(x), usize::from(y));
+                if x < 480 && y < 324 {
+                    return Action::Close;
+                }
                 let Some(row) = ROWS.iter().position(|rect| rect.contains(x, y)) else {
                     return Action::None;
                 };
@@ -97,9 +100,9 @@ impl Settings {
                     self.adjust(x >= 240);
                 } else if Rect(
                     TRACK_START - THUMB,
-                    top + 76,
+                    top + 62,
                     TRACK_WIDTH + 2 * THUMB + 1,
-                    64,
+                    72,
                 )
                 .contains(x, y)
                 {
@@ -151,7 +154,15 @@ impl Settings {
 
     fn select(&mut self) -> Action {
         match self.focus {
-            SLEEP => Action::Sleep,
+            POWER => {
+                if self.levels[0] == 0 {
+                    self.levels[0] = self.restore
+                } else {
+                    self.restore = self.levels[0];
+                    self.levels[0] = 0;
+                }
+                Action::Light(self.levels[0], self.levels[1])
+            }
             row if row < self.levels.len() => {
                 self.adjusting = !self.adjusting;
                 Action::Redraw

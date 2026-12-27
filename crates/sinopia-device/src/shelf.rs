@@ -16,6 +16,13 @@ use std::path::{Path, PathBuf};
 type Shelf = EpubShelf<5>;
 type Flags<const N: usize> = [Option<Marks>; N];
 
+/// A single user-controlled, publication-wide Library flag.
+#[derive(Clone, Copy)]
+pub enum Flag {
+    Favourite,
+    Finished,
+}
+
 /// Existing fixed five-slot hosts.
 pub type Actions = ShelfActions<5>;
 
@@ -142,6 +149,47 @@ impl<const N: usize> ShelfActions<N> {
         if !self.root.as_os_str().is_empty() {
             self.flags = self.read_flags(shelf);
         }
+    }
+
+    /// Book metadata shown by custom host layouts. Read-only snapshots use
+    /// the same storage format and validation as the shared action menu.
+    pub fn flags(&self, index: usize) -> Option<Marks> {
+        self.flags.get(index).copied().flatten()
+    }
+
+    pub fn sync_info(&self, id: sinopia_core::BookId) -> Vec<String> {
+        if self.root.as_os_str().is_empty() {
+            return vec!["No storage".into()];
+        }
+        sync::lines(&self.root, id, self.fat_progress)
+    }
+
+    pub fn statistics(&self, id: sinopia_core::BookId) -> Vec<String> {
+        if self.root.as_os_str().is_empty() {
+            return vec!["No storage".into()];
+        }
+        details::lines(&self.root, id)
+    }
+
+    /// Refresh the selected book before changing a single flag. On failure
+    /// leave the last presented state intact, including all visible copies.
+    pub fn toggle(&mut self, shelf: &EpubShelf<N>, flag: Flag) -> Result<(), &'static str> {
+        if self.root.as_os_str().is_empty() {
+            return Err("No storage");
+        }
+        let id = shelf.selected().and_then(|b| b.id).ok_or("No book ID")?;
+        let mut flags = marks::load(&self.root, id).map_err(|_| "Read failed")?;
+        match flag {
+            Flag::Favourite => flags.favourite = !flags.favourite,
+            Flag::Finished => flags.finished = !flags.finished,
+        }
+        marks::save(&self.root, id, flags).map_err(|_| "Save failed")?;
+        for (book, cached) in shelf.books().iter().zip(&mut self.flags) {
+            if book.id == Some(id) {
+                *cached = Some(flags);
+            }
+        }
+        Ok(())
     }
 
     pub fn active(&self) -> bool {
@@ -282,19 +330,15 @@ impl<const N: usize> ShelfActions<N> {
             self.panel = Panel::Info("Sync info", sync::lines(&self.root, id, self.fat_progress));
             return Change::Redraw;
         }
-        let Ok(mut flags) = marks::load(&self.root, id) else {
-            return self.message("Read failed");
-        };
-        if matches!(item, Item::Favourite) {
-            flags.favourite = !flags.favourite;
+        let flag = if matches!(item, Item::Favourite) {
+            Flag::Favourite
         } else {
-            flags.finished = !flags.finished;
+            Flag::Finished
+        };
+        match self.toggle(shelf, flag) {
+            Ok(()) => self.close(),
+            Err(message) => self.message(message),
         }
-        if marks::save(&self.root, id, flags).is_err() {
-            return self.message("Save failed");
-        }
-        self.flags[self.selected] = Some(flags);
-        self.close()
     }
 
     /// Only activate controls rendered by the current panel. A scan

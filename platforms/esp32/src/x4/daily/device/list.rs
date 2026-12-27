@@ -79,7 +79,7 @@ impl Panel {
     }
 }
 
-fn invert(frame: &mut Frame, l: usize, r: usize, y: usize, h: usize) {
+pub(in crate::x4::daily) fn invert(frame: &mut Frame, l: usize, r: usize, y: usize, h: usize) {
     for row in frame.rows_mut().skip(y).take(h) {
         for x in l..r {
             row[x / 8] ^= 0x80 >> (x % 8);
@@ -87,7 +87,7 @@ fn invert(frame: &mut Frame, l: usize, r: usize, y: usize, h: usize) {
     }
 }
 
-fn fill(frame: &mut Frame, x: usize, y: usize, w: usize, h: usize) {
+pub(in crate::x4::daily) fn fill(frame: &mut Frame, x: usize, y: usize, w: usize, h: usize) {
     for j in y..y + h {
         for i in x..x + w {
             frame.set_gray(i, j, 0);
@@ -95,7 +95,7 @@ fn fill(frame: &mut Frame, x: usize, y: usize, w: usize, h: usize) {
     }
 }
 
-fn outline(frame: &mut Frame, x: usize, y: usize, w: usize, h: usize) {
+pub(in crate::x4::daily) fn outline(frame: &mut Frame, x: usize, y: usize, w: usize, h: usize) {
     for i in [x, x + w - 2] {
         fill(frame, i, y, 2, h);
     }
@@ -104,7 +104,7 @@ fn outline(frame: &mut Frame, x: usize, y: usize, w: usize, h: usize) {
     }
 }
 
-fn chevron(frame: &mut Frame, x: usize, y: usize, next: bool) {
+pub(in crate::x4::daily) fn chevron(frame: &mut Frame, x: usize, y: usize, next: bool) {
     for i in 0..10 {
         for j in [y - 1 - i, y - 1 + i] {
             fill(frame, if next { x - i } else { x + i }, j, 3, 3);
@@ -123,7 +123,7 @@ fn circle(frame: &mut Frame, x: usize, y: usize, r: usize) {
     }
 }
 
-fn icon(frame: &mut Frame, item: Item, y: usize, title: &Labels<'_>) {
+pub(super) fn icon(frame: &mut Frame, item: Item, y: usize, title: &Labels<'_>) {
     match item {
         Item::Reading => title.line(frame, 34., "Aa", 25..67, y, true),
         Item::Library => {

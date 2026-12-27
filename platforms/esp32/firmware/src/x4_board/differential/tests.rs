@@ -375,7 +375,7 @@ fn keyboard_dispatch_preserves_turns_and_stops_at_cancel_or_failure() {
     let username = tap(190, 228);
     let cancel = tap(72, 640);
     let digits = [tap(32, 326), tap(78, 326), tap(124, 326), tap(170, 326)];
-    for action in [tap(240, 400), tap(360, 720), username] {
+    for action in [tap(240, 400), tap(240, 595), username] {
         panel.0.writes.clear();
         let step = keyboard
             .step(&mut reader, &mut board, &mut panel, action, |_| {
@@ -482,4 +482,22 @@ fn keyboard_dispatch_preserves_turns_and_stops_at_cancel_or_failure() {
     assert_eq!(keyboard.next(None), None);
     assert_eq!(reader.app().session().displayed(), Some(position));
     assert_eq!(reader.app().session().tools().totals().turns, turns);
+}
+
+#[cfg(feature = "x4-daily")]
+#[test]
+fn changing_refresh_never_enables_an_unprobed_panel_or_reuses_old_history() {
+    let mut panel = open();
+    let page = frame();
+    panel.set_refresh(12);
+    assert!(!panel.1.enabled());
+    panel.enable_differential();
+    for cadence in [12, 1, 6] {
+        panel.set_refresh(cadence);
+        for turn in 0..=cadence {
+            panel.0.writes.clear();
+            panel.present_turn(&page).unwrap();
+            panel.0.check_planes(turn % cadence != 0);
+        }
+    }
 }

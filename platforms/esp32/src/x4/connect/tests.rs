@@ -516,6 +516,19 @@ fn private_login_is_complete_or_fails_closed_with_the_daily_cancel_target() {
     for token in ["example-A_b21", &"W".repeat(80)] {
         draw_login(&mut screen, &alloc::format!("{prefix}{token}")).unwrap();
         assert!(screen.pixels() != failure.pixels());
+        // Check the three outer finder corners and the quiet zone.
+        let first = (85..411)
+            .find_map(|y| {
+                (50..430)
+                    .find(|&x| screen.gray_at(x, y) == 0)
+                    .map(|x| (x, y))
+            })
+            .unwrap();
+        let (x, y) = first;
+        assert!(x >= 87 && y >= 94);
+        assert_eq!(screen.gray_at(479 - x, y), 0);
+        assert_eq!(screen.gray_at(x, 493 - y), 0);
+        assert!(screen.gray_at(x + 8, y + 8) > 0);
     }
     // Last glyph must remain visible at the bound.
     let mut other = frame();
@@ -871,4 +884,96 @@ fn compact_check_has_no_hidden_setup_targets_or_credential_pixels() {
     assert!(f.recall(["demo", "password", &long, "user", "fixture"], true));
     f.draw(&mut b).unwrap();
     assert!(a.pixels() != b.pixels());
+}
+
+#[test]
+fn global_route_and_saved_summary_do_not_send_a_password_to_a_new_origin() {
+    for (endpoint, private) in [("https://books.test", false), ("https://books", true)] {
+        let mut f = Form::tailnet();
+        f.can_save_passwords = true;
+        assert!(f.recall(["", "", endpoint, "user", "secret"], false));
+        f.configure(Mode::Account, !private);
+        assert_eq!(f.uses_tailnet(), !private);
+        assert!(f.route_error().is_some());
+        assert_eq!(f.input(tap(240, 570)), Action::Redraw);
+        assert_ne!(f.message, None);
+        f.configure(Mode::Account, private);
+        assert_eq!(f.input(tap(240, 570)), Action::TestService);
+        f.draw(&mut frame()).unwrap();
+        assert_eq!(f.input(tap(350, 704)), Action::Redraw);
+        assert!(!f.summary);
+        assert_eq!(f.input(tap(112, 704)), Action::TestService);
+        type_text(&mut f, 0, "x");
+        assert_eq!(f.input(DONE), Action::Redraw);
+        assert!(f.fields().4.is_empty());
+        assert_eq!(f.input(tap(112, 704)), Action::Redraw);
+        assert_eq!(f.input(tap(76, 42)), Action::Close);
+    }
+}
+
+#[test]
+fn explicit_public_access_clears_both_catalog_credentials_and_keeps_keys_available() {
+    let mut f = Form {
+        can_save_passwords: true,
+        catalog: true,
+        ..Form::default()
+    };
+    assert!(f.recall(["", "", "https://catalog.test", "user", "password"], true));
+    f.configure(Mode::Account, false);
+    assert_eq!(f.input(SELECT), Action::Redraw); // Edit
+    assert_eq!(f.input(tap(125, 416)), Action::Redraw);
+    assert!(f.public_catalog());
+    assert_eq!(f.fields(), ("", "", "https://catalog.test", "", ""));
+    assert_eq!(f.input(tap(190, 228)), Action::None);
+    f.draw(&mut frame()).unwrap();
+    assert_eq!(f.input(NEXT), Action::Redraw);
+    assert_eq!(f.input(SELECT), Action::TestService);
+    assert_eq!(f.input(tap(350, 704)), Action::Check);
+    assert_eq!(f.input(tap(350, 416)), Action::Redraw);
+    assert!(!f.public_catalog());
+    assert_eq!(f.input(tap(112, 704)), Action::Redraw);
+    assert_eq!(f.input(tap(350, 704)), Action::Redraw);
+}
+
+#[test]
+fn wifi_fields_scan_test_and_save_are_distinct_from_forgetting() {
+    let mut form = Form::default();
+    form.configure(Mode::Network, false);
+    form.enable_discovery();
+    assert_eq!(form.input(tap(112, 138)), Action::Scan);
+    assert_eq!(form.input(BACK), Action::Redraw);
+    form.saved_network("Demo", "password").unwrap();
+    form.draw(&mut frame()).unwrap();
+    assert_eq!(form.input(tap(112, 704)), Action::Wifi);
+    assert_eq!(form.input(tap(350, 704)), Action::Check);
+    assert_eq!(form.input(tap(240, 580)), Action::ForgetAccount);
+    assert_eq!(form.input(tap(112, 138)), Action::None);
+    assert_eq!(form.input(tap(112, 228)), Action::Redraw);
+    assert!(form.edit.as_ref().unwrap().draft.0.is_empty());
+    assert_eq!(form.input(BACK), Action::Redraw);
+    assert_eq!(form.fields().1, "password");
+    assert_eq!(form.input(tap(76, 42)), Action::Close);
+}
+
+#[test]
+fn nearby_password_header_never_overlaps_reveal_or_key_count() {
+    let mut reference = Form::default();
+    reference.configure(Mode::Network, false);
+    reference.join_network("Cafe").unwrap();
+    let mut short = frame();
+    reference.draw(&mut short).unwrap();
+    let mut other = Form::default();
+    other.configure(Mode::Network, false);
+    other.join_network(&"W".repeat(32)).unwrap();
+    let mut long = frame();
+    other.draw(&mut long).unwrap();
+    let row = short.stride();
+    assert_ne!(&short.pixels()[..64 * row], &long.pixels()[..64 * row]);
+    assert_eq!(&short.pixels()[64 * row..], &long.pixels()[64 * row..]);
+    for y in 0..64 {
+        assert_eq!(
+            &short.pixels()[y * row + 42..(y + 1) * row],
+            &long.pixels()[y * row + 42..(y + 1) * row]
+        );
+    }
 }

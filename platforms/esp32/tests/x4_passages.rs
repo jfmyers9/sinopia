@@ -60,7 +60,7 @@ fn send(reader: &mut Reader<'_>, panel: &mut Panel, input: Input) {
 }
 
 use sinopia_device::annotations::Marks;
-const PREV: Input = Input::Reader(Event::Button(Button::Page(Page::Previous)));
+
 fn run(r: &mut Reader<'_>, p: &mut Panel, seq: &[Input]) {
     for &e in seq {
         send(r, p, e);
@@ -83,15 +83,13 @@ fn bookmark_highlight_reflow_restart_jump_and_remove() {
     let pos = r.app().session().displayed().unwrap();
     let turns = r.app().session().tools().totals().turns;
     // Page keys alone reach Bookmarks and can extend the selection.
-    run(&mut r, &mut panel, &[SELECT, PREV, PREV, SELECT, SELECT]);
+    run(&mut r, &mut panel, &[SELECT, NEXT, SELECT, SELECT]);
     assert_eq!(stored(root, &r).entries()[0].start, pos);
     assert_eq!(before, panel.0);
     run(
         &mut r,
         &mut panel,
-        &[
-            SELECT, PREV, PREV, SELECT, NEXT, SELECT, SELECT, NEXT, SELECT,
-        ],
+        &[SELECT, NEXT, SELECT, NEXT, SELECT, SELECT, NEXT, SELECT],
     );
     assert!(r.reading());
     let ink = panel.0;
@@ -109,17 +107,17 @@ fn bookmark_highlight_reflow_restart_jump_and_remove() {
     run(
         &mut r,
         &mut panel,
-        &[SELECT, tap(240, 276), tap(380, 304), tap(240, 496), NEXT],
+        &[SELECT, tap(388, 475), tap(420, 224), tap(340, 748), NEXT],
     );
     let count = r.app().session().tools().totals().turns;
-    let marks = tap(92, 45);
-    let list = tap(240, 317);
-    let first = tap(240, 143);
-    let second = tap(240, 230);
+    let marks = tap(240, 475);
+    let list = tap(383, 218); // Highlights only
+    let first = tap(240, 307);
+
     run(
         &mut r,
         &mut panel,
-        &[SELECT, marks, list, second, tap(240, 404)],
+        &[SELECT, marks, list, first, tap(240, 404)],
     );
     assert!(r.reading());
     assert_eq!(r.app().session().displayed(), Some(highlight.start));
@@ -129,7 +127,7 @@ fn bookmark_highlight_reflow_restart_jump_and_remove() {
     run(
         &mut r,
         &mut panel,
-        &[SELECT, marks, list, second, remove, SELECT],
+        &[SELECT, marks, list, first, remove, SELECT],
     );
     assert_eq!(stored(root, &r).entries().len(), 2, "default is Cancel");
     send(&mut r, &mut panel, remove);
@@ -144,7 +142,7 @@ fn bookmark_highlight_reflow_restart_jump_and_remove() {
     run(
         &mut r,
         &mut panel,
-        &[SELECT, marks, list, first, tap(240, 404)],
+        &[SELECT, marks, tap(240, 218), first, tap(240, 404)],
     );
     assert_eq!(r.app().session().displayed(), Some(pos));
     assert_eq!(r.app().session().tools().totals().turns, count);
@@ -174,13 +172,14 @@ fn touch_selection_and_footer_shortcuts_are_independent_of_page_turns() {
     let (i, a) = hits.next().unwrap();
     let (_, b) = hits.find(|(j, _)| *j > i + 17).unwrap();
     drop(hits);
-    let select = [SELECT, tap(98, 46), tap(240, 230), a, b];
+    let select = [SELECT, tap(240, 475), tap(350, 135), a, b];
     run(&mut r, &mut p, &select);
     send(&mut r, &mut p, tap(70, 775));
-    send(&mut r, &mut p, tap(240, 724));
+    send(&mut r, &mut p, tap(75, 44));
     assert!(stored(root, &r).entries().is_empty());
     run(&mut r, &mut p, &select);
-    send(&mut r, &mut p, tap(340, 774));
+    send(&mut r, &mut p, tap(360, 774)); // extend end
+    send(&mut r, &mut p, tap(435, 774));
     assert!(r.reading());
     let m = stored(root, &r);
     assert!(m.entries()[0].excerpt.len() > 17);
@@ -195,4 +194,34 @@ fn touch_selection_and_footer_shortcuts_are_independent_of_page_turns() {
     run(&mut r, &mut p, &[footer, tap(240, 404)]);
     assert_eq!(r.app().session().reader().chapter_index(), Some(initial));
     assert_eq!(r.app().session().tools().totals().turns, 0);
+}
+
+#[test]
+fn definition_to_highlight_cancel_and_save_preserves_word_and_anchor() {
+    let card = card::Card::new();
+    let root = &card.0;
+    fs::write(root.join("clock.epub"), card::EPUB).unwrap();
+    let state = root.join("Sinopia");
+    fs::create_dir(&state).unwrap();
+    fs::write(state.join("dictionary.ifo"),"StarDict's dict ifo file\nversion=3.0.0\nbookname=Marine\nwordcount=1\nidxfilesize=14\nsametypesequence=m\n").unwrap();
+    fs::write(state.join("dictionary.idx"), b"green\0\0\0\0\0\0\0\0\x05").unwrap();
+    fs::write(state.join("dictionary.dict"), b"Color").unwrap();
+    let mut p = Panel::default();
+    let mut r = boot(root, &mut p);
+    run(&mut r, &mut p, &[SELECT, SELECT, NEXT]);
+    let anchor = r.app().session().displayed();
+    let pixels = p.0;
+    let lookup = Input::Reader(Event::Touch(Gesture::Hold(110, 50)));
+    for done in [tap(40, 774), tap(433, 774)] {
+        run(&mut r, &mut p, &[lookup, tap(240, 750), done]);
+        assert!(r.reading());
+        assert_eq!(r.app().session().displayed(), anchor);
+        assert_eq!(r.app().session().tools().totals().turns, 1);
+        if done == tap(40, 774) {
+            assert_eq!(p.0, pixels);
+            assert!(stored(root, &r).entries().is_empty());
+        }
+    }
+    assert_eq!(stored(root, &r).entries()[0].excerpt, "Green");
+    assert_ne!(p.0, pixels);
 }

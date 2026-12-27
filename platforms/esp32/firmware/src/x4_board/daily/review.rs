@@ -252,7 +252,7 @@ impl Reviewer for Worker {
         book: BookId,
         position: ReadingPosition,
     ) -> Result<(), Outcome> {
-        if check == Check::Wifi {
+        if check != Check::Progress {
             return self.begin(check, form, path, position);
         }
         self.ready()?;
@@ -263,6 +263,10 @@ impl Reviewer for Worker {
 
     fn upload(&self) -> Option<Transfer> {
         self.pending.as_ref().map(|offer| offer.upload())
+    }
+
+    fn server_position(&self) -> Option<ReadingPosition> {
+        self.pending.as_deref().and_then(Offer::server_position)
     }
 
     fn passages(&self) -> Option<(&str, Option<&str>)> {
@@ -389,6 +393,28 @@ impl Channel<'_> {
                 .map(|_| Outcome::WifiOk)
                 .unwrap_or_else(transport);
         }
+        if check == Check::Tailscale {
+            #[cfg(feature = "x4-tailnet")]
+            if form.uses_tailnet() {
+                let budget = network::Budget::new(&cancel);
+                let result =
+                    network::sign_in(ssid, password, &budget, &|link| self.approval.publish(link));
+                self.stage.set(budget.stage.get());
+                return result
+                    .map(|()| Outcome::SignedIn)
+                    .unwrap_or_else(|err| self.failure(Error::Transport(err)));
+            }
+            return Outcome::Unavailable;
+        }
+        if check == Check::Account {
+            let mut http = Http::new(self, form, false);
+            http.login = true;
+            let service = http.service;
+            return sync::Client::loopback(http, 1, service, user, key, "Sinopia", "x4")
+                .and_then(|mut client| client.authorize())
+                .map(|()| Outcome::AccountOk)
+                .unwrap_or_else(|err| self.failure(err));
+        }
         let Ok(mut file) = std::fs::File::open(path) else {
             return Outcome::NoBook;
         };
@@ -407,6 +433,7 @@ struct Http<'a> {
     form: &'a Form,
     service: sync::Service,
     allow_put: bool,
+    login: bool,
     operation: Option<&'a mut dyn Sender>,
 }
 
@@ -422,11 +449,17 @@ impl<'a> Http<'a> {
             form,
             service,
             allow_put,
+            login: false,
             operation: None,
         }
     }
 
     fn authorize(&mut self, request: &Request) -> Result<(), TransportError> {
+        if self.login {
+            return (sync::auth_request(request) == Some(self.service))
+                .then_some(())
+                .ok_or(TransportError::Offline);
+        }
         let service = match request.method {
             "GET" => sync::progress_request(request),
             "PUT" if std::mem::take(&mut self.allow_put) => sync::progress_put(request),

@@ -102,6 +102,14 @@ impl Sender for Operation<'_> {
 }
 
 impl Operation<'_> {
+    #[cfg(feature = "x4-tailnet")]
+    pub(super) fn sign_in(&mut self) -> Result<()> {
+        self.associate()?;
+        // An empty selector never admits a peer from a map. This operation
+        // ends at ML_STATE_CONNECTED, before DNS, peer lookup or HTTPS.
+        self.native.as_mut().ok_or(Error::Offline)?.sign_in("")
+    }
+
     pub(super) fn single(&mut self, request: Request) -> Result<Response> {
         self.exchange(Payload::Progress(preflight(&request, self.budget)?))
     }

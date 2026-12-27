@@ -10,15 +10,18 @@ use sinopia_core::{Input as Direction, touch::TapZones};
 use sinopia_storage::fat;
 use std::{fs, path::Path};
 
-mod list;
+mod hardware;
+pub(super) mod list;
+mod network;
 mod zones;
+pub(super) use hardware::Options;
 
 pub(super) fn load_zones(root: &Path) -> TapZones {
     zones::load(root).unwrap_or_default()
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Item {
+pub(super) enum Item {
     Reading,
     Library,
     Layout(&'static str),
@@ -26,6 +29,14 @@ enum Item {
     Lookup(bool),
     Device,
     Install,
+    Start,
+    Timer,
+    Refresh,
+    Keys,
+    Fonts,
+    Font(usize),
+    Storage,
+    Choose(Options),
     Zones,
     Zone(TapZones),
     Light,
@@ -34,7 +45,11 @@ enum Item {
     Account(bool),
     Add,
     Network(usize),
+    Scan,
+    Nearby(usize),
+    NearbyPage(bool),
     Toggle,
+    SignIn,
     SignOut,
     Confirm,
     Back,
@@ -44,8 +59,14 @@ enum Page {
     Library,
     Dictionary,
     Device,
+    Usb,
+    Timer,
+    Refresh,
+    Keys,
+    Fonts,
+    Storage(Option<(u64, u64)>),
     Zones,
-    Wifi,
+    Wifi(network::Discovery),
     Tailnet,
     SignOut,
     Forget(Box<connect::Form>),
@@ -62,7 +83,7 @@ pub(super) struct Panel {
 impl Panel {
     fn new(page: Page) -> Result<Self> {
         let mut rows = Vec::new();
-        rows.try_reserve_exact(if matches!(page, Page::Main) { 9 } else { 6 })?;
+        rows.try_reserve_exact(if matches!(page, Page::Wifi(_)) { 10 } else { 9 })?;
         Ok(Self {
             page,
             rows,
@@ -90,18 +111,30 @@ impl Panel {
         self.rows.get(self.focus).map_or(Item::Back, |row| row.0)
     }
     pub(super) fn draw(&self, frame: &mut Frame) -> Result<()> {
+        if self.hardware() {
+            return self.draw_hardware(frame);
+        }
         if matches!(self.page, Page::Main) {
             return self.draw_list(frame);
+        }
+        if matches!(self.page, Page::Wifi(_) | Page::Tailnet) {
+            return self.draw_network(frame);
         }
         let mut s = Screen::new(
             frame,
             match self.page {
                 Page::Main => unreachable!(),
                 Page::Library => "Library layout",
-                Page::Device => "Device & USB",
+                Page::Device
+                | Page::Usb
+                | Page::Storage(_)
+                | Page::Keys
+                | Page::Timer
+                | Page::Refresh
+                | Page::Fonts => unreachable!(),
                 Page::Dictionary => "Dictionaries",
                 Page::Zones => "Tap zones",
-                Page::Wifi => "Wi-Fi",
+                Page::Wifi(_) => unreachable!(),
                 Page::Tailnet | Page::SignOut => "Tailscale",
                 Page::Forget(ref f) if f.mode == connect::Mode::Network => "Forget network?",
                 Page::Forget(_) => "Forget account?",
@@ -142,8 +175,14 @@ impl Panel {
                 return None;
             }
             Event::Button(Button::Middle) => return Some(self.focused()),
+            Event::Touch(Gesture::Tap(x, y)) if self.hardware() => return self.hardware_tap(x, y),
             Event::Touch(Gesture::Tap(x, y)) if matches!(self.page, Page::Main) => {
                 return self.list_tap(x, y);
+            }
+            Event::Touch(Gesture::Tap(x, y))
+                if matches!(self.page, Page::Wifi(_) | Page::Tailnet) =>
+            {
+                return self.network_tap(x, y);
             }
             Event::Touch(Gesture::Tap(x, y)) if Target::Cancel.contains(x, y) => {
                 return Some(Item::Back);
@@ -242,11 +281,7 @@ impl Reader<'_> {
         };
         menu.add(Item::Dictionary, dictionaries)?;
         menu.add(Item::Light, &alloc::format!("{}%", self.levels.0))?;
-        if host.usb().is_some() {
-            menu.add(Item::Device, "")?;
-        } else {
-            menu.add(Item::Zones, zones_label(self.zones))?;
-        }
+        menu.add(Item::Device, "")?;
         let catalog = host.has_catalog();
         if let Some(worker) = host.reviewer()
             && let Some(device) = worker.profile_device()
@@ -286,8 +321,7 @@ impl Reader<'_> {
         host: &impl Host,
     ) -> Result<bool> {
         let mut menu = Panel::new(Page::Device)?;
-        menu.add(Item::Zones, "Tap zones")?;
-        menu.add(Item::Install, "Install font via USB")?;
+        menu.populate(self)?;
         self.show(panel, host, View::Device(menu))
     }
 
@@ -297,23 +331,21 @@ impl Reader<'_> {
         host: &mut impl Host,
         note: Option<&'static str>,
     ) -> Result<bool> {
-        let mut menu = Panel::new(Page::Wifi)?;
+        let mut menu = Panel::new(Page::Wifi(network::Discovery::Unavailable))?;
         let device = id(host)?;
         match wifi::load(self.root, device) {
             Ok(saved) => {
                 for (i, name) in saved.names().enumerate() {
                     menu.add(Item::Network(i), name)?;
                 }
-                if menu.rows.len() < 5 {
-                    menu.add(Item::Add, "Add network")?;
-                }
+                menu.wifi_controls(host.reviewer().is_some_and(|worker| worker.discovery()))?;
                 menu.note = note;
             }
             Err(_) => menu.note = Some("Cannot read networks. Check SD card."),
         }
         self.show(panel, host, View::Device(menu))
     }
-    fn private(
+    pub(super) fn private(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
         host: &mut impl Host,
@@ -321,6 +353,7 @@ impl Reader<'_> {
     ) -> Result<bool> {
         let mut menu = Panel::new(Page::Tailnet)?;
         let on = enabled(self.root, id(host)?).unwrap_or(false);
+        menu.active = on.then_some(0);
         menu.add(
             Item::Toggle,
             if on {
@@ -329,7 +362,13 @@ impl Reader<'_> {
                 "Turn Tailscale on"
             },
         )?;
+        menu.add(Item::Networks, "Wi-Fi")?;
+        menu.add(Item::Account(false), "KOReader Sync")?;
+        menu.add(Item::Account(true), "OPDS catalog")?;
         if host.reviewer().is_some_and(|w| w.persistent_tailnet()) {
+            if on {
+                menu.add(Item::SignIn, "Sign in to Tailscale")?;
+            }
             menu.add(Item::SignOut, "Sign out of Tailscale")?;
         }
         menu.note = note;
@@ -362,6 +401,14 @@ impl Reader<'_> {
         let Some(View::Device(menu)) = self.overlay.as_mut().map(|o| &mut o.view) else {
             return Ok(false);
         };
+        if menu.scanning() {
+            if menu.cancel_scan(event) {
+                host.reviewer().ok_or("missing Wi-Fi scanner")?.cancel();
+                menu.wifi_controls(true)?;
+                return self.redraw(panel);
+            }
+            return Ok(false);
+        }
         let old = menu.focus;
         let Some(item) = menu.input(event) else {
             return if old != menu.focus {
@@ -407,7 +454,22 @@ impl Reader<'_> {
                 self.preferences(panel, host, None)
             }
             Item::Device => self.device_menu(panel, host),
-            Item::Install => self.install_font(panel, host),
+            Item::Start => self.install_font(panel, host),
+            Item::Install
+            | Item::Timer
+            | Item::Refresh
+            | Item::Keys
+            | Item::Storage
+            | Item::Fonts => self.hardware_menu(panel, host, item),
+            Item::Font(index) => self.preview_font(panel, index),
+            Item::Choose(value) => {
+                if value.save(self.root).is_err() {
+                    menu.note = Some("Cannot save. Check SD card.");
+                    return self.redraw(panel);
+                }
+                self.options = value;
+                self.device_menu(panel, host)
+            }
             Item::Zones => self.show(panel, host, View::Device(zones::menu(self.zones)?)),
             Item::Zone(choice) => {
                 if choice == self.zones && menu.note.is_none() && menu.focused() == item {
@@ -434,24 +496,48 @@ impl Reader<'_> {
                     result.err().map(|_| "Cannot save. Check SD card."),
                 )
             }
+            Item::SignIn => {
+                if !enabled(self.root, id(host)?)? {
+                    return self.private(panel, host, None);
+                }
+                // No server name or service credential accompanies enrollment.
+                let mut form = Box::new(connect::Form::tailnet());
+                form.configure(connect::Mode::Enroll, true);
+                self.overlay.as_mut().ok_or("missing settings")?.view = View::Setup(form);
+                self.run_service(panel, host, event)
+            }
             Item::SignOut => {
                 let mut confirm = Panel::new(Page::SignOut)?;
                 confirm.add(Item::Confirm, "Confirm sign out")?;
                 confirm.focus = 1;
                 self.show(panel, host, View::Device(confirm))
             }
-            Item::Add | Item::Network(_) => {
+            Item::Scan => {
+                menu.begin_scan()?;
+                self.redraw(panel)?;
+                if host.reviewer().is_some_and(|w| w.start_scan().is_ok()) {
+                    return Ok(false);
+                }
+                self.finish_scan(panel, None)
+            }
+            Item::NearbyPage(next) => {
+                menu.page_nearby(next)?;
+                self.redraw(panel)
+            }
+            Item::Add | Item::Network(_) | Item::Nearby(_) => {
                 let mut form = connect::Form::default();
                 form.configure(connect::Mode::Network, false);
-                if host.reviewer().is_some_and(|w| w.discovery()) {
-                    form.enable_discovery();
+                if let Item::Nearby(i) = item {
+                    let Some(name) = menu.nearby_name(i) else {
+                        return Ok(false);
+                    };
+                    form.join_network(name)?;
                 }
                 if let Item::Network(i) = item {
                     let name = &menu.rows[i].1;
                     let saved = wifi::load(self.root, id(host)?)?;
                     if let Some(password) = saved.password(name) {
-                        form.set_network(name, password)?;
-                        form.saved = true;
+                        form.saved_network(name, password)?;
                     }
                 }
                 self.show(panel, host, View::Setup(Box::new(form)))
@@ -497,10 +583,16 @@ impl Reader<'_> {
             }
             Item::Back => match core::mem::replace(&mut menu.page, Page::Main) {
                 Page::Main => self.home(panel, host),
-                Page::Zones if host.usb().is_some() => self.device_menu(panel, host),
+                Page::Usb
+                | Page::Timer
+                | Page::Refresh
+                | Page::Keys
+                | Page::Fonts
+                | Page::Storage(_) => self.device_menu(panel, host),
+                Page::Zones => self.device_menu(panel, host),
                 Page::SignOut => self.private(panel, host, None),
                 Page::Forget(form) => self.show(panel, host, View::Setup(form)),
-                Page::Wifi if self.resume_service.take().is_some() => self.close(panel, host),
+                Page::Wifi(_) if self.resume_service.take().is_some() => self.close(panel, host),
                 _ => self.preferences(panel, host, None),
             },
         }
@@ -535,8 +627,11 @@ impl Reader<'_> {
             on,
         );
         form.set_network("", "")?;
-        if run && form.uses_tailnet() && !on {
-            return self.show(panel, host, View::Warning("Enable Tailscale in Settings"));
+        if run
+            && form.saved
+            && let Some(reason) = form.route_error()
+        {
+            return self.show(panel, host, View::Warning(reason));
         }
         if run && form.ready() {
             self.overlay.as_mut().ok_or("missing action")?.view = View::Setup(form);
@@ -589,7 +684,7 @@ impl Reader<'_> {
         self.run_service(panel, host, event)
     }
 
-    fn run_service(
+    pub(super) fn run_service(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
         host: &mut impl Host,

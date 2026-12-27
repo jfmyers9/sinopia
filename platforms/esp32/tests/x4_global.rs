@@ -23,13 +23,16 @@ const BACK: Input = Input::Reader(Event::Button(Button::HoldMiddle));
 const POLL: Input = Input::Reader(Event::Poll);
 const SETTINGS: Input = tap(352, 660);
 const WIFI: Input = tap(240, 506);
+const ADD_NETWORK: Input = tap(240, 736);
 const TAILSCALE: Input = tap(240, 578);
 const OPDS: Input = tap(240, 722);
 const KOSYNC: Input = tap(240, 650);
 const SAVE: Input = tap(360, 708);
-const ROUTE: Input = tap(240, 498);
+const TAIL_ON: Input = tap(355, 143);
+const TAIL_OFF: Input = tap(125, 143);
+const SIGN_OUT: Input = tap(240, 714);
 const BROWSE: Input = tap(240, 766);
-const SYNC: Input = tap(360, 720);
+const SYNC: Input = tap(240, 595);
 
 const fn tap(x: u16, y: u16) -> Input {
     Input::Reader(Event::Touch(Gesture::Tap(x, y)))
@@ -54,8 +57,10 @@ struct Station {
     scanning: bool,
     catalog: Option<Box<Form>>,
     progress: Option<Box<Form>>,
+    account: Option<Box<Form>>,
     requests: usize,
     signouts: usize,
+    signins: usize,
     sync_outcome: Option<Outcome>,
 }
 
@@ -128,13 +133,39 @@ impl Reviewer for Station {
         path: &Path,
         _: ReadingPosition,
     ) -> Result<(), Outcome> {
+        if check == Check::Tailscale {
+            assert!(form.uses_tailnet());
+            let (ssid, _, host, user, password) = form.fields();
+            assert!(!ssid.is_empty() && host.is_empty() && user.is_empty() && password.is_empty());
+            self.signins += 1;
+            self.account = Some(form);
+            self.sync_outcome = Some(Outcome::SignedIn);
+            return Ok(());
+        }
+        if check == Check::Account {
+            assert!(
+                path.is_dir()
+                    && !self.scanning
+                    && self.catalog.is_none()
+                    && self.progress.is_none()
+            );
+            assert!(self.account.replace(form).is_none());
+            self.requests += 1;
+            return Ok(());
+        }
         assert!(check == Check::Progress && path.ends_with("Books/clock.epub"));
         assert!(!self.scanning && self.catalog.is_none());
         assert!(self.progress.replace(form).is_none());
         self.requests += 1;
         Ok(())
     }
+    fn take_form(&mut self) -> Option<Box<Form>> {
+        self.account.take()
+    }
     fn poll(&mut self) -> Option<Outcome> {
+        if self.account.is_some() {
+            return Some(self.sync_outcome.take().unwrap_or(Outcome::AccountOk));
+        }
         // A private lookup failure must never retry via the direct route.
         assert!(self.progress.take().is_some());
         Some(self.sync_outcome.take().unwrap_or(Outcome::Peer))
@@ -142,6 +173,7 @@ impl Reviewer for Station {
     fn cancel(&mut self) {
         self.scanning = false;
         self.progress = None;
+        self.account = None;
         self.catalog = None;
     }
 }
@@ -173,18 +205,22 @@ impl<'a> Device<'a> {
     fn fields(&mut self, fields: &[&str]) {
         for (i, text) in fields.iter().enumerate() {
             self.press([tap(190, 138 + 90 * i as u16)]);
-            for c in text.chars() {
-                let key = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_".find(c).unwrap() as u16;
-                self.press([tap(32 + 46 * (key % 10), 326 + 60 * (key / 10))]);
-            }
-            self.press([tap(384, 640)]);
+            self.type_value(text);
         }
     }
 
+    fn type_value(&mut self, text: &str) {
+        for c in text.chars() {
+            let key = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_".find(c).unwrap() as u16;
+            self.press([tap(32 + 46 * (key % 10), 326 + 60 * (key / 10))]);
+        }
+        self.press([tap(384, 640)]);
+    }
+
     fn save_networks(&mut self) {
-        self.press([SETTINGS, WIFI, row(0)]);
+        self.press([SETTINGS, WIFI, ADD_NETWORK]);
         self.fields(&["desk", "desk-pass"]);
-        self.press([SAVE, row(1)]);
+        self.press([SAVE, ADD_NETWORK]);
         self.fields(&["travel", "trip-pass"]);
         self.press([SAVE, BACK]);
         assert_eq!((self.station.scans, self.station.requests), (0, 0));
@@ -204,14 +240,22 @@ fn saved_services_share_preferred_visible_networks_but_keep_their_own_logins() {
     let state = card.0.join("Sinopia");
     let mut device = Device::open(&card);
     device.save_networks();
-    device.press([TAILSCALE, row(0), BACK, OPDS]);
+    device.press([TAILSCALE, TAIL_ON, BACK, OPDS]);
     device.fields(&["books.test", "books", "read-pass"]);
     // Tailscale is the default here. A public host alone cannot switch it.
     device.press([SAVE]);
     assert!(!state.join("x4opds.txt").exists());
-    device.press([ROUTE, SAVE, KOSYNC]);
+    // A service cannot override the device route. Save the direct
+    // catalog with Tailscale off, then configure the private sync account.
+    device.press([BACK, TAILSCALE, TAIL_OFF, BACK, OPDS]);
+    device.fields(&["books.test", "books", "read-pass"]);
+    device.press([SAVE, TAILSCALE, TAIL_ON, BACK, KOSYNC]);
     device.fields(&["buoy", "sync", "sync-pass"]);
-    device.press([SAVE, BACK]);
+    // A saved public catalog must stay idle while the private route is on.
+    device.press([SAVE, BACK, BROWSE, POLL]);
+    assert!(!device.reader.loading());
+    assert_eq!((device.station.scans, device.station.requests), (0, 0));
+    device.press([SELECT, SETTINGS, TAILSCALE, TAIL_OFF, BACK, BACK]);
     assert!(state.join("x4opds.txt").is_file() && state.join("x4sync.txt").is_file());
     assert_eq!((device.station.scans, device.station.requests), (0, 0));
     drop(device);
@@ -234,7 +278,9 @@ fn saved_services_share_preferred_visible_networks_but_keep_their_own_logins() {
                 "read-pass"
             )
     );
-    device.press([POLL, BACK, SELECT, SELECT]);
+    device.press([
+        POLL, BACK, SETTINGS, TAILSCALE, TAIL_ON, BACK, BACK, SELECT, SELECT,
+    ]);
     assert!(device.reader.reading());
     let page = device.reader.app().session().displayed();
 
@@ -252,18 +298,10 @@ fn saved_services_share_preferred_visible_networks_but_keep_their_own_logins() {
     // Both are visible again. Prefer the last successful connection
     // across services even if the previous preference is listed first.
     device.station.visible = Some(&["travel", "desk"]);
-    // Pause private sync without signing out. The explicit direct catalog
-    // remains usable, with the visible network's own password.
+    // Pause private sync without signing out. The global route now
+    // permits the direct catalog with the visible network’s own password.
     device.press([
-        HOME,
-        SETTINGS,
-        TAILSCALE,
-        row(0),
-        BACK,
-        BACK,
-        SELECT,
-        SELECT,
-        SYNC,
+        HOME, SETTINGS, TAILSCALE, TAIL_OFF, BACK, BACK, SELECT, SELECT, SYNC,
     ]);
     assert!(!device.reader.loading());
     assert_eq!(
@@ -288,17 +326,7 @@ fn saved_services_share_preferred_visible_networks_but_keep_their_own_logins() {
             )
     );
     device.press([
-        POLL,
-        BACK,
-        SETTINGS,
-        TAILSCALE,
-        row(0),
-        BACK,
-        BACK,
-        SELECT,
-        SELECT,
-        SYNC,
-        POLL,
+        POLL, BACK, SETTINGS, TAILSCALE, TAIL_ON, BACK, BACK, SELECT, SELECT, SYNC, POLL,
     ]);
     assert!(device.station.progress.as_ref().unwrap().uses_tailnet());
     assert_eq!((device.station.scans, device.station.requests), (4, 4));
@@ -317,9 +345,9 @@ fn private_name_cannot_enable_tailscale_and_off_survives_restart() {
     device.press([SAVE]);
     assert!(!state.join("x4opds.txt").exists());
     assert!(!state.join("x4route.txt").exists());
-    device.press([BACK, TAILSCALE, row(0), BACK, OPDS]);
+    device.press([BACK, TAILSCALE, TAIL_ON, BACK, OPDS]);
     device.fields(&["reader.team.ts.net", "remote", "opds-pass"]);
-    device.press([SAVE, TAILSCALE, row(0), BACK, BACK]);
+    device.press([SAVE, TAILSCALE, TAIL_OFF, BACK, BACK]);
     assert!(state.join("x4opds.txt").exists());
     assert_eq!(device.station.requests, 0);
     drop(device);
@@ -330,14 +358,7 @@ fn private_name_cannot_enable_tailscale_and_off_survives_restart() {
     assert!(!device.reader.loading());
     assert_eq!((device.station.scans, device.station.requests), (0, 0));
     device.press([
-        SELECT,
-        SETTINGS,
-        TAILSCALE,
-        row(0),
-        BACK,
-        BACK,
-        BROWSE,
-        POLL,
+        SELECT, SETTINGS, TAILSCALE, TAIL_ON, BACK, BACK, BROWSE, POLL,
     ]);
     let form = device.station.catalog.as_ref().unwrap();
     assert!(form.uses_tailnet());
@@ -351,9 +372,9 @@ fn private_name_cannot_enable_tailscale_and_off_survives_restart() {
                 "opds-pass"
             )
     );
-    device.press([POLL, BACK, SETTINGS, TAILSCALE, row(1), SELECT]);
+    device.press([POLL, BACK, SETTINGS, TAILSCALE, SIGN_OUT, SELECT]);
     assert_eq!(device.station.signouts, 0); // Default cancels.
-    device.press([row(1), row(0)]);
+    device.press([SIGN_OUT, row(0)]);
     assert_eq!(device.station.signouts, 1);
     assert!(state.join("x4opds.txt").exists());
     assert_eq!(device.station.requests, 1);
@@ -408,4 +429,115 @@ fn cancelled_or_unmatched_discovery_sends_nothing_and_preference_is_editable() {
             )
     );
     device.press([POLL, BACK]);
+}
+
+#[test]
+fn public_catalog_reopens_without_reusing_the_saved_sync_login() {
+    let card = card::Card::new();
+    let mut device = Device::open(&card);
+    device.save_networks();
+    device.press([KOSYNC]);
+    device.fields(&["books.test", "sync", "sync-pass"]);
+    // OPDS may suggest the saved sync host, never the sync credentials.
+    device.press([SAVE, OPDS, tap(112, 416), SAVE, BACK]);
+    assert!(card.0.join("Sinopia/x4opds.txt").exists());
+    assert!(card.0.join("Sinopia/x4sync.txt").exists());
+    assert_eq!((device.station.scans, device.station.requests), (0, 0));
+    drop(device);
+    let mut device = Device::open(&card);
+    device.station.visible = Some(&["travel"]);
+    device.press([BROWSE, POLL]);
+    let form = device.station.catalog.as_ref().unwrap();
+    assert!(form.public_catalog() && !form.uses_tailnet());
+    assert_eq!(
+        form.fields(),
+        ("travel", "trip-pass", "https://books.test", "", "")
+    );
+    device.press([POLL, BACK]);
+    assert_eq!((device.station.scans, device.station.requests), (1, 1));
+}
+
+#[test]
+fn test_connection_returns_to_the_unsaved_service_without_a_book() {
+    let card = card::Card::new();
+    let mut device = Device::open(&card);
+    device.save_networks();
+    for (i, service) in [KOSYNC, OPDS].into_iter().enumerate() {
+        device.press([service]);
+        device.fields(&["books.test", "user", "demo"]);
+        for j in 1..=2 {
+            device.press([tap(112, 704)]);
+            assert!(device.reader.loading());
+            assert_eq!(device.station.requests, i * 2 + j);
+            assert_eq!(device.station.catalog.is_some(), i == 1);
+            assert_eq!(device.station.account.is_some(), i == 0);
+            device.press([POLL]);
+            assert!(!device.reader.loading());
+        }
+        device.press([BACK]);
+    }
+    for file in ["x4opds.txt", "x4sync.txt", "last.id"] {
+        assert!(!card.0.join("Sinopia").join(file).exists());
+    }
+}
+
+#[test]
+fn tailscale_sign_in_is_explicit_and_service_independent() {
+    let card = card::Card::new();
+    let mut device = Device::open(&card);
+    device.save_networks();
+    device.press([TAILSCALE, TAIL_ON]);
+    assert_eq!(device.station.signins, 0);
+    device.press([tap(230, 590), POLL, TAIL_OFF, tap(230, 590)]);
+    assert_eq!(device.station.signins, 1);
+    assert_eq!(device.station.requests, 0);
+    assert_eq!(device.station.signouts, 0);
+}
+
+#[test]
+fn explicit_scan_selects_only_new_names_and_saved_actions_do_not_rescan() {
+    let card = card::Card::new();
+    let mut device = Device::open(&card);
+    device.station.visible = Some(&["desk", "travel", "cafe", "cafe"]);
+    device.save_networks();
+    device.press([OPDS]);
+    device.fields(&["books.test", "books", "read-pass"]);
+    device.press([SAVE, WIFI]);
+    assert_eq!(device.station.scans, 0);
+    let saved = card.0.join("Sinopia/x4wifi.txt");
+    let before = fs::read(&saved).unwrap();
+    let scan = tap(355, 300); // below both saved rows
+    device.press([scan]);
+    assert!(device.station.scanning && device.reader.loading());
+    device.press([BACK, POLL]);
+    assert!(!device.station.scanning && !device.reader.loading());
+    assert_eq!(fs::read(&saved).unwrap(), before);
+    device.press([scan, POLL, tap(240, 370)]);
+    assert!(!device.reader.loading());
+    device.type_value("cafe-pass");
+    assert_eq!(fs::read(&saved).unwrap(), before);
+    device.press([SAVE]);
+    assert_ne!(fs::read(&saved).unwrap(), before);
+    assert_eq!((device.station.scans, device.station.requests), (2, 0));
+    // No typed SSID. The selected network wins over both saved matches.
+    device.press([BACK, BACK, BROWSE, POLL]);
+    let form = device.station.catalog.as_ref().unwrap();
+    assert_eq!(
+        form.fields(),
+        (
+            "cafe",
+            "cafe-pass",
+            "https://books.test",
+            "books",
+            "read-pass"
+        )
+    );
+    device.press([POLL, BACK, SETTINGS, WIFI]);
+    let added = fs::read(&saved).unwrap();
+    let forget = tap(240, 580);
+    device.press([row(0), forget, SELECT]); // Default is Back.
+    assert_eq!(fs::read(&saved).unwrap(), added);
+    device.press([forget, row(0)]);
+    assert_eq!(fs::read(&saved).unwrap(), before);
+    assert_eq!((device.station.scans, device.station.requests), (3, 1));
 }

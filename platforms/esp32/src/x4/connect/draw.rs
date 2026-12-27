@@ -66,21 +66,48 @@ impl<'a> Page<'a> {
         self.center(240, 43, 36, "Tailscale approval")?;
         self.bar(24, 80, 432, 2);
         if let Some(token) = token {
-            self.center(240, 134, 24, "Open on another device")?;
-            self.outline(Rect(18, 186, 444, 210));
-            // At most five lines. ASCII was validated before any rendering.
-            let first = 291 - 16 * token.len().div_ceil(16);
-            self.center(240, first, 27, LOGIN)?;
+            use qrcodegen_no_heap::{QrCode, QrCodeEcc, Version};
+            // Up to 110 validated ASCII bytes. Two 212-byte buffers at
+            // version 6, with a quiet zone of at least four modules.
+            const MAX: Version = Version::new(6);
+            let mut tmp = [0; MAX.buffer_len()];
+            let mut out = [0; MAX.buffer_len()];
+            let link = format!("{LOGIN}{token}");
+            let code = QrCode::encode_text(
+                &link,
+                &mut tmp,
+                &mut out,
+                QrCodeEcc::Low,
+                Version::MIN,
+                MAX,
+                None,
+                true,
+            )
+            .map_err(|_| io::ErrorKind::InvalidInput)?;
+            let width = code.size() as usize;
+            let scale = 312 / (width + 8);
+            for y in 0..width {
+                for x in 0..width {
+                    if code.get_module(x as i32, y as i32) {
+                        self.bar(
+                            240 - width * scale / 2 + x * scale,
+                            247 - width * scale / 2 + y * scale,
+                            scale,
+                            scale,
+                        );
+                    }
+                }
+            }
+            // Preserve the complete link for readers without a camera.
+            self.center(240, 522, 26, LOGIN)?;
             for (row, chunk) in token.as_bytes().chunks(16).enumerate() {
                 self.center(
                     240,
-                    first + 32 * (row + 1),
+                    556 + 32 * row,
                     26,
                     core::str::from_utf8(chunk).expect("ASCII"),
                 )?;
             }
-            self.center(240, 560, 25, "Waiting for approval…")?;
-            self.center(240, 616, 22, "Keep this link private.")?;
         } else {
             self.center(240, 240, 28, "Cannot show approval link")?;
             self.center(240, 294, 23, "Cancel and try again.")?;
@@ -213,35 +240,91 @@ impl<'a> Page<'a> {
     }
 
     fn device(&mut self, form: &Form) -> io::Result<()> {
-        use super::{CONNECTION, Mode, device::DELETE};
+        use super::{
+            Mode,
+            device::{ACCESS, DELETE, EDIT, TEST},
+        };
+        use sinopia_core::controls::bookshelf::Labels;
+        let font = Labels::new(sinopia_fonts::SANS).map_err(io::Error::other)?;
+        let title = Labels::new(UI_FONT).map_err(io::Error::other)?;
         let wifi = form.mode == Mode::Network;
-        self.center(
-            240,
-            42,
-            34,
-            if wifi {
-                "Wi-Fi network"
-            } else if form.catalog {
-                "OPDS books"
+        let heading = if wifi {
+            "Wi-Fi network"
+        } else if form.catalog {
+            "OPDS catalog"
+        } else {
+            "KOReader Sync"
+        };
+        title.line(self.frame, 39., heading, 144..456, 44, true);
+        self.bar(24, 86, 432, 2);
+        let route = if form.uses_tailnet() {
+            "Tailscale"
+        } else {
+            "Direct HTTPS"
+        };
+        if wifi && form.saved {
+            self.wifi_name(form.fields().0, 138)?;
+        } else if form.summary {
+            let (_, _, origin, user, _) = form.fields();
+            font.line(self.frame, 32., origin, 24..456, 144, true);
+            let password = if form.recalled[4] {
+                "Saved"
             } else {
-                "KOReader Sync"
-            },
-        )?;
-        self.bar(20, 78, 440, 2);
+                "Session only"
+            };
+            for (y, name, value) in [
+                (236, "Connection", route),
+                (
+                    310,
+                    if form.public_catalog() {
+                        "Access"
+                    } else {
+                        "Username"
+                    },
+                    if form.public_catalog() {
+                        "Public"
+                    } else {
+                        user
+                    },
+                ),
+                (
+                    384,
+                    "Password",
+                    if form.public_catalog() { "" } else { password },
+                ),
+                (
+                    458,
+                    "Progress sync",
+                    if form.catalog { "" } else { "Manual" },
+                ),
+            ] {
+                if value.is_empty() {
+                    continue;
+                }
+                self.bar(24, y - 37, 432, 1);
+                font.line(self.frame, 27., name, 24..210, y, false);
+                font.line(self.frame, 26., value, 214..456, y, true);
+            }
+        } else if !wifi {
+            font.line(self.frame, 26., "Connection", 24..210, 574, false);
+            font.line(self.frame, 26., route, 214..456, 574, true);
+        }
         for i in form.controls() {
             let rect = form.area(i);
+            let Rect(x, y, w, h) = rect;
             let selected = form.focus == i;
-            let label = match i {
+            self.outline(rect);
+            match i {
                 0..=4 => {
-                    let Rect(x, y, _, h) = rect;
-                    self.left(x + 12, y + 19, 20, form.label(i))?;
                     let value = form.values[i].text();
                     let text = if value.is_empty() {
                         match i {
-                            0 if form.discovery => "Select network",
+                            0 if form.discovery => "Scan for nearby Wi-Fi",
                             ORIGIN if form.uses_tailnet() => "Device name or MagicDNS",
-                            ORIGIN => "https://books.example.com",
-                            _ => "Tap to enter",
+                            ORIGIN => "https://",
+                            3 => "Enter username",
+                            4 | 1 => "Enter password",
+                            _ => "Enter network name",
                         }
                     } else if form.recalled[i] {
                         "Saved"
@@ -250,34 +333,77 @@ impl<'a> Page<'a> {
                     } else {
                         value
                     };
-                    self.tail(x + 12, y + h - 22, text, 25)?;
-                    self.outline(rect);
+                    let name = if i == 1 && form.saved && form.recalled[1] {
+                        "Change password"
+                    } else {
+                        ["Network", "Password", "Server", "Username", "Password"][i]
+                    };
+                    font.line(self.frame, 21., name, x + 12..x + w - 20, y + 19, false);
+                    font.line(self.frame, 27., text, x + 12..x + w - 34, y + 54, false);
+                    for d in 0..10 {
+                        self.bar(x + w - 14 - d, y + h / 2 + d, 3, 3);
+                        self.bar(x + w - 14 - d, y + h / 2 - d, 3, 3);
+                    }
+                }
+                ACCESS => {
+                    font.line(self.frame, 27., "Public", 20..240, y + h / 2, true);
+                    font.line(self.frame, 27., "Sign in", 240..460, y + h / 2, true);
+                    self.invert(Rect(
+                        if form.public_catalog() { 20 } else { 240 },
+                        y,
+                        220,
+                        h,
+                    ));
                     if selected {
-                        self.invert(rect);
+                        self.bar(9, y + 8, 5, h - 16);
                     }
                     continue;
                 }
-                DELETE if wifi => "Forget network",
-                DELETE => "Forget account",
-                REMEMBER if form.remember() => "Remember password  ·  On",
-                REMEMBER => "Remember password  ·  Off",
-                CONNECTION if form.uses_tailnet() => "Connection  ·  Tailscale",
-                CONNECTION => "Connection  ·  Direct Wi-Fi",
-                SERVER_TYPE if form.bookorbit() => "Server type  ·  BookOrbit",
-                SERVER_TYPE => "Server type  ·  KOSync",
-                WIFI => "Test Wi-Fi",
-                CANCEL => "Cancel",
-                CHECK if form.mode != Mode::Run => "Save",
-                CHECK if form.catalog => "Browse books",
-                _ => "Check progress",
-            };
-            self.button(rect, label, if i == WIFI { 21 } else { 24 }, selected)?;
+                _ => {
+                    let label = match i {
+                        DELETE if wifi => "Forget network…",
+                        DELETE => "Remove…",
+                        EDIT => "Edit",
+                        TEST => "Test connection",
+                        REMEMBER if form.save_passwords => "Remember password  ·  On",
+                        REMEMBER => "Remember password  ·  Off",
+                        SERVER_TYPE if form.bookorbit() => "Server type  ·  BookOrbit",
+                        SERVER_TYPE => "Server type  ·  KOSync",
+                        WIFI => "Test Wi-Fi",
+                        CHECK if wifi && form.saved && form.recalled[1] => "Prefer network",
+                        CANCEL => "‹  Back",
+                        CHECK if form.mode != Mode::Run => "Save",
+                        CHECK if form.catalog => "Browse books",
+                        _ => "Check progress",
+                    };
+                    font.line(
+                        self.frame,
+                        if i == TEST { 25. } else { 27. },
+                        label,
+                        x + 5..x + w - 5,
+                        y + h / 2,
+                        true,
+                    );
+                }
+            }
+            if selected {
+                self.invert(rect);
+            }
         }
-        if wifi || form.remember() {
-            self.center(240, 642, 20, "Saved on SD without encryption")?;
+        if !form.summary
+            && ((wifi && !form.recalled[1]) || (form.save_passwords && !form.public_catalog()))
+        {
+            font.line(
+                self.frame,
+                21.,
+                "Saved on SD without encryption",
+                24..456,
+                637,
+                true,
+            );
         }
-        if let Some(message) = form.message {
-            self.center(240, 766, 21, message)?;
+        if let Some(message) = form.message.or_else(|| form.route_error()) {
+            font.line(self.frame, 22., message, 16..464, 766, true);
         }
         Ok(())
     }
@@ -405,12 +531,39 @@ impl<'a> Page<'a> {
         Ok(())
     }
 
+    // The entire case-sensitive name must remain visible while entering
+    // a key. Scan and storage both accept up to 32 printable ASCII bytes.
+    fn wifi_name(&mut self, name: &str, cy: usize) -> io::Result<()> {
+        if line(&self.strip, name, 27)?.is_last() {
+            self.center(240, cy, 27, name)
+        } else {
+            let (a, b) = name.split_at(name.len() / 2);
+            self.center(240, cy - 13, 22, a)?;
+            self.center(240, cy + 13, 22, b)
+        }
+    }
+
     fn editor(&mut self, form: &Form, edit: &Editor, message: Option<&str>) -> io::Result<()> {
         let i = form.focus;
         let text = edit.draft.text();
         let kb = &edit.keyboard;
 
-        self.left(20, 36, 34, form.label(i))?;
+        if i == 1 && form.mode == super::Mode::Network && !form.fields().0.is_empty() {
+            // The reveal control occupies the next row. Keep the full
+            // selected SSID in the header, clear of the character count.
+            let name = form.fields().0;
+            let font = sinopia_core::controls::bookshelf::Labels::new(sinopia_fonts::SANS)
+                .map_err(io::Error::other)?;
+            if font.fit(30., name, 312) == name.len() {
+                font.line(self.frame, 30., name, 20..332, 36, false);
+            } else {
+                let (a, b) = name.split_at(name.len() / 2);
+                font.line(self.frame, 21., a, 20..332, 20, false);
+                font.line(self.frame, 21., b, 20..332, 47, false);
+            }
+        } else {
+            self.left(20, 36, 34, form.label(i))?;
+        }
         self.center(404, 36, 22, &format!("{} / {}", text.len(), LIMIT[i]))?;
         // Up to 40 printable keys and eight editing controls.
         let mut glyph =

@@ -79,9 +79,9 @@ impl Passage {
         send(reader, panel, Input::Home);
         let home = panel.0;
         let paused = reader.app().session().tools().totals();
-        send(reader, panel, tap(200, 558)); // Book activity
+        send(reader, panel, tap(200, 558)); // Reading stats
         assert_ne!(panel.0, home);
-        send(reader, panel, tap(220, 724));
+        send(reader, panel, tap(63, 40));
         assert_eq!(panel.0, home);
         assert_eq!(reader.app().session().tools().totals(), paused);
         send(reader, panel, tap(246, 438));
@@ -89,7 +89,7 @@ impl Passage {
 
         send(reader, panel, SELECT);
         let menu = panel.0;
-        send(reader, panel, tap(280, 48)); // Contents
+        send(reader, panel, tap(92, 475)); // Contents
         assert_ne!(panel.0, menu);
         let contents = panel.0;
         send(reader, panel, NEXT);
@@ -99,7 +99,7 @@ impl Passage {
 
         let settings = reader.app().session().screen().settings();
         send(reader, panel, SELECT);
-        send(reader, panel, tap(240, 276)); // Typography
+        send(reader, panel, tap(388, 475)); // Typography
         send(reader, panel, NEXT);
         let draft = panel.0;
         assert_ne!(draft, menu);
@@ -112,9 +112,8 @@ impl Passage {
 
         for input in [
             SELECT,
-            tap(80, 54),
-            tap(240, 317),
-            BACK,
+            tap(240, 475),
+            tap(385, 218),
             BACK,
             tap(240, 775),
             BACK,
@@ -210,17 +209,18 @@ fn daily_cycles_keep_a_stable_heap_and_resume_the_same_passage() {
     // Save a multi-word highlight, then reflow it before every cold mount.
     for input in [
         SELECT,
-        tap(80, 54),
-        tap(240, 230),
+        tap(240, 475),
+        tap(350, 135),
         SELECT,
         NEXT,
         SELECT,
         SELECT,
-        tap(240, 276),
-        tap(240, 128),
-        tap(372, 400),
-        tap(372, 448),
-        tap(240, 496),
+        tap(388, 475),
+        tap(240, 608),
+        tap(420, 512),
+        tap(420, 576),
+        tap(340, 748),
+        tap(340, 748),
     ] {
         send(&mut reader, &mut panel, input);
     }

@@ -6,6 +6,7 @@ use sinopia_core::{Input, PixelFormat, TextReader, TextStyle, View};
 pub enum Target {
     Server,
     Reader,
+    First,
     Cancel,
     Confirm,
     Dismiss,
@@ -17,8 +18,8 @@ impl Target {
     // overlap a choice or Cancel, even at the edge of a repeated tap.
     fn bounds(self) -> (usize, usize, usize) {
         match self {
-            Self::Server => (24, 320, 32),
-            Self::Reader => (24, 624, 32),
+            Self::Server | Self::Reader => unreachable!("side-by-side choices"),
+            Self::First => (24, 364, 32),
             Self::Cancel => (24, 724, 32),
             Self::Confirm => (24, 544, 32),
             // Also used by connect::draw_login.
@@ -28,9 +29,20 @@ impl Target {
     }
 
     pub fn contains(self, x: u16, y: u16) -> bool {
+        if let Some((left, right)) = self.choice() {
+            return (left..right).contains(&usize::from(x)) && (276..452).contains(&y);
+        }
         let (left, cy, half) = self.bounds();
         (left..480 - left).contains(&usize::from(x))
             && (cy - half..cy + half).contains(&usize::from(y))
+    }
+
+    pub fn choice(self) -> Option<(usize, usize)> {
+        match self {
+            Self::Reader => Some((24, 230)),
+            Self::Server => Some((250, 456)),
+            _ => None,
+        }
     }
 }
 
@@ -88,19 +100,6 @@ impl<'a> Screen<'a> {
             }
         }
         self.label(cy, 28, label, if focused { 255 } else { 0 })
-    }
-
-    pub fn row(&mut self, index: usize, title: &str, kind: &str, focused: bool) -> Result<()> {
-        let target = Target::Row(index);
-        self.button(target, "", focused)?;
-        let line = self.line(title, 25)?;
-        line.render(&mut self.strip);
-        let (_, cy, _) = target.bounds();
-        let ink = if focused { 255 } else { 0 };
-        self.stamp(42, cy - 12, 25, ink);
-        self.line(kind, 19)?.render(&mut self.strip);
-        self.stamp(42, cy + 16, 19, ink);
-        Ok(())
     }
 
     fn line<'t>(&self, text: &'t str, font_size: u16) -> Result<TextReader<'t>> {

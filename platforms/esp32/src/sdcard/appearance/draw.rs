@@ -1,189 +1,266 @@
 use super::{
-    APPLY, BACK, CANCEL, Editor, Field::*, HALF, LEFT, MODE, MODE_WIDTH, RIGHT, SECONDARY, STEP,
-    SWITCH, TextStyle, TypeCatalog,
+    Editor, FONT_ROWS, Field::*, LEFT_BUTTON, MODE, PREVIEW, RIGHT_BUTTON, Rect, SECONDARY, SWITCH,
+    TypeCatalog, choices, row, steps,
 };
+use crate::x4::menu::draw::{arrow, fill, invert, outline, sheet};
 use alloc::format;
-use sinopia_core::{Frame, PixelFormat, TextReader, View};
+use sinopia_core::{Frame, PixelFormat, TextReader, View, controls::bookshelf::Labels};
 use std::io;
 
-impl Editor {
-    pub(crate) fn draw(&self, frame: &mut Frame, catalog: &dyn TypeCatalog) -> io::Result<()> {
-        if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
-            return Err(io::ErrorKind::InvalidInput.into());
+struct Page<'a> {
+    frame: &'a mut Frame,
+    sans: Labels<'static>,
+}
+
+impl Page<'_> {
+    fn button(&mut self, rect: Rect, text: &str, active: bool) {
+        let Rect(x, y, w, h) = rect;
+        outline(self.frame, rect);
+        self.sans.line(
+            self.frame,
+            if w <= 64 { 34. } else { 24. },
+            text,
+            x + 4..x + w - 4,
+            y + h / 2,
+            true,
+        );
+        if active {
+            invert(self.frame, rect)
         }
-        let mut page = Page {
-            frame,
-            strip: Frame::with_format(408, 52, PixelFormat::Mono1, 2652)
-                .map_err(io::Error::other)?,
+    }
+
+    fn name(&mut self, cy: usize, text: &str, focus: bool) {
+        self.sans.line(self.frame, 26., text, 24..164, cy, false);
+        if focus {
+            fill(self.frame, Rect(9, cy - 17, 5, 34))
+        }
+    }
+
+    fn pair(&mut self, cy: usize, off: &str, on: &str, active: bool) {
+        let [left, right] = choices(cy);
+        self.button(left, off, !active);
+        self.button(right, on, active);
+    }
+
+    fn link(&mut self, cy: usize, text: &str, focus: bool) {
+        self.sans.line(self.frame, 26., text, 24..420, cy, false);
+        arrow(self.frame, 436, cy, true);
+        if focus {
+            invert(self.frame, row(cy))
+        }
+    }
+}
+
+const SAMPLE: &str = "The mist lifted over the bay. A single boat crossed the water, leaving a narrow trail of silver in its wake.\n\nFrom the far shore came the sound of a bell. A gull wheeled above the mast and turned toward the open sea.";
+
+impl Editor {
+    // The preview is independent of the suspended publication and never commits
+    // typography or progress. A short strip uses the same font and horizontal
+    // metrics. The full preview uses the complete draft.
+    fn sample(&self, frame: &mut Frame, catalog: &dyn TypeCatalog, strip: bool) -> bool {
+        let mut style = self.draft.settings.style;
+        let mut layout = self.draft.layout;
+        let Some(font) = catalog.font_bytes(self.draft.settings.font) else {
+            return false;
         };
-        page.frame.clear();
-        let advanced = self.advanced();
-        if advanced {
-            let back = if self.book {
-                "‹  This book"
-            } else {
-                "‹  Reading defaults"
-            };
-            page.label(240, BACK, 28, back)?;
-            page.button(LEFT, RIGHT - LEFT, BACK, false);
-        } else {
-            let title = if self.book {
-                "This book"
-            } else {
-                "Reading defaults"
-            };
-            page.text(240, 28, 34, title, sinopia_fonts::SERIF)?;
-            for (x, quiet) in [(LEFT, false), (RIGHT - MODE_WIDTH, true)] {
-                let option = super::Preferences {
-                    quiet,
-                    ..self.draft
-                };
-                page.label(x + MODE_WIDTH / 2, MODE, 24, option.page_label())?;
-                page.button(x, MODE_WIDTH, MODE, self.draft.quiet == quiet);
+        if strip {
+            layout.left = Some(layout.left.unwrap_or(style.margin).max(24));
+            layout.right = Some(layout.right.unwrap_or(style.margin).max(24));
+            layout.top = Some(0);
+            layout.bottom = Some(0);
+            style.margin = 0;
+            style.line_gap = 96; // Only a single sample line fits above the controls.
+        }
+        let Ok(reader) = TextReader::new(SAMPLE, font, frame, style) else {
+            return false;
+        };
+        let Ok(mut reader) = reader.with_layout(layout) else {
+            return false;
+        };
+        reader.set_justified(self.draft.justified);
+        reader.render(frame);
+        true
+    }
+
+    pub(crate) fn draw(&self, frame: &mut Frame, catalog: &dyn TypeCatalog) -> io::Result<()> {
+        sheet(frame, None, 0)?;
+        let serif = Labels::new(sinopia_fonts::SERIF).map_err(io::Error::other)?;
+        let sans = Labels::new(sinopia_fonts::SANS).map_err(io::Error::other)?;
+        let mut page = Page { frame, sans };
+        if self.preview {
+            if !self.sample(page.frame, catalog, false) {
+                page.sans
+                    .line(page.frame, 26., "Preview unavailable", 24..456, 360, true);
             }
-            // The filled choice is always current. A second outline marks
-            // keyboard focus without inverting the unselected option.
-            if self.focus == PageMode {
-                for y in [MODE - HALF - 6, MODE + HALF + 4] {
-                    for row in page.frame.rows_mut().skip(y).take(2) {
-                        row[LEFT / 8..RIGHT / 8].fill(0);
+            for row in page.frame.rows_mut().skip(702) {
+                row.fill(255)
+            }
+            page.button(Rect(24, 712, 432, 72), "Back", true);
+            return Ok(());
+        }
+        if let Some(index) = self.picker {
+            serif.line(page.frame, 38., "Font", 24..320, 38, false);
+            page.button(PREVIEW, "Back", false);
+            let start = index / FONT_ROWS * FONT_ROWS;
+            let count = catalog.font_count();
+            for n in start..(start + FONT_ROWS).min(count) {
+                let y = 88 + 76 * (n - start);
+                let name = catalog.font_name(n);
+                page.sans.line(
+                    page.frame,
+                    28.,
+                    &name[..name.floor_char_boundary(96)],
+                    30..405,
+                    y + 38,
+                    false,
+                );
+                if n == self.draft.settings.font {
+                    page.sans.line(page.frame, 30., "•", 408..456, y + 38, true)
+                }
+                if n == index {
+                    invert(page.frame, Rect(24, y + 2, 432, 72))
+                }
+                fill(page.frame, Rect(24, y + 75, 432, 1));
+            }
+            if start > 0 {
+                page.button(LEFT_BUTTON, "Previous", false)
+            }
+            if start + FONT_ROWS < count {
+                page.button(RIGHT_BUTTON, "Next", false)
+            }
+            return Ok(());
+        }
+        let advanced = self.advanced();
+        let title = if advanced {
+            "Advanced layout"
+        } else if self.book {
+            "Text & layout"
+        } else {
+            "Reading defaults"
+        };
+        serif.line(page.frame, 38., title, 24..322, 38, false);
+        page.button(PREVIEW, "Preview", false);
+        if !advanced {
+            if self.book {
+                page.sans
+                    .line(page.frame, 24., "This book", 24..456, 97, false);
+            } else {
+                let mut strip = Frame::with_format(480, 96, PixelFormat::Mono1, 5760)
+                    .map_err(io::Error::other)?;
+                if self.sample(&mut strip, catalog, true) {
+                    let rows = strip.pixels().chunks_exact(strip.stride());
+                    let ink = |row: &[u8]| row.iter().any(|&b| b != 255);
+                    if let Some(start) = rows.clone().position(ink) {
+                        let end = rows.clone().rposition(ink).unwrap_or(start);
+                        let height = (end + 1 - start).min(52);
+                        for (dst, src) in page
+                            .frame
+                            .rows_mut()
+                            .skip(98 - height / 2)
+                            .take(height)
+                            .zip(rows.skip(start))
+                        {
+                            dst.copy_from_slice(src)
+                        }
                     }
                 }
             }
-            page.label(240, SWITCH, 25, "Advanced layout  ›")?;
-            page.button(LEFT, RIGHT - LEFT, SWITCH, false);
         }
         let settings = self.draft.settings;
         let style = settings.style;
         let layout = self.draft.layout;
-        if !advanced {
-            let name = catalog.font_name(settings.font);
-            // Bound work for long or zero-width catalog labels.
-            page.label(240, 192, 29, &name[..name.floor_char_boundary(96)])?;
-        }
-        let edge = |label: &str, margin| match margin {
-            Some(px) => format!("{label}  {px} px"),
-            None => format!("{label}  Auto"),
-        };
-        for &(field, cy) in self.rows() {
+        let edge = |v: Option<u16>| v.map_or_else(|| "Auto".into(), |n| format!("{n} px"));
+        let extra = [(QuickWeight, 288), (PageMode, MODE)];
+        for &(field, y) in self
+            .rows()
+            .iter()
+            .chain(if advanced { &[][..] } else { &extra })
+        {
+            fill(page.frame, Rect(24, y - 32, 432, 1));
+            let label = match field {
+                Size => "Size",
+                Face => "Font",
+                Gap => "Line gap",
+                Margin => "Margins",
+                Alignment => "Alignment",
+                PageMode => "Page",
+                Left => "Left",
+                Right => "Right",
+                Top => "Top",
+                Bottom => "Bottom",
+                Indent => "Indent",
+                ParagraphGap => "Para gap",
+                QuickWeight | Weight => "Weight",
+                Hyphens => "Hyphens",
+                Secondary | ClearLayout => unreachable!(),
+            };
+            page.name(y, label, self.focus == field);
             let value = match field {
-                Size => format!("Size  {} px", style.font_size),
-                Face => format!("Font  {} of {}", settings.font + 1, catalog.font_count()),
-                Margin => format!("Margins  {} px", style.margin),
-                Gap => format!("Line gap  {} px", style.line_gap),
-                Alignment if self.draft.justified => "Justified".into(),
-                Alignment => "Left aligned".into(),
-                Left => edge("Left", layout.left),
-                Right => edge("Right", layout.right),
-                Top => edge("Top", layout.top),
-                Bottom => edge("Bottom", layout.bottom),
-                ParagraphGap => format!("Para gap  {} px", layout.paragraph_gap),
-                Indent => format!("Indent  {} px", layout.indent),
-                Weight if layout.bold => "Bold".into(),
-                Weight => "Regular".into(),
-                Hyphens if layout.hyphenate => "Hyphens on".into(),
-                Hyphens => "Hyphens off".into(),
-                PageMode | Secondary | ClearLayout => unreachable!(),
-            };
-            // Leave a gutter between three-digit spacing and both step keys.
-            let size = if value.len() >= 13 { 20 } else { 23 };
-            page.label(240, cy, size, &value)?;
-            let (left, right) = match field {
-                Face | Alignment | Weight | Hyphens => ("‹", "›"),
-                _ => ("−", "+"),
-            };
-            page.label(LEFT + STEP / 2, cy, 36, left)?;
-            page.label(RIGHT - STEP / 2, cy, 36, right)?;
-            page.button(LEFT, STEP, cy, self.focus == field);
-            page.button(RIGHT - STEP, STEP, cy, self.focus == field);
-        }
-        for (cy, text) in [(APPLY, "Apply"), (CANCEL, "Cancel")] {
-            page.label(240, cy, 25, text)?;
-            page.button(LEFT, RIGHT - LEFT, cy, cy == APPLY);
-        }
-        if advanced || self.book || self.usb {
-            let label = if advanced {
-                "Reset advanced layout"
-            } else if self.book {
-                "Use reading defaults"
-            } else {
-                "Install via USB"
-            };
-            page.label(240, SECONDARY, 25, label)?;
-            page.button(
-                LEFT,
-                RIGHT - LEFT,
-                SECONDARY,
-                matches!(self.focus, Secondary | ClearLayout),
-            );
-        }
-        Ok(())
-    }
-}
-
-struct Page<'a> {
-    frame: &'a mut Frame,
-    strip: Frame,
-}
-
-impl Page<'_> {
-    fn button(&mut self, x: usize, width: usize, cy: usize, focus: bool) {
-        let top = cy - HALF;
-        for (y, row) in self.frame.rows_mut().skip(top).take(2 * HALF).enumerate() {
-            let bytes = &mut row[x / 8..(x + width) / 8];
-            if focus {
-                for byte in bytes {
-                    *byte = !*byte;
+                Face => {
+                    let name = catalog.font_name(settings.font);
+                    page.sans.line(
+                        page.frame,
+                        25.,
+                        &name[..name.floor_char_boundary(96)],
+                        164..410,
+                        y,
+                        false,
+                    );
+                    arrow(page.frame, 436, y, true);
+                    continue;
                 }
-            } else if (2..2 * HALF - 2).contains(&y) {
-                bytes[0] &= 0x3f;
-                bytes[width / 8 - 1] &= 0xfc;
-            } else {
-                bytes.fill(0);
-            }
-        }
-    }
-
-    fn label(&mut self, cx: usize, cy: usize, font_size: u16, text: &str) -> io::Result<()> {
-        self.text(cx, cy, font_size, text, sinopia_fonts::SANS)
-    }
-
-    // Stamp the ink rectangle from a single reusable monochrome line.
-    fn text(
-        &mut self,
-        cx: usize,
-        cy: usize,
-        font_size: u16,
-        text: &str,
-        font: &[u8],
-    ) -> io::Result<()> {
-        let style = TextStyle {
-            font_size,
-            margin: 2,
-            line_gap: 52,
-        };
-        let reader = TextReader::new(text, font, &self.strip, style).map_err(io::Error::other)?;
-        reader.render(&mut self.strip);
-        let rows = self.strip.pixels().chunks_exact(self.strip.stride());
-        let mut left = self.strip.width();
-        let mut right = 0;
-        for row in rows.clone() {
-            if let Some(i) = row.iter().position(|&b| b != 255) {
-                left = left.min(i * 8 + row[i].leading_ones() as usize);
-                let j = row.iter().rposition(|&b| b != 255).unwrap();
-                right = right.max((j + 1) * 8 - row[j].trailing_ones() as usize);
-            }
-        }
-        let top = cy - usize::from(font_size) * 3 / 5 - 2;
-        for (y, row) in rows.enumerate() {
-            for (i, &byte) in row.iter().enumerate() {
-                let mut ink = !byte;
-                while ink != 0 {
-                    let x = i * 8 + 7 - ink.trailing_zeros() as usize;
-                    self.frame.set_gray(cx + x - (left + right) / 2, top + y, 0);
-                    ink &= ink - 1;
+                Alignment => {
+                    page.pair(y, "Left", "Justified", self.draft.justified);
+                    continue;
                 }
+                PageMode => {
+                    page.pair(y, "Book page", "Quiet page", self.draft.quiet);
+                    continue;
+                }
+                Weight | QuickWeight => {
+                    page.pair(y, "Regular", "Bold", layout.bold);
+                    continue;
+                }
+                Hyphens => {
+                    page.pair(y, "Off", "On", layout.hyphenate);
+                    continue;
+                }
+                Size => format!("{} px", style.font_size),
+                Margin => format!("{} px", style.margin),
+                Gap => format!("{} px", style.line_gap),
+                Left => edge(layout.left),
+                Right => edge(layout.right),
+                Top => edge(layout.top),
+                Bottom => edge(layout.bottom),
+                ParagraphGap => format!("{} px", layout.paragraph_gap),
+                Indent => format!("{} px", layout.indent),
+                Secondary | ClearLayout => unreachable!(),
+            };
+            let [minus, plus] = steps(y);
+            page.button(minus, "−", false);
+            page.sans.line(page.frame, 26., &value, 274..390, y, true);
+            page.button(plus, "+", false);
+        }
+        if advanced {
+            page.button(LEFT_BUTTON, "Reset", self.focus == ClearLayout);
+            page.button(RIGHT_BUTTON, "Done", true);
+        } else {
+            fill(page.frame, Rect(24, SWITCH - 32, 432, 1));
+            page.link(SWITCH, "Advanced layout", false);
+            if self.book || self.usb {
+                fill(page.frame, Rect(24, SECONDARY - 32, 432, 1));
+                page.link(
+                    SECONDARY,
+                    if self.book {
+                        "Use reading defaults"
+                    } else {
+                        "Install via USB"
+                    },
+                    self.focus == Secondary,
+                );
             }
+            page.button(LEFT_BUTTON, "Cancel", false);
+            page.button(RIGHT_BUTTON, "Apply", true);
         }
         Ok(())
     }

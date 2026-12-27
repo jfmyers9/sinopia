@@ -387,6 +387,7 @@ fn daily_cancel_then_turn_immediately_and_resume_the_acknowledged_page() {
     assert_eq!(hidden.turns, turns);
     let mut reference = Limits::embedded().frame(480, 800).unwrap();
     let mut overlay = DictionaryOverlay::default();
+    overlay.enable_highlights();
     let text = reader.app().session().reader();
     overlay.open(text);
     overlay.command(Command::Down, text, &reference, SERIF, |_| unreachable!());
@@ -502,7 +503,8 @@ fn lost_index_during_validation_reports_storage_error_and_repair_retries() {
             .set_len((64 * PADDING_BYTES) as u64)
             .unwrap();
         let mut message = DictionaryOverlay::default();
-        message.message("Cannot read the dictionary. Check storage and try again.");
+        message.open_at(reader.session.reader(), 110, 50);
+        message.message_at_selection("Cannot read the dictionary. Check storage and try again.");
         reader.finish(message);
     });
     install(&card, 129, BODY);
@@ -608,8 +610,9 @@ fn interrupted_validation_and_replacement_survive_cold_restarts() {
     let mut reader = restart();
     visit(&mut reader, GREEN, |reader| {
         let mut message = DictionaryOverlay::default();
-        message.message(
-            "Copy matching .ifo, .idx and .dict files to the Sinopia folder. \
+        message.open_at(reader.session.reader(), 110, 50);
+        message.message_at_selection(
+            "No dictionary installed.\n\nCopy matching .ifo, .idx and .dict files to the Sinopia folder. \
             Choose a free name from dictionary, dictionary2, dictionary3 or dictionary4.",
         );
         reader.check_and_dismiss(message);
@@ -629,8 +632,10 @@ fn interrupted_validation_and_replacement_survive_cold_restarts() {
         reader.pending();
         reader.pending();
         let mut message = DictionaryOverlay::default();
-        message
-            .message("Invalid dictionary. Replace the three files with a matching StarDict set.");
+        message.open_at(reader.session.reader(), 110, 50);
+        message.message_at_selection(
+            "Invalid dictionary. Replace the three files with a matching StarDict set.",
+        );
         reader.finish(message);
     });
     drop(reader);

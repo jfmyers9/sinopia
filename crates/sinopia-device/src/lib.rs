@@ -1,6 +1,6 @@
 //! Shared tools for a single displayed book. The host routes commands,
 //! acknowledges a successful frame, and supplies a writable state root.
-mod activity;
+pub mod activity;
 pub mod annotations;
 mod history;
 mod lexicon;
@@ -69,6 +69,12 @@ impl Tools {
         });
     }
 
+    /// Opt in only on hosts with a trustworthy UTC date. Session time
+    /// still comes exclusively from acknowledged, monotonic reading events.
+    pub fn enable_calendar(&mut self) {
+        self.tracker.enable_calendar();
+    }
+
     pub fn totals(&self) -> Totals {
         self.tracker.totals()
     }
@@ -126,13 +132,39 @@ impl Tools {
                 }
                 return Change::None;
             }
-            Panel::Dictionary => self.overlay.touch_command(reader, frame, gesture),
+            Panel::Dictionary => {
+                if let Some(picker) = self.overlay.switch_source(frame, gesture) {
+                    // Release the current sparse index and handles before
+                    // choosing another source for the same held word.
+                    self.lexicon.cancel();
+                    self.panel = Panel::Choose(picker);
+                    return Change::Redraw;
+                }
+                self.overlay.touch_command(reader, frame, gesture)
+            }
             _ => self.panel.touch_command(frame, gesture, &self.tracker),
         };
         match key {
             Some(key) => self.command(key, reader, frame, font),
             None => Change::None,
         }
+    }
+
+    /// The X4 daily reader has a persistent marks editor. Other hosts
+    /// do not advertise its controls.
+    pub fn enable_dictionary_highlights(&mut self) {
+        self.overlay.enable_highlights()
+    }
+    pub fn dictionary_highlight(
+        &self,
+        reader: &TextReader<'_>,
+        frame: &Frame,
+        g: Gesture,
+    ) -> Option<sinopia_core::selection::Selection> {
+        if self.panel != Panel::Dictionary {
+            return None;
+        }
+        self.overlay.highlight(reader, frame, g)
     }
 
     pub fn active(&self) -> bool {
@@ -180,10 +212,7 @@ impl Tools {
                 .overlay
                 .lookup_selected(reader, |word| self.lexicon.lookup(word)),
             Ok(true) => self.overlay.open(reader),
-            Err(message) => {
-                self.overlay = DictionaryOverlay::default();
-                self.overlay.message(message)
-            }
+            Err(message) => self.overlay.message_at_selection(message),
         };
         self.panel = Panel::Dictionary;
         Change::Redraw
@@ -214,6 +243,9 @@ impl Tools {
             };
         }
         let next = self.panel.next(key, &self.lexicon);
+        if let (Panel::Choose(picker), Panel::Loading(_)) = (self.panel, next) {
+            self.overlay.set_sources(picker);
+        }
         if next == self.panel {
             return Change::None;
         }

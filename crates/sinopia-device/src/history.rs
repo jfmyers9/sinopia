@@ -90,7 +90,7 @@ impl Counts {
 }
 
 // FNV-1a for accidental damage to the small ASCII payload.
-fn checksum(data: &str) -> u32 {
+pub(crate) fn checksum(data: &str) -> u32 {
     data.bytes().fold(0x811c9dc5, |hash, byte| {
         (hash ^ u32::from(byte)).wrapping_mul(0x01000193)
     })
@@ -112,7 +112,7 @@ fn load(path: &Path, book: BookId) -> io::Result<Counts> {
 /// files. A valid record always contains at least one session. The FAT
 /// reader treats missing and malformed data alike, so check for a damaged
 /// primary or backup only when neither yielded a record. Ignore staging.
-pub(super) fn saved_totals(root: &Path, book: BookId) -> io::Result<Option<Totals>> {
+pub fn saved_totals(root: &Path, book: BookId) -> io::Result<Option<Totals>> {
     let path = record_path(&root.join(DIRECTORY), book);
     let counts = load(&path, book)?;
     if counts.sessions > 0 {
@@ -131,6 +131,7 @@ pub(super) struct Tracker {
     checkpoint: Checkpoint,
     retry_hidden: bool,
     retry_suspend: bool,
+    calendar: Option<Box<crate::activity::calendar::Log>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -161,10 +162,33 @@ impl Tracker {
             checkpoint: Checkpoint::Unread,
             retry_hidden: false,
             retry_suspend: false,
+            calendar: None,
+        }
+    }
+
+    pub(super) fn enable_calendar(&mut self) {
+        if self.calendar.is_none()
+            && let Some(parent) = self.directory.as_deref().and_then(Path::parent)
+        {
+            self.calendar = Some(Box::new(crate::activity::calendar::Log::new(parent)));
         }
     }
 
     pub(super) fn event(&mut self, reading: ReadingEvent) {
+        let before = self.activity();
+        self.apply(reading);
+        let after = self.activity();
+        if let Some(log) = self.calendar.as_mut() {
+            log.record(
+                crate::activity::calendar::today(),
+                reading.cause,
+                before,
+                after,
+            );
+        }
+    }
+
+    fn apply(&mut self, reading: ReadingEvent) {
         let event = Event::from_reading_event(reading, None);
         if reading.cause == Cause::Open {
             let same = self

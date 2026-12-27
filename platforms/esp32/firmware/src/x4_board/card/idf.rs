@@ -11,6 +11,15 @@ use std::{
 };
 
 pub(super) const ROOT: &CStr = c"/sdcard";
+#[cfg(feature = "x4-daily")]
+pub(in crate::x4_board) fn capacity() -> Option<(u64, u64)> {
+    let (mut total, mut free) = (0, 0);
+    // SAFETY: ROOT is static and both output pointers are writable for
+    // this call. An absent or removed card must report unavailable.
+    let rc = unsafe { sys::esp_vfs_fat_info(ROOT.as_ptr(), &mut total, &mut free) };
+    (rc == 0 && free <= total && total != 0).then_some((total, free))
+}
+
 const ENABLE_N: i32 = 5;
 const CLK: i32 = 41;
 const CMD: i32 = 42;

@@ -50,6 +50,29 @@ fn book(container: &[u8], package: &[u8], nav: &[u8], body: &[u8]) -> Vec<u8> {
     ])
 }
 
+#[test]
+fn nested_nav_keeps_parts_without_changing_identity_or_spine_titles() {
+    let plain = book(
+        CONTAINER.as_bytes(),
+        OPF.as_bytes(),
+        NAV.as_bytes(),
+        DOC.as_bytes(),
+    );
+    let nested = NAV
+        .replace("<ol>", "<ol><li><span>Part one</span><ol>")
+        .replace("</ol></nav>", "</ol></li></ol></nav>");
+    let grouped = book(
+        CONTAINER.as_bytes(),
+        OPF.as_bytes(),
+        nested.as_bytes(),
+        DOC.as_bytes(),
+    );
+    assert_eq!(check(&plain), check(&grouped));
+    let streamed = Publication::with_limits(grouped.as_slice(), EpubLimits::embedded()).unwrap();
+    assert_eq!(streamed.part(0), Some((0, "Part one")));
+    assert_eq!(streamed.part(1), None);
+}
+
 fn check(epub: &[u8]) -> BookId {
     let eager = Epub::load(epub).unwrap();
     assert_eq!(eager.title(), "Été");

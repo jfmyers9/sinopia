@@ -181,14 +181,14 @@ fn daily_footer_pages_once_and_actions_capture_the_whole_screen() {
     touch(&mut session, &mut frame, &mut panel, Hold(120, 640));
     assert!(session.shelf_actions_open());
     assert_eq!(session.shelf().unwrap().focus(), 4);
-    assert_eq!(ink(&frame, 0, 0, 112, 64), 0);
+    assert!(ink(&frame, 0, 0, 112, 64) > 0);
     let actions = frame.pixels().to_vec();
-    // The old nine-row Back target is now outside the six visible actions.
-    for g in [Tap(50, 30), Tap(400, 764), Tap(240, 592)] {
+    // Only the visible control rectangles can activate book actions.
+    for g in [Tap(240, 30), Tap(468, 764), Tap(240, 547)] {
         assert_eq!(touch(&mut session, &mut frame, &mut panel, g), Change::None);
     }
     assert!(session.shelf_actions_open());
-    touch(&mut session, &mut frame, &mut panel, Tap(240, 544));
+    touch(&mut session, &mut frame, &mut panel, Tap(62, 32));
     assert!(!session.shelf_actions_open());
     assert_eq!(session.shelf().unwrap().focus(), 4);
     // Both active-low contacts held for 900 ms and released together.

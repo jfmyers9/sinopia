@@ -191,13 +191,20 @@ fn tap(x: u16, y: u16) -> Event {
 }
 
 #[test]
-fn touch_keeps_the_existing_aa_controls_and_only_commits_on_apply() {
+fn touch_respects_control_bounds_and_only_commits_on_apply() {
     let fonts = Fonts(FONT);
     let mut editor = Editor::new(sample(0), false);
-    for (x, y) in [(240, 304), (159, 280), (320, 472), (424, 400), (240, 628)] {
+    for (x, y) in [(320, 224), (159, 280), (311, 480), (460, 416), (240, 672)] {
         assert_eq!(editor.input(tap(x, y), &fonts), Action::None);
     }
-    for (x, y) in [(360, 304), (360, 352), (120, 400), (360, 448), (120, 256)] {
+    for (x, y) in [
+        (420, 224),
+        (240, 160),
+        (240, 202),
+        (240, 416),
+        (420, 352),
+        (240, 480),
+    ] {
         assert_eq!(editor.input(tap(x, y), &fonts), Action::Redraw);
     }
     let edited = Preferences {
@@ -213,11 +220,11 @@ fn touch_keeps_the_existing_aa_controls_and_only_commits_on_apply() {
         quiet: false,
         layout: LayoutOptions::default(),
     };
-    assert_eq!(editor.input(tap(240, 496), &fonts), Action::Apply(edited));
+    assert_eq!(editor.input(tap(340, 748), &fonts), Action::Apply(edited));
     let mut book = Editor::new(edited, true);
-    assert_eq!(book.input(tap(360, 304), &fonts), Action::Redraw);
-    assert_eq!(book.input(tap(240, 544), &fonts), Action::Cancel);
-    assert_eq!(book.input(tap(240, 628), &fonts), Action::Reset);
+    assert_eq!(book.input(tap(420, 224), &fonts), Action::Redraw);
+    assert_eq!(book.input(tap(110, 748), &fonts), Action::Cancel);
+    assert_eq!(book.input(tap(240, 672), &fonts), Action::Reset);
 }
 
 #[test]
@@ -229,12 +236,12 @@ fn both_scopes_keep_the_page_mode_draft_until_apply() {
     assert_eq!(quiet.page_label(), "Quiet page");
     for (book, usb) in [(false, false), (false, true), (true, false)] {
         let mut touch = Editor::new(sample(0), book).with_usb(usb);
-        assert_eq!(touch.input(tap(240, MODE as u16), &fonts), Action::None);
+        assert_eq!(touch.input(tap(312, MODE as u16), &fonts), Action::None);
         assert_eq!(touch.input(tap(336, MODE as u16), &fonts), Action::Redraw);
         assert_eq!(touch.input(tap(336, MODE as u16), &fonts), Action::None);
-        assert_eq!(touch.input(tap(240, 496), &fonts), Action::Apply(quiet));
-        assert_eq!(touch.input(tap(144, MODE as u16), &fonts), Action::Redraw);
-        assert_eq!(touch.input(tap(240, 544), &fonts), Action::Cancel);
+        assert_eq!(touch.input(tap(340, 748), &fonts), Action::Apply(quiet));
+        assert_eq!(touch.input(tap(240, MODE as u16), &fonts), Action::Redraw);
+        assert_eq!(touch.input(tap(110, 748), &fonts), Action::Cancel);
         let mut keys = Editor::new(sample(0), book).with_usb(usb);
         let mut key = |b| keys.input(Event::Button(b), &fonts);
         for _ in 0..(5 + usize::from(book || usb)) {
@@ -281,27 +288,17 @@ fn monochrome_editor_has_distinct_scopes_visible_focus_and_bounded_labels() {
     let mut editor = Editor::new(sample(0), false);
     editor.draw(&mut frame, &catalog).unwrap();
     let global = checksum(&frame);
-    assert!(
-        frame.pixels()[570 * frame.stride()..]
-            .iter()
-            .all(|&b| b == 255)
-    );
-    assert_eq!(frame.gray_at(64, 304), 0);
-    assert_eq!(frame.gray_at(64, 352), 255);
-    assert_eq!(frame.gray_at(56, 628), 255);
+    assert_eq!(frame.gray_at(10, 224), 0);
+    assert_eq!(frame.gray_at(10, 160), 255);
+    assert!(frame.pixels()[640 * 60..704 * 60].iter().all(|&b| b == 255));
     editor.input(Event::Button(Button::Tools), &catalog);
     editor.draw(&mut frame, &catalog).unwrap();
-    assert_eq!(frame.gray_at(64, 304), 255);
-    assert_eq!(frame.gray_at(64, 352), 0);
+    assert_eq!(frame.gray_at(10, 224), 255);
+    assert_eq!(frame.gray_at(10, 160), 0);
     let book = Editor::new(sample(0), true);
     book.draw(&mut frame, &catalog).unwrap();
     assert_ne!(checksum(&frame), global);
-    assert_eq!(frame.gray_at(56, 628), 0);
-    assert!(
-        frame.pixels()[655 * frame.stride()..]
-            .iter()
-            .all(|&b| b == 255)
-    );
+    assert!(frame.pixels()[640 * 60..704 * 60].iter().any(|&b| b != 255));
     let mut wrong = Frame::with_format(800, 480, PixelFormat::Mono1, 48000).unwrap();
     assert!(book.draw(&mut wrong, &catalog).is_err());
 }
@@ -318,9 +315,9 @@ fn largest_spacing_keeps_clear_gutters_in_a_single_existing_frame() {
     // Requested Rust heap above the existing frame, excluding stack and font data.
     assert_eq!(used.bytes_current, 0);
     assert!(used.bytes_max < 16 * 1024, "{used:?}");
-    for cy in [256, 304, 352, 400, 448] {
+    for cy in [224, 288, 352, 416, 480, 544] {
         for y in cy - HALF..cy + HALF {
-            for x in (160..165).chain(315..320) {
+            for x in (164..168).chain(456..460) {
                 assert_eq!(frame.gray_at(x, y), 255, "ink at {x}, {y}");
             }
         }
@@ -372,10 +369,10 @@ fn applying_at_a_saved_passage_does_not_replace_progress_or_start_a_session() {
         },
         true,
     );
-    for cy in [304, 352, 400, 448] {
-        assert_eq!(editor.input(tap(360, cy), &fonts), Action::Redraw);
+    for (x, cy) in [(420, 224), (240, 160), (240, 202), (420, 416), (420, 352)] {
+        assert_eq!(editor.input(tap(x, cy), &fonts), Action::Redraw);
     }
-    let Action::Apply(draft) = editor.input(tap(240, 496), &fonts) else {
+    let Action::Apply(draft) = editor.input(tap(340, 748), &fonts) else {
         panic!()
     };
     let restore = |settings| {
@@ -485,7 +482,7 @@ fn keys_and_taps_edit_the_same_advanced_draft_in_both_scopes() {
         let mut touch = Editor::new(sample(0), book).with_usb(true);
         let mut keys = Editor::new(sample(0), book).with_usb(true);
         let chord = Event::Button(Button::Tools);
-        assert_eq!(touch.input(tap(240, 128), &fonts), Action::Redraw);
+        assert_eq!(touch.input(tap(240, 608), &fonts), Action::Redraw);
         for _ in 0..7 {
             assert_eq!(keys.input(chord, &fonts), Action::Redraw);
         }
@@ -500,7 +497,7 @@ fn keys_and_taps_edit_the_same_advanced_draft_in_both_scopes() {
             bold: true,
             hyphenate: true,
         };
-        for (row, y) in [112, 160, 208, 256, 304, 352, 400, 448]
+        for (row, y) in [128, 192, 256, 320, 384, 448, 512, 576]
             .into_iter()
             .enumerate()
         {
@@ -518,24 +515,22 @@ fn keys_and_taps_edit_the_same_advanced_draft_in_both_scopes() {
                 Action::Redraw
             );
             assert_eq!(
-                touch.input(tap(if decrease { 108 } else { 372 }, y), &fonts),
+                touch.input(tap(if decrease { 240 } else { 420 }, y), &fonts),
                 Action::Redraw
             );
             assert_eq!(touch.draft, keys.draft);
         }
-        assert_eq!(
-            keys.input(Event::Button(Button::Middle), &fonts),
-            Action::Apply(expected)
-        );
-        assert_eq!(touch.input(tap(240, 54), &fonts), Action::Redraw);
-        assert_eq!(touch.input(tap(240, 496), &fonts), Action::Apply(expected));
+        assert_eq!(keys.draft, expected);
+        assert_eq!(touch.input(tap(340, 748), &fonts), Action::Redraw);
+        assert_eq!(touch.input(tap(340, 748), &fonts), Action::Apply(expected));
+        assert_eq!(touch.input(tap(240, 608), &fonts), Action::Redraw);
         assert_eq!(touch.input(tap(240, 128), &fonts), Action::Redraw);
-        assert_eq!(touch.input(tap(108, 112), &fonts), Action::Redraw);
         assert_eq!(touch.draft.layout.left, None);
         // Reset advanced values inside the draft, without resetting the book or opening USB.
-        assert_eq!(touch.input(tap(240, 628), &fonts), Action::Redraw);
+        assert_eq!(touch.input(tap(110, 748), &fonts), Action::Redraw);
         assert_eq!(touch.draft, sample(0));
-        assert_eq!(touch.input(tap(240, 544), &fonts), Action::Cancel);
+        assert_eq!(touch.input(tap(340, 748), &fonts), Action::Redraw);
+        assert_eq!(touch.input(tap(110, 748), &fonts), Action::Cancel);
         assert_eq!(keys.input(chord, &fonts), Action::Redraw);
         assert_eq!(
             keys.input(Event::Button(Button::Middle), &fonts),
@@ -562,13 +557,13 @@ fn advanced_labels_leave_clear_gutters_and_use_one_strip() {
     };
     let fonts = Fonts(FONT);
     let mut editor = Editor::new(prefs, true);
-    editor.input(tap(240, 128), &fonts);
+    editor.input(tap(240, 608), &fonts);
     let used = allocation_counter::measure(|| editor.draw(&mut frame, &fonts).unwrap());
     assert!(used.bytes_max < 16 * 1024, "{used:?}");
     assert_eq!(used.bytes_current, 0);
     for (_, cy) in ADVANCED {
         for y in cy - HALF..cy + HALF {
-            for x in (160..165).chain(315..320) {
+            for x in (164..168).chain(456..460) {
                 assert_eq!(frame.gray_at(x, y), 255, "ink at {x}, {y}");
             }
         }
@@ -630,4 +625,48 @@ fn confirmed_sync_and_chapter_changes_keep_the_active_layout_not_later_card_edit
             .all(|&byte| byte == 255)
     );
     assert_eq!(session.tools().totals().turns, 0);
+}
+
+#[test]
+fn live_sample_and_preview_reflow_without_committing_the_draft() {
+    let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();
+    let mut editor = Editor::new(sample(0), false);
+    let fonts = Fonts(FONT);
+    editor.draw(&mut frame, &fonts).unwrap();
+    let strip = frame.pixels()[72 * 60..124 * 60].to_vec();
+    assert!(strip.iter().any(|&n| n != 255));
+    for event in [tap(420, 224), tap(420, 288)] {
+        assert_eq!(editor.input(event, &fonts), Action::Redraw);
+    }
+    editor.draw(&mut frame, &fonts).unwrap();
+    assert_ne!(strip, &frame.pixels()[72 * 60..124 * 60]);
+    let edited = checksum(&frame);
+    let draft = editor.draft;
+    assert!(draft.layout.bold);
+    assert_eq!(editor.input(tap(380, 38), &fonts), Action::Redraw);
+    editor.draw(&mut frame, &fonts).unwrap();
+    assert_ne!(checksum(&frame), edited);
+    assert_eq!(editor.input(tap(340, 748), &fonts), Action::Redraw);
+    editor.draw(&mut frame, &fonts).unwrap();
+    assert_eq!(checksum(&frame), edited);
+    assert_eq!(editor.draft, draft);
+    assert_eq!(editor.input(tap(110, 748), &fonts), Action::Cancel);
+}
+
+#[test]
+fn picker_pages_through_installed_fonts_and_back_discards_highlight() {
+    let fonts = Catalog(&[b"face".as_slice(); 10]);
+    let mut editor = Editor::new(sample(0), true);
+    for event in [
+        tap(220, 160),
+        tap(340, 748),
+        Event::Button(Button::HoldMiddle),
+    ] {
+        assert_eq!(editor.input(event, &fonts), Action::Redraw);
+    }
+    assert_eq!(editor.draft, sample(0));
+    for event in [tap(220, 160), tap(340, 748), tap(220, 202)] {
+        assert_eq!(editor.input(event, &fonts), Action::Redraw);
+    }
+    assert_eq!(editor.draft, sample(9));
 }

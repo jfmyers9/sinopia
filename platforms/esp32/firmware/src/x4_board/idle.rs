@@ -18,6 +18,7 @@ enum Power {
 }
 
 pub(super) struct Idle {
+    interval_ms: u64,
     last_ms: u64,
     activity_ms: u64,
     edge_ms: u64,
@@ -29,6 +30,7 @@ pub(super) struct Idle {
 impl Idle {
     pub(super) fn new(now_ms: u64) -> Self {
         Self {
+            interval_ms: IDLE_MS,
             last_ms: now_ms,
             activity_ms: now_ms,
             edge_ms: now_ms,
@@ -36,6 +38,10 @@ impl Idle {
             power: Power::Unarmed,
             sleep_sent: false,
         }
+    }
+
+    pub(super) fn set_interval(&mut self, minutes: u8) {
+        self.interval_ms = u64::from(minutes) * 60_000;
     }
 
     /// Call on user interaction, including settings changes, or on return
@@ -80,7 +86,8 @@ impl Idle {
             self.sleep_sent = true;
             return Some(Action::Power);
         }
-        if self.sleep_sent || now_ms - self.activity_ms < IDLE_MS {
+        if self.sleep_sent || self.interval_ms == 0 || now_ms - self.activity_ms < self.interval_ms
+        {
             return None;
         }
         self.sleep_sent = true;
@@ -102,6 +109,20 @@ mod tests {
         let mut idle = Idle::new(0);
         quiet(&mut idle, true, &[0, 30]);
         idle
+    }
+
+    #[test]
+    fn preferences_disable_only_automatic_sleep() {
+        let mut idle = armed();
+        idle.set_interval(0);
+        quiet(&mut idle, true, &[3_600_000]);
+        quiet(&mut idle, false, &[3_600_001, 3_600_040]);
+        quiet(&mut idle, true, &[3_600_050]);
+        assert_eq!(idle.sample(3_600_090, true), Some(Action::Power));
+        idle.activity(4_000_000);
+        idle.set_interval(5);
+        quiet(&mut idle, true, &[4_299_999]);
+        assert_eq!(idle.sample(4_300_000, true), Some(Action::Sleep));
     }
 
     #[test]

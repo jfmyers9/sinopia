@@ -43,6 +43,10 @@ impl Board {
 }
 
 impl Host for Board {
+    #[cfg(not(test))]
+    fn storage(&self) -> Option<(u64, u64)> {
+        super::card::capacity()
+    }
     fn usb(&mut self) -> Option<&mut dyn UsbSerial> {
         Some(&mut self.usb)
     }
@@ -132,6 +136,8 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
     board.sample("start", seq, reader.levels());
     touch::after_refresh(&mut board.touch);
     let keys = input::Poller::start(Pins::daily_levels);
+    keys.set_sleep(reader.sleep_minutes());
+    panel.set_refresh(reader.refresh_pages());
     let mut keyboard = Keyboard::default();
     let sample = |device: &mut Option<touch::Touch>| {
         let (key, suppress) = keys.take(Pins::daily_levels);
@@ -196,6 +202,8 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
         if let Some((start, end)) = step.presented {
             let turn = step.turn;
             let done = panel.0.now_ms();
+            keys.set_sleep(reader.sleep_minutes());
+            panel.set_refresh(reader.refresh_pages());
             keys.after_refresh(step.edit || (turn && reader.reading()));
             seq += 1;
             println!(

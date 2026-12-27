@@ -48,13 +48,15 @@ fn x4_highlight_reopens_on_paperwhite_and_bookmark_returns_to_desktop() {
     let mut reader = Reader::open(x4.path(), &mut Fixture).unwrap();
     reader.start(&mut Fixture).unwrap();
     let next = Page(Input::Next);
-    let prev = Page(Input::Previous);
     for button in [
-        Middle, Middle, next, Middle, prev, prev, Middle, next, Middle, Middle, next, Middle,
+        Middle, Middle, next, // Open the book and turn one page.
+        Middle, next, Middle, // Chapter panel → Saved passages.
+        next, Middle, Middle, next, Middle, // Select, extend and save the highlight.
     ] {
         let input = Contact::Reader(Event::Button(button));
         assert!(!reader.step(&mut Fixture, input, &mut Fixture).unwrap());
     }
+    assert!(reader.reading());
     let id = reader.app().session().reader().book_id();
     assert_eq!(reader.app().session().tools().totals().turns, 1);
     reader

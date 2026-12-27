@@ -123,7 +123,7 @@ fn digest(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
-fn progress_route<'a>(url: &'a str, headers: &[(String, String)]) -> Option<(Service, &'a str)> {
+fn service_route<'a>(url: &'a str, headers: &[(String, String)]) -> Option<(Service, &'a str)> {
     let [(accept, media), (username, user), (auth, key)] = headers else {
         return None;
     };
@@ -140,9 +140,20 @@ fn progress_route<'a>(url: &'a str, headers: &[(String, String)]) -> Option<(Ser
         .into_iter()
         .find_map(|service| {
             let (prefix, expected) = service.profile();
-            let suffix = path.strip_prefix(prefix)?.strip_prefix(PROGRESS_PATH)?;
+            let suffix = path.strip_prefix(prefix)?;
             (media == expected).then_some((service, suffix))
         })
+}
+
+fn progress_route<'a>(url: &'a str, headers: &[(String, String)]) -> Option<(Service, &'a str)> {
+    let (service, route) = service_route(url, headers)?;
+    Some((service, route.strip_prefix(PROGRESS_PATH)?))
+}
+
+/// Recognize only the canonical read-only login check emitted by Client.
+pub fn auth_request(request: &Request) -> Option<Service> {
+    let (service, path) = service_route(&request.url, &request.headers)?;
+    (request.method == "GET" && request.body.is_empty() && path == "/users/auth").then_some(service)
 }
 
 /// Recognize only the exact port-1 progress GET emitted for a comparison.

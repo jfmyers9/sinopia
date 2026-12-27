@@ -1,4 +1,5 @@
 //! Layout-bounded file windows, including duplicate copies and damaged EPUBs.
+mod details;
 mod grid;
 mod portrait;
 mod preference;
@@ -69,6 +70,7 @@ pub(super) struct Preference {
 pub(super) struct Browser {
     pub shelf: Option<Shelf>,
     actions: Actions<WINDOW>,
+    details: Option<alloc::boxed::Box<details::Details>>,
     layout: Layout,
     views: views::Views,
     grid: Option<grid::Grid>,
@@ -382,7 +384,7 @@ impl Session<'_> {
     pub fn shelf_actions_open(&self) -> bool {
         self.browser
             .as_ref()
-            .is_some_and(|b| b.actions.active() || b.views.active())
+            .is_some_and(|b| b.details.is_some() || b.actions.active() || b.views.active())
     }
 
     pub fn shelf(&self) -> Option<&Shelf> {
@@ -415,6 +417,13 @@ impl Session<'_> {
             // controls move only their focus, never the underlying shelf.
             Gesture::Swipe(Direction::Left | Direction::Up) => Button::Page(Input::Next),
             Gesture::Swipe(Direction::Right | Direction::Down) => Button::Page(Input::Previous),
+            Gesture::Tap(x, y) if browser.details.is_some() => {
+                if !browser.details.as_mut().unwrap().tap(x, y) {
+                    return Ok(Change::None);
+                }
+                Button::Middle
+            }
+            _ if browser.details.is_some() => return Ok(Change::None),
             Gesture::Tap(x, y) if browser.views.active() && browser.views.tap(frame, x, y) => {
                 Button::Middle
             }
@@ -494,6 +503,7 @@ impl Session<'_> {
         let back = Button::HoldMiddle.menu_command();
         if let Some(browser) = &mut self.browser {
             browser.views.close();
+            browser.details = None;
             if let Some(shelf) = &mut browser.shelf {
                 browser.actions.command(back, shelf);
             }
@@ -518,6 +528,14 @@ impl Session<'_> {
         let Some(browser) = &mut self.browser else {
             return self.show_library(frame, display, Intent::Back, labels);
         };
+        if browser.details.is_some()
+            || (labels.portrait(frame)
+                && button == Button::Tools
+                && !browser.views.active()
+                && !browser.actions.active())
+        {
+            return self.details(frame, display, button, labels);
+        }
         // Resolve book actions before Back or Select can reach the reader.
         if !browser.actions.active() && !browser.views.active() {
             match button {

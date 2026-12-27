@@ -11,15 +11,17 @@ const PARTIALS: u8 = 5;
 
 #[derive(Default)]
 pub(super) struct History {
-    // None is the original full-only profile. Zero requires a clean seed.
-    remaining: Option<u8>,
+    // Zero cadence is the original full-only profile. A zero counter
+    // requires a clean seed even on differential-capable panels.
+    remaining: u8,
+    cadence: u8,
     pub(super) partial_pending: bool,
     pub(super) power_pending: bool,
 }
 
 impl History {
     pub(super) fn enabled(&self) -> bool {
-        self.remaining.is_some()
+        self.cadence != 0
     }
 }
 
@@ -27,10 +29,19 @@ impl<B: Bus> Panel<B> {
     /// Explicit opt-in on the twice-probed daily panel. Even a first
     /// call to present_turn must establish a clean baseline on boot/wake.
     pub(super) fn enable_differential(&mut self) {
-        self.1.remaining = Some(0);
+        self.1.remaining = 0;
+        self.1.cadence = PARTIALS + 1;
     }
 
-    /// Ordinary turns use the same conservative cadence as keyboard edits.
+    #[cfg(feature = "x4-daily")]
+    pub(super) fn set_refresh(&mut self, pages: u8) {
+        if self.1.enabled() && self.1.cadence != pages {
+            self.1.cadence = pages.clamp(1, 12);
+            // Start a fresh cycle after changing the page setting.
+            self.1.remaining = 0;
+        }
+    }
+
     pub(super) fn present_turn(&mut self, frame: &Frame) -> io::Result<()> {
         self.update(frame, true)
     }
@@ -44,21 +55,35 @@ impl<B: Bus> Panel<B> {
         poll: &mut dyn FnMut(),
     ) -> io::Result<()> {
         let mut panel = Panel(Polling(&mut self.0, poll), std::mem::take(&mut self.1));
+        // Typing keeps its own conservative cadence even if page turns
+        // are configured for full refresh or longer intervals.
+        let cadence = panel.1.cadence;
+        if panel.1.enabled() {
+            panel.1.cadence = PARTIALS + 1;
+            panel.1.remaining = panel.1.remaining.min(PARTIALS);
+        }
         let result = panel.update(frame, partial);
+        panel.1.cadence = cadence;
+        panel.1.remaining = panel.1.remaining.min(cadence.saturating_sub(1));
         self.1 = panel.1;
         result
     }
 
     pub(super) fn update(&mut self, frame: &Frame, eligible: bool) -> io::Result<()> {
-        let Some(remaining) = self.1.remaining else {
+        if !self.1.enabled() {
             return self.draw(frame, false);
-        };
+        }
+        let remaining = self.1.remaining;
         // Fail closed before the first fallible operation. DTM1 is only
         // trusted after BUSY, the full copy and power-off all succeeded.
-        self.1.remaining = Some(0);
+        self.1.remaining = 0;
         let partial = eligible && remaining > 0;
         self.draw(frame, partial)?;
-        self.1.remaining = Some(if partial { remaining - 1 } else { PARTIALS });
+        self.1.remaining = if partial {
+            remaining - 1
+        } else {
+            self.1.cadence - 1
+        };
         Ok(())
     }
 

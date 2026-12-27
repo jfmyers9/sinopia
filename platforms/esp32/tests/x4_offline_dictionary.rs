@@ -328,8 +328,10 @@ fn mounted_lookup_across_interruption_and_reboot() {
     assert!(!app.session().tools().loading());
     let mut reference = Limits::embedded().frame(480, 800).unwrap();
     let mut message = DictionaryOverlay::default();
-    message
-        .message("Missing .idx file. Add the matching uncompressed index next to the .ifo file.");
+    message.open_at(app.session().reader(), 110, 50);
+    message.message_at_selection(
+        "Missing .idx file. Add the matching uncompressed index next to the .ifo file.",
+    );
     assert!(
         message
             .draw(app.session().reader(), &mut reference, SERIF)

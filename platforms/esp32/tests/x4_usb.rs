@@ -83,7 +83,7 @@ const fn tap(x: u16, y: u16) -> Input {
     Input::Reader(Event::Touch(Gesture::Tap(x, y)))
 }
 const POLL: Input = Input::Reader(Event::Poll);
-const INSTALL: Input = tap(220, 628);
+const INSTALL: Input = tap(220, 672);
 const MENU: [Input; 2] = [tap(350, 650), tap(240, 126)];
 const BACK: Input = Input::Reader(Event::Button(Button::HoldMiddle));
 const COMMANDS:&[u8]=b"SNP1 abcdef0123456789 HELLO\nSNP1 abcdef0123456789 BEGIN 32 00000000 New.ttf\nSNP1 abcdef0123456789 DATA 0 0001\n";
@@ -96,7 +96,7 @@ fn cancel_home_and_power_drop_partial_transfers_and_never_save_the_draft() {
         let mut screen = Panel::default();
         let mut reader = Reader::open(&card.0, &mut host).unwrap();
         reader.start(&mut screen).unwrap();
-        for event in [MENU[0], MENU[1], tap(370, 400)] {
+        for event in [MENU[0], MENU[1], tap(420, 416)] {
             reader.step(&mut screen, event, &mut host).unwrap();
             assert!(!host.active);
         }
@@ -169,7 +169,7 @@ fn per_book_reset_never_arms_usb() {
         tap(128, 646),
         tap(120, 180),
         tap(240, 400),
-        tap(240, 276),
+        tap(388, 475),
         INSTALL,
     ] {
         reader.step(&mut screen, event, &mut host).unwrap();
@@ -192,9 +192,48 @@ fn device_settings_start_usb_only_on_explicit_install_and_cancel_returns_there()
     }
     let device_screen = screen.pixels;
     reader.step(&mut screen, tap(240, 230), &mut host).unwrap();
+    assert!(!host.active && !reader.usb_active());
+    reader.step(&mut screen, tap(240, 724), &mut host).unwrap();
     assert!(host.active && reader.usb_active());
     reader.step(&mut screen, BACK, &mut host).unwrap();
     assert_eq!(host.closed, 1);
     assert!(!host.active && !reader.usb_active());
     assert_eq!(screen.pixels, device_screen);
+}
+
+#[test]
+fn device_choices_survive_restart_without_entering_transfer_mode() {
+    let card = card::Card::new();
+    let mut host = HostPort::default();
+    let mut screen = Panel::default();
+    let mut reader = Reader::open(&card.0, &mut host).unwrap();
+    reader.start(&mut screen).unwrap();
+    assert_eq!((reader.sleep_minutes(), reader.refresh_pages()), (15, 6));
+    for event in [
+        MENU[0],
+        tap(240, 424),
+        tap(240, 310),
+        tap(240, 404),
+        tap(240, 390),
+        tap(240, 317),
+        tap(240, 470),
+        tap(240, 230),
+        tap(240, 630),
+        tap(240, 230),
+        BACK,
+        BACK,
+        tap(240, 710),
+        BACK,
+    ] {
+        reader.step(&mut screen, event, &mut host).unwrap();
+        assert!(!host.active);
+    }
+    drop(reader);
+    let reader = Reader::open(&card.0, &mut host).unwrap();
+    assert_eq!((reader.sleep_minutes(), reader.refresh_pages()), (0, 12));
+    assert_eq!(
+        fs::read_to_string(card.0.join("Sinopia/x4device.txt")).unwrap(),
+        "v1 0 12 true\n"
+    );
+    assert_eq!(host.closed, 0);
 }

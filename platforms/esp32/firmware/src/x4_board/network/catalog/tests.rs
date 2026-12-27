@@ -136,3 +136,25 @@ fn only_complete_chunked_or_fixed_bodies_succeed() {
         Err(Error::TooLarge)
     );
 }
+
+#[test]
+fn public_feeds_and_acquisitions_have_no_authorization_header() {
+    for epub in [false, true] {
+        let mut stream = Synthetic {
+            reply: &b""[..],
+            sent: Vec::new(),
+        };
+        let get = Get {
+            path: "/api/v1/opds",
+            user: "",
+            password: "",
+            epub,
+            sink: &mut |_| true,
+        };
+        get.send(&mut stream, "reader.example", &Budget::new(&|| false))
+            .unwrap();
+        let sent = std::str::from_utf8(&stream.sent).unwrap();
+        assert!(!sent.contains("Authorization:"));
+        assert!(sent.ends_with("\r\nConnection: close\r\n\r\n"));
+    }
+}

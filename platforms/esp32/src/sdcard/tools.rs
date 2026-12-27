@@ -13,6 +13,39 @@ impl Session<'_> {
         &self.tools
     }
 
+    /// Transfer a held word to the X4 marks editor. Restore the backing
+    /// page in memory so cancelling the editor returns to the clean book.
+    /// The caller immediately presents the new overlay, never the backing
+    /// page. Keep the reading clock paused throughout the transition.
+    pub(crate) fn begin_dictionary_highlight(
+        &mut self,
+        frame: &mut Frame,
+        gesture: sinopia_core::touch::Gesture,
+    ) -> Result<Option<sinopia_core::selection::Selection>> {
+        if !self.policy.accepts_input()
+            || self.bottom_inset == 0
+            || self.displayed != Some(self.screen.anchor())
+        {
+            return Ok(None);
+        }
+        let Some(selection) = self
+            .tools
+            .dictionary_highlight(self.screen.reader(), frame, gesture)
+        else {
+            return Ok(None);
+        };
+        self.render_page(frame)?;
+        let change = self.tools.command(
+            sinopia_core::controls::Command::Back,
+            self.screen.reader(),
+            frame,
+            FONT,
+        );
+        let effects = self.policy.changed(change);
+        self.suspend_reading();
+        self.acknowledge(self.screen.anchor(), effects);
+        Ok(Some(selection))
+    }
     /// Call after presenting the initial page. Calibration frames do not count.
     pub fn presented(&mut self) {
         self.acknowledge(self.screen.anchor(), Effects::default());
@@ -24,6 +57,9 @@ impl Session<'_> {
         // A host can also start directly with press(). Keep the pre-turn
         // anchor so the first acknowledged turn counts in that case.
         if let Some(open) = self.policy.lifecycle(Cause::Open) {
+            if self.card.as_ref().is_some_and(|c| c.mounted_shelf) {
+                self.tools.enable_calendar();
+            }
             self.tools.event(book, previous, open);
         }
         let anchor = self.screen.anchor();
@@ -101,6 +137,9 @@ impl Session<'_> {
     {
         let effects = self.policy.changed(change);
         if effects.refresh != Refresh::None {
+            if self.bottom_inset != 0 {
+                self.tools.enable_dictionary_highlights();
+            }
             if !self.tools.draw(self.screen.reader(), frame, FONT)? {
                 self.render_page(frame)?;
             }
@@ -148,6 +187,85 @@ mod tests {
             }
             self.visible = checksum(frame);
             Ok(())
+        }
+    }
+
+    #[test]
+    fn dictionary_handoff_keeps_the_passage_suspended_and_restores_the_clean_frame() {
+        use sinopia_core::touch::Gesture::{Hold, Tap};
+        let root = env::temp_dir().join(format!("sinopia-held-word-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let card = Card(root);
+        let state = card.0.join("Sinopia");
+        fs::create_dir(&state).unwrap();
+        fs::write(card.0.join("clock.epub"), BOOK).unwrap();
+        fs::write(state.join("last.txt"), "clock.epub").unwrap();
+        fs::write(state.join("dictionary.ifo"),b"StarDict's dict ifo file\nversion=2.4.2\nwordcount=1\nidxfilesize=16\nbookname=Test\nsametypesequence=m\n").unwrap();
+        fs::write(state.join("dictionary.idx"), b"harbour\0\0\0\0\0\0\0\0\x03").unwrap();
+        fs::write(state.join("dictionary.dict"), b"Bay").unwrap();
+        let mut frame = Limits::embedded().frame(480, 800).unwrap();
+        let mut panel = Panel::default();
+        let mut session = Session::mounted_with_footer(
+            &card.0,
+            &frame,
+            48,
+            None,
+            crate::sdcard::three_button_labels,
+        )
+        .unwrap();
+        session.render_page(&mut frame).unwrap();
+        panel.present(&frame).unwrap();
+        session.presented();
+        let page = panel.visible;
+        let anchor = session.displayed();
+        for expanded in [false, true] {
+            assert_eq!(
+                session
+                    .touch(
+                        &mut frame,
+                        &mut panel,
+                        Hold(135, 50),
+                        &crate::sdcard::ShelfLabels::BUTTONS
+                    )
+                    .unwrap(),
+                Change::Opened
+            );
+            if expanded {
+                assert_eq!(
+                    session
+                        .touch(
+                            &mut frame,
+                            &mut panel,
+                            Tap(350, 750),
+                            &crate::sdcard::ShelfLabels::BUTTONS
+                        )
+                        .unwrap(),
+                    Change::Redraw
+                );
+            }
+            let result = panel.visible;
+            assert_ne!(page, result);
+            assert!(
+                session
+                    .begin_dictionary_highlight(&mut frame, Tap(100, 750))
+                    .unwrap()
+                    .is_none()
+            );
+            let selection = session
+                .begin_dictionary_highlight(&mut frame, Tap(240, 750))
+                .unwrap()
+                .unwrap();
+            assert!(selection.anchored());
+            assert_eq!(&session.reader().page_text()[selection.range()], "Harbour");
+            assert!(!session.tools().active());
+            assert!(!session.policy.accepts_input());
+            assert_eq!(session.displayed(), anchor);
+            assert_eq!(panel.visible, result);
+            assert_eq!(checksum(&frame), page);
+            panel.present(&frame).unwrap();
+            session.resume_reading();
+            assert!(session.policy.visible());
+            assert_eq!(session.tools().totals().turns, 0);
         }
     }
 

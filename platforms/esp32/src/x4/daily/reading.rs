@@ -2,6 +2,25 @@ use super::{Display, Event, Host, Reader, Result, State, View, appearance, io};
 use appearance::{Action, Editor, Preferences};
 
 impl Reader<'_> {
+    pub(super) fn show_chapter(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+        index: usize,
+    ) -> Result<bool> {
+        if self
+            .app
+            .session
+            .jump_chapter(&mut self.app.frame, panel, index)
+            .is_err()
+        {
+            return self.show(panel, host, View::ChapterUnavailable);
+        }
+        self.app.state = State::Awake;
+        self.overlay = None;
+        Ok(false)
+    }
+
     pub(super) fn appearance(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,

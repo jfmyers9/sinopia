@@ -167,10 +167,10 @@ fn fill_form(reader: &mut Reader<'_>, panel: &mut Panel, host: &mut Script) {
     let fields: &[&str] = if wifi {
         press(tap(352, 660)); // Settings
         press(tap(240, 506)); // Wi-Fi
-        press(tap(240, 143)); // Add network
+        press(tap(240, 736)); // Add network
         &["1", "11111111"]
     } else {
-        press(tap(360, 720)); // KOReader Sync
+        press(tap(240, 595)); // KOReader Sync
         &["1", "11111111", "a.test", "a", "1"]
     };
     let rows = ["1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.-_"];

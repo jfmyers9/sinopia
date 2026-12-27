@@ -1,7 +1,8 @@
 //! The X4 portrait surface. Drawing and hit testing share logical pixels.
 //! Other sizes retain the scalable panel and its compact hints.
 use super::{
-    Command, Font, FontRef, Frame, Panel, PxScaleFont, ScaleFont, TextError, draw_line, line_len,
+    Command, Font, FontRef, Frame, Kind, Panel, PxScaleFont, ScaleFont, TextError, draw_line,
+    line_len,
 };
 use core::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -30,7 +31,7 @@ impl Rect {
         }
     }
 
-    fn contains(self, x: u16, y: u16) -> bool {
+    pub(super) fn contains(self, x: u16, y: u16) -> bool {
         (self.x..self.x + self.width).contains(&usize::from(x))
             && (self.y..self.y + self.height).contains(&usize::from(y))
     }
@@ -148,6 +149,144 @@ pub(super) fn picker(
     Ok(())
 }
 
+// Leave the passage in view. Layout and input both use the final line
+// of the selected word, including when that word wraps across lines.
+pub(super) struct Summary {
+    y: usize,
+    kind: Kind,
+    highlights: bool,
+}
+
+impl Summary {
+    const HEIGHT: usize = 352;
+    pub(super) fn new(
+        reader: &crate::TextReader<'_>,
+        word: &Range<usize>,
+        kind: Kind,
+        highlights: bool,
+    ) -> Self {
+        let bottom = reader
+            .page_line_bottom(word.end.saturating_sub(1))
+            .unwrap_or(0);
+        Self {
+            y: if bottom + 10 > 800 - Self::HEIGHT {
+                0
+            } else {
+                800 - Self::HEIGHT
+            },
+            kind,
+            highlights: highlights && kind == Kind::Entry,
+        }
+    }
+    fn close(&self) -> Rect {
+        Rect::new(390, self.y + 12, 68, 64)
+    }
+    fn left(&self) -> Rect {
+        Rect::new(
+            20,
+            self.y + 266,
+            if self.highlights { 144 } else { 212 },
+            66,
+        )
+    }
+    pub(super) fn highlight(&self) -> Rect {
+        Rect::new(172, self.y + 266, 136, 66)
+    }
+    fn right(&self) -> Rect {
+        if self.highlights {
+            Rect::new(316, self.y + 266, 144, 66)
+        } else {
+            Rect::new(248, self.y + 266, 212, 66)
+        }
+    }
+    pub(super) fn command(&self, x: u16, y: u16) -> Option<Command> {
+        if !(self.y..self.y + Self::HEIGHT).contains(&usize::from(y)) || self.close().contains(x, y)
+        {
+            return Some(Command::Back);
+        }
+        if self.left().contains(x, y) {
+            return Some(if self.kind == Kind::Setup {
+                Command::Back
+            } else {
+                Command::Select
+            });
+        }
+        if self.right().contains(x, y) {
+            return Some(if self.kind == Kind::Miss {
+                Command::Back
+            } else {
+                Command::Down
+            });
+        }
+        None
+    }
+    pub(super) fn draw(&self, frame: &mut Frame, panel: &mut Panel<'_>, word: &str, body: &str) {
+        for y in self.y..self.y + Self::HEIGHT {
+            let border = if self.y == 0 {
+                y + 3 >= Self::HEIGHT
+            } else {
+                y < self.y + 3
+            };
+            for x in 0..480 {
+                frame.set_gray(x, y, if border { 0 } else { 255 })
+            }
+        }
+        let title = panel.font.clone().with_scale(42.);
+        Rect::new(14, self.y + 12, 366, 64).label(frame, &title, word);
+        let close = self.close();
+        for i in 0..23 {
+            for d in 0..3 {
+                for x in [close.x + 22 + i, close.x + 44 - i] {
+                    frame.set_gray(x + d, close.y + 21 + i, 0);
+                }
+            }
+        }
+        for x in 20..460 {
+            frame.set_gray(x, self.y + 82, 0)
+        }
+        // Detailed setup instructions stay accessible without crowding the book.
+        let body = if self.kind != Kind::Entry {
+            body.split_once("\n\n").map_or(body, |p| p.0)
+        } else {
+            body
+        };
+        panel.text_width = 432;
+        for (i, line) in panel
+            .lines(body.trim_start())
+            .take(160 / panel.step)
+            .enumerate()
+        {
+            draw_line(
+                frame,
+                &panel.font,
+                24,
+                (self.y + 94 + i * panel.step) as f32 + panel.font.ascent(),
+                line,
+                Some(456),
+            );
+        }
+        let (left, right) = match self.kind {
+            Kind::Setup => ("Back to book", "Details"),
+            Kind::Miss => ("Change word", "Back to book"),
+            Kind::Entry => ("Change word", "Full entry  ›"),
+        };
+        let button = title.with_scale(if self.highlights { 24. } else { 28. });
+        if self.highlights {
+            self.highlight().button(frame, &button, "Highlight", false)
+        }
+        self.left().button(frame, &button, left, false);
+        self.right().button(frame, &button, right, true);
+    }
+}
+
+pub(super) struct Actions {
+    pub(super) setup: bool,
+    pub(super) highlight: bool,
+    pub(super) source: Option<u8>,
+}
+pub(super) const HIGHLIGHT: Rect = Rect::new(172, 724, 136, 60);
+pub(super) const SOURCE: Rect = Rect::new(166, 8, 174, 44);
+pub(super) const RETURN: Rect = Rect::new(20, 8, 140, 44);
 pub(super) const BODY: Rect = Rect::new(80, 128, 320, 580);
 const UP: Rect = Rect::new(12, 372, 48, 64);
 const DOWN: Rect = Rect::new(420, 372, 48, 64);
@@ -155,11 +294,24 @@ const CHANGE: Rect = Rect::new(20, 724, 212, 60);
 const BACK: Rect = Rect::new(248, 724, 212, 60);
 const DISMISS: Rect = Rect::new(20, 724, 440, 60);
 
-pub(super) fn definition_command(x: u16, y: u16, has_word: bool) -> Option<Command> {
-    if has_word && CHANGE.contains(x, y) {
+fn footer(highlight: bool) -> (Rect, Rect) {
+    if highlight {
+        (Rect::new(20, 724, 144, 60), Rect::new(316, 724, 144, 60))
+    } else {
+        (CHANGE, BACK)
+    }
+}
+pub(super) fn definition_command(
+    x: u16,
+    y: u16,
+    has_word: bool,
+    highlight: bool,
+) -> Option<Command> {
+    let (change, back) = footer(highlight);
+    if has_word && change.contains(x, y) {
         return Some(Command::Select);
     }
-    if BACK.contains(x, y) || (!has_word && DISMISS.contains(x, y)) {
+    if back.contains(x, y) || (!has_word && DISMISS.contains(x, y)) {
         return Some(Command::Back);
     }
     if UP.contains(x, y) {
@@ -187,8 +339,13 @@ pub(super) fn definition(
     word: Option<&str>,
     body: &str,
     first: usize,
-    setup: bool,
+    actions: Actions,
 ) {
+    let Actions {
+        setup,
+        highlight,
+        source,
+    } = actions;
     frame.clear();
     let below = {
         let mut lines = panel.lines(body).skip(first);
@@ -207,13 +364,33 @@ pub(super) fn definition(
     let above = first != 0;
     // Reuse one parsed font for every label on the constrained reader.
     let small = panel.font.with_scale(23.0);
-    let context = if word.is_none() {
-        "Word lookup"
+    if word.is_some() {
+        RETURN.button(frame, &small, "‹  Back", false)
     } else {
-        "Dictionary"
-    };
-    draw_line(frame, &small, 24, 17.0 + small.ascent(), context, Some(220));
-    if above || below {
+        draw_line(
+            frame,
+            &small,
+            24,
+            17.0 + small.ascent(),
+            "Word lookup",
+            Some(220),
+        );
+    }
+    if let Some(slot) = source.filter(|_| word.is_some()) {
+        SOURCE.button(
+            frame,
+            &small,
+            &alloc::format!("Dictionary {}  ›", slot + 1),
+            false,
+        );
+        if above || below {
+            Rect::new(340, 8, 136, 42).label(
+                frame,
+                &small,
+                &alloc::format!("Page {}", first / panel.rows + 1),
+            );
+        }
+    } else if above || below {
         let state = if below { "More" } else { "End" };
         let page = alloc::format!("Page {}  ·  {state}", first / panel.rows + 1);
         Rect::new(260, 8, 212, 42).label(frame, &small, &page);
@@ -239,10 +416,14 @@ pub(super) fn definition(
     if below {
         DOWN.button(frame, &arrow, "↓", false);
     }
-    let button = arrow.with_scale(28.0);
-    if word.is_some() {
-        CHANGE.button(frame, &button, "Change word", true);
-        BACK.button(frame, &button, "Back to book", false);
+    let button = arrow.with_scale(if highlight { 24. } else { 28. });
+    if word.is_some() && !setup {
+        let (change, back) = footer(highlight);
+        if highlight {
+            HIGHLIGHT.button(frame, &button, "Highlight", true)
+        }
+        change.button(frame, &button, "Change word", !highlight);
+        back.button(frame, &button, "Back to book", false);
     } else {
         DISMISS.button(frame, &button, "Back to book", true);
     }
@@ -324,6 +505,14 @@ mod tests {
             overlay.open(&reader);
             let rows = Panel::new(&frame, FONT, size).unwrap().rows;
             overlay.lookup_selected(&reader, |_| Ok(Some("Line\n".repeat(2 * rows + 1))));
+            assert_eq!(
+                overlay.touch_command(&reader, &frame, Tap(350, 750)),
+                Some(Command::Down)
+            );
+            assert_eq!(
+                overlay.command(Command::Down, &reader, &frame, FONT, |_| unreachable!()),
+                Some(Change::Redraw)
+            );
             let mut first = None;
             for (page, x, change) in [
                 (0, 445, Change::Redraw),
@@ -331,7 +520,7 @@ mod tests {
                 (2, 445, Change::None),
                 (2, 36, Change::Redraw),
                 (1, 36, Change::Redraw),
-                (0, 36, Change::None),
+                (0, 36, Change::Redraw),
             ] {
                 overlay.draw(&reader, &mut frame, FONT).unwrap();
                 assert_eq!(frame.gray_at(12, 372) == 0, page > 0);
@@ -349,6 +538,10 @@ mod tests {
                 );
             }
             assert_eq!(overlay.touch_command(&reader, &frame, Tap(240, 750)), None);
+            assert_eq!(
+                overlay.command(Command::Down, &reader, &frame, FONT, |_| unreachable!()),
+                Some(Change::Redraw)
+            );
             assert_eq!(overlay.touch_command(&reader, &frame, Hold(350, 750)), None);
             assert_eq!(
                 overlay.touch_command(&reader, &frame, Tap(350, 750)),
@@ -380,7 +573,57 @@ mod tests {
         );
         overlay.draw(&reader, &mut frame, FONT).unwrap();
         assert_eq!(overlay.selected_range(&reader), Some(0..word.len()));
-        assert!((48..108).all(|y| (456..480).all(|x| frame.gray_at(x, y) == 255)));
+        assert!((462..524).all(|y| (458..480).all(|x| frame.gray_at(x, y) == 255)));
+    }
+
+    #[test]
+    fn definition_flips_above_low_words_and_does_not_requery_or_move_the_page() {
+        let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();
+        let source = "Word.\n".repeat(28);
+        let reader = TextReader::new(source.as_str(), FONT, &frame, TextStyle::new(24)).unwrap();
+        let anchor = reader.position();
+        let pixels = frame.pixels().as_ptr();
+        for (y, offset) in [(46, 448), (576, 0)] {
+            let mut overlay = DictionaryOverlay::default();
+            let hit = (y..y + 35)
+                .find(|&n| reader.page_byte_at(36, n).is_some())
+                .unwrap();
+            assert_eq!(overlay.open_at(&reader, 36, hit), Change::Opened);
+            let selected = overlay.selected_range(&reader);
+            reader.render_selection(&mut frame, selected.clone());
+            let stride = frame.stride();
+            let rows = (usize::from(hit) - 10) * stride..(usize::from(hit) + 25) * stride;
+            let ink = frame.pixels()[rows.clone()].to_vec();
+            overlay.lookup_selected(&reader, |_| {
+                Ok(Some("First meaning.\nSecond meaning.".into()))
+            });
+            overlay.draw(&reader, &mut frame, FONT).unwrap();
+            assert_eq!(frame.pixels().as_ptr(), pixels);
+            assert_eq!(&frame.pixels()[rows], ink.as_slice());
+            let panel = frame.pixels().to_vec();
+            for (tap, key) in [
+                (Tap(350, offset + 295), Command::Down),
+                (Tap(54, 27), Command::Menu),
+            ] {
+                assert_eq!(overlay.touch_command(&reader, &frame, tap), Some(key));
+                assert_eq!(
+                    overlay.command(key, &reader, &frame, FONT, |_| unreachable!()),
+                    Some(Change::Redraw)
+                );
+                overlay.draw(&reader, &mut frame, FONT).unwrap();
+                assert_eq!(frame.pixels() == panel, key == Command::Menu);
+            }
+            assert_eq!(overlay.selected_range(&reader), selected);
+            assert_eq!(
+                overlay.touch_command(&reader, &frame, Tap(420, offset + 42)),
+                Some(Command::Back)
+            );
+            assert_eq!(
+                overlay.touch_command(&reader, &frame, Tap(36, hit)),
+                Some(Command::Back)
+            );
+            assert_eq!(reader.position(), anchor);
+        }
     }
 
     #[test]

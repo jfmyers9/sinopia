@@ -18,13 +18,21 @@ use alloc::{borrow::Cow, string::String};
 use core::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Entry,
+    Miss,
+    Setup,
+}
+
 enum State {
     Select(Range<usize>),
     Definition {
         word: Option<Range<usize>>,
         body: Cow<'static, str>,
         first_line: usize,
-        setup: bool,
+        kind: Kind,
+        expanded: bool,
     },
 }
 
@@ -33,9 +41,80 @@ enum State {
 #[derive(Default)]
 pub struct DictionaryOverlay {
     state: Option<State>,
+    highlights: bool,
+    sources: Option<SlotPicker>,
+    switching: bool,
 }
 
 impl DictionaryOverlay {
+    /// Hosts opt in when they can hand the selection to an annotation editor.
+    pub fn enable_highlights(&mut self) {
+        self.highlights = true
+    }
+
+    /// Keep only the fixed-size picker snapshot, never the previous source files.
+    pub fn set_sources(&mut self, picker: SlotPicker) {
+        self.sources = Some(picker)
+    }
+
+    /// Return the current picker with the selected row focused. Release the
+    /// old entry before the host validates the next source for this same word.
+    pub fn switch_source(&mut self, frame: &Frame, gesture: Gesture) -> Option<SlotPicker> {
+        let picker = self.sources?;
+        let State::Definition {
+            word: Some(word),
+            expanded: true,
+            ..
+        } = self.state.as_ref()?
+        else {
+            return None;
+        };
+        if !portrait::matches(frame)
+            || !matches!(gesture,Gesture::Tap(x,y) if portrait::SOURCE.contains(x,y))
+        {
+            return None;
+        }
+        self.switching = true;
+        self.state = Some(State::Select(word.clone()));
+        Some(picker)
+    }
+
+    /// The returned selection uses page-relative bytes and is anchored at
+    /// the chosen word so the caller can adjust it before committing.
+    pub fn highlight(
+        &self,
+        reader: &TextReader<'_>,
+        frame: &Frame,
+        gesture: Gesture,
+    ) -> Option<crate::selection::Selection> {
+        let Gesture::Tap(x, y) = gesture else {
+            return None;
+        };
+        if !self.highlights || !portrait::matches(frame) {
+            return None;
+        }
+        let State::Definition {
+            kind: Kind::Entry,
+            word: Some(word),
+            expanded,
+            ..
+        } = self.state.as_ref()?
+        else {
+            return None;
+        };
+        let target = if *expanded {
+            portrait::HIGHLIGHT
+        } else {
+            portrait::Summary::new(reader, word, Kind::Entry, true).highlight()
+        };
+        if !target.contains(x, y) {
+            return None;
+        }
+        let selection =
+            crate::selection::Selection::between(reader.page_text(), word.start, word.start)?;
+        (selection.range() == *word).then_some(selection)
+    }
+
     /// Open the word under a held contact. A miss leaves the page alone.
     pub fn open_at(&mut self, reader: &TextReader<'_>, x: u16, y: u16) -> Change {
         if self.is_open() {
@@ -92,7 +171,8 @@ impl DictionaryOverlay {
                         word: None,
                         body: "There are no words on this page.".into(),
                         first_line: 0,
-                        setup: false,
+                        kind: Kind::Miss,
+                        expanded: false,
                     };
                 }
             }
@@ -114,9 +194,26 @@ impl DictionaryOverlay {
             word: None,
             body: body.into(),
             first_line: 0,
-            setup: true,
+            kind: Kind::Setup,
+            expanded: false,
         });
         Change::Opened
+    }
+
+    /// Keep the held word visible when validation fails. The selection is
+    /// visual context only. Without a usable index Select dismisses the notice.
+    pub fn message_at_selection(&mut self, body: &'static str) -> Change {
+        let Some(State::Select(word)) = &self.state else {
+            return self.message(body);
+        };
+        self.state = Some(State::Definition {
+            word: Some(word.clone()),
+            body: body.into(),
+            first_line: 0,
+            kind: Kind::Setup,
+            expanded: core::mem::take(&mut self.switching),
+        });
+        Change::Redraw
     }
 
     /// Activate on the first visible word. Hosts can bind this to D or a
@@ -132,7 +229,8 @@ impl DictionaryOverlay {
                 word: None,
                 body: "There are no words on this page.".into(),
                 first_line: 0,
-                setup: false,
+                kind: Kind::Miss,
+                expanded: false,
             },
         });
         Change::Opened
@@ -170,23 +268,29 @@ impl DictionaryOverlay {
         let Some(text) = reader.page_text().get(word.clone()) else {
             return Change::None;
         };
-        let body = match lookup(text) {
-            Ok(Some(definition)) if !definition.trim().is_empty() => definition.into(),
-            Ok(_) => "No definition found.\n\nTry another word on this page.".into(),
-            Err(error) => alloc::format!("{error}").into(),
+        let (body, kind) = match lookup(text) {
+            Ok(Some(definition)) if !definition.trim().is_empty() => {
+                (definition.into(), Kind::Entry)
+            }
+            Ok(_) => (
+                "No definition found.\n\nTry another word on this page.".into(),
+                Kind::Miss,
+            ),
+            Err(error) => (alloc::format!("{error}").into(), Kind::Miss),
         };
         self.state = Some(State::Definition {
             word: Some(word.clone()),
             body,
             first_line: 0,
-            setup: false,
+            kind,
+            expanded: core::mem::take(&mut self.switching) && kind == Kind::Entry,
         });
         Change::Redraw
     }
 
     /// Route the result through `command`. Consume misses while open.
-    /// Tap a word to look it up. In a definition, swipe or tap the sides
-    /// to page, tap the center or margin to close, or use the footer.
+    /// Tap a word to look it up. The X4 summary expands via Full entry
+    /// or Next. In a full definition use the sides or swipe to page.
     pub fn touch_command(
         &mut self,
         reader: &TextReader<'_>,
@@ -223,7 +327,31 @@ impl DictionaryOverlay {
             return None;
         }
         if portrait::matches(frame) {
-            return portrait::definition_command(x, y, self.word().is_some());
+            if let State::Definition {
+                word: Some(word),
+                kind,
+                expanded,
+                ..
+            } = state
+            {
+                if !*expanded {
+                    return portrait::Summary::new(reader, word, *kind, self.highlights)
+                        .command(x, y);
+                }
+                if portrait::RETURN.contains(x, y) {
+                    return Some(Command::Menu);
+                }
+                if self.sources.is_some() && portrait::SOURCE.contains(x, y) {
+                    return None;
+                }
+                return portrait::definition_command(
+                    x,
+                    y,
+                    *kind != Kind::Setup,
+                    self.highlights && *kind == Kind::Entry,
+                );
+            }
+            return portrait::definition_command(x, y, false, false);
         }
         let (x, y) = (usize::from(x), usize::from(y));
         Some(
@@ -264,9 +392,13 @@ impl DictionaryOverlay {
             return Some(Change::Closed);
         }
         if command == Command::Select
-            && let State::Definition { word, .. } = state
+            && let State::Definition { word, kind, .. } = state
         {
-            self.state = word.take().map(State::Select);
+            self.state = if *kind == Kind::Setup {
+                None
+            } else {
+                word.take().map(State::Select)
+            };
             return Some(if self.is_open() {
                 Change::Redraw
             } else {
@@ -294,8 +426,29 @@ impl DictionaryOverlay {
                 _ => Change::None,
             },
             State::Definition {
-                body, first_line, ..
+                body,
+                first_line,
+                word,
+                kind,
+                expanded,
             } => {
+                if portrait::matches(frame) && word.is_some() {
+                    if !*expanded {
+                        if matches!(command, Command::Right | Command::Down) && *kind != Kind::Miss
+                        {
+                            *expanded = true;
+                            return Some(Change::Redraw);
+                        }
+                        return Some(Change::None);
+                    }
+                    if command == Command::Menu
+                        || (*first_line == 0 && matches!(command, Command::Left | Command::Up))
+                    {
+                        *expanded = false;
+                        *first_line = 0;
+                        return Some(Change::Redraw);
+                    }
+                }
                 let Ok(panel) = Panel::new(frame, ui_font, reader.font_size()) else {
                     return Some(Change::None);
                 };
@@ -334,10 +487,29 @@ impl DictionaryOverlay {
         let portrait = portrait::matches(frame);
         let selection = self
             .word()
+            .filter(|_| {
+                portrait
+                    || !matches!(
+                        state,
+                        State::Definition {
+                            kind: Kind::Setup,
+                            ..
+                        }
+                    )
+            })
             .filter(|word| reader.page_text().get((*word).clone()).is_some());
-        // Portrait definitions replace the whole page, so skip the underlying
-        // page render. The picker keeps the original word hit coordinates.
-        if !portrait || matches!(state, State::Select(_)) {
+        // The compact definition and picker share the reading surface.
+        // Full entries replace it without rendering the underlying book.
+        let summary = portrait
+            && selection.is_some()
+            && matches!(
+                state,
+                State::Definition {
+                    expanded: false,
+                    ..
+                }
+            );
+        if !portrait || summary || matches!(state, State::Select(_)) {
             reader.render_selection(frame, selection.cloned());
         }
         match state {
@@ -349,13 +521,30 @@ impl DictionaryOverlay {
             State::Definition {
                 body,
                 first_line,
-                setup,
+                kind,
                 ..
             } => {
+                let word = selection.and_then(|range| reader.page_text().get(range.clone()));
+                if summary && let (Some(range), Some(text)) = (selection, word) {
+                    let mut panel = Panel::new(frame, ui_font, reader.font_size().clamp(22, 30))?;
+                    portrait::Summary::new(reader, range, *kind, self.highlights)
+                        .draw(frame, &mut panel, text, body);
+                    return Ok(true);
+                }
                 let panel = Panel::new(frame, ui_font, reader.font_size())?;
-                let word = self.selected_word(reader);
                 if portrait {
-                    portrait::definition(frame, panel, word, body, *first_line, *setup);
+                    portrait::definition(
+                        frame,
+                        panel,
+                        word,
+                        body,
+                        *first_line,
+                        portrait::Actions {
+                            setup: *kind == Kind::Setup,
+                            highlight: self.highlights && *kind == Kind::Entry,
+                            source: self.sources.map(|p| p.slots()[p.focus()]),
+                        },
+                    );
                 } else {
                     panel.draw(frame, word, body, *first_line);
                 }

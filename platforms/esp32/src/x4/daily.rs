@@ -7,6 +7,7 @@ pub(crate) mod cover;
 mod device;
 mod marks;
 mod reading;
+mod statistics;
 mod usb;
 use crate::sdcard::appearance;
 pub(crate) mod footer;
@@ -46,6 +47,11 @@ pub trait UsbSerial {
 
 /// Hosts provide peripheral access without sharing device handles with the reader.
 pub trait Host {
+    /// Total and free bytes on the mounted book volume, requested only
+    /// on the storage page because FAT may need to count free clusters.
+    fn storage(&self) -> Option<(u64, u64)> {
+        None
+    }
     fn usb(&mut self) -> Option<&mut dyn UsbSerial> {
         None
     }
@@ -85,12 +91,12 @@ enum View {
     Appearance(appearance::Editor, bool),
     Finding(Box<connect::Form>),
     Home(home::Home),
-    Statistics,
+    Statistics(Box<statistics::Panel>),
     Marks(Box<marks::Panel>),
     #[cfg(feature = "catalog")]
     Catalog(Box<catalog::Browser>),
     Menu(menu::Menu),
-    Contents(sinopia_core::toc::TocOverlay),
+    Contents(menu::Contents),
     ChapterUnavailable,
     Setup(Box<connect::Form>),
     Checking(review::Pending),
@@ -133,6 +139,7 @@ pub struct Reader<'a> {
     app: App<'a>,
     cover: cover::Cache,
     zones: touch::TapZones,
+    options: device::Options,
     lookup: bool,
     overlay: Option<Overlay>,
     levels: (u8, u8),
@@ -200,6 +207,7 @@ impl<'a> Reader<'a> {
             overlay,
             cover: cover::Cache::default(),
             zones: device::load_zones(root),
+            options: device::Options::load(root),
             lookup: device::load_lookup(root),
             levels,
             saved: levels,
@@ -229,7 +237,24 @@ impl<'a> Reader<'a> {
         self.turn_direction(self.map_input(input)).is_some()
     }
 
+    pub fn sleep_minutes(&self) -> u8 {
+        self.options.minutes
+    }
+    pub fn refresh_pages(&self) -> u8 {
+        self.options.refresh
+    }
+
     fn map_input(&self, input: Input) -> Input {
+        if self.options.reverse
+            && let Input::Reader(Event::Button(Button::Page(direction))) = input
+        {
+            use sinopia_core::Input::{Next, Previous};
+            return Input::Reader(Event::Button(Button::Page(if direction == Next {
+                Previous
+            } else {
+                Next
+            })));
+        }
         if self.reading()
             && let Input::Reader(Event::Touch(g)) = input
         {
@@ -303,7 +328,11 @@ impl<'a> Reader<'a> {
     }
 
     fn scanning(&self) -> bool {
-        matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Setup(form)) if form.scanning())
+        match self.overlay.as_ref().map(|o| &o.view) {
+            Some(View::Setup(form)) => form.scanning(),
+            Some(View::Device(menu)) => menu.scanning(),
+            _ => false,
+        }
     }
 
     fn finish_scan(
@@ -311,8 +340,10 @@ impl<'a> Reader<'a> {
         panel: &mut impl Display<Error = io::Error>,
         networks: Option<connect::Networks>,
     ) -> Result<bool> {
-        if let Some(View::Setup(form)) = self.overlay.as_mut().map(|o| &mut o.view) {
-            form.finish_scan(networks);
+        match self.overlay.as_mut().map(|o| &mut o.view) {
+            Some(View::Setup(form)) => form.finish_scan(networks),
+            Some(View::Device(menu)) => menu.finish_scan(networks)?,
+            _ => return Ok(false),
         }
         self.redraw(panel)
     }
@@ -381,18 +412,14 @@ impl<'a> Reader<'a> {
                 editor.draw(&mut overlay.frame, appearance::catalog(self.root))?
             }
             View::Marks(marks) => marks.draw(&mut overlay.frame, self.app.session().reader())?,
-            View::Usb(usb) => usb.draw(&mut overlay.frame)?,
+            View::Usb(usb) => usb.draw(&mut overlay.frame, self.root)?,
             View::Device(menu) => menu.draw(&mut overlay.frame)?,
             View::Finding(_) => {
                 let mut page = review::screen::Screen::new(&mut overlay.frame, "Wi-Fi")?;
                 page.center(270, 26, "Finding saved networks…")?;
                 page.button(review::screen::Target::Cancel, "Cancel", true)?;
             }
-            View::Statistics => self
-                .app
-                .session()
-                .tools()
-                .draw_activity(&mut overlay.frame, UI_FONT)?,
+            View::Statistics(stats) => stats.draw(&mut overlay.frame)?,
             View::Home(home) => {
                 let session = self.app.session();
                 let title = session.path().map(|path| {
@@ -424,7 +451,11 @@ impl<'a> Reader<'a> {
                 page.center(270, 29, "Couldn’t open this chapter.")?;
                 page.button(review::screen::Target::Dismiss, "Back", true)?;
             }
-            View::Menu(menu) => menu.draw(&mut overlay.frame)?,
+            View::Menu(menu) => menu.draw_on(
+                &mut overlay.frame,
+                self.app.frame(),
+                self.app.session().reader(),
+            )?,
             View::Setup(form) => form.draw(&mut overlay.frame)?,
             View::Checking(pending) => pending.draw(&mut overlay.frame)?,
             View::Review(menu) => {
@@ -432,7 +463,12 @@ impl<'a> Reader<'a> {
                 return Ok(false);
             }
             View::Result(result) => review::notice(&mut overlay.frame, *result)?,
-            View::Light(settings, battery) => settings.draw(&mut overlay.frame, *battery)?,
+            View::Light(settings, battery) => settings.draw_on(
+                &mut overlay.frame,
+                *battery,
+                (!self.in_settings && self.app.session().displayed().is_some())
+                    .then_some(self.app.frame()),
+            )?,
             View::Warning(title) => draw_list(
                 &mut overlay.frame,
                 UI_FONT,
@@ -591,12 +627,18 @@ impl<'a> Reader<'a> {
             unreachable!("only setup starts a check");
         };
         let session = self.app.session();
-        if check == Check::Wifi {
+        // Account tests have no document, even when launched over a suspended book.
+        let check = match (check, form.mode) {
+            (Check::Progress, connect::Mode::Account) => Check::Account,
+            (Check::Progress, connect::Mode::Enroll) => Check::Tailscale,
+            _ => check,
+        };
+        if check != Check::Progress {
             self.pending_network = None;
         }
         let start = match (host.reviewer(), session.path(), session.displayed()) {
-            (Some(worker), _, _) if check == Check::Wifi => worker.begin(
-                Check::Wifi,
+            (Some(worker), _, _) if check != Check::Progress => worker.begin(
+                check,
                 form,
                 self.root,
                 sinopia_core::ReadingPosition {
@@ -682,12 +724,12 @@ impl<'a> Reader<'a> {
             && matches!(outcome, Outcome::Ahead | Outcome::Behind | Outcome::Missing)
             && let Some(upload @ (Transfer::Publish | Transfer::SetNow)) = worker.upload()
         {
-            let mut menu = transfer::Menu::new(outcome, upload);
-            // Both excerpts belong to the same detached review. Rendering
-            // never reopens the book or contacts the server.
-            if let Some((reader, server)) = worker.passages() {
-                menu = menu.with_passages(reader, server);
-            }
+            let session = self.app.session();
+            let menu = transfer::Menu::new(outcome, upload).with_positions(
+                session.reader(),
+                session.displayed(),
+                worker.server_position(),
+            );
             return self.show(panel, host, View::Review(menu));
         }
         // A plain check can never move the reader. While checking, all
@@ -709,6 +751,9 @@ impl<'a> Reader<'a> {
             return Ok(false);
         }
         if let (Some(mut form), Some(message)) = (worker.take_form(), review::correction(outcome)) {
+            if form.mode == connect::Mode::Enroll {
+                return self.private(panel, host, Some(message));
+            }
             form.message = Some(if form.catalog && outcome == Outcome::WifiOk {
                 "Wi-Fi connected."
             } else {
@@ -904,6 +949,14 @@ impl<'a> Reader<'a> {
         };
         let event = match self.overlay.as_mut().map(|o| (&mut o.view, &o.frame)) {
             None => {
+                if let Event::Touch(g) = event
+                    && let Some(selection) = self
+                        .app
+                        .session
+                        .begin_dictionary_highlight(&mut self.app.frame, g)?
+                {
+                    return self.open_highlight(panel, host, selection);
+                }
                 let session = self.app.session();
                 let shelf = session.library_open() && !session.shelf_actions_open();
                 let tap_home = matches!(event, Event::Touch(Gesture::Tap(x, y))
@@ -992,6 +1045,7 @@ impl<'a> Reader<'a> {
                     host.reviewer().ok_or("missing Wi-Fi scanner")?.cancel();
                 }
                 let check = match action {
+                    Action::TestService => return self.run_service(panel, host, event),
                     Action::ForgetAccount => return self.forget_prompt(panel, host),
                     Action::Close if mode == connect::Mode::Network => {
                         return self.networks(panel, host, None);
@@ -1034,13 +1088,7 @@ impl<'a> Reader<'a> {
                 }
                 return self.start_request(panel, host, event, check);
             }
-            Some((View::Statistics, _)) => {
-                return match event {
-                    Event::Button(Button::Middle | Button::HoldMiddle)
-                    | Event::Touch(Gesture::Tap(24..456, 692..756)) => self.home(panel, host),
-                    _ => Ok(false),
-                };
-            }
+            Some((View::Statistics(_), _)) => return self.statistics_input(panel, host, event),
             Some((View::Home(home), _)) => {
                 return match home.input(event) {
                     H::None => Ok(false),
@@ -1053,7 +1101,7 @@ impl<'a> Reader<'a> {
                         #[cfg(not(feature = "catalog"))]
                         Ok(false)
                     }
-                    H::Statistics => self.show(panel, host, View::Statistics),
+                    H::Statistics => self.statistics(panel, host),
                     H::Continue => self.leave_home(panel, false),
                     H::Library => self.leave_home(panel, true),
                     H::Settings => self.preferences(panel, host, None),
@@ -1076,7 +1124,6 @@ impl<'a> Reader<'a> {
                         return self.preferences(panel, host, None);
                     }
                     L::Close => return self.close(panel, host),
-                    L::Sleep => return self.sleep(panel, host),
                     L::Light(level, warmth) => {
                         if host.light(level, warmth).is_ok() {
                             self.levels = (level, warmth);
@@ -1095,33 +1142,17 @@ impl<'a> Reader<'a> {
                     Ok(false)
                 };
             }
-            Some((View::Contents(toc), frame)) => {
-                use sinopia_core::{Input as Page, controls::Command, toc::TocAction};
-                let command = match event {
-                    Event::Touch(gesture) => toc.touch_command(frame, gesture),
-                    Event::Button(Button::Page(Page::Next)) => Some(Command::Down),
-                    Event::Button(Button::Page(Page::Previous)) => Some(Command::Up),
-                    Event::Button(Button::Middle) => Some(Command::Select),
-                    Event::Button(Button::HoldMiddle) => Some(Command::Back),
-                    _ => None,
-                };
-                return match command.and_then(|cmd| toc.command(cmd, frame)) {
-                    Some(TocAction::Redraw) => self.redraw(panel),
-                    Some(TocAction::Closed) => self.close(panel, host),
-                    Some(TocAction::Jump(index)) => {
-                        if self
-                            .app
-                            .session
-                            .jump_chapter(&mut self.app.frame, panel, index)
-                            .is_err()
-                        {
-                            return self.show(panel, host, View::ChapterUnavailable);
-                        }
-                        self.app.state = State::Awake;
-                        self.overlay = None;
-                        Ok(false)
+            Some((View::Contents(toc), _)) => {
+                use menu::ChapterAction as C;
+                return match toc.input(event, self.app.session().reader()) {
+                    C::Redraw => self.redraw(panel),
+                    C::Menu => {
+                        let menu = menu::Menu::new(host.reviewer().is_some());
+                        self.show(panel, host, View::Menu(menu))
                     }
-                    _ => Ok(false),
+                    C::Closed => self.close(panel, host),
+                    C::Jump(index) => self.show_chapter(panel, host, index),
+                    C::None => Ok(false),
                 };
             }
             Some((View::Marks(_), _)) => return self.marks_input(panel, host, event),
@@ -1132,12 +1163,13 @@ impl<'a> Reader<'a> {
                     M::Close => return self.close(panel, host),
                     M::Marks => return self.open_marks(panel, host, false),
                     M::Contents => {
-                        let mut toc = sinopia_core::toc::TocOverlay::default();
+                        let mut toc = menu::Contents::default();
                         toc.open(self.app.session().reader());
                         return self.show(panel, host, View::Contents(toc));
                     }
                     M::Sync => return self.account(panel, host, false, true, event),
-                    M::Home => return self.home(panel, host),
+                    M::Stats => return self.statistics(panel, host),
+                    M::Chapter(index) => return self.show_chapter(panel, host, index),
                     M::Light => return self.light_panel(panel, host),
                     M::Sleep => return self.sleep(panel, host),
                     M::Library => Button::HoldMiddle,
@@ -1163,6 +1195,9 @@ impl<'a> Reader<'a> {
             }
         }
         self.app.step(panel, event, &LABELS)?;
+        if self.app.session.take_saved_request() {
+            return self.open_marks(panel, host, false);
+        }
         Ok(false)
     }
 }

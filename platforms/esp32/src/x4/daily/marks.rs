@@ -8,11 +8,11 @@ use alloc::{boxed::Box, format, string::String};
 use sinopia_core::{Input, ReadingPosition, TextReader, selection::Selection};
 use sinopia_device::annotations::{MAX_EXCERPT_BYTES, Mark, Marks};
 
-const PAGE: usize = 4;
+mod list;
+use list::{CLOSE, List};
 enum Page {
     Main,
     Select(Selection),
-    Saved(usize),
     Detail(usize),
     Remove(usize),
     Progress,
@@ -20,7 +20,9 @@ enum Page {
 pub(super) struct Panel {
     marks: Option<Marks>,
     page: Page,
+    from_lookup: bool,
     focus: usize,
+    list: List,
     anchor: ReadingPosition,
     error: Option<&'static str>,
 }
@@ -87,16 +89,7 @@ impl Panel {
     // Row numbers are identical for hit-testing, focus and painting.
     fn enabled(&self, i: usize, reader: &TextReader<'_>) -> bool {
         match self.page {
-            Page::Main => {
-                i == 3
-                    || (self.marks.is_some() && (i < 2 || (i == 2 && !self.entries().is_empty())))
-            }
-            Page::Saved(base) => match i {
-                0..PAGE => base + i < self.entries().len(),
-                4 => base > 0,
-                5 => base + PAGE < self.entries().len(),
-                _ => false,
-            },
+            Page::Main => false,
             Page::Detail(_) => matches!(i, 3 | 4),
             Page::Remove(_) => i == 4,
             Page::Progress => match i {
@@ -116,8 +109,7 @@ impl Panel {
                 reader.render_highlights(frame, &[s.range()]);
                 return Ok(footer::picker(frame, s.anchored())?);
             }
-            Page::Main => "Bookmarks",
-            Page::Saved(_) => "Saved passages",
+            Page::Main => return self.draw_list(frame, reader),
             Page::Detail(i) => {
                 if self.entries()[*i].end.is_some() {
                     "Highlight"
@@ -160,11 +152,6 @@ impl Panel {
                     screen.passage(285, &excerpt(name))?;
                 }
             }
-            Page::Saved(base) => screen.center(
-                635,
-                22,
-                &format!("{} / {}", base / PAGE + 1, entries.len().div_ceil(PAGE)),
-            )?,
             _ => {}
         }
         for i in 0..6 {
@@ -173,35 +160,7 @@ impl Panel {
             }
             let focused = i == self.focus;
             let text = match self.page {
-                Page::Main => match i {
-                    0 if self.bookmark().is_some() => "View bookmark",
-                    0 => "Add bookmark",
-                    1 => "Highlight text",
-                    2 => &format!("Saved passages ({})", entries.len()),
-                    _ => "Reading progress",
-                },
-                Page::Saved(base) if i < PAGE => {
-                    let m = &entries[base + i];
-                    let kind = if m.end.is_some() {
-                        "Highlight"
-                    } else {
-                        "Bookmark"
-                    };
-                    screen.row(
-                        i,
-                        &m.excerpt,
-                        &format!("{kind}   ·   Chapter {}", chapter(m.start)),
-                        focused,
-                    )?;
-                    continue;
-                }
-                Page::Saved(_) => {
-                    if i == 4 {
-                        "Previous page"
-                    } else {
-                        "Next page"
-                    }
-                }
+                Page::Main => unreachable!(),
                 Page::Progress => match i {
                     3 => "Previous chapter",
                     4 => "Contents",
@@ -239,7 +198,7 @@ impl Panel {
         Action::Redraw
     }
     fn fail(&mut self, msg: &'static str) -> Action {
-        self.go(Page::Main, 6);
+        self.go(Page::Main, CLOSE);
         self.error = Some(msg);
         Action::Redraw
     }
@@ -248,7 +207,8 @@ impl Panel {
             Ok(()) => {
                 // A failed panel refresh can leave the overlay active. Never
                 // reuse an index or repeat a write after committing a removal.
-                self.go(Page::Main, 6);
+                self.list = List::default();
+                self.go(Page::Main, CLOSE);
                 Action::Changed
             }
             Err(e) => self.fail(match e.kind() {
@@ -268,18 +228,21 @@ impl Panel {
     fn back(&mut self) -> Action {
         match self.page {
             Page::Main | Page::Progress => Action::Close,
+            Page::Select(_) if self.from_lookup => Action::Close,
             Page::Select(_) => self.go(Page::Main, 1),
-            Page::Saved(_) => self.go(Page::Main, 2),
-            Page::Detail(i) => self.go(Page::Saved(i / PAGE * PAGE), i % PAGE),
+            Page::Detail(_) => self.go(Page::Main, self.list.last),
             Page::Remove(i) => self.go(Page::Detail(i), 4),
         }
     }
     fn input(&mut self, event: Event, reader: &TextReader<'_>) -> Action {
         use Event::{Button as Key, Touch};
         use Gesture::Tap;
+        if matches!(self.page, Page::Main) {
+            return self.list_input(event, reader);
+        }
         if let Page::Select(s) = &mut self.page {
             match event {
-                Key(Button::HoldMiddle) | Touch(Tap(0..160, 748..800)) => return self.back(),
+                Key(Button::HoldMiddle) | Touch(Tap(0..86, 748..800)) => return self.back(),
                 Key(Button::Page(k)) => {
                     return if s.advance(reader.page_text(), k) {
                         Action::Redraw
@@ -294,11 +257,24 @@ impl Panel {
                         Action::None
                     };
                 }
-                Key(Button::Middle) | Touch(Tap(168..480, 748..800)) if !s.anchored() => {
+                Key(Button::Middle) | Touch(Tap(90..480, 748..800)) if !s.anchored() => {
                     s.start();
                     return Action::Redraw;
                 }
-                Key(Button::Middle) | Touch(Tap(168..480, 748..800)) => {
+                Touch(Tap(x @ 90..382, 748..800)) if s.anchored() => {
+                    let start = x < 238;
+                    let direction = match x - if start { 90 } else { 238 } {
+                        0..52 => Input::Previous,
+                        92..144 => Input::Next,
+                        _ => return Action::None,
+                    };
+                    return if s.adjust(reader.page_text(), start, direction) {
+                        Action::Redraw
+                    } else {
+                        Action::None
+                    };
+                }
+                Key(Button::Middle) | Touch(Tap(386..480, 748..800)) => {
                     let range = s.range();
                     let pos = reader.position();
                     let start = ReadingPosition {
@@ -337,26 +313,7 @@ impl Panel {
             return Action::None;
         }
         match self.page {
-            Page::Main => match row {
-                0 => {
-                    if let Some(i) = self.bookmark() {
-                        self.go(Page::Detail(i), 3)
-                    } else {
-                        self.add(mark(reader, self.anchor, None))
-                    }
-                }
-                1 => match Selection::new(reader.page_text()) {
-                    Some(s) => self.go(Page::Select(s), 0),
-                    None => self.fail("No words on this page"),
-                },
-                2 => self.go(Page::Saved(0), 0),
-                _ => self.go(Page::Progress, 4),
-            },
-            Page::Saved(base) => match row {
-                4 => self.go(Page::Saved(base - PAGE), 0),
-                5 => self.go(Page::Saved(base + PAGE), 0),
-                _ => self.go(Page::Detail(base + row), 3),
-            },
+            Page::Main => unreachable!(),
             Page::Detail(i) if row == 3 => Action::Jump(self.entries()[i].start),
             Page::Detail(i) => self.go(Page::Remove(i), 6),
             Page::Remove(i) => {
@@ -383,6 +340,25 @@ impl Reader<'_> {
         host: &impl Host,
         progress: bool,
     ) -> Result<bool> {
+        self.show_marks(panel, host, progress, None)
+    }
+
+    pub(super) fn open_highlight(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+        selection: Selection,
+    ) -> Result<bool> {
+        self.show_marks(panel, host, false, Some(selection))
+    }
+
+    fn show_marks(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+        progress: bool,
+        selection: Option<Selection>,
+    ) -> Result<bool> {
         let session = self.app.session();
         let anchor = session.displayed().ok_or("Missing book")?;
         let marks = if progress {
@@ -393,12 +369,20 @@ impl Reader<'_> {
         let missing = !progress && marks.is_none();
         let view = Panel {
             marks,
+            list: List::default(),
             anchor,
-            page: if progress { Page::Progress } else { Page::Main },
+            from_lookup: selection.is_some(),
+            page: if progress {
+                Page::Progress
+            } else if missing {
+                Page::Main
+            } else {
+                selection.map_or(Page::Main, Page::Select)
+            },
             focus: if progress {
                 4
             } else if missing {
-                6
+                CLOSE
             } else {
                 0
             },
@@ -428,7 +412,7 @@ impl Reader<'_> {
                 return self.close(panel, host);
             }
             Action::Contents => {
-                let mut toc = sinopia_core::toc::TocOverlay::default();
+                let mut toc = super::menu::Contents::default();
                 toc.open(session.reader());
                 return self.show(panel, host, View::Contents(toc));
             }

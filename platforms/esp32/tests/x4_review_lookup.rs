@@ -245,7 +245,7 @@ impl Rig<'_> {
     fn manual_wifi(&mut self) {
         assert_eq!(self.worker.frames_left.replace(1), 0);
         self.send(MENU, 1);
-        self.send(tap(355, 718), 1);
+        self.send(tap(240, 595), 1);
         self.send(field(0), 1);
         assert!(self.worker.scanning && self.reader.loading());
         self.send(tap(240, 650), 1); // Manual entry cancels discovery.
@@ -341,6 +341,7 @@ impl Rig<'_> {
         let text = self.reader.app().session().reader();
         let mut frame = Limits::embedded().frame(480, 800).unwrap();
         let mut overlay = DictionaryOverlay::default();
+        overlay.enable_highlights();
         overlay.open(text);
         overlay.command(Command::Down, text, &frame, SERIF, |_| unreachable!());
         overlay.lookup_selected(text, |word| {

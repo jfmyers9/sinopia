@@ -13,6 +13,22 @@ mod put;
 mod server;
 mod tailnet;
 
+#[test]
+fn only_exact_login_get_passes_the_single_request_guard() {
+    let mut auth = request();
+    auth.url = "http://127.0.0.1:1/api/v1/koreader/users/auth".into();
+    assert!(target(ORIGIN, &auth).is_some());
+    assert!(sinopia_kosync::progress_request(&auth).is_none());
+    auth.method = "PUT";
+    assert!(target(ORIGIN, &auth).is_none());
+    auth.method = "GET";
+    auth.body.push(0);
+    assert!(target(ORIGIN, &auth).is_none());
+    auth.body.clear();
+    auth.url.push_str("?redirect=1");
+    assert!(target(ORIGIN, &auth).is_none());
+}
+
 thread_local! {
     static CLOCKS: Cell<usize> = const { Cell::new(0) };
     static ADDRESSES: Cell<usize> = const { Cell::new(0) };
