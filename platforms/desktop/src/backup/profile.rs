@@ -73,6 +73,7 @@ fn classify(relative: &Path) -> Option<Kind> {
             "state",
             "library-collections-v1"
             | "library-recent-v1"
+            | "library-continue-v1"
             | "library-favourites-v1"
             | "library-finished-v1"
             | "library-view-v1",

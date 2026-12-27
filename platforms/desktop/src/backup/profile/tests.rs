@@ -12,6 +12,7 @@ fn restore_records_and_only_their_parent_directories_are_scanned() {
         "settings/books/0123456789abcdef/typography-v1",
         "state/library-collections-v1",
         "state/library-recent-v1",
+        "state/library-continue-v1",
         "state/library-favourites-v1",
         "state/library-finished-v1",
         "state/library-view-v1",

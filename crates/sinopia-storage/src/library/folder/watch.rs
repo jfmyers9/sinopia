@@ -77,8 +77,19 @@ impl Watch {
         } else {
             (&mut self.files, MAX_FILES)
         };
-        if list.len() == limit || path.as_os_str().len() > MAX_PATH_BYTES - self.bytes {
-            return Err(io::Error::other("library watch limit exceeded"));
+        let exceeded = if list.len() == limit {
+            Some(if directory {
+                "4,096 folders max · Narrow watched folders"
+            } else {
+                "16,384 books max · Narrow watched folders"
+            })
+        } else if path.as_os_str().len() > MAX_PATH_BYTES - self.bytes {
+            Some("16 MiB path limit · Narrow watched folders")
+        } else {
+            None
+        };
+        if let Some(message) = exceeded {
+            return Err(io::Error::new(io::ErrorKind::QuotaExceeded, message));
         }
         list.try_reserve(1).map_err(io::Error::other)?;
         let mut copy = PathBuf::new();
@@ -131,7 +142,9 @@ mod tests {
         for _ in 0..MAX_FILES {
             watch.file(path, None).unwrap();
         }
-        assert!(watch.file(path, None).is_err());
+        let error = watch.file(path, None).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::QuotaExceeded);
+        assert!(error.to_string().contains("16,384"));
         assert_eq!(watch.files.len(), MAX_FILES);
         assert_eq!(watch.bytes, MAX_FILES * 5);
         // Count retained vector and path capacities only. Excludes the
@@ -142,12 +155,16 @@ mod tests {
         for _ in 0..MAX_DIRECTORIES {
             watch.directory(Path::new("sub")).unwrap();
         }
-        assert!(watch.directory(Path::new("extra")).is_err());
+        let error = watch.directory(Path::new("extra")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::QuotaExceeded);
+        assert!(error.to_string().contains("4,096"));
         let mut watch = Watch {
             bytes: MAX_PATH_BYTES,
             ..Watch::default()
         };
-        assert!(watch.directory(Path::new("extra")).is_err());
+        let error = watch.directory(Path::new("extra")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::QuotaExceeded);
+        assert!(error.to_string().contains("16 MiB"));
         assert!(watch.directories.is_empty());
     }
 }

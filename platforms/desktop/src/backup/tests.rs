@@ -6,12 +6,13 @@ const NOTE: &str = "state/progress/notebook-v1/0123456789abcdef.notes";
 const MARK: &str = "state/progress/annotations/0123456789abcdef.marks";
 const POSITION: &str = "state/progress/0123456789abcdef.position";
 const LAYOUT: &str = "settings/layout-v1";
-const FILES: [&str; 7] = [
+const FILES: [&str; 8] = [
     NOTE,
     MARK,
     POSITION,
     LAYOUT,
     "state/library-favourites-v1",
+    "state/library-continue-v1",
     "state/statistics/0123456789abcdef/1.session",
     "state/recovery-v1/0123456789abcdef/0123456789abcdef.pending",
 ];
