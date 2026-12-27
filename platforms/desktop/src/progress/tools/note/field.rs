@@ -34,9 +34,14 @@ impl Field {
                 break;
             }
         }
-        let top = starts
-            .partition_point(|&i| i <= draft.head())
-            .saturating_sub(lines);
+        // Keep visible text stationary while a drag moves the caret. Scroll
+        // only when the caret leaves the viewport or the line count shrinks.
+        let line = starts.partition_point(|&i| i <= draft.head()) - 1;
+        let top = draft.first_line.get().clamp(
+            (line + 1).saturating_sub(lines),
+            line.min(starts.len().saturating_sub(lines)),
+        );
+        draft.first_line.set(top);
         Some(Self {
             starts,
             top,
