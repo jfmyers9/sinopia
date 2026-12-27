@@ -58,11 +58,15 @@ impl Reader<'_> {
                 let session = &self.app.session;
                 session.displayed().is_some()
                     && host.cover_memory_available()
-                    && session
-                        .reader()
-                        .publication()
-                        .and_then(|book| book.cover_image(cover::MAX_IMAGE).ok())
-                        .is_some_and(|bytes| jacket(self.root, &bytes, &mut frame))
+                    && session.reader().publication().is_some_and(|book| {
+                        session
+                            .path()
+                            .and_then(|path| cover::prepared(book, path))
+                            .is_some_and(|bytes| jacket(self.root, &bytes, &mut frame))
+                            || book
+                                .cover_image(cover::MAX_IMAGE)
+                                .is_ok_and(|bytes| jacket(self.root, &bytes, &mut frame))
+                    })
             }
         };
         if !ready {
