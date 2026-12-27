@@ -197,6 +197,20 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         }
     }
 
+    pub(crate) fn adopt_book(&mut self, path: PathBuf, id: BookId, view: Box<dyn WindowView + 'a>) {
+        self.actions = None;
+        self.overview = None;
+        self.notebook = None;
+        self.shelf.reset();
+        self.catalog.opened(&path, id);
+        let title = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.begin_reader(path, title, id, view);
+    }
+
     fn begin_reader(
         &mut self,
         path: PathBuf,
@@ -1318,17 +1332,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         }
         match (self.open)(&path, frame, self.scale_percent) {
             Ok((id, view)) => {
-                self.actions = None;
-                self.overview = None;
-                self.notebook = None;
-                self.shelf.reset();
-                self.catalog.opened(&path, id);
-                let title = path
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                self.begin_reader(path, title, id, view);
+                self.adopt_book(path, id, view);
                 Change::Redraw
             }
             Err(error) => {
