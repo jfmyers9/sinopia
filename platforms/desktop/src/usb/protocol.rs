@@ -35,17 +35,11 @@ impl Error {
     pub(super) fn message(&self) -> &'static str {
         match self {
             Self::Disconnected => "USB transfer interrupted. Check the reader and USB connection.",
-            Self::Timeout => {
-                "USB timed out. Choose Home → Settings → Reading defaults → Install via USB."
-            }
-            Self::Protocol => {
-                "Unexpected USB reply. Check that the reader is ready for font installation."
-            }
+            Self::Timeout => "USB timed out. Choose Home → Settings → Device & USB → USB transfer.",
+            Self::Protocol => "Unexpected USB reply. Check that the reader is waiting for a file.",
             Self::Rejected(reason) => reason,
-            Self::Cancelled => "USB font transfer cancelled.",
-            Self::Uncertain => {
-                "Font installation result is uncertain. Check the reader before retrying."
-            }
+            Self::Cancelled => "USB transfer cancelled.",
+            Self::Uncertain => "Transfer result is uncertain. Check the reader before retrying.",
         }
     }
 }
@@ -54,17 +48,17 @@ type Result<T> = std::result::Result<T, Error>;
 
 fn reject(code: &[u8]) -> Error {
     Error::Rejected(match code {
-        b"NAME" => "Reader rejected the font name (NAME).",
+        b"NAME" => "Reader rejected the file type or name (NAME).",
         b"SIZE" => "Reader rejected the file size (SIZE).",
         b"INVALID" => "Reader could not load this TrueType font (INVALID).",
         b"FULL" => "Reader font catalog is full (FULL).",
         b"EXISTS" => "Font already exists on the reader (EXISTS). Nothing was overwritten.",
-        b"STORAGE" => "Reader could not save the font. Check the SD card (STORAGE).",
+        b"STORAGE" => "Reader could not save the file. Check the SD card (STORAGE).",
         b"MEMORY" => "Insufficient memory on the reader (MEMORY).",
         b"PROTOCOL" => "Reader rejected the USB request (PROTOCOL).",
-        b"CHECKSUM" => "Reader detected damaged font data (CHECKSUM).",
-        b"TIMEOUT" => "Reader timed out during font transfer (TIMEOUT).",
-        b"CANCELLED" => "Font transfer cancelled on the reader (CANCELLED).",
+        b"CHECKSUM" => "Reader detected damaged data (CHECKSUM).",
+        b"TIMEOUT" => "Reader timed out during transfer (TIMEOUT).",
+        b"CANCELLED" => "Transfer cancelled on the reader (CANCELLED).",
         _ => return Error::Protocol,
     })
 }

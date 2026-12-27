@@ -93,10 +93,11 @@ fn upload(
     host: &mut Station,
     port: &Path,
     file: &Path,
+    command: &str,
 ) -> std::process::Output {
     assert!(reader.usb_active() && reader.loading());
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_sinopia"))
-        .arg("install-font")
+        .arg(command)
         .arg(file)
         .arg("--port")
         .arg(port)
@@ -174,7 +175,14 @@ fn cli_to_card_preview_apply_and_cold_resume() {
     replay(&mut reader, &mut panel, &mut host, &defaults);
     assert_eq!(host.opens, 0);
     replay(&mut reader, &mut panel, &mut host, &[tap(240, 672)]);
-    let output = upload(&mut reader, &mut panel, &mut host, &port, &font);
+    let output = upload(
+        &mut reader,
+        &mut panel,
+        &mut host,
+        &port,
+        &font,
+        "install-font",
+    );
     assert!(output.status.success(), "{output:?}");
     assert_eq!(host.replies, bytes.len().div_ceil(512) + 3);
     assert_eq!(
@@ -204,7 +212,14 @@ fn cli_to_card_preview_apply_and_cold_resume() {
     replay(&mut reader, &mut panel, &mut host, &[tap(240, 672)]);
     let alias = tmp.path().join("Copy.ttf");
     fs::rename(font, &alias).unwrap();
-    let output = upload(&mut reader, &mut panel, &mut host, &port, &alias);
+    let output = upload(
+        &mut reader,
+        &mut panel,
+        &mut host,
+        &port,
+        &alias,
+        "install-font",
+    );
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("(EXISTS)"),
@@ -214,4 +229,68 @@ fn cli_to_card_preview_apply_and_cold_resume() {
     assert_eq!(fs::read_dir(&fonts).unwrap().count(), 1);
     assert_eq!(fs::read(fonts.join("Reader-Regular.ttf")).unwrap(), bytes);
     assert_eq!(host.opens, 2);
+}
+
+#[cfg(feature = "window")]
+#[test]
+fn sleep_image_sender_and_reader_agree_on_ink_orientation_and_persistence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pty = openpty(None, None).unwrap();
+    let port = ttyname(&pty.slave).unwrap();
+    fcntl(&pty.master, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
+    let mut host = Station {
+        master: File::from(pty.master),
+        armed: false,
+        opens: 0,
+        closes: 0,
+        replies: 0,
+    };
+    let mut panel = Panel::default();
+    let image = root.join("picture with spaces.png");
+    // The left column is black, the other two transparent. Portrait 3:5.
+    let mut writer = png::Encoder::new(File::create(&image).unwrap(), 3, 5);
+    writer.set_color(png::ColorType::GrayscaleAlpha);
+    let mut writer = writer.write_header().unwrap();
+    writer
+        .write_image_data(&[0, 255, 0, 0, 0, 0].repeat(5))
+        .unwrap();
+    writer.finish().unwrap();
+
+    let mut reader = Reader::open(root, &mut host).unwrap();
+    reader.start(&mut panel).unwrap();
+    replay(
+        &mut reader,
+        &mut panel,
+        &mut host,
+        &[
+            tap(350, 650),
+            tap(240, 424),
+            tap(240, 360),
+            tap(240, 724),
+            tap(240, 724),
+        ],
+    );
+    let output = upload(
+        &mut reader,
+        &mut panel,
+        &mut host,
+        &port,
+        &image,
+        "install-sleep-image",
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!((host.opens, host.closes, host.replies), (1, 1, 97));
+    assert!(!root.join("Sinopia/Fonts").exists());
+    replay(&mut reader, &mut panel, &mut host, &[tap(240, 544)]);
+    assert!(reader.step(&mut panel, Input::Sleep, &mut host).unwrap());
+    let screen = reader.into_sleep_screen(&host);
+    for y in 0..800 {
+        assert_eq!(screen.gray_at(159, y), 0);
+        assert_eq!(screen.gray_at(160, y), 255);
+    }
+    let mut reader = Reader::open(root, &mut host).unwrap();
+    reader.start(&mut panel).unwrap();
+    assert!(reader.step(&mut panel, Input::Sleep, &mut host).unwrap());
+    assert_eq!(screen.pixels(), reader.into_sleep_screen(&host).pixels());
 }

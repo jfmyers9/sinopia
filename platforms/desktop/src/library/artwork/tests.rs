@@ -98,3 +98,25 @@ fn indexed_png_uses_palette_alpha_on_white() {
     let art = png(&data).unwrap().shrink().unwrap();
     assert_eq!(art.pixels, [0xff8000, 0x7f7fff, 0xffffff]);
 }
+
+#[cfg(unix)]
+#[test]
+fn sleep_conversion_accepts_jpeg_and_alpha_png_and_rejects_broken_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("image");
+    for name in [BASELINE, PROGRESSIVE, ALPHA] {
+        let bytes = book(name).cover_image(ENCODED_LIMIT).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        let pixels = sleep_image(&file).unwrap();
+        assert_eq!(pixels.len(), 48_000);
+        assert!(pixels[..60].iter().all(|&b| b == 255));
+        assert!(pixels.contains(&0));
+        std::fs::write(&file, &bytes[..12]).unwrap();
+        assert!(sleep_image(&file).is_err());
+    }
+    File::create(&file)
+        .unwrap()
+        .set_len(ENCODED_LIMIT as u64 + 1)
+        .unwrap();
+    assert!(sleep_image(&file).is_err());
+}

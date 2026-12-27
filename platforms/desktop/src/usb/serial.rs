@@ -139,7 +139,7 @@ impl Link for Port {
     fn progress(&self, percent: usize) {
         let mut stderr = io::stderr().lock();
         if stderr.is_terminal() {
-            let _ = write!(stderr, "\rSending font  {percent}%");
+            let _ = write!(stderr, "\rSending file  {percent}%");
             if percent == 100 {
                 let _ = writeln!(stderr);
             }

@@ -1,7 +1,7 @@
 //! Directory mode keeps the catalog alive while the existing desktop reader
 //! owns input. Both views share the window, frame and event loop.
 mod actions;
-mod artwork;
+pub(crate) mod artwork;
 mod catalog;
 mod collections;
 #[cfg(any(target_os = "macos", test))]

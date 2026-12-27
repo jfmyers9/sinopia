@@ -13,7 +13,7 @@ mod serial;
 #[cfg(test)]
 mod tests;
 
-const USAGE: &str = "usage: sinopia install-font FILE [--port DEVICE]";
+const USAGE: &str = "usage: sinopia (install-font|install-sleep-image) FILE [--port DEVICE]";
 
 fn arguments(args: &[OsString]) -> Result<(&Path, Option<&Path>), &'static str> {
     let (file, port) = match args {
@@ -27,10 +27,18 @@ fn arguments(args: &[OsString]) -> Result<(&Path, Option<&Path>), &'static str> 
     Ok((Path::new(file), port))
 }
 
-pub(super) fn run(args: Vec<OsString>) -> super::Result<()> {
+pub(super) fn run(args: Vec<OsString>, image: bool) -> super::Result<()> {
     let (path, device) = arguments(&args)?;
-    let name = font::filename(path)?;
-    let bytes = font::read(path)?;
+    let (name, bytes) = if image {
+        #[cfg(feature = "window")]
+        {
+            ("sleep.mono", crate::library::artwork::sleep_image(path)?)
+        }
+        #[cfg(not(feature = "window"))]
+        return Err("Sleep image conversion requires the window feature.".into());
+    } else {
+        (font::filename(path)?, font::read(path)?)
+    };
     let device = match device {
         Some(path) => path.to_owned(),
         None => serial::discover()?,
@@ -48,6 +56,10 @@ pub(super) fn run(args: Vec<OsString>) -> super::Result<()> {
     })
     .map_err(|error| error.message())?;
     drop(port);
-    println!("Font installed. Check the preview on your reader.");
+    if image {
+        println!("Sleep image installed. Choose “Use for sleep” on the reader.");
+    } else {
+        println!("Font installed. Check the preview on your reader.");
+    }
     Ok(())
 }

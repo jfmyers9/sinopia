@@ -34,6 +34,60 @@ pub(super) fn thumbnail(book: &Publication<'_>) -> Option<Thumbnail> {
     raster.shrink()
 }
 
+/// Keep custom image decoding on the computer. Only a packed 480 × 800
+/// monochrome frame crosses the serial port, never a host path or codec.
+#[cfg(unix)]
+pub(crate) fn sleep_image(path: &std::path::Path) -> Result<Vec<u8>, &'static str> {
+    use sinopia_core::{Frame, PixelFormat};
+    use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt};
+    const READ: &str = "Choose a regular PNG or JPEG file up to 4 MiB.";
+    const INVALID: &str =
+        "Choose a valid still PNG or JPEG up to 4096 pixels per side and 8 megapixels.";
+    const MEMORY: &str = "Insufficient memory to prepare the sleep image.";
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err(READ);
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK | nix::libc::O_NOCTTY)
+        .open(path)
+        .map_err(|_| READ)?;
+    let meta = file.metadata().map_err(|_| READ)?;
+    if !meta.is_file() || !(1..=ENCODED_LIMIT as u64).contains(&meta.len()) {
+        return Err(READ);
+    }
+    let mut data = Vec::new();
+    data.try_reserve_exact(meta.len() as usize + 1)
+        .map_err(|_| MEMORY)?;
+    file.take(meta.len() + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| READ)?;
+    if data.len() as u64 != meta.len() {
+        return Err(READ);
+    }
+    let mut image = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        png(&data)
+    } else if data.starts_with(&[0xff, 0xd8]) {
+        jpeg(&data)
+    } else {
+        None
+    }
+    .ok_or(INVALID)?;
+    drop(data);
+    // Collapse RGB(A) to luminance in place, compositing alpha on white.
+    for i in 0..image.width * image.height {
+        let j = i * image.channels;
+        let [r, g, b] = on_white(&image.bytes[j..j + image.channels]);
+        image.bytes[i] = ((77 * r + 150 * g + 29 * b + 128) >> 8) as u8;
+    }
+    image.bytes.truncate(image.width * image.height);
+    let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).map_err(|_| MEMORY)?;
+    if !frame.fit_grayscale(&image.bytes, image.width, image.height) {
+        return Err(INVALID);
+    }
+    Ok(frame.pixels().to_vec())
+}
+
 struct Raster {
     width: usize,
     height: usize,
