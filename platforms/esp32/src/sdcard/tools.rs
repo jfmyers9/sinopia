@@ -93,6 +93,8 @@ impl Session<'_> {
     pub(super) fn close_book(&mut self) {
         self.displayed_event(Cause::Close);
         self.displayed = None;
+        self.history = None;
+        self.note = None;
     }
 
     pub(super) fn press_tools<D: Display>(
@@ -105,7 +107,15 @@ impl Session<'_> {
         D::Error: core::error::Error + 'static,
     {
         let change = if button == Button::Tools {
-            self.tools.open()
+            // The X4 daily reader has its own chapter panel and retained frame.
+            if self.bottom_inset == 0
+                && self.path.is_some()
+                && (self.can_return() || self.reader().page_may_have_links())
+            {
+                self.tools.open_with_links(self.can_return())
+            } else {
+                self.tools.open()
+            }
         } else {
             self.tools
                 .command(button.menu_command(), self.screen.reader(), frame, FONT)
@@ -135,6 +145,13 @@ impl Session<'_> {
     where
         D::Error: core::error::Error + 'static,
     {
+        if self.tools.take_links_request() {
+            let note = sinopia_reader::notes::Panel::list(self.reader());
+            return self.present_note(frame, display, alloc::boxed::Box::new(note), Change::Redraw);
+        }
+        if self.tools.take_return_request() {
+            return self.follow_note(frame, display, None);
+        }
         let effects = self.policy.changed(change);
         if effects.refresh != Refresh::None {
             if self.bottom_inset != 0 {

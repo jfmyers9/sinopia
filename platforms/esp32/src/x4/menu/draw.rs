@@ -1,4 +1,4 @@
-use super::{Action, Frame, Menu, PixelFormat, Rect, TILES, TOP, TextReader, io};
+use super::{Action, Frame, Menu, PixelFormat, Rect, TARGETS, TextReader, io};
 use alloc::format;
 use sinopia_core::controls::bookshelf::Labels;
 
@@ -90,7 +90,7 @@ pub(crate) fn paint(
     frame: &mut Frame,
     context: Option<(&Frame, &TextReader<'_>)>,
 ) -> io::Result<()> {
-    sheet(frame, context.map(|(book, _)| book), TOP)?;
+    sheet(frame, context.map(|(book, _)| book), menu.top())?;
     let sans = Labels::new(sinopia_fonts::SANS).map_err(io::Error::other)?;
     let serif = Labels::new(sinopia_fonts::SERIF).map_err(io::Error::other)?;
     if let Some((_, reader)) = context {
@@ -127,7 +127,7 @@ pub(crate) fn paint(
     } else {
         serif.line(frame, 36., "Reading", 102..378, 340, true);
     }
-    for i in 0..TILES + 2 {
+    for i in 0..TARGETS {
         let Some((rect, action)) = menu.target(i) else {
             continue;
         };
@@ -182,6 +182,8 @@ pub(crate) fn paint(
                 }
                 "Sync"
             }
+            Action::Notes => "Notes & links",
+            Action::JumpBack => "Jump back",
             Action::Library => "Library",
             Action::Sleep => "Sleep",
             Action::Close => "Resume",

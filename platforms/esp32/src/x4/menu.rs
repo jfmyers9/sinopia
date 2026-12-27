@@ -19,6 +19,8 @@ pub enum Action {
     Stats,
     Contents,
     Chapter(usize),
+    Notes,
+    JumpBack,
     Marks,
     Library,
     Typography,
@@ -31,6 +33,8 @@ pub enum Action {
 pub struct Menu {
     focus: usize,
     connected: bool,
+    notes: bool,
+    return_link: bool,
     chapter: usize,
     count: usize,
 }
@@ -45,9 +49,10 @@ impl Rect {
 }
 
 const TOP: usize = 280;
+const LINK_TOP: usize = 200;
 const PREV: Rect = Rect(24, 304, 72, 72);
 const NEXT: Rect = Rect(384, 304, 72, 72);
-const TILES: usize = 9;
+const TARGETS: usize = 13;
 
 impl Menu {
     pub(crate) fn new(connected: bool) -> Self {
@@ -56,6 +61,20 @@ impl Menu {
             ..Self::default()
         }
     }
+    pub(crate) fn links(mut self, notes: bool, return_link: bool) -> Self {
+        self.notes = notes;
+        self.return_link = return_link;
+        self
+    }
+
+    fn top(&self) -> usize {
+        if self.notes || self.return_link {
+            LINK_TOP
+        } else {
+            TOP
+        }
+    }
+
     fn target(&self, index: usize) -> Option<(Rect, Action)> {
         use Action::*;
         let action = match index {
@@ -71,6 +90,22 @@ impl Menu {
             8 => Close,
             9 if self.chapter > 0 => return Some((PREV, Chapter(self.chapter - 1))),
             10 if self.chapter + 1 < self.count => return Some((NEXT, Chapter(self.chapter + 1))),
+            11 if self.notes => {
+                return Some((
+                    Rect(24, 218, if self.return_link { 210 } else { 432 }, 64),
+                    Notes,
+                ));
+            }
+            12 if self.return_link => {
+                return Some((
+                    if self.notes {
+                        Rect(246, 218, 210, 64)
+                    } else {
+                        Rect(24, 218, 432, 64)
+                    },
+                    JumpBack,
+                ));
+            }
             _ => return Option::None,
         };
         let x = 24 + 148 * (index % 3);
@@ -98,8 +133,8 @@ impl Menu {
 
     pub fn input(&mut self, event: Event) -> Action {
         match event {
-            Event::Touch(Gesture::Tap(0..480, 0..280)) => Action::Close,
-            Event::Touch(Gesture::Tap(x, y)) => (0..TILES + 2)
+            Event::Touch(Gesture::Tap(0..480, y)) if usize::from(y) < self.top() => Action::Close,
+            Event::Touch(Gesture::Tap(x, y)) => (0..TARGETS)
                 .filter_map(|i| self.target(i))
                 .find(|(rect, _)| rect.contains(x, y))
                 .map_or(Action::None, |(_, a)| a),
@@ -108,9 +143,9 @@ impl Menu {
             }
             Event::Button(Button::HoldMiddle) => Action::Close,
             Event::Button(Button::Page(key)) => {
-                let step = if key == Input::Next { 1 } else { TILES + 1 };
+                let step = if key == Input::Next { 1 } else { TARGETS - 1 };
                 loop {
-                    self.focus = (self.focus + step) % (TILES + 2);
+                    self.focus = (self.focus + step) % (TARGETS);
                     if self.target(self.focus).is_some() {
                         return Action::Redraw;
                     }

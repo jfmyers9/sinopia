@@ -33,6 +33,17 @@ impl Session<'_> {
             return self.touch_tools(frame, display, gesture);
         }
 
+        if self.note.is_some() {
+            return self.note_touch(frame, display, gesture);
+        }
+        if self.bottom_inset == 0
+            && self.path.is_some()
+            && !self.screen.menu_open()
+            && let Gesture::Tap(x, y) = gesture
+            && let Some(note) = sinopia_reader::notes::Panel::at(self.reader(), x, y)
+        {
+            return self.present_note(frame, display, alloc::boxed::Box::new(note), Change::Opened);
+        }
         let previous = self.screen.anchor();
         let focus = self.screen.menu_draft().map(|(_, row)| row);
         let command = if focus.is_some() {

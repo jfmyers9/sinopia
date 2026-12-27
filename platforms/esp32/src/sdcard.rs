@@ -7,6 +7,7 @@ mod checkpoint_tests;
 #[cfg(any(feature = "catalog", not(target_os = "espidf")))]
 pub mod import;
 mod library;
+mod notes;
 mod sync;
 mod tools;
 mod touch;
@@ -61,6 +62,8 @@ struct Pending {
 pub struct Session<'a> {
     pending: Pending,
     policy: ReaderSession,
+    history: Option<Box<sinopia_reader::history::History>>,
+    note: Option<Box<sinopia_reader::notes::Panel>>,
     tools: Tools,
     displayed: Option<ReadingPosition>,
     screen: ReaderScreen<'static>,
@@ -162,6 +165,8 @@ impl<'a> Session<'a> {
         Self {
             pending: Pending::default(),
             policy: ReaderSession::default(),
+            history: None,
+            note: None,
             tools: Tools::new(None),
             displayed: None,
             screen,
@@ -220,6 +225,8 @@ impl<'a> Session<'a> {
         Self {
             pending: Pending::default(),
             policy: ReaderSession::default(),
+            history: None,
+            note: None,
             tools: card_tools(card.root),
             displayed: None,
             screen: book.screen,
@@ -439,6 +446,9 @@ impl<'a> Session<'a> {
         }
         if self.library_open() {
             return self.browse(frame, display, button, labels);
+        }
+        if self.note.is_some() {
+            return self.note_key(frame, display, button);
         }
         let previous = self.screen.anchor();
         let (change, effects) = if button == Button::Tools && self.screen.menu_open() {
