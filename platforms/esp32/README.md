@@ -350,7 +350,7 @@ round 24 build uses a short Power press for settings and a hold for sleep.
 | Top Reset | Hardware restart. Use only if stuck. Unsaved changes can be lost. | Restarts the board. Leave both page keys released. |
 | Top-right Power | Press and release once to save and sleep. Longer presses do the same. | Press once to wake. |
 | Side keys | Previous and Next turn pages or move focus up and down. Hold Previous for Back or Next to select. | Leave both released. |
-| Home pad below the screen | Go straight to Home. A second tap stays there. | Inactive |
+| Home pad below the screen | Tap once to open Home. Double-tap to turn on the frontlight. | Inactive |
 | Touchscreen | Tap visible controls. In a book, tap the center for the reading menu. | Inactive |
 
 **Home.** On first use, tap **Library** to browse the card. Tap a row
@@ -386,8 +386,9 @@ both advance. **Page buttons** reverses the short presses independently.
 Tap the center for the [chapter panel](src/x4/menu.rs). Tap an arrow to
 jump a chapter, **Text** to adjust this book or **Frontlight** to change
 brightness and warmth. **Sync** appears on connected builds. Tap the
-visible page above the panel or choose **Resume** to return. The Home
-pad below the screen goes straight to Home.
+visible page above the panel or choose **Resume** to return. Tap the Home
+pad below the screen once to open Home, or twice quickly to turn on the
+frontlight from the current screen.
 [Try the same controls on your desktop](../../docs/simulator.md#try-the-x4-pro-daily-firmware-controls).
 
 **Saved passages.** Tap page center → **Bookmarks**. Choose **Bookmark
@@ -446,10 +447,12 @@ without leaving the page. Choose **Full entry** to read more or **Change word** 
 installed count and lets you turn long-press lookup on or off.
 
 **Frontlight and battery.** The frontlight illuminates the page in dim
-rooms. Choose **Home → Settings → Frontlight** or open the same
-control in the reading menu. Tap halfway along Brightness for 50%. Warmth shifts the light from
-cool white to amber. **Done**, Home and sleep save changes. Battery appears
-only after a valid gauge reading. The frontlight starts off.
+rooms. Double-tap the Home pad within 400 ms to turn it on. The shortcut
+uses the last nonzero brightness from this boot, or 35% on first use,
+with the current warmth. Choose **Home → Settings → Frontlight** or open
+the same control in the reading menu. Tap halfway along Brightness for
+50%. Warmth shifts the light from cool white to amber. **Done**, Home and
+sleep save changes. Battery appears only after a valid gauge reading.
 
 **Sleep screen.** Select **Home → Settings → Device & USB → Sleep screen**.
 The default **Book cover** centers the current jacket with no overlays.

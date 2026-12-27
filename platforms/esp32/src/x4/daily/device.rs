@@ -112,6 +112,13 @@ impl Panel {
     fn focused(&self) -> Item {
         self.rows.get(self.focus).map_or(Item::Back, |row| row.0)
     }
+    pub(super) fn update_frontlight(&mut self, brightness: u8) -> bool {
+        if let Some((_, label)) = self.rows.iter_mut().find(|row| row.0 == Item::Light) {
+            *label = alloc::format!("{brightness}%");
+            return true;
+        }
+        false
+    }
     pub(super) fn draw(&self, frame: &mut Frame) -> Result<()> {
         if self.hardware() {
             return self.draw_hardware(frame);

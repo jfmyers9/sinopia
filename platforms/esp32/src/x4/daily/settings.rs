@@ -16,6 +16,7 @@ pub(super) enum Action {
     None,
     Redraw,
     Light(u8, u8),
+    Toggle,
     Close,
 }
 
@@ -24,7 +25,6 @@ pub(super) struct Settings {
     levels: [u8; 2],
     focus: usize,
     adjusting: bool,
-    restore: u8,
 }
 
 // Drawing and tap targets share the same portrait coordinates.
@@ -60,12 +60,11 @@ impl Settings {
             levels: [brightness.min(100), warmth.min(100)],
             focus: 0,
             adjusting: false,
-            restore: if brightness > 0 {
-                brightness.min(100)
-            } else {
-                35
-            },
         }
+    }
+
+    pub(super) fn set_levels(&mut self, brightness: u8, warmth: u8) {
+        self.levels = [brightness, warmth];
     }
 
     pub(super) fn input(&mut self, event: Event) -> Action {
@@ -154,15 +153,7 @@ impl Settings {
 
     fn select(&mut self) -> Action {
         match self.focus {
-            POWER => {
-                if self.levels[0] == 0 {
-                    self.levels[0] = self.restore
-                } else {
-                    self.restore = self.levels[0];
-                    self.levels[0] = 0;
-                }
-                Action::Light(self.levels[0], self.levels[1])
-            }
+            POWER => Action::Toggle,
             row if row < self.levels.len() => {
                 self.adjusting = !self.adjusting;
                 Action::Redraw
