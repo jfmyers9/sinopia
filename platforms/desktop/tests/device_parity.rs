@@ -631,3 +631,60 @@ fn statistics_pages_share_one_visibility_interval_and_keep_the_turn() {
         );
     }
 }
+
+#[test]
+fn chapter_page_jump_resumes_the_same_passage_without_a_turn_on_both_hosts() {
+    use sinopia_core::{Jump, ProgressStore};
+    use sinopia_storage::FileProgressStore;
+    use std::{cell::RefCell, rc::Rc};
+
+    let card = tempfile::tempdir().unwrap();
+    let books = card.path().join("Books");
+    fs::create_dir(&books).unwrap();
+    fs::write(
+        books.join("harbours.epub"),
+        include_bytes!("fixtures/chapters.epub"),
+    )
+    .unwrap();
+    let sd = card.path().join("Sinopia");
+    let host = card.path().join("state");
+    let mut frame = framebuffer().unwrap();
+    let mut scan = Jump::chapter_page(4, 3);
+    let id = {
+        let session = Session::open(Some(card.path()), &frame, |_| {}).unwrap();
+        while !scan.advance(session.reader()).unwrap() {}
+        session.reader().book_id()
+    };
+    let anchor = scan.position().unwrap();
+    assert_eq!(anchor.chapter, Some(4));
+    assert_ne!(anchor.byte_offset, 0);
+    for folder in [&sd, &host] {
+        FileProgressStore::new(folder).save(id, anchor).unwrap();
+    }
+    let mut session = Session::open(Some(card.path()), &frame, |_| {}).unwrap();
+    assert_eq!(session.screen().anchor(), anchor);
+    assert_eq!(session.reader().progress().page, 3);
+    render_screen(session.screen(), &mut frame).unwrap();
+    session.presented();
+    assert_eq!(session.tools().totals().turns, 0);
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let observer = trace.clone();
+    let mut library = Library::open(&books, &host).unwrap();
+    library.on_event(move |_, _, cause| observer.borrow_mut().push(cause));
+    let mut panel = Panel::default();
+    assert_eq!(
+        library
+            .run(PROFILE, FONT, &Limits::embedded(), &mut panel, [Select])
+            .unwrap(),
+        Some(anchor)
+    );
+    assert_eq!(*trace.borrow(), [Cause::Open, Cause::Close]);
+    assert_eq!(panel.0.last(), Some(&checksum(&frame)));
+    for folder in [&sd, &host] {
+        assert_eq!(
+            FileProgressStore::new(folder).load(id).unwrap(),
+            Some(anchor)
+        );
+        assert!(!folder.join(format!("{id}.bak")).exists());
+    }
+}

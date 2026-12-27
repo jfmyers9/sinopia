@@ -27,6 +27,7 @@ pub struct Jump {
     target: Target,
     source: Option<SourceKey>,
     chapter: usize,
+    chapter_only: bool,
     offset: usize,
     window: Option<Window>,
     position: Option<ReadingPosition>,
@@ -40,6 +41,16 @@ impl Jump {
         } else {
             Target::Page(number)
         })
+    }
+
+    /// One-based page within a zero-based EPUB chapter. The scan starts
+    /// at that chapter and cannot fall through to the next section.
+    pub fn chapter_page(chapter: usize, number: usize) -> Self {
+        Self {
+            chapter,
+            chapter_only: true,
+            ..Self::page(number)
+        }
     }
 
     /// Whole-book percentage in 0..=100. Count normalized Unicode scalars,
@@ -58,6 +69,7 @@ impl Jump {
             target,
             source: None,
             chapter: 0,
+            chapter_only: false,
             offset: 0,
             window: None,
             position: None,
@@ -91,6 +103,15 @@ impl Jump {
         if self.source.as_ref().is_some_and(|old| *old != source) {
             return Err(EpubError::Chapter);
         }
+        if self.chapter_only && self.source.is_none() {
+            if self.chapter >= reader.chapter_count() {
+                self.target = Target::Done;
+                return Ok(true);
+            }
+            if let Source::Epub(book) = &reader.source {
+                self.offset = book.chapters()[self.chapter].start;
+            }
+        }
         self.source = Some(source);
         if let Source::Stream(book, _) = &reader.source
             && self.window.is_none()
@@ -122,7 +143,7 @@ impl Jump {
                 self.chapter += 1;
                 self.window = None;
                 self.offset = 0;
-                return Ok(self.chapter == book.spine().len());
+                return Ok(self.chapter_only || self.chapter == book.spine().len());
             }
             let Some(end) = Pages::layout_ready(w, &reader.metrics, self.offset, None)? else {
                 // Retain two line feeds or a UTF-8 paragraph separator.
@@ -138,6 +159,12 @@ impl Jump {
             }
             self.offset = end;
         } else {
+            if self.chapter_only
+                && let Source::Epub(book) = &reader.source
+                && book.chapter_at(self.offset) != self.chapter
+            {
+                return Ok(true);
+            }
             if remaining == 1 {
                 self.position = Some(reader.position_at(self.offset));
                 return Ok(true);
