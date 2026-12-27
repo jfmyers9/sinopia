@@ -87,6 +87,32 @@ fn rejects_truncated_oversized_and_over_budget_art() {
 
 #[cfg(not(target_os = "espidf"))]
 #[test]
+fn full_size_input_keeps_progressive_decode_within_budget() {
+    // Pad the JPEG with legal APP15 segments, keeping the same pixels and
+    // coefficient cost. Include the encoded buffer in the measured peak.
+    assert_eq!(MAX_IMAGE, 384 * 1024);
+    let original = image(JPEG);
+    let used = allocation_counter::measure(|| {
+        let mut data = Vec::with_capacity(MAX_IMAGE);
+        data.extend_from_slice(&original[..2]);
+        let mut remaining = MAX_IMAGE - original.len();
+        for count in (1..=6).rev() {
+            let segment = remaining / count;
+            data.extend_from_slice(&[0xff, 0xef]);
+            data.extend_from_slice(&((segment - 2) as u16).to_be_bytes());
+            data.resize(data.len() + segment - 4, 0);
+            remaining -= segment;
+        }
+        data.extend_from_slice(&original[2..]);
+        check(&decode(&data).unwrap());
+    });
+    std::eprintln!("384 KiB cover peak = {} bytes", used.bytes_max);
+    assert!(used.bytes_max < 2_500_000);
+    assert_eq!(used.bytes_current, 0);
+}
+
+#[cfg(not(target_os = "espidf"))]
+#[test]
 fn codec_allocations_fit_device_admission_budget() {
     for book in [JPEG, PNG] {
         let used = allocation_counter::measure(|| {

@@ -914,7 +914,7 @@ The portable EPUB reader locates JPEG and PNG artwork and reads the
 payload on demand. The ESP32 SD adapter owns the optional `png` and
 `zune-jpeg` dependencies. The base firmware and shared renderer need
 neither codec. The [thumbnail path](../platforms/esp32/src/x4/daily/cover.rs)
-caps input at 192 KiB, 1,600 pixels per side and 1,280,000 pixels total.
+caps input at 384 KiB, 1,600 pixels per side and 1,280,000 pixels total.
 PNG rows feed one grayscale plane. JPEG preflight checks sampling,
 coefficient storage and at most 16 scans, including progressive images.
 The output is dithered to 144 × 224 Mono1. Home and its cache share one
@@ -974,7 +974,7 @@ for the acknowledged passage and type, checks the selected book and
 saves any changed light levels. Failure opens a warning. On success the
 daily reader reuses its 48,000-byte page surface for the final sleep image.
 Book cover uses the active publication and the Home decoder limits. The
-CRC of up to 192 KiB of encoded artwork identifies one disposable cache
+CRC of up to 384 KiB of encoded artwork identifies one disposable cache
 at `/Sinopia/jacket.bin`. A hit avoids decoding, dithering and rewriting.
 Custom image reads `/Sinopia/sleep.bin` or the last verified backup. Each
 file has a 12-byte header and 48,000 packed pixels. Reads check lengths
