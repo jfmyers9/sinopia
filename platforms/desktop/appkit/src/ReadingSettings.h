@@ -122,7 +122,7 @@
         NSInteger y = 193 - i*45;
         NSString *name = i ? @"Dictionaries" : @"Fonts";
         [self label:name at:y];
-        NSPopUpButton *list = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(136,y-4,183,28) pullsDown:NO];
+        NSPopUpButton *list = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(136, y-4, 170, 28) pullsDown:NO];
         list.tag = i;
         list.target = self;
         list.action = @selector(updateToggle:);
@@ -131,12 +131,12 @@
         [view addSubview:list];
         NSButton *toggle = [NSButton buttonWithTitle:@"Disable" target:self action:@selector(toggle:)];
         toggle.tag = i;
-        toggle.frame = NSMakeRect(319, y-6, 88, 32);
+        toggle.frame = NSMakeRect(314, y-6, 84, 32);
         [toggles addObject:toggle];
         [view addSubview:toggle];
         NSButton *add = [NSButton buttonWithTitle:@"Install…" target:self action:@selector(install:)];
         add.tag = i;
-        add.frame = NSMakeRect(405, y-6, 98, 32);
+        add.frame = NSMakeRect(406, y-6, 94, 32);
         add.accessibilityLabel = i ? @"Install dictionary" : @"Install font";
         [adds addObject:add];
         [view addSubview:add];
