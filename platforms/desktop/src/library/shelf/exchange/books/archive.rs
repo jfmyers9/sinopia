@@ -45,7 +45,12 @@ impl ReadAt for &Source<'_> {
     }
 }
 
-fn identify(file: &File, verify: bool, budget: &Budget<'_>) -> io::Result<BookId> {
+fn identify(
+    file: &File,
+    verify: bool,
+    budget: &Budget<'_>,
+    title: Option<&mut String>,
+) -> io::Result<BookId> {
     let source = Source {
         file: FileReader::from(file.try_clone()?),
         budget,
@@ -54,6 +59,10 @@ fn identify(file: &File, verify: bool, budget: &Budget<'_>) -> io::Result<BookId
     let limits = Limits::embedded();
     let invalid = |_| io::Error::from(ErrorKind::InvalidData);
     let book = Rc::new(Publication::with_limits(&source, limits.epub).map_err(invalid)?);
+    if let Some(title) = title {
+        title.try_reserve_exact(320).map_err(io::Error::other)?;
+        title.extend(book.title().chars().filter(|ch| !ch.is_control()).take(80));
+    }
     if verify {
         let mut frame = limits.frame(480, 800).map_err(io::Error::other)?;
         let mut first = |font: &'static [u8]| {
@@ -128,10 +137,15 @@ fn copy(mut file: &File, mut out: impl Write, budget: &Budget<'_>) -> io::Result
 }
 
 impl Archive {
-    pub(super) fn inspect(path: &Path, verify: bool, budget: &Budget<'_>) -> io::Result<Self> {
+    pub(super) fn inspect(
+        path: &Path,
+        verify: bool,
+        budget: &Budget<'_>,
+        title: Option<&mut String>,
+    ) -> io::Result<Self> {
         let file = open(path)?;
         let (len, checksum) = copy(&file, io::sink(), budget)?;
-        let id = identify(&file, verify, budget)?;
+        let id = identify(&file, verify, budget, title)?;
         Ok(Self { id, len, checksum })
     }
 
@@ -152,7 +166,7 @@ impl Archive {
         temp.as_file().sync_all()?;
         // Validate the staged file independently. No partially copied or
         // changed EPUB can be published as the reviewed title.
-        if identify(temp.as_file(), true, budget)? != self.id {
+        if identify(temp.as_file(), true, budget, None)? != self.id {
             return Err(ErrorKind::InvalidData.into());
         }
         Ok(temp)

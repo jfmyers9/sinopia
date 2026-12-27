@@ -125,7 +125,7 @@ fn inventory(dirs: &[Directory], budget: &Budget<'_>) -> io::Result<Vec<Archive>
     seen.try_reserve_exact(MAX_BOOKS * 2)
         .map_err(io::Error::other)?;
     scan(dirs, budget, |path| {
-        if let Ok(archive) = Archive::inspect(&path, false, budget) {
+        if let Ok(archive) = Archive::inspect(&path, false, budget, None) {
             seen.push(archive);
         }
     })?;
@@ -134,6 +134,8 @@ fn inventory(dirs: &[Directory], budget: &Budget<'_>) -> io::Result<Vec<Archive>
 
 struct Addition {
     source: PathBuf,
+    title: String,
+    included: bool,
     archive: Archive,
 }
 
@@ -225,7 +227,8 @@ impl Plan {
             .map_err(io::Error::other)?;
         let mut counts = Counts::default();
         let mut review = |path: PathBuf| {
-            let Ok(archive) = Archive::inspect(&path, true, &budget) else {
+            let mut title = String::new();
+            let Ok(archive) = Archive::inspect(&path, true, &budget, Some(&mut title)) else {
                 counts.rejected += 1;
                 return;
             };
@@ -242,7 +245,18 @@ impl Plan {
                 }
                 return;
             }
+            if title.is_empty() {
+                title.extend(
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .chars()
+                        .take(80),
+                );
+            }
             let addition = Addition {
+                title,
+                included: true,
                 source: path,
                 archive,
             };
@@ -274,6 +288,8 @@ impl Plan {
         } else {
             scan(&from, &budget, review)?;
         }
+        additions
+            .sort_unstable_by(|a, b| a.title.cmp(&b.title).then_with(|| a.source.cmp(&b.source)));
         state.check()?;
         budget.check()?;
         Ok(Self {
@@ -288,6 +304,21 @@ impl Plan {
         })
     }
 
+    pub fn titles(&self) -> impl ExactSizeIterator<Item = (&str, bool)> {
+        self.additions
+            .iter()
+            .map(|a| (a.title.as_str(), a.included))
+    }
+    pub fn toggle(&mut self, i: usize) {
+        if let Some(a) = self.additions.get_mut(i) {
+            a.included = !a.included;
+            if a.included {
+                self.counts.added += 1;
+            } else {
+                self.counts.added -= 1;
+            }
+        }
+    }
     pub fn counts(&self) -> Counts {
         self.counts
     }
@@ -298,7 +329,7 @@ impl Plan {
     pub fn apply(mut self, cancel: &AtomicBool) -> io::Result<Counts> {
         let budget = Budget::new(cancel, &self.seed);
         budget.check()?;
-        if self.additions.is_empty() {
+        if self.counts.added == 0 {
             return Ok(self.counts);
         }
         self.state.check()?;
@@ -323,7 +354,7 @@ impl Plan {
         let dir = &self.to[0];
         let existing = inventory(&self.to, &budget)?;
         self.counts.added = 0;
-        for addition in self.additions {
+        for addition in self.additions.into_iter().filter(|a| a.included) {
             budget.check()?;
             self.state.check()?;
             dir.check()?;

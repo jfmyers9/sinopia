@@ -1,5 +1,6 @@
 use super::*;
 use sinopia_core::ReadingPosition;
+use std::fs;
 
 struct Fixture {
     _dir: tempfile::TempDir,

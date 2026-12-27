@@ -4,7 +4,6 @@
 use sinopia_core::BookId;
 use sinopia_device::annotations::{MAX_MARKS, Mark, Marks};
 use std::{
-    fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
 };

@@ -249,7 +249,7 @@ fn oversized_file_and_exhausted_scan_budget_fail_without_large_allocation() {
     budget.left.set(Some(15));
     fs::write(f.source(), EPUB).unwrap();
     assert_eq!(
-        Archive::inspect(&f.source(), true, &budget)
+        Archive::inspect(&f.source(), true, &budget, None)
             .unwrap_err()
             .kind(),
         ErrorKind::FileTooLarge
