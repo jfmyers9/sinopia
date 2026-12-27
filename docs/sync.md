@@ -66,9 +66,9 @@ stay local. The command-line wrapper below manages its own sync session.
 | Resumed from KOReader / Sync ready | A supported remote passage was restored or the check finished without a move. |
 | Will sync on close | Your progress is local. Closing the book triggers another comparison before upload. |
 | Progress queued | Another book is still sending. You can keep reading while saved books are checked in order. |
-| Pending progress | From the shelf choose **⌘E → Pending sync**. Open a listed book to check it, then close it to send if the comparison agrees. |
+| Pending progress | From the library choose **K → Pending sync**. Select a book to retry, review or open it, or choose **Retry all pending positions** for several books. |
 | Sending progress / Progress synced | Wait for verification before opening the same book elsewhere. Normal quit allows up to five seconds. A second quit skips the wait. |
-| Sync offline | Keep reading. Reopen the same EPUB when online. If the last agreed server revision is unchanged, Sinopia can retry your saved edit on close. |
+| Sync offline | Keep reading. When online, retry from the library or reopen the original EPUB and close it to check your saved edit. |
 | Progress differs / Reading locally | Press **K → Review**. Compare the excerpts before choosing a save. A manual check takes over for this opening. |
 | Sync paused / Sync unavailable | Check the server, login and local storage. If macOS denies Keychain access, you can sign in for this session. |
 
@@ -78,15 +78,33 @@ but its reply was lost, the retry checks for that exact position from
 the same device before considering another upload. A changed revision
 requires review.
 
-If you quit before verification, reopen the same EPUB with automatic
-sync enabled for the same account. The pending list survives a restart.
-For a book outside your library, use **Open Book**. Browsing the list
-does not contact the server. Desktop checks the file, saved position
-and last agreed remote revision before retrying. An interrupted first
-upload can also resume if the server still has no position. If the file
-changed, both readers advanced or a pointer is ambiguous, use **K → Review**.
-Background sync runs only around book openings and closings. An open
-book does not poll another device for changes.
+### Recover an interrupted upload
+
+Use the same EPUB and KOReader account on each reader. BookOrbit sync
+does not require mounting a reader. If a library title groups several
+EPUBs, choose the file used on the other reader. Repacked EPUBs can
+share a local save but have different KOReader fingerprints.
+
+If you quit before verification, sign back in to the same server and
+enable automatic sync. From the library choose **K → Pending sync**
+or **⌘E → Pending sync**. The list appears when there are outstanding
+uploads. Browsing it stays local.
+
+- **Retry saved position** checks the original EPUB, local save and last
+  agreed server revision without opening the reader. An interrupted first
+  upload can resume if the server still has no position. A retry never
+  restores over a local save.
+- **Retry all pending positions** checks one book at a time. **Stop
+  retrying** leaves unfinished uploads pending. A request already sent
+  may complete. Check its result before reading elsewhere.
+- For books outside the library, choose **Locate original EPUB and retry**.
+  If the file stamp changed, even after a move, or both readers advanced,
+  open the intended book and use **K → Review** to compare passages.
+- **Forget pending upload** asks for confirmation. It keeps the local
+  passage and leaves the server alone. Automatic sync pauses at that
+  position until a new save or a successful manual agreement.
+
+An open book does not poll another device for changes.
 
 On the shelf, select an EPUB and press **⌘E → Local and KOReader
 positions** to compare the Desktop passage with the last confirmed

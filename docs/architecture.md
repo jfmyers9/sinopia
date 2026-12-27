@@ -231,11 +231,23 @@ of the previous server revision. See the [shared policy](../crates/sinopia-reade
 An account-specific [pending file](../platforms/desktop/src/services/sync/automatic/pending.rs)
 stores up to 256 book IDs, anchors and file stamps within 20 KiB. It has
 no paths, credentials or text. An edit beyond the live queue limit can
-still be retried by reopening the book. A fresh opening checks the file
+still be retried from the library or by reopening the book. A fresh opening checks the file
 and save before comparison. An interrupted first upload requires a second
 check that the server position is absent. Acknowledging a send clears
 only the matching edit. The pending list resolves up to 256 titles of 128
 characters each in one pass over shelf metadata when requested.
+Explicit [shelf retries](../platforms/desktop/src/handoff/retry_pending.rs)
+snapshot up to 16,384 catalog paths in one pass, limited to 8 KiB per
+path and 16 MiB combined, excluding container and allocator overhead.
+One worker checks file stamps, with cancellation between candidates,
+then opens at most one matching EPUB per edit. The worker checks the
+account, exact pending record, local save and remote revision before
+sending. A batch stops on rejected credentials or persistent connection
+failure. Confirmed dismissal records the omitted anchor separately so
+reopening alone cannot send it. The copy chooser pages through eight
+paths at a time using the library index. Watched-folder edits take a
+per-library lock and verify the saved preferences against the loaded
+snapshot before replacement.
 
 The windowed reader scans regular EPUBs up to 64 MiB via a seekable file
 with cancellation checks between 512-byte reads. The CLI wrapper can

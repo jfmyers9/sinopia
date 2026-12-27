@@ -368,7 +368,9 @@ appear through another watched folder. The main folder and all watched
 folders share limits of 16,384 book files, 4,096 folders and 16 MiB of
 paths. If a scan exceeds one of these limits, narrow the watched folders
 or turn off **Include Subfolders** and rescan. The previous complete
-shelf stays available.
+shelf stays available. If another window changed the watched folders,
+reopen the library before editing them. Sinopia preserves the saved
+folder list when it cannot read or verify it.
 
 Changes refresh in batches while the shelf is visible and idle. Return
 from reading or close a panel to pick up changes. Use **⌘R** on the Mac
@@ -759,8 +761,12 @@ and choose **Review** for a single comparison. To enable [automatic
 sync](docs/sync.md#sync-in-the-desktop-app) across Mac launches, first
 remember the server, then **Save login in Keychain**, then turn on
 **Automatic sync**. The next EPUB you open will check for progress.
-Supported EPUB locations work without a mapping file. Only progress travels between
-readers. [Try a disposable server](docs/bookorbit.md#try-it-without-an-account).
+For a title with several EPUB copies, choose the file used on the
+other reader. BookOrbit transfers progress without a cable. Use the
+same KOReader account and EPUB on each reader. After an interruption,
+choose **K → [Pending sync](docs/sync.md#recover-an-interrupted-upload)**
+in the library to retry one or all saved positions. Supported EPUB
+locations work without a mapping file. [Try a disposable server](docs/bookorbit.md#try-it-without-an-account).
 
 On Desktop, use [`sinopia --opds URL DIRECTORY`](docs/networking.md)
 to browse, search supported catalogs and import EPUBs into an existing folder.
