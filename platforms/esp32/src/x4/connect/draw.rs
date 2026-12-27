@@ -262,7 +262,9 @@ impl<'a> Page<'a> {
         } else {
             "Direct HTTPS"
         };
-        if form.summary {
+        if wifi && form.saved {
+            self.wifi_name(form.fields().0, 138)?;
+        } else if form.summary {
             let (_, _, origin, user, _) = form.fields();
             font.line(self.frame, 32., origin, 24..456, 144, true);
             let password = if form.recalled[4] {
@@ -331,7 +333,11 @@ impl<'a> Page<'a> {
                     } else {
                         value
                     };
-                    let name = ["Network", "Password", "Server", "Username", "Password"][i];
+                    let name = if i == 1 && form.saved && form.recalled[1] {
+                        "Change password"
+                    } else {
+                        ["Network", "Password", "Server", "Username", "Password"][i]
+                    };
                     font.line(self.frame, 21., name, x + 12..x + w - 20, y + 19, false);
                     font.line(self.frame, 27., text, x + 12..x + w - 34, y + 54, false);
                     for d in 0..10 {
@@ -364,6 +370,7 @@ impl<'a> Page<'a> {
                         SERVER_TYPE if form.bookorbit() => "Server type  ·  BookOrbit",
                         SERVER_TYPE => "Server type  ·  KOSync",
                         WIFI => "Test Wi-Fi",
+                        CHECK if wifi && form.saved && form.recalled[1] => "Prefer network",
                         CANCEL => "‹  Back",
                         CHECK if form.mode != Mode::Run => "Save",
                         CHECK if form.catalog => "Browse books",
@@ -383,7 +390,9 @@ impl<'a> Page<'a> {
                 self.invert(rect);
             }
         }
-        if !form.summary && (wifi || (form.save_passwords && !form.public_catalog())) {
+        if !form.summary
+            && ((wifi && !form.recalled[1]) || (form.save_passwords && !form.public_catalog()))
+        {
             font.line(
                 self.frame,
                 21.,
@@ -522,12 +531,39 @@ impl<'a> Page<'a> {
         Ok(())
     }
 
+    // The entire case-sensitive name must remain visible while entering
+    // a key. Scan and storage both accept up to 32 printable ASCII bytes.
+    fn wifi_name(&mut self, name: &str, cy: usize) -> io::Result<()> {
+        if line(&self.strip, name, 27)?.is_last() {
+            self.center(240, cy, 27, name)
+        } else {
+            let (a, b) = name.split_at(name.len() / 2);
+            self.center(240, cy - 13, 22, a)?;
+            self.center(240, cy + 13, 22, b)
+        }
+    }
+
     fn editor(&mut self, form: &Form, edit: &Editor, message: Option<&str>) -> io::Result<()> {
         let i = form.focus;
         let text = edit.draft.text();
         let kb = &edit.keyboard;
 
-        self.left(20, 36, 34, form.label(i))?;
+        if i == 1 && form.mode == super::Mode::Network && !form.fields().0.is_empty() {
+            // The reveal control occupies the next row. Keep the full
+            // selected SSID in the header, clear of the character count.
+            let name = form.fields().0;
+            let font = sinopia_core::controls::bookshelf::Labels::new(sinopia_fonts::SANS)
+                .map_err(io::Error::other)?;
+            if font.fit(30., name, 312) == name.len() {
+                font.line(self.frame, 30., name, 20..332, 36, false);
+            } else {
+                let (a, b) = name.split_at(name.len() / 2);
+                font.line(self.frame, 21., a, 20..332, 20, false);
+                font.line(self.frame, 21., b, 20..332, 47, false);
+            }
+        } else {
+            self.left(20, 36, 34, form.label(i))?;
+        }
         self.center(404, 36, 22, &format!("{} / {}", text.len(), LIMIT[i]))?;
         // Up to 40 printable keys and eight editing controls.
         let mut glyph =

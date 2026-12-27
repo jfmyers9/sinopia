@@ -18,6 +18,14 @@ pub(super) fn row(index: usize) -> Rect {
 pub struct Networks(Vec<Value>);
 
 impl Networks {
+    pub(in crate::x4) fn names(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.0.iter().map(Value::text)
+    }
+
+    pub(in crate::x4) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        self.0.retain(|value| keep(value.text()));
+    }
+
     pub(crate) fn contains(&self, name: &str) -> bool {
         self.0.iter().any(|value| value.text() == name)
     }

@@ -47,6 +47,21 @@ impl Form {
         }
     }
 
+    /// A network selected from an explicit scan already has a name.
+    /// Start with a fresh password, never a saved key from another SSID.
+    pub(in crate::x4) fn join_network(&mut self, name: &str) -> io::Result<()> {
+        self.set_network(name, "")?;
+        self.open_editor(1);
+        Ok(())
+    }
+
+    pub(in crate::x4) fn saved_network(&mut self, name: &str, password: &str) -> io::Result<()> {
+        self.set_network(name, password)?;
+        self.saved = true;
+        self.focus = WIFI;
+        Ok(())
+    }
+
     pub(in crate::x4) fn set_network(&mut self, name: &str, password: &str) -> std::io::Result<()> {
         for (i, s) in [(0, name), (1, password)] {
             self.values[i].truncate(0);
@@ -114,7 +129,8 @@ impl Form {
                 return matches!(i, EDIT | TEST | DELETE | CANCEL);
             }
             match i {
-                0 | 1 | WIFI => wifi,
+                0 => wifi && !self.saved,
+                1 | WIFI => wifi,
                 ORIGIN => !wifi,
                 3 | 4 => !wifi && !self.public_catalog(),
                 SERVER_TYPE => !wifi && !self.catalog,

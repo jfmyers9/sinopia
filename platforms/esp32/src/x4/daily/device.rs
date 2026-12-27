@@ -45,6 +45,9 @@ pub(super) enum Item {
     Account(bool),
     Add,
     Network(usize),
+    Scan,
+    Nearby(usize),
+    NearbyPage(bool),
     Toggle,
     SignIn,
     SignOut,
@@ -63,7 +66,7 @@ enum Page {
     Fonts,
     Storage(Option<(u64, u64)>),
     Zones,
-    Wifi,
+    Wifi(network::Discovery),
     Tailnet,
     SignOut,
     Forget(Box<connect::Form>),
@@ -80,7 +83,7 @@ pub(super) struct Panel {
 impl Panel {
     fn new(page: Page) -> Result<Self> {
         let mut rows = Vec::new();
-        rows.try_reserve_exact(9)?;
+        rows.try_reserve_exact(if matches!(page, Page::Wifi(_)) { 10 } else { 9 })?;
         Ok(Self {
             page,
             rows,
@@ -114,7 +117,7 @@ impl Panel {
         if matches!(self.page, Page::Main) {
             return self.draw_list(frame);
         }
-        if matches!(self.page, Page::Wifi | Page::Tailnet) {
+        if matches!(self.page, Page::Wifi(_) | Page::Tailnet) {
             return self.draw_network(frame);
         }
         let mut s = Screen::new(
@@ -131,7 +134,7 @@ impl Panel {
                 | Page::Fonts => unreachable!(),
                 Page::Dictionary => "Dictionaries",
                 Page::Zones => "Tap zones",
-                Page::Wifi => "Wi-Fi",
+                Page::Wifi(_) => unreachable!(),
                 Page::Tailnet | Page::SignOut => "Tailscale",
                 Page::Forget(ref f) if f.mode == connect::Mode::Network => "Forget network?",
                 Page::Forget(_) => "Forget account?",
@@ -176,7 +179,9 @@ impl Panel {
             Event::Touch(Gesture::Tap(x, y)) if matches!(self.page, Page::Main) => {
                 return self.list_tap(x, y);
             }
-            Event::Touch(Gesture::Tap(x, y)) if matches!(self.page, Page::Wifi | Page::Tailnet) => {
+            Event::Touch(Gesture::Tap(x, y))
+                if matches!(self.page, Page::Wifi(_) | Page::Tailnet) =>
+            {
                 return self.network_tap(x, y);
             }
             Event::Touch(Gesture::Tap(x, y)) if Target::Cancel.contains(x, y) => {
@@ -326,16 +331,14 @@ impl Reader<'_> {
         host: &mut impl Host,
         note: Option<&'static str>,
     ) -> Result<bool> {
-        let mut menu = Panel::new(Page::Wifi)?;
+        let mut menu = Panel::new(Page::Wifi(network::Discovery::Unavailable))?;
         let device = id(host)?;
         match wifi::load(self.root, device) {
             Ok(saved) => {
                 for (i, name) in saved.names().enumerate() {
                     menu.add(Item::Network(i), name)?;
                 }
-                if menu.rows.len() < 5 {
-                    menu.add(Item::Add, "Add network")?;
-                }
+                menu.wifi_controls(host.reviewer().is_some_and(|worker| worker.discovery()))?;
                 menu.note = note;
             }
             Err(_) => menu.note = Some("Cannot read networks. Check SD card."),
@@ -398,6 +401,14 @@ impl Reader<'_> {
         let Some(View::Device(menu)) = self.overlay.as_mut().map(|o| &mut o.view) else {
             return Ok(false);
         };
+        if menu.scanning() {
+            if menu.cancel_scan(event) {
+                host.reviewer().ok_or("missing Wi-Fi scanner")?.cancel();
+                menu.wifi_controls(true)?;
+                return self.redraw(panel);
+            }
+            return Ok(false);
+        }
         let old = menu.focus;
         let Some(item) = menu.input(event) else {
             return if old != menu.focus {
@@ -501,18 +512,32 @@ impl Reader<'_> {
                 confirm.focus = 1;
                 self.show(panel, host, View::Device(confirm))
             }
-            Item::Add | Item::Network(_) => {
+            Item::Scan => {
+                menu.begin_scan()?;
+                self.redraw(panel)?;
+                if host.reviewer().is_some_and(|w| w.start_scan().is_ok()) {
+                    return Ok(false);
+                }
+                self.finish_scan(panel, None)
+            }
+            Item::NearbyPage(next) => {
+                menu.page_nearby(next)?;
+                self.redraw(panel)
+            }
+            Item::Add | Item::Network(_) | Item::Nearby(_) => {
                 let mut form = connect::Form::default();
                 form.configure(connect::Mode::Network, false);
-                if host.reviewer().is_some_and(|w| w.discovery()) {
-                    form.enable_discovery();
+                if let Item::Nearby(i) = item {
+                    let Some(name) = menu.nearby_name(i) else {
+                        return Ok(false);
+                    };
+                    form.join_network(name)?;
                 }
                 if let Item::Network(i) = item {
                     let name = &menu.rows[i].1;
                     let saved = wifi::load(self.root, id(host)?)?;
                     if let Some(password) = saved.password(name) {
-                        form.set_network(name, password)?;
-                        form.saved = true;
+                        form.saved_network(name, password)?;
                     }
                 }
                 self.show(panel, host, View::Setup(Box::new(form)))
@@ -567,7 +592,7 @@ impl Reader<'_> {
                 Page::Zones => self.device_menu(panel, host),
                 Page::SignOut => self.private(panel, host, None),
                 Page::Forget(form) => self.show(panel, host, View::Setup(form)),
-                Page::Wifi if self.resume_service.take().is_some() => self.close(panel, host),
+                Page::Wifi(_) if self.resume_service.take().is_some() => self.close(panel, host),
                 _ => self.preferences(panel, host, None),
             },
         }

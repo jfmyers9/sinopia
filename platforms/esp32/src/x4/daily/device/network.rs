@@ -6,6 +6,9 @@ use super::{
 };
 use sinopia_core::{PixelFormat, controls::bookshelf::Labels};
 
+mod wifi;
+pub(super) use wifi::Discovery;
+
 fn center(item: Item, index: usize) -> usize {
     match item {
         Item::Toggle => 143,
@@ -26,6 +29,9 @@ impl Panel {
         if !(24..456).contains(&x) {
             return None;
         }
+        if matches!(self.page, Page::Wifi(_)) {
+            return self.wifi_tap(x, y);
+        }
         self.rows.iter().enumerate().find_map(|(i, (item, _))| {
             if matches!(item, Item::Toggle) && (x >= 240) == self.active.is_some() {
                 return None;
@@ -41,7 +47,7 @@ impl Panel {
         frame.clear();
         let font = Labels::new(sinopia_fonts::SANS)?;
         let heading = Labels::new(crate::x4::UI_FONT)?;
-        let wifi = matches!(self.page, Page::Wifi);
+        let wifi = matches!(self.page, Page::Wifi(_));
         heading.line(
             frame,
             42.,
@@ -57,6 +63,10 @@ impl Panel {
             invert(frame, 24, 132, 14, 60);
         }
         fill(frame, 24, 86, 432, 2);
+        if wifi {
+            self.draw_wifi(frame, &font, &heading);
+            return Ok(());
+        }
         let on = self.active.is_some();
         for (i, (item, name)) in self.rows.iter().enumerate() {
             let y = center(*item, i);
@@ -69,20 +79,6 @@ impl Panel {
                     invert(frame, x, x + 216, y - 37, 74);
                     icon(frame, Item::Private, 240, &heading);
                     heading.line(frame, 36., "sinopia-x4", 78..456, 240, false);
-                }
-                Item::Network(_) => {
-                    icon(frame, Item::Networks, y, &heading);
-                    // All supported SSIDs are printable ASCII of length <=32.
-                    // Split at a byte boundary so similar names are distinguishable.
-                    if font.fit(26., name, 349) == name.len() {
-                        font.line(frame, 26., name, 75..424, y, false);
-                    } else {
-                        let (a, b) = name.split_at(name.len() / 2);
-                        font.line(frame, 22., a, 75..424, y - 14, false);
-                        font.line(frame, 22., b, 75..424, y + 14, false);
-                    }
-                    chevron(frame, 444, y, true);
-                    fill(frame, 24, y + 42, 432, 1);
                 }
                 Item::Networks | Item::Account(_) => {
                     icon(frame, *item, y, &heading);
@@ -100,15 +96,13 @@ impl Panel {
                     chevron(frame, 444, y, true);
                     fill(frame, 24, y + 41, 432, 1);
                 }
-                Item::Add | Item::SignIn | Item::SignOut => {
+                Item::SignIn | Item::SignOut => {
                     outline(frame, 24, y - 37, 432, 74);
                     font.line(
                         frame,
                         28.,
                         if *item == Item::SignIn {
                             name
-                        } else if *item == Item::Add {
-                            "+  Add network"
                         } else {
                             "Sign out…"
                         },
@@ -159,13 +153,13 @@ mod tests {
 
     #[test]
     fn wifi_targets_include_long_saved_names_and_the_add_action() {
-        let mut menu = Panel::new(Page::Wifi).unwrap();
+        let mut menu = Panel::new(Page::Wifi(Discovery::Unavailable)).unwrap();
         menu.add(Item::Network(0), &"W".repeat(32)).unwrap();
         menu.add(Item::Add, "Add network").unwrap();
         let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
         menu.draw(&mut frame).unwrap();
         assert!(menu.network_tap(240, 143) == Some(Item::Network(0)));
-        assert!(menu.network_tap(240, 230) == Some(Item::Add));
-        assert!(menu.network_tap(240, 714).is_none());
+        assert!(menu.network_tap(240, 736) == Some(Item::Add));
+        assert!(menu.network_tap(240, 230).is_none());
     }
 }

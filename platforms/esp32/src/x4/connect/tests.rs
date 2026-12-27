@@ -939,14 +939,41 @@ fn explicit_public_access_clears_both_catalog_credentials_and_keeps_keys_availab
 fn wifi_fields_scan_test_and_save_are_distinct_from_forgetting() {
     let mut form = Form::default();
     form.configure(Mode::Network, false);
-    form.set_network("Demo", "password").unwrap();
-    form.saved = true;
     form.enable_discovery();
+    assert_eq!(form.input(tap(112, 138)), Action::Scan);
+    assert_eq!(form.input(BACK), Action::Redraw);
+    form.saved_network("Demo", "password").unwrap();
     form.draw(&mut frame()).unwrap();
     assert_eq!(form.input(tap(112, 704)), Action::Wifi);
     assert_eq!(form.input(tap(350, 704)), Action::Check);
     assert_eq!(form.input(tap(240, 580)), Action::ForgetAccount);
-    assert_eq!(form.input(tap(112, 138)), Action::Scan);
+    assert_eq!(form.input(tap(112, 138)), Action::None);
+    assert_eq!(form.input(tap(112, 228)), Action::Redraw);
+    assert!(form.edit.as_ref().unwrap().draft.0.is_empty());
     assert_eq!(form.input(BACK), Action::Redraw);
+    assert_eq!(form.fields().1, "password");
     assert_eq!(form.input(tap(76, 42)), Action::Close);
+}
+
+#[test]
+fn nearby_password_header_never_overlaps_reveal_or_key_count() {
+    let mut reference = Form::default();
+    reference.configure(Mode::Network, false);
+    reference.join_network("Cafe").unwrap();
+    let mut short = frame();
+    reference.draw(&mut short).unwrap();
+    let mut other = Form::default();
+    other.configure(Mode::Network, false);
+    other.join_network(&"W".repeat(32)).unwrap();
+    let mut long = frame();
+    other.draw(&mut long).unwrap();
+    let row = short.stride();
+    assert_ne!(&short.pixels()[..64 * row], &long.pixels()[..64 * row]);
+    assert_eq!(&short.pixels()[64 * row..], &long.pixels()[64 * row..]);
+    for y in 0..64 {
+        assert_eq!(
+            &short.pixels()[y * row + 42..(y + 1) * row],
+            &long.pixels()[y * row + 42..(y + 1) * row]
+        );
+    }
 }

@@ -67,8 +67,16 @@ const REMEMBER: Input = tap(70, 498);
 const SYNC: [Input; 2] = [tap(240, 400), tap(240, 595)];
 
 fn enter(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, index: u16, text: &str) {
+    assert!(
+        !reader
+            .step(panel, tap(190, 138 + 90 * index), board)
+            .unwrap()
+    );
+    type_value(reader, panel, board, text);
+}
+
+fn type_value(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, text: &str) {
     let mut press = |input| assert!(!reader.step(panel, input, board).unwrap());
-    press(tap(190, 138 + 90 * index));
     let keys = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_";
     for c in text.chars() {
         let i = keys.find(c).unwrap() as u16;
@@ -96,20 +104,22 @@ fn poll_until_idle(
 
 // Configure connectivity from Home, including when no book has been downloaded.
 fn setup_network(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, server: &str) {
-    for input in [Input::Home, SETTINGS, NETWORKS, FIRST_ROW] {
+    for input in [Input::Home, SETTINGS, NETWORKS] {
         assert!(!reader.step(panel, input, board).unwrap());
     }
     // Cancel before polling, even if the scan has already completed.
     let setup = panel.0;
-    reader.step(panel, tap(190, 138), board).unwrap();
+    let scan = tap(355, 160);
+    assert!(!reader.loading() && board.review.scan.is_none());
+    reader.step(panel, scan, board).unwrap();
     assert!(reader.loading() && board.review.scan.is_some());
-    reader.step(panel, tap(350, 730), board).unwrap();
+    reader.step(panel, scan, board).unwrap();
     assert!(!reader.loading() && board.review.scan.is_none());
     assert_eq!(panel.0, setup);
-    reader.step(panel, tap(190, 138), board).unwrap();
+    reader.step(panel, scan, board).unwrap();
     poll_until_idle(reader, panel, board, Duration::from_secs(5));
-    reader.step(panel, tap(220, 120), board).unwrap(); // Select the fixture SSID.
-    enter(reader, panel, board, 1, "password");
+    reader.step(panel, tap(220, 230), board).unwrap(); // Select the fixture SSID.
+    type_value(reader, panel, board, "password");
     assert!(board.review.review.is_none());
     reader.step(panel, TEST_WIFI, board).unwrap();
     poll_until_idle(reader, panel, board, Duration::from_secs(5));
@@ -314,14 +324,8 @@ fn check_epub(standard: bool, finish: Finish, server: &str) {
     resumed.start(&mut panel).unwrap();
     assert_eq!(panel.0, page);
     assert_eq!(resumed.app().session().displayed(), Some(position));
-    // Add network is below the saved one. Sleep cancels discovery too.
-    for input in [
-        Input::Home,
-        SETTINGS,
-        NETWORKS,
-        tap(240, 230),
-        tap(190, 138),
-    ] {
+    // Scan is below the saved network. Sleep cancels discovery too.
+    for input in [Input::Home, SETTINGS, NETWORKS, tap(355, 230)] {
         resumed.step(&mut panel, input, &mut board).unwrap();
     }
     assert!(resumed.loading() && board.review.scan.is_some());
