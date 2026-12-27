@@ -22,9 +22,8 @@ cargo run --locked -p sinopia --example simulator -- --device x4-daily --root ta
 Open **Library → Northern Reach** and tap the underlined **tide table**.
 Short notes leave the passage visible. Long notes fill the screen and
 show the current note page and total. Use the arrows or page keys to
-turn within the note. **A+** enlarges the preview in four steps and
-**A−** reduces it to the book size. **Close** resets the enlargement
-and keeps your place in the book. Open the note again and choose
+turn within the note. Notes follow the book’s font, size and line
+spacing. **Close** keeps your place in the book. Open the note again and choose
 **Go to**, then tap page center → **Jump back**. For small markers, use
 page center → **Notes & links** to pick a link by name.
 

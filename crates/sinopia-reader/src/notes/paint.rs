@@ -2,14 +2,13 @@
 use super::*;
 use sinopia_core::controls::bookshelf::Labels;
 
-const MAX_EXTRA: u16 = 8;
-
 #[derive(Clone, Debug, Default)]
 pub(super) struct Geometry {
     width: usize,
     height: usize,
     top: usize,
     row: usize,
+    footer_height: usize,
     ui: usize,
     first: usize,
     count: usize,
@@ -41,7 +40,7 @@ impl Geometry {
 
     // Measure once per note or reflow. Turning a page only wraps the visible
     // lines. At most NOTE_BYTES starts fit, even with one grapheme per page.
-    fn paginate(&mut self, labels: &Labels<'_>, text: &str) -> Result<(), ()> {
+    fn paginate(&mut self, labels: &Labels<'_>, text: &str, needs_footer: bool) -> Result<(), ()> {
         let pad = self.pad();
         let available = self.height - 2 * (self.row + pad);
         let per = 1 + available.saturating_sub(self.scale as usize) / self.step;
@@ -65,9 +64,12 @@ impl Geometry {
             at += n;
             lines += 1;
         }
-        let height = lines
-            .saturating_mul(self.step)
-            .saturating_add(2 * (self.row + pad));
+        // A single page with no links or excerpt needs no control strip.
+        let body = lines.saturating_sub(1) * self.step + self.scale as usize;
+        if !needs_footer && self.pages.len() <= 1 {
+            self.footer_height = 0;
+        }
+        let height = body + self.row + self.footer_height + 2 * pad;
         if self.pages.len() <= 1 && height <= self.height * 2 / 3 {
             self.top = self.height - height;
         }
@@ -136,21 +138,19 @@ enum Control {
     Previous,
     Count,
     Links,
-    Smaller,
-    Larger,
     Next,
 }
 
-// Share the exact drawn bounds with tap handling. Reserve the middle for
-// nested links and keep the outer page targets fixed across page turns.
-fn footer(width: usize, links: bool) -> impl Iterator<Item = (Control, usize, usize)> {
+// Use the same bounds for painting and touch. Center the only item
+// when a note has either nested links or a page count.
+fn footer(width: usize, links: bool, paged: bool) -> impl Iterator<Item = (Control, usize, usize)> {
     use Control::*;
-    let edges = if links {
-        [0, 17, 36, 57, 70, 83, 100]
-    } else {
-        [0, 20, 46, 46, 63, 80, 100]
+    let edges = match (links, paged) {
+        (true, true) => [0, 25, 50, 75, 100],
+        (true, false) => [0, 33, 33, 67, 100],
+        (false, _) => [0, 25, 75, 75, 100],
     };
-    [Previous, Count, Links, Smaller, Larger, Next]
+    [Previous, Count, Links, Next]
         .into_iter()
         .enumerate()
         .map(move |(i, action)| (action, width * edges[i] / 100, width * edges[i + 1] / 100))
@@ -167,17 +167,15 @@ impl Panel {
             return;
         };
         let (body, gap) = reader.body_line_metrics();
-        let factor = 1.0 + f32::from(self.extra) / f32::from(reader.font_size());
-        let scale = (body * factor).min((h / 4) as f32);
-        let step = scale as usize
-            + usize::from(scale > scale as usize as f32)
-            + ((gap as f32 * factor + 0.5) as usize).min(h);
+        let scale = body.min((h / 4) as f32);
+        let step = scale as usize + usize::from(scale > scale as usize as f32) + gap.min(h);
         let ui = (w / 16).clamp(14, 54).min(h / 9);
         let row = (ui * 2 + 10).min(h / 4);
         let mut g = Geometry {
             width: w,
             height: h,
             row,
+            footer_height: row,
             ui,
             scale,
             step,
@@ -197,7 +195,14 @@ impl Panel {
             && !self.view.pages.is_empty()
         {
             g = core::mem::take(&mut self.view);
-        } else if g.paginate(&labels, self.text()).is_err() {
+        } else if g
+            .paginate(
+                &labels,
+                self.text(),
+                self.truncated() || !self.active.links().is_empty(),
+            )
+            .is_err()
+        {
             self.active = Layer::new(Content::Message(UNAVAILABLE));
             g.pages.clear();
             g.top = 0;
@@ -271,7 +276,7 @@ impl Panel {
                 .get(page + 1)
                 .map_or(self.text().len(), |&n| usize::from(n));
             let mut y = g.top + row + pad;
-            while at < end && y + scale as usize <= h - row - pad {
+            while at < end && y + scale as usize <= h - g.footer_height - pad {
                 let n = labels.fit(scale, &self.text()[at..], w - 2 * pad);
                 if n == 0 {
                     break;
@@ -287,8 +292,12 @@ impl Panel {
                 at += n;
                 y += step;
             }
+            if g.footer_height == 0 {
+                self.view = g;
+                return;
+            }
             rule(frame, h - row, w);
-            for (action, a, b) in footer(w, !self.active.links().is_empty()) {
+            for (action, a, b) in footer(w, !self.active.links().is_empty(), g.pages.len() > 1) {
                 let label = match action {
                     Control::Previous if page > 0 => "<",
                     Control::Next if page + 1 < g.pages.len() => ">",
@@ -309,13 +318,6 @@ impl Panel {
                         continue;
                     }
                     Control::Links => "Links",
-                    Control::Smaller if self.extra > 0 => "A−",
-                    Control::Larger
-                        if self.extra < MAX_EXTRA
-                            && matches!(*self.active.content, Content::Preview(_)) =>
-                    {
-                        "A+"
-                    }
                     _ => continue,
                 };
                 button(frame, label, a, b, h - row);
@@ -353,22 +355,16 @@ impl Panel {
             if x >= g.width * 2 / 3 && g.first + g.count < self.active.links().len() {
                 self.active.choice = g.first + g.count;
             }
-        } else if y >= g.height - g.row {
-            for (action, a, b) in footer(g.width, !self.active.links().is_empty()) {
-                if !(a..b).contains(&x) {
-                    continue;
-                }
-                match action {
-                    Control::Previous => return self.command(reader, Command::Up),
-                    Control::Next => return self.command(reader, Command::Down),
-                    Control::Links => return self.links(),
-                    Control::Smaller => self.extra = self.extra.saturating_sub(2),
-                    Control::Larger if matches!(*self.active.content, Content::Preview(_)) => {
-                        self.extra = (self.extra + 2).min(MAX_EXTRA)
-                    }
-                    _ => {}
-                }
-                break;
+        } else if y >= g.height - g.footer_height
+            && let Some((action, _, _)) =
+                footer(g.width, !self.active.links().is_empty(), g.pages.len() > 1)
+                    .find(|&(_, a, b)| (a..b).contains(&x))
+        {
+            match action {
+                Control::Previous => return self.command(reader, Command::Up),
+                Control::Next => return self.command(reader, Command::Down),
+                Control::Links => return self.links(),
+                Control::Count => return Action::Stay,
             }
         }
         Action::Stay
@@ -407,6 +403,7 @@ mod tests {
                 body as usize + usize::from(body > body as usize as f32) + gap
             );
             assert!(short.view.top > 400);
+            assert_eq!(short.view.footer_height, 0);
             assert_eq!(
                 short.tap(&reader, 420, short.view.top as u16 + 30),
                 Action::Stay
@@ -421,20 +418,26 @@ mod tests {
             }
             let at = note.active.offset;
             assert_eq!(at, usize::from(starts[3]));
-            for x in [345, 345, 345, 345, 345, 255, 255, 255, 255, 255] {
-                assert_eq!(note.tap(&reader, x, 760), Action::Stay);
-                note.draw(&mut frame, &reader);
-                assert!(note.view.scale >= body && note.extra <= MAX_EXTRA);
-                assert_eq!(note.active.offset, at);
-                assert!(
-                    note.view
-                        .pages
-                        .iter()
-                        .all(|&n| note.text().is_char_boundary(usize::from(n)))
-                );
-                assert_eq!(reader.font_size(), 28);
-            }
-            assert_eq!(note.extra, 0);
+            // The page counter is inert. A larger book size still reflows
+            // around the current byte when the containing reader changes.
+            assert_eq!(note.tap(&reader, 310, 760), Action::Stay);
+            let larger = TextReader::new(
+                "Source",
+                super::super::tests::FONT,
+                &frame,
+                TextStyle::new(36),
+            )
+            .unwrap();
+            note.draw(&mut frame, &larger);
+            assert_eq!(note.view.scale, larger.body_line_metrics().0);
+            assert_eq!(note.active.offset, at);
+            assert!(
+                note.view
+                    .pages
+                    .iter()
+                    .all(|&n| note.text().is_char_boundary(usize::from(n)))
+            );
+            note.draw(&mut frame, &reader);
             assert_eq!(note.view.pages, starts);
             assert_eq!(note.view.page(at), 3);
         }

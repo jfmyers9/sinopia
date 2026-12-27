@@ -35,22 +35,21 @@ class Daily(unittest.TestCase):
         return [path.read_bytes() for path in replay(
             self.card, "x4-daily", keys, frames=self.root / name)]
 
-    def test_adaptive_notes_zoom_page_and_close_at_the_same_passage(self):
+    def test_adaptive_notes_page_and_close_at_the_same_passage(self):
         sample = BOOK.with_name("northern-reach.epub")
         marker = tap(190, 218)
-        larger, smaller = tap(363, 765), tap(306, 765)
 
         def note_frames(book, keys):
             return [path.read_bytes() for path in replay(
                 self.root / (book.stem + "-card"), "x4-daily",
                 [LIBRARY, OPEN, marker, *keys], book=book, frames=self.root / book.stem)]
 
-        short = note_frames(sample, [larger, smaller, tap(30, 30)])
+        short = note_frames(sample, [tap(363, 765), tap(30, 30)])
         # Short notes keep the source text visible above the sheet.
         self.assertEqual(short[2][:480 * 200], short[3][:480 * 200])
-        self.assertTrue(short[3] != short[4])
-        self.assertEqual(short[3], short[5])
-        self.assertEqual(short[2], short[6])
+        # The former A+ area is blank and cannot resize the note.
+        self.assertEqual(short[3], short[4])
+        self.assertEqual(short[2], short[5])
 
         long = self.root / "long.epub"
         with zipfile.ZipFile(sample) as src, zipfile.ZipFile(long, "w") as dst:
@@ -61,14 +60,13 @@ class Daily(unittest.TestCase):
                                     for i in range(60))
                     data = data.replace(b"High water", text)
                 dst.writestr(entry, data)
-        pages = note_frames(long, ["right", larger, smaller, tap(55, 765), tap(425, 765),
+        pages = note_frames(long, ["right", tap(55, 765), tap(425, 765),
                                    tap(42, 35)])
         self.assertTrue(pages[2][:480 * 200] != pages[3][:480 * 200])
-        self.assertTrue(pages[3] != pages[4] and pages[4] != pages[5])
+        self.assertTrue(pages[3] != pages[4])
+        self.assertEqual(pages[3], pages[5])
         self.assertEqual(pages[4], pages[6])
-        self.assertEqual(pages[3], pages[7])
-        self.assertEqual(pages[4], pages[8])
-        self.assertEqual(pages[2], pages[9])
+        self.assertEqual(pages[2], pages[7])
 
     def test_sleep_cover_cache_and_minimal_preserve_the_book(self):
         self.capture("initial", ["home"])
