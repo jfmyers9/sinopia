@@ -245,7 +245,7 @@ impl Rig<'_> {
     fn manual_wifi(&mut self) {
         assert_eq!(self.worker.frames_left.replace(1), 0);
         self.send(MENU, 1);
-        self.send(tap(355, 718), 1);
+        self.send(tap(240, 595), 1);
         self.send(field(0), 1);
         assert!(self.worker.scanning && self.reader.loading());
         self.send(tap(240, 650), 1); // Manual entry cancels discovery.

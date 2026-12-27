@@ -27,9 +27,11 @@ const TAILSCALE: Input = tap(240, 578);
 const OPDS: Input = tap(240, 722);
 const KOSYNC: Input = tap(240, 650);
 const SAVE: Input = tap(360, 708);
-const ROUTE: Input = tap(240, 498);
+const TAIL_ON: Input = tap(355, 143);
+const TAIL_OFF: Input = tap(125, 143);
+const SIGN_OUT: Input = tap(240, 714);
 const BROWSE: Input = tap(240, 766);
-const SYNC: Input = tap(360, 720);
+const SYNC: Input = tap(240, 595);
 
 const fn tap(x: u16, y: u16) -> Input {
     Input::Reader(Event::Touch(Gesture::Tap(x, y)))
@@ -204,14 +206,22 @@ fn saved_services_share_preferred_visible_networks_but_keep_their_own_logins() {
     let state = card.0.join("Sinopia");
     let mut device = Device::open(&card);
     device.save_networks();
-    device.press([TAILSCALE, row(0), BACK, OPDS]);
+    device.press([TAILSCALE, TAIL_ON, BACK, OPDS]);
     device.fields(&["books.test", "books", "read-pass"]);
     // Tailscale is the default here. A public host alone cannot switch it.
     device.press([SAVE]);
     assert!(!state.join("x4opds.txt").exists());
-    device.press([ROUTE, SAVE, KOSYNC]);
+    // A service cannot override the device route. Save the direct
+    // catalog with Tailscale off, then configure the private sync account.
+    device.press([BACK, TAILSCALE, TAIL_OFF, BACK, OPDS]);
+    device.fields(&["books.test", "books", "read-pass"]);
+    device.press([SAVE, TAILSCALE, TAIL_ON, BACK, KOSYNC]);
     device.fields(&["buoy", "sync", "sync-pass"]);
-    device.press([SAVE, BACK]);
+    // A saved public catalog must stay idle while the private route is on.
+    device.press([SAVE, BACK, BROWSE, POLL]);
+    assert!(!device.reader.loading());
+    assert_eq!((device.station.scans, device.station.requests), (0, 0));
+    device.press([SELECT, SETTINGS, TAILSCALE, TAIL_OFF, BACK, BACK]);
     assert!(state.join("x4opds.txt").is_file() && state.join("x4sync.txt").is_file());
     assert_eq!((device.station.scans, device.station.requests), (0, 0));
     drop(device);
@@ -234,7 +244,9 @@ fn saved_services_share_preferred_visible_networks_but_keep_their_own_logins() {
                 "read-pass"
             )
     );
-    device.press([POLL, BACK, SELECT, SELECT]);
+    device.press([
+        POLL, BACK, SETTINGS, TAILSCALE, TAIL_ON, BACK, BACK, SELECT, SELECT,
+    ]);
     assert!(device.reader.reading());
     let page = device.reader.app().session().displayed();
 
@@ -252,18 +264,10 @@ fn saved_services_share_preferred_visible_networks_but_keep_their_own_logins() {
     // Both are visible again. Prefer the last successful connection
     // across services even if the previous preference is listed first.
     device.station.visible = Some(&["travel", "desk"]);
-    // Pause private sync without signing out. The explicit direct catalog
-    // remains usable, with the visible network's own password.
+    // Pause private sync without signing out. The global route now
+    // permits the direct catalog with the visible network’s own password.
     device.press([
-        HOME,
-        SETTINGS,
-        TAILSCALE,
-        row(0),
-        BACK,
-        BACK,
-        SELECT,
-        SELECT,
-        SYNC,
+        HOME, SETTINGS, TAILSCALE, TAIL_OFF, BACK, BACK, SELECT, SELECT, SYNC,
     ]);
     assert!(!device.reader.loading());
     assert_eq!(
@@ -288,17 +292,7 @@ fn saved_services_share_preferred_visible_networks_but_keep_their_own_logins() {
             )
     );
     device.press([
-        POLL,
-        BACK,
-        SETTINGS,
-        TAILSCALE,
-        row(0),
-        BACK,
-        BACK,
-        SELECT,
-        SELECT,
-        SYNC,
-        POLL,
+        POLL, BACK, SETTINGS, TAILSCALE, TAIL_ON, BACK, BACK, SELECT, SELECT, SYNC, POLL,
     ]);
     assert!(device.station.progress.as_ref().unwrap().uses_tailnet());
     assert_eq!((device.station.scans, device.station.requests), (4, 4));
@@ -317,9 +311,9 @@ fn private_name_cannot_enable_tailscale_and_off_survives_restart() {
     device.press([SAVE]);
     assert!(!state.join("x4opds.txt").exists());
     assert!(!state.join("x4route.txt").exists());
-    device.press([BACK, TAILSCALE, row(0), BACK, OPDS]);
+    device.press([BACK, TAILSCALE, TAIL_ON, BACK, OPDS]);
     device.fields(&["reader.team.ts.net", "remote", "opds-pass"]);
-    device.press([SAVE, TAILSCALE, row(0), BACK, BACK]);
+    device.press([SAVE, TAILSCALE, TAIL_OFF, BACK, BACK]);
     assert!(state.join("x4opds.txt").exists());
     assert_eq!(device.station.requests, 0);
     drop(device);
@@ -330,14 +324,7 @@ fn private_name_cannot_enable_tailscale_and_off_survives_restart() {
     assert!(!device.reader.loading());
     assert_eq!((device.station.scans, device.station.requests), (0, 0));
     device.press([
-        SELECT,
-        SETTINGS,
-        TAILSCALE,
-        row(0),
-        BACK,
-        BACK,
-        BROWSE,
-        POLL,
+        SELECT, SETTINGS, TAILSCALE, TAIL_ON, BACK, BACK, BROWSE, POLL,
     ]);
     let form = device.station.catalog.as_ref().unwrap();
     assert!(form.uses_tailnet());
@@ -351,9 +338,9 @@ fn private_name_cannot_enable_tailscale_and_off_survives_restart() {
                 "opds-pass"
             )
     );
-    device.press([POLL, BACK, SETTINGS, TAILSCALE, row(1), SELECT]);
+    device.press([POLL, BACK, SETTINGS, TAILSCALE, SIGN_OUT, SELECT]);
     assert_eq!(device.station.signouts, 0); // Default cancels.
-    device.press([row(1), row(0)]);
+    device.press([SIGN_OUT, row(0)]);
     assert_eq!(device.station.signouts, 1);
     assert!(state.join("x4opds.txt").exists());
     assert_eq!(device.station.requests, 1);
@@ -408,4 +395,30 @@ fn cancelled_or_unmatched_discovery_sends_nothing_and_preference_is_editable() {
             )
     );
     device.press([POLL, BACK]);
+}
+
+#[test]
+fn public_catalog_reopens_without_reusing_the_saved_sync_login() {
+    let card = card::Card::new();
+    let mut device = Device::open(&card);
+    device.save_networks();
+    device.press([KOSYNC]);
+    device.fields(&["books.test", "sync", "sync-pass"]);
+    // OPDS may suggest the saved sync host, never the sync credentials.
+    device.press([SAVE, OPDS, tap(112, 416), SAVE, BACK]);
+    assert!(card.0.join("Sinopia/x4opds.txt").exists());
+    assert!(card.0.join("Sinopia/x4sync.txt").exists());
+    assert_eq!((device.station.scans, device.station.requests), (0, 0));
+    drop(device);
+    let mut device = Device::open(&card);
+    device.station.visible = Some(&["travel"]);
+    device.press([BROWSE, POLL]);
+    let form = device.station.catalog.as_ref().unwrap();
+    assert!(form.public_catalog() && !form.uses_tailnet());
+    assert_eq!(
+        form.fields(),
+        ("travel", "trip-pass", "https://books.test", "", "")
+    );
+    device.press([POLL, BACK]);
+    assert_eq!((device.station.scans, device.station.requests), (1, 1));
 }
