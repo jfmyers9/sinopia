@@ -312,8 +312,8 @@ pub(crate) fn load(
         .and_then(|r| resolve(r, catalog))
         .unwrap_or(Preferences {
             settings: fallback,
-            justified: false,
+            justified: true,
             quiet: false,
-            layout: LayoutOptions::default(),
+            layout: Preferences::default_layout(),
         })
 }

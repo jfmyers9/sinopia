@@ -28,6 +28,13 @@ pub(crate) struct Preferences {
 }
 
 impl Preferences {
+    fn default_layout() -> LayoutOptions {
+        LayoutOptions {
+            hyphenate: true,
+            ..LayoutOptions::default()
+        }
+    }
+
     pub(crate) fn page_label(&self) -> &'static str {
         if self.quiet {
             "Quiet page"
@@ -168,7 +175,7 @@ impl Editor {
 
     fn secondary(&mut self) -> Action {
         if self.advanced() {
-            self.draft.layout = LayoutOptions::default();
+            self.draft.layout = Preferences::default_layout();
             self.focus = Left;
             Action::Redraw
         } else if self.book {

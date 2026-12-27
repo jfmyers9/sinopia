@@ -84,7 +84,7 @@ fn cancelling_advanced_settings_preserves_the_page_and_never_saves_a_draft() {
     send(
         &mut reader,
         &mut panel,
-        &[NEXT, tap(420, 512), tap(420, 576), DONE],
+        &[NEXT, tap(420, 512), tap(240, 576), DONE],
     );
     assert_eq!(reader.app().session().tools().totals(), paused);
     send(&mut reader, &mut panel, &[CANCEL]);
@@ -93,7 +93,14 @@ fn cancelling_advanced_settings_preserves_the_page_and_never_saves_a_draft() {
     let session = reader.app().session();
     assert_eq!(session.displayed(), Some(anchor));
     assert_eq!(session.tools().totals().turns, 1);
-    assert_eq!(session.reader().layout_options(), LayoutOptions::default());
+    assert!(session.reader().justified());
+    assert_eq!(
+        session.reader().layout_options(),
+        LayoutOptions {
+            hyphenate: true,
+            ..LayoutOptions::default()
+        }
+    );
     assert!(!card.0.join("Sinopia/appearance").exists());
 }
 

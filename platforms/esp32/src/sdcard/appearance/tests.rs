@@ -58,6 +58,30 @@ fn id() -> BookId {
 }
 
 #[test]
+fn fresh_defaults_apply_without_writes_and_saved_opt_out_wins() {
+    let card = Card::new();
+    let root = &card.0;
+    let fonts = Fonts(FONT);
+    let get = |book| load(root, book, &fonts, default_settings());
+    let fresh = get(None);
+    assert!(fresh.justified && fresh.layout.hyphenate);
+    assert_eq!(get(Some(id())), fresh);
+    assert!(!root.join("Sinopia").exists());
+
+    let mut off = fresh;
+    off.justified = false;
+    off.layout.hyphenate = false;
+    store(root, Some(id()), &fonts, off).unwrap();
+    assert_eq!(get(Some(id())), off);
+    assert_eq!(get(None), fresh);
+    reset(root, id()).unwrap();
+    assert_eq!(get(Some(id())), fresh);
+    store(root, None, &fonts, off).unwrap();
+    assert_eq!(get(None), off);
+    assert_eq!(get(Some(id())), off);
+}
+
+#[test]
 fn reset_tracks_later_global_changes_and_never_revives_the_legacy_save() {
     let card = Card::new();
     let root = &card.0;
@@ -527,8 +551,12 @@ fn keys_and_taps_edit_the_same_advanced_draft_in_both_scopes() {
         assert_eq!(touch.input(tap(240, 128), &fonts), Action::Redraw);
         assert_eq!(touch.draft.layout.left, None);
         // Reset advanced values inside the draft, without resetting the book or opening USB.
+        let mut reset = sample(0);
+        reset.layout.hyphenate = true;
+        assert_eq!(touch.input(tap(240, 576), &fonts), Action::Redraw);
+        assert!(!touch.draft.layout.hyphenate);
         assert_eq!(touch.input(tap(110, 748), &fonts), Action::Redraw);
-        assert_eq!(touch.draft, sample(0));
+        assert_eq!(touch.draft, reset);
         assert_eq!(touch.input(tap(340, 748), &fonts), Action::Redraw);
         assert_eq!(touch.input(tap(110, 748), &fonts), Action::Cancel);
         assert_eq!(keys.input(chord, &fonts), Action::Redraw);
@@ -536,7 +564,7 @@ fn keys_and_taps_edit_the_same_advanced_draft_in_both_scopes() {
             keys.input(Event::Button(Button::Middle), &fonts),
             Action::Redraw
         );
-        assert_eq!(keys.draft, sample(0));
+        assert_eq!(keys.draft, reset);
     }
 }
 
