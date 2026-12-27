@@ -1,13 +1,10 @@
 # Feature parity by platform
 
-**[X4 reader and device controls](roadmap.md#x4-pro-interface-pass)** are
-included in the [pending device checklist](x4-batch.md). The installed
-round 36 build predates these screens.
-
-**[X4 interface pass](roadmap.md#x4-pro-interface-pass) ready for the
-[combined device trial](x4-batch.md).** Current book Home, three Library
-layouts, Book page and Quiet page, the Settings list and the OPDS catalog
-passed [host and build checks](#x4-interface-validation).
+**Both [X4 interface passes](roadmap.md#x4-pro-interface-pass) are ready for the
+[combined device trial](x4-batch.md).** The reading controls, saved passages,
+statistics, connection setup and USB font preview join the updated Home,
+Library, book page, Settings and catalog. See the [host and build checks](#x4-interface-validation).
+The installed round 36 build predates these changes.
 
 **[Round 42](roadmap.md#round-42--x4-library-paging-and-preferences) passed [virtual card and build checks](#round-42-validation).** The X4 Library keeps one slot per file, displays page totals and restores list or covers and sort order after sleep.
 
@@ -109,7 +106,13 @@ The second interface pass uses the daily firmware state machine in the
 [simulator replay](../tests/conformance/x4_daily.py). Virtual cards cover
 chapter jumps, grouped contents, layout preview and reset, light settings,
 passage filters, dictionary expansion, book actions and UTC activity.
-Week and Month need a usable clock. Older per-book totals remain undated.
+Week and Month use a rolling 64-day UTC history and need a usable clock.
+Older per-book totals remain undated.
+
+All 15 daily scenarios and four power checks passed, including native window
+replays. The full ESP32-S3 image at `ffceeb3` is 3,561,104 bytes. Its checksum,
+image hash, bundled font counts and cover stack checks passed. Host tests
+passed for both the full firmware (146) and direct HTTPS profile (129).
 
 [Settings checks](../platforms/esp32/tests/x4_global.rs) use synthetic
 networks and logins. Firmware fixtures exercise approval, comparison,
