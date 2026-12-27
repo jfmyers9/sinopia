@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 use sinopia_core::Display;
 use std::{fs, io};
 
+const USE_READER: Input = Input::Reader(Event::Touch(Gesture::Tap(125, 364)));
+const USE_SERVER: Input = Input::Reader(Event::Touch(Gesture::Tap(355, 364)));
 const SELECT: Input = Input::Reader(Event::Button(Button::Middle));
 const BACK: Input = Input::Reader(Event::Button(Button::HoldMiddle));
 const NEXT: Input = Input::Reader(Event::Button(Button::Page(sinopia_core::Input::Next)));
@@ -239,7 +241,7 @@ fn rejected_approval_choice_or_wait_releases_the_job_or_offer() {
                 _ => {
                     worker.outcome = Some(Outcome::Behind);
                     send(reader, panel, worker, POLL);
-                    send(reader, panel, worker, tap(624));
+                    send(reader, panel, worker, USE_READER);
                     tap(544)
                 }
             };
@@ -291,7 +293,7 @@ fn unmappable_positions_only_offer_resume_and_leave_the_save_intact() {
             );
             assert!(!notices.contains(&panel.crc));
             notices.push(panel.crc);
-            for event in [tap(320), tap(624), NEXT, tap(544), SELECT] {
+            for event in [USE_SERVER, USE_READER, NEXT, tap(544), SELECT] {
                 send(reader, panel, worker, event);
             }
             assert!(reader.reading());

@@ -23,10 +23,10 @@ pub(in super::super) fn catalog(
     budget.check()?;
     let (ssid, wifi, origin, user, password) = form.fields();
     if !valid_path(path)
-        || user.is_empty()
+        || form.public_catalog() != user.is_empty()
         || user.contains(':')
         || user.len() > 256
-        || password.is_empty()
+        || password.is_empty() != user.is_empty()
         || password.len() > 512
         || user
             .bytes()
@@ -132,11 +132,14 @@ impl Get<'_> {
             authority,
             "\r\nAccept: ",
             accept,
-            "\r\nAccept-Encoding: identity\r\nAuthorization: Basic ",
+            "\r\nAccept-Encoding: identity",
         ] {
             header.extend_from_slice(part.as_bytes());
         }
-        basic(&mut header, self.user, self.password);
+        if !self.user.is_empty() {
+            header.extend_from_slice(b"\r\nAuthorization: Basic ");
+            basic(&mut header, self.user, self.password);
+        }
         header.extend_from_slice(b"\r\nConnection: close\r\n\r\n");
         let result = http::send(stream, &header, budget);
         header.fill(0);

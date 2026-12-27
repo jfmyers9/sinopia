@@ -213,35 +213,89 @@ impl<'a> Page<'a> {
     }
 
     fn device(&mut self, form: &Form) -> io::Result<()> {
-        use super::{CONNECTION, Mode, device::DELETE};
+        use super::{
+            Mode,
+            device::{ACCESS, DELETE, EDIT, TEST},
+        };
+        use sinopia_core::controls::bookshelf::Labels;
+        let font = Labels::new(sinopia_fonts::SANS).map_err(io::Error::other)?;
+        let title = Labels::new(UI_FONT).map_err(io::Error::other)?;
         let wifi = form.mode == Mode::Network;
-        self.center(
-            240,
-            42,
-            34,
-            if wifi {
-                "Wi-Fi network"
-            } else if form.catalog {
-                "OPDS books"
+        let heading = if wifi {
+            "Wi-Fi network"
+        } else if form.catalog {
+            "OPDS catalog"
+        } else {
+            "KOReader Sync"
+        };
+        title.line(self.frame, 39., heading, 144..456, 44, true);
+        self.bar(24, 86, 432, 2);
+        let route = if form.uses_tailnet() {
+            "Tailscale"
+        } else {
+            "Direct HTTPS"
+        };
+        if form.summary {
+            let (_, _, origin, user, _) = form.fields();
+            font.line(self.frame, 32., origin, 24..456, 144, true);
+            let password = if form.recalled[4] {
+                "Saved"
             } else {
-                "KOReader Sync"
-            },
-        )?;
-        self.bar(20, 78, 440, 2);
+                "Session only"
+            };
+            for (y, name, value) in [
+                (236, "Connection", route),
+                (
+                    310,
+                    if form.public_catalog() {
+                        "Access"
+                    } else {
+                        "Username"
+                    },
+                    if form.public_catalog() {
+                        "Public"
+                    } else {
+                        user
+                    },
+                ),
+                (
+                    384,
+                    "Password",
+                    if form.public_catalog() { "" } else { password },
+                ),
+                (
+                    458,
+                    "Progress sync",
+                    if form.catalog { "" } else { "Manual" },
+                ),
+            ] {
+                if value.is_empty() {
+                    continue;
+                }
+                self.bar(24, y - 37, 432, 1);
+                font.line(self.frame, 27., name, 24..210, y, false);
+                font.line(self.frame, 26., value, 214..456, y, true);
+            }
+        } else if !wifi {
+            font.line(self.frame, 26., "Connection", 24..210, 574, false);
+            font.line(self.frame, 26., route, 214..456, 574, true);
+        }
         for i in form.controls() {
             let rect = form.area(i);
+            let Rect(x, y, w, h) = rect;
             let selected = form.focus == i;
-            let label = match i {
+            self.outline(rect);
+            match i {
                 0..=4 => {
-                    let Rect(x, y, _, h) = rect;
-                    self.left(x + 12, y + 19, 20, form.label(i))?;
                     let value = form.values[i].text();
                     let text = if value.is_empty() {
                         match i {
-                            0 if form.discovery => "Select network",
+                            0 if form.discovery => "Scan for nearby Wi-Fi",
                             ORIGIN if form.uses_tailnet() => "Device name or MagicDNS",
-                            ORIGIN => "https://books.example.com",
-                            _ => "Tap to enter",
+                            ORIGIN => "https://",
+                            3 => "Enter username",
+                            4 | 1 => "Enter password",
+                            _ => "Enter network name",
                         }
                     } else if form.recalled[i] {
                         "Saved"
@@ -250,34 +304,70 @@ impl<'a> Page<'a> {
                     } else {
                         value
                     };
-                    self.tail(x + 12, y + h - 22, text, 25)?;
-                    self.outline(rect);
+                    let name = ["Network", "Password", "Server", "Username", "Password"][i];
+                    font.line(self.frame, 21., name, x + 12..x + w - 20, y + 19, false);
+                    font.line(self.frame, 27., text, x + 12..x + w - 34, y + 54, false);
+                    for d in 0..10 {
+                        self.bar(x + w - 14 - d, y + h / 2 + d, 3, 3);
+                        self.bar(x + w - 14 - d, y + h / 2 - d, 3, 3);
+                    }
+                }
+                ACCESS => {
+                    font.line(self.frame, 27., "Public", 20..240, y + h / 2, true);
+                    font.line(self.frame, 27., "Sign in", 240..460, y + h / 2, true);
+                    self.invert(Rect(
+                        if form.public_catalog() { 20 } else { 240 },
+                        y,
+                        220,
+                        h,
+                    ));
                     if selected {
-                        self.invert(rect);
+                        self.bar(9, y + 8, 5, h - 16);
                     }
                     continue;
                 }
-                DELETE if wifi => "Forget network",
-                DELETE => "Forget account",
-                REMEMBER if form.remember() => "Remember password  ·  On",
-                REMEMBER => "Remember password  ·  Off",
-                CONNECTION if form.uses_tailnet() => "Connection  ·  Tailscale",
-                CONNECTION => "Connection  ·  Direct Wi-Fi",
-                SERVER_TYPE if form.bookorbit() => "Server type  ·  BookOrbit",
-                SERVER_TYPE => "Server type  ·  KOSync",
-                WIFI => "Test Wi-Fi",
-                CANCEL => "Cancel",
-                CHECK if form.mode != Mode::Run => "Save",
-                CHECK if form.catalog => "Browse books",
-                _ => "Check progress",
-            };
-            self.button(rect, label, if i == WIFI { 21 } else { 24 }, selected)?;
+                _ => {
+                    let label = match i {
+                        DELETE if wifi => "Forget network…",
+                        DELETE => "Remove…",
+                        EDIT => "Edit",
+                        TEST => "Test connection",
+                        REMEMBER if form.save_passwords => "Remember password  ·  On",
+                        REMEMBER => "Remember password  ·  Off",
+                        SERVER_TYPE if form.bookorbit() => "Server type  ·  BookOrbit",
+                        SERVER_TYPE => "Server type  ·  KOSync",
+                        WIFI => "Test Wi-Fi",
+                        CANCEL => "‹  Back",
+                        CHECK if form.mode != Mode::Run => "Save",
+                        CHECK if form.catalog => "Browse books",
+                        _ => "Check progress",
+                    };
+                    font.line(
+                        self.frame,
+                        if i == TEST { 25. } else { 27. },
+                        label,
+                        x + 5..x + w - 5,
+                        y + h / 2,
+                        true,
+                    );
+                }
+            }
+            if selected {
+                self.invert(rect);
+            }
         }
-        if wifi || form.remember() {
-            self.center(240, 642, 20, "Saved on SD without encryption")?;
+        if !form.summary && (wifi || (form.save_passwords && !form.public_catalog())) {
+            font.line(
+                self.frame,
+                21.,
+                "Saved on SD without encryption",
+                24..456,
+                637,
+                true,
+            );
         }
-        if let Some(message) = form.message {
-            self.center(240, 766, 21, message)?;
+        if let Some(message) = form.message.or_else(|| form.route_error()) {
+            font.line(self.frame, 22., message, 16..464, 766, true);
         }
         Ok(())
     }

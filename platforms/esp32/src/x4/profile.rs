@@ -75,7 +75,19 @@ fn valid_service(origin: &str, user: &str) -> bool {
         && user.trim() == user
 }
 
-fn valid_fields(ssid: &str, wifi: &str, origin: &str, user: &str, sync: &str) -> bool {
+fn valid_fields(
+    ssid: &str,
+    wifi: &str,
+    origin: &str,
+    user: &str,
+    sync: &str,
+    catalog: bool,
+) -> bool {
+    // Service-only profiles may omit the password. An empty username
+    // denotes public access only in a separate catalog profile.
+    if ssid.is_empty() && wifi.is_empty() && sync.is_empty() {
+        return valid_service(origin, user) || (catalog && user.is_empty() && valid_origin(origin));
+    }
     ((ssid.is_empty() && wifi.is_empty()) || wifi::valid(ssid, wifi))
         && valid_service(origin, user)
         && (1..=512).contains(&sync.len())
@@ -159,9 +171,10 @@ fn read(path: &Path, device: Option<[u8; 6]>) -> io::Result<Option<Profile>> {
         if !bytes.starts_with(OPDS_HEADER) {
             Ok(None)
         } else {
-            bytes[..HEADER.len()].copy_from_slice(HEADER);
             parse(bytes, device)
         }
+    } else if bytes.starts_with(OPDS_HEADER) {
+        Ok(None)
     } else {
         parse(bytes, device)
     };
@@ -169,21 +182,29 @@ fn read(path: &Path, device: Option<[u8; 6]>) -> io::Result<Option<Profile>> {
     result
 }
 
-fn decode_saved(data: &[u8]) -> Option<(&str, &str, &str, bool, &str, &str)> {
+fn decode_saved(data: &[u8], catalog: bool) -> Option<(&str, &str, &str, bool, &str, &str)> {
     let mut fields = core::str::from_utf8(data).ok()?.split('\n');
-    let provider = match fields.next()? {
-        "0" => false,
-        "1" => true,
+    // 0/1 retain the complete legacy profile contract. 2/3 explicitly
+    // mark an account without a saved password. 4 is public OPDS only.
+    let tag = fields.next()?;
+    let provider = match tag {
+        "0" | "2" => false,
+        "1" | "3" => true,
+        "4" if catalog => true,
         _ => return None,
     };
     let (ssid, origin, user) = (fields.next()?, fields.next()?, fields.next()?);
     let (wifi, sync) = (fields.next()?, fields.next()?);
-    (fields.next().is_none() && valid_fields(ssid, wifi, origin, user, sync))
+    if sync.is_empty() != matches!(tag, "2" | "3" | "4") || user.is_empty() != (tag == "4") {
+        return None;
+    }
+    (fields.next().is_none() && valid_fields(ssid, wifi, origin, user, sync, catalog))
         .then_some((ssid, origin, user, provider, wifi, sync))
 }
 
 fn parse(bytes: &mut [u8], device: Option<[u8; 6]>) -> io::Result<Option<Profile>> {
-    let (ssid, origin, user, bookorbit, secrets) = if bytes.starts_with(HEADER) {
+    let catalog = bytes.starts_with(OPDS_HEADER);
+    let (ssid, origin, user, bookorbit, secrets) = if bytes.starts_with(HEADER) || catalog {
         let Some(id) = device else {
             return Err(ErrorKind::Unsupported.into());
         };
@@ -195,7 +216,7 @@ fn parse(bytes: &mut [u8], device: Option<[u8; 6]>) -> io::Result<Option<Profile
         if crc32fast::hash(data).to_le_bytes() != *checksum {
             return Ok(None);
         }
-        let Some((ssid, origin, user, bookorbit, wifi, sync)) = decode_saved(data) else {
+        let Some((ssid, origin, user, bookorbit, wifi, sync)) = decode_saved(data, catalog) else {
             return Ok(None);
         };
         (ssid, origin, user, bookorbit, Some([wifi, sync]))
@@ -285,13 +306,16 @@ pub(super) fn save_form(root: &Path, form: &Form, device: Option<[u8; 6]>) -> io
         return Err(ErrorKind::InvalidInput.into());
     }
     let (ssid, wifi, origin, user, sync) = form.fields();
-    if !form.save_passwords {
+    if !form.save_passwords && form.mode == super::connect::Mode::Session {
         if form.catalog {
             return Err(ErrorKind::Unsupported.into());
         }
         return save(root, ssid, origin, user, form.bookorbit());
     }
-    if !valid_fields(ssid, wifi, origin, user, sync) {
+    let sync = if form.save_passwords { sync } else { "" };
+    if !valid_fields(ssid, wifi, origin, user, sync, form.catalog)
+        || form.public_catalog() != user.is_empty()
+    {
         return Err(ErrorKind::InvalidInput.into());
     }
     let id = device.ok_or(ErrorKind::Unsupported)?;
@@ -316,7 +340,12 @@ pub(super) fn save_form(root: &Path, form: &Form, device: Option<[u8; 6]>) -> io
         .try_reserve_exact(FULL_MAX)
         .map_err(|_| ErrorKind::OutOfMemory)?;
     bytes.extend_from_slice(if form.catalog { OPDS_HEADER } else { HEADER });
-    bytes.push(if form.bookorbit() { b'1' } else { b'0' });
+    bytes.push(if form.public_catalog() {
+        b'4'
+    } else {
+        let tag = if sync.is_empty() { b'2' } else { b'0' };
+        tag + u8::from(form.bookorbit())
+    });
     for field in [ssid, origin, user, wifi, sync] {
         bytes.push(b'\n');
         bytes.extend_from_slice(field.as_bytes());
