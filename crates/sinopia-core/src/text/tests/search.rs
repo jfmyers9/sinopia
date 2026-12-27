@@ -300,3 +300,91 @@ fn three_hundredth_casefolded_match_agrees_in_streamed_and_eager_epub_without_re
         assert_eq!(before, (book.position(), book.indexed_pages()));
     }
 }
+
+#[cfg(feature = "unicode-find")]
+#[test]
+fn canonical_spellings_keep_distinct_source_spans_case_and_accents() {
+    let text = "é CAFÉ cafe\u{301} cafe café\u{323} í Ί 각";
+    let panel = frame(240, 320);
+    let book = reader(text, &panel);
+    let spans = |query: &str| {
+        find(&book, query)
+            .into_iter()
+            .map(|hit| &text[hit.start.byte_offset as usize..hit.end as usize])
+            .collect::<Vec<_>>()
+    };
+    for query in ["café", "CAFE\u{301}"] {
+        assert_eq!(spans(query), ["CAFÉ", "cafe\u{301}"]);
+    }
+    assert_eq!(spans("cafe"), ["cafe"]);
+    assert!(spans("\u{301}").is_empty());
+    assert_eq!(spans("CAFẸ\u{301}"), ["café\u{323}"]);
+    assert_eq!(spans("ι\u{301}"), ["Ί"]);
+    assert_eq!(spans("\u{1100}\u{1161}\u{11a8}"), ["각"]);
+    assert!(find(&book, "café")[1].excerpt.contains("cafe\u{301}"));
+}
+
+#[cfg(feature = "unicode-find")]
+#[test]
+fn pending_accents_at_a_block_boundary_are_not_committed_early() {
+    let text = format!("{}cafe\u{301} café cafe\u{301}", "x".repeat(4096 - 4));
+    let panel = frame(240, 320);
+    let book = reader(&text, &panel);
+    let mut scan = Search::new("cafe").unwrap();
+    assert!(!scan.advance(&book).unwrap());
+    assert!(scan.results().is_empty());
+    assert!(scan.advance(&book).unwrap());
+    assert!(scan.results().is_empty());
+    let hits = find(&book, "café");
+    assert_eq!(hits.len(), 3);
+    assert_eq!(hits[0].start.byte_offset, 4092);
+    assert_eq!(hits[0].end, 4098);
+    assert_eq!(hits[2].end, text.len() as u64);
+}
+
+#[cfg(feature = "unicode-find")]
+#[test]
+fn streamed_overflow_hit_at_a_decoder_boundary_does_not_skip_the_next_block() {
+    let panel = frame(240, 320);
+    // Place the end of match 257 at the end of a 4 KiB decoder block,
+    // then inside the block before its combining mark.
+    let word = "cafe\u{301}";
+    for split in [0, 2] {
+        let padding = 4096 - "<html><body>".len() - 257 * word.len() + split;
+        let text = format!("{}{}CAFÉ", "x".repeat(padding), word.repeat(257));
+        let bytes = epub_bytes(&text);
+        let style = TextStyle::new(24);
+        let eager = TextReader::from_epub(
+            Rc::new(Epub::load(bytes.as_slice()).unwrap()),
+            FONT,
+            &panel,
+            style,
+        )
+        .unwrap();
+        let streamed = TextReader::from_publication(
+            Rc::new(Publication::open(bytes.as_slice()).unwrap()),
+            0,
+            FONT,
+            &panel,
+            style,
+        )
+        .unwrap();
+        for book in [&eager, &streamed] {
+            let mut scan = Search::paged("café", 0).unwrap();
+            while !scan.advance(book).unwrap() {}
+            assert_eq!(scan.results().len(), 256);
+            assert!(scan.next_batch());
+            while !scan.advance(book).unwrap() {}
+            let hits = scan.results();
+            assert_eq!(hits.len(), 2);
+            for (hit, expected) in hits.iter().zip([word, "CAFÉ"]) {
+                assert_eq!(hit.start.chapter, Some(0));
+                assert_eq!(
+                    &text[hit.start.byte_offset as usize..hit.end as usize],
+                    expected
+                );
+            }
+            assert!(!scan.next_batch());
+        }
+    }
+}
