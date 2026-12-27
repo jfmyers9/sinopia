@@ -1,4 +1,4 @@
-//! Off-thread jacket decoding for one visible book. Publication resolves
+//! Bounded still-image decoding for jackets and illustrations. Publication resolves
 //! the EPUB 2/3 declaration and checks archive integrity. Its source can
 //! cancel during extraction. After that one bounded raster runs to completion.
 //! Keep only the downsampled, opaque RGB pixels in the library cache.
@@ -25,18 +25,14 @@ pub(super) struct Thumbnail {
 
 pub(super) fn thumbnail(book: &Publication<'_>) -> Option<Thumbnail> {
     let image = book.cover_image(ENCODED_LIMIT).ok()?;
-    let raster = if image.starts_with(b"\x89PNG\r\n\x1a\n") {
-        png(&image)?
-    } else {
-        jpeg(&image)?
-    };
+    let raster = Raster::decode(&image)?;
     drop(image);
     raster.shrink()
 }
 
-struct Raster {
-    width: usize,
-    height: usize,
+pub(crate) struct Raster {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
     channels: usize,
     bytes: Vec<u8>,
 }
@@ -46,6 +42,19 @@ fn dimensions(w: usize, h: usize) -> bool {
 }
 
 impl Raster {
+    pub(crate) fn decode(data: &[u8]) -> Option<Self> {
+        if data.len() > ENCODED_LIMIT {
+            return None;
+        }
+        if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            png(data)
+        } else if data.starts_with(&[0xff, 0xd8]) {
+            jpeg(data)
+        } else {
+            None
+        }
+    }
+
     // Up to 32 MiB of output. PNG row buffers and JPEG coefficient
     // planes belong to the codec and are released before shrinking.
     fn new(width: usize, height: usize, channels: usize) -> Option<Self> {
@@ -64,9 +73,35 @@ impl Raster {
         })
     }
 
-    // Weight fractional edge pixels to preserve fine lettering. In these
-    // integer units every output sample covers width * height units of area.
-    // Each input pixel participates in at most four output samples.
+    // Area-filter the portion of the source covered by one output pixel.
+    // Every sample covers width * height source units, even when zoomed.
+    // The channel sums fit in u32 at MAX_PIXELS. No enlarged raster is allocated.
+    pub(crate) fn sample(&self, x: usize, y: usize, width: usize, height: usize) -> [u32; 3] {
+        let area = (self.width * self.height) as u32;
+        let top = y * self.height;
+        let bottom = top + self.height;
+        let left = x * self.width;
+        let right = left + self.width;
+        let mut sum = [area / 2; 3];
+        for row in top / height..bottom.div_ceil(height) {
+            let dy = bottom.min((row + 1) * height) - top.max(row * height);
+            for col in left / width..right.div_ceil(width) {
+                let dx = right.min((col + 1) * width) - left.max(col * width);
+                let start = (row * self.width + col) * self.channels;
+                let sample = &self.bytes[start..start + self.channels];
+                let weight = (dx * dy) as u32;
+                let [r, g, b] = on_white(sample);
+                if weight == area {
+                    return [r, g, b];
+                }
+                sum[0] += r * weight;
+                sum[1] += g * weight;
+                sum[2] += b * weight;
+            }
+        }
+        sum.map(|v| v / area)
+    }
+
     fn shrink(&self) -> Option<Thumbnail> {
         let width = self
             .width
@@ -78,28 +113,10 @@ impl Raster {
             .min((self.height * WIDTH / self.width).max(1));
         let mut pixels = Vec::new();
         pixels.try_reserve_exact(width * height).ok()?;
-        let area = (self.width * self.height) as u32;
         for y in 0..height {
-            let top = y * self.height;
-            let bottom = top + self.height;
             for x in 0..width {
-                let left = x * self.width;
-                let right = left + self.width;
-                let mut sum = [area / 2; 3];
-                for row in top / height..bottom.div_ceil(height) {
-                    let dy = bottom.min((row + 1) * height) - top.max(row * height);
-                    for col in left / width..right.div_ceil(width) {
-                        let dx = right.min((col + 1) * width) - left.max(col * width);
-                        let start = (row * self.width + col) * self.channels;
-                        let sample = &self.bytes[start..start + self.channels];
-                        let weight = (dx * dy) as u32;
-                        let [r, g, b] = on_white(sample);
-                        sum[0] += r * weight;
-                        sum[1] += g * weight;
-                        sum[2] += b * weight;
-                    }
-                }
-                pixels.push((sum[0] / area) << 16 | (sum[1] / area) << 8 | (sum[2] / area));
+                let [r, g, b] = self.sample(x, y, width, height);
+                pixels.push(r << 16 | g << 8 | b);
             }
         }
         Some(Thumbnail {
