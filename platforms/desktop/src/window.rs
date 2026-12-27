@@ -111,14 +111,14 @@ impl Screen {
         };
         #[cfg(not(target_os = "macos"))]
         let viewport = blit(frame, &mut buffer, width, height);
+        let default_colors = (0xfaf9f7, 0x22242a);
         #[cfg(target_os = "macos")]
-        let palette = self
+        let (paper, ink) = self
             .appearance
             .as_ref()
-            .map(|(_, colors)| (colors[255], colors[0]));
+            .map_or(default_colors, |(_, colors)| (colors[255], colors[0]));
         #[cfg(not(target_os = "macos"))]
-        let palette = None;
-        let (paper, ink) = palette.unwrap_or((0xfaf9f7, 0x22242a));
+        let (paper, ink) = default_colors;
         view.paint_shelf(&mut buffer, width, paper, ink);
         buffer.present()?;
         self.presented = Some(viewport);
