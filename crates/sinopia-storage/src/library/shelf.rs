@@ -385,8 +385,27 @@ impl<const N: usize> EpubShelf<N> {
             Input::Next if !self.more => return Ok(false),
             Input::Next => self.page + 1,
         };
+        self.seek(page, input == Input::Next)
+    }
+
+    /// Revisit a known one-based page without parsing the intervening EPUBs.
+    /// Replays the directory prefix once, just as a single backward step does.
+    pub fn revisit(&mut self, number: usize, row: usize) -> io::Result<bool> {
+        let Some(page) = number.checked_sub(1) else {
+            return Ok(false);
+        };
+        if row >= self.page_size || page.checked_mul(self.page_size).is_none() {
+            return Ok(false);
+        }
+        if self.page != page && !self.seek(page, false)? {
+            return Ok(false);
+        }
+        Ok(self.focus_row(row))
+    }
+
+    fn seek(&mut self, page: usize, forward: bool) -> io::Result<bool> {
         let mut files = match self.cursor.take() {
-            Some(files) if input == Input::Next => files,
+            Some(files) if forward => files,
             old => {
                 drop(old);
                 let mut files = self.cursor()?;
@@ -401,17 +420,13 @@ impl<const N: usize> EpubShelf<N> {
             .take(self.page_size)
             .collect::<io::Result<Vec<_>>>()?;
         if paths.is_empty() {
-            if input == Input::Next {
+            if forward {
                 self.cursor = Some(files);
             }
             return Ok(false);
         }
         self.load(page, paths, files);
-        self.focus = if input == Input::Next {
-            0
-        } else {
-            self.library.len() - 1
-        };
+        self.focus = if forward { 0 } else { self.library.len() - 1 };
         Ok(true)
     }
 

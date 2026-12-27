@@ -4,9 +4,9 @@ use super::{
     Button, Display, Event, Frame, Gesture, Host, Reader, Result, State, View, footer, io,
     review::screen::{Screen, Target},
 };
-use alloc::{boxed::Box, format, string::String};
+use alloc::{boxed::Box, format};
 use sinopia_core::{Input, ReadingPosition, TextReader, selection::Selection};
-use sinopia_device::annotations::{MAX_EXCERPT_BYTES, Mark, Marks};
+use sinopia_device::annotations::{Mark, Marks, mark, page_excerpt as excerpt};
 
 mod list;
 use list::{CLOSE, List};
@@ -40,44 +40,6 @@ enum Action {
 fn chapter(pos: ReadingPosition) -> usize {
     pos.chapter.map_or(0, |c| c as usize + 1)
 }
-fn excerpt(text: &str) -> String {
-    let mut s = String::new();
-    if s.try_reserve_exact(MAX_EXCERPT_BYTES).is_err() {
-        return s;
-    }
-    for c in text.chars() {
-        if s.len() + c.len_utf8() > MAX_EXCERPT_BYTES {
-            break;
-        }
-        if c.is_whitespace() || c.is_control() {
-            if !s.is_empty() && !s.ends_with(' ') {
-                s.push(' ');
-            }
-        } else {
-            s.push(c);
-        }
-    }
-    s
-}
-fn mark(reader: &TextReader<'_>, start: ReadingPosition, end: Option<u64>) -> Option<Mark> {
-    let pos = reader.position();
-    if start.chapter != pos.chapter {
-        return None;
-    }
-    let page = reader.page_text();
-    let a = usize::try_from(start.byte_offset.checked_sub(pos.byte_offset)?).ok()?;
-    let b = if let Some(end) = end {
-        usize::try_from(end.checked_sub(pos.byte_offset)?).ok()?
-    } else {
-        page.len()
-    };
-    Some(Mark {
-        start,
-        end,
-        excerpt: excerpt(page.get(a..b)?),
-    })
-}
-
 impl Panel {
     fn entries(&self) -> &[Mark] {
         self.marks.as_ref().map_or(&[], Marks::entries)

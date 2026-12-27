@@ -40,11 +40,7 @@ pub(super) fn paint(
                 page.text(263, 325, 21, &format!("Chapter {}", n + 1))?;
             }
             let value = usize::from(permille.min(1000));
-            let percent = if value == 1000 {
-                100
-            } else {
-                ((value + 5) / 10).min(99)
-            };
+            let percent = sinopia_core::controls::book_percent(permille);
             page.text(421, 325, 21, &format!("{percent}%"))?;
             for x in (204..452).step_by(4) {
                 page.bar(x, 351, 2, 4, BLACK);

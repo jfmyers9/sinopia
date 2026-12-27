@@ -9,7 +9,17 @@ use alloc::{format, string::String};
 
 pub mod bookshelf;
 pub mod labels;
+mod sheet;
 mod typography;
+
+/// Round the book estimate while reserving 100% for the actual end.
+pub fn book_percent(permille: u16) -> u16 {
+    if permille >= 1000 {
+        100
+    } else {
+        ((permille + 5) / 10).min(99)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -569,6 +579,27 @@ impl<'a> ReaderScreen<'a> {
                 };
                 let index = menu.draft.font;
                 let name = catalog.font_name(index);
+                if sheet::fits(frame) {
+                    let size = format!("Size    {} px", style.font_size);
+                    let margin = format!("Margins    {} px", style.margin);
+                    let gap = format!("Line gap    {} px", style.line_gap);
+                    let heading = if menu.error.is_none() {
+                        "Typography"
+                    } else {
+                        &title
+                    };
+                    return sheet::draw(
+                        frame,
+                        ui_font,
+                        heading,
+                        &[&size, name, &margin, &gap, labels.apply, labels.cancel],
+                        menu.focus,
+                        4,
+                        catalog
+                            .font_bytes(index)
+                            .map(|bytes| (bytes, style.font_size)),
+                    );
+                }
                 let mut short: String = name.chars().take(16).collect();
                 if short.len() < name.len() {
                     short.push('…');
@@ -625,6 +656,9 @@ fn draw_rows(
     let unit = crate::touch::list_unit(frame, rows.len());
     if unit < 6 {
         return Err(TextError::PageTooSmall);
+    }
+    if sheet::fits(frame) {
+        return sheet::draw(frame, font, title, rows, focus, adjustments, None);
     }
     let face = FontRef::try_from_slice(font).map_err(|_| TextError::InvalidFont)?;
     let font = face.into_scaled(unit as f32 * 1.25);
