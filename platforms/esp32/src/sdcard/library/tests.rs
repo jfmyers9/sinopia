@@ -584,3 +584,42 @@ fn failed_settings_write_keeps_the_original_visible_layout_and_focus() {
     }
     assert_eq!(fs::read(selected).unwrap(), EPUB);
 }
+
+#[test]
+fn details_keep_file_selection_until_a_successful_saved_passages_request() {
+    let card = fixture("details");
+    let path = card.0.join("Books/one.epub");
+    fs::write(&path, EPUB).unwrap();
+    let mut f = Fixture::new(&card.0);
+    f.touch(Hold(84, 179));
+    assert!(f.session.shelf_actions_open());
+    for y in [588, 664, 736] {
+        let before = f.frame.pixels().to_vec();
+        f.touch(Tap(205, y));
+        assert_ne!(before, f.frame.pixels());
+        f.touch(Tap(64, 40));
+        assert!(f.session.shelf_actions_open());
+        assert!(!f.session.take_saved_request());
+        assert_eq!(f.selected(), path);
+        assert_eq!(f.session.displayed(), None);
+    }
+    assert!(!card.0.join("Sinopia").exists());
+    f.touch(Tap(225, 512));
+    assert_eq!(f.session.path(), Some(path.as_path()));
+    assert!(f.session.take_saved_request());
+    assert!(!f.session.take_saved_request());
+}
+
+#[test]
+fn unavailable_file_cannot_forward_a_saved_passages_request() {
+    let card = fixture("stale-details");
+    let path = card.0.join("Books/one.epub");
+    fs::write(&path, EPUB).unwrap();
+    let mut f = Fixture::new(&card.0);
+    f.key(Tools);
+    fs::rename(&path, card.0.join("moved")).unwrap();
+    f.touch(Tap(225, 512));
+    assert!(f.session.library_open());
+    assert!(!f.session.take_saved_request());
+    assert_eq!(f.session.displayed(), None);
+}

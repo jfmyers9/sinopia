@@ -344,7 +344,7 @@ fn daily_library_pages_twelve_plus_one_across_the_download_boundary() {
         .unwrap();
     assert!(app.session().shelf_actions_open());
     expect(&app, 3, 2);
-    app.step(&mut panel, Event::Touch(Tap(240, 300)), &DAILY)
+    app.step(&mut panel, Event::Touch(Tap(420, 36)), &DAILY)
         .unwrap();
     assert!(!app.session().shelf_actions_open());
     let downloaded = app

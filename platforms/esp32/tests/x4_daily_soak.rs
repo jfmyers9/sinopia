@@ -79,9 +79,9 @@ impl Passage {
         send(reader, panel, Input::Home);
         let home = panel.0;
         let paused = reader.app().session().tools().totals();
-        send(reader, panel, tap(200, 558)); // Book activity
+        send(reader, panel, tap(200, 558)); // Reading stats
         assert_ne!(panel.0, home);
-        send(reader, panel, tap(220, 724));
+        send(reader, panel, tap(63, 40));
         assert_eq!(panel.0, home);
         assert_eq!(reader.app().session().tools().totals(), paused);
         send(reader, panel, tap(246, 438));

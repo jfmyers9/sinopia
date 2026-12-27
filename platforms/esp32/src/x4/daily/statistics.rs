@@ -159,9 +159,7 @@ impl Panel {
     }
 
     fn hit(&self, x: usize, y: usize) -> Option<Key> {
-        if ((24..456).contains(&x) && (692..756).contains(&y))
-            || (12..124).contains(&x) && (12..68).contains(&y)
-        {
+        if (12..124).contains(&x) && (12..68).contains(&y) {
             return Some(Key::Back);
         }
         if self.selected.is_some() || !(24..456).contains(&x) {
@@ -338,6 +336,7 @@ mod tests {
         let session = Session::mounted(&root, &frame, || unreachable!()).unwrap();
         let state = root.join("Sinopia");
         let mut p = Panel::new(&state);
+        assert!(p.hit(220, 724).is_none());
         assert_eq!(p.tab, Tab::Week);
         p.draw(&mut frame).unwrap();
         let tap = |x, y| Event::Touch(Gesture::Tap(x, y));

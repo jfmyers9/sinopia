@@ -56,6 +56,9 @@ impl Browser {
             return self.views.draw(frame, self.layout);
         }
         frame.clear();
+        if let Some(details) = &self.details {
+            return details.draw(frame, self);
+        }
         if self.actions.active() {
             return self.actions.draw(frame, sinopia_fonts::SANS);
         }
@@ -164,21 +167,21 @@ impl Layout {
     }
 }
 
-struct Paint<'a> {
-    frame: &'a mut Frame,
-    title: Labels<'static>,
-    label: Labels<'static>,
+pub(super) struct Paint<'a> {
+    pub(super) frame: &'a mut Frame,
+    pub(super) title: Labels<'static>,
+    pub(super) label: Labels<'static>,
 }
 
 impl Paint<'_> {
-    fn bar(&mut self, x: usize, y: usize, w: usize, h: usize) {
+    pub(super) fn bar(&mut self, x: usize, y: usize, w: usize, h: usize) {
         for dy in y..y + h {
             for dx in x..x + w {
                 self.frame.set_gray(dx, dy, 0);
             }
         }
     }
-    fn outline(&mut self, x: usize, y: usize, w: usize, h: usize) {
+    pub(super) fn outline(&mut self, x: usize, y: usize, w: usize, h: usize) {
         for i in [x, x + w - 2] {
             self.bar(i, y, 2, h);
         }
@@ -334,6 +337,38 @@ impl Paint<'_> {
     fn tile(&mut self, s: Slot, row: PortraitRow<'_>, cover: Option<&Frame>, focus: bool) {
         let (name, author) = row.labels();
         let (x, y) = (s.x + 42, s.y + 7);
+        self.jacket(x, y, name, author, cover);
+        if focus {
+            self.outline(x - 6, y - 6, 156, 236);
+        }
+        let caption = if row.status == "Unavailable" {
+            row.status
+        } else if cover.is_some() {
+            name
+        } else if !row.status.is_empty() {
+            row.status
+        } else {
+            "Unread"
+        };
+        self.label.line(
+            self.frame,
+            22.,
+            caption,
+            s.x + 6..s.x + 162,
+            s.y + 257,
+            true,
+        );
+        self.more(s.x + s.w, s.y + 257);
+    }
+
+    pub(super) fn jacket(
+        &mut self,
+        x: usize,
+        y: usize,
+        name: &str,
+        author: &str,
+        cover: Option<&Frame>,
+    ) {
         if let Some(cover) = cover {
             for dy in 0..224 {
                 for dx in 0..144 {
@@ -369,27 +404,6 @@ impl Paint<'_> {
                 .line(self.frame, 18., author, x + 9..x + 139, y + 177, true);
         }
         self.outline(x - 2, y - 2, 148, 228);
-        if focus {
-            self.outline(x - 6, y - 6, 156, 236);
-        }
-        let caption = if row.status == "Unavailable" {
-            row.status
-        } else if cover.is_some() {
-            name
-        } else if !row.status.is_empty() {
-            row.status
-        } else {
-            "Unread"
-        };
-        self.label.line(
-            self.frame,
-            22.,
-            caption,
-            s.x + 6..s.x + 162,
-            s.y + 257,
-            true,
-        );
-        self.more(s.x + s.w, s.y + 257);
     }
 }
 
