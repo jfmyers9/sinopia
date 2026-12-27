@@ -112,9 +112,9 @@ Open the note, follow **Return to the bell** inside it and back out. The
 original passage, save and page turn count should be unchanged. Choose
 **Go to** to move deliberately, then return via the controls below.
 
-| Reader | Open a preview | Return after a jump | Evidence on `ed6d683` |
+| Reader | Open a preview | Return after a jump | Evidence through `ee7fd9d` |
 | --- | --- | --- | --- |
-| Desktop | Click the link or press P and select an item | `[` goes back, `]` forward | 300 Desktop tests passed, including [reference flows](../platforms/desktop/src/progress/tests/reference_flow.rs). |
+| Desktop | Click the link or press P and select an item | `[` goes back, `]` forward | 317 Desktop tests passed, including [reference flows](../platforms/desktop/src/progress/tests/reference_flow.rs). |
 | Web | Tap the link or use Notes or P | Back and forward buttons or `[` and `]` | 90 WASM and Node checks, 100 Chromium checks at two widths including [offline touch and keyboard](../platforms/web/e2e/notes.spec.mjs). |
 | Kindle PW5 and PW6 | Tap the link or use Tools → Notes & links | Tools → Return to passage | Five [filesystem tests](../platforms/kindle/tests/filesystem/notes.rs), staged input and display replays, mono and grayscale checks and ARMv7 build passed. |
 | Waveshare SD | Tools → Notes & links | Tools → Return to passage | [Single-frame preview and return](../platforms/esp32/tests/x4_notes.rs) and desktop frame comparisons passed. |
@@ -127,7 +127,7 @@ including images. Supplementary XHTML outside the linear reading order
 is preview-only. Jump history belongs to the open book. External links
 stay offline. See [limits and scanning](architecture.md#footnotes-and-internal-navigation).
 
-**X4 build.** The 3,699,584-byte full image passed checksum, hash, bundled
+**X4 build at `ed6d683`.** The 3,699,584-byte full image passed checksum, hash, bundled
 font, cover stack and offline CrossPoint restore checks. All 153 full
 firmware host tests and 22 daily and power simulator checks passed.
 Five repeated nested previews peaked at 103,427 additional Rust heap

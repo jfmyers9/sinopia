@@ -12,7 +12,7 @@ The entire flow works offline with directional controls, select and back.
 ## Round 44 · Footnotes and internal navigation
 
 Integrated from local main `7b23116` with Desktop changes through
-`635b222`. Open a footnote or internal link in a preview. Follow nested
+`b3edc2f`. Open a footnote or internal link in a preview. Follow nested
 links, dismiss the panel at the original passage or choose **Go to** and
 return through jump history. The X4 Pro trial continues on round 43.
 
