@@ -56,12 +56,15 @@ pub(super) fn draw(
     for (i, text) in rows.iter().enumerate() {
         let y = top + (3 + 2 * i) * u;
         let cy = y + u;
-        for row in frame
-            .rows_mut()
-            .skip(y)
-            .take(if i == 0 { border } else { 2 })
-        {
-            row[left..right].fill(if i == 0 { 0 } else { 160 });
+        // Leave the entire focus band solid, including both side gutters.
+        if i == 0 {
+            for row in frame.rows_mut().skip(y - border).take(border) {
+                row[left..right].fill(0);
+            }
+        } else if i != focus && i - 1 != focus {
+            for row in frame.rows_mut().skip(y).take(2) {
+                row[left + u..right - 2 * u].fill(160);
+            }
         }
         if i < adjustments {
             face.line(frame, px, "−", left..left + 2 * u, cy, true);
@@ -79,13 +82,13 @@ pub(super) fn draw(
                 frame,
                 px * 0.74,
                 text,
-                left + pad..right - pad,
+                left + u..right - u,
                 cy,
                 adjustments > 0,
             );
         }
         if i == focus || (i == adjustments && focus < adjustments) {
-            for row in frame.rows_mut().skip(y + border).take(2 * u - 2 * border) {
+            for row in frame.rows_mut().skip(y).take(2 * u) {
                 if i < adjustments {
                     for p in &mut row[left..left + 2 * u] {
                         *p = 255 - *p;

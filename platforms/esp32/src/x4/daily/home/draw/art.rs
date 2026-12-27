@@ -1,18 +1,12 @@
 //! A small monochrome landscape drawn directly into the jacket. It is a
 //! decorative frame for the supplied title, independent of EPUB cover data.
 use super::{BLACK, JACKET, Page, Rect, WHITE};
+use sinopia_core::controls::bookshelf::ridge;
 use std::io;
 
 impl Page<'_> {
     pub(super) fn masthead(&mut self, battery: Option<u8>) -> io::Result<()> {
-        for i in 0..22 {
-            let bend = (22 - i) * (22 - i) / 96;
-            for x in [49 - i, 50 + i] {
-                self.bar(x, 33 + bend, 1, 22, BLACK);
-                self.bar(x, 58 + bend, 1, 3, BLACK);
-            }
-        }
-        self.bar(48, 32, 3, 31, WHITE);
+        sinopia_core::controls::bookshelf::book_icon(self.frame, 28, 33, 1);
         self.label(158, 46, 40, "Sinopia", BLACK)?;
         if let Some(level) = battery {
             self.text(371, 46, 23, &alloc::format!("{level}%"))?;
@@ -61,31 +55,7 @@ impl Page<'_> {
     // A small ink landscape in the same bounds as a real cover. No decoded
     // bitmap or additional temporary surface is needed for missing artwork.
     pub(super) fn fallback(&mut self) {
-        self.bar(32, 132, 144, 224, BLACK);
-        self.disk(105, 225, 42, WHITE);
-        for x in 0..144 {
-            let h = ridge(
-                x * 387 / 143 + 55,
-                &[0, 10, 6, 15, 22, 13, 31, 27, 16, 6, 9, 20, 12],
-            );
-            let y = 258 - h;
-            self.bar(32 + x, y, 1, 304 - y, BLACK);
-            for dy in 0..24 {
-                if (x + dy) % 5 == 0 {
-                    self.frame.set_gray(32 + x, y + dy, WHITE);
-                }
-            }
-        }
-        for x in [39, 167] {
-            self.bar(x, 140, 2, 208, WHITE);
-        }
-        for y in [140, 346] {
-            self.bar(39, y, 130, 2, WHITE);
-        }
-        for (x, y) in [(63, 176), (138, 184), (100, 162)] {
-            self.bar(x - 4, y, 9, 1, WHITE);
-            self.bar(x, y - 4, 1, 9, WHITE);
-        }
+        sinopia_core::controls::bookshelf::landscape(self.frame, 32, 132, 144, 224);
     }
 
     pub(super) fn arrow(&mut self, x: usize, y: usize) {
@@ -177,12 +147,4 @@ impl Page<'_> {
             }
         }
     }
-}
-
-// Thirteen samples across the inside of the frame, interpolated in integers.
-fn ridge(x: usize, heights: &[usize; 13]) -> usize {
-    let step = (x - 55) * 12;
-    let i = step / 388;
-    let t = step % 388;
-    (heights[i] * (388 - t) + heights[i + 1] * t) / 388
 }
