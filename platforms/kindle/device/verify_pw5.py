@@ -125,5 +125,22 @@ cp "$root/fb0" "$frames/$n"
         pixels = memoryview((root / "read/3").read_bytes())
         rows = [pixels[i:i + 1248] for i in range(0, len(blank), 1248)]
         assert all(row[1236:] == b"\x55" * 12 for row in rows)
-        assert b"P5\n1236 1648\n255\n" + b"".join(row[:1236] for row in rows) == expected
+        actual = b"P5\n1236 1648\n255\n" + b"".join(row[:1236] for row in rows)
+        footer = 120 * 1236
+        assert actual[:-footer] == expected[:-footer] and min(actual[-footer:]) == 0
+        # Exercise the actual toolbar through the no-framework launcher.
+        panels = [gesture(x, 1590) + back for x in (110, 288, 850, 1020, 1190)]
+        assert launch("toolbar", first + b"".join(panels) + back * 2) == start + ["refresh"] * 13 + ["start"]
+        for n in range(3, 13):
+            shown = (root / f"toolbar/{n}").read_bytes()
+            assert (shown == pixels) == (n % 2 == 0)
+
+        # One session of saved activity. Check the same totals after returning
+        # from Month, including navigation between both retained months.
+        activity, month = gesture(750, 1580), gesture(1060, 243)
+        flip = gesture(981, 393)
+        assert launch("calendar", activity + month + flip * 2 + back * 3) == start + ["refresh"] * 7 + ["start"]
+        calendar = [(root / f"calendar/{n}").read_bytes() for n in range(1, 8)]
+        assert calendar[0] == calendar[6] and calendar[1] == calendar[5]
+        assert calendar[2] == calendar[4] != calendar[3]
         print("PW5 KMC: check, refusal, UI recovery, refresh failure, padded turn and resume passed")

@@ -110,10 +110,14 @@ confirm that the reader has stopped before removing that lock.
 
 ## Read and return
 
-* Tap a shelf row to open a book. Hold a row for actions.
+* Tap a cover or shelf row to open a book. Hold it for actions. **Exit**
+  closes Sinopia. See the [touch guide](PW5.md#read-and-exit) for Home,
+  Settings, the reading toolbar and activity calendar.
+* Tap **Contents** to jump and **Highlight** to mark a range by tapping its
+  first and last words on this page. Choose **Save** or **Cancel**.
 * Tap the right or left third to turn. Tap the center for Aa and the top
   center for Tools. Swipe up on a page for saved passages. From there you
-  can toggle a bookmark or visit a bookmark or imported highlight.
+  can toggle a bookmark or visit a bookmark or highlight.
   Hold a saved passage and confirm **Remove highlight** or **Remove
   bookmark** to delete it on this reader. In the button simulator,
   highlight the row and press Right to open the same confirmation.

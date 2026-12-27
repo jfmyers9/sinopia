@@ -124,7 +124,14 @@ impl<H: Host> Context<'_, H> {
             return input
                 .zip(library.tools.active.as_mut())
                 .map(|(input, active)| {
-                    active.dispatch(input, screen, frame, _font, &mut library.tools.passages)
+                    active.dispatch(
+                        input,
+                        screen,
+                        frame,
+                        _font,
+                        &mut library.tools.passages,
+                        library.tools.prefs,
+                    )
                 })
                 .transpose()
                 .map_err(Error::Book);
@@ -143,19 +150,30 @@ impl<H: Host> Context<'_, H> {
 
     fn present<D: Display>(
         &mut self,
-        screen: &ReaderScreen<'_>,
+        screen: &mut ReaderScreen<'_>,
         frame: &mut Frame,
         font: &[u8],
         display: &mut D,
     ) -> Result<(), Error<D::Error, H::Error>> {
         self.draw(screen, frame, font)
             .map_err(|e| Error::Book(EpubError::Layout(e)))?;
-        display.present(frame).map_err(Error::Display)
+        display.present(frame).map_err(Error::Display)?;
+        #[cfg(feature = "filesystem")]
+        if let Some(lib) = &mut self.library
+            && lib.tools.prefs.is_some()
+        {
+            lib.tools.progress = Some((
+                screen.reader().book_id(),
+                screen.anchor(),
+                screen.reader().progress().book_permille,
+            ));
+        }
+        Ok(())
     }
 
     fn draw(
         &mut self,
-        screen: &ReaderScreen<'_>,
+        screen: &mut ReaderScreen<'_>,
         frame: &mut Frame,
         font: &[u8],
     ) -> Result<(), TextError> {
@@ -173,10 +191,28 @@ impl<H: Host> Context<'_, H> {
         {
             return Ok(());
         }
+        #[cfg(feature = "filesystem")]
+        if self
+            .library
+            .as_ref()
+            .is_some_and(|lib| lib.tools.prefs.is_some())
+            && !screen.menu_open()
+        {
+            screen.index_chapter(64);
+        }
         screen.render(frame, font)?;
         #[cfg(feature = "filesystem")]
-        if self.library.is_some() && !screen.menu_open() {
+        if let Some(lib) = &self.library
+            && !screen.menu_open()
+        {
             screen.reader().underline_links(frame);
+            if let Some(p) = lib.tools.prefs {
+                p.footer(
+                    frame,
+                    screen,
+                    lib.tools.passages.bookmark(screen.anchor()).is_some(),
+                )?;
+            }
         }
         Ok(())
     }
@@ -258,12 +294,25 @@ impl Profile {
         mut context: Context<'_, H>,
         mut inputs: impl Iterator<Item = Event>,
     ) -> Result<(ReadingPosition, End), Error<D::Error, H::Error>> {
+        #[cfg(feature = "filesystem")]
+        let font = if context
+            .library
+            .as_ref()
+            .is_some_and(|lib| lib.tools.prefs.is_some())
+        {
+            sinopia_device::typography::SANS
+        } else {
+            font
+        };
         let id = screen.reader().book_id();
         #[cfg(feature = "filesystem")]
         if let Some(library) = &mut context.library {
+            if let Some(p) = library.tools.prefs {
+                screen.set_justified(p.justified);
+            }
             library.tools.passages = passages::Passages::load(library.tools.root(), &mut screen);
         }
-        context.present(&screen, frame, font, display)?;
+        context.present(&mut screen, frame, font, display)?;
         let mut shown = screen.anchor();
         context.event(id, shown, Cause::Open);
         let mut session = Session::default();
@@ -275,7 +324,7 @@ impl Profile {
                     return Ok((shown, End::Back));
                 }
                 if effects.refresh != Refresh::None {
-                    context.present(&screen, frame, font, display)?;
+                    context.present(&mut screen, frame, font, display)?;
                     shown = screen.anchor();
                 }
                 for cause in effects.events.into_iter().flatten() {

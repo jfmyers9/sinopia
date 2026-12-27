@@ -1,11 +1,16 @@
 //! One tools context survives a visit to the shelf. Only an acknowledged
 //! first page switches the active book.
-use super::{Event, notes::Navigation, passages::Passages};
+use super::{
+    Event,
+    filesystem::touch_ui::{Button, Preferences},
+    notes::Navigation,
+    passages::Passages,
+};
 use alloc::boxed::Box;
 use sinopia_core::{
     BookId, Display, EpubError, Frame, ReadingPosition,
     controls::{Cause, Change, Command, ReaderScreen},
-    touch::{self, PageAction},
+    touch::{self, Direction, Gesture, PageAction},
 };
 use sinopia_device::Tools;
 use sinopia_reader::{
@@ -29,6 +34,8 @@ pub(crate) struct ReadingTools {
     pub active: Option<Active>,
     pub passages: Passages,
     pub observer: Option<Observer>,
+    pub prefs: Option<Preferences>,
+    pub progress: Option<(BookId, ReadingPosition, u16)>,
 }
 
 impl ReadingTools {
@@ -38,6 +45,8 @@ impl ReadingTools {
             active: None,
             passages: Passages::default(),
             observer: None,
+            prefs: None,
+            progress: None,
         }
     }
 
@@ -57,10 +66,14 @@ impl ReadingTools {
                 return;
             }
             self.close();
+            let mut tools = Tools::new(Some(&self.root));
+            if self.prefs.is_some() {
+                tools.enable_calendar();
+            }
             self.active = Some(Active {
                 book: id,
                 anchor,
-                tools: Tools::new(Some(&self.root)),
+                tools,
                 notes: Navigation::default(),
                 policy: Session::default(),
             });
@@ -138,17 +151,49 @@ impl Active {
         frame: &Frame,
         font: &[u8],
         passages: &mut Passages,
+        prefs: Option<Preferences>,
     ) -> Result<(Change, Effects), EpubError> {
         let before = screen.anchor();
         if !self.tools.active()
             && !screen.menu_open()
             && let Some(change) = self
                 .notes
-                .input(input, screen)
+                .input(input, screen, frame)
                 .or_else(|| passages.input(input, screen, frame))
                 .or_else(|| self.notes.page(input, screen))
         {
             return Ok(self.transition(change, before != screen.anchor()));
+        }
+        // Panels and inline links have first refusal at the original coordinates.
+        let mut input = input;
+        if !self.tools.active()
+            && !screen.menu_open()
+            && let Some(prefs) = prefs
+            && let Event::Touch(g) = input
+        {
+            let button = match g {
+                Gesture::Tap(x, y) => prefs.button(frame, x, y),
+                Gesture::Swipe(Direction::Down) => Some(Button::Contents),
+                _ => None,
+            };
+            input = match button {
+                Some(Button::Contents) => {
+                    let change = self.notes.toc.open(screen.reader());
+                    return Ok(self.transition(change, false));
+                }
+                Some(Button::Saved) => {
+                    let change = passages
+                        .input(Event::Command(Command::Down), screen, frame)
+                        .unwrap_or(Change::None);
+                    return Ok(self.transition(change, false));
+                }
+                Some(Button::Highlight) => {
+                    return Ok(self.transition(passages.highlight(screen), false));
+                }
+                Some(Button::Type) => Event::Command(Command::Menu),
+                Some(Button::Tools) => Event::Command(Command::Up),
+                None => Event::Touch(prefs.zones.map(frame, g)),
+            };
         }
         let change = match self.route(input, screen, frame) {
             Some(Event::Touch(gesture)) => self.tools.touch(gesture, screen.reader(), frame, font),

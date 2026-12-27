@@ -1,13 +1,13 @@
 //! A page of saved passages uses at most four excerpts. The on-disk store
 //! bounds the whole book at 32 ranges and 96 UTF-8 bytes per excerpt.
-use super::Event;
+use super::{Event, filesystem::touch_ui::INSET};
 use alloc::{format, string::String, vec::Vec};
 use sinopia_core::{
     Frame, ReadingPosition, TextError,
     controls::{Change, Command, ReaderScreen, draw_list},
     touch::{self, Direction, Gesture},
 };
-use sinopia_device::annotations::{MAX_EXCERPT_BYTES, Mark, Marks};
+use sinopia_device::annotations::{Mark, Marks, mark};
 use std::path::Path;
 
 const PAGE: usize = 4;
@@ -16,6 +16,7 @@ const PAGE: usize = 4;
 pub(crate) struct Passages {
     saved: Option<Marks>,
     focus: Option<usize>,
+    selection: Option<sinopia_core::selection::Selection>,
     page: usize,
     removing: Option<usize>,
     message: Option<&'static str>,
@@ -45,7 +46,7 @@ impl Passages {
         self.saved.as_ref().map_or(&[], Marks::entries)
     }
 
-    fn bookmark(&self, anchor: ReadingPosition) -> Option<usize> {
+    pub fn bookmark(&self, anchor: ReadingPosition) -> Option<usize> {
         self.entries()
             .iter()
             .position(|m| m.start == anchor && m.end.is_none())
@@ -68,6 +69,41 @@ impl Passages {
         frame: &mut Frame,
         font: &[u8],
     ) -> Result<bool, TextError> {
+        if let Some(sel) = &self.selection {
+            let reader = screen.reader();
+            let ranges = [sel.range()];
+            reader.render_highlights(frame, if sel.anchored() { &ranges } else { &[] });
+            let w = frame.width();
+            let top = frame.height() - usize::from(INSET);
+            let face =
+                sinopia_core::controls::bookshelf::Labels::new(sinopia_device::typography::SANS)?;
+            for row in frame.rows_mut().skip(top).take(3) {
+                row.fill(0);
+            }
+            face.line(frame, 37., "Cancel", 0..w / 4, top + 59, true);
+            let hint = if sel.anchored() {
+                "Tap the last word or save"
+            } else {
+                "Tap the first word"
+            };
+            face.line(
+                frame,
+                30.,
+                self.message.unwrap_or(hint),
+                w / 4..3 * w / 4,
+                top + 59,
+                true,
+            );
+            if sel.anchored() {
+                face.line(frame, 37., "Save", 3 * w / 4..w, top + 59, true);
+                for row in frame.rows_mut().skip(top + 3) {
+                    for v in &mut row[3 * w / 4..] {
+                        *v = 255 - *v;
+                    }
+                }
+            }
+            return Ok(true);
+        }
         let Some(focus) = self.focus else {
             return Ok(false);
         };
@@ -136,19 +172,67 @@ impl Passages {
         if let Some(i) = index {
             return store.remove(i).ok();
         }
+        store.add(mark(screen.reader(), start, None)?).ok()
+    }
+
+    pub fn highlight(&mut self, screen: &ReaderScreen<'_>) -> Change {
+        self.message = None;
+        self.selection = sinopia_core::selection::Selection::new(screen.reader().page_text());
+        if self.selection.is_some() {
+            Change::Opened
+        } else {
+            Change::None
+        }
+    }
+
+    fn select(
+        &mut self,
+        input: Event,
+        screen: &mut ReaderScreen<'_>,
+        frame: &Frame,
+    ) -> Option<Change> {
+        let sel = self.selection.as_mut()?;
         let reader = screen.reader();
-        let offset = start
-            .byte_offset
-            .checked_sub(reader.position().byte_offset)?;
-        let text = reader.page_text().get(usize::try_from(offset).ok()?..)?;
-        let end = text.floor_char_boundary(MAX_EXCERPT_BYTES.min(text.len()));
-        store
-            .add(Mark {
-                start,
-                end: None,
-                excerpt: text[..end].replace(['\n', '\r'], " "),
-            })
-            .ok()
+        match input {
+            Event::Command(Command::Back) => (),
+            Event::Touch(Gesture::Tap(x, y))
+                if usize::from(y) < frame.height() - usize::from(INSET) =>
+            {
+                self.message = None;
+                return Some(if sel.tap(reader, x, y) {
+                    Change::Redraw
+                } else {
+                    Change::None
+                });
+            }
+            Event::Touch(Gesture::Tap(x, y))
+                if usize::from(y) < frame.height() && usize::from(x) < frame.width() =>
+            {
+                let x = usize::from(x);
+                if x >= frame.width() * 3 / 4 {
+                    if !sel.anchored() {
+                        return Some(Change::None);
+                    }
+                    let range = sel.range();
+                    let mut start = reader.position();
+                    let end = start.byte_offset.checked_add(range.end as u64);
+                    start.byte_offset += range.start as u64;
+                    let result =
+                        mark(reader, start, end).and_then(|m| self.saved.as_mut()?.add(m).ok());
+                    if result.is_none() {
+                        self.message = Some("Cannot save. Check for duplicates or a full list.");
+                        return Some(Change::Redraw);
+                    }
+                    self.refresh(screen);
+                } else if x >= frame.width() / 4 {
+                    return Some(Change::None);
+                }
+            }
+            _ => return Some(Change::None),
+        }
+        self.selection = None;
+        self.message = None;
+        Some(Change::Closed)
     }
 
     // A successful jump is reported separately so the session can acknowledge
@@ -159,6 +243,9 @@ impl Passages {
         screen: &mut ReaderScreen<'_>,
         frame: &Frame,
     ) -> Option<Change> {
+        if self.selection.is_some() {
+            return self.select(input, screen, frame);
+        }
         use Command::*;
         let Some(mut i) = self.focus else {
             if !matches!(

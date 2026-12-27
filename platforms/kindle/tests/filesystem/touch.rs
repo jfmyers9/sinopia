@@ -200,3 +200,194 @@ fn target_visible_rows_and_isolate_actions_and_tools_from_reading() {
         assert_eq!(FileHost::new(&state).load(first).unwrap(), None);
     }
 }
+
+fn paperwhite(dir: &Directory) -> (Library, Limits) {
+    let mut lib = dir.open();
+    lib.enable_touch_ui();
+    let limits = Limits {
+        format: sinopia_core::PixelFormat::Gray8,
+        frame_bytes: 1236 * 1648,
+        ..Limits::embedded()
+    };
+    (lib, limits)
+}
+
+#[test]
+fn contents_jumps_and_returns_save_only_displayed_anchors() {
+    use Event::{Command, Touch};
+    let dir = Directory::new();
+    fs::write(dir.0.join("a.epub"), EPUB).unwrap();
+    for fail_at in [4, 0] {
+        let (mut lib, limits) = paperwhite(&dir);
+        let trace = observe(&mut lib);
+        let id = lib.shelf().selected().unwrap().id.unwrap();
+        let mut panel = Panel {
+            fail_at,
+            ..Panel::default()
+        };
+        let result = lib.run_inputs(
+            PW5,
+            FONT,
+            &limits,
+            &mut panel,
+            [
+                Touch(Tap(600, 250)),
+                Touch(Tap(100, 1590)),
+                Touch(Tap(600, 824)),
+                Command(Back),
+            ],
+        );
+        let history = trace.borrow();
+        let causes = history.iter().map(|e| e.2).collect::<Vec<_>>();
+        let saved = FileHost::new(&dir.state()).load(id).unwrap();
+        if fail_at == 4 {
+            assert!(matches!(result, Err(Error::Display(_))));
+            assert_eq!(saved, None);
+            assert_eq!(causes, [Cause::Open, Cause::Hidden, Cause::Close]);
+        } else {
+            assert_eq!(result.unwrap(), Some(history[0].1));
+            assert_eq!(
+                causes,
+                [
+                    Cause::Open,
+                    Cause::Hidden,
+                    Cause::Jump,
+                    Cause::Shown,
+                    Cause::Jump,
+                    Cause::Close
+                ]
+            );
+            assert_eq!(history[2].1.chapter, Some(1));
+            assert_eq!(saved, Some(history[0].1));
+            assert!(panel.frames[1] == panel.frames[4]);
+        }
+    }
+}
+
+#[test]
+fn two_word_selection_survives_restart_and_does_not_count_as_a_turn() {
+    use Event::{Command, Touch};
+    let dir = Directory::new();
+    fs::write(dir.0.join("a.epub"), EPUB).unwrap();
+    let (mut lib, limits) = paperwhite(&dir);
+    let trace = observe(&mut lib);
+    let id = lib.shelf().selected().unwrap().id.unwrap();
+    let mut panel = Panel::default();
+    let open = Touch(Tap(610, 600));
+    lib.run_inputs(
+        PW5,
+        FONT,
+        &limits,
+        &mut panel,
+        [
+            open,
+            Touch(Tap(1020, 1590)),
+            Touch(Tap(502, 151)),
+            Touch(Tap(296, 151)),
+            Touch(Tap(1040, 1590)),
+            Command(Back),
+            Command(Back),
+        ],
+    )
+    .unwrap();
+    let marks = sinopia_device::annotations::Marks::load(&dir.state(), id).unwrap();
+    let m = &marks.entries()[0];
+    assert!(m.end.unwrap() > m.start.byte_offset);
+    assert!(
+        m.excerpt.contains("morning") && m.excerpt.contains(' '),
+        "{}",
+        m.excerpt
+    );
+    assert_eq!(
+        trace.borrow().iter().map(|e| e.2).collect::<Vec<_>>(),
+        [
+            Cause::Open,
+            Cause::Hidden,
+            Cause::Shown,
+            Cause::Hidden,
+            Cause::Close
+        ]
+    );
+    assert_eq!(FileHost::new(&dir.state()).load(id).unwrap(), None);
+    assert!(panel.frames[1] != panel.frames[5]);
+    let mut reopened = Panel::default();
+    paperwhite(&dir)
+        .0
+        .run_inputs(PW5, FONT, &limits, &mut reopened, [open])
+        .unwrap();
+    assert!(reopened.frames[1] == panel.frames[5]);
+}
+
+#[test]
+fn library_turn_grid_home_and_reversed_taps_keep_the_right_book() {
+    use Event::{Command, Touch};
+    let dir = Directory::new();
+    fs::write(dir.0.join("a.epub"), EPUB).unwrap();
+    assert!(std::process::Command::new("python3").current_dir(&dir.0).args(["-c",r#"
+import zipfile
+with zipfile.ZipFile("a.epub") as src:
+    for i in range(7):
+        with zipfile.ZipFile(f"book{i}.epub","w") as dst:
+            for entry in src.infolist():
+                dst.writestr(entry.filename,src.read(entry).replace(b"The Tide Clock",f"Clock {i}".encode()))
+"#]).status().unwrap().success());
+    let (mut lib, limits) = paperwhite(&dir);
+    let id = lib.shelf().selected().unwrap().id.unwrap();
+    let mut panel = Panel::default();
+    let back = Command(Back);
+    let settings = Touch(Tap(1070, 1567));
+    let home = Touch(Tap(155, 1567));
+    let open = Touch(Tap(600, 250));
+    lib.run_inputs(
+        PW5,
+        FONT,
+        &limits,
+        &mut panel,
+        [
+            Touch(Tap(458, 1567)),
+            Touch(Tap(851, 232)),
+            Touch(Swipe(Direction::Left)),
+            home,
+            settings,
+            Touch(Tap(800, 419)),
+            home,
+            open,
+            Touch(Tap(126, 800)),
+            back,
+            back,
+        ],
+    )
+    .unwrap();
+    assert!(panel.frames[0] == panel.frames[4]);
+    assert!(panel.frames[1] != panel.frames[2] && panel.frames[2] != panel.frames[3]);
+    assert_eq!(lib.shelf().selected().unwrap().id, Some(id));
+    assert_eq!(
+        FileHost::new(&dir.state())
+            .load(id)
+            .unwrap()
+            .unwrap()
+            .chapter,
+        Some(1)
+    );
+    let mut reopened = Panel::default();
+    paperwhite(&dir)
+        .0
+        .run_inputs(
+            PW5,
+            FONT,
+            &limits,
+            &mut reopened,
+            [open, Touch(Tap(1137, 800))],
+        )
+        .unwrap();
+    assert!(panel.frames[10] == reopened.frames[0]);
+    assert!(panel.frames[9] == reopened.frames[1]);
+    assert_eq!(
+        FileHost::new(&dir.state())
+            .load(id)
+            .unwrap()
+            .unwrap()
+            .chapter,
+        Some(0)
+    );
+}

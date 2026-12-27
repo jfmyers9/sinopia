@@ -5,6 +5,36 @@ The [build and staging guide](device/README.md) also covers an external
 foreground launcher on PW5 and PW6.
 The normal adapter and offline verifier require no device.
 
+## Touch interface
+
+Both native launchers use the portrait [touch controls](device/PW5.md#read-and-exit).
+Preview the same UI in the desktop simulator with a disposable card.
+
+```sh
+SINOPIA_TOUCH_UI=1 cargo run --locked -p sinopia --no-default-features --features window --example simulator -- --device pw5 --root target/pw5-touch-demo --book examples/the-tide-clock.epub
+```
+
+Add `--script 'tap:600,250 tap:100,1590 back back back' --frames target/pw5-touch-frames`
+to capture Home, reading, Contents and the return path in a new directory.
+The original button fixtures keep the compact shelf and full-page geometry.
+Only the native ARM host supplies clock and battery labels when available.
+
+The shared session still owns visibility, navigation and progress writes.
+The toolbar reserves 120 pixels during pagination. Chapter totals use at
+most the first 64 pages of lookahead. The Home percentage cache is only
+shown when both book ID and saved anchor match. The reader never restores
+from that cache. Touch preferences use a separate small FAT record.
+
+A shelf window retains at most five 336 × 480 Gray8 thumbnails (806,400
+bytes). The synchronous window load tries one copy of each book, one
+image at a time. The shared desktop decoder accepts up to 2 MiB encoded
+and 3,145,728 pixels here, or up to 12 MiB of decoded output plus codec
+scratch. Rejected images use a typeset jacket. Returning Home replays
+the directory prefix at most once without decoding intermediate books.
+Input resumes after presentation. Activity scans at most 32 entries per
+tap. Leave the tab to cancel. The calendar reads at most 31 daily slots
+per month and uses the same UTC log as X4.
+
 ## Host verification
 
 Run from the repository root with the locked dependencies available locally.

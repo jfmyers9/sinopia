@@ -63,9 +63,16 @@ impl Startup<'_> {
         let saved = library.host.load(id)?;
         let size = library.host.load_size(id)?.unwrap_or(self.default_size);
         let settings = typography::load(library.tools.root(), id, size);
-        Ok(core::iter::once(first)
-            .chain(copies)
-            .find_map(|book| self.restore(Rc::new(book), frame, settings, saved).ok()))
+        Ok(core::iter::once(first).chain(copies).find_map(|book| {
+            self.restore(
+                Rc::new(book),
+                frame,
+                settings,
+                saved,
+                library.ui.as_ref().map_or(0, |ui| ui.prefs.inset()),
+            )
+            .ok()
+        }))
     }
 
     fn restore<'a>(
@@ -74,10 +81,11 @@ impl Startup<'_> {
         frame: &Frame,
         settings: TypeSettings,
         saved: Option<ReadingPosition>,
+        inset: u16,
     ) -> Result<ReaderScreen<'a>, EpubError> {
         let open = |index| {
             self.fonts
-                .open(&book, index, frame, settings, self.default_size)
+                .open_with_inset(&book, index, frame, settings, self.default_size, inset)
         };
         // Do not decode unrelated chapters on resume. A stale byte falls
         // back to the beginning, but a decode error rejects this copy.

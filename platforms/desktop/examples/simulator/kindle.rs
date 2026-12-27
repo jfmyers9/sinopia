@@ -86,7 +86,9 @@ fn open(
         Some(path) => Library::open_book(&books, &state, path)?,
         None => Library::open(&books, &state)?,
     };
-    if cfg!(feature = "networking") {
+    if std::env::var_os("SINOPIA_TOUCH_UI").is_some() {
+        library.enable_touch_ui();
+    } else if cfg!(feature = "networking") {
         library.set_shelf_hints(&sinopia_kindle::filesystem::ShelfHints {
             shortcut: "C BookOrbit",
             navigation: "Tap to open  ·  Hold for actions  ·  Swipe to move",

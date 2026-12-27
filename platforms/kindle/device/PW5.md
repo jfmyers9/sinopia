@@ -10,7 +10,7 @@ and UI restart still need verification on your firmware.
 ## Copy and check
 
 1. Close KOReader. Keep a backup and make sure you can restart the Kindle.
-   Unzip **Sinopia-PW5.zip** on the computer. If you already have
+   Unzip the Sinopia PW5 archive on the computer. If you already have
    `extensions/sinopia` or either Sinopia scriptlet, preserve them before
    proceeding. Never replace the whole Kindle `documents` or `extensions`
    directory.
@@ -31,11 +31,24 @@ and UI restart still need verification on your firmware.
 
 ## Read and exit
 
-Tap **The Tide Clock**. Tap the right or left third to turn. Tap the
-center for type settings, top center for reading tools or bottom center
-for the shelf. Swipe up on a page for bookmarks. Hold a shelf row for
-actions. For more controls see the [reader guide](https://github.com/jfmyers9/sinopia/blob/main/platforms/kindle/README.md).
+Tap **Open book** on Home to try *The Tide Clock*. Use **Library** for
+covers or a list. Swipe for another page of books. Hold a book or tap its
+three dots for actions. **Activity** shows saved totals and a UTC calendar.
+In **Settings** you can reverse edge taps, make either edge go forward,
+justify text, hide the toolbar or change the library view.
 
+* Tap either side to turn, the center for typography or the top center for
+  tools. Hold a word for lookup. Tap bottom center above the toolbar to
+  return to the shelf.
+* Tap **Contents** or the chapter name to jump. A downward swipe starting
+  away from the top edge also opens Contents. The page count is for the
+  current chapter and the percentage is for the book.
+* Tap **Highlight**, tap the first and last words on the page, then **Save**.
+  Tap **Saved** or swipe up to add a bookmark or revisit a passage. Hold a
+  saved entry for removal. Use **Aa** to preview and apply changes to size,
+  face, margins and line spacing.
+
+Tap **Exit** from a shelf screen to close Sinopia.
 **Swipe down from the top edge** to go back. Start in the top tenth
 and swipe past the middle. Repeat to close panels, return to the shelf
 and exit. The launcher requests a Kindle UI restart on exit. Wait for

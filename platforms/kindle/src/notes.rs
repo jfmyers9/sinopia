@@ -15,6 +15,7 @@ use sinopia_reader::{
 pub(crate) struct Navigation {
     panel: Option<Panel>,
     trail: History,
+    pub toc: sinopia_core::toc::TocOverlay,
 }
 
 impl Navigation {
@@ -24,6 +25,9 @@ impl Navigation {
         frame: &mut Frame,
         font: &[u8],
     ) -> Result<bool, TextError> {
+        if self.toc.draw(screen.reader(), frame, font)? {
+            return Ok(true);
+        }
         let Some(panel) = &mut self.panel else {
             return Ok(false);
         };
@@ -64,7 +68,32 @@ impl Navigation {
         }
     }
 
-    pub fn input(&mut self, event: Event, screen: &mut ReaderScreen<'_>) -> Option<Change> {
+    pub fn input(
+        &mut self,
+        event: Event,
+        screen: &mut ReaderScreen<'_>,
+        frame: &Frame,
+    ) -> Option<Change> {
+        if self.toc.is_open() {
+            use sinopia_core::toc::TocAction;
+            let cmd = match event {
+                Event::Command(key) => Some(key),
+                Event::Touch(g) => self.toc.touch_command(frame, g),
+                _ => None,
+            };
+            return Some(match cmd.and_then(|key| self.toc.command(key, frame)) {
+                Some(TocAction::Jump(index)) => {
+                    let from = screen.anchor();
+                    if screen.jump_to_chapter(index).unwrap_or(false) {
+                        self.trail.record(from, screen.anchor());
+                    }
+                    Change::Closed
+                }
+                Some(TocAction::Closed) => Change::Closed,
+                Some(TocAction::Redraw) => Change::Redraw,
+                _ => Change::None,
+            });
+        }
         let panel = self.panel.as_mut()?;
         let reader = screen.reader();
         let action = match event {
