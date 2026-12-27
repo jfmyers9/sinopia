@@ -182,6 +182,36 @@ width and bar visibility are saved in `appearance-v1` in the settings
 directory. Fixed panel previews and exported images keep their original
 geometry and grayscale values. Use `--card cover` for calibration.
 
+### Mac reading settings and accessibility
+
+Open **Sinopia → Settings…** with **⌘,**. The app keeps private copies of
+installed files in its settings folder. You can disable an item, then
+select its **(off)** entry and enable it again. The originals stay unchanged.
+
+- **Fonts** · Choose **Install…** and select a TTF or OTF file. In a book,
+  press **A** to choose the new face in Aa. Quit and reopen Sinopia to
+  release a disabled font that is still in use.
+- **Dictionaries** · Choose **Install…** and select a StarDict `.ifo`
+  beside its matching `.idx` and uncompressed `.dict`. Press **D** in a
+  book to look up a word. Press **D** again to switch sources. See the
+  [dictionary guide](docs/dictionaries.md#desktop-configuration) for limits.
+- **Reopen the last book at launch** · Turn this on and quit with a book
+  open. Sinopia verifies the edition and loads your latest saved position.
+  Returning to the shelf or Welcome clears the target. Turning the option
+  off removes the `reopen-v1` record. It is off by default.
+
+A file opened from Finder takes priority. If the remembered file is
+missing, unreadable, replaced or a text file over 16 MiB, the app stays
+on your library or Welcome. You can still open a larger text file directly.
+
+With VoiceOver, interact with the Library group and press a book button
+with **VO-Space**. The reading group contains the visible text in page
+order. The selected paragraph contains the current reading position.
+Use **Previous page** and **Next page** in the VoiceOver Actions menu
+(**VO-Command-Space**) on the shelf or in a book. Text across a page
+break is exposed one page at a time. Custom overlays such as the
+notebook and lookup do not yet expose their contents this way.
+
 ### Command-line installation
 
 With Rust installed, install Sinopia 0.1.0 from crates.io and open an EPUB.

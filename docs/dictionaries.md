@@ -78,8 +78,20 @@ a selection or **Back to book** to return to the same passage.
 
 ## Desktop configuration
 
-Set `SINOPIA_DICTIONARIES` before launching. List the `.ifo` paths in
-search order, separated by `:` on macOS and Linux or `;` on Windows. Each
+On macOS, choose **Sinopia → Settings… → Dictionaries → Install…**.
+Select a StarDict `.ifo` with matching `.idx` and uncompressed `.dict`
+files in the same folder. Use a unique filename stem for each dictionary.
+Sinopia validates a private copy and shows the filename in Settings.
+Disable or enable a copy there. Changes take effect the next time you
+open lookup. Managed dictionaries are searched by filename after
+any sources configured at launch, up to eight active sources in total.
+The Mac installer accepts up to 128 MiB of data per `.dict` file.
+The app keeps at most 16 installed dictionaries and 512 MiB including
+disabled copies.
+
+For command-line configuration, set `SINOPIA_DICTIONARIES` before launching.
+List the `.ifo` paths in search order, separated by `:` on macOS and Linux
+or `;` on Windows. Each
 path can contain spaces. Sinopia searches the first eight distinct,
 nonempty paths. If the list is unset or contains only empty paths,
 `SINOPIA_DICTIONARY` supplies a single `.ifo` path.

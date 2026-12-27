@@ -82,6 +82,35 @@ reflow. Progress reads chapter metadata and the visible range without
 indexing more text. Opening a settings or file sheet pauses reading until
 both the sheet and any window occlusion have ended.
 
+The optional `reopen-v1` record holds a local path and book ID within
+8 KiB. The host waits for initial Finder delivery before consulting it.
+An explicit open wins. Restoration checks the edition on the opened file
+before reading progress or initializing a cache. Automatic TXT reads stop
+at 16 MiB. A failed restore leaves the library or Welcome available.
+
+Settings runs one resource job at a time. It copies into a staging
+directory under `resources-v1`, verifies the copy and renames the
+directory to publish it. Enable and Disable rename complete sets.
+The picker can be cancelled before the job starts. A job runs to
+completion while the event loop stays responsive. Each inventory pass
+checks up to 128 entries per kind. The active limits are 32 managed
+fonts and eight dictionaries including launch settings. Including
+disabled copies, the limits are 64 fonts or 256 MiB and 16 dictionaries
+or 512 MiB. Validation loads one font of up to 32 MiB or checks up to
+250,000 dictionary records with a 16 KiB sparse index budget, 8 KiB
+definition buffer and 256 MiB cumulative definition reads. The dictionary
+file limits are 8 KiB for metadata, 8 MiB for the index and 128 MiB for
+data. A reading session can borrow font bytes until it ends, so disabling
+a loaded face retires it on restart.
+
+After presentation the host exposes up to 1,024 visible items and 1 MiB
+of text through AppKit. It uses painted shelf targets and the reader’s
+visible line boxes, with at most one pass over visible lines per paragraph.
+There is no background pagination. A queued book action must still match
+the visible page, including paths and book IDs. The native probe in
+`platforms/desktop/macos/verify_accessibility.py` exercises the AppKit
+providers without changing the user’s VoiceOver settings.
+
 ## Application navigation
 
 After resolving a modal, the host passes the current surface and one
