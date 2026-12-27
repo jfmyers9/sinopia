@@ -90,6 +90,42 @@ fn legacy_backup_import_and_reviewed_deletion_preserve_private_material() {
 }
 
 #[test]
+fn exchange_settles_pending_note_before_changing_its_commit_witness() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let load = || Notebook::load(root, id()).unwrap();
+    load().add(entry(1)).unwrap();
+    let pending = root.join(format!("notebook-v1/{}.pending", id()));
+    let mut next = entry(2);
+    next.note = "keep privately".into();
+    let stage = || {
+        fs::write(
+            &pending,
+            record::encode(id(), &[entry(1).mark], std::slice::from_ref(&next)).unwrap(),
+        )
+        .unwrap()
+    };
+    stage();
+    drop(lock_for_exchange(root, id()).unwrap());
+    assert!(!pending.exists());
+    assert_eq!(load().entries(), &[entry(1)]);
+    stage();
+    let mut marks = Marks::load(root, id()).unwrap();
+    marks.replace_with([&entry(3).mark]).unwrap();
+    assert!(lock_for_exchange(root, id()).is_err());
+    assert!(pending.exists());
+    marks.replace_with([&entry(2).mark]).unwrap();
+    let lock = lock_for_exchange(root, id()).unwrap();
+    assert!(!pending.exists());
+    assert!(lock_for_exchange(root, id()).is_err());
+    marks.replace_with([&entry(3).mark]).unwrap();
+    drop(lock);
+    let saved = load();
+    assert_eq!(saved.entries()[0].note, "keep privately");
+    assert!(!saved.entries()[0].shared);
+}
+
+#[test]
 fn pending_replacement_uses_exchange_as_commit_point_and_rejects_a_third_state() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -267,3 +267,45 @@ fn shelf_can_exclude_a_title_before_publication_and_reject_a_damaged_save() {
     assert!(app.shelf.exchange.error.is_some());
     assert_eq!(fs::read(save).unwrap(), b"truncated");
 }
+
+#[cfg(unix)]
+#[test]
+fn replacement_card_at_the_same_path_does_not_inherit_deletions() {
+    let temp = LibraryDir::new();
+    let card = tempfile::tempdir().unwrap();
+    let root = card.path().join("Sinopia");
+    fs::create_dir(&root).unwrap();
+    fs::write(temp.books().join("clock.epub"), EPUB).unwrap();
+    let frame = Frame::new(320, 360, 115200).unwrap();
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app);
+    let id = app.catalog.selected().unwrap().id.unwrap();
+    let local = app.shelf.cache.progress.clone().unwrap();
+    Marks::load(&local, id).unwrap().add(bookmark(0)).unwrap();
+    app.shortcut(Shortcut::Devices, &frame);
+    app.shelf.exchange.picking = Some(Kind::X4);
+    app.review_reader(&root);
+    settle(&mut app);
+    let first = app.shelf.exchange.folder.as_ref().unwrap().clone();
+    first
+        .passages()
+        .unwrap()
+        .apply(passages::Choice::Export)
+        .unwrap();
+    Marks::load(&root, id)
+        .unwrap()
+        .replace_with(std::iter::empty())
+        .unwrap();
+    assert_eq!(first.passages().unwrap().deleted_on_reader, 1);
+    fs::rename(&root, card.path().join("old")).unwrap();
+    fs::create_dir(&root).unwrap();
+    assert!(first.check().is_err());
+    let mut second = first.clone();
+    second.device = Profile::inspect(&root).unwrap();
+    let review = second.passages().unwrap();
+    assert_eq!(review.deleted_on_reader, 0);
+    assert_eq!(review.to_reader, 1);
+    assert!(!review.can_apply(passages::Choice::Delete));
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+}

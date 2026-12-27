@@ -116,16 +116,12 @@ impl Folder {
     }
     fn passages(&self) -> io::Result<passages::Plan> {
         let b = self.book.as_ref().ok_or(io::ErrorKind::InvalidInput)?;
-        // Unrelated state folders must not inherit one another's deletions.
-        let id = sinopia_core::BookId::for_text(
-            self.device
-                .path
-                .to_str()
-                .ok_or(io::ErrorKind::InvalidInput)?,
-        );
+        // v1 recorded only a path. Keep it intact, but require a new
+        // confirmed exchange before inferring any deletions on this mount.
+        let id = self.device.agreement_id()?;
         let baseline = b
             .local
-            .join("reader-exchange-v1")
+            .join("reader-exchange-v2")
             .join(self.kind.key())
             .join(id.to_string());
         passages::Plan::preview(&b.local, &self.device.path, &baseline, b.id)
