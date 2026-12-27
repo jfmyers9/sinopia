@@ -42,18 +42,19 @@ fn advanced_layout_matches_x4_body_pixels() {
         select,
         select,
         select,
-        tap(240, 276),
-        tap(370, 256),
-        tap(240, 128),
-        tap(370, 112),
-        tap(108, 160),
-        tap(370, 208),
-        tap(108, 256),
-        tap(370, 304),
-        tap(370, 352),
-        tap(370, 400),
-        tap(370, 448),
-        tap(240, 496),
+        tap(388, 475), // Book settings
+        tap(380, 480), // Justify
+        tap(240, 608), // Advanced
+        tap(420, 128),
+        tap(240, 192),
+        tap(420, 256),
+        tap(240, 320),
+        tap(420, 384),
+        tap(420, 448),
+        tap(420, 512),
+        tap(420, 576),
+        tap(340, 748), // Done
+        tap(340, 748), // Apply
     ];
     for e in seq {
         assert!(!x4.step(&mut Offline, e, &mut Offline).unwrap());
