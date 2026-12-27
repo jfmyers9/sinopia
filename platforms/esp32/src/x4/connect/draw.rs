@@ -66,21 +66,48 @@ impl<'a> Page<'a> {
         self.center(240, 43, 36, "Tailscale approval")?;
         self.bar(24, 80, 432, 2);
         if let Some(token) = token {
-            self.center(240, 134, 24, "Open on another device")?;
-            self.outline(Rect(18, 186, 444, 210));
-            // At most five lines. ASCII was validated before any rendering.
-            let first = 291 - 16 * token.len().div_ceil(16);
-            self.center(240, first, 27, LOGIN)?;
+            use qrcodegen_no_heap::{QrCode, QrCodeEcc, Version};
+            // Up to 110 validated ASCII bytes. Two 212-byte buffers at
+            // version 6, with a quiet zone of at least four modules.
+            const MAX: Version = Version::new(6);
+            let mut tmp = [0; MAX.buffer_len()];
+            let mut out = [0; MAX.buffer_len()];
+            let link = format!("{LOGIN}{token}");
+            let code = QrCode::encode_text(
+                &link,
+                &mut tmp,
+                &mut out,
+                QrCodeEcc::Low,
+                Version::MIN,
+                MAX,
+                None,
+                true,
+            )
+            .map_err(|_| io::ErrorKind::InvalidInput)?;
+            let width = code.size() as usize;
+            let scale = 312 / (width + 8);
+            for y in 0..width {
+                for x in 0..width {
+                    if code.get_module(x as i32, y as i32) {
+                        self.bar(
+                            240 - width * scale / 2 + x * scale,
+                            247 - width * scale / 2 + y * scale,
+                            scale,
+                            scale,
+                        );
+                    }
+                }
+            }
+            // Preserve the complete link for readers without a camera.
+            self.center(240, 522, 26, LOGIN)?;
             for (row, chunk) in token.as_bytes().chunks(16).enumerate() {
                 self.center(
                     240,
-                    first + 32 * (row + 1),
+                    556 + 32 * row,
                     26,
                     core::str::from_utf8(chunk).expect("ASCII"),
                 )?;
             }
-            self.center(240, 560, 25, "Waiting for approval…")?;
-            self.center(240, 616, 22, "Keep this link private.")?;
         } else {
             self.center(240, 240, 28, "Cannot show approval link")?;
             self.center(240, 294, 23, "Cancel and try again.")?;

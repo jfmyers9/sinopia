@@ -516,6 +516,19 @@ fn private_login_is_complete_or_fails_closed_with_the_daily_cancel_target() {
     for token in ["example-A_b21", &"W".repeat(80)] {
         draw_login(&mut screen, &alloc::format!("{prefix}{token}")).unwrap();
         assert!(screen.pixels() != failure.pixels());
+        // Check the three outer finder corners and the quiet zone.
+        let first = (85..411)
+            .find_map(|y| {
+                (50..430)
+                    .find(|&x| screen.gray_at(x, y) == 0)
+                    .map(|x| (x, y))
+            })
+            .unwrap();
+        let (x, y) = first;
+        assert!(x >= 87 && y >= 94);
+        assert_eq!(screen.gray_at(479 - x, y), 0);
+        assert_eq!(screen.gray_at(x, 493 - y), 0);
+        assert!(screen.gray_at(x + 8, y + 8) > 0);
     }
     // Last glyph must remain visible at the bound.
     let mut other = frame();

@@ -1088,3 +1088,10 @@ implementations.
 The desktop profiles use the published [Waveshare ESP32-S3-ePaper-3.97 dimensions](https://www.waveshare.com/product/esp32-s3-epaper-3.97.htm)
 and reference [Paperwhite dimensions](https://github.com/dmellok/eink-screens).
 Treat these as simulator defaults until each adapter reports its actual panel.
+
+### X4 approval screen
+
+The ESP32 SD reader uses the optional no-std `qrcodegen-no-heap` encoder
+for validated Tailscale approval links. Version 6 bounds encoding at two
+212-byte work buffers. The panel adapter draws modules into the existing
+frame. No link is sent to a QR service, logged or saved.
