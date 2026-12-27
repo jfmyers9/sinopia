@@ -108,7 +108,7 @@ custom artwork, damaged records, cache changes and return to the saved page.
 The [USB test](../platforms/desktop/tests/usb_font.rs) sent a PNG through
 a private serial port, applied it on a virtual card and checked the packed
 image after a restart. Desktop tests also cover JPEG conversion.
-The full firmware at `240fcec` includes the touch retry fix. The 3,567,936-byte
+The full firmware at `7fec3d1` includes the touch retry fix. The 3,568,064-byte
 image passed the checksum, image hash, cover stack checks and offline CrossPoint
 restore rehearsal. Physical image quality, sleep latency, touch recovery and
 wake on this build remain [pending](x4-batch.md).
