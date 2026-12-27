@@ -98,11 +98,13 @@ pub(super) fn remember_review(
         && baseline.remember(Some(position), Some(remote)).is_ok()
         && let Ok(ledger) = Ledger::new(&snapshot.progress_dirs.current, origin, service, user)
         && let Ok(entries) = ledger.read()
-        && let Some(edit) = entries.into_iter().find(|e| e.book == book)
         && snapshot.unchanged()
     {
         // A verified manual resolution also supersedes a stale file stamp.
-        let _ = ledger.confirm(edit);
+        if let Some(edit) = entries.into_iter().find(|e| e.book == book) {
+            let _ = ledger.confirm(edit);
+        }
+        ledger.reviewed(book);
     }
 }
 
@@ -245,17 +247,60 @@ fn prepare_with(
     cancel: &Cancellation,
     sender: impl Sender,
 ) -> Result<Session, Failure> {
+    prepare_checked(account, path, dirs, book, (saved, None), cancel, sender)
+}
+
+pub(crate) fn prepare_pending(
+    account: &Account,
+    path: &Path,
+    dirs: &ProgressDirs,
+    edit: Edit,
+    cancel: &Cancellation,
+) -> Result<Session, Failure> {
+    prepare_checked(
+        account,
+        path,
+        dirs,
+        edit.book,
+        (Some(edit.at), Some(edit)),
+        cancel,
+        sender(account, cancel)?,
+    )
+}
+
+fn prepare_checked(
+    account: &Account,
+    path: &Path,
+    dirs: &ProgressDirs,
+    book: BookId,
+    (saved, pending): (Option<ReadingPosition>, Option<Edit>),
+    cancel: &Cancellation,
+    sender: impl Sender,
+) -> Result<Session, Failure> {
     cancel.check().map_err(|_| Unavailable)?;
     let snapshot = DesktopSnapshot::open_with(path, dirs.clone(), cancel.clone(), |_, _| Ok(saved))
         .map_err(|_| Unavailable)?;
     if snapshot.book != book || snapshot.expected_saved != saved || !snapshot.epub.unchanged() {
         return Err(Conflict);
     }
-    let baseline = Baseline::acquire(
+    let mut baseline = Baseline::acquire(
         &dirs.current,
         book,
         account.scope(book, &snapshot.local.document)?,
     )?;
+    let ledger = Ledger::for_account(&dirs.current, account)?;
+    if ledger.dismissed(book, saved)? {
+        return Err(Conflict);
+    }
+    if let Some(edit) = pending {
+        if Edition::from_stamp(&snapshot.epub.stamp) != edit.edition
+            || opening_save(dirs, book)? != saved
+            || crate::progress::recovery_pending(&dirs.current, book)
+        {
+            return Err(Conflict);
+        }
+        baseline.retry = Some((ledger, edit));
+    }
     let mut client = connect(sender, account, &snapshot, &baseline, cancel, true)?;
     let preview = pull(&mut client, &snapshot)?;
     let remote = preview.remote().map(copy_revision);
