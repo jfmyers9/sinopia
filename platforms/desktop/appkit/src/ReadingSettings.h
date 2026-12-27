@@ -45,6 +45,11 @@
         value:item.representedObject];
 }
 
+- (void)installPath:(NSString *)path dictionary:(BOOL)dictionary {
+    [self busy:YES message:@"Checking and installing…"];
+    [app emit:dictionary ? @"install-dictionary" : @"install-font" value:path];
+}
+
 - (void)install:(NSButton *)sender {
     BOOL dictionary = sender.tag == 1;
     NSOpenPanel *picker = [NSOpenPanel openPanel];
@@ -61,8 +66,7 @@
 #pragma clang diagnostic pop
     [picker beginSheetModalForWindow:self completionHandler:^(NSModalResponse response) {
         if (response != NSModalResponseOK || !picker.URL.fileURL || !picker.URL.path.length) return;
-        [self busy:YES message:@"Checking and installing…"];
-        [app emit:dictionary ? @"install-dictionary" : @"install-font" value:picker.URL.path];
+        [self installPath:picker.URL.path dictionary:dictionary];
     }];
 }
 
@@ -159,6 +163,7 @@
     [sheet build];
     [app emit:@"pause" value:@""];
     [app.window beginSheet:sheet completionHandler:^(NSModalResponse result) {
+        (void)result;
         [app emit:@"resume" value:@""];
     }];
     [app emit:@"settings-open" value:@""];

@@ -237,9 +237,16 @@ static void receive(const char *action, const char *value) {
         lastValue = @(value);
         return;
     }
+    static NSString *document;
     if (strcmp(action, "path") == 0) {
         if (NSDocumentController.sharedDocumentController.recentDocumentURLs.count) abort();
-        [@(value) writeToFile:@(getenv("RESULT")) atomically:YES
+        document = @(value);
+    }
+    if (strcmp(action, "launch-ready") == 0) {
+        if (!document && !getenv("EMPTY_LAUNCH")) abort();
+        checking = YES;
+        checkReaderControls();
+        [(document ?: @"ready") writeToFile:@(getenv("RESULT")) atomically:YES
                      encoding:NSUTF8StringEncoding error:nil];
         exit(0);
     }
@@ -254,9 +261,6 @@ int main(void) {
         TestDelegate *delegate = [TestDelegate new];
         NSApp.delegate = delegate;
         if (!sinopia_install(receive, false) || NSApp.delegate != delegate) return 1;
-        checking = YES;
-        checkReaderControls();
-        checking = NO;
         [NSApp run];
         return 1;
     }
@@ -290,6 +294,12 @@ def main():
                 detail = result.read_text() if result.exists() else "No callback"
                 raise RuntimeError(f"macOS failed to deliver the {suffix} path to the reader. {detail}")
             print(f"Received {suffix} on cold launch")
+        result = work / "empty.result"
+        subprocess.run(["open", "-n", "-g", "-W", "-a", bundle, "--env", f"RESULT={result}",
+                        "--env", "EMPTY_LAUNCH=1"], check=True, timeout=20)
+        if not result.exists() or result.read_text() != "ready":
+            raise RuntimeError("Expected launch-ready without a document.")
+        print("Settings controls and launch without a document passed")
 
 
 if __name__ == "__main__":

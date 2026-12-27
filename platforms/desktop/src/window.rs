@@ -1330,8 +1330,15 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                     return;
                 }
                 #[cfg(target_os = "macos")]
-                if let Some(mac) = &mut self.mac {
-                    mac.access.present(self.view, &self.frame);
+                if let Some(mac) = &mut self.mac
+                    && let Some(viewport) = screen.presented
+                {
+                    mac.access.present(
+                        self.view.accessible_page(&self.frame),
+                        viewport,
+                        screen.window.inner_size().width as usize,
+                        mac.prefs.footer,
+                    );
                 }
                 return;
             }

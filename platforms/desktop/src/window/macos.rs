@@ -27,7 +27,7 @@ pub(super) struct Mac {
     sources: Option<Sources>,
     addition: Option<Addition>,
     settings_task: Option<JoinHandle<settings::Snapshot>>,
-    pub access: super::accessibility::Page,
+    pub access: super::accessibility::Presentation,
     pub launch_pending: bool,
     pub quit_after_copy: bool,
 }
@@ -49,7 +49,7 @@ impl Mac {
             sources: None,
             addition: None,
             settings_task: None,
-            access: super::accessibility::Page::default(),
+            access: super::accessibility::Presentation::default(),
             launch_pending: true,
             quit_after_copy: false,
         })
@@ -356,7 +356,9 @@ impl App<'_> {
         } else if mac.sheet {
             return;
         } else if action.starts_with("ax-") {
-            mac.access.action(self.view, &self.frame, action, &value)
+            mac.access
+                .page
+                .action(self.view, &self.frame, action, &value)
         } else if action == "export-notebook" && self.view.notebook_open() {
             mac.native.export_notebook();
             return;

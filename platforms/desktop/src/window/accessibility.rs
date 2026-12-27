@@ -76,20 +76,6 @@ impl Page {
         page
     }
 
-    pub(super) fn present(&mut self, view: &dyn WindowView, frame: &Frame) {
-        let next = view.accessible_page(frame);
-        if *self != next {
-            sinopia_appkit::accessibility::update_with_frames(
-                next.context,
-                &next.heading,
-                &next.items,
-                next.selected,
-                &next.frames,
-            );
-            *self = next;
-        }
-    }
-
     pub(crate) fn action(
         &self,
         view: &mut dyn WindowView,
@@ -120,5 +106,44 @@ impl Page {
             }
             _ => Change::None,
         }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Presentation {
+    pub page: Page,
+    geometry: (usize, usize, usize, bool),
+}
+
+impl Presentation {
+    // The native page spans the content width. Rust centers narrower reading
+    // columns inside it. Keep local coordinates for stale action checks.
+    pub(super) fn present(
+        &mut self,
+        next: Page,
+        viewport: super::Viewport,
+        width: usize,
+        footer: bool,
+    ) {
+        let geometry = (viewport.left, viewport.w, width, footer);
+        if width == 0 || (self.page == next && self.geometry == geometry) {
+            return;
+        }
+        let mut frames = next.frames.clone();
+        if next.context == "reader" {
+            for rect in &mut frames {
+                rect[0] = (viewport.left as f64 + rect[0] * viewport.w as f64) / width as f64;
+                rect[2] *= viewport.w as f64 / width as f64;
+            }
+        }
+        sinopia_appkit::accessibility::update_with_frames(
+            next.context,
+            &next.heading,
+            &next.items,
+            next.selected,
+            &frames,
+        );
+        self.page = next;
+        self.geometry = geometry;
     }
 }

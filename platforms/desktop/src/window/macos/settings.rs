@@ -73,12 +73,23 @@ impl Mac {
             let settings = settings_dir();
             let dir = settings.as_deref();
             let enabled = value == "on";
-            match resume::set_enabled(dir,enabled).and_then(|()| {
-                if enabled { resume::record(dir,view.current_book()) } else {Ok(())}
-            }) {
-                Ok(())=>self.settings_ready(if enabled {"Quit with a book open to resume it next time. Opening a file directly takes priority."} else {"Sinopia will start without reopening a book."}),
-                Err(e)=>self.settings_ready(&format!("Couldn’t save the startup preference. {e}")),
-            }
+            let saved = resume::set_enabled(dir, enabled).and_then(|()| {
+                if enabled {
+                    resume::record(dir, view.current_book())?;
+                }
+                Ok(())
+            });
+            let message = match saved {
+                Ok(()) if enabled => {
+                    "Quit with a book open to resume it next time. Opening a file directly takes priority."
+                }
+                Ok(()) => "Sinopia will start without reopening a book.",
+                Err(e) => {
+                    self.settings_ready(&format!("Couldn’t save the startup preference. {e}"));
+                    return true;
+                }
+            };
+            self.settings_ready(message);
             return true;
         }
         let request = match action.split_once('-') {
@@ -139,6 +150,24 @@ impl Mac {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_refreshes_both_menus_after_a_copy_or_toggle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let font = dir.join("Sail.ttf");
+        std::fs::write(&font, sinopia_fonts::SANS).unwrap();
+        let installed =
+            snapshot(dir, Some((Kind::Font, "install", font.to_str().unwrap()))).unwrap();
+        assert!(installed.message.starts_with("Installed Sail."));
+        assert_eq!(installed.lists[0].1, ["Sail"]);
+        assert!(installed.lists[1].1.is_empty());
+        let off = snapshot(dir, Some((Kind::Font, "disable", "Sail"))).unwrap();
+        assert!(off.lists[0].1.is_empty());
+        assert_eq!(off.lists[0].2, ["Sail"]);
+        let on = snapshot(dir, Some((Kind::Font, "enable", "Sail"))).unwrap();
+        assert_eq!(on.lists, installed.lists);
+    }
+
     #[test]
     fn invalid_install_reports_error_and_refreshes_both_lists() {
         let dir = tempfile::tempdir().unwrap();
