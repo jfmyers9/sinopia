@@ -392,6 +392,8 @@ impl Typography {
     pub fn configure<'a>(&self, reader: TextReader<'a>) -> Result<TextReader<'a>> {
         let mut reader = reader.with_layout(self.layout)?;
         reader.set_justified(self.justify);
+        #[cfg(all(feature = "window", target_os = "macos"))]
+        reader.set_shaper(sinopia_appkit::shaping::shape);
         Ok(reader)
     }
 

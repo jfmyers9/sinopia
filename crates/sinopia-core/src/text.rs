@@ -10,6 +10,8 @@ mod jump;
 mod layout;
 mod pages;
 mod search;
+#[cfg(feature = "shaping")]
+mod shaping;
 use ab_glyph::{Font, FontRef, GlyphId, PxScaleFont, ScaleFont, point};
 use alloc::{borrow::Cow, boxed::Box, rc::Rc, vec::Vec};
 use core::{cell::OnceCell, fmt, ops::Range};
@@ -216,6 +218,8 @@ pub struct TextReader<'a> {
     page: usize,
     visible: Vec<Line>,
     justified: bool,
+    #[cfg(feature = "shaping")]
+    shaper: Option<shaping::Shaper>,
 }
 
 impl<'a> TextReader<'a> {
@@ -462,6 +466,8 @@ impl<'a> TextReader<'a> {
             page: 0,
             visible: Vec::new(),
             justified: false,
+            #[cfg(feature = "shaping")]
+            shaper: None,
         })
     }
 
@@ -489,6 +495,8 @@ impl<'a> TextReader<'a> {
             page: 0,
             visible: Vec::new(),
             justified: false,
+            #[cfg(feature = "shaping")]
+            shaper: None,
         };
         reader.layout(0);
         Ok(reader)
@@ -600,6 +608,10 @@ impl<'a> TextReader<'a> {
                 return Ok(false);
             }
             next.justified = self.justified;
+            #[cfg(feature = "shaping")]
+            {
+                next.shaper = self.shaper;
+            }
             *self = next;
             return Ok(true);
         }
@@ -924,6 +936,13 @@ impl<'a> TextReader<'a> {
         let text = self.source.text()[from..line.end].trim_end();
         let spans = self.source.spans();
         let place = self.placement(line, from, text, spans);
+        #[cfg(feature = "shaping")]
+        if let Some(at) = self
+            .shape_line(line, place, from, text, spans, false)
+            .hit(text, usize::from(x))
+        {
+            return Some(from - start + at);
+        }
         let x = usize::from(x).checked_sub(place.left)? as f32 + 0.5;
         if x >= self.metrics.line_width(line.blockquote) - f32::from(line.indent) {
             return None;
@@ -994,7 +1013,14 @@ impl<'a> TextReader<'a> {
                 }
             }
             let place = self.placement(line, start, text, spans);
-            if spans.is_empty()
+            #[cfg(feature = "shaping")]
+            let shaped = self.shape_line(line, place, start, text, spans, true);
+            #[cfg(feature = "shaping")]
+            let plain = !shaped.active();
+            #[cfg(not(feature = "shaping"))]
+            let plain = true;
+            if plain
+                && spans.is_empty()
                 && place.extra == 0.0
                 && !self.metrics.options.bold
                 && !self.metrics.options.hyphenate
@@ -1009,7 +1035,11 @@ impl<'a> TextReader<'a> {
                     start,
                     text,
                     spans,
+                    #[cfg(feature = "shaping")]
+                    &shaped,
                 );
+                #[cfg(feature = "shaping")]
+                shaped.paint(frame);
             }
             for word in ranges {
                 let relative = start - page_start;
@@ -1027,6 +1057,8 @@ impl<'a> TextReader<'a> {
                         spans,
                         from..to,
                     );
+                    #[cfg(feature = "shaping")]
+                    let xs = shaped.columns(text, from..to, xs);
                     let y = (top + font.height() as usize).min(frame.height() - 1);
                     for x in xs.start..xs.end.min(frame.width()) {
                         frame.set_gray(x, y, 0);
@@ -1064,17 +1096,19 @@ impl<'a> TextReader<'a> {
                 let place = self.placement(line, start, text, spans);
                 let top = self.metrics.top() + line.top;
                 let bottom = top + self.metrics.typeface(line.heading).height() as usize;
-                visit(
-                    self.metrics.highlight_columns(
-                        line.heading,
-                        place,
-                        start,
-                        text,
-                        spans,
-                        from..to,
-                    ),
-                    top..bottom,
+                let columns = self.metrics.highlight_columns(
+                    line.heading,
+                    place,
+                    start,
+                    text,
+                    spans,
+                    from..to,
                 );
+                #[cfg(feature = "shaping")]
+                let columns = self
+                    .shape_line(line, place, start, text, spans, false)
+                    .columns(text, from..to, columns);
+                visit(columns, top..bottom);
             }
             start = line.end;
         }
@@ -1615,6 +1649,7 @@ impl<'a> Metrics<'a> {
         base: usize,
         text: &str,
         spans: &[StyleSpan],
+        #[cfg(feature = "shaping")] shaped: &shaping::Shaped,
     ) {
         let mut pen = StyledPen::spaced(place.extra, self.options.hyphenate);
         let mut cursor = SpanCursor::new(spans, base);
@@ -1630,6 +1665,10 @@ impl<'a> Metrics<'a> {
             let Some((id, x)) = pen.advance(run, ch) else {
                 continue;
             };
+            #[cfg(feature = "shaping")]
+            if shaped.replaces(offset) {
+                continue;
+            }
             let x = match frame.format() {
                 PixelFormat::Gray8 => x,
                 PixelFormat::Mono1 => (x + 0.5f32.copysign(x)) as i32 as f32,
@@ -2008,6 +2047,8 @@ mod tests {
     mod options;
     mod publisher;
     mod search;
+    #[cfg(feature = "shaping")]
+    mod shaping;
     use super::*;
     const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
 
