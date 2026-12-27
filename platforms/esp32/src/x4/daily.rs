@@ -143,6 +143,7 @@ pub struct Reader<'a> {
     lookup: bool,
     overlay: Option<Overlay>,
     levels: (u8, u8),
+    last_brightness: u8,
     saved: (u8, u8),
     battery: Option<(u8, bool)>,
     battery_turns: u8,
@@ -155,6 +156,7 @@ pub struct Reader<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
     Home,
+    FrontlightOn,
     Settings,
     Sleep,
     Reader(Event),
@@ -210,6 +212,7 @@ impl<'a> Reader<'a> {
             options: device::Options::load(root),
             lookup: device::load_lookup(root),
             levels,
+            last_brightness: if levels.0 == 0 { 35 } else { levels.0 },
             saved: levels,
             battery,
             battery_turns: 0,
@@ -361,6 +364,37 @@ impl<'a> Reader<'a> {
             self.saved = self.levels;
         }
         Ok(())
+    }
+
+    fn change_light(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        (brightness, warmth): (u8, u8),
+    ) -> Result<bool> {
+        let applied = host.light(brightness, warmth).is_ok();
+        if applied {
+            self.levels = (brightness, warmth);
+            if brightness > 0 {
+                self.last_brightness = brightness;
+            }
+        }
+        match self.overlay.as_mut().map(|o| &mut o.view) {
+            Some(View::Light(settings, _)) => {
+                if applied {
+                    settings.set_levels(brightness, warmth);
+                } else {
+                    *settings = settings::Settings::new(self.levels.0, self.levels.1);
+                }
+            }
+            Some(View::Device(menu)) if applied => {
+                if !menu.update_frontlight(brightness) {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
+        self.redraw(panel)
     }
 
     fn open_setup(
@@ -810,11 +844,18 @@ impl<'a> Reader<'a> {
         use home::Action as H;
         use menu::Action as M;
         use settings::Action as L;
+        if input == Input::FrontlightOn {
+            return if self.levels.0 == 0 {
+                self.change_light(panel, host, (self.last_brightness, self.levels.1))
+            } else {
+                Ok(false)
+            };
+        }
         if matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Usb(_))) {
             match input {
                 Input::Home | Input::Sleep | Input::Reader(Event::Sleep) => self.abort_usb(host),
-                Input::Settings => return Ok(false),
                 Input::Reader(event) => return self.usb_input(panel, host, event),
+                _ => return Ok(false),
             }
         }
         #[cfg(feature = "catalog")]
@@ -945,6 +986,7 @@ impl<'a> Reader<'a> {
                     self.light_panel(panel, host)
                 };
             }
+            Input::FrontlightOn => unreachable!("handled before navigation"),
             Input::Reader(event) => event,
         };
         let event = match self.overlay.as_mut().map(|o| (&mut o.view, &o.frame)) {
@@ -1125,11 +1167,15 @@ impl<'a> Reader<'a> {
                     }
                     L::Close => return self.close(panel, host),
                     L::Light(level, warmth) => {
-                        if host.light(level, warmth).is_ok() {
-                            self.levels = (level, warmth);
+                        return self.change_light(panel, host, (level, warmth));
+                    }
+                    L::Toggle => {
+                        let level = if self.levels.0 == 0 {
+                            self.last_brightness
                         } else {
-                            *settings = settings::Settings::new(self.levels.0, self.levels.1);
-                        }
+                            0
+                        };
+                        return self.change_light(panel, host, (level, self.levels.1));
                     }
                     L::Redraw => {}
                 }

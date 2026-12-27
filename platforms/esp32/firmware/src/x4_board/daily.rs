@@ -139,13 +139,18 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
     keys.set_sleep(reader.sleep_minutes());
     panel.set_refresh(reader.refresh_pages());
     let mut keyboard = Keyboard::default();
-    let sample = |device: &mut Option<touch::Touch>| {
+    let mut home = input::HomeTap::default();
+    let mut sample = |device: &mut Option<touch::Touch>| {
         let (key, suppress) = keys.take(Pins::daily_levels);
         let gesture = touch::sample(device, suppress);
         if gesture.is_some() {
             keys.activity();
         }
-        key.or_else(|| gesture.map(Input::from_touch))
+        if suppress {
+            home = input::HomeTap::default();
+            return key;
+        }
+        home.sample(std::time::Instant::now(), gesture.map(Input::from_touch))
     };
     println!(
         "X4 daily ready touch={} light={} entries={} open_ms={}",
@@ -180,7 +185,8 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
             None if reader.loading() => Input::Reader(Event::Poll),
             None => continue,
         };
-        let step = keyboard.step(&mut reader, board, panel, action, sample)?;
+        let light_before = reader.levels();
+        let step = keyboard.step(&mut reader, board, panel, action, &mut sample)?;
         #[cfg(feature = "x4-connected")]
         if let Some(utc) = super::network::take_network_time() {
             if board
@@ -222,6 +228,7 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
                     Input::Reader(Event::Touch(_)) => "touch",
                     Input::Reader(_) => "poll",
                     Input::Home => "home",
+                    Input::FrontlightOn => "frontlight",
                     Input::Settings => "settings",
                     Input::Sleep => "sleep-blocked",
                 },
@@ -229,6 +236,8 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
             if !reader.usb_active() {
                 crate::memory::checkpoint("daily-input");
             }
+        } else if action == Input::FrontlightOn && reader.levels() != light_before {
+            report(&reader, "frontlight");
         }
     }
 }

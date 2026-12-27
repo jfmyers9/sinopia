@@ -123,6 +123,16 @@ class VerifyTrace(unittest.TestCase):
             with self.assertRaises(TraceError):
                 analyze([*sequence(2), *records])
 
+    def test_frontlight_shortcut_without_refresh_preserves_passage_and_checkpoint(self):
+        records = [line.replace("30, 50", "0, 50") for line in sequence(2)]
+        shortcut = report("frontlight", 2)
+        result = analyze([*records, shortcut, *cycle(2, 3)], presses=2, wakes=1)
+        self.assertEqual(result["consecutive_button_turns"], 2)
+        self.assertEqual(result["light"]["lit_resumes"], 1)
+        for invalid in (report("frontlight", 3), shortcut.replace("(30, 50)", "(30, 60)")):
+            with self.assertRaisesRegex(TraceError, "frontlight shortcut"):
+                analyze([*records, invalid, *cycle(2, 3)])
+
     def test_fifty_turns_with_ten_sleep_cycles(self):
         result = analyze([*turns(50), *resume(50) * 10], presses=50, min_streak=50, wakes=10)
         self.assertEqual(result["power_resumes"], 10)
