@@ -1,0 +1,142 @@
+use super::*;
+use crate::library::tests::{EPUB, TEXT};
+
+fn epub_id() -> BookId {
+    Publication::open(EPUB).unwrap().book_id()
+}
+
+#[test]
+fn keeps_the_original_and_reuses_existing_or_renamed_copies_of_either_format() {
+    for (name, bytes, id) in [
+        ("Marée.EPUB", EPUB, epub_id()),
+        (
+            "日記.txt",
+            TEXT,
+            BookId::for_text(str::from_utf8(TEXT).unwrap()),
+        ),
+    ] {
+        let downloads = tempfile::tempdir().unwrap();
+        let library = tempfile::tempdir().unwrap();
+        let root = library.path();
+        let source = downloads.path().join(name);
+        fs::write(&source, bytes).unwrap();
+        let saved = copy_book(&source, id, root).unwrap();
+        assert_eq!(saved, root.join(name));
+        assert_eq!(fs::read(&saved).unwrap(), bytes);
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+        assert_eq!(copy_book(&saved, id, root).unwrap(), saved);
+        let renamed = root
+            .join("other")
+            .with_extension(source.extension().unwrap());
+        fs::rename(&saved, &renamed).unwrap();
+        assert_eq!(copy_book(&source, id, root).unwrap(), renamed);
+        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn never_replaces_an_unrelated_file_or_leaves_a_partial_copy() {
+    let downloads = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let source = downloads.path().join("Diary.txt");
+    let id = BookId::for_text("my day");
+    fs::write(&source, "my day").unwrap();
+    let root = library.path();
+    let other = root.join("Diary.txt");
+    fs::write(&other, "my dog").unwrap();
+    let saved = copy_book(&source, id, root).unwrap();
+    assert_eq!(fs::read_to_string(&saved).unwrap(), "my day");
+    assert_eq!(fs::read_to_string(&other).unwrap(), "my dog");
+    fs::write(&saved, "my cat").unwrap();
+    assert!(copy_book(&source, id, root).is_err());
+    assert_eq!(fs::read_to_string(&saved).unwrap(), "my cat");
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
+
+#[test]
+fn rejects_replaced_or_invalid_downloads_and_distinct_archives_with_the_same_key() {
+    let downloads = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let root = library.path();
+    let source = downloads.path().join("Story.epub");
+    fs::write(&source, b"not a zip").unwrap();
+    assert!(copy_book(&source, epub_id(), root).is_err());
+    fs::write(&source, EPUB).unwrap();
+    assert!(copy_book(&source, BookId::for_text("other"), root).is_err());
+    let text = downloads.path().join("Story.txt");
+    fs::write(&text, [255]).unwrap();
+    assert!(copy_book(&text, BookId::for_text("other"), root).is_err());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+
+    let mut other = EPUB.to_vec();
+    let end = other.len();
+    other[end - 2] = 1;
+    other.push(b'x'); // Change only the ZIP comment.
+    assert_eq!(
+        Publication::open(other.as_slice()).unwrap().book_id(),
+        epub_id()
+    );
+    let existing = root.join("KOReader.epub");
+    fs::write(&existing, &other).unwrap();
+    assert!(copy_book(&source, epub_id(), root).is_err());
+    assert_eq!(fs::read(existing).unwrap(), other);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_symlinked_sources_and_roots_and_never_overwrites_a_link() {
+    use std::os::unix::fs::symlink;
+    let downloads = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let root = library.path();
+    let source = downloads.path().join("Story.epub");
+    let link = downloads.path().join("link.epub");
+    let other = downloads.path().join("folder");
+    fs::write(&source, EPUB).unwrap();
+    symlink(&source, &link).unwrap();
+    symlink(root, &other).unwrap();
+    assert!(copy_book(&link, epub_id(), root).is_err());
+    assert!(copy_book(&source, epub_id(), &other).is_err());
+    symlink(&source, root.join("Story.epub")).unwrap();
+    let copy = copy_book(&source, epub_id(), root).unwrap();
+    assert!(copy.symlink_metadata().unwrap().is_file());
+    assert_eq!(fs::read_link(root.join("Story.epub")).unwrap(), source);
+}
+
+#[test]
+fn oversized_text_and_exhausted_metadata_budget_fail_before_large_allocations() {
+    let downloads = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let path = downloads.path().join("Large.txt");
+    File::create(&path).unwrap().set_len(MAX_BYTES + 1).unwrap();
+    // This thread's Rust heap only. Excludes fixture setup, stack and OS cache.
+    let usage = allocation_counter::measure(|| {
+        assert!(copy_book(&path, BookId::for_text(""), library.path()).is_err());
+    });
+    assert!(usage.bytes_max < 64 * 1024, "{usage:?}");
+    assert_eq!(fs::read_dir(library.path()).unwrap().count(), 0);
+    fs::write(&path, EPUB).unwrap();
+    let budget = Budget(Cell::new(Some(8)));
+    assert!(budget.epub(&open(&path).unwrap()).is_err());
+}
+
+#[test]
+fn ignores_hidden_duplicates_and_never_publishes_a_hidden_name() {
+    let library = tempfile::tempdir().unwrap();
+    let root = library.path();
+    let hidden = root.join(".hidden.txt");
+    fs::write(&hidden, "an essay").unwrap();
+    let id = BookId::for_text("an essay");
+    let saved = copy_book(&hidden, id, root).unwrap();
+    assert!(
+        !saved
+            .file_name()
+            .unwrap()
+            .as_encoded_bytes()
+            .starts_with(b".")
+    );
+    assert_eq!(fs::read_to_string(&saved).unwrap(), "an essay");
+    assert_eq!(copy_book(&hidden, id, root).unwrap(), saved);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
