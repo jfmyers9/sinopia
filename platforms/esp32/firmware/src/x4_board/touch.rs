@@ -21,6 +21,8 @@ const CLEAR: [u8; 3] = [0x81, 0x4e, 0];
 pub(super) struct Touch {
     bus: Hardware,
     contact: Contact,
+    failures: u8,
+    retry_at: u64,
 }
 
 /// Call once after a synchronous presentation, including boot and wake.
@@ -35,16 +37,36 @@ pub(super) fn after_refresh(touch: &mut Option<Touch>) {
 /// begun during suspension must not turn a page on release after wake.
 pub(super) fn sample(touch: &mut Option<Touch>, suppress: bool) -> Option<Event> {
     let device = touch.as_mut()?;
-    let result = if suppress {
+    // Keep the shared bus (including the gauge and clock) alive. Never
+    // sleep in the input loop or reset the controller during a transfer.
+    let recovering = device.failures != 0;
+    let result = if recovering {
+        if device.bus.now_ms() < device.retry_at {
+            return None;
+        }
+        device.recover().map(|()| None)
+    } else if suppress {
         device.discard_report().map(|()| None)
     } else {
         device.poll()
     };
     match result {
-        Ok(event) => event,
+        Ok(event) => {
+            if recovering {
+                println!("X4 touch recovered after {} failures", device.failures);
+                device.failures = 0;
+            }
+            event
+        }
         Err(error) => {
-            println!("X4 touch disabled, using keys: {error}");
-            *touch = None;
+            // Only the first error is logged. A persistently disconnected
+            // controller eventually costs one ID read every two seconds.
+            if !recovering {
+                println!("X4 touch retry, using keys: {error}");
+            }
+            let delay_ms = (20_u64 << device.failures.min(7)).min(2000);
+            device.retry_at = device.bus.now_ms().saturating_add(delay_ms);
+            device.failures = device.failures.saturating_add(1);
             None
         }
     }
@@ -101,6 +123,8 @@ impl Touch {
                     return Ok(Self {
                         bus,
                         contact: Contact::Idle,
+                        failures: 0,
+                        retry_at: 0,
                     });
                 }
                 bus.detach()?;
@@ -112,24 +136,37 @@ impl Touch {
         ))
     }
 
-    /// At most one status byte, one eight-byte point and one clear. A failed
-    /// transfer invalidates the contact, even if the caller continues polling.
-    pub(super) fn poll(&mut self) -> io::Result<Option<Event>> {
-        self.read_report()
-            .inspect_err(|_| self.contact = Contact::Blocked)
+    fn recover(&mut self) -> io::Result<()> {
+        // Never acknowledge a register on an unidentified peripheral.
+        let mut id = [0; 3];
+        self.bus.read(PRODUCT, &mut id)?;
+        if &id != b"911" {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        self.discard_report()
+    }
+
+    fn status(&mut self) -> io::Result<u8> {
+        let mut status = [0];
+        self.bus.read(STATUS, &mut status).inspect_err(|_| {
+            // An idle timeout followed by a quiet recovery should not
+            // swallow the first tap. An existing contact must still lift.
+            if !matches!(self.contact, Contact::Idle) {
+                self.contact = Contact::Blocked;
+            }
+        })?;
+        Ok(status[0])
     }
 
     /// One status read and at most one clear. Stale coordinates are irrelevant.
     fn discard_report(&mut self) -> io::Result<()> {
-        let mut status = [0];
-        self.bus.read(STATUS, &mut status)?;
-        if status[0] & 0x80 != 0 {
+        let status = self.status()?;
+        if status & 0x80 != 0 {
+            self.contact = Contact::Blocked;
             self.bus.write(&CLEAR)?;
-            self.contact = if status[0] == 0x80 {
-                Contact::Idle
-            } else {
-                Contact::Blocked
-            };
+            if status == 0x80 {
+                self.contact = Contact::Idle;
+            }
         } else if !matches!(self.contact, Contact::Idle) {
             // No new data is not a release. A finger or Home press from
             // the previous screen must still lift before input resumes.
@@ -138,9 +175,10 @@ impl Touch {
         Ok(())
     }
 
-    fn read_report(&mut self) -> io::Result<Option<Event>> {
+    /// At most one status byte, one eight-byte point and one clear.
+    pub(super) fn poll(&mut self) -> io::Result<Option<Event>> {
         let mut report = [0; 10];
-        self.bus.read(STATUS, &mut report[..1])?;
+        report[0] = self.status()?;
         if report[0] & 0x80 == 0 {
             return Ok(None);
         }
@@ -156,8 +194,8 @@ impl Touch {
         // Clear even a damaged point. Do not deliver any gesture, including
         // release or Home, until the controller acknowledges the clear.
         let clear = self.bus.write(&CLEAR);
-        read?;
-        clear?;
+        read.and(clear)
+            .inspect_err(|_| self.contact = Contact::Blocked)?;
         // QY DTM2 wire order already matches portrait (x, y). Contact
         // checks the raw coordinates before classifying the release.
         Ok(self.contact.report(&report, now))
