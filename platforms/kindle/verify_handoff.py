@@ -20,6 +20,13 @@ from x4_resume import PARAGRAPH, desktop, records as reader_records
 POSITION = Path(f"{ID}.position")
 SIZE = Path("sizes") / f"{ID}.txt"
 X4 = "x4-pro"
+# With zero paragraph gap, chapter 2 byte 406 sits on page 3 at these
+# sizes. The next turn reaches a different hand-checked word on each panel.
+# Profile, size, page before enlarging by 1 px, returned byte and text.
+HANDOFF = [
+    ("pw5", 67, 3, 543, "given Nell a key to every door"),
+    ("pw6", 66, 2, 581, "tower, including the little iron hatch"),
+]
 
 
 class PaperwhiteCase(unittest.TestCase):
@@ -54,21 +61,17 @@ class PaperwhiteCase(unittest.TestCase):
 
 class Handoff(PaperwhiteCase):
     def test_round_trip(self):
-        # Hand-checked first words after turning at 60 px on each panel.
-        for profile, page, offset, words in [
-            ("pw5", 3, 504, "taken charge of the town clock"),
-            ("pw6", 2, 510, "charge of the town clock"),
-        ]:
+        for profile, size, page, offset, words in HANDOFF:
             with self.subTest(profile=profile), TemporaryDirectory() as folder:
-                self.exercise(Path(folder), profile, page, offset, words)
+                self.exercise(Path(folder), profile, size, page, offset, words)
 
-    def exercise(self, root, profile, page, offset, words):
+    def exercise(self, root, profile, size, page, offset, words):
         x4, pw = root / X4, root / profile
         sd, state = x4 / "Sinopia", pw / "Sinopia"
         # Start with real turns on X4. The third reaches the paragraph
-        # beginning on page four at 28 px, with an older FAT backup.
-        replay(x4, X4, "select down down down down select right right right".split(), book=BOOK)
-        self.check_save(sd, PARAGRAPH, 28, 3)
+        # beginning on page four at 32 px, with an older FAT backup.
+        replay(x4, X4, ["select", *(["down"] * 8), "select", "right", "right", "right"], book=BOOK)
+        self.check_save(sd, PARAGRAPH, 32, 3)
         self.assertTrue(passage(PARAGRAPH).startswith("“I see,” he said. “We’ll need"))
         self.assertEqual((sd / POSITION).with_suffix(".bak").read_text(), "2:1:0")
         donor = records(sd)
@@ -77,7 +80,7 @@ class Handoff(PaperwhiteCase):
         # the Paperwhite its own legacy type size near a page boundary.
         replay(pw, profile, [], book=BOOK)
         (state / SIZE).parent.mkdir(exist_ok=True)
-        (state / SIZE).write_text("59")
+        (state / SIZE).write_text(str(size - 1))
         self.assertEqual((x4 / "Books" / BOOK.name).read_bytes(), (pw / "Books" / BOOK.name).read_bytes())
         local = records(state)
         (state / POSITION).write_bytes(donor[POSITION])
@@ -87,9 +90,9 @@ class Handoff(PaperwhiteCase):
             pw, profile, "select menu right select swipe:left right".split(),
             frames=root / "pw-turn-failed", fail=6,
         )
-        self.assertTrue(opened.read_bytes() == desktop(profile, 59, page))
-        self.assertTrue(applied.read_bytes() == desktop(profile, 60, 3))
-        self.check_save(state, PARAGRAPH, 60, 0)
+        self.assertTrue(opened.read_bytes() == desktop(profile, size - 1, page))
+        self.assertTrue(applied.read_bytes() == desktop(profile, size, 3))
+        self.check_save(state, PARAGRAPH, size, 0)
         resumed = self.kindle(pw, profile, "select", [("Open", 406), ("Close", 406)])
         self.assertTrue(resumed == applied.read_bytes())
         self.assertEqual((state / POSITION).stat().st_mtime_ns, before)
@@ -98,15 +101,15 @@ class Handoff(PaperwhiteCase):
         turned = self.kindle(pw, profile, "select right",
                              [("Open", 406), ("Turn", offset), ("Close", offset)])
         returned = f"2:1:{offset}"
-        self.assertTrue(turned == desktop(profile, 60, 4))
+        self.assertTrue(turned == desktop(profile, size, 4))
         self.assertTrue(passage(returned).startswith(words))
-        self.check_save(state, returned, 60, 1)
+        self.check_save(state, returned, size, 1)
         saved = reader_records(state)
         _, cold, _, _ = replay(pw, profile, "select menu left select right".split(),
                                frames=root / "pw-reflow-failed", fail=5)
         self.assertTrue(cold.read_bytes() == turned)
         self.assertEqual(reader_records(state), saved)
-        self.check_save(state, returned, 60, 1)
+        self.check_save(state, returned, size, 1)
         self.assertEqual(records(sd), donor)
         pw_records = records(state)
 
@@ -117,17 +120,17 @@ class Handoff(PaperwhiteCase):
         pending = reader_records(sd)
         replay(x4, X4, [])
         self.assertEqual(reader_records(sd), pending)
-        self.check_save(sd, PARAGRAPH, 28, 3)
+        self.check_save(sd, PARAGRAPH, 32, 3)
         local = records(sd)
         local[POSITION] = local.pop(staged.relative_to(sd))
         staged.replace(sd / POSITION)
         self.assertEqual(records(sd), local)
         before = (sd / POSITION).stat().st_mtime_ns
 
-        # At 28 px all three offsets share a page. Shrinking to 27 px
+        # At 32 px all three offsets share a page. Shrinking to 31 px
         # sends 406 to page three but keeps the returned word on page four.
         opening, = replay(x4, X4, [], frames=root / "x4-before")
-        self.assertTrue(opening.read_bytes() == desktop(X4, 28, 4))
+        self.assertTrue(opening.read_bytes() == desktop(X4, 32, 4))
 
         # Open the daily reading menu and Typography, decrease Size, then
         # apply. The first queued turn is frame 6 and must fail before saving.
@@ -137,16 +140,16 @@ class Handoff(PaperwhiteCase):
             frames=root / "x4-turn-failed", fail=6,
         )
         # A daily override leaves the legacy profile and its settings intact.
-        self.check_save(sd, returned, 28, 3)
+        self.check_save(sd, returned, 32, 3)
         override = sd / "appearance" / f"{ID}.txt"
         saved = override.read_bytes()
         version, book, settings, _checksum = saved.decode().split()
         self.assertEqual((version, book), ("2", ID))
         # The size byte follows the 16 hex digits of the face ID.
-        self.assertEqual(int(settings[16:18], 16), 27)
+        self.assertEqual(int(settings[16:18], 16), 31)
         reboot, = replay(x4, daily, [], frames=root / "x4-restart")
         self.assertTrue(reboot.read_bytes() == moved.read_bytes(), "Daily restart changed the page")
-        self.check_save(sd, returned, 28, 3)
+        self.check_save(sd, returned, 32, 3)
         self.assertEqual(override.read_bytes(), saved)
         self.assertEqual((sd / POSITION).stat().st_mtime_ns, before)
         # Compare at matching geometry with the independent plain-profile
@@ -154,12 +157,12 @@ class Handoff(PaperwhiteCase):
         cold, _, _, plain = replay(x4, X4, ["select", "up", "select"],
                                    frames=root / "x4-after")
         self.assertTrue(cold.read_bytes() == opening.read_bytes())
-        self.assertTrue(plain.read_bytes() == desktop(X4, 27, 4))
+        self.assertTrue(plain.read_bytes() == desktop(X4, 31, 4))
         self.assertEqual(override.read_bytes(), saved)
         self.assertEqual((sd / POSITION).stat().st_mtime_ns, before)
-        self.check_save(sd, returned, 27, 3)
+        self.check_save(sd, returned, 31, 3)
         replay(x4, daily, ["right"])
-        self.check_save(sd, "2:2:0", 27, 4)
+        self.check_save(sd, "2:2:0", 31, 4)
         self.assertEqual((sd / POSITION).with_suffix(".bak").read_text(), returned)
         self.assertEqual(records(state), pw_records)
 
