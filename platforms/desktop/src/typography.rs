@@ -229,6 +229,8 @@ fn book_dir(dir: &Path, id: BookId) -> PathBuf {
 }
 
 pub struct Typography {
+    #[cfg(all(feature = "window", any(target_os = "macos", test)))]
+    resource_revision: Cell<u64>,
     directory: Option<PathBuf>,
     #[cfg(feature = "window")]
     default_size: u16,
@@ -263,6 +265,12 @@ impl Typography {
         let saved = directory.as_deref().and_then(read_settings);
         let (saved_style, saved_font) = saved.unzip();
         let mut paths = Vec::new();
+        #[cfg(all(feature = "window", any(target_os = "macos", test)))]
+        let resource_revision = crate::resources::revision();
+        #[cfg(all(feature = "window", any(target_os = "macos", test)))]
+        if let Some(dir) = &directory {
+            paths.extend(crate::resources::paths(dir, crate::resources::Kind::Font));
+        }
         if let Some(dir) = &directory
             && let Ok(entries) = fs::read_dir(dir.join("fonts"))
         {
@@ -351,6 +359,8 @@ impl Typography {
             .unwrap_or_default()
             .with_flags(&options);
         Ok(Self {
+            #[cfg(all(feature = "window", any(target_os = "macos", test)))]
+            resource_revision: Cell::new(resource_revision),
             directory,
             #[cfg(feature = "window")]
             defaults: Cell::new(defaults),
@@ -555,6 +565,11 @@ impl Typography {
         )
     }
 
+    #[cfg(all(feature = "window", any(target_os = "macos", test)))]
+    pub(crate) fn resource_dir(&self) -> Option<&Path> {
+        self.directory.as_deref()
+    }
+
     fn font_key(&self, index: usize) -> Option<&str> {
         BUILTINS
             .get(index)
@@ -575,6 +590,19 @@ impl Typography {
 
 impl TypeCatalog for Typography {
     fn font_count(&self) -> usize {
+        // The current page may still borrow an earlier font. Append each new
+        // path once and retire disabled files on the next launch.
+        #[cfg(all(feature = "window", any(target_os = "macos", test)))]
+        {
+            let revision = crate::resources::revision();
+            if self.resource_revision.replace(revision) != revision
+                && let Some(dir) = &self.directory
+            {
+                for path in crate::resources::paths(dir, crate::resources::Kind::Font) {
+                    self.book_font(&self.books, path);
+                }
+            }
+        }
         BUILTINS.len() + self.fonts().count()
     }
 
