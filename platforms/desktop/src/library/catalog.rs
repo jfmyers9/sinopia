@@ -1,3 +1,6 @@
+mod resume;
+#[cfg(test)]
+mod tests;
 use super::{
     collections::{Collection, Collections},
     marks::{self, Mark, Marks},
@@ -38,6 +41,9 @@ pub struct Catalog {
     folder: Folder,
     pub sources: Sources,
     recent: Recent,
+    progress: Option<(PathBuf, Option<PathBuf>)>,
+    lookup: Option<resume::Lookup>,
+    saved: Option<resume::Saved>,
     state: Option<PathBuf>,
     favourites: Marks,
     finished: Marks,
@@ -100,11 +106,21 @@ impl Catalog {
         });
         let mut folder = Folder::new(root.clone());
         folder.configure(sources.folders.clone(), sources.recursive);
+        let recent = Recent::load(state.clone());
+        if let Some(error) = recent.history_error() {
+            message.get_or_insert_with(|| error.to_owned());
+        }
         Self {
             root,
             folder,
             sources,
-            recent: Recent::load(state.clone()),
+            recent,
+            #[cfg(not(test))]
+            progress: crate::progress::progress_dirs(),
+            #[cfg(test)]
+            progress: None,
+            lookup: None,
+            saved: None,
             state,
             favourites,
             finished,
@@ -238,14 +254,25 @@ impl Catalog {
     }
 
     pub fn is_recent(&self, book: &Book<PathBuf>) -> bool {
-        self.recent.rank(book).is_some()
+        self.recent.rank(book, self.hint(book)).is_some()
+    }
+
+    fn continue_rank(&self, book: &Book<PathBuf>) -> Option<usize> {
+        self.recent
+            .continue_rank(book, self.hint(book))
+            .or_else(|| {
+                self.saved
+                    .as_ref()?
+                    .contains(book)
+                    .then_some(usize::MAX - 1)
+            })
     }
 
     pub fn can_continue(&self, book: &Book<PathBuf>) -> bool {
         matches!(
             book.availability,
             Availability::Available | Availability::Unchecked
-        ) && self.is_recent(book)
+        ) && self.continue_rank(book).is_some()
             && !self.is_finished(book)
     }
 
@@ -402,7 +429,17 @@ impl Catalog {
     }
 
     pub fn refilter(&mut self) {
-        self.message = None;
+        if !self.continue_only {
+            self.lookup = None;
+        }
+        self.message = if self.continue_only {
+            self.saved
+                .as_ref()
+                .and_then(|s| s.warning)
+                .map(str::to_owned)
+        } else {
+            None
+        };
         self.moved = true;
         let wanted = self.return_focus.take().or_else(|| self.selection());
         if !self.filter_rows(wanted.as_ref(), 0) {
@@ -494,7 +531,7 @@ impl Catalog {
                     if self.is_finished(book) {
                         usize::MAX
                     } else {
-                        self.recent.rank(book).unwrap_or(usize::MAX)
+                        self.continue_rank(book).unwrap_or(usize::MAX)
                     },
                     book.title.to_lowercase(),
                 )
@@ -546,9 +583,50 @@ impl Catalog {
         focus.is_some()
     }
 
+    #[cfg(test)]
+    pub(super) fn set_progress_dir(&mut self, dir: PathBuf) {
+        self.progress = Some((dir, None));
+    }
+
+    pub fn pending_work(&self) -> bool {
+        self.lookup.as_ref().is_some_and(resume::Lookup::working)
+    }
+
+    fn check_saved(&mut self) -> bool {
+        let Some(dirs) = &self.progress else {
+            return false;
+        };
+        if !self.continue_only || self.saved.is_some() {
+            return false;
+        }
+        let was_working = self.pending_work();
+        let mut lookup = self.lookup.take().unwrap_or_default();
+        let changed = self.message.is_none();
+        self.message
+            .get_or_insert_with(|| resume::LOADING.to_owned());
+        let saved = match lookup.advance(self, dirs) {
+            Ok(None) => {
+                self.lookup = Some(lookup);
+                return changed || !was_working;
+            }
+            Ok(Some(saved)) => saved,
+            Err(warning) => resume::Saved {
+                warning: Some(warning),
+                ..Default::default()
+            },
+        };
+        if self.message.as_deref() == Some(resume::LOADING) {
+            self.message = saved.warning.map(str::to_owned);
+        }
+        self.saved = Some(saved);
+        let wanted = self.return_focus.take().or_else(|| self.selection());
+        self.reorder(wanted);
+        true
+    }
+
     pub fn advance(&mut self) -> bool {
         if !self.scanning {
-            return false;
+            return self.check_saved();
         }
         let selected = if self.moved { self.selection() } else { None };
         let seen = self.folder.preview().map_or(0, |p| p.len());
@@ -586,11 +664,16 @@ impl Catalog {
                         || self.collections.has_text(),
                 );
                 self.recent.commit_scan();
+                self.saved = None;
             }
             Err(error) => {
                 self.recent.cancel_scan();
                 eprintln!("sinopia: library scan failed: {error}");
-                self.message = Some("Scan failed. R to retry".into());
+                self.message = Some(if error.kind() == std::io::ErrorKind::QuotaExceeded {
+                    error.to_string()
+                } else {
+                    "Scan failed. R to retry".into()
+                });
             }
         }
         self.scanning = false;
@@ -599,6 +682,7 @@ impl Catalog {
     }
 
     pub fn rescan(&mut self) {
+        self.lookup = None;
         self.folder.cancel();
         self.recent.cancel_scan();
         self.ordered.truncate(self.folder.library().len());
@@ -639,6 +723,7 @@ impl Catalog {
     }
 
     pub fn opened(&mut self, path: &Path, id: BookId) {
+        self.lookup = None;
         self.return_focus = None;
         let text = path
             .extension()
