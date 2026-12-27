@@ -30,7 +30,7 @@ impl HomeTap {
             }
             (Some(first), Some(Input::Home)) if now.duration_since(first) <= Self::WINDOW => {
                 self.0 = None;
-                Some(Input::FrontlightOn)
+                Some(Input::ToggleFrontlight)
             }
             (Some(first), None) if now.duration_since(first) < Self::WINDOW => None,
             (Some(_), None | Some(Input::Home)) => {

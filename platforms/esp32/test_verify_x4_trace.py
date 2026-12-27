@@ -126,7 +126,11 @@ class VerifyTrace(unittest.TestCase):
     def test_frontlight_shortcut_without_refresh_preserves_passage_and_checkpoint(self):
         records = [line.replace("30, 50", "0, 50") for line in sequence(2)]
         shortcut = report("frontlight", 2)
-        result = analyze([*records, shortcut, *cycle(2, 3)], presses=2, wakes=1)
+        off = shortcut.replace("(30, 50)", "(0, 50)")
+        result = analyze([*records, shortcut, off, shortcut, *cycle(2, 3)], presses=2, wakes=1)
+        for invalid in (shortcut, off.replace("0, 50", "0, 51")):
+            with self.assertRaises(TraceError):
+                analyze([*records, shortcut, invalid, *cycle(2, 3)])
         self.assertEqual(result["consecutive_button_turns"], 2)
         self.assertEqual(result["light"]["lit_resumes"], 1)
         for invalid in (report("frontlight", 3), shortcut.replace("(30, 50)", "(30, 60)")):

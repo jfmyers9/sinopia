@@ -290,7 +290,7 @@ impl Reader<'_> {
             Err(_) => "Check card",
         };
         menu.add(Item::Dictionary, dictionaries)?;
-        menu.add(Item::Light, &alloc::format!("{}%", self.levels.0))?;
+        menu.add(Item::Light, &alloc::format!("{}%", self.levels().0))?;
         menu.add(Item::Device, "")?;
         let catalog = host.has_catalog();
         if let Some(worker) = host.reviewer()

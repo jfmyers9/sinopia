@@ -350,7 +350,7 @@ round 24 build uses a short Power press for settings and a hold for sleep.
 | Top Reset | Hardware restart. Use only if stuck. Unsaved changes can be lost. | Restarts the board. Leave both page keys released. |
 | Top-right Power | Press and release once to save and sleep. Longer presses do the same. | Press once to wake. |
 | Side keys | Previous and Next turn pages or move focus up and down. Hold Previous for Back or Next to select. | Leave both released. |
-| Home pad below the screen | Tap once to open Home. Double-tap to turn on the frontlight. | Inactive |
+| Home pad below the screen | Tap once to open Home. Double-tap to toggle the frontlight. | Inactive |
 | Touchscreen | Tap visible controls. In a book, tap the center for the reading menu. | Inactive |
 
 **Home.** On first use, tap **Library** to browse the card. Tap a row
@@ -447,9 +447,10 @@ without leaving the page. Choose **Full entry** to read more or **Change word** 
 installed count and lets you turn long-press lookup on or off.
 
 **Frontlight and battery.** The frontlight illuminates the page in dim
-rooms. Double-tap the Home pad within 400 ms to turn it on. The shortcut
-uses the last nonzero brightness from this boot, or 35% on first use,
-with the current warmth. Choose **Home → Settings → Frontlight** or open
+rooms. Double-tap the Home pad within 400 ms to toggle the light.
+Turning it off keeps the brightness and warmth, even across sleep and
+wake. If no brightness is saved, the light starts at 35%.
+Choose **Home → Settings → Frontlight** or open
 the same control in the reading menu. Tap halfway along Brightness for
 50%. Warmth shifts the light from cool white to amber. **Done**, Home and
 sleep save changes. Battery appears only after a valid gauge reading.
