@@ -82,6 +82,32 @@ impl Selection {
         }
         true
     }
+    /// Adjust one edge by a whole word without crossing the opposite edge.
+    /// Taps can run backwards. After adjustment the moving edge is the cursor.
+    pub fn adjust(&mut self, page: &str, start: bool, direction: Input) -> bool {
+        let Some(first) = self.first.as_ref() else {
+            return false;
+        };
+        let (left, right) = if first.start <= self.cursor.start {
+            (first, &self.cursor)
+        } else {
+            (&self.cursor, first)
+        };
+        let (moving, fixed) = if start { (left, right) } else { (right, left) };
+        let mut next = Self {
+            first: Some(fixed.clone()),
+            cursor: moving.clone(),
+        };
+        if !next.advance(page, direction)
+            || (start && next.cursor.start > fixed.start)
+            || (!start && next.cursor.start < fixed.start)
+        {
+            return false;
+        }
+        *self = next;
+        true
+    }
+
     pub fn advance(&mut self, page: &str, input: Input) -> bool {
         let next = match input {
             Input::Previous => words(page).rev().find(|w| w.end <= self.cursor.start),
@@ -125,6 +151,21 @@ pub(crate) fn visible(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn adjust_either_edge_of_a_reverse_selection() {
+        let page = "Un café, tout chaud";
+        let mut s = Selection::between(page, page.find("tout").unwrap(), 3).unwrap();
+        assert!(s.adjust(page, true, Input::Previous));
+        assert!(s.adjust(page, false, Input::Next));
+        assert_eq!(&page[s.range()], page);
+        assert!(!s.adjust(page, false, Input::Next));
+        for _ in 0..3 {
+            assert!(s.adjust(page, true, Input::Next));
+        }
+        assert_eq!(&page[s.range()], "chaud");
+        assert!(!s.adjust(page, false, Input::Previous));
+    }
+
     #[test]
     fn drag_end_gaps_and_keyboard_keep_word_boundaries_and_direction() {
         let text = "Un café, résumé. 七";

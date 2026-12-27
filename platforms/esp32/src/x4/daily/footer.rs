@@ -182,18 +182,23 @@ fn stamp(
 pub(super) fn picker(frame: &mut Frame, anchored: bool) -> Result<(), TextError> {
     let mut strip = Frame::with_format(256, 32, PixelFormat::Mono1, 1024)
         .map_err(|_| TextError::PageTooSmall)?;
-    for (x, w, title) in [
-        (0, 160, "Cancel"),
-        (
-            168,
-            312,
-            if anchored {
-                "Save highlight"
-            } else {
-                "Start selection"
-            },
-        ),
-    ] {
+    fill(frame, 0, 748, 480, 52, PAPER);
+    let active = [
+        (0, 86, "Cancel"),
+        (90, 144, "Start"),
+        (238, 144, "End"),
+        (386, 94, "Save"),
+    ];
+    let idle = [(0, 86, "Cancel"), (90, 390, "Start selection")];
+    for &(x, w, title) in if anchored { &active[..] } else { &idle[..] } {
+        if anchored && (x == 90 || x == 238) {
+            for n in 0..10 {
+                for dy in [774 - n, 774 + n] {
+                    fill(frame, x + 14 + n, dy, 3, 2, INK);
+                    fill(frame, x + w - 16 - n, dy, 3, 2, INK);
+                }
+            }
+        }
         for y in [748, 798] {
             fill(frame, x, y, w, 2, INK);
         }

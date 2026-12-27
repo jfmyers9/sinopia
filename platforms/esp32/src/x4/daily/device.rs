@@ -11,7 +11,7 @@ use sinopia_storage::fat;
 use std::{fs, path::Path};
 
 mod hardware;
-mod list;
+pub(super) mod list;
 mod zones;
 pub(super) use hardware::Options;
 
