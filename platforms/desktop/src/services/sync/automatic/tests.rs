@@ -422,3 +422,127 @@ fn moved_activation_refuses_a_late_restore_an_unpersisted_turn_and_a_changed_rem
     assert_eq!(f.finish(session), Err(Conflict));
     assert_eq!(f.peer.puts, 0);
 }
+
+#[test]
+fn interrupted_first_edit_on_empty_server_requires_fresh_checks_and_readback() {
+    for service in [Service::KoSync, Service::BookOrbit] {
+        let mut f = Fixture::new(service);
+        f.peer.record = "{}".into();
+        f.save(NEXT);
+        let edit = Edit {
+            book: f.id,
+            at: NEXT,
+            edition: Edition::read(&f.path).unwrap(),
+        };
+        let ledger = Ledger::for_account(&f.dirs.current, &f.account).unwrap();
+        ledger.remember(edit).unwrap();
+        let mut session = f.prepare().unwrap();
+        assert!(!session.pending());
+        session.resume_edit(ledger.read().unwrap()[0]).unwrap();
+        assert!(session.pending());
+        assert_eq!(session.activate(), Ok(None));
+        session.expect_close(NEXT);
+        f.peer.lose_ack = true;
+        assert_eq!(
+            session.finish_with(&f.account, &f.cancel, &mut f.peer),
+            Err(Failure::Offline)
+        );
+        assert_eq!(f.peer.puts, 1);
+        drop(session);
+        // Reopening with the exact remote passage must acknowledge it
+        // without sending a second PUT.
+        let mut reopened = f.prepare().unwrap();
+        reopened.resume_edit(edit).unwrap();
+        assert!(!reopened.pending());
+        assert_eq!(reopened.activate(), Ok(None));
+        f.finish(reopened).unwrap();
+        assert_eq!(f.peer.puts, 1);
+    }
+}
+
+#[test]
+fn interrupted_edit_does_not_override_changed_remote_edition_or_save() {
+    let mut f = Fixture::new(Service::KoSync);
+    f.peer.record = "{}".into();
+    f.save(NEXT);
+    let edit = Edit {
+        book: f.id,
+        at: NEXT,
+        edition: Edition::read(&f.path).unwrap(),
+    };
+    let mut session = f.prepare().unwrap();
+    assert_eq!(
+        session.resume_edit(Edit { at: FIRST, ..edit }),
+        Err(Conflict)
+    );
+    let different = f.path.with_extension("copy");
+    fs::copy(&f.path, &different).unwrap();
+    #[cfg(unix)]
+    assert_eq!(
+        session.resume_edit(Edit {
+            edition: Edition::read(&different).unwrap(),
+            ..edit
+        }),
+        Err(Conflict)
+    );
+    session.resume_edit(edit).unwrap();
+    session.activate().unwrap();
+    session.expect_close(NEXT);
+    f.peer.record = remote(POINTER, 55);
+    assert_eq!(f.finish(session), Err(Conflict));
+    assert_eq!(f.peer.puts, 0);
+    assert_eq!(f.load(), Some(NEXT));
+}
+
+#[test]
+fn pending_records_are_account_scoped_and_clear_only_the_confirmed_turn() {
+    let f = Fixture::new(Service::BookOrbit);
+    let edit = Edit {
+        book: f.id,
+        at: FIRST,
+        edition: Edition::read(&f.path).unwrap(),
+    };
+    let ledger = Ledger::for_account(&f.dirs.current, &f.account).unwrap();
+    ledger.remember(edit).unwrap();
+    for field in 0..3 {
+        let mut account = f.account.clone();
+        match field {
+            0 => account.user = "other".into(),
+            1 => account.service = Service::KoSync,
+            _ => account.origin = "https://other.example.org".into(),
+        }
+        assert!(
+            Ledger::for_account(&f.dirs.current, &account)
+                .unwrap()
+                .read()
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let later = Edit { at: NEXT, ..edit };
+    ledger.remember(later).unwrap();
+    ledger.confirm(edit).unwrap();
+    assert!(ledger.read().unwrap() == [later]);
+    let pending = fs::read_dir(&f.dirs.current)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "pending-sync-v1"))
+        .unwrap();
+    let bytes = fs::read_to_string(&pending).unwrap();
+    for private in [
+        &f.account.user,
+        &f.account.password,
+        &f.account.origin,
+        &f.path.display().to_string(),
+    ] {
+        assert!(!bytes.contains(private));
+    }
+    fs::write(
+        &pending,
+        bytes.replace(&record::encode(NEXT), &record::encode(FIRST)),
+    )
+    .unwrap();
+    assert_eq!(ledger.read().err(), Some(Conflict));
+    assert_eq!(ledger.remember(later), Err(Conflict));
+}
