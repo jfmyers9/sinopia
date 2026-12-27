@@ -167,6 +167,12 @@ impl Mac {
             } else {
                 "notebook"
             }
+        } else if tools.title == Some(crate::progress::destination::TITLE) {
+            if tools.notice == Some(crate::progress::destination::BUSY) {
+                "jump-busy"
+            } else {
+                "jump"
+            }
         } else if tools.title == Some("Edit Note") {
             "field-edit"
         } else if tools.title.is_some() && view.search_focused() {
@@ -359,7 +365,24 @@ impl App<'_> {
         self.pointer.cancel();
         self.scroll.reset();
         let searching = self.view.search_focused();
-        let change = if setting(&mut mac.prefs, action, &value) {
+        let change = if action == "jump-submit" || action == "jump-cancel" {
+            let tools = self.view.reader_tools();
+            if tools.title != Some(crate::progress::destination::TITLE) {
+                return;
+            }
+            if action == "jump-cancel" {
+                self.view.command(Command::Back, &self.frame)
+            } else {
+                if tools.notice == Some(crate::progress::destination::BUSY) {
+                    return;
+                }
+                use winit::keyboard::{Key, NamedKey};
+                self.view
+                    .search_key(&Key::Named(NamedKey::Clear), &self.frame);
+                self.view.paste_text(&value, &self.frame);
+                self.view.command(Command::Select, &self.frame)
+            }
+        } else if setting(&mut mac.prefs, action, &value) {
             if let Err(error) = mac.prefs.save(crate::typography::settings_dir().as_deref()) {
                 eprintln!("sinopia: could not save appearance: {error}");
                 mac.native
@@ -435,6 +458,7 @@ impl App<'_> {
                 _ => {
                     let key = match action {
                         "notebook" | "annotate" => Shortcut::Notebook,
+                        "goto" => Shortcut::GoTo,
                         "contents" => Shortcut::Contents,
                         "references" => Shortcut::References,
                         "lookup" => Shortcut::Dictionary,

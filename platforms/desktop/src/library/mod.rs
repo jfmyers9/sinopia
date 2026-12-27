@@ -1125,6 +1125,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 Shortcut::Reader(_)
                 | Shortcut::Rescan
                 | Shortcut::Search
+                | Shortcut::GoTo
                 | Shortcut::Filter
                 | Shortcut::Statistics
                 | Shortcut::Dictionary
@@ -1179,6 +1180,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 self.catalog.rescan()
             }
             Shortcut::Dictionary
+            | Shortcut::GoTo
             | Shortcut::Contents
             | Shortcut::References
             | Shortcut::ZoomIn

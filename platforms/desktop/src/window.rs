@@ -693,6 +693,7 @@ pub enum Shortcut {
     Details,
     Collections,
     Devices,
+    GoTo,
     #[cfg(target_os = "macos")]
     ReaderFolder(PathBuf),
     Grid,
@@ -843,6 +844,12 @@ pub(crate) fn handle_key_with_modifiers(
         return view.search_key(key, frame);
     }
     if view.content().page_number().is_some() && !view.menu_open() {
+        if !modifiers.super_key()
+            && !modifiers.alt_key()
+            && matches!(key, Key::Character(k) if k.eq_ignore_ascii_case("j"))
+        {
+            return view.shortcut(Shortcut::GoTo, frame);
+        }
         let action = if modifiers.control_key() && !modifiers.alt_key() {
             match key {
                 Key::Character(k) if k.eq_ignore_ascii_case("c") => Some(ReaderAction::Copy),

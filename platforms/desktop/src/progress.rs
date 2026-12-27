@@ -1,4 +1,5 @@
 //! Desktop adapter for the shared reading session. Exports bypass this view.
+pub(crate) mod destination;
 mod illustration;
 mod journal;
 mod marks;
@@ -333,6 +334,7 @@ pub struct ReadingView<'a, S, F> {
     estimate: crate::library::reading::Estimate,
     tools: tools::Tools,
     typography: Option<&'a crate::typography::Typography>,
+    destination: Option<destination::Panel>,
     advanced: Option<crate::typography::Advanced<'a>>,
     screen: ReaderScreen<'a>,
     default_size: u16,
@@ -370,6 +372,7 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
                 && env::var_os("SINOPIA_EXTERNAL_SYNC").is_none(),
             tools: tools::Tools::new(None, &screen),
             typography: None,
+            destination: None,
             advanced: None,
             screen,
             default_size: DEFAULT_ZOOM_SIZE,
@@ -706,6 +709,16 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
     }
 
     fn reader_tools(&self) -> ReaderTools {
+        if self.recovery.prompt.is_none()
+            && let Some(panel) = &self.destination
+        {
+            return ReaderTools {
+                title: Some(destination::TITLE),
+                notice: Some(panel.status()),
+                unsaved: self.recovery.issue.is_some() || self.recovery.dirty,
+                ..Default::default()
+            };
+        }
         let mut status = self.tools.status(&self.screen);
         if self.navigation.image.is_some() && self.recovery.prompt.is_none() {
             status.illustration = true;
@@ -740,14 +753,21 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
     }
 
     fn search_focused(&self) -> bool {
-        self.recovery.prompt.is_none() && self.tools.editing()
+        self.recovery.prompt.is_none() && (self.destination.is_some() || self.tools.editing())
     }
 
     fn search_key(&mut self, key: &winit::keyboard::Key, frame: &Frame) -> Change {
+        if self.destination.is_some() {
+            return self.destination_key(key);
+        }
         self.find_input(key, frame)
     }
 
     fn paste_text(&mut self, text: &str, frame: &Frame) -> Change {
+        if let Some(panel) = &mut self.destination {
+            panel.insert(text.trim());
+            return Change::Redraw;
+        }
         if self.tools.note_open() {
             if text.len() > crate::notebook::MAX_NOTE_BYTES {
                 self.tools.message = Some("Paste exceeds the note limit");
@@ -763,12 +783,16 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         if self.estimate.pending() {
             return true;
         }
-        self.navigation.pending()
+        self.destination
+            .as_ref()
+            .is_some_and(destination::Panel::busy)
+            || self.navigation.pending()
             || (self.recovery.retry_at.is_some() && self.recovery.prompt.is_none())
     }
 
     fn advance(&mut self) -> bool {
-        let mut changed = self.tools.advance(self.screen.reader());
+        let mut changed = self.advance_destination();
+        changed |= self.advance_find();
         changed |= self.navigation.advance(self.screen.reader(), &mut self.toc);
         #[cfg(any(target_os = "macos", test))]
         {
@@ -789,6 +813,13 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         }
         if self.recovery.prompt.is_some() {
             return Change::None;
+        }
+        if self.destination.is_some() {
+            return Change::None;
+        }
+        if key == Shortcut::GoTo && self.session.visible() && !self.menu_open() {
+            self.destination = Some(Default::default());
+            return self.overlay_changed(Change::Opened);
         }
         if let Some(image) = &mut self.navigation.image {
             let change = match key {
@@ -867,6 +898,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
 
     fn menu_open(&self) -> bool {
         self.recovery.prompt.is_some()
+            || self.destination.is_some()
             || self.tools.open()
             || self.advanced.is_some()
             || self.summary.is_some()
@@ -886,6 +918,9 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         if let Some(image) = &mut self.navigation.image {
             let change = image.touch(gesture, frame);
             return self.image_changed(change);
+        }
+        if self.destination.is_some() {
+            return self.destination_touch(gesture, frame);
         }
         if self.tools.open() {
             return self.tool_touch(gesture, frame);
@@ -964,6 +999,9 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         if let Some(image) = &mut self.navigation.image {
             let change = image.command(command, frame);
             return self.image_changed(change);
+        }
+        if self.destination.is_some() {
+            return self.destination_command(command);
         }
         if self.tools.open() {
             return self.tool_command(command, frame);
@@ -1073,6 +1111,9 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         match self.screen.resize(frame, scale_percent) {
             Ok(true) => {
                 self.tools.clear(&mut self.screen);
+                if let Some(panel) = &mut self.destination {
+                    panel.resized();
+                }
                 if let Some(image) = &mut self.navigation.image {
                     image.set_scale(scale_percent);
                 }
@@ -1122,6 +1163,14 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         if self.recovery.prompt.is_some() {
             return self.recovery.draw(frame);
         }
+        if let Some(panel) = &self.destination {
+            #[cfg(target_os = "macos")]
+            if sinopia_appkit::installed() {
+                let _ = self.screen.render(frame, DEFAULT_FONT);
+                return;
+            }
+            return panel.draw(frame, self.screen.scale_percent());
+        }
         if self.tools.open() {
             self.tools.draw(frame, self.screen.scale_percent());
             return;
@@ -1159,6 +1208,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
 
 #[cfg(test)]
 mod tests {
+    mod destination_flow;
     mod notebook_flow;
     mod reference_flow;
     use super::*;
