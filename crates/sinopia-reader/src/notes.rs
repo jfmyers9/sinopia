@@ -28,13 +28,24 @@ enum Content {
     Preview(ReferencePreview),
 }
 
+// Only display an actual numeric marker. A label like ‘tide table’ or
+// the position of a link in the chapter is not a footnote number.
+fn marker(reference: &Reference) -> Option<u16> {
+    reference
+        .label
+        .trim()
+        .trim_matches(['[', ']', '(', ')'])
+        .parse()
+        .ok()
+}
+
 #[derive(Clone, Debug)]
 struct Layer {
     content: Rc<Content>,
     listing: bool,
     choice: usize,
     offset: usize,
-    previous: Vec<usize>,
+    number: Option<u16>,
 }
 
 impl Layer {
@@ -44,7 +55,7 @@ impl Layer {
             content: Rc::new(content),
             choice: 0,
             offset: 0,
-            previous: Vec::new(),
+            number: None,
         }
     }
     fn links(&self) -> &[Reference] {
@@ -61,6 +72,7 @@ pub struct Panel {
     active: Layer,
     trail: Vec<Layer>,
     view: paint::Geometry,
+    extra: u16,
 }
 impl Panel {
     fn new(content: Content) -> Self {
@@ -68,6 +80,7 @@ impl Panel {
             active: Layer::new(content),
             trail: Vec::new(),
             view: Default::default(),
+            extra: 0,
         }
     }
 
@@ -90,7 +103,9 @@ impl Panel {
     }
 
     pub fn open(reader: &TextReader<'_>, reference: &Reference) -> Self {
-        Self::new(Self::resolve(reader, reference))
+        let mut panel = Self::new(Self::resolve(reader, reference));
+        panel.active.number = marker(reference);
+        panel
     }
 
     fn resolve(reader: &TextReader<'_>, reference: &Reference) -> Content {
@@ -157,6 +172,7 @@ impl Panel {
         let Some(reference) = self.active.links().get(index) else {
             return Action::Stay;
         };
+        let number = marker(reference);
         let content = if self.trail.len() >= DEPTH - 1 {
             Content::Message("Link depth limit reached.")
         } else {
@@ -168,6 +184,7 @@ impl Panel {
         self.active.choice = index;
         self.trail
             .push(core::mem::replace(&mut self.active, Layer::new(content)));
+        self.active.number = number;
         self.view = Default::default();
         Action::Stay
     }
@@ -203,7 +220,7 @@ impl Panel {
             Up | Left | Turn(Input::Previous) => {
                 if self.active.listing {
                     self.active.choice = self.selected().saturating_sub(1);
-                } else if let Some(start) = self.active.previous.pop() {
+                } else if let Some(start) = self.view.adjacent(self.active.offset, false) {
                     self.active.offset = start;
                 }
             }
@@ -211,11 +228,8 @@ impl Panel {
                 if self.active.listing {
                     self.active.choice =
                         (self.selected() + 1).min(self.active.links().len().saturating_sub(1));
-                } else if let Some(next) = self.view.next.filter(|&n| n > self.active.offset) {
-                    if self.active.previous.try_reserve(1).is_ok() {
-                        self.active.previous.push(self.active.offset);
-                        self.active.offset = next;
-                    }
+                } else if let Some(next) = self.view.adjacent(self.active.offset, true) {
+                    self.active.offset = next;
                 } else if command == Right {
                     return self.links();
                 }

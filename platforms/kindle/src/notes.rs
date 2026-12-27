@@ -29,7 +29,7 @@ impl Navigation {
         };
         screen.render(frame, font)?;
         screen.reader().underline_links(frame);
-        panel.draw(frame, screen.reader().body_font(), screen.size());
+        panel.draw(frame, screen.reader());
         Ok(true)
     }
 

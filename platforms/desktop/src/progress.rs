@@ -1249,8 +1249,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             if !self.navigation.render_links(&self.screen, frame) {
                 reader.render(frame);
             }
-            note.borrow_mut()
-                .draw(frame, reader.body_font(), reader.font_size());
+            note.borrow_mut().draw(frame, reader);
             return;
         }
         if let Some(image) = &self.navigation.image {

@@ -1,7 +1,7 @@
 use super::*;
 use sinopia_core::{PixelFormat, Publication, TextStyle};
 const SAMPLE: &[u8] = include_bytes!("../../../../examples/northern-reach.epub");
-const FONT: &[u8] =
+pub(super) const FONT: &[u8] =
     include_bytes!("../../../sinopia-core/tests/fixtures/LiberationSerif-Regular.ttf");
 
 #[test]
@@ -34,7 +34,7 @@ fn a_tap_and_button_selection_preview_the_same_note_without_a_turn() {
         assert_eq!(list.text(), note.text());
         assert_eq!(list.command(&reader, Command::Back), Action::Stay);
         assert_eq!(list.command(&reader, Command::Back), Action::Close);
-        note.draw(&mut frame, reader.body_font(), reader.font_size());
+        note.draw(&mut frame, &reader);
         assert_eq!(note.tap(&reader, 70, 50), Action::Close);
         let target = note.target().unwrap();
         assert_eq!(target.chapter, Some(1));

@@ -653,6 +653,15 @@ page from memory. Each layer retains at most 8 KiB of preview text and
 up to 12 nested links with a 4 KiB string budget. The panel allows four
 prior layers. Previews outside the linear spine have no save destination.
 
+The framebuffer panel uses the regular body face, its scaled height and
+the book's line gap. A sheet that would occupy more than two thirds of
+the screen expands to a full page. Opening or resizing measures the
+bounded preview synchronously and indexes its page starts as 16-bit
+UTF-8 byte offsets. Only the active preview needs this index, at most
+8,192 offsets in the one-byte-per-page limit. Page turns wrap just the
+visible text. Size changes keep the source byte in view, leave book
+typography unchanged and expire when the panel closes.
+
 An adapter suspends reading while the panel is visible. Dismissal leaves
 the reading anchor and turn count intact. An explicit jump uses the host’s
 existing passage restore path. The return trail is local to the open book.
