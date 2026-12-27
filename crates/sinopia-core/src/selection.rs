@@ -25,6 +25,14 @@ impl Selection {
         let first = self.first.as_ref().unwrap_or(&self.cursor);
         first.start.min(self.cursor.start)..first.end.max(self.cursor.end)
     }
+    /// Fixed word start and moving word range, for continuing a selection
+    /// in a different text window without losing its direction.
+    #[cfg(feature = "references")]
+    pub fn endpoints(&self) -> (usize, Range<usize>) {
+        let fixed = self.first.as_ref().unwrap_or(&self.cursor);
+        (fixed.start, self.cursor.clone())
+    }
+
     pub fn anchored(&self) -> bool {
         self.first.is_some()
     }

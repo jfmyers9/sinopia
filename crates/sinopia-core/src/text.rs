@@ -738,6 +738,65 @@ impl<'a> TextReader<'a> {
         false
     }
 
+    /// Copy up to `bytes` normalized bytes from one chapter without moving
+    /// the reader. Clip both ends inward to UTF-8 boundaries and report the
+    /// actual start and whether the window reaches the chapter end. An exact
+    /// quotation must match both the requested start and length.
+    ///
+    /// A streamed chapter is read once to EOF for checksum verification.
+    /// Retain only the requested slice and one search decoder. No cache writes.
+    #[cfg(feature = "references")]
+    pub fn selection_text(
+        &self,
+        mut start: ReadingPosition,
+        bytes: usize,
+    ) -> Result<(ReadingPosition, alloc::string::String, bool), EpubError> {
+        let from = usize::try_from(start.byte_offset).map_err(|_| EpubError::Chapter)?;
+        let to = from.checked_add(bytes).ok_or(EpubError::Limit)?;
+        let mut output = alloc::string::String::new();
+        let mut append = |base: usize, text: &str| -> Result<(), EpubError> {
+            let left = text.ceil_char_boundary(from.saturating_sub(base).min(text.len()));
+            let right = text.floor_char_boundary(to.saturating_sub(base).min(text.len()));
+            if left < right {
+                if output.is_empty() {
+                    start.byte_offset = (base + left) as u64;
+                }
+                output
+                    .try_reserve_exact(right - left)
+                    .map_err(|_| EpubError::Limit)?;
+                output.push_str(&text[left..right]);
+            }
+            Ok(())
+        };
+        let size = match (&self.source, start.chapter) {
+            (Source::Stream(book, _), Some(i)) => {
+                let mut window = book.search_window(i as usize)?;
+                while !window.done() {
+                    window.search_step(book)?;
+                    append(window.base, window.section.text())?;
+                }
+                window.end()
+            }
+            (Source::Epub(book), Some(i)) => {
+                let i = i as usize;
+                let chapters = book.chapters();
+                let first = chapters.get(i).ok_or(EpubError::Chapter)?.start;
+                let last = chapters.get(i + 1).map_or(book.text().len(), |c| c.start);
+                append(0, &book.text()[first..last])?;
+                last - first
+            }
+            (Source::Plain(text), None) => {
+                append(0, text)?;
+                text.len()
+            }
+            _ => return Err(EpubError::Chapter),
+        };
+        if output.is_empty() {
+            return Err(EpubError::Chapter);
+        }
+        Ok((start, output, to >= size))
+    }
+
     /// Includes consumed line separators. Publication ranges are chapter-local.
     /// Empty plain text has one empty page.
     pub fn page_range(&self) -> Range<usize> {
@@ -2131,6 +2190,71 @@ Café, ÄÖÜ. To AV fi — 123";
 
     fn epub_with_body(body: &str) -> Rc<Epub> {
         Rc::new(Epub::load(&epub_bytes(body)).unwrap())
+    }
+
+    #[cfg(feature = "references")]
+    #[test]
+    fn selection_text_streams_beyond_collection_limits_without_disturbing_the_page() {
+        let body = alloc::format!(
+            "{}<em>été</em> &amp; café.{}",
+            "In summer ".repeat(14_000),
+            " Another line.".repeat(8_000)
+        );
+        let bytes = epub_bytes(&body);
+        let book =
+            Publication::with_limits(bytes.as_slice(), crate::EpubLimits::embedded()).unwrap();
+        assert!(matches!(book.open_chapter(0), Err(EpubError::Limit)));
+        let screen = frame(240, 320);
+        let streamed =
+            TextReader::from_publication(book.into(), 0, FONT, &screen, TextStyle::new(20))
+                .unwrap();
+        let eager = TextReader::from_epub(epub_with_body(&body), FONT, &screen, TextStyle::new(20))
+            .unwrap();
+        for reader in [&streamed, &eager] {
+            let before = (reader.position(), reader.indexed_pages());
+            let start = ReadingPosition {
+                chapter: Some(0),
+                byte_offset: 140_000,
+            };
+            let (at, text, finished) = reader.selection_text(start, "été & café".len()).unwrap();
+            assert_eq!(at, start);
+            assert_eq!(text, "été & café");
+            assert!(!finished);
+            let (at, text, _) = reader
+                .selection_text(
+                    ReadingPosition {
+                        byte_offset: 140_001,
+                        ..start
+                    },
+                    3,
+                )
+                .unwrap();
+            assert_eq!(at.byte_offset, 140_002);
+            assert_eq!(text, "t");
+            assert!(
+                reader
+                    .selection_text(
+                        ReadingPosition {
+                            chapter: Some(1),
+                            ..start
+                        },
+                        1
+                    )
+                    .is_err()
+            );
+            assert!(
+                reader
+                    .selection_text(
+                        ReadingPosition {
+                            byte_offset: u64::MAX,
+                            ..start
+                        },
+                        1
+                    )
+                    .is_err()
+            );
+            assert_eq!(before, (reader.position(), reader.indexed_pages()));
+        }
     }
 
     fn epub_bytes(body: &str) -> Vec<u8> {
