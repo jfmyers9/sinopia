@@ -3,8 +3,7 @@
 extern crate alloc;
 use alloc::{rc::Rc, vec::Vec};
 use sinopia_core::{
-    Frame, Input, ReadingPosition, Reference, ReferenceKind, ReferencePreview, TextReader,
-    controls::Command,
+    Frame, Input, ReadingPosition, Reference, ReferencePreview, TextReader, controls::Command,
 };
 mod paint;
 
@@ -83,10 +82,10 @@ impl Panel {
         }
         let item = reader
             .publication()?
-            .references(reader.chapter_index()?)
+            .page_links(reader.chapter_index()?, at..at + 1, 1)
             .ok()?
             .into_iter()
-            .find(|r| r.kind != ReferenceKind::Image && (r.start..r.end).contains(&at))?;
+            .next()?;
         Some(Self::open(reader, &item))
     }
 
@@ -106,16 +105,13 @@ impl Panel {
         if !reader.page_may_have_links() {
             return Self::new(Content::Message(EMPTY));
         }
-        let Some(mut refs) = reader
+        let Some(refs) = reader
             .publication()
             .zip(reader.chapter_index())
-            .and_then(|(book, n)| book.references(n).ok())
+            .and_then(|(book, n)| book.page_links(n, reader.page_range(), PAGE_ITEMS).ok())
         else {
             return Self::new(Content::Message("Links unavailable."));
         };
-        let page = reader.page_range();
-        refs.retain(|r| r.kind != ReferenceKind::Image && r.start < page.end && r.end > page.start);
-        refs.truncate(PAGE_ITEMS);
         if refs.is_empty() {
             Self::new(Content::Message(EMPTY))
         } else {

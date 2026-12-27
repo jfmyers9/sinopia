@@ -50,24 +50,128 @@ enum Target {
 }
 
 impl Publication<'_> {
-    /// Scan one chapter. Only declared XHTML, PNG and JPEG resources are eligible.
-    /// Supplemental documents are preview-only. No external documents.
+    /// Compatibility API for callers requiring the complete list. For
+    /// long chapters use reference_window or page_links instead.
     pub fn references(&self, chapter: usize) -> Result<Vec<Reference>> {
-        let index = Index::open(self, chapter)?;
+        let (_, total, items) = self.reference_window(chapter, 0, 0, MAX_ITEMS)?;
+        if total > MAX_ITEMS {
+            return Err(EpubError::Limit);
+        }
+        Ok(items)
+    }
+
+    /// Returns (first zero-based ordinal, chapter count, items in source order). Skip at least `skip` items, and any that end before
+    /// `from_byte`. A zero-width image exactly at the anchor is included.
+    /// Use from_byte = 0 for ordinal seeks, or skip = 0 at a page start.
+    /// The scan retains at most `limit` (1..=512) items plus one active
+    /// link and image. It reads one chapter to EOF to validate the CRC.
+    /// A byte seek inside a link wrapping multiple images may replay once.
+    pub fn reference_window(
+        &self,
+        chapter: usize,
+        skip: usize,
+        from_byte: usize,
+        limit: usize,
+    ) -> Result<(usize, usize, Vec<Reference>)> {
+        self.collect_references(chapter, skip, from_byte..usize::MAX, limit, false)
+    }
+
+    /// The first `limit` text links overlapping a normalized page range.
+    /// A one-byte range selects the link containing a particular character.
+    pub fn page_links(
+        &self,
+        chapter: usize,
+        range: core::ops::Range<usize>,
+        limit: usize,
+    ) -> Result<Vec<Reference>> {
+        Ok(self.collect_references(chapter, 0, range, limit, true)?.2)
+    }
+
+    fn collect_references(
+        &self,
+        chapter: usize,
+        skip: usize,
+        range: core::ops::Range<usize>,
+        limit: usize,
+        links_only: bool,
+    ) -> Result<(usize, usize, Vec<Reference>)> {
+        if !(1..=MAX_ITEMS).contains(&limit) {
+            return Err(EpubError::Limit);
+        }
         let mut budget = Budget(MAX_BYTES.min(self.limits.metadata_string_bytes));
         let mut items = Vec::new();
-        let mut active: Option<usize> = None;
-        let mut unsupported_base = false;
+        let mut first = None;
+        let mut replay = false;
+        let total = self.scan_references(chapter, |ordinal, item| {
+            if ordinal < skip {
+                return Ok(());
+            }
+            if links_only {
+                if item.kind == ReferenceKind::Image
+                    || item.start >= range.end
+                    || item.end <= range.start
+                    || item.start == item.end
+                    || items.len() == limit
+                {
+                    return Ok(());
+                }
+            } else {
+                if item.start >= range.start || item.end > range.start {
+                    if first.is_some_and(|start| ordinal + 1 < start) {
+                        replay = true;
+                    }
+                    first = Some(first.map_or(ordinal, |start: usize| start.min(ordinal)));
+                }
+                let Some(start) = first else {
+                    return Ok(());
+                };
+                if ordinal < start || ordinal - start >= limit {
+                    return Ok(());
+                }
+                // The enclosing link closes after its images. If it falls
+                // before our window, accept it in place of the trailing row.
+                if items.len() == limit {
+                    let dropped: Reference = items.pop().unwrap();
+                    budget.0 += dropped.bytes();
+                }
+            }
+            budget.charge(item.bytes())?;
+            items.try_reserve(1).map_err(|_| EpubError::Limit)?;
+            let at = if links_only {
+                items.len()
+            } else {
+                ordinal - first.unwrap()
+            };
+            items.insert(at.min(items.len()), item);
+            Ok(())
+        })?;
+        let base = first.unwrap_or(total);
+        if replay {
+            // A parent starting before several nested images can stretch
+            // across the requested byte. Replay by ordinal to fill gaps.
+            drop(items);
+            return self.reference_window(chapter, base, 0, limit);
+        }
+        Ok((base, total, items))
+    }
+
+    // Keep a single active link. Nested images are emitted immediately with
+    // their own ordinals, even for a link wrapping thousands of images.
+    fn scan_references(
+        &self,
+        chapter: usize,
+        mut emit: impl FnMut(usize, Reference) -> Result<()>,
+    ) -> Result<usize> {
+        let index = Index::open(self, chapter)?;
+        let mut total = 0usize;
+        let mut active: Option<(usize, Reference, Option<String>)> = None;
         self.walk_references(chapter, |open, close, at, emitted| {
             if let Some(tag) = open {
                 if tag.name == "base" || tag.attr("xml:base").is_some() {
-                    unsupported_base = true;
+                    return Err(EpubError::Path);
                 }
-                if let Some((kind, target)) = index.target(tag, &mut budget)? {
-                    if items.len() == MAX_ITEMS {
-                        return Err(EpubError::Limit);
-                    }
-                    items.try_reserve(1).map_err(|_| EpubError::Limit)?;
+                let mut scratch = Budget(self.limits.metadata_string_bytes.min(MAX_BYTES));
+                if let Some((kind, target)) = index.target(tag, &mut scratch)? {
                     let mut item = Reference {
                         start: at,
                         end: at,
@@ -76,42 +180,46 @@ impl Publication<'_> {
                         target,
                         origin: (self.book_id(), chapter),
                     };
+                    let ordinal = total;
+                    total = total.checked_add(1).ok_or(EpubError::Limit)?;
                     if kind == ReferenceKind::Image {
-                        item.extend(at, emitted, &mut budget)?;
+                        item.extend(at, emitted, &mut scratch)?;
                         if item.label.is_empty() {
-                            let title = tag
-                                .attr("title")
-                                .filter(|s| !s.trim().is_empty())
-                                .unwrap_or("Illustration");
-                            item.extend_label(title, &mut budget)?;
+                            item.image_label(tag, &mut scratch)?;
                         }
+                        if let Some((_, _, label)) = &mut active
+                            && label.is_none()
+                        {
+                            *label = Some(scratch.copy(&item.label)?);
+                        }
+                        emit(ordinal, item)?;
                     } else {
                         if active.is_some() {
                             return Err(EpubError::Xml);
                         }
-                        active = Some(items.len());
+                        active = Some((ordinal, item, None));
                     }
-                    items.push(item);
                 }
             }
-            if let Some(i) = active {
-                items[i].extend(at, emitted, &mut budget)?;
+            if let Some((_, item, _)) = &mut active {
+                item.extend(at, emitted, &mut Budget(MAX_LABEL))?;
                 if close == Some("a") {
-                    if items[i].label.is_empty()
-                        && let Some(image) = items.get(i + 1)
-                    {
-                        items[i].label = budget.copy(&image.label)?;
+                    let (ordinal, mut item, label) = active.take().unwrap();
+                    if item.label.is_empty() {
+                        if let Some(text) = label {
+                            item.label = text;
+                        } else {
+                            // Empty anchor. No child image got an ordinal.
+                            total -= 1;
+                            return Ok(());
+                        }
                     }
-                    active = None;
+                    emit(ordinal, item)?;
                 }
             }
             Ok(())
         })?;
-        if unsupported_base {
-            return Err(EpubError::Path);
-        }
-        items.retain(|r| r.kind == ReferenceKind::Image || !r.label.is_empty());
-        Ok(items)
+        Ok(total)
     }
 
     /// Resolve one raw, percent-encoded identifier (without its '#'). Anchor
@@ -173,7 +281,7 @@ impl Publication<'_> {
         self.fragment_position(*target, fragment)
     }
 
-    /// Return only an encoded raster. The host separately bounds decoded
+    /// Return encoded JPEG, PNG or local SVG. The host separately bounds decoded
     /// dimensions, pixels and decoder scratch before display.
     pub fn reference_image(
         &self,
@@ -213,6 +321,8 @@ impl Publication<'_> {
         match kind {
             Media::Png if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Ok(bytes),
             Media::Jpeg if bytes.starts_with(&[0xff, 0xd8, 0xff]) => Ok(bytes),
+            #[cfg(feature = "illustrations")]
+            Media::Wrapper if core::str::from_utf8(&bytes).is_ok() => Ok(bytes),
             _ => Err(EpubError::Encoding),
         }
     }
@@ -292,6 +402,28 @@ impl Publication<'_> {
 }
 
 impl Reference {
+    fn bytes(&self) -> usize {
+        self.label.len()
+            + match &self.target {
+                Target::Passage(_, fragment) => fragment.len(),
+                Target::Supplement(path, fragment) => path.len() + fragment.len(),
+                Target::Image(path, _) => path.len(),
+            }
+    }
+
+    #[cfg(feature = "illustrations")]
+    pub fn is_svg(&self) -> bool {
+        matches!(self.target, Target::Image(_, Media::Wrapper))
+    }
+
+    fn image_label(&mut self, tag: Tag<'_, '_>, budget: &mut Budget) -> Result<()> {
+        let title = tag
+            .attr("title")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Illustration");
+        self.extend_label(title, budget)
+    }
+
     fn extend(&mut self, at: usize, emitted: &str, budget: &mut Budget) -> Result<()> {
         if let Some(start) = emitted.find(|c: char| !c.is_whitespace()) {
             if self.label.is_empty() {
@@ -315,7 +447,7 @@ impl Reference {
 
 // Temporary, bounded lookup tables. Drop the ZIP and OPF before decoding
 // any chapter. Never issue a payload read for a link while listing a page.
-struct Index {
+pub(super) struct Index {
     origin: usize,
     base: String,
     spine: Vec<(String, usize)>,
@@ -324,7 +456,7 @@ struct Index {
 }
 
 impl Index {
-    fn open(book: &Publication<'_>, chapter: usize) -> Result<Self> {
+    pub(super) fn open(book: &Publication<'_>, chapter: usize) -> Result<Self> {
         let archive = tinyzip::Archive::open(Borrowed(book))?;
         let mut files = Files::new(book, &archive, book.limits)?;
         let mut images = Vec::new();
@@ -348,7 +480,8 @@ impl Index {
                     documents.push(path);
                 }
                 let kind = Media::parse(tag.attr("media-type").map(media_type), false);
-                if matches!(kind, Media::Jpeg | Media::Png)
+                if (matches!(kind, Media::Jpeg | Media::Png)
+                    || (cfg!(feature = "illustrations") && kind == Media::Wrapper))
                     && let Some(href) = tag.attr("href")
                     && let Ok(path) = resolve(package, href)
                     && !path.starts_with("META-INF/")
@@ -380,6 +513,29 @@ impl Index {
             images,
             documents,
         })
+    }
+
+    #[cfg(feature = "illustrations")]
+    pub(super) fn image(
+        &self,
+        tag: Tag<'_, '_>,
+        origin: (BookId, usize),
+        at: usize,
+    ) -> Result<Option<Reference>> {
+        let mut budget = Budget(MAX_BYTES);
+        let Some((ReferenceKind::Image, target)) = self.target(tag, &mut budget)? else {
+            return Ok(None);
+        };
+        let mut item = Reference {
+            start: at,
+            end: at,
+            label: String::new(),
+            kind: ReferenceKind::Image,
+            origin,
+            target,
+        };
+        item.image_label(tag, &mut budget)?;
+        Ok(Some(item))
     }
 
     fn target(
@@ -463,13 +619,13 @@ fn unique<T: Copy>(list: &[(String, T)], path: &str) -> Option<T> {
 // SVG is hidden by Flow. Allow only passive raster layers under a visible
 // inline svg or group. Never follow <use>, execute scripts or parse vectors.
 #[derive(Default)]
-struct Svg {
+pub(super) struct Svg {
     depth: usize,
     skipped: usize,
 }
 
 impl Svg {
-    fn raster(&mut self, event: &Event<'_, '_>, visible: bool) -> bool {
+    pub(super) fn raster(&mut self, event: &Event<'_, '_>, visible: bool) -> bool {
         match event {
             Event::Open(tag) if self.depth > 0 || (visible && tag.name == "svg") => {
                 self.depth += 1;

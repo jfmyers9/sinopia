@@ -263,3 +263,86 @@ fn supplemental_endnotes_are_preview_only_and_reject_encryption() {
         }
     }
 }
+
+#[test]
+fn late_references_remain_addressable_with_a_single_window_and_small_retained_budget() {
+    let body = "<a href='#n'>early</a>".repeat(9000)
+        + "<a href='../Notes%20here.xhtml#n1' role='doc-noteref'>late</a>";
+    let bytes = fixture(&body, PNG, false);
+    let book = Publication::with_limits(
+        &bytes[..],
+        EpubLimits {
+            metadata_string_bytes: 4096,
+            ..EpubLimits::embedded()
+        },
+    )
+    .unwrap();
+    assert!(matches!(book.open_chapter(0), Err(EpubError::Limit)));
+    let (base, count, window) = book.reference_window(0, 8999, 0, 2).unwrap();
+    assert_eq!((base, count, window.len()), (8999, 9001, 2));
+    let late = &window[1];
+    assert_eq!(late.label, "late");
+    let at = late.start + 1;
+    assert_eq!(book.page_links(0, at..at + 1, 1).unwrap(), [late.clone()]);
+    let (base, count, visible) = book.reference_window(0, 0, at, 8).unwrap();
+    assert_eq!((base, count), (9000, 9001));
+    assert_eq!(visible, [late.clone()]);
+    let preview = book.preview_reference(late, 128).unwrap();
+    assert!(preview.footnote && preview.text.starts_with("Footnote"));
+    assert_eq!(
+        preview.target,
+        Some(book.follow_reference(0, late).unwrap())
+    );
+    for limit in [0, MAX_ITEMS + 1] {
+        assert_eq!(book.reference_window(0, 0, 0, limit), Err(EpubError::Limit));
+    }
+}
+
+#[test]
+fn windows_preserve_source_order_across_wrapped_images() {
+    let bytes = fixture(
+        "<a href='#n'></a><a href='#n'>start<img alt='aaa' src='../Art/map%201.png'/><img alt='bbb' src='../Art/map%201.png'/><img alt='ccc' src='../Art/map%201.png'/>end</a><a href='#n'>next</a>",
+        PNG,
+        false,
+    );
+    let book = Publication::open(&bytes[..]).unwrap();
+    let all = book.references(0).unwrap();
+    assert_eq!(all.len(), 5);
+    assert_eq!(all[0].label, "startaaabbbcccend");
+    for i in 0..=all.len() {
+        let (first, total, items) = book.reference_window(0, i, 0, 2).unwrap();
+        assert_eq!((first, total), (i, 5));
+        assert_eq!(items, all[i..(i + 2).min(all.len())]);
+    }
+    let (first, _, items) = book.reference_window(0, 0, all[3].start, 2).unwrap();
+    assert_eq!(first, 0);
+    assert_eq!(items, all[..2]);
+}
+
+#[cfg(feature = "illustrations")]
+#[test]
+fn local_svg_is_a_bounded_declared_image() {
+    let package = core::str::from_utf8(PACKAGE)
+        .unwrap()
+        .replace("map%201.png", "graph.svg")
+        .replace("image/png", "image/svg+xml");
+    let svg = b"<svg xmlns='http://www.w3.org/2000/svg'/>";
+    let data = archive(&[
+        ("META-INF/container.xml", CONTAINER),
+        ("OPS/book.opf", package.as_bytes()),
+        (
+            "OPS/Text/ch.xhtml",
+            b"<html><body><img src='../Art/graph.svg' alt='Diagram'/></body></html>",
+        ),
+        ("OPS/Notes here.xhtml", NOTES),
+        ("OPS/Art/graph.svg", svg),
+    ]);
+    let book = Publication::open(&data[..]).unwrap();
+    let image = book.references(0).unwrap().pop().unwrap();
+    assert!(image.is_svg());
+    assert_eq!(book.reference_image(0, &image, svg.len()).unwrap(), svg);
+    assert_eq!(
+        book.reference_image(0, &image, svg.len() - 1),
+        Err(EpubError::Limit)
+    );
+}
