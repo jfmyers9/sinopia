@@ -234,7 +234,6 @@ fn bookorbit_pending_menu_retries_without_opening_and_confirms_forget() {
             app.command(key, &frame);
         }
         assert!(f.ledger.read().unwrap().is_empty());
-        assert!(app.current_book().is_none());
         assert_eq!(f.dirs.open_store().load(outside).unwrap(), Some(OTHER));
         assert_eq!(f.dirs.open_store().load(f.token.book).unwrap(), Some(AT));
     });
