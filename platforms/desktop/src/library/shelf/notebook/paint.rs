@@ -30,6 +30,11 @@ impl Panel {
         let wide = w >= 560;
         let mut layout = self.layout.borrow_mut();
         layout.next = None;
+        #[cfg(target_os = "macos")]
+        {
+            layout.scale = scale;
+            layout.detail_end = 0;
+        }
         layout.rows = if wide {
             ((y - 128) / 70).clamp(2, super::results::MAX_VISIBLE as i32) as usize
         } else {
@@ -198,6 +203,10 @@ impl Panel {
                 at += end;
                 top += 22;
             }
+            #[cfg(target_os = "macos")]
+            {
+                layout.detail_end = at;
+            }
             if at < text.len() {
                 layout.next = Some(at);
             }
@@ -239,6 +248,11 @@ impl Panel {
     pub(in crate::library) fn draw_fixed(&self, frame: &mut Frame) {
         frame.clear();
         let mut layout = self.layout.borrow_mut();
+        #[cfg(target_os = "macos")]
+        {
+            layout.hits.clear();
+            layout.detail_end = 0;
+        }
         let mut lines = vec![
             if self.search.focused() {
                 self.search.field()
@@ -251,6 +265,10 @@ impl Panel {
             lines.extend([book.title.clone(), location(e)]);
             let text = detail(e);
             let end = text.floor_char_boundary((self.detail + 18).min(text.len()));
+            #[cfg(target_os = "macos")]
+            {
+                layout.detail_end = end;
+            }
             lines.push(text[self.detail..end].into());
             layout.next = (end < text.len()).then_some(end);
             lines.push("Open passage".into());
