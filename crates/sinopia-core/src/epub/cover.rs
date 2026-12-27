@@ -194,6 +194,14 @@ pub(super) enum Cover {
 }
 
 impl Cover {
+    pub(super) fn image_key(&self) -> Option<(u64, u32)> {
+        let entry = match self {
+            Self::Direct(image, _) => image,
+            Self::Wrapped(pair, _) => &pair.get(1)?.1,
+        };
+        Some((entry.expanded, entry.crc))
+    }
+
     pub(super) fn read(
         &self,
         source: &PayloadRead<'_>,
