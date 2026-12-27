@@ -3,6 +3,7 @@
 //! The same bounded EPUB reader and guarded protocol serve manual reviews.
 mod agreement;
 pub(super) use agreement::Baseline;
+pub(crate) use agreement::confirmed;
 
 use super::{DesktopSnapshot, GuardedSender, ProgressDirs};
 use sinopia::networking::{Cancellation, kosync};

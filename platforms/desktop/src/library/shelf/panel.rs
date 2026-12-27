@@ -50,7 +50,13 @@ impl Panel {
             Panel::Devices => exchange
                 .rows()
                 .into_iter()
-                .map(|(name, a)| (name, Choice::Exchange(a)))
+                .map(|(name, a)| {
+                    #[cfg(feature = "networking")]
+                    if a == exchange::Action::ReviewSync {
+                        return (name, Choice::Sync);
+                    }
+                    (name, Choice::Exchange(a))
+                })
                 .collect(),
             Panel::Details => {
                 let Some(b) = cat.selected() else {
@@ -151,7 +157,9 @@ impl Panel {
 
 impl Shelf {
     fn capacity(&self, p: Panel) -> usize {
-        if p == Panel::Devices {
+        if p == Panel::Devices && self.exchange.titles {
+            self.panel_rows.saturating_sub(2).max(3)
+        } else if p == Panel::Devices {
             4
         } else if p == Panel::Details {
             6
@@ -369,8 +377,7 @@ impl Shelf {
                 cols = 2;
             }
             Panel::Devices => {
-                self.exchange.draw(cat, c, x, y, width);
-                y += 100;
+                y += self.exchange.draw(cat, c, x, y, width);
             }
             Panel::Options => {}
         }
@@ -436,6 +443,7 @@ impl Shelf {
 impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     pub(super) fn panel_back(&mut self) -> Change {
         if self.shelf.exchange.back() {
+            self.shelf.focus = 0;
             return Change::Redraw;
         }
         let next = match self.shelf.panel {
@@ -494,7 +502,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         let cat = &mut self.catalog;
         let shelf = &mut self.shelf;
         let choice = match action {
-            Choice::Devices => Some(Panel::Devices),
+            Choice::Devices => return self.show_exchange(),
             Choice::Exchange(action) => return self.exchange_action(action),
             Choice::Back => return self.panel_back(),
             Choice::Open => {

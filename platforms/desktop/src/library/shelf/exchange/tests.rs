@@ -1,0 +1,269 @@
+use super::*;
+use crate::library::tests::{EPUB, LibraryDir};
+use sinopia_core::{ReadingPosition, controls::Cause};
+use sinopia_device::annotations::Marks;
+use sinopia_device::{Tools, annotations::Mark};
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
+
+fn settle(view: &mut impl WindowView) {
+    let start = Instant::now();
+    while view.advance() || view.pending_work() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+fn bookmark(offset: u64) -> Mark {
+    Mark {
+        start: ReadingPosition {
+            chapter: Some(0),
+            byte_offset: offset,
+        },
+        end: None,
+        excerpt: "Tide".into(),
+    }
+}
+
+#[test]
+fn shelf_reviews_one_title_then_separately_copies_and_imports_activity() {
+    let temp = LibraryDir::new();
+    let card = tempfile::tempdir().unwrap();
+    fs::write(temp.books().join("a.epub"), EPUB).unwrap();
+    let frame = Frame::new(320, 400, 128000).unwrap();
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app);
+    let id = app.catalog.selected().unwrap().id.unwrap();
+    let local = app.shelf.cache.progress.clone().unwrap();
+    Marks::load(&local, id).unwrap().add(bookmark(0)).unwrap();
+    let mut mark = bookmark(8);
+    mark.end = Some(12);
+    Marks::load(card.path(), id)
+        .unwrap()
+        .add(mark.clone())
+        .unwrap();
+    let mut tools = Tools::new(Some(card.path()));
+    tools.event(id, bookmark(0).start, Cause::Open);
+    tools.event(id, mark.start, Cause::Turn);
+    tools.event(id, mark.start, Cause::Close);
+    assert_eq!(app.shortcut(Shortcut::Devices, &frame), Change::Redraw);
+    app.shelf.exchange.picking = Some(Kind::X4);
+    app.review_reader(card.path());
+    settle(&mut app);
+    let mut pixels = vec![0; 128000];
+    app.paint_shelf(&mut pixels, 320, 0xffffff, 0);
+    let hits = app.shelf.hits.borrow();
+    assert_eq!(hits.len(), 5);
+    assert!(hits.iter().all(|(r, _)| r.1 + r.3 <= 400));
+    drop(hits);
+    assert_eq!(Marks::load(&local, id).unwrap().entries(), [bookmark(0)]);
+    assert_eq!(
+        Marks::load(card.path(), id).unwrap().entries(),
+        [mark.clone()]
+    );
+    for action in [
+        Action::Marks,
+        Action::ApplyMarks(passages::Choice::Import),
+        Action::Back,
+        Action::Marks,
+        Action::ApplyMarks(passages::Choice::Export),
+        Action::Back,
+        Action::Statistics,
+        Action::ApplyStatistics,
+        Action::Back,
+        Action::Statistics,
+        Action::Back,
+    ] {
+        let index = app
+            .shelf
+            .exchange
+            .rows()
+            .iter()
+            .position(|row| row.1 == action)
+            .unwrap_or_else(|| panic!("missing action {action:?}"));
+        for _ in 0..index {
+            app.command(Command::Down, &frame);
+        }
+        app.command(Command::Select, &frame);
+        settle(&mut app);
+    }
+    let mut scan = app.statistics.overview().unwrap().unwrap();
+    while !scan.advance(1).unwrap() {}
+    assert_eq!(scan.overview().totals.turns, 1);
+    assert_eq!(scan.overview().books, 1);
+    for dir in [card.path(), &local] {
+        assert_eq!(
+            Marks::load(dir, id).unwrap().entries(),
+            [bookmark(0), mark.clone()]
+        );
+    }
+    assert_eq!(app.command(Command::Back, &frame), Change::Redraw);
+    assert_eq!(app.command(Command::Back, &frame), Change::Closed);
+    assert!(!app.menu_open());
+    assert_eq!(app.catalog.selected().unwrap().id, Some(id));
+}
+
+#[test]
+fn changed_source_rejects_previously_reviewed_copy() {
+    let local = tempfile::tempdir().unwrap();
+    let card = tempfile::tempdir().unwrap();
+    let id = sinopia_core::BookId::for_text("a");
+    let mut saved = Marks::load(card.path(), id).unwrap();
+    saved.add(bookmark(0)).unwrap();
+    let preview = passages::Plan::preview(
+        local.path(),
+        card.path(),
+        &local.path().join("baseline"),
+        id,
+    )
+    .unwrap();
+    saved.add(bookmark(2)).unwrap();
+    assert!(preview.apply(passages::Choice::Import).is_err());
+    assert!(!local.path().join("annotations").exists());
+    assert!(profile::separate(card.path(), card.path()).is_err());
+}
+
+#[test]
+fn remembered_card_reconnects_and_position_conflicts_require_review() {
+    use sinopia_core::ProgressStore;
+    use sinopia_storage::FileProgressStore;
+    let temp = LibraryDir::new();
+    let card = tempfile::tempdir().unwrap();
+    let root = card.path().join("Sinopia");
+    fs::create_dir(&root).unwrap();
+    fs::write(temp.books().join("clock.epub"), EPUB).unwrap();
+    let frame = Frame::new(320, 360, 115200).unwrap();
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app);
+    let id = app.catalog.selected().unwrap().id.unwrap();
+    let mut desktop = FileProgressStore::new(app.shelf.cache.progress.clone().unwrap());
+    let mut reader = FileProgressStore::on_fat(&root);
+    let a = bookmark(0).start;
+    let b = ReadingPosition {
+        chapter: Some(1),
+        byte_offset: 0,
+    };
+    desktop.save(id, a).unwrap();
+    reader.save(id, b).unwrap();
+    app.shortcut(Shortcut::Devices, &frame);
+    app.shelf.exchange.picking = Some(Kind::X4);
+    app.review_reader(&root);
+    settle(&mut app);
+    drop(app);
+
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app);
+    app.shortcut(Shortcut::Devices, &frame);
+    for action in [
+        Action::Manage(Kind::X4),
+        Action::Reconnect(Kind::X4),
+        Action::Position,
+    ] {
+        assert_eq!(app.shelf.exchange.rows()[0].1, action);
+        app.command(Command::Select, &frame);
+        settle(&mut app);
+    }
+    let Page::Positions(plan) = &app.shelf.exchange.page else {
+        panic!("missing position preview")
+    };
+    assert_eq!(plan.desktop.at, Some(a));
+    assert_eq!(plan.reader.at, Some(b));
+    assert!(!plan.reader.excerpt.is_empty());
+    let mut pixels = vec![0; 115200];
+    app.paint_shelf(&mut pixels, 320, 0xffffff, 0);
+    assert!(
+        app.shelf
+            .hits
+            .borrow()
+            .iter()
+            .all(|(r, _)| r.1 + r.3 <= 360)
+    );
+    assert_eq!(app.shelf.exchange.rows()[0].1, Action::Back);
+    app.command(Command::Select, &frame);
+    assert_eq!(reader.load(id).unwrap(), Some(b));
+    assert_eq!(desktop.load(id).unwrap(), Some(a));
+    app.exchange_action(Action::Position);
+    settle(&mut app);
+    let changed = ReadingPosition {
+        chapter: Some(1),
+        byte_offset: 10,
+    };
+    reader.save(id, changed).unwrap();
+    app.exchange_action(Action::UseReader);
+    settle(&mut app);
+    assert!(app.shelf.exchange.error.is_some());
+    assert_eq!(desktop.load(id).unwrap(), Some(a));
+    app.exchange_action(Action::Position);
+    settle(&mut app);
+    app.exchange_action(Action::UseReader);
+    settle(&mut app);
+    assert_eq!(desktop.load(id).unwrap(), Some(changed));
+    assert!(!app.shelf.exchange.busy());
+    assert!(app.catalog.is_recent(app.catalog.selected().unwrap()));
+    for _ in 0..3 {
+        app.command(Command::Back, &frame);
+    }
+    settle(&mut app);
+    app.command(Command::Select, &frame);
+    assert_eq!(app.content().chapter_title(), Some("The Green Buoy"));
+    app.command(Command::Back, &frame);
+    assert_eq!(desktop.load(id).unwrap(), Some(changed));
+}
+
+#[test]
+fn shelf_can_exclude_a_title_before_publication_and_reject_a_damaged_save() {
+    let temp = LibraryDir::new();
+    let card = tempfile::tempdir().unwrap();
+    let root = card.path().join("Sinopia");
+    fs::create_dir(&root).unwrap();
+    fs::write(temp.books().join("clock.epub"), EPUB).unwrap();
+    let frame = Frame::new(320, 360, 115200).unwrap();
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app);
+    let id = app.catalog.selected().unwrap().id.unwrap();
+    app.shortcut(Shortcut::Devices, &frame);
+    app.shelf.exchange.picking = Some(Kind::X4);
+    app.review_reader(&root);
+    settle(&mut app);
+    for action in [Action::Books, Action::SendAll, Action::Titles] {
+        app.exchange_action(action);
+        settle(&mut app);
+    }
+    let rows = app.shelf.exchange.rows();
+    assert!(rows[0].0.contains("The Tide Clock"));
+    app.command(Command::Select, &frame);
+    app.command(Command::Back, &frame);
+    assert!(
+        !app.shelf
+            .exchange
+            .rows()
+            .iter()
+            .any(|r| r.1 == Action::ApplyBooks)
+    );
+    assert!(!root.join("Books").exists());
+    for action in [
+        Action::Titles,
+        Action::Toggle(0),
+        Action::Back,
+        Action::ApplyBooks,
+    ] {
+        app.exchange_action(action);
+        settle(&mut app);
+    }
+    assert_eq!(
+        fs::read(root.join(format!("Books/{id}.epub"))).unwrap(),
+        EPUB
+    );
+    app.command(Command::Back, &frame);
+    let save = root.join(format!("{id}.position"));
+    fs::write(&save, b"truncated").unwrap();
+    app.exchange_action(Action::Position);
+    settle(&mut app);
+    assert!(app.shelf.exchange.error.is_some());
+    assert_eq!(fs::read(save).unwrap(), b"truncated");
+}

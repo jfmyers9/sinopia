@@ -154,6 +154,19 @@ fn exact_restore_only_at_activation_then_guarded_close_and_restart() {
     sendable::<Session>();
     for mode in [Service::KoSync, Service::BookOrbit] {
         let mut f = Fixture::new(mode);
+        let last = |f: &Fixture, user: &str| {
+            confirmed(
+                &f.dirs.current,
+                &f.path,
+                f.id,
+                &f.account.origin,
+                mode,
+                user,
+            )
+            .unwrap()
+        };
+        assert_eq!(last(&f, &f.account.user), None);
+        assert!(!f.dirs.current.exists());
         let mut session = f.prepare().unwrap();
         assert!(session.restore_target().is_some());
         assert_eq!(session.opening_position(), None);
@@ -163,9 +176,12 @@ fn exact_restore_only_at_activation_then_guarded_close_and_restart() {
         assert_eq!(session.activate(), Err(Conflict));
         assert_eq!(f.load(), Some(FIRST));
         f.save(NEXT);
+        assert_eq!(last(&f, &f.account.user), Some(FIRST));
+        assert_eq!(last(&f, "another-reader"), None);
         session.expect_close(NEXT);
         f.finish(session).unwrap();
         assert_eq!((f.peer.gets, f.peer.puts), (5, 1));
+        assert_eq!(last(&f, &f.account.user), Some(NEXT));
         f.peer.record = remote(POINTER, 100);
         let mut next = f.prepare().unwrap();
         assert_eq!(next.opening_position(), Some(NEXT));

@@ -33,7 +33,6 @@ impl Order {
 }
 
 pub struct Catalog {
-    #[cfg(any(feature = "networking", target_os = "macos"))]
     root: PathBuf,
     folder: Folder,
     recent: Recent,
@@ -87,7 +86,6 @@ impl Catalog {
             })
         });
         Self {
-            #[cfg(any(feature = "networking", target_os = "macos"))]
             root: root.clone(),
             folder: Folder::new(root),
             recent: Recent::load(state.clone()),
@@ -111,7 +109,6 @@ impl Catalog {
         }
     }
 
-    #[cfg(any(feature = "networking", target_os = "macos"))]
     pub fn root(&self) -> &Path {
         &self.root
     }
