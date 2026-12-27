@@ -6,7 +6,7 @@ use super::{
 };
 use crate::library::sources::{Edit, Sources};
 use sinopia_core::{BookId, Frame, controls::Cause};
-use std::{path::PathBuf, thread::JoinHandle};
+use std::{path::PathBuf, sync::Arc, thread::JoinHandle};
 
 use winit::{dpi::PhysicalSize, event_loop::ActiveEventLoop, window::Window};
 
@@ -15,7 +15,8 @@ mod settings;
 
 struct Addition {
     book: BookId,
-    task: JoinHandle<Result<PathBuf, String>>,
+    progress: Arc<crate::library::import::Progress>,
+    task: JoinHandle<Result<Option<PathBuf>, String>>,
 }
 
 pub(super) struct Mac {
@@ -93,11 +94,17 @@ impl Mac {
         } else {
             PathBuf::from(value)
         };
+        let progress = Arc::new(crate::library::import::Progress::default());
+        let worker = progress.clone();
         let task = std::thread::Builder::new()
             .name("sinopia-add-book".into())
-            .spawn(move || crate::library::import::copy_book(&source, book, &root))
+            .spawn(move || worker.run(&source, book, &root))
             .map_err(|_| "Could not start adding this book.")?;
-        self.addition = Some(Addition { book, task });
+        self.addition = Some(Addition {
+            book,
+            task,
+            progress,
+        });
         Ok(())
     }
 
@@ -105,9 +112,10 @@ impl Mac {
         if self.sheet || !self.addition.as_ref().is_some_and(|a| a.task.is_finished()) {
             return false;
         }
-        let Addition { book, task } = self.addition.take().unwrap();
+        let Addition { book, task, .. } = self.addition.take().unwrap();
         match task.join() {
-            Ok(Ok(path)) => {
+            Ok(Ok(None)) => return true, // Cancelled before publication.
+            Ok(Ok(Some(path))) => {
                 if let Err(message) = view.book_added(&path, book) {
                     self.native.error(message);
                 } else if self.quit_after_copy {
@@ -207,7 +215,7 @@ impl Mac {
         #[cfg(not(feature = "networking"))]
         let sync = "";
         let options = format!(
-            "{:?} {:?} {} {} {} {} {} {} {} {} {}",
+            "{:?} {:?} {} {} {} {} {} {} {} {} {} {}",
             prefs.theme,
             prefs.width,
             prefs.toolbar,
@@ -218,7 +226,8 @@ impl Mac {
             tools.next,
             tools.matches,
             sync.replace(' ', "_"),
-            tools.unsaved
+            tools.unsaved,
+            self.adding()
         );
         self.native.update(
             context,
@@ -226,7 +235,7 @@ impl Mac {
             &tools
                 .notice
                 .map(str::to_owned)
-                .or_else(|| self.adding().then(|| "Adding book to library…".into()))
+                .or_else(|| self.addition.as_ref().map(|copy| copy.progress.label()))
                 .or_else(|| footer.as_ref().map(detail))
                 .unwrap_or_default(),
             footer.map(|s| s.book_permille),
@@ -424,6 +433,11 @@ impl App<'_> {
                 Err(error) => mac
                     .native
                     .error(&format!("Couldn’t export notebook. {error}")),
+            }
+            Change::Redraw
+        } else if action == "cancel-add-book" {
+            if let Some(copy) = &mac.addition {
+                copy.progress.cancel();
             }
             Change::Redraw
         } else if action == "add-book" {

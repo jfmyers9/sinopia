@@ -127,7 +127,14 @@ static void checkReaderControls(void) {
     sinopia_update("book-text-shelf", idle, "Page 1", 0, 0xffffff, 0);
     control(@"references", NO);
     choose(control(@"add-book", YES), @"add-book", @"");
+    const char *adding = "Paper Medium true true false false false false false  false true";
+    sinopia_update("book-epub", adding, "Adding book", 0, 0xffffff, 0);
+    if (![control(@"add-book", YES).title isEqual:@"Cancel Adding Book"]) abort();
+    choose(control(@"add-book", YES), @"cancel-add-book", @"");
+    sinopia_update("shelf", adding, "", -1, 0xffffff, 0);
+    choose(control(@"add-book", YES), @"cancel-add-book", @"");
     sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
+    if (![control(@"add-book", YES).title isEqual:@"Add Book to Library…"]) abort();
     if (!window.toolbar || ![control(@"search", YES).keyEquivalent isEqual:@"f"]) abort();
     control(@"grid", NO);
     control(@"details", NO);

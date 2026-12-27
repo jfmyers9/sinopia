@@ -117,7 +117,10 @@ fn oversized_text_and_exhausted_metadata_budget_fail_before_large_allocations() 
     assert!(usage.bytes_max < 64 * 1024, "{usage:?}");
     assert_eq!(fs::read_dir(library.path()).unwrap().count(), 0);
     fs::write(&path, EPUB).unwrap();
-    let budget = Budget(Cell::new(Some(8)));
+    let budget = Budget {
+        bytes: Cell::new(Some(8)),
+        progress: &Progress::default(),
+    };
     let error = budget.epub(&open(&path).unwrap()).unwrap_err();
     assert!(error.to_string().contains("2 GiB"));
 }
@@ -154,12 +157,14 @@ fn large_folder_adds_and_reuses_an_epub_without_retaining_the_listing() {
         File::create(root.join(format!("{i}.txt"))).unwrap();
     }
     // Rust heap on this worker only. Excludes setup, stack and OS buffers.
+    let progress = Progress::default();
     let usage = allocation_counter::measure(|| {
         assert_eq!(
-            copy_book(&source, id, root).unwrap(),
-            root.join("Story.epub")
+            progress.run(&source, id, root).unwrap(),
+            Some(root.join("Story.epub"))
         );
     });
+    assert!(progress.label().contains("5000 entries checked"));
     assert!(usage.bytes_max < 512 * 1024, "{usage:?}");
     let saved = root.join("Renamed.EPUB");
     fs::rename(root.join("Story.epub"), &saved).unwrap();
@@ -186,4 +191,26 @@ fn large_folder_adds_and_reuses_an_epub_without_retaining_the_listing() {
     assert!(!root.join("Other.txt").exists());
     fs::remove_file(root.join(".other.epub")).unwrap();
     assert_eq!(add().unwrap(), root.join("Other.txt"));
+}
+
+#[test]
+fn cancellation_stops_checks_and_reports_no_copy() {
+    let library = tempfile::tempdir().unwrap();
+    let downloads = tempfile::tempdir().unwrap();
+    let source = downloads.path().join("Story.epub");
+    fs::write(&source, EPUB).unwrap();
+    let progress = Progress::default();
+    let budget = Budget {
+        bytes: Cell::new(Some(MAX_READS)),
+        progress: &progress,
+    };
+    let input = open(&source).unwrap();
+    let id = budget.epub(&input).unwrap().unwrap();
+    progress.cancel();
+    assert!(progress.label().contains("Cancelling"));
+    assert!(budget.epub(&input).is_err());
+    assert!(budget.identical(&input, &input, 1).is_err());
+    assert_eq!(progress.run(&source, id, library.path()).unwrap(), None);
+    assert_eq!(fs::read_dir(library.path()).unwrap().count(), 0);
+    assert_eq!(fs::read(&source).unwrap(), EPUB);
 }

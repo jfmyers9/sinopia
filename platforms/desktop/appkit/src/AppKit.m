@@ -95,9 +95,12 @@ static NSColor *rgb(uint32_t color) {
     dispatch_async(dispatch_get_main_queue(), ^{ [self emit:@"launch-ready" value:@""]; });
 }
 
+- (BOOL)adding { return self.options.count > 11 && [self.options[11] boolValue]; }
+
 - (void)perform:(id)sender {
     NSString *key = [sender isKindOfClass:NSToolbarItem.class] ? [sender itemIdentifier] : [sender representedObject];
-    if ([key isEqual:@"open"] || [key isEqual:@"folder"] || [key isEqual:@"watch-folder"] ||
+    if ([key isEqual:@"add-book"] && self.adding) [self emit:@"cancel-add-book" value:@""];
+    else if ([key isEqual:@"open"] || [key isEqual:@"folder"] || [key isEqual:@"watch-folder"] ||
         ([key isEqual:@"add-book"] && ![self.context hasSuffix:@"-shelf"])) [self openPanel:key];
     else if ([key isEqual:@"clear-recent"]) [NSDocumentController.sharedDocumentController clearRecentDocuments:sender];
     else if ([key isEqual:@"settings"]) [ReadingSettings present];
@@ -128,7 +131,7 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"annotate"]) return reading || passages;
     BOOL editing = finding || [self.context isEqual:@"notebook-edit"] || [self.context isEqual:@"shelf-edit"] || [self.context isEqual:@"field-edit"];
     if ([key isEqual:@"back"]) return reading || notebook || passages || editing || [self.context isEqual:@"overlay"] || [self.context isEqual:@"illustration"];
-    if ([key isEqual:@"add-book"]) return reading;
+    if ([key isEqual:@"add-book"]) return reading || self.adding;
     if ([key isEqual:@"watch-folder"] || [key isEqual:@"recursive"]) return library;
     if ([key isEqual:@"clear-recent"]) return self.recent.numberOfItems > 1;
     if ([key isEqual:@"stats"]) return reading || library;
@@ -163,6 +166,7 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"footer"]) item.title = [self.options[3] boolValue] ? @"Hide Reading Progress" : @"Show Reading Progress";
     if ([key isEqual:@"fullscreen"]) item.title = (self.window.styleMask & NSWindowStyleMaskFullScreen)
         ? @"Exit Full Screen" : @"Enter Full Screen";
+    if ([key isEqual:@"add-book"]) item.title = self.adding ? @"Cancel Adding Book" : @"Add Book to Library…";
     if ([key isEqual:@"lookup"]) item.title = [self.options[4] boolValue] ? @"Look Up Selection" : @"Dictionary";
     if ([key isEqual:@"bookmark"]) item.title = [self.options[5] boolValue] ? @"Remove Bookmark" : @"Add Bookmark";
     if ([key isEqual:@"search"]) item.title = [self.context hasPrefix:@"notebook"] ? @"Search Notebook" : [self.context isEqual:@"shelf"] ? @"Search Library" : @"Find in Book";
@@ -601,7 +605,7 @@ void sinopia_update(const char *context, const char *options, const char *detail
         app.welcome.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
     }
     NSArray *values = [@(options) componentsSeparatedByString:@" "];
-    if (values.count != 11) return;
+    if (values.count != 11 && values.count != 12) return;
     if (![app.options[9] isEqual:values[9]]) {
         NSString *status = [values[9] stringByReplacingOccurrencesOfString:@"_" withString:@" "];
         if (@available(macOS 11, *)) app.window.subtitle = status;
