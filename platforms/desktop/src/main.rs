@@ -94,7 +94,10 @@ Set SINOPIA_SETTINGS_DIR to choose the settings directory. Put .ttf or .otf file
 in its fonts subdirectory for Aa. Explicit type options override saved values until
 you apply in Aa, which saves all four settings.
 Set SINOPIA_STATISTICS_DIR for reading history, or leave it empty for memory only.
-D selects words. Set SINOPIA_DICTIONARY to an uncompressed StarDict .ifo file
+While reading, / finds text and G goes to the next match. J jumps to a whole-book
+page or percentage (12 or 72%). Use [ and ] for previous and next locations.
+D looks up the selected word or opens the word picker.
+Set SINOPIA_DICTIONARY to an uncompressed StarDict .ifo file
 or SINOPIA_DICTIONARIES to an ordered path list of up to eight .ifo files.
 Shift+Left/Right extends a selection across pages within a chapter. N annotates
 a selection or bookmark. In Saved Passages (M), N edits the focused passage.
