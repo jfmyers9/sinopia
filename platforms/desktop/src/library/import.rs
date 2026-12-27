@@ -3,17 +3,68 @@
 //! reader's text ID requires a single bounded UTF-8 buffer. EPUBs need only
 //! one metadata decoder. No changes to the source, progress or reading view.
 use sinopia_core::{BookId, Publication, ReadAt};
-use sinopia_storage::FileReader;
+use sinopia_storage::{FileReader, library::Folder};
 use std::{
     cell::Cell,
     fs::{self, File, Metadata},
-    io::{self, ErrorKind, Read, Seek},
+    io::{self, ErrorKind, Read, Seek, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 const MAX_BYTES: u64 = 64 << 20;
-const MAX_ENTRIES: usize = 4096;
 const MAX_READS: u64 = 2 << 30;
+const BLOCK: usize = 32 * 1024;
+
+/// Shared by one copy worker and the native menu. Only the worker touches
+/// files. A late cancel after publication still reports the completed copy.
+#[derive(Default)]
+pub(crate) struct Progress {
+    checked: AtomicUsize,
+    cancelled: AtomicBool,
+}
+
+impl Progress {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    fn check(&self) -> io::Result<()> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(io::Error::other("Cancelled"));
+        }
+        Ok(())
+    }
+
+    pub fn label(&self) -> String {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return "Cancelling library copy…".into();
+        }
+        match self.checked.load(Ordering::Relaxed) {
+            0 | 1 => "Adding book to library…".into(),
+            n => format!("Adding book · {n} entries checked"),
+        }
+    }
+
+    pub fn run(
+        &self,
+        source: &Path,
+        expected: BookId,
+        root: &Path,
+    ) -> Result<Option<PathBuf>, String> {
+        match copy(source, expected, root, self) {
+            Ok(path) => Ok(Some(path)),
+            Err(_) if self.cancelled.load(Ordering::Relaxed) => Ok(None),
+            Err(error) => Err(format!("Cannot add book. {error}")),
+        }
+    }
+}
+
+fn full() -> io::Error {
+    io::Error::other(
+        "The library can watch up to 16,384 EPUB and TXT files. Move some books out of the library before adding this one.",
+    )
+}
 
 fn open(path: &Path) -> io::Result<File> {
     if !path.symlink_metadata()?.is_file() {
@@ -53,20 +104,26 @@ fn unchanged(path: &Path, previous: &Metadata) -> io::Result<()> {
 
 // A malformed neighbor may be skipped, but exhausting the comparison budget
 // must stop the import even if reading optional navigation hid the I/O error.
-struct Budget(Cell<Option<u64>>);
+struct Budget<'a> {
+    bytes: Cell<Option<u64>>,
+    progress: &'a Progress,
+}
 
-impl Budget {
+impl Budget<'_> {
     fn charge(&self, n: usize) -> io::Result<()> {
-        self.0
-            .set(self.0.get().and_then(|v| v.checked_sub(n as u64)));
-        self.0
+        self.progress.check()?;
+        self.bytes
+            .set(self.bytes.get().and_then(|v| v.checked_sub(n as u64)));
+        self.bytes
             .get()
-            .ok_or_else(|| io::Error::other("Too much data to check for duplicates"))?;
+            .ok_or_else(|| io::Error::other(
+                "Reached the 2 GiB read limit for duplicate checks. Move some books out of the main folder and retry.",
+            ))?;
         Ok(())
     }
 
     fn epub(&self, file: &File) -> io::Result<Option<BookId>> {
-        struct Source<'a>(FileReader, &'a Budget);
+        struct Source<'a>(FileReader, &'a Budget<'a>);
         impl ReadAt for Source<'_> {
             type Error = io::Error;
             fn size(&self) -> io::Result<u64> {
@@ -85,8 +142,8 @@ impl Budget {
     }
 
     fn identical(&self, mut a: &File, mut b: &File, mut len: u64) -> io::Result<bool> {
-        let mut left = [0; 32 * 1024];
-        let mut right = [0; 32 * 1024];
+        let mut left = [0; BLOCK];
+        let mut right = [0; BLOCK];
         a.rewind()?;
         b.rewind()?;
         while len > 0 {
@@ -103,20 +160,28 @@ impl Budget {
     }
 }
 
-fn text_id(mut file: &File, len: usize) -> io::Result<BookId> {
+fn text_id(mut file: &File, len: usize, progress: &Progress) -> io::Result<BookId> {
     let mut buf = Vec::new();
     buf.try_reserve_exact(len).map_err(io::Error::other)?;
     buf.resize(len, 0);
-    file.read_exact(&mut buf)?;
+    for block in buf.chunks_mut(BLOCK) {
+        progress.check()?;
+        file.read_exact(block)?;
+    }
+    progress.check()?;
     let text = std::str::from_utf8(&buf).map_err(|_| io::Error::other("Expected UTF-8 text"))?;
     Ok(BookId::for_text(text))
 }
 
+#[cfg(test)]
 pub(crate) fn copy_book(source: &Path, expected: BookId, root: &Path) -> Result<PathBuf, String> {
-    copy(source, expected, root).map_err(|e| format!("Cannot add book. {e}"))
+    Progress::default()
+        .run(source, expected, root)
+        .map(Option::unwrap)
 }
 
-fn copy(source: &Path, expected: BookId, root: &Path) -> io::Result<PathBuf> {
+fn copy(source: &Path, expected: BookId, root: &Path, progress: &Progress) -> io::Result<PathBuf> {
+    progress.check()?;
     let ext = source.extension().unwrap_or_default();
     let epub = ext.eq_ignore_ascii_case("epub");
     if !epub && !ext.eq_ignore_ascii_case("txt") {
@@ -132,11 +197,14 @@ fn copy(source: &Path, expected: BookId, root: &Path) -> io::Result<PathBuf> {
     if len > MAX_BYTES {
         return Err(io::Error::other("Books must be 64 MiB or smaller"));
     }
-    let budget = Budget(Cell::new(Some(MAX_READS)));
+    let budget = Budget {
+        bytes: Cell::new(Some(MAX_READS)),
+        progress,
+    };
     let id = if epub {
         budget.epub(&original)?
     } else {
-        Some(text_id(&original, len as usize)?)
+        Some(text_id(&original, len as usize, progress)?)
     };
     if id != Some(expected) {
         return Err(io::Error::other("Book changed. Reopen it and try again"));
@@ -149,17 +217,25 @@ fn copy(source: &Path, expected: BookId, root: &Path) -> io::Result<PathBuf> {
         return Ok(source.to_owned());
     }
     let mut conflict = false;
-    for (i, entry) in fs::read_dir(root)?.enumerate() {
-        if i >= MAX_ENTRIES {
-            return Err(io::Error::other("Library exceeds 4,096 entries"));
-        }
+    // Match the folder watcher's unit, including hidden books and both
+    // formats. Never spend a slot on an unrelated file, link or directory.
+    // Additional watched roots and recursive folders are checked on rescan.
+    let mut available = Folder::MAX_FILES;
+    for (index, entry) in fs::read_dir(root)?.enumerate() {
+        progress.check()?;
+        progress.checked.store(index + 1, Ordering::Relaxed);
         let entry = entry?;
         let path = entry.path();
-        if entry.file_name().as_encoded_bytes().starts_with(b".")
-            || !path
-                .extension()
-                .is_some_and(|v| v.eq_ignore_ascii_case(ext))
+        let Some(kind) = path.extension() else {
+            continue;
+        };
+        if !(kind.eq_ignore_ascii_case("epub") || kind.eq_ignore_ascii_case("txt"))
             || !entry.file_type()?.is_file()
+        {
+            continue;
+        }
+        available = available.checked_sub(1).ok_or_else(full)?;
+        if !kind.eq_ignore_ascii_case(ext) || entry.file_name().as_encoded_bytes().starts_with(b".")
         {
             continue;
         }
@@ -184,15 +260,26 @@ fn copy(source: &Path, expected: BookId, root: &Path) -> io::Result<PathBuf> {
         ));
     }
 
+    // At capacity an existing byte-identical copy is still reusable.
+    if available == 0 {
+        return Err(full());
+    }
     unchanged(root, &directory)?;
     let mut stage = tempfile::Builder::new()
         .prefix(".sinopia-")
         .suffix(".part")
         .tempfile_in(root)?;
     original.rewind()?;
-    if io::copy(&mut (&original).take(len), &mut stage)? != len {
-        return Err(io::Error::other("Book changed. Reopen it and try again"));
+    let mut block = [0; BLOCK];
+    let mut remaining = len as usize;
+    while remaining != 0 {
+        progress.check()?;
+        let n = remaining.min(BLOCK);
+        original.read_exact(&mut block[..n])?;
+        stage.write_all(&block[..n])?;
+        remaining -= n;
     }
+    progress.check()?;
     stage.as_file().sync_all()?;
     if !budget.identical(&original, stage.as_file(), len)? {
         return Err(io::Error::other("Copy failed verification"));
@@ -216,6 +303,7 @@ fn copy(source: &Path, expected: BookId, root: &Path) -> io::Result<PathBuf> {
     unchanged(source, &info)?;
     unchanged(root, &directory)?;
     stage.reopen()?;
+    progress.check()?;
     stage.persist_noclobber(&target).map_err(|e| e.error)?;
     Ok(target)
 }

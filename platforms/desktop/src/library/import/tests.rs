@@ -117,8 +117,12 @@ fn oversized_text_and_exhausted_metadata_budget_fail_before_large_allocations() 
     assert!(usage.bytes_max < 64 * 1024, "{usage:?}");
     assert_eq!(fs::read_dir(library.path()).unwrap().count(), 0);
     fs::write(&path, EPUB).unwrap();
-    let budget = Budget(Cell::new(Some(8)));
-    assert!(budget.epub(&open(&path).unwrap()).is_err());
+    let budget = Budget {
+        bytes: Cell::new(Some(8)),
+        progress: &Progress::default(),
+    };
+    let error = budget.epub(&open(&path).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("2 GiB"));
 }
 
 #[test]
@@ -139,4 +143,74 @@ fn ignores_hidden_duplicates_and_never_publishes_a_hidden_name() {
     assert_eq!(fs::read_to_string(&saved).unwrap(), "an essay");
     assert_eq!(copy_book(&hidden, id, root).unwrap(), saved);
     assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
+
+#[test]
+fn large_folder_adds_and_reuses_an_epub_without_retaining_the_listing() {
+    let downloads = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let root = library.path();
+    let source = downloads.path().join("Story.epub");
+    fs::write(&source, EPUB).unwrap();
+    let id = epub_id();
+    for i in 0..5000 {
+        File::create(root.join(format!("{i}.txt"))).unwrap();
+    }
+    // Rust heap on this worker only. Excludes setup, stack and OS buffers.
+    let progress = Progress::default();
+    let usage = allocation_counter::measure(|| {
+        assert_eq!(
+            progress.run(&source, id, root).unwrap(),
+            Some(root.join("Story.epub"))
+        );
+    });
+    assert!(progress.label().contains("5000 entries checked"));
+    assert!(usage.bytes_max < 512 * 1024, "{usage:?}");
+    let saved = root.join("Renamed.EPUB");
+    fs::rename(root.join("Story.epub"), &saved).unwrap();
+    assert_eq!(fs::read(&saved).unwrap(), EPUB);
+
+    // At the exact watcher limit, a reuse is safe and a new file is not.
+    for i in 5000..Folder::MAX_FILES - 2 {
+        File::create(root.join(format!("{i}.txt"))).unwrap();
+    }
+    fs::write(root.join(".other.epub"), EPUB).unwrap();
+    File::create(root.join("unrelated.log")).unwrap();
+    fs::create_dir(root.join("folder.epub")).unwrap();
+    assert_eq!(copy_book(&source, id, root).unwrap(), saved);
+    let other = downloads.path().join("Other.txt");
+    fs::write(&other, "other").unwrap();
+    let add = || copy_book(&other, BookId::for_text("other"), root);
+    let error = add().unwrap_err();
+    assert!(
+        error
+            .replace(',', "")
+            .contains(&Folder::MAX_FILES.to_string()),
+        "{error}"
+    );
+    assert!(!root.join("Other.txt").exists());
+    fs::remove_file(root.join(".other.epub")).unwrap();
+    assert_eq!(add().unwrap(), root.join("Other.txt"));
+}
+
+#[test]
+fn cancellation_stops_checks_and_reports_no_copy() {
+    let library = tempfile::tempdir().unwrap();
+    let downloads = tempfile::tempdir().unwrap();
+    let source = downloads.path().join("Story.epub");
+    fs::write(&source, EPUB).unwrap();
+    let progress = Progress::default();
+    let budget = Budget {
+        bytes: Cell::new(Some(MAX_READS)),
+        progress: &progress,
+    };
+    let input = open(&source).unwrap();
+    let id = budget.epub(&input).unwrap().unwrap();
+    progress.cancel();
+    assert!(progress.label().contains("Cancelling"));
+    assert!(budget.epub(&input).is_err());
+    assert!(budget.identical(&input, &input, 1).is_err());
+    assert_eq!(progress.run(&source, id, library.path()).unwrap(), None);
+    assert_eq!(fs::read_dir(library.path()).unwrap().count(), 0);
+    assert_eq!(fs::read(&source).unwrap(), EPUB);
 }
