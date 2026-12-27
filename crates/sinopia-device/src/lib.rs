@@ -12,7 +12,7 @@ pub mod x4_cover;
 
 use history::Tracker;
 use lexicon::Lexicon;
-use menu::Panel;
+use menu::{Items, Panel};
 use sinopia_core::{
     BookId, Frame, ReadingPosition, TextError, TextReader, View,
     controls::{Cause, Change, Command, ReadingEvent},
@@ -177,11 +177,43 @@ impl Tools {
     }
 
     pub fn open(&mut self) -> Change {
+        self.menu(Items::Basic)
+    }
+
+    /// Only hosts that handle both requests should offer the extra rows.
+    pub fn open_with_links(&mut self, can_return: bool) -> Change {
+        self.menu(if can_return {
+            Items::LinksAndReturn
+        } else {
+            Items::Links
+        })
+    }
+
+    fn menu(&mut self, items: Items) -> Change {
         if self.active() {
             return Change::None;
         }
-        self.panel = Panel::Menu(0);
+        self.panel = Panel::Menu(0, items);
         Change::Opened
+    }
+
+    /// After a Redraw, transfer the existing overlay to the host without
+    /// briefly marking the reading page visible or repainting it.
+    pub fn take_links_request(&mut self) -> bool {
+        self.take_request(Panel::RequestLinks)
+    }
+
+    /// The adapter restores the prior position before resuming reading.
+    pub fn take_return_request(&mut self) -> bool {
+        self.take_request(Panel::RequestReturn)
+    }
+
+    fn take_request(&mut self, request: Panel) -> bool {
+        if self.panel != request {
+            return false;
+        }
+        self.dismiss();
+        true
     }
 
     fn dismiss(&mut self) -> Change {

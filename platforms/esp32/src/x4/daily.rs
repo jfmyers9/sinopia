@@ -7,6 +7,7 @@ pub(crate) mod cover;
 mod device;
 pub mod diagnostics;
 mod marks;
+mod notes;
 mod reading;
 mod statistics;
 mod usb;
@@ -94,6 +95,7 @@ enum View {
     #[cfg(feature = "catalog")]
     Catalog(Box<catalog::Browser>),
     Menu(menu::Menu),
+    Note(Box<sinopia_reader::notes::Panel>),
     Contents(menu::Contents),
     ChapterUnavailable,
     Setup(Box<connect::Form>),
@@ -138,6 +140,7 @@ pub struct Reader<'a> {
     app: App<'a>,
     cover: cover::Cache,
     zones: touch::TapZones,
+    hit: notes::Hit,
     options: device::Options,
     lookup: bool,
     overlay: Option<Overlay>,
@@ -209,6 +212,7 @@ impl<'a> Reader<'a> {
             overlay,
             cover: cover::Cache::default(),
             zones: device::load_zones(root),
+            hit: Default::default(),
             options: device::Options::load(root),
             lookup: device::load_lookup(root),
             light,
@@ -236,7 +240,18 @@ impl<'a> Reader<'a> {
     /// The panel may only use a differential transition between reading
     /// pages. Menu presses, held words and shelf taps always need a full draw.
     pub fn is_page_turn(&self, input: Input) -> bool {
-        self.turn_direction(self.map_input(input)).is_some()
+        if self.turn_direction(self.map_input(input)).is_none() {
+            return false;
+        }
+        if matches!(input, Input::Reader(Event::Touch(Gesture::Tap(..)))) {
+            // A link on the outer third gets an overlay refresh, even if
+            // the user reversed the tap zones. Reuse this hit in step().
+            let hit = self.link_at(input);
+            let turn = hit.is_none();
+            self.hit.set(Some((input, hit)));
+            return turn;
+        }
+        true
     }
 
     pub fn sleep_minutes(&self) -> u8 {
@@ -476,6 +491,9 @@ impl<'a> Reader<'a> {
             View::Catalog(browser) => {
                 browser.present(&mut overlay.frame, panel)?;
                 return Ok(false);
+            }
+            View::Note(note) => {
+                notes::draw(note, &mut overlay.frame, &self.app);
             }
             View::Contents(toc) => {
                 toc.draw(self.app.session().reader(), &mut overlay.frame, UI_FONT)?;
@@ -811,7 +829,15 @@ impl<'a> Reader<'a> {
         host: &mut impl Host,
     ) -> Result<bool> {
         let before = self.app.session.pending_saves();
-        let result = self.dispatch(panel, self.map_input(input), host);
+        let hit = match self.hit.take() {
+            Some((raw, hit)) if raw == input => hit,
+            _ => self.link_at(input),
+        };
+        let result = if let Some(note) = hit {
+            self.open_note(panel, host, note)
+        } else {
+            self.dispatch(panel, self.map_input(input), host)
+        };
         if self.diagnostics_enabled() {
             // Observe new failures only. Idle polls must never flood the log.
             let after = self.app.session.pending_saves();
@@ -1045,7 +1071,7 @@ impl<'a> Reader<'a> {
                     _ => false,
                 };
                 if open && self.plain_page() {
-                    let menu = menu::Menu::new(host.reviewer().is_some());
+                    let menu = self.reading_menu(host);
                     return self.show(panel, host, View::Menu(menu));
                 }
                 event
@@ -1203,7 +1229,7 @@ impl<'a> Reader<'a> {
                 return match toc.input(event, self.app.session().reader()) {
                     C::Redraw => self.redraw(panel),
                     C::Menu => {
-                        let menu = menu::Menu::new(host.reviewer().is_some());
+                        let menu = self.reading_menu(host);
                         self.show(panel, host, View::Menu(menu))
                     }
                     C::Closed => self.close(panel, host),
@@ -1211,12 +1237,18 @@ impl<'a> Reader<'a> {
                     C::None => Ok(false),
                 };
             }
+            Some((View::Note(_), _)) => return self.note_input(panel, host, event),
             Some((View::Marks(_), _)) => return self.marks_input(panel, host, event),
             Some((View::Menu(menu), _)) => {
                 let next = match menu.input(event) {
                     M::None => return Ok(false),
                     M::Redraw => return self.redraw(panel),
                     M::Close => return self.close(panel, host),
+                    M::Notes => {
+                        let note = sinopia_reader::notes::Panel::list(self.app.session().reader());
+                        return self.open_note(panel, host, Box::new(note));
+                    }
+                    M::JumpBack => return self.jump_link(panel, host, None),
                     M::Marks => return self.open_marks(panel, host, false),
                     M::Contents => {
                         let mut toc = menu::Contents::default();

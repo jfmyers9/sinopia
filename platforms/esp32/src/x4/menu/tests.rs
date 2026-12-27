@@ -173,3 +173,25 @@ fn sync_replaces_statistics_when_connected_and_chapter_arrows_stop_at_bounds() {
     menu.input(PREVIOUS);
     assert_eq!(menu.input(SELECT), Action::Chapter(0));
 }
+
+#[test]
+fn optional_note_and_return_buttons_match_keys_and_leave_room_to_dismiss() {
+    let mut menu = Menu::new(false).links(true, false);
+    assert_eq!(menu.input(tap(240, 250)), Action::Notes);
+    assert_eq!(menu.input(PREVIOUS), Action::Redraw);
+    assert_eq!(menu.input(SELECT), Action::Notes);
+    let mut menu = Menu::new(true).links(true, true);
+    let mut screen = frame();
+    menu.draw(&mut screen).unwrap();
+    assert_eq!(screen.gray_at(24, 218), 0);
+    assert_eq!(screen.gray_at(246, 218), 0);
+    assert_eq!(menu.input(tap(175, 250)), Action::Notes);
+    assert_eq!(menu.input(tap(240, 250)), Action::None);
+    assert_eq!(menu.input(tap(350, 250)), Action::JumpBack);
+    assert_eq!(menu.input(PREVIOUS), Action::Redraw);
+    assert_eq!(menu.input(SELECT), Action::JumpBack);
+    assert_eq!(menu.input(tap(240, 145)), Action::Close);
+    let mut menu = Menu::new(false).links(false, true);
+    assert_eq!(menu.input(tap(240, 250)), Action::JumpBack);
+    assert_eq!(menu.input(tap(92, 475)), Action::Contents);
+}
