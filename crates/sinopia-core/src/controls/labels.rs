@@ -5,6 +5,18 @@ use crate::{
 };
 use ab_glyph::{Font, FontRef, ScaleFont};
 
+/// Return the UTF-8 byte count that fits a label without modifying the frame.
+#[cfg(feature = "references")]
+pub fn measure(font: &[u8], text: &str, size: usize, width: usize) -> usize {
+    if size == 0 || width == 0 {
+        return 0;
+    }
+    let Ok(face) = FontRef::try_from_slice(font) else {
+        return 0;
+    };
+    line_len(&face.into_scaled(size as f32), text, width as f32)
+}
+
 /// Draw one line at the top-left corner (x, y), clipped before `right`.
 /// Return the UTF-8 byte count consumed using the reader's normal wrapping
 /// rules, including a clipped first grapheme on a very narrow line.

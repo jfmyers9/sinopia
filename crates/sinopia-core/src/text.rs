@@ -975,23 +975,64 @@ impl<'a> TextReader<'a> {
                     && page.is_char_boundary(word.start)
                     && page.is_char_boundary(word.end.min(page.len()))
                 {
-                    if spans.is_empty() && place.extra == 0.0 && !self.metrics.options.hyphenate {
-                        underline(frame, font, place.left, top, text, from..to);
-                    } else {
-                        self.metrics.underline_styled(
-                            frame,
-                            line.heading,
-                            place,
-                            top,
-                            start,
-                            text,
-                            spans,
-                            from..to,
-                        );
+                    let xs = self.metrics.highlight_columns(
+                        line.heading,
+                        place,
+                        start,
+                        text,
+                        spans,
+                        from..to,
+                    );
+                    let y = (top + font.height() as usize).min(frame.height() - 1);
+                    for x in xs.start..xs.end.min(frame.width()) {
+                        frame.set_gray(x, y, 0);
                     }
                 }
             }
             start = end;
+        }
+    }
+
+    /// Visit the visible line boxes of a page-relative UTF-8 range. Host
+    /// overlays can tint text using the same advances as portable underlines.
+    #[cfg(feature = "references")]
+    pub fn highlight_rects(
+        &self,
+        range: Range<usize>,
+        mut visit: impl FnMut(Range<usize>, Range<usize>),
+    ) {
+        let page = self.page_text();
+        if page.get(range.clone()).is_none() || range.is_empty() {
+            return;
+        }
+        let (mut start, lines) = self.visible_lines();
+        let base = start;
+        let spans = self.source.spans();
+        for line in lines {
+            let relative = start - base;
+            if relative >= range.end {
+                break;
+            }
+            let text = self.source.text()[start..line.end].trim_end();
+            let from = range.start.saturating_sub(relative);
+            let to = range.end.saturating_sub(relative).min(text.len());
+            if from < to {
+                let place = self.placement(line, start, text, spans);
+                let top = self.metrics.top() + line.top;
+                let bottom = top + self.metrics.typeface(line.heading).height() as usize;
+                visit(
+                    self.metrics.highlight_columns(
+                        line.heading,
+                        place,
+                        start,
+                        text,
+                        spans,
+                        from..to,
+                    ),
+                    top..bottom,
+                );
+            }
+            start = line.end;
         }
     }
 
@@ -1572,18 +1613,18 @@ impl<'a> Metrics<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn underline_styled(
+    fn highlight_columns(
         &self,
-        frame: &mut Frame,
         heading: bool,
         place: Placement,
-        top: usize,
         base: usize,
         text: &str,
         spans: &[StyleSpan],
         word: Range<usize>,
-    ) {
+    ) -> Range<usize> {
+        if spans.is_empty() && place.extra == 0.0 && !self.options.hyphenate {
+            return plain_columns(self.typeface(heading), place.left, text, word);
+        }
         let mut pen = StyledPen::spaced(place.extra, self.options.hyphenate);
         let mut cursor = SpanCursor::new(spans, base);
         let mut start = None;
@@ -1594,13 +1635,8 @@ impl<'a> Metrics<'a> {
                 start = Some(glyph.map_or(pen.x, |(_, x)| x));
             }
         }
-        let Some(start) = start else { return };
-        let end = (place.left + (pen.x + 0.5) as usize).min(frame.width());
-        let start = (place.left as f32 + start) as usize;
-        let y = (top + self.typeface(heading).height() as usize).min(frame.height() - 1);
-        for x in start..end {
-            frame.set_gray(x, y, 0);
-        }
+        let Some(start) = start else { return 0..0 };
+        (place.left as f32 + start) as usize..place.left + (pen.x + 0.5) as usize
     }
 
     fn lines<'b>(
@@ -1703,14 +1739,7 @@ impl View for TextReader<'_> {
     }
 }
 
-fn underline(
-    frame: &mut Frame,
-    font: &Typeface<'_>,
-    left: usize,
-    top: usize,
-    text: &str,
-    word: Range<usize>,
-) {
+fn plain_columns(font: &Typeface<'_>, left: usize, text: &str, word: Range<usize>) -> Range<usize> {
     let mut pen = Pen::default();
     let mut start = None;
     for (at, ch) in text[..word.end].char_indices() {
@@ -1719,13 +1748,8 @@ fn underline(
             start = Some(glyph.map_or(pen.x, |(_, x)| x));
         }
     }
-    let Some(start) = start else { return };
-    let end = (left + (pen.x + 0.5) as usize).min(frame.width());
-    let start = (left as f32 + start) as usize;
-    let y = (top + font.height() as usize).min(frame.height() - 1);
-    for x in start..end {
-        frame.set_gray(x, y, 0);
-    }
+    let Some(start) = start else { return 0..0 };
+    (left as f32 + start) as usize..left + (pen.x + 0.5) as usize
 }
 
 pub(crate) fn draw_line(
