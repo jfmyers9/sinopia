@@ -68,6 +68,7 @@ pub struct Session<'a> {
     card: Option<Card<'a>>,
     browser: Option<Browser>,
     library_view: Option<library::Preference>,
+    open_saved: bool,
     button_labels: fn() -> TypeLabels<'static>,
     bottom_inset: u16,
     reading_footer: bool,
@@ -168,6 +169,7 @@ impl<'a> Session<'a> {
             card,
             browser: None,
             library_view: None,
+            open_saved: false,
             button_labels: three_button_labels,
             bottom_inset: 0,
             reading_footer: false,
@@ -225,6 +227,7 @@ impl<'a> Session<'a> {
             card: Some(card),
             browser: None,
             library_view: None,
+            open_saved: false,
             button_labels: three_button_labels,
             bottom_inset: 0,
             reading_footer: book.footer,
@@ -301,6 +304,18 @@ impl<'a> Session<'a> {
             crate::x4::daily::footer::draw(frame, self.screen.reader().progress(), self.battery)?;
         }
         Ok(())
+    }
+
+    /// Consume a request only after the selected book has been presented.
+    pub fn take_saved_request(&mut self) -> bool {
+        core::mem::take(&mut self.open_saved)
+    }
+
+    /// Reuse the same bounded directory scan and metadata window as Library.
+    pub(crate) fn statistics_books(&self) -> io::Result<sinopia_storage::library::EpubShelf<3>> {
+        let card = self.card.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        let (dirs, count) = scan_dirs(card, &|| Ok(()))?;
+        sinopia_storage::library::EpubShelf::open_directory_window(dirs, count, None, 3)
     }
 
     pub fn reader(&self) -> &TextReader<'static> {
@@ -599,6 +614,7 @@ fn check_state_paths(root: &Path) -> io::Result<()> {
         &state,
         &state.join("sizes"),
         &state.join("statistics"),
+        &state.join("days"),
         &state.join("library"),
         &state.join("typography"),
         &state.join("appearance"),

@@ -1,6 +1,6 @@
 //! Shared tools for a single displayed book. The host routes commands,
 //! acknowledges a successful frame, and supplies a writable state root.
-mod activity;
+pub mod activity;
 pub mod annotations;
 mod history;
 mod lexicon;
@@ -67,6 +67,12 @@ impl Tools {
             cause,
             elapsed: self.started.elapsed(),
         });
+    }
+
+    /// Opt in only on hosts with a trustworthy UTC date. Session time
+    /// still comes exclusively from acknowledged, monotonic reading events.
+    pub fn enable_calendar(&mut self) {
+        self.tracker.enable_calendar();
     }
 
     pub fn totals(&self) -> Totals {

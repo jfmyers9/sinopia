@@ -1,6 +1,8 @@
 //! A snapshot of the current book. Reuse one 2,352-byte mono strip for
 //! every label and number, regardless of how long the book has been open.
+pub mod calendar;
 use crate::history::Activity;
+pub use crate::history::saved_totals;
 use sinopia_core::{Frame, PixelFormat, TextReader, TextStyle, View};
 use sinopia_statistics::Totals;
 use std::{io, ops::Range};
@@ -56,7 +58,7 @@ pub(super) fn draw(
     page.text(724, 35, "Back", 24..456, Align::Center)
 }
 
-fn duration(ms: u64) -> String {
+pub fn duration(ms: u64) -> String {
     let seconds = ms / 1000;
     match seconds {
         0 if ms > 0 => "<1s".into(),
