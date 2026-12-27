@@ -47,13 +47,18 @@ The entire flow works offline with directional controls, select and back.
    include subfolders. Host tests compare the resumed page after a restart
    and after removal of the original. Native menu tests use isolated
    history. Persistence of the system menu depends on macOS settings.
-
 9. **[Illustrated and reference EPUBs](../README.md#illustrated-epubs)** ·
    Open a packaged map in color, zoom and pan without moving the saved
    passage. Follow a footnote and return through location history. Choose
    distinct headings within one XHTML file from EPUB 3 or NCX contents.
    The Northern Reach host scenario checks passage offsets, saves and
    reading events. The text layout stays shared with the device readers.
+
+10. **[Desktop notebook](../README.md#desktop-notebook)** · Extend a
+    selection across pages in a chapter, add a note and color, then find
+    the quotation from the shelf and reopen its location. Export Markdown
+    on Mac with the title, full quotation and normalized offsets. Choose
+    up to 32 passages for reader exchange from the larger local notebook.
 
 ## X4 Pro sync priorities
 

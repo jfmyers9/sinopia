@@ -596,6 +596,41 @@ limits below. It samples that raster directly into the viewport even at
 The host keeps the reading view hidden for the entire overlay, including
 the transition from the links list into the viewer.
 
+#### Desktop notebook
+
+The [selection adapter](../platforms/desktop/src/progress/passage.rs)
+uses shared word boundaries. Extending past the visible page can require
+one synchronous scan of the chapter through its checksum. It keeps at most
+131,080 normalized bytes around the fixed word, plus the prior window
+during replacement and the decoder. A successful page crossing saves
+one jump. Editing a note hides the reading session until dismissal.
+The RGB window tints the line boxes supplied by the same layout as the
+portable underlines. Headless text exports are unaffected.
+
+The [notebook store](../platforms/desktop/src/notebook.rs) keys rows by
+book ID, chapter and start/end bytes. It permits 4,096 additions within
+8 MiB per book, reserving room for device imports. A read can hold the
+encoded and decoded records together. Edits reread under a lock and
+reject stale snapshots. A local edit replaces one file. Changing the
+32-mark exchange list first stages the complete new notebook. On recovery
+the matching device snapshot identifies a committed edit. A third,
+ambiguous snapshot requires review. Reviewed device removals can leave
+full quotations and notes in local-only rows.
+
+The [shelf notebook](../platforms/desktop/src/library/shelf/notebook/scan.rs)
+copies up to 64 catalog rows per tick, allowing 8 MiB for paths and titles.
+One worker discovers up to 65,536 directory entries, then reads one
+notebook at a time. The result holds up to 16,384 rows with 32 MiB of
+text. Plain book matching allows 16 MiB per file and 256 MiB per scan.
+Legacy EPUB quotations use the inspector budgets. Closing cancels between
+books and source reads. Directory discovery and an in-progress record
+read may finish first. Search examines up to 64 rows or 256 KiB plus
+one row per tick. Mac export writes a temporary Markdown file beside
+the chosen destination before publishing it. The open-book export may
+synchronously recover old captions from the corresponding chapter.
+
+#### Artwork
+
 The [artwork decoder](../platforms/desktop/src/library/artwork.rs) accepts
 up to 4 MiB of compressed still PNG or JPEG artwork, 4096 pixels per side
 and 8,388,608 pixels in total. Decoded pixels take up to 32 MiB before

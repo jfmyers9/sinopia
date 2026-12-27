@@ -161,6 +161,8 @@ controls. The File menu also offers OPDS from a library.
 | ⌘P | Show [Illustrations & Links](#illustrated-epubs) in the current EPUB chapter |
 | ⌘F | Find in Book, or Search Library on the shelf. Use ⌘V to paste a search or collection name. |
 | ⌘G / ⇧⌘G | Next / previous match |
+| ⌘N | Open the [Notebook](#desktop-notebook) on the shelf or edit a note while reading |
+| ⇧⌘E | Export the current notebook results or the open book’s Saved Passages as Markdown |
 | ⌘B / ⇧⌘B | Toggle a bookmark / show bookmarks and highlights |
 | ⌘C / ⇧⌘H | Copy / highlight selected text |
 | ⌥⌘[ / ⌥⌘] | Previous / next location in the open book |
@@ -392,8 +394,9 @@ A bookmark and highlight at the same start count separately. Matching
 ranges keep their captions. Desktop remembers which passages were shared
 with this folder after a confirmed exchange. If one later disappears,
 choose to restore it, apply the deletions to both copies or leave both
-unchanged. A new folder starts without that history. Each book holds up
-to 32 marks. On the Kindle extension, hold a saved passage or press Right
+unchanged. A new folder starts without that history. The exchange list
+holds up to 32 marks per book. Choose which ones to include in the
+[Desktop notebook](#desktop-notebook). On the Kindle extension, hold a saved passage or press Right
 on it to review removal.
 
 **Statistics.** Review all titles, including how many are new, updated,
@@ -438,6 +441,41 @@ offsets stay compatible with other readers. Internal links can reach
 documents in the linear reading order. External links stay offline.
 Run `python3 examples/build-reference-epub.py` to rebuild the sample.
 
+### Desktop notebook
+
+1. Select text by dragging or press **V** to start with the first word.
+   Use **Shift + ← / →** to extend or shrink the selection across pages
+   in the same chapter. **H** saves a yellow highlight immediately.
+2. Press **N** to annotate the selection. With no selection, **N** adds
+   a note at your reading position. Type or paste your note, use **↑ / ↓**
+   to choose yellow, green, blue or pink, and **Tab** to switch between
+   **Local only** and **In exchange list**. Press **Enter** to save or
+   **Esc** to cancel. **⌘U** clears the note field.
+3. Press **M** for this book’s saved passages. Select a row and press
+   **N** to edit it or **Enter** to read it. Delete asks for confirmation.
+4. Return to the library and press **N**. Use **/** or **⌘F** to search by
+   title, quotation, personal note, color or location. Choose a match with
+   **↑ / ↓**, use **← / →** to read long passages and press **Enter** to
+   open the book at that position. Books outside the current library
+   remain searchable under their book IDs.
+5. On macOS choose **File → Export Notebook…** or press **⇧⌘E**. Save a
+   `.md` file with the matching passages, titles, chapter and byte
+   locations, colors and private notes. Export from **M** for one book.
+   Highlights saved by Desktop include the full quotation. For older or
+   imported highlights, Sinopia tries to recover it from the matching
+   book and labels any remaining short previews.
+
+Desktop saves up to 4,096 entries per book within an 8 MiB file. Quotes
+can contain up to 64 KiB of normalized text and notes up to 4 KiB of
+UTF-8. The first 32 marks are eligible for reader exchange by default.
+Additional marks stay local. To swap a passage into a full list, edit
+one of the 32, choose **Local only**, save, then edit the new passage.
+
+Only a confirmed [reader exchange](#reader-exchange) transfers marks.
+Devices receive the text positions and short captions. Notes, colors
+and full quotations stay on this computer. Removing a previously shared
+mark from the exchange list can appear as a deletion at the next review.
+
 ### Desktop controls
 
 | Key | Action |
@@ -452,6 +490,7 @@ Run `python3 examples/build-reference-epub.py` to rebuild the sample.
 | A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. |
 | L | Open Advanced Typography. Use ↑ / ↓ to choose a row, ← / → to change a value and Enter to apply. |
 | / while reading | Find text across chapters. ↑ / ↓ selects a result, Page Up / Down skips a screen, Enter opens it, Esc cancels. G goes to the next match. |
+| N | On the shelf open the notebook. In the reader or Saved Passages add or edit a note. |
 | B / M | Toggle a bookmark / open saved passages. Open a row with Enter or a click. Press Delete or Backspace then Enter to remove it. |
 | Drag across words / V | Select text on the page. V starts at the first word. Move with arrows, extend with Shift + ← / → and clear with Esc. |
 | Cmd/Ctrl+C / H | Copy the selection / save a highlight. On macOS the footer also offers both actions. |
@@ -471,11 +510,9 @@ bytes and lists the first 256 matches. Accents and their Unicode encoding
 matter. The last 32 jumps stay available until you close the book. Page
 turns leave that history alone.
 
-Each book can have 32 local bookmarks and highlights in the progress
-folder’s `annotations` directory. Only an explicit copy shares passages.
-A selection
-spans whole words on one visible page. Saved highlights follow the passage
-through font changes and reopening.
+The progress folder holds private records in `notebook-v1` and the
+device-compatible exchange list in `annotations`. Highlights follow the
+passage through font changes and reopening.
 
 In **Advanced Typography**, choose **Defaults** or **This book** on the
 first row. Adjust each margin, paragraph gap, indent, weight, alignment
