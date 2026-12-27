@@ -1101,6 +1101,17 @@ changes and repeats the scan before applying them. History cancellation
 takes effect between entries or individual book writes. A filesystem
 call already in progress may still finish.
 
+New outbound X4 EPUBs keep their exact bytes. Desktop prepares a grayscale
+PNG alongside the staged EPUB when the original cover exceeds 480 × 800
+or 384 KiB and fits the Desktop artwork decoder limits (4 MiB encoded,
+4,096 pixels per side and 8 Mi pixels). It preserves aspect ratio and checks
+cancellation between resize rows. Only one cover is decoded at a time, with
+up to 32 MiB of decoded pixels plus codec scratch. The PNG is at most
+480 × 800 and 384 KiB. Desktop publishes this disposable file before the
+EPUB, so an interrupted transfer can leave a complete cache without a book.
+Library, Home and Book cover sleep mode look up the PNG by BookId and the
+declared cover's ZIP size and CRC, then fall back to the embedded cover.
+
 The selected EPUB is authoritative for position validation. Desktop
 rechecks the book stamp and both positions before publishing a reviewed
 anchor. X4 uses the FAT backup rotation. Kindle and Desktop use guarded

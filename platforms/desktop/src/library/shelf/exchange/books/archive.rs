@@ -2,7 +2,9 @@
 //! Validate one archive at a time. Identity alone cannot prove that every
 //! chapter decodes or that two copies have the same bytes for KOReader.
 use super::{BookId, Budget, ErrorKind, File, Path, io};
+use crate::library::artwork;
 use sinopia_core::{Input, Publication, ReadAt, TextReader, TextStyle, View};
+use sinopia_device::x4_cover;
 use sinopia_reader::Limits;
 use sinopia_storage::FileReader;
 use std::{
@@ -45,26 +47,40 @@ impl ReadAt for &Source<'_> {
     }
 }
 
-fn identify(
+fn with_book<T>(
     file: &File,
-    verify: bool,
     budget: &Budget<'_>,
-    title: Option<&mut String>,
-) -> io::Result<BookId> {
+    inspect: impl FnOnce(Rc<Publication<'_>>) -> io::Result<T>,
+) -> io::Result<T> {
     let source = Source {
         file: FileReader::from(file.try_clone()?),
         budget,
         left: Cell::new(Some(READ_BUDGET)),
     };
-    let limits = Limits::embedded();
+    let book = Publication::with_limits(&source, Limits::embedded().epub)
+        .map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
+    let result = inspect(Rc::new(book))?;
+    // Optional resources may tolerate a failed archive read.
+    source.left.get().ok_or(ErrorKind::FileTooLarge)?;
+    budget.check()?;
+    Ok(result)
+}
+
+fn identify(
+    book: Rc<Publication<'_>>,
+    verify: bool,
+    budget: &Budget<'_>,
+    title: Option<&mut String>,
+) -> io::Result<BookId> {
     let invalid = |_| io::Error::from(ErrorKind::InvalidData);
-    let book = Rc::new(Publication::with_limits(&source, limits.epub).map_err(invalid)?);
     if let Some(title) = title {
         title.try_reserve_exact(320).map_err(io::Error::other)?;
         title.extend(book.title().chars().filter(|ch| !ch.is_control()).take(80));
     }
     if verify {
-        let mut frame = limits.frame(480, 800).map_err(io::Error::other)?;
+        let mut frame = Limits::embedded()
+            .frame(480, 800)
+            .map_err(io::Error::other)?;
         let mut first = |font: &'static [u8]| {
             budget.check()?;
             let reader =
@@ -89,9 +105,6 @@ fn identify(
             }
         }
     }
-    // Optional navigation may tolerate a failed archive read.
-    source.left.get().ok_or(ErrorKind::FileTooLarge)?;
-    budget.check()?;
     Ok(book.book_id())
 }
 
@@ -136,6 +149,34 @@ fn copy(mut file: &File, mut out: impl Write, budget: &Budget<'_>) -> io::Result
     Ok((len, hash.finish()))
 }
 
+fn temporary(dir: &Path) -> io::Result<tempfile::NamedTempFile> {
+    tempfile::Builder::new()
+        .prefix(".sinopia-")
+        .suffix(".part")
+        .tempfile_in(dir)
+}
+
+pub(super) struct Staged {
+    epub: tempfile::NamedTempFile,
+    cover: Option<(String, tempfile::NamedTempFile)>,
+}
+
+impl Staged {
+    pub(super) fn publish(self, target: &Path) -> io::Result<()> {
+        self.epub.reopen()?;
+        if let Some((name, cover)) = self.cover {
+            cover.reopen()?;
+            // Publish the disposable cache first. If the final rename
+            // fails, only a book with the matching artwork can use it.
+            cover
+                .persist(target.with_file_name(name))
+                .map_err(|e| e.error)?;
+        }
+        self.epub.persist_noclobber(target).map_err(|e| e.error)?;
+        Ok(())
+    }
+}
+
 impl Archive {
     pub(super) fn inspect(
         path: &Path,
@@ -145,7 +186,7 @@ impl Archive {
     ) -> io::Result<Self> {
         let file = open(path)?;
         let (len, checksum) = copy(&file, io::sink(), budget)?;
-        let id = identify(&file, verify, budget, title)?;
+        let id = with_book(&file, budget, |book| identify(book, verify, budget, title))?;
         Ok(Self { id, len, checksum })
     }
 
@@ -154,21 +195,31 @@ impl Archive {
         path: &Path,
         dir: &Path,
         budget: &Budget<'_>,
-    ) -> io::Result<tempfile::NamedTempFile> {
+        prepare_cover: bool,
+    ) -> io::Result<Staged> {
         let source = open(path)?;
-        let mut temp = tempfile::Builder::new()
-            .prefix(".sinopia-")
-            .suffix(".part")
-            .tempfile_in(dir)?;
-        if copy(&source, &mut temp, budget)? != (self.len, self.checksum) {
+        let mut epub = temporary(dir)?;
+        if copy(&source, &mut epub, budget)? != (self.len, self.checksum) {
             return Err(ErrorKind::InvalidData.into());
         }
-        temp.as_file().sync_all()?;
+        epub.as_file().sync_all()?;
         // Validate the staged file independently. No partially copied or
         // changed EPUB can be published as the reviewed title.
-        if identify(temp.as_file(), true, budget, None)? != self.id {
-            return Err(ErrorKind::InvalidData.into());
-        }
-        Ok(temp)
+        let cover = with_book(epub.as_file(), budget, |book| {
+            if identify(book.clone(), true, budget, None)? != self.id {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            if prepare_cover
+                && let Some(name) = x4_cover::filename(&book)
+                && let Some(png) = artwork::prepare_x4_cover(&book, || budget.check())?
+            {
+                let mut temp = temporary(dir)?;
+                temp.write_all(&png)?;
+                temp.as_file().sync_all()?;
+                return Ok(Some((name, temp)));
+            }
+            Ok(None)
+        })?;
+        Ok(Staged { epub, cover })
     }
 }
