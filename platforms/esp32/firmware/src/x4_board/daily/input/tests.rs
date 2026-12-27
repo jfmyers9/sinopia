@@ -270,3 +270,40 @@ fn capacitive_home_is_distinct_from_held_previous() {
     assert_ne!(home, Some(key(Button::HoldMiddle)));
     assert_eq!(pad.report(&[0x80], 150), None);
 }
+
+#[test]
+fn two_clean_home_taps_enable_the_frontlight_without_navigating_home() {
+    use sinopia_esp32::x4::input::Contact;
+    let mut pad = Contact::default();
+    let mut home = HomeTap::default();
+    let start = Instant::now();
+    let mut report = |ms, status| {
+        let event = pad.report(&[status], ms).map(Input::from_touch);
+        home.sample(start + Duration::from_millis(ms), event)
+    };
+    for (ms, status) in [(0, 0x90), (60, 0x80), (70, 0x80), (250, 0x90)] {
+        assert_eq!(report(ms, status), None);
+    }
+    assert_eq!(report(300, 0x80), Some(Input::FrontlightOn));
+    assert_eq!(report(800, 0x80), None);
+
+    assert_eq!(report(900, 0x90), None);
+    assert_eq!(report(950, 0x80), None);
+    assert_eq!(report(1349, 0), None);
+    assert_eq!(report(1350, 0), Some(Input::Home));
+    assert_eq!(report(1360, 0), None);
+}
+
+#[test]
+fn other_input_breaks_the_home_pair_and_passes_through() {
+    let start = Instant::now();
+    for interrupt in [key(Button::HoldMiddle), Input::Sleep] {
+        let mut home = HomeTap::default();
+        assert_eq!(home.sample(start, Some(Input::Home)), None);
+        assert_eq!(
+            home.sample(start + Duration::from_millis(50), Some(interrupt)),
+            Some(interrupt)
+        );
+        assert_eq!(home.sample(start + HomeTap::WINDOW, None), None);
+    }
+}

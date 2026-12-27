@@ -16,6 +16,35 @@ mod tests;
 
 type Levels = (bool, bool, bool);
 
+#[derive(Default)]
+pub(super) struct HomeTap(Option<Instant>);
+
+impl HomeTap {
+    const WINDOW: Duration = Duration::from_millis(400);
+
+    pub(super) fn sample(&mut self, now: Instant, input: Option<Input>) -> Option<Input> {
+        match (self.0, input) {
+            (None, Some(Input::Home)) => {
+                self.0 = Some(now);
+                None
+            }
+            (Some(first), Some(Input::Home)) if now.duration_since(first) <= Self::WINDOW => {
+                self.0 = None;
+                Some(Input::FrontlightOn)
+            }
+            (Some(first), None) if now.duration_since(first) < Self::WINDOW => None,
+            (Some(_), None | Some(Input::Home)) => {
+                self.0 = None;
+                Some(Input::Home)
+            }
+            (_, input) => {
+                self.0 = None;
+                input
+            }
+        }
+    }
+}
+
 struct State {
     keys: PageKeys,
     timer: idle::Idle,
