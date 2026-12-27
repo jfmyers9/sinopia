@@ -489,6 +489,11 @@ pub enum Departure {
 }
 
 pub trait WindowView {
+    #[cfg(target_os = "macos")]
+    fn reopen_last(&mut self, _frame: &Frame) -> Change {
+        Change::None
+    }
+
     #[cfg(any(target_os = "macos", test))]
     fn notebook_open(&self) -> bool {
         false
@@ -920,6 +925,10 @@ impl App<'_> {
     // Normal exits keep pumping the event loop during the final guarded
     // send. A second quit skips the wait. Never start a pull on shutdown.
     fn request_exit(&mut self, events: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        if self.mac.as_ref().is_some_and(|m| m.installing()) {
+            return;
+        }
         if self.closing.is_some() {
             #[cfg(feature = "networking")]
             if let Some(handoff) = self.view.handoff() {
@@ -1117,6 +1126,7 @@ impl ApplicationHandler<(String, String)> for App<'_> {
         }
         #[cfg(target_os = "macos")]
         let adding = if let Some(mac) = &mut self.mac {
+            mac.finish_settings();
             if self.pointer.active.is_none() && mac.finish_addition(self.view) {
                 if std::mem::take(&mut mac.quit_after_copy) {
                     return self.request_exit(events);
@@ -1128,7 +1138,7 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                     screen.window.request_redraw();
                 }
             }
-            mac.adding() && !mac.sheet
+            mac.installing() || (mac.adding() && !mac.sheet)
         } else {
             false
         };
@@ -1313,6 +1323,10 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                 return;
             }
             WindowEvent::DroppedFile(path) => {
+                #[cfg(target_os = "macos")]
+                if let Some(mac) = &mut self.mac {
+                    mac.launch_pending = false;
+                }
                 self.pointer.cancel();
                 self.scroll.reset();
                 self.attempted_viewport = None;

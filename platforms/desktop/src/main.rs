@@ -12,6 +12,8 @@ mod notebook_export;
 mod progress;
 #[cfg(all(test, feature = "window"))]
 mod reading_flow;
+#[cfg(all(feature = "window", any(target_os = "macos", test)))]
+mod resources;
 #[cfg(all(feature = "window", feature = "networking"))]
 mod services;
 mod typography;

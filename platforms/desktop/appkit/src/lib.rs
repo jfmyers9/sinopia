@@ -2,6 +2,9 @@
 //! Reader state stays on the other side of the event loop.
 #![cfg(target_os = "macos")]
 
+pub mod accessibility;
+pub mod settings;
+
 use std::{
     ffi::{CStr, CString, c_char},
     marker::PhantomData,

@@ -23,6 +23,8 @@ static _Noreturn void fail(int line) {
 
 extern bool sinopia_install(void (*callback)(const char *, const char *), bool network);
 extern void sinopia_update(const char *, const char *, const char *, int32_t, uint32_t, uint32_t);
+extern void sinopia_resource_list(bool, const char *const *, size_t, size_t);
+extern void sinopia_settings_ready(bool, const char *);
 extern void sinopia_note_recent(const char *);
 extern void sinopia_library_sources(bool, const char *const *, size_t);
 
@@ -184,6 +186,44 @@ static void checkReaderControls(void) {
     control(@"paste", NO);
     sinopia_update("book-epub", idle, "", -1, 0xffffff, 0);
     if (![window.toolbar.identifier isEqual:@"SinopiaReading"]) abort();
+    choose(control(@"settings", YES), @"settings-open", @"");
+    NSWindow *sheet = window.attachedSheet;
+    if (!sheet) abort();
+    const char *names[] = {"Sample", "Second"};
+    sinopia_resource_list(false, names, 2, 1);
+    sinopia_resource_list(true, names, 1, 1);
+    sinopia_settings_ready(false, "Ready");
+    NSPopUpButton *fonts = nil;
+    NSButton *reopen = nil, *font = nil, *dictionary = nil, *done = nil;
+    for (NSView *view in sheet.contentView.subviews) {
+        if ([view isKindOfClass:NSPopUpButton.class]) {
+            if (!view.tag) fonts = (NSPopUpButton *)view;
+        } else if ([view isKindOfClass:NSButton.class]) {
+            NSButton *button = (NSButton *)view;
+            if (button.tag == 4) reopen = button;
+            if ([button.title isEqual:@"Done"]) done = button;
+            if ([button.title isEqual:@"Disable"]) {
+                if (button.tag) dictionary = button;
+                else font = button;
+            }
+        }
+    }
+    if (!reopen || !font || !dictionary || !done || fonts.numberOfItems != 2) abort();
+    [reopen performClick:nil];
+    if (![lastAction isEqual:@"reopen"] || ![lastValue isEqual:@"on"] || done.enabled) abort();
+    sinopia_settings_ready(true, "Saved");
+    [fonts selectItemAtIndex:1];
+    [NSApp sendAction:fonts.action to:fonts.target from:fonts];
+    if (![font.title isEqual:@"Enable"]) abort();
+    [font performClick:nil];
+    if (![lastAction isEqual:@"enable-font"] || ![lastValue isEqual:@"Second"]) abort();
+    sinopia_resource_list(false, names, 2, 2);
+    sinopia_settings_ready(true, "Updated");
+    if (![font.title isEqual:@"Disable"] || fonts.indexOfSelectedItem != 1) abort();
+    [dictionary performClick:nil];
+    if (![lastAction isEqual:@"disable-dictionary"] || ![lastValue isEqual:@"Sample"]) abort();
+    sinopia_settings_ready(true, "Updated");
+    [done performClick:nil];
 }
 
 @interface TestDelegate : NSObject <NSApplicationDelegate>
