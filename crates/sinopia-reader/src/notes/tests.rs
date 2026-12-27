@@ -1,7 +1,6 @@
 use super::*;
 use sinopia_core::{PixelFormat, Publication, TextStyle};
-const SAMPLE: &[u8] =
-    include_bytes!("../../../../platforms/desktop/tests/fixtures/northern-reach.epub");
+const SAMPLE: &[u8] = include_bytes!("../../../../examples/northern-reach.epub");
 const FONT: &[u8] =
     include_bytes!("../../../sinopia-core/tests/fixtures/LiberationSerif-Regular.ttf");
 
