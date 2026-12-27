@@ -154,11 +154,17 @@ pub(super) fn picker(
 pub(super) struct Summary {
     y: usize,
     kind: Kind,
+    highlights: bool,
 }
 
 impl Summary {
     const HEIGHT: usize = 352;
-    pub(super) fn new(reader: &crate::TextReader<'_>, word: &Range<usize>, kind: Kind) -> Self {
+    pub(super) fn new(
+        reader: &crate::TextReader<'_>,
+        word: &Range<usize>,
+        kind: Kind,
+        highlights: bool,
+    ) -> Self {
         let bottom = reader
             .page_line_bottom(word.end.saturating_sub(1))
             .unwrap_or(0);
@@ -169,16 +175,29 @@ impl Summary {
                 800 - Self::HEIGHT
             },
             kind,
+            highlights: highlights && kind == Kind::Entry,
         }
     }
     fn close(&self) -> Rect {
         Rect::new(390, self.y + 12, 68, 64)
     }
     fn left(&self) -> Rect {
-        Rect::new(20, self.y + 266, 212, 66)
+        Rect::new(
+            20,
+            self.y + 266,
+            if self.highlights { 144 } else { 212 },
+            66,
+        )
+    }
+    pub(super) fn highlight(&self) -> Rect {
+        Rect::new(172, self.y + 266, 136, 66)
     }
     fn right(&self) -> Rect {
-        Rect::new(248, self.y + 266, 212, 66)
+        if self.highlights {
+            Rect::new(316, self.y + 266, 144, 66)
+        } else {
+            Rect::new(248, self.y + 266, 212, 66)
+        }
     }
     pub(super) fn command(&self, x: u16, y: u16) -> Option<Command> {
         if !(self.y..self.y + Self::HEIGHT).contains(&usize::from(y)) || self.close().contains(x, y)
@@ -251,12 +270,22 @@ impl Summary {
             Kind::Miss => ("Change word", "Back to book"),
             Kind::Entry => ("Change word", "Full entry  ›"),
         };
-        let button = title.with_scale(28.);
+        let button = title.with_scale(if self.highlights { 24. } else { 28. });
+        if self.highlights {
+            self.highlight().button(frame, &button, "Highlight", false)
+        }
         self.left().button(frame, &button, left, false);
         self.right().button(frame, &button, right, true);
     }
 }
 
+pub(super) struct Actions {
+    pub(super) setup: bool,
+    pub(super) highlight: bool,
+    pub(super) source: Option<u8>,
+}
+pub(super) const HIGHLIGHT: Rect = Rect::new(172, 724, 136, 60);
+pub(super) const SOURCE: Rect = Rect::new(166, 8, 174, 44);
 pub(super) const RETURN: Rect = Rect::new(20, 8, 140, 44);
 pub(super) const BODY: Rect = Rect::new(80, 128, 320, 580);
 const UP: Rect = Rect::new(12, 372, 48, 64);
@@ -265,11 +294,24 @@ const CHANGE: Rect = Rect::new(20, 724, 212, 60);
 const BACK: Rect = Rect::new(248, 724, 212, 60);
 const DISMISS: Rect = Rect::new(20, 724, 440, 60);
 
-pub(super) fn definition_command(x: u16, y: u16, has_word: bool) -> Option<Command> {
-    if has_word && CHANGE.contains(x, y) {
+fn footer(highlight: bool) -> (Rect, Rect) {
+    if highlight {
+        (Rect::new(20, 724, 144, 60), Rect::new(316, 724, 144, 60))
+    } else {
+        (CHANGE, BACK)
+    }
+}
+pub(super) fn definition_command(
+    x: u16,
+    y: u16,
+    has_word: bool,
+    highlight: bool,
+) -> Option<Command> {
+    let (change, back) = footer(highlight);
+    if has_word && change.contains(x, y) {
         return Some(Command::Select);
     }
-    if BACK.contains(x, y) || (!has_word && DISMISS.contains(x, y)) {
+    if back.contains(x, y) || (!has_word && DISMISS.contains(x, y)) {
         return Some(Command::Back);
     }
     if UP.contains(x, y) {
@@ -297,8 +339,13 @@ pub(super) fn definition(
     word: Option<&str>,
     body: &str,
     first: usize,
-    setup: bool,
+    actions: Actions,
 ) {
+    let Actions {
+        setup,
+        highlight,
+        source,
+    } = actions;
     frame.clear();
     let below = {
         let mut lines = panel.lines(body).skip(first);
@@ -329,7 +376,21 @@ pub(super) fn definition(
             Some(220),
         );
     }
-    if above || below {
+    if let Some(slot) = source.filter(|_| word.is_some()) {
+        SOURCE.button(
+            frame,
+            &small,
+            &alloc::format!("Dictionary {}  ›", slot + 1),
+            false,
+        );
+        if above || below {
+            Rect::new(340, 8, 136, 42).label(
+                frame,
+                &small,
+                &alloc::format!("Page {}", first / panel.rows + 1),
+            );
+        }
+    } else if above || below {
         let state = if below { "More" } else { "End" };
         let page = alloc::format!("Page {}  ·  {state}", first / panel.rows + 1);
         Rect::new(260, 8, 212, 42).label(frame, &small, &page);
@@ -355,10 +416,14 @@ pub(super) fn definition(
     if below {
         DOWN.button(frame, &arrow, "↓", false);
     }
-    let button = arrow.with_scale(28.0);
+    let button = arrow.with_scale(if highlight { 24. } else { 28. });
     if word.is_some() && !setup {
-        CHANGE.button(frame, &button, "Change word", true);
-        BACK.button(frame, &button, "Back to book", false);
+        let (change, back) = footer(highlight);
+        if highlight {
+            HIGHLIGHT.button(frame, &button, "Highlight", true)
+        }
+        change.button(frame, &button, "Change word", !highlight);
+        back.button(frame, &button, "Back to book", false);
     } else {
         DISMISS.button(frame, &button, "Back to book", true);
     }

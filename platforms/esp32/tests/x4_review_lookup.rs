@@ -341,6 +341,7 @@ impl Rig<'_> {
         let text = self.reader.app().session().reader();
         let mut frame = Limits::embedded().frame(480, 800).unwrap();
         let mut overlay = DictionaryOverlay::default();
+        overlay.enable_highlights();
         overlay.open(text);
         overlay.command(Command::Down, text, &frame, SERIF, |_| unreachable!());
         overlay.lookup_selected(text, |word| {

@@ -132,13 +132,39 @@ impl Tools {
                 }
                 return Change::None;
             }
-            Panel::Dictionary => self.overlay.touch_command(reader, frame, gesture),
+            Panel::Dictionary => {
+                if let Some(picker) = self.overlay.switch_source(frame, gesture) {
+                    // Release the current sparse index and handles before
+                    // choosing another source for the same held word.
+                    self.lexicon.cancel();
+                    self.panel = Panel::Choose(picker);
+                    return Change::Redraw;
+                }
+                self.overlay.touch_command(reader, frame, gesture)
+            }
             _ => self.panel.touch_command(frame, gesture, &self.tracker),
         };
         match key {
             Some(key) => self.command(key, reader, frame, font),
             None => Change::None,
         }
+    }
+
+    /// The X4 daily reader has a persistent marks editor. Other hosts
+    /// do not advertise its controls.
+    pub fn enable_dictionary_highlights(&mut self) {
+        self.overlay.enable_highlights()
+    }
+    pub fn dictionary_highlight(
+        &self,
+        reader: &TextReader<'_>,
+        frame: &Frame,
+        g: Gesture,
+    ) -> Option<sinopia_core::selection::Selection> {
+        if self.panel != Panel::Dictionary {
+            return None;
+        }
+        self.overlay.highlight(reader, frame, g)
     }
 
     pub fn active(&self) -> bool {
@@ -217,6 +243,9 @@ impl Tools {
             };
         }
         let next = self.panel.next(key, &self.lexicon);
+        if let (Panel::Choose(picker), Panel::Loading(_)) = (self.panel, next) {
+            self.overlay.set_sources(picker);
+        }
         if next == self.panel {
             return Change::None;
         }

@@ -41,9 +41,80 @@ enum State {
 #[derive(Default)]
 pub struct DictionaryOverlay {
     state: Option<State>,
+    highlights: bool,
+    sources: Option<SlotPicker>,
+    switching: bool,
 }
 
 impl DictionaryOverlay {
+    /// Hosts opt in when they can hand the selection to an annotation editor.
+    pub fn enable_highlights(&mut self) {
+        self.highlights = true
+    }
+
+    /// Keep only the fixed-size picker snapshot, never the previous source files.
+    pub fn set_sources(&mut self, picker: SlotPicker) {
+        self.sources = Some(picker)
+    }
+
+    /// Return the current picker with the selected row focused. Release the
+    /// old entry before the host validates the next source for this same word.
+    pub fn switch_source(&mut self, frame: &Frame, gesture: Gesture) -> Option<SlotPicker> {
+        let picker = self.sources?;
+        let State::Definition {
+            word: Some(word),
+            expanded: true,
+            ..
+        } = self.state.as_ref()?
+        else {
+            return None;
+        };
+        if !portrait::matches(frame)
+            || !matches!(gesture,Gesture::Tap(x,y) if portrait::SOURCE.contains(x,y))
+        {
+            return None;
+        }
+        self.switching = true;
+        self.state = Some(State::Select(word.clone()));
+        Some(picker)
+    }
+
+    /// The returned selection uses page-relative bytes and is anchored at
+    /// the chosen word so the caller can adjust it before committing.
+    pub fn highlight(
+        &self,
+        reader: &TextReader<'_>,
+        frame: &Frame,
+        gesture: Gesture,
+    ) -> Option<crate::selection::Selection> {
+        let Gesture::Tap(x, y) = gesture else {
+            return None;
+        };
+        if !self.highlights || !portrait::matches(frame) {
+            return None;
+        }
+        let State::Definition {
+            kind: Kind::Entry,
+            word: Some(word),
+            expanded,
+            ..
+        } = self.state.as_ref()?
+        else {
+            return None;
+        };
+        let target = if *expanded {
+            portrait::HIGHLIGHT
+        } else {
+            portrait::Summary::new(reader, word, Kind::Entry, true).highlight()
+        };
+        if !target.contains(x, y) {
+            return None;
+        }
+        let selection =
+            crate::selection::Selection::between(reader.page_text(), word.start, word.start)?;
+        (selection.range() == *word).then_some(selection)
+    }
+
     /// Open the word under a held contact. A miss leaves the page alone.
     pub fn open_at(&mut self, reader: &TextReader<'_>, x: u16, y: u16) -> Change {
         if self.is_open() {
@@ -140,7 +211,7 @@ impl DictionaryOverlay {
             body: body.into(),
             first_line: 0,
             kind: Kind::Setup,
-            expanded: false,
+            expanded: core::mem::take(&mut self.switching),
         });
         Change::Redraw
     }
@@ -212,7 +283,7 @@ impl DictionaryOverlay {
             body,
             first_line: 0,
             kind,
-            expanded: false,
+            expanded: core::mem::take(&mut self.switching) && kind == Kind::Entry,
         });
         Change::Redraw
     }
@@ -264,14 +335,23 @@ impl DictionaryOverlay {
             } = state
             {
                 if !*expanded {
-                    return portrait::Summary::new(reader, word, *kind).command(x, y);
+                    return portrait::Summary::new(reader, word, *kind, self.highlights)
+                        .command(x, y);
                 }
                 if portrait::RETURN.contains(x, y) {
                     return Some(Command::Menu);
                 }
-                return portrait::definition_command(x, y, *kind != Kind::Setup);
+                if self.sources.is_some() && portrait::SOURCE.contains(x, y) {
+                    return None;
+                }
+                return portrait::definition_command(
+                    x,
+                    y,
+                    *kind != Kind::Setup,
+                    self.highlights && *kind == Kind::Entry,
+                );
             }
-            return portrait::definition_command(x, y, false);
+            return portrait::definition_command(x, y, false, false);
         }
         let (x, y) = (usize::from(x), usize::from(y));
         Some(
@@ -447,7 +527,7 @@ impl DictionaryOverlay {
                 let word = selection.and_then(|range| reader.page_text().get(range.clone()));
                 if summary && let (Some(range), Some(text)) = (selection, word) {
                     let mut panel = Panel::new(frame, ui_font, reader.font_size().clamp(22, 30))?;
-                    portrait::Summary::new(reader, range, *kind)
+                    portrait::Summary::new(reader, range, *kind, self.highlights)
                         .draw(frame, &mut panel, text, body);
                     return Ok(true);
                 }
@@ -459,7 +539,11 @@ impl DictionaryOverlay {
                         word,
                         body,
                         *first_line,
-                        *kind == Kind::Setup,
+                        portrait::Actions {
+                            setup: *kind == Kind::Setup,
+                            highlight: self.highlights && *kind == Kind::Entry,
+                            source: self.sources.map(|p| p.slots()[p.focus()]),
+                        },
                     );
                 } else {
                     panel.draw(frame, word, body, *first_line);

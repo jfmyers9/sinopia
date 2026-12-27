@@ -54,6 +54,7 @@ fn dictionaries(card: &Card) {
 fn check_result(reader: &daily::Reader<'_>, damaged: bool) {
     let text = reader.app().session().reader();
     let mut overlay = DictionaryOverlay::default();
+    overlay.enable_highlights();
     overlay.open_at(text, 110, 50);
     if damaged {
         overlay.message_at_selection(
