@@ -25,6 +25,15 @@ use core::{
     ops::Range,
 };
 
+#[cfg(feature = "references")]
+mod contents;
+#[cfg(feature = "references")]
+mod references;
+#[cfg(feature = "references")]
+pub use contents::ContentsEntry;
+#[cfg(feature = "references")]
+pub use references::{Reference, ReferenceKind};
+
 pub struct SpineItem {
     pub title: String,
     part: Option<core::num::NonZeroU16>,
@@ -63,11 +72,28 @@ pub struct Publication<'a> {
     spine: Vec<SpineItem>,
     parts: Vec<String>,
     id: BookId,
+    #[cfg(feature = "references")]
+    source_size: u64,
     pub(super) read_at: Box<PayloadRead<'a>>,
     limits: EpubLimits,
     pub(crate) cache: Option<Box<dyn ReaderCache + 'a>>,
     // Only complete, single-window chapters can be reused across reflow.
     recent: RefCell<Weak<Section>>,
+}
+
+// Reopen the directory lazily for optional reference lookups without
+// retaining a second archive index or reopening a path on the host.
+#[cfg(feature = "references")]
+impl ReadAt for Publication<'_> {
+    type Error = EpubError;
+
+    fn size(&self) -> Result<u64> {
+        Ok(self.source_size)
+    }
+
+    fn read_exact_at(&self, at: u64, buf: &mut [u8]) -> Result<()> {
+        (self.read_at)(at, buf)
+    }
 }
 
 impl<'a> Publication<'a> {
@@ -127,6 +153,10 @@ impl<'a> Publication<'a> {
             spine,
             parts: labels.parts,
             id,
+            #[cfg(feature = "references")]
+            source_size: source
+                .size()
+                .map_err(|e| EpubError::Storage(e.to_string()))?,
             read_at: Box::new(move |at, buf| {
                 source
                     .read_exact_at(at, buf)
@@ -143,6 +173,13 @@ impl<'a> Publication<'a> {
     pub fn with_cache(mut self, cache: impl ReaderCache + 'a) -> Self {
         self.cache = Some(Box::new(cache));
         self
+    }
+
+    /// Apply the same admission limits when a host reopens a file for
+    /// optional, cancellable indexing.
+    #[cfg(feature = "references")]
+    pub fn reference_limits(&self) -> EpubLimits {
+        self.limits
     }
 
     pub fn title(&self) -> &str {
@@ -607,6 +644,8 @@ mod streaming_tests {
             }],
             parts: Vec::new(),
             id: BookId::publication(b"test", "", "", 1),
+            #[cfg(feature = "references")]
+            source_size: bytes.len() as u64,
             read_at: Box::new(move |offset, out| {
                 assert!(out.len() <= BLOCK);
                 reads.set(reads.get() + out.len());

@@ -150,6 +150,8 @@ impl Mac {
             "shelf-edit"
         } else if view.search_focused() {
             "field-edit"
+        } else if tools.illustration {
+            "illustration"
         } else if view.menu_open() {
             "overlay"
         } else if let Some(status) = &status {
@@ -351,6 +353,7 @@ impl App<'_> {
                 _ => {
                     let key = match action {
                         "contents" => Shortcut::Contents,
+                        "references" => Shortcut::References,
                         "lookup" => Shortcut::Dictionary,
                         "stats" => Shortcut::Statistics,
                         "larger" => Shortcut::ZoomIn,

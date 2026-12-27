@@ -1,0 +1,455 @@
+//! Optional chapter references. Stream the very same Flow used for reading,
+//! discarding per-event output. No placeholders, chapter copies, page cache
+//! changes or paragraph reflow. A scan completes at EOF to validate the CRC.
+use super::{
+    BookId, Borrowed, Budget, EntryReader, Epub, EpubError, Event, Files, Publication,
+    ReadingPosition, Result, resolve,
+};
+use crate::epub::{
+    cover::Media,
+    inflate::BLOCK,
+    media_type,
+    xhtml::{Flow, Output},
+    xml::{Fragments, Tag},
+};
+use alloc::{string::String, vec::Vec};
+use percent_encoding::percent_decode_str;
+
+const MAX_ITEMS: usize = 512;
+const MAX_BYTES: usize = 256 * 1024;
+const MAX_URI: usize = 2048;
+const MAX_LABEL: usize = 192;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReferenceKind {
+    Link,
+    Footnote,
+    Image,
+}
+
+/// Half-open UTF-8 byte range in the normalized chapter. Images without
+/// alternative text have a zero-width range at their insertion point.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Reference {
+    pub start: usize,
+    pub end: usize,
+    pub label: String,
+    pub kind: ReferenceKind,
+    origin: (BookId, usize),
+    target: Target,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Target {
+    Passage(usize, String),
+    Image(String, Media),
+}
+
+impl Publication<'_> {
+    /// Scan one chapter. Only links within the linear reading spine and
+    /// declared PNG/JPEG resources are eligible. No external documents.
+    pub fn references(&self, chapter: usize) -> Result<Vec<Reference>> {
+        let index = Index::open(self, chapter)?;
+        let mut budget = Budget(MAX_BYTES.min(self.limits.metadata_string_bytes));
+        let mut items = Vec::new();
+        let mut active: Option<usize> = None;
+        let mut unsupported_base = false;
+        self.walk_references(chapter, |open, close, at, emitted| {
+            if let Some(tag) = open {
+                if tag.name == "base" || tag.attr("xml:base").is_some() {
+                    unsupported_base = true;
+                }
+                if let Some((kind, target)) = index.target(tag, &mut budget)? {
+                    if items.len() == MAX_ITEMS {
+                        return Err(EpubError::Limit);
+                    }
+                    items.try_reserve(1).map_err(|_| EpubError::Limit)?;
+                    let mut item = Reference {
+                        start: at,
+                        end: at,
+                        label: String::new(),
+                        kind,
+                        target,
+                        origin: (self.book_id(), chapter),
+                    };
+                    if kind == ReferenceKind::Image {
+                        item.extend(at, emitted, &mut budget)?;
+                        if item.label.is_empty() {
+                            let title = tag
+                                .attr("title")
+                                .filter(|s| !s.trim().is_empty())
+                                .unwrap_or("Illustration");
+                            item.extend_label(title, &mut budget)?;
+                        }
+                    } else {
+                        if active.is_some() {
+                            return Err(EpubError::Xml);
+                        }
+                        active = Some(items.len());
+                    }
+                    items.push(item);
+                }
+            }
+            if let Some(i) = active {
+                items[i].extend(at, emitted, &mut budget)?;
+                if close == Some("a") {
+                    if items[i].label.is_empty()
+                        && let Some(image) = items.get(i + 1)
+                    {
+                        items[i].label = budget.copy(&image.label)?;
+                    }
+                    active = None;
+                }
+            }
+            Ok(())
+        })?;
+        if unsupported_base {
+            return Err(EpubError::Path);
+        }
+        items.retain(|r| r.kind == ReferenceKind::Image || !r.label.is_empty());
+        Ok(items)
+    }
+
+    /// Resolve one raw, percent-encoded identifier (without its '#'). Anchor
+    /// to the first displayed character after delayed whitespace. Missing,
+    /// hidden or ambiguous destinations never default to the chapter start.
+    pub fn fragment_position(&self, chapter: usize, fragment: &str) -> Result<ReadingPosition> {
+        if chapter >= self.spine.len() {
+            return Err(EpubError::Chapter);
+        }
+        if fragment.len() > MAX_URI {
+            return Err(EpubError::Limit);
+        }
+        let mut position = ReadingPosition {
+            chapter: Some(chapter.try_into().map_err(|_| EpubError::Limit)?),
+            byte_offset: 0,
+        };
+        if fragment.is_empty() {
+            return Ok(position);
+        }
+        let id = percent_decode_str(fragment)
+            .decode_utf8()
+            .map_err(|_| EpubError::Path)?;
+        let mut seen = false;
+        let mut found = None;
+        self.walk_references(chapter, |open, _, at, emitted| {
+            if let Some(tag) = open
+                && (tag.attr("id") == Some(&id)
+                    || tag.attr("xml:id") == Some(&id)
+                    || (tag.name == "a" && tag.attr("name") == Some(&id)))
+            {
+                if seen {
+                    return Err(EpubError::Path);
+                }
+                seen = true;
+            }
+            if seen
+                && found.is_none()
+                && let Some(start) = emitted.find(|c: char| !c.is_whitespace())
+            {
+                found = Some(at + start);
+            }
+            Ok(())
+        })?;
+        position.byte_offset = found.ok_or(EpubError::Path)? as u64;
+        Ok(position)
+    }
+
+    pub fn follow_reference(
+        &self,
+        chapter: usize,
+        reference: &Reference,
+    ) -> Result<ReadingPosition> {
+        if reference.origin != (self.book_id(), chapter) {
+            return Err(EpubError::Chapter);
+        }
+        let Target::Passage(target, fragment) = &reference.target else {
+            return Err(EpubError::Path);
+        };
+        self.fragment_position(*target, fragment)
+    }
+
+    /// Return only an encoded raster. The host separately bounds decoded
+    /// dimensions, pixels and decoder scratch before display.
+    pub fn reference_image(
+        &self,
+        chapter: usize,
+        reference: &Reference,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>> {
+        if reference.origin != (self.book_id(), chapter) {
+            return Err(EpubError::Chapter);
+        }
+        let Target::Image(path, kind) = &reference.target else {
+            return Err(EpubError::Path);
+        };
+        let archive = tinyzip::Archive::open(Borrowed(self))?;
+        let mut files = Files::new(self, &archive, self.limits)?;
+        if files.contains("META-INF/encryption.xml") {
+            files.walk("META-INF/encryption.xml", |event| {
+                if let Event::Open(tag) = event
+                    && tag.name == "CipherReference"
+                    && resolve("", tag.attr("URI").ok_or(EpubError::Path)?)? == *path
+                {
+                    return Err(EpubError::Encrypted);
+                }
+                Ok(())
+            })?;
+        }
+        let max_bytes = max_bytes.min(self.limits.total_metadata_bytes);
+        let (size, _) = files.resource(path)?.sizes(max_bytes)?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(size)
+            .map_err(|_| EpubError::Limit)?;
+        files.blocks(path, max_bytes, |block, _| {
+            bytes.extend_from_slice(block);
+            Ok(())
+        })?;
+        match kind {
+            Media::Png if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Ok(bytes),
+            Media::Jpeg if bytes.starts_with(&[0xff, 0xd8, 0xff]) => Ok(bytes),
+            _ => Err(EpubError::Encoding),
+        }
+    }
+
+    fn walk_references(
+        &self,
+        chapter: usize,
+        mut visit: impl FnMut(Option<Tag<'_, '_>>, Option<&str>, usize, &str) -> Result<()>,
+    ) -> Result<()> {
+        let item = self.spine.get(chapter).ok_or(EpubError::Chapter)?;
+        let mut input = EntryReader::new(&item.resource, self.limits.chapter_bytes)?;
+        let mut block = [0; BLOCK];
+        let mut xml = Fragments::default();
+        let mut flow = Flow::default();
+        let mut output = Output::default();
+        let mut at = 0usize;
+        let mut svg = Svg::default();
+        let mut marker = false;
+        loop {
+            let (n, done) = input.read(&self.read_at, &mut block)?;
+            xml.feed(&block[..n], done, |event| {
+                let layer = svg.raster(&event, flow.visible());
+                let (open, close) = match event {
+                    Event::Open(tag) => (Some(tag), None),
+                    Event::Close(tag) if flow.visible() => (None, Some(tag)),
+                    _ => (None, None),
+                };
+                flow.event(&mut output, event)?;
+                let open = open.filter(|t| {
+                    flow.visible() || layer || t.name == "base" || t.attr("xml:base").is_some()
+                });
+                // A list item's bullet or ordinal is emitted together with
+                // its first text, after any nested link markup. Keep the
+                // synthetic prefix out of the actual link's label and hit area.
+                if let Some(tag) = open {
+                    match tag.name {
+                        "li" => marker = true,
+                        "hr" | "dd" => marker = false,
+                        _ => {}
+                    }
+                }
+                if close == Some("li") {
+                    marker = false;
+                }
+                let end = at.checked_add(output.text.len()).ok_or(EpubError::Limit)?;
+                let mut emitted = output.text.as_str();
+                if marker && !emitted.is_empty() {
+                    marker = false;
+                    if let Some((_, source)) = emitted.trim_start().split_once(' ') {
+                        emitted = source;
+                    }
+                }
+                visit(open, close, end - emitted.len(), emitted)?;
+                at = end;
+                output.text.clear();
+                output.spans.clear();
+                Ok(())
+            })?;
+            if done {
+                return flow.finish();
+            }
+        }
+    }
+}
+
+impl Reference {
+    fn extend(&mut self, at: usize, emitted: &str, budget: &mut Budget) -> Result<()> {
+        if let Some(start) = emitted.find(|c: char| !c.is_whitespace()) {
+            if self.label.is_empty() {
+                self.start = at + start;
+            }
+            self.end = at + emitted.trim_end().len();
+        }
+        self.extend_label(emitted, budget)
+    }
+
+    fn extend_label(&mut self, value: &str, budget: &mut Budget) -> Result<()> {
+        let value = if self.label.is_empty() {
+            value.trim_start()
+        } else {
+            value
+        };
+        let limit = MAX_LABEL - self.label.len();
+        budget.append(&mut self.label, &value[..value.floor_char_boundary(limit)])
+    }
+}
+
+// Temporary, bounded lookup tables. Drop the ZIP and OPF before decoding
+// any chapter. Never issue a payload read for a link while listing a page.
+struct Index {
+    origin: usize,
+    base: String,
+    spine: Vec<(String, usize)>,
+    images: Vec<(String, Media)>,
+}
+
+impl Index {
+    fn open(book: &Publication<'_>, chapter: usize) -> Result<Self> {
+        let archive = tinyzip::Archive::open(Borrowed(book))?;
+        let mut files = Files::new(book, &archive, book.limits)?;
+        let mut images = Vec::new();
+        let mut budget = Budget(book.limits.metadata_string_bytes);
+        let (_, paths) = Epub::metadata_with::<_, false>(&mut files, |package, event| {
+            if let Event::Open(tag) = event
+                && tag.parent == "manifest"
+                && tag.name == "item"
+            {
+                let kind = Media::parse(tag.attr("media-type").map(media_type), false);
+                if matches!(kind, Media::Jpeg | Media::Png)
+                    && let Some(href) = tag.attr("href")
+                    && let Ok(path) = resolve(package, href)
+                    && !path.starts_with("META-INF/")
+                    && path != "mimetype"
+                {
+                    budget.charge(path.len())?;
+                    images.try_reserve(1).map_err(|_| EpubError::Limit)?;
+                    images.push((path, kind));
+                }
+            }
+            Ok(())
+        })?;
+        images.retain(|(path, _)| files.contains(path));
+        let base = budget.copy(paths.get(chapter).ok_or(EpubError::Chapter)?)?;
+        let mut spine = Vec::new();
+        spine
+            .try_reserve_exact(paths.len())
+            .map_err(|_| EpubError::Limit)?;
+        for (i, path) in paths.into_iter().enumerate() {
+            spine.push((path, i));
+        }
+        spine.sort_unstable();
+        images.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        Ok(Self {
+            origin: chapter,
+            base,
+            spine,
+            images,
+        })
+    }
+
+    fn target(
+        &self,
+        tag: Tag<'_, '_>,
+        budget: &mut Budget,
+    ) -> Result<Option<(ReferenceKind, Target)>> {
+        let raw = match tag.name {
+            "img" => tag.attr("src"),
+            "image" => tag.attr("href").or_else(|| tag.attr("xlink:href")),
+            "a" => tag.attr("href"),
+            _ => None,
+        };
+        let Some(raw) = raw
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= MAX_URI)
+        else {
+            return Ok(None);
+        };
+        let (name, fragment) = raw.split_once('#').unwrap_or((raw, ""));
+        if name.contains('?') || raw.chars().any(char::is_control) {
+            return Ok(None);
+        }
+        let resolved;
+        let path = if name.is_empty() {
+            self.base.as_str()
+        } else {
+            let Ok(value) = resolve(&self.base, name) else {
+                return Ok(None);
+            };
+            resolved = value;
+            resolved.as_str()
+        };
+        if matches!(tag.name, "img" | "image") {
+            let Some(media) = unique(&self.images, path) else {
+                return Ok(None);
+            };
+            return Ok(Some((
+                ReferenceKind::Image,
+                Target::Image(budget.copy(path)?, media),
+            )));
+        }
+        let chapter = if self.base == path {
+            self.origin
+        } else if let Some(index) = unique(&self.spine, path) {
+            index
+        } else {
+            return Ok(None);
+        };
+        let note = |name, token| {
+            tag.attr(name)
+                .is_some_and(|v| v.split_ascii_whitespace().any(|t| t == token))
+        };
+        let kind = if note("epub:type", "noteref") || note("role", "doc-noteref") {
+            ReferenceKind::Footnote
+        } else {
+            ReferenceKind::Link
+        };
+        Ok(Some((
+            kind,
+            Target::Passage(chapter, budget.copy(fragment)?),
+        )))
+    }
+}
+
+fn unique<T: Copy>(list: &[(String, T)], path: &str) -> Option<T> {
+    let first = list.partition_point(|(p, _)| p.as_str() < path);
+    let (p, entry) = list.get(first)?;
+    (p == path && !list.get(first + 1).is_some_and(|(next, _)| next == p)).then_some(*entry)
+}
+
+// SVG is hidden by Flow. Allow only passive raster layers under a visible
+// inline svg or group. Never follow <use>, execute scripts or parse vectors.
+#[derive(Default)]
+struct Svg {
+    depth: usize,
+    skipped: usize,
+}
+
+impl Svg {
+    fn raster(&mut self, event: &Event<'_, '_>, visible: bool) -> bool {
+        match event {
+            Event::Open(tag) if self.depth > 0 || (visible && tag.name == "svg") => {
+                self.depth += 1;
+                if self.skipped > 0
+                    || !matches!(tag.name, "svg" | "g" | "image")
+                    || tag.attr("hidden").is_some()
+                    || tag.attr("aria-hidden") == Some("true")
+                    || tag.attr("display") == Some("none")
+                {
+                    self.skipped += 1;
+                }
+                return self.skipped == 0 && tag.name == "image";
+            }
+            Event::Close(_) if self.depth > 0 => {
+                self.depth -= 1;
+                self.skipped = self.skipped.saturating_sub(1);
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests;

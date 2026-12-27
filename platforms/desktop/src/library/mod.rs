@@ -555,6 +555,19 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 .layout(frame, scale, &mut self.catalog, self.state.as_deref());
         }
     }
+    fn paint_color(
+        &self,
+        frame: &Frame,
+        output: &mut [u32],
+        stride: usize,
+        viewport: (usize, usize, usize, usize),
+    ) {
+        if let Some(view) = &self.reader
+            && self.service_title().is_none()
+        {
+            view.paint_color(frame, output, stride, viewport);
+        }
+    }
     fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
         if self.shelf.enabled
             && self.reader.is_none()
@@ -924,6 +937,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 | Shortcut::Statistics
                 | Shortcut::Dictionary
                 | Shortcut::Contents
+                | Shortcut::References
                 | Shortcut::ZoomIn
                 | Shortcut::ZoomOut
                 | Shortcut::ZoomReset => view.shortcut(key, frame),
@@ -972,6 +986,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             }
             Shortcut::Dictionary
             | Shortcut::Contents
+            | Shortcut::References
             | Shortcut::ZoomIn
             | Shortcut::ZoomOut
             | Shortcut::ZoomReset => {

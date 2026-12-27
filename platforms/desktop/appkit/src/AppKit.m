@@ -152,7 +152,7 @@ static NSColor *rgb(uint32_t color) {
     BOOL library = [self.context isEqual:@"shelf"];
     BOOL finding = [self.context isEqual:@"find"];
     BOOL editing = finding || [self.context isEqual:@"shelf-edit"] || [self.context isEqual:@"field-edit"];
-    if ([key isEqual:@"back"]) return reading || editing || [self.context isEqual:@"overlay"];
+    if ([key isEqual:@"back"]) return reading || editing || [self.context isEqual:@"overlay"] || [self.context isEqual:@"illustration"];
     if ([key isEqual:@"add-book"]) return reading;
     if ([key isEqual:@"watch-folder"] || [key isEqual:@"recursive"]) return library;
     if ([key isEqual:@"clear-recent"]) return self.recent.numberOfItems > 1;
@@ -170,7 +170,8 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"goforward"]) return reading && [self.options[7] boolValue];
     if ([key isEqual:@"retry"]) return reading && [self.options[10] boolValue];
     if ([@[@"bookmark", @"marks", @"selecttext", @"advanced"] containsObject:key]) return reading;
-    if ([key isEqual:@"contents"]) return [self.context hasPrefix:@"book-epub"];
+    if ([key isEqual:@"contents"] || [key isEqual:@"references"]) return [self.context hasPrefix:@"book-epub"];
+    if ([self.context isEqual:@"illustration"] && [@[@"larger", @"smaller", @"reset"] containsObject:key]) return YES;
     if ([@[@"previous", @"next", @"type", @"lookup", @"larger", @"smaller", @"reset"] containsObject:key])
         return reading;
     return YES;
@@ -189,7 +190,11 @@ static NSColor *rgb(uint32_t color) {
         ? @"Exit Full Screen" : @"Enter Full Screen";
     if ([key isEqual:@"bookmark"]) item.title = [self.options[5] boolValue] ? @"Remove Bookmark" : @"Add Bookmark";
     if ([key isEqual:@"search"]) item.title = [self.context isEqual:@"shelf"] ? @"Search Library" : @"Find in Book";
-    if ([key isEqual:@"back"]) item.title = ([@[@"overlay", @"find", @"shelf-edit", @"field-edit"] containsObject:self.context]) ? @"Close Panel" :
+    BOOL image = [self.context isEqual:@"illustration"];
+    if ([key isEqual:@"larger"]) item.title = image ? @"Zoom In" : @"Larger Text";
+    if ([key isEqual:@"smaller"]) item.title = image ? @"Zoom Out" : @"Smaller Text";
+    if ([key isEqual:@"reset"]) item.title = image ? @"Fit Illustration" : @"Actual Size";
+    if ([key isEqual:@"back"]) item.title = ([@[@"illustration", @"overlay", @"find", @"shelf-edit", @"field-edit"] containsObject:self.context]) ? @"Close Panel" :
         ([self.context hasSuffix:@"-shelf"] ? @"Back to Library" : @"Back to Welcome");
     return [self enabled:key];
 }
@@ -323,6 +328,7 @@ static NSColor *rgb(uint32_t color) {
     [self add:read title:@"Add Bookmark" key:@"b" action:@"bookmark"];
     [self add:read title:@"Bookmarks & Highlights" key:@"B" action:@"marks"];
     [self add:read title:@"Table of Contents" key:@"t" action:@"contents"];
+    [self add:read title:@"Illustrations & Links" key:@"p" action:@"references"];
     [self add:read title:@"Previous Page" key:@"" action:@"previous"];
     [self add:read title:@"Next Page" key:@"" action:@"next"];
     [read addItem:NSMenuItem.separatorItem];
@@ -349,7 +355,7 @@ static NSColor *rgb(uint32_t color) {
         return items;
     }
     NSMutableArray *items = [@[@"back", @"open", @"folder", NSToolbarFlexibleSpaceItemIdentifier,
-                               @"search", @"contents", @"bookmark", @"marks", @"type", @"lookup", @"stats"] mutableCopy];
+                               @"search", @"contents", @"references", @"bookmark", @"marks", @"type", @"lookup", @"stats"] mutableCopy];
     if (self.network) [items addObject:@"sync"];
     [items addObject:@"settings"];
     return items;
@@ -368,6 +374,7 @@ static NSColor *rgb(uint32_t color) {
         @"stats": @[@"Reading Statistics", @"chart.bar"], @"sync": @[@"KOReader Sync", @"arrow.triangle.2.circlepath"],
         @"search": @[@"Find", @"magnifyingglass"], @"bookmark": @[@"Add Bookmark", @"bookmark"],
         @"marks": @[@"Bookmarks & Highlights", @"book.closed"],
+        @"references": @[@"Illustrations & Links", @"photo.on.rectangle"],
         @"collections": @[@"Collections", @"rectangle.stack"],
         @"details": @[@"Book Details", @"info.circle"],
         @"settings": @[@"Settings", @"gearshape"]

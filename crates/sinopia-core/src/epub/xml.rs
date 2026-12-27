@@ -6,14 +6,28 @@ use xmlparser::{ElementEnd, Reference, Stream, Token, Tokenizer};
 
 pub(super) const MAX_DEPTH: usize = 128;
 
+#[derive(Clone, Copy)]
 pub(super) struct Tag<'a, 'b> {
     pub name: &'a str,
     pub parent: &'a str,
     attrs: &'b [(&'a str, Cow<'a, str>)],
+    #[cfg(feature = "references")]
+    qualified: &'b [Option<Cow<'a, str>>; QUALIFIED.len()],
 }
+
+// Optional reference metadata uses a small, separate allowlist. Never
+// conflate namespaced attributes with id/type or use any of the 128 slots
+// available to the normalizer.
+#[cfg(feature = "references")]
+const QUALIFIED: [&str; 4] = ["epub:type", "xml:id", "xml:base", "xlink:href"];
 
 impl Tag<'_, '_> {
     pub fn attr(&self, name: &str) -> Option<&str> {
+        #[cfg(feature = "references")]
+        if name.contains(':') {
+            let index = QUALIFIED.iter().position(|&key| key == name)?;
+            return self.qualified[index].as_deref();
+        }
         self.attrs
             .iter()
             .find(|(key, _)| *key == name)
@@ -57,11 +71,15 @@ impl Walker {
     ) -> Result<()> {
         let mut attrs = Vec::new();
         let mut element = ("", "");
+        #[cfg(feature = "references")]
+        let mut qualified = [const { None }; QUALIFIED.len()];
         for token in tokens {
             match token.map_err(|_| EpubError::Xml)? {
                 Token::ElementStart { prefix, local, .. } => {
                     element = (prefix.as_str(), local.as_str());
                     attrs.clear();
+                    #[cfg(feature = "references")]
+                    qualified.fill(None);
                 }
                 Token::Attribute {
                     prefix,
@@ -73,6 +91,19 @@ impl Walker {
                         return Err(EpubError::Limit);
                     }
                     attrs.push((local.as_str(), decode(value.as_str(), MAPPING)?));
+                }
+                #[cfg(feature = "references")]
+                Token::Attribute {
+                    prefix,
+                    local,
+                    value,
+                    ..
+                } => {
+                    if let Some(index) = QUALIFIED.iter().position(|name| {
+                        name.split_once(':') == Some((prefix.as_str(), local.as_str()))
+                    }) {
+                        qualified[index] = decode(value.as_str(), false).ok();
+                    }
                 }
                 Token::ElementEnd {
                     end: ElementEnd::Close(prefix, local),
@@ -100,6 +131,8 @@ impl Walker {
                         name: element.1,
                         parent,
                         attrs: &attrs,
+                        #[cfg(feature = "references")]
+                        qualified: &qualified,
                     }))?;
                     if end == ElementEnd::Empty {
                         visit(Event::Close(element.1))?;
@@ -407,6 +440,27 @@ fn markup_len(s: &str) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::epub::xhtml::{self, Flow, Output};
+
+    #[cfg(feature = "references")]
+    #[test]
+    fn reference_attributes_do_not_change_unqualified_names_or_leak_to_children() {
+        walk("<a type='other' epub:type='noteref' id='one' xml:id='two&amp;' foo:id='three'><b/></a>",
+            |event| {
+                if let Event::Open(tag) = event {
+                    if tag.name == "a" {
+                        assert_eq!(tag.attr("type"), Some("other"));
+                        assert_eq!(tag.attr("id"), Some("one"));
+                        assert_eq!(tag.attr("epub:type"), Some("noteref"));
+                        assert_eq!(tag.attr("xml:id"), Some("two&"));
+                        assert_eq!(tag.attr("foo:id"), None);
+                    } else {
+                        assert_eq!(tag.attr("epub:type"), None);
+                        assert_eq!(tag.attr("xml:id"), None);
+                    }
+                }
+                Ok(())
+            }).unwrap();
+    }
 
     #[test]
     fn normalization_is_independent_of_every_split_in_markup_or_utf8() {

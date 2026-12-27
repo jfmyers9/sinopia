@@ -48,6 +48,13 @@ The entire flow works offline with directional controls, select and back.
    and after removal of the original. Native menu tests use isolated
    history. Persistence of the system menu depends on macOS settings.
 
+9. **[Illustrated and reference EPUBs](../README.md#illustrated-epubs)** ·
+   Open a packaged map in color, zoom and pan without moving the saved
+   passage. Follow a footnote and return through location history. Choose
+   distinct headings within one XHTML file from EPUB 3 or NCX contents.
+   The Northern Reach host scenario checks passage offsets, saves and
+   reading events. The text layout stays shared with the device readers.
+
 ## X4 Pro sync priorities
 
 **MVP · Manual sync.** Open, read, save and close a book from the shelf

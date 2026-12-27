@@ -102,11 +102,19 @@ impl TocOverlay {
         if self.is_open() {
             return Change::None;
         }
-        let count = reader.chapter_count();
+        self.open_entries(reader.chapter_count(), reader.chapter_index().unwrap_or(0))
+    }
+
+    /// Use the same focus, hit testing and paging rules for a publisher's
+    /// destinations or the links and images within one chapter.
+    pub fn open_entries(&mut self, count: usize, selected: usize) -> Change {
+        if self.is_open() {
+            return Change::None;
+        }
         self.state = Some(if count == 0 {
             State::Empty
         } else {
-            let selected = reader.chapter_index().unwrap_or(0).min(count - 1);
+            let selected = selected.min(count - 1);
             State::Chapters { selected, count }
         });
         Change::Opened
@@ -237,19 +245,39 @@ impl TocOverlay {
         frame: &mut Frame,
         ui_font: &[u8],
     ) -> Result<bool, TextError> {
+        self.draw_entries(
+            reader,
+            frame,
+            ui_font,
+            "Contents",
+            "No chapters available",
+            |index| {
+                (
+                    reader.chapter_label(index),
+                    reader.chapter_index() == Some(index),
+                )
+            },
+        )
+    }
+
+    /// Borrow labels only for visible entries. The caller owns their
+    /// destinations and decides when to resolve a selected fragment.
+    pub fn draw_entries<'a>(
+        &self,
+        reader: &TextReader<'_>,
+        frame: &mut Frame,
+        ui_font: &[u8],
+        heading: &str,
+        empty: &str,
+        row: impl Fn(usize) -> (Option<&'a str>, bool),
+    ) -> Result<bool, TextError> {
         let Some(state) = self.state else {
             return Ok(false);
         };
         reader.render(frame);
         match state {
             State::Empty => {
-                draw_list(
-                    frame,
-                    ui_font,
-                    "Contents",
-                    &["No chapters available", "Back"],
-                    1,
-                )?;
+                draw_list(frame, ui_font, heading, &[empty, "Back"], 1)?;
             }
             State::Chapters { selected, count } => {
                 let per_page = Self::page_size(frame);
@@ -266,12 +294,11 @@ impl TocOverlay {
                 let face = FontRef::try_from_slice(ui_font).map_err(|_| TextError::InvalidFont)?;
                 let row_font = face.into_scaled(unit as f32 * 1.25);
                 let max_width = (12 * unit) as f32;
-                let active = reader.chapter_index();
 
                 let mut formatted = Vec::with_capacity(visible_len);
                 for index in start..end {
-                    let raw =
-                        format_chapter(index, reader.chapter_label(index), active == Some(index));
+                    let (label, active) = row(index);
+                    let raw = format_chapter(index, label, active);
                     formatted.push(fit_label(&row_font, &raw, max_width));
                 }
                 let mut rows: Vec<&str> = Vec::with_capacity(total_rows);
@@ -281,9 +308,9 @@ impl TocOverlay {
                 rows.push("Back");
 
                 let title = if pages > 1 {
-                    format!("Contents   {}/{pages}", page + 1)
+                    format!("{heading}   {}/{pages}", page + 1)
                 } else {
-                    String::from("Contents")
+                    String::from(heading)
                 };
                 draw_list(frame, ui_font, &title, &rows, selected - start)?;
             }

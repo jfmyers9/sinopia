@@ -110,6 +110,40 @@ pub(super) fn inspect_in<T>(
     read().unwrap_or_default()
 }
 
+/// One independently cancellable background pass. Only normalized
+/// ranges in the matching edition escape the worker.
+pub(crate) fn chapter_references(
+    path: &Path,
+    id: BookId,
+    chapter: usize,
+    limits: sinopia_core::EpubLimits,
+    cancelled: impl Fn() -> bool,
+) -> Option<Vec<sinopia_core::Reference>> {
+    let before = fs::symlink_metadata(path).ok()?;
+    if !before.is_file() || cancelled() {
+        return None;
+    }
+    let book = Publication::with_limits(
+        Source {
+            file: File::open(path).ok()?.into(),
+            remaining: Cell::new(MAX_EPUB_READS),
+            cancelled: &cancelled,
+        },
+        limits,
+    )
+    .ok()?;
+    if book.book_id() != id || cancelled() {
+        return None;
+    }
+    let items = book.references(chapter).ok()?;
+    let after = fs::symlink_metadata(path).ok()?;
+    (after.is_file()
+        && after.len() == before.len()
+        && after.modified().ok() == before.modified().ok()
+        && !cancelled())
+    .then_some(items)
+}
+
 struct Source<'a> {
     file: FileReader,
     remaining: Cell<usize>,

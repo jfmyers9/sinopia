@@ -75,6 +75,16 @@ static void checkReaderControls(void) {
     const char *selected = "Paper Medium true true true true true false true Will_sync_on_close false";
     sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
     control(@"add-book", YES);
+    choose(control(@"references", YES), @"references", @"");
+    sinopia_update("illustration", idle, "", -1, 0xffffff, 0);
+    control(@"references", NO);
+    control(@"contents", NO);
+    control(@"back", YES);
+    control(@"larger", YES);
+    control(@"smaller", YES);
+    if (![control(@"reset", YES).title isEqual:@"Fit Illustration"]) abort();
+    sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
+    if (![control(@"reset", YES).title isEqual:@"Actual Size"]) abort();
     control(@"watch-folder", NO);
     control(@"recursive", NO);
     NSMenu *recent = submenu(@"File", @"Open Recent");
@@ -93,6 +103,7 @@ static void checkReaderControls(void) {
     [recent update];
     if (recent.numberOfItems != 1 || recent.itemArray.lastObject.enabled) abort();
     sinopia_update("book-text-shelf", idle, "Page 1", 0, 0xffffff, 0);
+    control(@"references", NO);
     choose(control(@"add-book", YES), @"add-book", @"");
     sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
     if (!window.toolbar || ![control(@"search", YES).keyEquivalent isEqual:@"f"]) abort();

@@ -570,6 +570,32 @@ Cancellation is checked at EPUB source reads and between 64 KiB text
 reads. A blocking read, in-memory text pass or image decode can finish
 before cancellation takes effect.
 
+Desktop windows opt into the portable core `references` feature.
+The [chapter index](../crates/sinopia-core/src/epub/publication/references.rs)
+observes the same normalized XHTML stream as the text reader. Images with
+no alt text occupy zero bytes. No placeholder enters saved text, page
+layout or the sync position. Firmware builds do not enable this index.
+
+One [Desktop worker](../platforms/desktop/src/progress/references.rs)
+reopens the current book under the inspector’s read budget, checks its
+identity and streams one chapter through the checksum. Changing chapters
+or dropping the view cancels at a source read. The last blocking read and
+buffered decoder work may complete. The index caps a chapter at 512 items,
+256 KiB of strings, 2 KiB per URI and 192 bytes per label. Desktop checks
+at most 512 ranges on a redraw and formats up to eight visible rows.
+The first contents request reads package and navigation metadata under
+the book limits. It retains at most 4,096 destinations and 512 KiB of
+strings. A fragment selection can synchronously scan a full target chapter
+to reject duplicate IDs and check the checksum before restoring a passage.
+These operations keep metadata and decoder buffers in addition to the
+label budgets. An unavailable index leaves plain reading usable.
+
+The illustration viewer decodes one image on demand under the artwork
+limits below. It samples that raster directly into the viewport even at
+16×. Decoding and fragment resolution finish before the next input.
+The host keeps the reading view hidden for the entire overlay, including
+the transition from the links list into the viewer.
+
 The [artwork decoder](../platforms/desktop/src/library/artwork.rs) accepts
 up to 4 MiB of compressed still PNG or JPEG artwork, 4096 pixels per side
 and 8,388,608 pixels in total. Decoded pixels take up to 32 MiB before

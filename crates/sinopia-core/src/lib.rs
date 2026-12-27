@@ -36,6 +36,8 @@ pub mod touch;
 pub use cache::{CacheKey, MAX_CACHE_RECORD, ReaderCache};
 pub use calibration::Card;
 pub use epub::{Chapter, Epub, EpubError, EpubLimits, Publication, Section, SpineItem};
+#[cfg(feature = "references")]
+pub use epub::{ContentsEntry, Reference, ReferenceKind};
 pub use frame::{Frame, FrameError, PixelFormat};
 pub use position::{BookId, ProgressStore, ReadingPosition};
 pub use text::{

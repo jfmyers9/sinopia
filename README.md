@@ -158,6 +158,7 @@ controls. The File menu also offers OPDS from a library.
 | ⌃⌘F | Enter or leave full screen |
 | ⌥⌘T / ⌥⌘P | Show or hide the toolbar / reading progress |
 | ⌘[ / ⌘T | Go back / show contents |
+| ⌘P | Show [Illustrations & Links](#illustrated-epubs) in the current EPUB chapter |
 | ⌘F | Find in Book, or Search Library on the shelf. Use ⌘V to paste a search or collection name. |
 | ⌘G / ⇧⌘G | Next / previous match |
 | ⌘B / ⇧⌘B | Toggle a bookmark / show bookmarks and highlights |
@@ -411,6 +412,32 @@ the local save. This is a cached comparison. Choose **Open KOReader
 review** to check the server. [Automatic sync](docs/sync.md#sync-in-the-desktop-app)
 remains optional.
 
+### Illustrated EPUBs
+
+Open [Northern Reach](platforms/desktop/tests/fixtures/northern-reach.epub)
+in Desktop to try the following controls.
+
+1. Click the underlined **Map of the northern coast**. Click a point to
+   magnify it, then use the arrows to pan. Enter cycles through zoom levels
+   up to 16×. Use **Fit** to see the whole map or **Done** to return.
+   Viewing a map pauses reading time and leaves your position unchanged.
+2. Click **tide table** to read the footnote. Press **[** to return to
+   the passage or **]** to go forward again.
+3. Press **T** and choose **Ridge Road**. It shares a chapter with
+   **The harbour**. Each entry takes you to the named heading.
+
+Press **P** or choose **Reading → Illustrations & Links** on macOS to
+browse the chapter with the keyboard. The list includes images without
+descriptions. Use ↑ / ↓ and Enter to open an item. Esc returns to the book.
+In the viewer, Cmd/Ctrl and +, − or 0 zoom in, zoom out or fit the image.
+
+Desktop can open JPEG and PNG files packaged in the EPUB, including
+raster layers in simple inline SVG wrappers. The reading page retains
+the book’s image descriptions so pagination, highlights and saved text
+offsets stay compatible with other readers. Internal links can reach
+documents in the linear reading order. External links stay offline.
+Run `python3 examples/build-reference-epub.py` to rebuild the sample.
+
 ### Desktop controls
 
 | Key | Action |
@@ -428,8 +455,9 @@ remains optional.
 | B / M | Toggle a bookmark / open saved passages. Open a row with Enter or a click. Press Delete or Backspace then Enter to remove it. |
 | Drag across words / V | Select text on the page. V starts at the first word. Move with arrows, extend with Shift + ← / → and clear with Esc. |
 | Cmd/Ctrl+C / H | Copy the selection / save a highlight. On macOS the footer also offers both actions. |
-| [ / ] | Go back / forward after jumping to a chapter, match or saved passage. |
-| T | Open the table of contents. Use ↑ / ↓ to choose a chapter, ← / → to change pages, Enter to jump, or T or Esc to close. |
+| [ / ] | Go back / forward after following a link or jumping to a heading, match or saved passage. |
+| P | Show illustrations, footnotes and links in the current chapter. |
+| T | Open the table of contents. Use ↑ / ↓ to choose a destination, ← / → to change pages, Enter to jump, or T or Esc to close. |
 | Cmd/Ctrl + +/= / - / 0 | While reading, increase or decrease font size by 2 px, or reset to the default size while preserving your reading position and saving typography. |
 | Scroll wheel / trackpad | Turn reading pages or library pages cleanly (ignored while searching or dragging). |
 | Drag and drop | Drop a folder to switch and remember your library, or drop an EPUB/TXT file to open it directly. |
@@ -582,8 +610,8 @@ per paragraph for reflow.
 Sinopia reads the text of reflowable EPUB 2 and 3 books with UTF-8 or byte-order-marked UTF-16 XHTML.
 Each XHTML document in the linear reading order counts as a chapter.
 Empty documents keep their number and are skipped during page turns.
-The menu uses EPUB navigation labels or chapter numbers until a chapter
-opens and its first heading or document title becomes available.
+Desktop uses the publisher’s EPUB 3 navigation or EPUB 2 NCX entries
+when available. The chapter list remains available as a fallback.
 The reader enlarges headings, separates paragraphs, shows list bullets and
 uses image descriptions when available. Run `python3 examples/build-epub.py`
 to rebuild the included three-chapter book.
@@ -591,9 +619,10 @@ to rebuild the included three-chapter book.
 The reader honors emphasis, strong text, superscripts, subscripts and
 simple inline declarations for `font-style`, `font-weight`, `vertical-align`
 and block `text-align`. It can synthesize emphasis from a single font.
-The reading page skips inline graphics, stylesheets, complex CSS, embedded
-fonts and interactive links. It does not support DRM, fixed layouts, complex script shaping or
-font fallback. Desktop reads selected ZIP entries from disk. The browser
+Desktop opens [illustrations and internal links](#illustrated-epubs)
+separately from the flowing text. The reader skips vector graphics,
+stylesheets, complex CSS and embedded fonts. It does not support DRM,
+fixed layouts, complex script shaping or font fallback. Desktop reads selected ZIP entries from disk. The browser
 keeps the compressed archive in WASM memory. Both stream EPUB chapters
 in 4 KiB blocks and keep the visible page plus a sliding text window.
 A cache miss beyond that window can require decoding from the start of
