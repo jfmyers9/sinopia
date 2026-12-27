@@ -24,6 +24,9 @@ static _Noreturn void fail(int line) {
 extern bool sinopia_install(void (*callback)(const char *, const char *), bool network);
 extern void sinopia_update(const char *, const char *, const char *, int32_t, uint32_t, uint32_t);
 extern void sinopia_resource_list(bool, const char *const *, size_t, size_t);
+
+extern bool sinopia_review(const char *const *, uint32_t, NSUInteger);
+extern void sinopia_close_review(void);
 extern void sinopia_settings_ready(bool, const char *);
 extern void sinopia_note_recent(const char *);
 extern void sinopia_library_sources(bool, const char *const *, size_t);
@@ -229,7 +232,35 @@ static void checkReaderControls(void) {
     [dictionary performClick:nil];
     if (![lastAction isEqual:@"disable-dictionary"] || ![lastValue isEqual:@"Sample"]) abort();
     sinopia_settings_ready(true, "Updated");
+
     [done performClick:nil];
+    for (int i=0; i<50 && window.attachedSheet; ++i)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+    if (window.attachedSheet) abort();
+    sinopia_update("welcome-0", idle, "", -1, 0xffffff, 0);
+    control(@"backup", YES);
+    control(@"restore", YES);
+    const char *busy[] = {"Checking notebooks…","", "", "", "", "Cancel", "", "", "", ""};
+    if (!sinopia_review(busy,0,0)) abort();
+    NSWindow *review = window.attachedSheet;
+    if (!review || ![lastAction isEqual:@"pause"]) abort();
+    control(@"restore", NO);
+    const char *page[] = {"Tide","Three passages","My notes","New notes","Mark", "Cancel","Skip Book","Previous","Next","Review…"};
+    if (!sinopia_review(page,15,1) || window.attachedSheet != review) abort();
+    NSSegmentedControl *segments=nil;
+    for (NSView *v in review.contentView.subviews) {
+        if ([v isKindOfClass:NSSegmentedControl.class]) segments=(NSSegmentedControl *)v;
+    }
+    if (!segments || segments.hidden || !segments.enabled || segments.selectedSegment != 1) abort();
+    segments.selectedSegment = 3;
+    [segments sendAction:segments.action to:segments.target];
+    if (![lastAction isEqual:@"review-action"] || ![lastValue isEqual:@"8"]) abort();
+    if (!sinopia_review(page,15,3) || !segments.enabled) abort();
+    sinopia_close_review();
+    for (int i=0; i<50 && ![lastAction isEqual:@"resume"]; ++i)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+    if (window.attachedSheet || ![lastAction isEqual:@"resume"]) abort();
+
 }
 
 @interface TestDelegate : NSObject <NSApplicationDelegate>
@@ -305,7 +336,7 @@ def main():
                         "--env", "EMPTY_LAUNCH=1"], check=True, timeout=20)
         if not result.exists() or result.read_text() != "ready":
             raise RuntimeError("Expected launch-ready without a document.")
-        print("Settings controls and launch without a document passed")
+        print("Settings, recovery sheet and launch without a document passed")
 
 
 if __name__ == "__main__":
