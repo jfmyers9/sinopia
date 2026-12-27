@@ -45,13 +45,22 @@ pub(super) fn encode(id: BookId, previous: &[Mark], rows: &[Entry]) -> io::Resul
     if rows.len() > MAX_ROWS {
         return Err(StorageFull.into());
     }
+    // Budget an entire extra exchange set and the largest possible
+    // caption per private row. A full import or a changed device caption
+    // must never leave an existing notebook too large to remove one row.
     let mut len = HEADER + 8;
+    let mut budget = len + MAX_MARKS * (FIXED + MAX_EXCERPT_BYTES);
+    let mut local = 0;
     for row in rows {
         if !valid(row) {
             return Err(InvalidInput.into());
         }
         len += FIXED + row.mark.excerpt.len() + row.quote.len() + row.note.len();
-        if len > MAX_BYTES {
+        if !row.shared || row.has_private_data() {
+            local += 1;
+            budget += FIXED + MAX_EXCERPT_BYTES + row.quote.len() + row.note.len();
+        }
+        if local > MAX_ENTRIES || budget > MAX_BYTES || len > MAX_BYTES {
             return Err(StorageFull.into());
         }
     }
