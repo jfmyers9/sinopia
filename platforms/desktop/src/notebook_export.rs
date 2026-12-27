@@ -47,28 +47,97 @@ pub(crate) fn write_entry(
     writeln!(out)
 }
 
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn save(
-    view: &dyn crate::window::WindowView,
-    path: &std::path::Path,
-) -> io::Result<usize> {
-    if !view.notebook_open()
-        || !path
+use crate::window::WindowView;
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
+
+// Capture the destination at confirmation, before a potentially long export.
+// Use no-clobber publication when replacing a file was never authorized.
+#[derive(PartialEq)]
+struct Revision {
+    len: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+fn revision(path: &Path) -> io::Result<Option<Revision>> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    let meta = match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => meta,
+        Ok(_) => return Err(io::Error::other("Choose a regular file.")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    Ok(Some(Revision {
+        len: meta.len(),
+        modified: meta.modified()?,
+        #[cfg(unix)]
+        identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+    }))
+}
+
+pub(crate) struct Destination {
+    path: PathBuf,
+    previous: Option<Revision>,
+    temp: NamedTempFile,
+}
+
+impl Destination {
+    pub(crate) fn new(path: &Path) -> io::Result<Self> {
+        if !path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-    {
-        return Err(io::Error::other("Choose a Markdown file ending in .md."));
+        {
+            return Err(io::Error::other("Choose a Markdown file ending in .md."));
+        }
+        let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        Ok(Self {
+            path: path.to_owned(),
+            previous: revision(path)?,
+            temp: NamedTempFile::new_in(dir)?,
+        })
     }
-    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    if path.symlink_metadata().is_ok_and(|meta| !meta.is_file()) {
-        return Err(io::Error::other("Choose a regular file."));
+
+    // The panel retains ownership of the staging name. A detached worker
+    // has no authority to publish and cannot leave a named draft on quit.
+    pub(crate) fn writer(&self) -> io::Result<File> {
+        self.temp.reopen()
     }
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    let count = view.notebook_export(temp.as_file_mut())?;
+
+    pub(crate) fn publish(self) -> io::Result<()> {
+        if self.previous != revision(&self.path)? {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Destination changed.",
+            ));
+        }
+        if self.previous.is_some() {
+            self.temp.persist(&self.path)
+        } else {
+            self.temp.persist_noclobber(&self.path)
+        }
+        .map_err(|e| e.error)?;
+        Ok(())
+    }
+}
+
+pub(crate) fn save(view: &(impl WindowView + ?Sized), path: &Path) -> io::Result<usize> {
+    if !view.notebook_open() {
+        return Err(io::Error::other("Open the notebook first."));
+    }
+    let dest = Destination::new(path)?;
+    let mut writer = dest.writer()?;
+    let count = view.notebook_export(&mut writer)?;
     if count == 0 {
         return Err(io::Error::other("No passages to export."));
     }
-    temp.as_file().sync_all()?;
-    temp.persist(path).map_err(|error| error.error)?;
+    writer.sync_all()?;
+    drop(writer);
+    dest.publish()?;
     Ok(count)
 }

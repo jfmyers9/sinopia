@@ -531,6 +531,16 @@ pub trait WindowView {
         false
     }
     #[cfg(any(target_os = "macos", test))]
+    fn exporting_notebook(&self) -> bool {
+        false
+    }
+    // The library returns None while its snapshot is being written.
+    // The reader can resolve preview-only quotations only while open.
+    #[cfg(any(target_os = "macos", test))]
+    fn start_notebook_export(&mut self, path: &std::path::Path) -> std::io::Result<Option<usize>> {
+        crate::notebook_export::save(self, path).map(Some)
+    }
+    #[cfg(any(target_os = "macos", test))]
     fn notebook_export(&self, _file: &mut std::fs::File) -> std::io::Result<usize> {
         Err(std::io::Error::other("Open the notebook first."))
     }
