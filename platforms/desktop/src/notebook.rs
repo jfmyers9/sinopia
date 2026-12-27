@@ -3,6 +3,8 @@
 //! notes, full quotations, colors or an implicit replacement for a removed row.
 mod record;
 mod store;
+#[cfg(test)]
+mod tests;
 
 use sinopia_core::BookId;
 use sinopia_device::annotations::{MAX_MARKS, Mark, Marks};
@@ -34,6 +36,12 @@ pub struct Entry {
     pub note: String,
     pub color: Color,
     pub shared: bool,
+}
+
+impl Entry {
+    fn has_private_data(&self) -> bool {
+        !self.note.is_empty() || !self.quote.is_empty() || self.color != Color::default()
+    }
 }
 
 fn key(mark: &Mark) -> (Option<u32>, u64, Option<u64>) {
@@ -153,11 +161,7 @@ fn reconcile(rows: &mut Vec<Entry>, marks: &Marks) -> io::Result<()> {
             .entries()
             .binary_search_by_key(&key(&row.mark), key)
             .is_ok();
-        !was_shared
-            || row.shared
-            || !row.note.is_empty()
-            || !row.quote.is_empty()
-            || row.color != Color::default()
+        !was_shared || row.shared || row.has_private_data()
     });
     for m in marks.entries() {
         match rows.binary_search_by_key(&key(m), |e| key(&e.mark)) {
