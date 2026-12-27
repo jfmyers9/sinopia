@@ -56,6 +56,11 @@ pub(super) fn books(n: books::Counts, import: bool, done: bool) -> [String; 4] {
     ]
 }
 
+struct Comparison<'a> {
+    passages: [(String, &'a str); 2],
+    status: &'a str,
+}
+
 impl Exchange {
     pub(in crate::library::shelf) fn paging(&self) -> bool {
         #[cfg(feature = "networking")]
@@ -361,17 +366,12 @@ impl Exchange {
         }
     }
 
-    pub(in crate::library::shelf) fn draw(
-        &self,
-        cat: &Catalog,
-        c: &mut Canvas<'_>,
-        x: i32,
-        y: i32,
-        w: i32,
-        focus: usize,
-    ) -> i32 {
-        let message = self.pending.as_ref().map(|j| j.message).or(self.error);
-        let comparison = match &self.page {
+    fn message(&self) -> Option<&'static str> {
+        self.pending.as_ref().map(|j| j.message).or(self.error)
+    }
+
+    fn comparison(&self) -> Option<Comparison<'_>> {
+        let (a, b, source, status) = match &self.page {
             Page::Positions(p) => Some((
                 &p.desktop,
                 &p.reader,
@@ -389,8 +389,58 @@ impl Exchange {
             #[cfg(feature = "networking")]
             Page::Sync(a, b, msg) => Some((a, b, "Last confirmed", *msg)),
             _ => None,
-        };
-        if let Some((a, b, source, status)) = comparison {
+        }?;
+        let show_offset = a.at != b.at && a.label == b.label;
+        let passages = [("Desktop", a), (source, b)].map(|(name, p)| {
+            let mut label = format!("{name} · {}", p.label);
+            if show_offset && let Some(at) = p.at {
+                label.push_str(&format!(" · byte {}", at.byte_offset));
+            }
+            (label, p.excerpt.as_str())
+        });
+        Some(Comparison { passages, status })
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(in crate::library::shelf) fn describe(
+        &self,
+        cat: &Catalog,
+        focus: usize,
+        page: &mut crate::window::accessibility::Page,
+    ) {
+        use crate::window::accessibility::label;
+        if let Some(folder) = &self.folder {
+            page.books.push((folder.device.path.clone(), None));
+        }
+        if let Some(comparison) = self.comparison() {
+            if let Some(book) = cat.selected() {
+                page.text(label(&book.title));
+            }
+            for (name, excerpt) in comparison.passages {
+                page.text(name);
+                page.text(label(excerpt));
+            }
+            page.text(self.message().unwrap_or(comparison.status));
+        } else {
+            let [info, title, description, status] = self.lines(cat, focus);
+            for text in [&info, &title, &description] {
+                page.text(label(text));
+            }
+            page.text(label(self.message().unwrap_or(&status)));
+        }
+    }
+
+    pub(in crate::library::shelf) fn draw(
+        &self,
+        cat: &Catalog,
+        c: &mut Canvas<'_>,
+        x: i32,
+        y: i32,
+        w: i32,
+        focus: usize,
+    ) -> i32 {
+        let message = self.message();
+        if let Some(comparison) = self.comparison() {
             let mut top = y;
             if c.h >= 428
                 && let Some(book) = cat.selected()
@@ -412,18 +462,13 @@ impl Exchange {
             } else {
                 1
             };
-            let show_offset = a.at != b.at && a.label == b.label;
-            for (name, p) in [("Desktop", a), (source, b)] {
-                let mut label = format!("{name} · {}", p.label);
-                if show_offset && let Some(at) = p.at {
-                    label.push_str(&format!(" · byte {}", at.byte_offset));
-                }
+            for (label, excerpt) in comparison.passages {
                 c.text(Rect(x, top, w, 21), &label, 14, Face::Strong, c.ink, false);
                 top += 23;
-                if !p.excerpt.is_empty() {
+                if !excerpt.is_empty() {
                     // Excerpts have at most 96 characters. Keep the whole
                     // remaining text on the last line for Canvas ellipsis.
-                    let mut rest = p.excerpt.as_str();
+                    let mut rest = excerpt;
                     for i in 0..lines {
                         let end = if i + 1 == lines {
                             rest.len()
@@ -455,7 +500,12 @@ impl Exchange {
                 }
                 top += if lines > 1 { 15 } else { 6 };
             }
-            c.label(Rect(x, top, w, 20), message.unwrap_or(status), 13, c.accent);
+            c.label(
+                Rect(x, top, w, 20),
+                message.unwrap_or(comparison.status),
+                13,
+                c.accent,
+            );
             return top - y + 30;
         }
         let [info, title, description, status] = self.lines(cat, focus);

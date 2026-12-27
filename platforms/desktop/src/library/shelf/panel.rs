@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+mod accessibility;
+
 #[cfg(feature = "networking")]
 use super::super::actions::Action;
 use super::super::sources::Edit;
@@ -202,6 +205,40 @@ impl Shelf {
         }
     }
 
+    fn detail_labels(
+        cat: &Catalog,
+        b: &paint::Volume,
+        preview: Option<&cache::Preview>,
+    ) -> (String, String) {
+        let reading = preview.map(|p| &p.reading);
+        let mut format = format_name(b).to_string();
+        if let Some(bytes) = preview.and_then(|p| p.bytes) {
+            format.push_str(&format!("   ·   {} KB", bytes.div_ceil(1024)));
+        }
+        if b.locations.len() > 1 {
+            format.push_str(&format!("   ·   {} copies", b.locations.len()));
+        }
+        let (mut label, _) = progress(cat, b, preview);
+        if let Some(total) = reading.and_then(|r| r.chapters) {
+            if let Some(n) = reading.and_then(|r| r.chapter) {
+                label.push_str(&format!("   ·   Chapter {n} of {total}"));
+            } else {
+                label.push_str(&format!("   ·   {total} chapters"));
+            }
+        }
+        (format, label)
+    }
+
+    fn groups(cat: &Catalog, b: &paint::Volume) -> String {
+        cat.collections()
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| cat.in_collection(*i, b))
+            .map(|(_, group)| group.name())
+            .collect::<Vec<_>>()
+            .join("  ·  ")
+    }
+
     fn draw_details(
         &self,
         cat: &Catalog,
@@ -239,22 +276,8 @@ impl Shelf {
             false,
         );
         c.label(Rect(left, top + 29, span, 20), &b.author, 15, c.muted);
-        let mut format = format_name(b).to_string();
-        if let Some(bytes) = preview.and_then(|p| p.bytes) {
-            format.push_str(&format!("   ·   {} KB", bytes.div_ceil(1024)));
-        }
-        if b.locations.len() > 1 {
-            format.push_str(&format!("   ·   {} copies", b.locations.len()));
-        }
+        let (format, label) = Self::detail_labels(cat, b, preview);
         c.label(Rect(left, top + 52, span, 20), &format, 13, c.muted);
-        let (mut label, _) = progress(cat, b, preview);
-        if let Some(total) = reading.and_then(|r| r.chapters) {
-            if let Some(n) = reading.and_then(|r| r.chapter) {
-                label.push_str(&format!("   ·   Chapter {n} of {total}"));
-            } else {
-                label.push_str(&format!("   ·   {total} chapters"));
-            }
-        }
         c.text(
             Rect(left, top + 77, span, 20),
             &label,
@@ -272,20 +295,9 @@ impl Shelf {
             );
         }
         if available > 155 {
-            let groups = cat
-                .collections()
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| cat.in_collection(*i, b))
-                .map(|(_, group)| group.name())
-                .collect::<Vec<_>>();
+            let groups = Self::groups(cat, b);
             if !groups.is_empty() {
-                c.label(
-                    Rect(left, top + 130, span, 20),
-                    &groups.join("  ·  "),
-                    13,
-                    c.ink,
-                );
+                c.label(Rect(left, top + 130, span, 20), &groups, 13, c.ink);
             }
         }
         if let Some(location) = reading.and_then(|r| r.location.as_ref()) {
