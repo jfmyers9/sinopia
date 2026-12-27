@@ -318,6 +318,8 @@ fn retry_requires_a_successful_clear_and_keeps_the_shared_bus() {
     assert_eq!(device.bus.clears, 2);
     #[cfg(feature = "x4-daily")]
     {
+        assert_eq!(device.take_retry(), (true, 0));
+        assert_eq!(device.take_retry(), (false, 0));
         device.bus.gauge.registers[0] = 0x0d;
         device.bus.gauge.registers[4] = 78;
         device.bus.gauge.registers[0x0b] = 0x80;
@@ -332,6 +334,11 @@ fn retry_requires_a_successful_clear_and_keeps_the_shared_bus() {
     assert_eq!(sample(&mut touch, false), None);
     let device = touch.as_mut().unwrap();
     assert_eq!(device.bus.clears, 3);
+    #[cfg(feature = "x4-daily")]
+    {
+        assert_eq!(device.take_retry(), (false, 2));
+        assert_eq!(device.take_retry(), (false, 0));
+    }
     assert_eq!(status(device, 0x80), None);
     fresh_tap(device);
 }

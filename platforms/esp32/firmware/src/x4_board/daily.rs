@@ -33,12 +33,13 @@ impl Board {
     // Sample only at the boundaries of a run. The shared gauge driver
     // validates the reading and returns None when it is unavailable.
     #[cfg(not(test))]
-    fn sample(&mut self, phase: &str, seq: u64, light: (u8, u8)) {
+    fn sample(&mut self, phase: &str, seq: u64, light: (u8, u8)) -> Option<(u8, bool)> {
         let battery = self.touch.as_mut().and_then(touch::Touch::battery);
         println!(
             "X4 sample phase={phase} seq={seq} battery={battery:?} lamp={} light={light:?}",
             self.lamp.is_some()
         );
+        battery
     }
 }
 
@@ -94,7 +95,7 @@ use sinopia_core::{Display, Frame};
 #[cfg(not(test))]
 use sinopia_esp32::{
     waveshare::Buttons,
-    x4::{Event, UI_FONT},
+    x4::{Event, UI_FONT, daily::diagnostics::Kind},
 };
 
 #[cfg(not(test))]
@@ -111,8 +112,30 @@ fn report(reader: &Reader<'_>, input: &str) {
     );
 }
 
+// The connected profile seeds system time from the ticking RTC when
+// available. Never start the radio or read the shared bus for diagnostics.
+fn battery_sample(
+    sleep: bool,
+    battery: Option<(u8, bool)>,
+    now: std::time::SystemTime,
+) -> [u32; 4] {
+    let utc = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs())
+        .filter(|s| (1_704_067_200..4_102_444_800).contains(s))
+        .unwrap_or(0);
+    let (level, charging) = battery.unwrap_or((255, false));
+    [sleep.into(), level.into(), charging.into(), utc as u32]
+}
+
 #[cfg(not(test))]
-fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Result<Frame> {
+fn read(
+    panel: &mut Panel<Pins>,
+    card: &Card,
+    board: &mut Board,
+    boot: bool,
+) -> crate::Result<Frame> {
     let opened = panel.0.now_ms();
     #[cfg(feature = "x4-connected")]
     let start = board
@@ -133,7 +156,7 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
     // One number per acknowledged redraw. Missing complete triples of
     // refresh/step/report are otherwise invisible to an offline checker.
     let mut seq = 0_u64;
-    board.sample("start", seq, reader.levels());
+    let start_level = board.sample("start", seq, reader.levels());
     touch::after_refresh(&mut board.touch);
     let keys = input::Poller::start(Pins::daily_levels);
     keys.set_sleep(reader.sleep_minutes());
@@ -164,7 +187,21 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
         panel.0.now_ms().saturating_sub(opened)
     );
     report(&reader, "start");
-    crate::memory::checkpoint("daily-ready");
+    let memory = crate::memory::checkpoint_sample("daily-ready");
+    if reader.diagnostics_enabled() {
+        let battery = battery_sample(false, start_level, std::time::SystemTime::now());
+        if boot {
+            let (reset, wake) = power::boot_cause();
+            reader.record_diagnostic(Kind::Boot, [reset, wake, battery[3], 0]);
+        }
+        reader.record_diagnostic(Kind::Battery, battery);
+        reader.record_diagnostic(Kind::Memory, memory);
+        if board.touch.is_none() {
+            reader.record_diagnostic(Kind::Touch, [0; 4]);
+        }
+        reader.flush_diagnostics();
+    }
+    let mut turns = 0_u8;
     let mut next_input = 0;
     loop {
         let serial = board.usb.wait(reader.usb_active());
@@ -180,6 +217,17 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
         } else {
             None
         };
+        // Drain transitions even on idle polls. A controller that never
+        // recovers costs one event regardless of how often it retries.
+        if let Some(touch) = &mut board.touch {
+            let (failed, recovered) = touch.take_retry();
+            if failed {
+                reader.record_diagnostic(Kind::Touch, [0, 1, 0, 0]);
+            }
+            if recovered > 0 {
+                reader.record_diagnostic(Kind::Touch, [1, recovered.into(), 0, 0]);
+            }
+        }
         let action = match keyboard.next(fresh) {
             Some(action) => action,
             None if reader.loading() => Input::Reader(Event::Poll),
@@ -202,7 +250,13 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
         if step.sleep {
             // Reader returns true only after checkpoint and light save.
             // Card close and the sleep display still have to succeed.
-            board.sample("checkpoint", seq + 1, reader.levels());
+            let level = board.sample("checkpoint", seq + 1, reader.levels());
+            if reader.diagnostics_enabled() {
+                reader.record_diagnostic(
+                    Kind::Battery,
+                    battery_sample(true, level, std::time::SystemTime::now()),
+                );
+            }
             return Ok(reader.into_sleep_screen(board));
         }
         if let Some((start, end)) = step.presented {
@@ -234,7 +288,14 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
                 },
             );
             if !reader.usb_active() {
-                crate::memory::checkpoint("daily-input");
+                let memory = crate::memory::checkpoint_sample("daily-input");
+                if let Some(sample) = step.turn_sample(done.saturating_sub(now)) {
+                    reader.record_diagnostic(Kind::Turn, sample);
+                    turns = turns.wrapping_add(1);
+                    if turns.is_multiple_of(8) {
+                        reader.record_diagnostic(Kind::Memory, memory);
+                    }
+                }
             }
         } else if action == Input::ToggleFrontlight && reader.levels() != light_before {
             report(&reader, "frontlight");
@@ -243,7 +304,7 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
 }
 
 #[cfg(not(test))]
-pub(super) fn run() -> crate::Result<()> {
+pub(super) fn run(boot: bool) -> crate::Result<()> {
     let mut panel = Panel::open(Pins::open()?, true)?.ok_or("X4 display unavailable")?;
     // Switch only after both GPIO ID reads, never for an unknown panel.
     panel.0.enable_spi()?;
@@ -270,10 +331,31 @@ pub(super) fn run() -> crate::Result<()> {
     };
     println!("X4 card mounted");
     let mut board = Board::open();
-    let message = read(&mut panel, &card, &mut board)?;
+    let message = read(&mut panel, &card, &mut board, boot)?;
     card.close()?;
     drop(board);
     panel.present(&message)?;
     println!("X4 sleep card=closed");
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn diagnostic_battery_distinguishes_unknowns_and_preserves_legitimate_zero() {
+    use std::time::{Duration, UNIX_EPOCH};
+    for utc in [0, 1_704_067_199, 4_102_444_800] {
+        assert_eq!(
+            battery_sample(false, None, UNIX_EPOCH + Duration::from_secs(utc)),
+            [0, 255, 0, 0]
+        );
+    }
+    let now = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    assert_eq!(
+        battery_sample(false, Some((0, true)), now),
+        [0, 0, 1, 1_800_000_000]
+    );
+    assert_eq!(
+        battery_sample(true, Some((53, false)), now),
+        [1, 53, 0, 1_800_000_000]
+    );
 }
