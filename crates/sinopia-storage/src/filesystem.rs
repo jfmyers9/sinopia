@@ -4,8 +4,9 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
 };
+
+mod position;
 
 /// One small record per book under a host-selected directory.
 pub struct FileProgressStore {
@@ -140,29 +141,12 @@ impl ProgressStore for FileProgressStore {
     }
 
     fn save(&mut self, book: BookId, position: ReadingPosition) -> io::Result<()> {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
         fs::create_dir_all(&self.directory)?;
         let path = self.path(book);
         if self.fat {
             return fat::save(&path, &record::encode(position), record::decode);
         }
-        // Write beside the destination so a failed update leaves the old record intact.
-        let (temp, mut file) = loop {
-            let counter = NEXT.fetch_add(1, Ordering::Relaxed);
-            let temp = path.with_extension(format!("{}.{}.tmp", std::process::id(), counter));
-            match File::create_new(&temp) {
-                Ok(file) => break (temp, file),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
-            }
-        };
-        let result = file.write_all(record::encode(position).as_bytes());
-        drop(file);
-        let result = result.and_then(|()| fs::rename(&temp, path));
-        if result.is_err() {
-            let _ = fs::remove_file(temp);
-        }
-        result
+        position::publish(&path, position, || Ok(()))
     }
 }
 
