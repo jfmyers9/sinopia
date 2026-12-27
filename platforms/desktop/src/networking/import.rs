@@ -94,6 +94,45 @@ fn validate(source: &ValidationReader<'_, '_>) -> Result<(), Error> {
             .map_err(|_| Error::InvalidEpub)?
             .is_some();
     }
+    // The GUI also reads standalone diagrams in XHTML. Require an actual
+    // packaged image or passive vector on its first readable page. The
+    // separate embedded-device check still requires visible text.
+    #[cfg(feature = "window")]
+    if !readable {
+        source.operation.remaining()?;
+        let frame = Limits::embedded()
+            .frame(480, 800)
+            .map_err(|_| Error::InvalidEpub)?;
+        let book = Rc::new(book.with_illustrations());
+        let reader = TextReader::from_publication(
+            book.clone(),
+            0,
+            sinopia_fonts::SERIF,
+            &frame,
+            TextStyle::new(24),
+        )
+        .map_err(|_| Error::InvalidEpub)?;
+        readable = reader.figures().iter().any(|figure| {
+            figure.data(&book, 4 << 20).is_some_and(|bytes| {
+                bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+                    || bytes.starts_with(&[0xff, 0xd8, 0xff])
+                    || (bytes.len() <= 256 * 1024
+                        && std::str::from_utf8(&bytes)
+                            .ok()
+                            .and_then(|s| {
+                                roxmltree::Document::parse_with_options(
+                                    s,
+                                    roxmltree::ParsingOptions {
+                                        nodes_limit: 4096,
+                                        ..Default::default()
+                                    },
+                                )
+                                .ok()
+                            })
+                            .is_some_and(|doc| doc.root_element().has_tag_name("svg")))
+            })
+        });
+    }
     if !readable {
         return Err(Error::InvalidEpub);
     }

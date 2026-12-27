@@ -45,6 +45,12 @@ class ArchitectureTests(unittest.TestCase):
         self.assertTrue(self.check("sinopia-esp32", "png", optional=False, uses_default_features=False))
         self.assertTrue(self.check("sinopia-esp32", "png", optional=True, uses_default_features=True))
 
+    def test_svg_decoder_stays_local_to_desktop(self):
+        for optional, defaults in [(True, True), (False, False), (True, False)]:
+            result = self.check("sinopia", "resvg", optional=optional, uses_default_features=defaults)
+            self.assertEqual(bool(result), defaults or not optional)
+        self.assertTrue(self.check("sinopia-core", "resvg", optional=True))
+
     def test_device_service_features_stay_opt_in(self):
         self.assertFalse(self.check("sinopia-esp32", "zune-jpeg", optional=True, uses_default_features=False))
         self.assertTrue(self.check("sinopia-esp32", "zune-jpeg", optional=False, uses_default_features=False))

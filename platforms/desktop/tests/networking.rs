@@ -228,6 +228,8 @@ with zipfile.ZipFile(sys.argv[2]) as src, zipfile.ZipFile(blob, "w") as dst:
                 data = b"<html><body></body></html>"
         if case == "stream" and entry.filename.endswith("part 2.xhtml"):
             data = b"<html><body><p>" + b"The sea. " * 60000 + b"</p></body></html>"
+        if case == "graphic" and entry.filename.endswith(".xhtml") and "part " in entry.filename:
+            data = b'<html><body><svg xmlns="http://www.w3.org/2000/svg"><circle cx="50" cy="50" r="30"/></svg></body></html>'
         if case == "late" and entry.filename.endswith("part 3.xhtml"):
             data = b"<html><body><p>broken"
         dst.writestr(entry, data)
@@ -247,6 +249,28 @@ sys.stdout.buffer.write(blob.getvalue())
         String::from_utf8_lossy(&output.stderr)
     );
     output.stdout
+}
+
+#[cfg(feature = "window")]
+#[test]
+fn diagram_only_import_is_readable_on_desktop_but_not_the_text_only_device() {
+    let bytes = device_fixture("graphic");
+    let server = Server::fixture(move |_, stream| respond(stream, "200 OK", "", &bytes));
+    let catalog = server.catalog(CatalogLimits::default());
+    let directory = tempdir().unwrap();
+    let url = server.url("/book");
+    let cancel = Cancellation::default();
+    let name = "Figures.epub";
+    assert!(matches!(
+        catalog.import_for(ImportTarget::Device, &url, directory.path(), name, &cancel),
+        Err(Error::DeviceIncompatible)
+    ));
+    assert!(
+        catalog
+            .import(&url, directory.path(), name, &cancel)
+            .unwrap()
+            .is_file()
+    );
 }
 
 #[test]

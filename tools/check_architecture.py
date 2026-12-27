@@ -92,6 +92,9 @@ def check_package(package, paths):
         if name == "sinopia" and target in ("sinopia-device", "arboard", "ab_glyph", "png", "zune-jpeg") and kind == "normal":
             if not dep.get("optional"):
                 yield f"sinopia: keep {target} optional behind window"
+        if name == "sinopia" and target == "resvg":
+            if not dep.get("optional") or dep.get("uses_default_features", True):
+                yield "sinopia: keep SVG optional without system fonts or external raster loaders"
         if name == "sinopia" and target == "sinopia-appkit":
             if not dep.get("optional") or dep.get("target") != 'cfg(target_os = "macos")':
                 yield "sinopia: keep AppKit optional and macOS-only"
