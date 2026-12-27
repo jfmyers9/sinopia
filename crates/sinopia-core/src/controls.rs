@@ -527,6 +527,18 @@ impl<'a> ReaderScreen<'a> {
         )
     }
 
+    /// Draw a reading page with transient, chapter-local link ranges.
+    /// Keep persistent marks and transient selection independent of links.
+    #[cfg(feature = "references")]
+    pub fn render_references(&self, frame: &mut Frame, links: &[(ReadingPosition, u64)]) {
+        let mut ranges = crate::selection::visible(&self.reader, &self.highlights);
+        let visible = crate::selection::visible(&self.reader, links);
+        if ranges.try_reserve(visible.len()).is_ok() {
+            ranges.extend(visible);
+        }
+        self.reader.render_highlights(frame, &ranges);
+    }
+
     pub fn render_with_labels(
         &self,
         frame: &mut Frame,

@@ -145,7 +145,9 @@ impl<'a> Publication<'a> {
             parts: labels.parts,
             id,
             #[cfg(feature = "references")]
-            source_size: source.size().map_err(|e| EpubError::Storage(e.to_string()))?,
+            source_size: source
+                .size()
+                .map_err(|e| EpubError::Storage(e.to_string()))?,
             read_at: Box::new(move |at, buf| {
                 source
                     .read_exact_at(at, buf)
@@ -162,6 +164,13 @@ impl<'a> Publication<'a> {
     pub fn with_cache(mut self, cache: impl ReaderCache + 'a) -> Self {
         self.cache = Some(Box::new(cache));
         self
+    }
+
+    /// Apply the same admission limits when a host reopens a file for
+    /// optional, cancellable indexing.
+    #[cfg(feature = "references")]
+    pub fn reference_limits(&self) -> EpubLimits {
+        self.limits
     }
 
     pub fn title(&self) -> &str {
