@@ -943,6 +943,14 @@ impl<'a> Reader<'a> {
         };
         let event = match self.overlay.as_mut().map(|o| (&mut o.view, &o.frame)) {
             None => {
+                if let Event::Touch(g) = event
+                    && let Some(selection) = self
+                        .app
+                        .session
+                        .begin_dictionary_highlight(&mut self.app.frame, g)?
+                {
+                    return self.open_highlight(panel, host, selection);
+                }
                 let session = self.app.session();
                 let shelf = session.library_open() && !session.shelf_actions_open();
                 let tap_home = matches!(event, Event::Touch(Gesture::Tap(x, y))

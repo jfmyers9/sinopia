@@ -221,12 +221,12 @@ impl Paint<'_> {
                 .map(|d| d.active_ms)
                 .max()
                 .unwrap_or_default()
-                .max(1);
+                .max(1000);
             for (i, day) in p.days.iter().enumerate() {
                 let x = 24 + i * 62;
                 let h = (day.active_ms as u128 * 114 / max as u128) as usize;
                 let label = if day.active_ms < 60000 {
-                    format!("{}s", day.active_ms / 1000)
+                    duration(day.active_ms)
                 } else {
                     format!("{}m", day.active_ms / 60000)
                 };

@@ -13,7 +13,6 @@ use list::{CLOSE, List};
 enum Page {
     Main,
     Select(Selection),
-
     Detail(usize),
     Remove(usize),
     Progress,
@@ -21,6 +20,7 @@ enum Page {
 pub(super) struct Panel {
     marks: Option<Marks>,
     page: Page,
+    from_lookup: bool,
     focus: usize,
     list: List,
     anchor: ReadingPosition,
@@ -228,6 +228,7 @@ impl Panel {
     fn back(&mut self) -> Action {
         match self.page {
             Page::Main | Page::Progress => Action::Close,
+            Page::Select(_) if self.from_lookup => Action::Close,
             Page::Select(_) => self.go(Page::Main, 1),
             Page::Detail(_) => self.go(Page::Main, self.list.last),
             Page::Remove(i) => self.go(Page::Detail(i), 4),
@@ -339,6 +340,25 @@ impl Reader<'_> {
         host: &impl Host,
         progress: bool,
     ) -> Result<bool> {
+        self.show_marks(panel, host, progress, None)
+    }
+
+    pub(super) fn open_highlight(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+        selection: Selection,
+    ) -> Result<bool> {
+        self.show_marks(panel, host, false, Some(selection))
+    }
+
+    fn show_marks(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+        progress: bool,
+        selection: Option<Selection>,
+    ) -> Result<bool> {
         let session = self.app.session();
         let anchor = session.displayed().ok_or("Missing book")?;
         let marks = if progress {
@@ -351,7 +371,14 @@ impl Reader<'_> {
             marks,
             list: List::default(),
             anchor,
-            page: if progress { Page::Progress } else { Page::Main },
+            from_lookup: selection.is_some(),
+            page: if progress {
+                Page::Progress
+            } else if missing {
+                Page::Main
+            } else {
+                selection.map_or(Page::Main, Page::Select)
+            },
             focus: if progress {
                 4
             } else if missing {

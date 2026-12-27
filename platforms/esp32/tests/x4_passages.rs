@@ -195,3 +195,33 @@ fn touch_selection_and_footer_shortcuts_are_independent_of_page_turns() {
     assert_eq!(r.app().session().reader().chapter_index(), Some(initial));
     assert_eq!(r.app().session().tools().totals().turns, 0);
 }
+
+#[test]
+fn definition_to_highlight_cancel_and_save_preserves_word_and_anchor() {
+    let card = card::Card::new();
+    let root = &card.0;
+    fs::write(root.join("clock.epub"), card::EPUB).unwrap();
+    let state = root.join("Sinopia");
+    fs::create_dir(&state).unwrap();
+    fs::write(state.join("dictionary.ifo"),"StarDict's dict ifo file\nversion=3.0.0\nbookname=Marine\nwordcount=1\nidxfilesize=14\nsametypesequence=m\n").unwrap();
+    fs::write(state.join("dictionary.idx"), b"green\0\0\0\0\0\0\0\0\x05").unwrap();
+    fs::write(state.join("dictionary.dict"), b"Color").unwrap();
+    let mut p = Panel::default();
+    let mut r = boot(root, &mut p);
+    run(&mut r, &mut p, &[SELECT, SELECT, NEXT]);
+    let anchor = r.app().session().displayed();
+    let pixels = p.0;
+    let lookup = Input::Reader(Event::Touch(Gesture::Hold(110, 50)));
+    for done in [tap(40, 774), tap(433, 774)] {
+        run(&mut r, &mut p, &[lookup, tap(240, 750), done]);
+        assert!(r.reading());
+        assert_eq!(r.app().session().displayed(), anchor);
+        assert_eq!(r.app().session().tools().totals().turns, 1);
+        if done == tap(40, 774) {
+            assert_eq!(p.0, pixels);
+            assert!(stored(root, &r).entries().is_empty());
+        }
+    }
+    assert_eq!(stored(root, &r).entries()[0].excerpt, "Green");
+    assert_ne!(p.0, pixels);
+}
