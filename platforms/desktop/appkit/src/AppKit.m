@@ -129,7 +129,9 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"export-notebook"]) return notebook || passages;
     if ([key isEqual:@"notebook"]) return library;
     if ([key isEqual:@"annotate"]) return reading || passages;
-    BOOL editing = finding || [self.context isEqual:@"notebook-edit"] || [self.context isEqual:@"shelf-edit"] || [self.context isEqual:@"field-edit"];
+    BOOL note = [self.context isEqual:@"note-edit"];
+    if ([@[@"undo", @"redo", @"cut"] containsObject:key]) return note;
+    BOOL editing = note || finding || [self.context isEqual:@"notebook-edit"] || [self.context isEqual:@"shelf-edit"] || [self.context isEqual:@"field-edit"];
     if ([key isEqual:@"back"]) return reading || notebook || passages || editing || [self.context isEqual:@"overlay"] || [self.context isEqual:@"illustration"];
     if ([key isEqual:@"add-book"]) return reading || self.adding;
     if ([key isEqual:@"watch-folder"] || [key isEqual:@"recursive"]) return library;
@@ -138,7 +140,8 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"opds"]) return library || [self.context hasSuffix:@"-shelf"];
     if ([key isEqual:@"sync"]) return library || [self.context hasPrefix:@"book-epub"];
     if ([key isEqual:@"paste"]) return editing;
-    if ([key isEqual:@"selectquery"]) return finding;
+    if ([key isEqual:@"selectquery"]) return finding || note;
+    if ([key isEqual:@"copy"] && note) return YES;
     if ([@[@"rescan", @"grid", @"list", @"details", @"collections", @"devices", @"continue"] containsObject:key]) return library;
     if ([key isEqual:@"search"]) return reading || library || finding || notebook;
     if ([key isEqual:@"findnext"] || [key isEqual:@"findprevious"])
@@ -174,7 +177,7 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"larger"]) item.title = image ? @"Zoom In" : @"Larger Text";
     if ([key isEqual:@"smaller"]) item.title = image ? @"Zoom Out" : @"Smaller Text";
     if ([key isEqual:@"reset"]) item.title = image ? @"Fit Illustration" : @"Actual Size";
-    if ([key isEqual:@"back"]) item.title = ([@[@"illustration", @"overlay", @"notebook", @"notebook-edit", @"passages", @"find", @"shelf-edit", @"field-edit"] containsObject:self.context]) ? @"Close Panel" :
+    if ([key isEqual:@"back"]) item.title = ([@[@"illustration", @"overlay", @"notebook", @"notebook-edit", @"passages", @"note-edit", @"find", @"shelf-edit", @"field-edit"] containsObject:self.context]) ? @"Close Panel" :
         ([self.context hasSuffix:@"-shelf"] ? @"Back to Library" : @"Back to Welcome");
     return [self enabled:key];
 }
@@ -272,6 +275,10 @@ static NSColor *rgb(uint32_t color) {
     [file addItem:NSMenuItem.separatorItem];
     [file addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
     NSMenu *edit = [self menu:@"Edit"];
+    [self add:edit title:@"Undo" key:@"z" action:@"undo"];
+    [self add:edit title:@"Redo" key:@"Z" action:@"redo"];
+    [edit addItem:NSMenuItem.separatorItem];
+    [self add:edit title:@"Cut" key:@"x" action:@"cut"];
     [self add:edit title:@"Select Text" key:@"" action:@"selecttext"];
     [self add:edit title:@"Copy" key:@"c" action:@"copy"];
     [self add:edit title:@"Paste" key:@"v" action:@"paste"];

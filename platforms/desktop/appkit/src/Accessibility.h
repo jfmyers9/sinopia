@@ -6,6 +6,9 @@ typedef struct {
     const uint8_t *text;
     size_t length;
     double rect[4];
+    size_t kind; // 0 text, 1 button, 2 keyboard input, 3 editable note
+    const uint8_t *value;
+    size_t bytes, start, selectionLength; // UTF-8 size and UTF-16 selection
 } SinopiaAXItem;
 
 @class SinopiaAXPage;
@@ -23,8 +26,14 @@ typedef struct {
 @interface SinopiaAXParagraph : SinopiaAXRow <NSAccessibilityStaticText>
 @end
 
+@interface SinopiaAXField : SinopiaAXParagraph
+@property (copy) NSString *text;
+@property NSRange selection;
+@property BOOL editableSelection;
+@end
+
 @interface SinopiaAXPage : NSView
-@property BOOL shelf;
+@property (copy) NSString *context;
 @property (copy) NSArray<SinopiaAXRow *> *rows;
 @property (copy) NSArray<NSString *> *labels;
 @property NSUInteger selected, generation;
@@ -119,13 +128,71 @@ typedef struct {
     return [text rangeOfComposedCharacterSequenceAtIndex:index];
 }
 - (NSString *)accessibilityHelp {
-    return self.isAccessibilitySelected ? @"Current paragraph" : nil;
+    return self.isAccessibilitySelected && [self.page.context isEqual:@"reader"] ? @"Current paragraph" : nil;
+}
+@end
+
+// Editing stays in the Rust draft and winit keyboard focus stays on the
+// canvas. A stale AX object cannot select or replace text in a later note.
+@implementation SinopiaAXField
+- (NSString *)accessibilityLabel {
+    return self.current ? self.page.labels[self.index] : nil;
+}
+- (NSString *)accessibilityValue { return self.current ? self.text : nil; }
+- (BOOL)accessibilityPerformPress {
+    if (!NSThread.isMainThread || !self.current) return NO;
+    app.send("ax-focus", @(self.index).stringValue.UTF8String);
+    return YES;
+}
+- (void)setAccessibilityFocused:(BOOL)focused {
+    if (focused && !self.isAccessibilityFocused) [self accessibilityPerformPress];
+}
+- (NSRange)accessibilitySelectedTextRange {
+    return self.current ? self.selection : NSMakeRange(NSNotFound, 0);
+}
+- (NSString *)accessibilitySelectedText {
+    return [self accessibilityStringForRange:self.accessibilitySelectedTextRange];
+}
+- (BOOL)canEdit {
+    return NSThread.isMainThread && self.editableSelection && self.isAccessibilitySelected;
+}
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    if (selector == @selector(setAccessibilitySelectedTextRange:) ||
+        selector == @selector(setAccessibilitySelectedText:)) return self.canEdit;
+    if (selector == @selector(setAccessibilityValue:)) return NO;
+    return [super isAccessibilitySelectorAllowed:selector];
+}
+- (void)setAccessibilitySelectedTextRange:(NSRange)range {
+    if (!self.canEdit || range.location > self.text.length ||
+        range.length > self.text.length - range.location) return;
+    NSUInteger end = NSMaxRange(range);
+    // Reject half-surrogates and positions inside a composed character.
+    if ((range.location < self.text.length &&
+        [self.text rangeOfComposedCharacterSequenceAtIndex:range.location].location != range.location) ||
+        (end < self.text.length &&
+        [self.text rangeOfComposedCharacterSequenceAtIndex:end].location != end)) return;
+    NSUInteger startByte = [[self.text substringToIndex:range.location] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    NSUInteger endByte = [[self.text substringToIndex:end] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    NSString *value = [NSString stringWithFormat:@"%lu:%lu:%lu",
+                       (unsigned long)self.index, (unsigned long)startByte, (unsigned long)endByte];
+    [app emit:@"ax-set-selection" value:value];
+}
+- (void)setAccessibilitySelectedText:(NSString *)replacement {
+    if (!self.canEdit || ![replacement isKindOfClass:NSString.class] || replacement.length > 4096 ||
+        ![replacement canBeConvertedToEncoding:NSUTF8StringEncoding] ||
+        [replacement lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 4096 ||
+        [replacement containsString:@"\0"]) return;
+    [app emit:@"ax-replace" value:[NSString stringWithFormat:@"%lu:%@", (unsigned long)self.index, replacement]];
 }
 @end
 
 // Reject actions held by a client after the originating page was replaced.
 static void sinopiaAXActions(SinopiaAXPage *page) {
     if (@available(macOS 10.13, *)) {
+        if (![page.context isEqual:@"shelf"] && ![page.context isEqual:@"reader"]) {
+            page.accessibilityCustomActions = @[];
+            return;
+        }
         __weak SinopiaAXPage *owner = page;
         NSUInteger snapshot = page.generation;
         NSArray *actions = @[
@@ -157,19 +224,19 @@ static NSRect sinopiaAXFraction(const double *rect, size_t i, size_t count) {
 // The content view owns the page. Each row has only a weak link back to it.
 static __weak SinopiaAXPage *sinopiaPage;
 
-void sinopia_accessibility(uint32_t mode, const char *heading,
+void sinopia_accessibility(const char *context, const char *heading,
                            const SinopiaAXItem *items, size_t count, size_t selected) {
     if (!NSThread.isMainThread) return;
     NSView *host = app.window.contentView;
     SinopiaAXPage *page = sinopiaPage;
-    if (!host || page.superview != host || (mode != 1 && mode != 2)) {
+    if (!host || page.superview != host || !context[0]) {
         if (page) {
             [page removeFromSuperview];
             page.rows = nil;
             sinopiaPage = nil;
             if (host) NSAccessibilityPostNotification(host, NSAccessibilityLayoutChangedNotification);
         }
-        if (!host || (mode != 1 && mode != 2)) return;
+        if (!host || !context[0]) return;
         page = [[SinopiaAXPage alloc] initWithFrame:host.bounds];
         page.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         page.accessibilityIdentifier = @"SinopiaPage";
@@ -185,43 +252,81 @@ void sinopia_accessibility(uint32_t mode, const char *heading,
         if (!host.isFlipped) bounds.origin.y += height;
     }
     page.frame = bounds;
-    BOOL shelf = mode == 1;
-    NSString *title = @(heading);
-    NSMutableArray *labels = [NSMutableArray arrayWithCapacity:count];
-    for (size_t i = 0; i < count; i++) {
-        [labels addObject:[[NSString alloc] initWithBytes:items[i].text
-            length:items[i].length encoding:NSUTF8StringEncoding] ?: @""];
-    }
-    BOOL replace = page.shelf != shelf || ![page.labels isEqual:labels] ||
-                   ![page.accessibilityLabel isEqual:title];
+    NSString *screen = @(context), *title = @(heading);
+    BOOL transition = ![page.context isEqual:screen];
     BOOL moved = page.selected != selected;
+    NSMutableArray *labels = [NSMutableArray arrayWithCapacity:count];
+    NSMutableArray *rows = [NSMutableArray arrayWithCapacity:count];
+    // Preserve a field across keystrokes and incoming search results. The
+    // value and caret send their own notifications after publishing.
+    NSMutableArray<SinopiaAXField *> *edits = [NSMutableArray array];
+    NSMutableArray<SinopiaAXField *> *selections = [NSMutableArray array];
+    BOOL replace = transition || page.rows.count != count || ![page.accessibilityLabel isEqual:title];
+    for (size_t i = 0; i < count; i++) {
+        const SinopiaAXItem *item = &items[i];
+        NSString *label = [[NSString alloc] initWithBytes:item->text
+            length:item->length encoding:NSUTF8StringEncoding] ?: @"";
+        [labels addObject:label];
+        SinopiaAXRow *existing = !transition && i < page.rows.count &&
+            [page.labels[i] isEqual:label] ? page.rows[i] : nil;
+        SinopiaAXRow *row;
+        if (item->kind >= 2) {
+            BOOL editable = item->kind == 3;
+            SinopiaAXField *field = [existing isKindOfClass:SinopiaAXField.class] ? (SinopiaAXField *)existing : nil;
+            if (!field || field.editableSelection != editable) {
+                field = [SinopiaAXField new];
+                field.accessibilityRole = NSAccessibilityTextFieldRole;
+                field.editableSelection = editable;
+            }
+            NSString *text = [[NSString alloc] initWithBytes:item->value
+                length:item->bytes encoding:NSUTF8StringEncoding] ?: @"";
+            NSRange selection = NSMakeRange(item->start, item->selectionLength);
+            if (field == existing) {
+                if (![field.text isEqual:text]) [edits addObject:field];
+                if (!NSEqualRanges(field.selection, selection)) [selections addObject:field];
+            }
+            field.text = text;
+            field.selection = selection;
+            row = field;
+        } else if (item->kind == 1) {
+            row = [existing isMemberOfClass:SinopiaAXBook.class] ? existing : [SinopiaAXBook new];
+            row.accessibilityRole = NSAccessibilityButtonRole;
+        } else {
+            row = [existing isMemberOfClass:SinopiaAXParagraph.class] ? existing : [SinopiaAXParagraph new];
+            row.accessibilityRole = NSAccessibilityStaticTextRole;
+        }
+        row.index = i;
+        row.page = page;
+        row.fraction = sinopiaAXFraction(item->rect, i, count);
+        [rows addObject:row];
+        replace |= row != existing;
+    }
+    BOOL focusChanged = moved || transition || (selected < count &&
+        (selected >= page.rows.count || rows[selected] != page.rows[selected]));
     page.selected = selected;
     if (replace) {
         page.generation++;
-        page.rows = nil;
-        page.shelf = shelf;
+        page.context = screen;
         page.accessibilityLabel = title;
         page.labels = labels;
-        NSMutableArray *rows = [NSMutableArray arrayWithCapacity:count];
-        for (size_t i = 0; i < count; i++) {
-            SinopiaAXRow *row = shelf ? [SinopiaAXBook new] : [SinopiaAXParagraph new];
-            row.index = i;
-            row.page = page;
-            row.accessibilityRole = shelf ? NSAccessibilityButtonRole : NSAccessibilityStaticTextRole;
-            [rows addObject:row];
-        }
         page.rows = rows;
         sinopiaAXActions(page);
     }
-    for (size_t i = 0; i < count; i++) {
-        page.rows[i].fraction = sinopiaAXFraction(items[i].rect, i, count);
-    }
+    if (!page.active) return;
     if (replace) NSAccessibilityPostNotification(page, NSAccessibilityLayoutChangedNotification);
-    if (replace || moved) {
+    for (SinopiaAXField *field in edits)
+        NSAccessibilityPostNotification(field, NSAccessibilityValueChangedNotification);
+    for (SinopiaAXField *field in selections)
+        NSAccessibilityPostNotification(field, NSAccessibilitySelectedTextChangedNotification);
+    if (focusChanged) {
         NSAccessibilityPostNotification(page, NSAccessibilitySelectedChildrenChangedNotification);
         if (selected < count && page.rows[selected].isAccessibilityFocused) {
-            NSAccessibilityPostNotification(page.rows[selected],
-                                            NSAccessibilityFocusedUIElementChangedNotification);
+            NSAccessibilityPostNotification(page.rows[selected], NSAccessibilityFocusedUIElementChangedNotification);
         }
+    }
+    if (transition && page.window.isKeyWindow && title.length &&
+        ![screen isEqual:@"reader"] && ![screen isEqual:@"shelf"]) {
+        NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
+            @{NSAccessibilityAnnouncementKey: title, NSAccessibilityPriorityKey: @(NSAccessibilityPriorityLow)});
     }
 }
