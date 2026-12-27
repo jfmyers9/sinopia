@@ -67,6 +67,16 @@ fn copy(value: &str) -> io::Result<String> {
     Ok(text)
 }
 
+/// A pending notebook transaction uses the exact shared marks as its
+/// commit witness. Resolve it before exchange can replace that witness.
+/// Keep the writer lock until both sets and the new baseline are committed.
+pub(crate) fn lock_for_exchange(root: &Path, id: BookId) -> io::Result<std::fs::File> {
+    let lock = store::lock(root)?;
+    let marks = Marks::load(root, id)?;
+    store::load(root, id, &marks, true)?;
+    Ok(lock)
+}
+
 pub struct Notebook {
     root: PathBuf,
     id: BookId,

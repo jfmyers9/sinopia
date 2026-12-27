@@ -65,6 +65,8 @@ stay local. The command-line wrapper below manages its own sync session.
 | Retrying sync | A temporary connection failure gets one more attempt after 250 ms. A send checks the remote passage again first. |
 | Resumed from KOReader / Sync ready | A supported remote passage was restored or the check finished without a move. |
 | Will sync on close | Your progress is local. Closing the book triggers another comparison before upload. |
+| Progress queued | Another book is still sending. You can keep reading while saved books are checked in order. |
+| Pending progress | From the shelf choose **⌘E → Pending sync**. Open a listed book to check it, then close it to send if the comparison agrees. |
 | Sending progress / Progress synced | Wait for verification before opening the same book elsewhere. Normal quit allows up to five seconds. A second quit skips the wait. |
 | Sync offline | Keep reading. Reopen the same EPUB when online. If the last agreed server revision is unchanged, Sinopia can retry your saved edit on close. |
 | Progress differs / Reading locally | Press **K → Review**. Compare the excerpts before choosing a save. A manual check takes over for this opening. |
@@ -76,9 +78,13 @@ but its reply was lost, the retry checks for that exact position from
 the same device before considering another upload. A changed revision
 requires review.
 
-Sinopia never sends a queued position blindly. An offline edit needs
-a previous agreement with this server and account for automatic recovery.
-If both readers advanced, or a pointer is ambiguous, review the book.
+If you quit before verification, reopen the same EPUB with automatic
+sync enabled for the same account. The pending list survives a restart.
+For a book outside your library, use **Open Book**. Browsing the list
+does not contact the server. Desktop checks the file, saved position
+and last agreed remote revision before retrying. An interrupted first
+upload can also resume if the server still has no position. If the file
+changed, both readers advanced or a pointer is ambiguous, use **K → Review**.
 Background sync runs only around book openings and closings. An open
 book does not poll another device for changes.
 

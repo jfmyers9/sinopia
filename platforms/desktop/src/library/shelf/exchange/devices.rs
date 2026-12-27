@@ -151,6 +151,7 @@ fn desktop_to_x4_to_kindle_preserves_the_exact_passage_without_extra_turns() {
             kind,
             device: Profile::inspect(dir).unwrap(),
             library: library.clone(),
+            sources: Default::default(),
             stats: None,
             book: Some(Book {
                 path: path.clone(),

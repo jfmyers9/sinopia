@@ -5,6 +5,8 @@ mod books;
 mod devices;
 mod menu;
 mod passages;
+#[cfg(feature = "networking")]
+mod pending;
 mod position;
 mod profile;
 #[cfg(test)]
@@ -54,6 +56,9 @@ pub(super) enum Action {
     UseReader,
     UseDesktop,
     Marks,
+    ChooseDeletions,
+    ToggleDeletion(usize),
+    ReviewDeletions,
     ApplyMarks(passages::Choice),
     Books,
     Send,
@@ -64,6 +69,10 @@ pub(super) enum Action {
     Toggle(usize),
     #[cfg(feature = "networking")]
     ReviewSync,
+    #[cfg(feature = "networking")]
+    Pending,
+    #[cfg(feature = "networking")]
+    Reopen(usize),
     Statistics,
     ApplyStatistics,
     Back,
@@ -76,6 +85,7 @@ struct Folder {
     kind: Kind,
     device: Profile,
     library: PathBuf,
+    sources: crate::library::sources::Sources,
     stats: Option<PathBuf>,
     book: Option<Book>,
 }
@@ -116,16 +126,12 @@ impl Folder {
     }
     fn passages(&self) -> io::Result<passages::Plan> {
         let b = self.book.as_ref().ok_or(io::ErrorKind::InvalidInput)?;
-        // Unrelated state folders must not inherit one another's deletions.
-        let id = sinopia_core::BookId::for_text(
-            self.device
-                .path
-                .to_str()
-                .ok_or(io::ErrorKind::InvalidInput)?,
-        );
+        // v1 recorded only a path. Keep it intact, but require a new
+        // confirmed exchange before inferring any deletions on this mount.
+        let id = self.device.agreement_id()?;
         let baseline = b
             .local
-            .join("reader-exchange-v1")
+            .join("reader-exchange-v2")
             .join(self.kind.key())
             .join(id.to_string());
         passages::Plan::preview(&b.local, &self.device.path, &baseline, b.id)
@@ -140,11 +146,15 @@ enum Page {
     Home,
     Positions(position::Plan),
     Marks(Box<passages::Plan>),
+    Decisions(Box<passages::Plan>),
+    Reviewed(Box<passages::Plan>),
     Books,
     Delivery(Box<books::Plan>, bool),
     History(Box<HistoryPreview>),
     #[cfg(feature = "networking")]
     Sync(position::Passage, position::Passage, &'static str),
+    #[cfg(feature = "networking")]
+    Pending(Vec<pending::Item>),
     Done([String; 4]),
 }
 
@@ -162,8 +172,10 @@ struct Job {
 #[derive(Default)]
 pub(in crate::library) struct Exchange {
     remembered: [Option<Profile>; 2],
+    #[cfg(feature = "networking")]
+    pending_count: usize,
     picking: Option<Kind>,
-    pub(super) titles: bool,
+    titles: bool,
     folder: Option<Folder>,
     page: Page,
     pending: Option<Job>,
@@ -215,7 +227,7 @@ impl Exchange {
             self.titles = false;
             return true;
         }
-        self.page = match self.page {
+        self.page = match std::mem::take(&mut self.page) {
             Page::Picker => return false,
             Page::Home => {
                 self.folder = None;
@@ -223,8 +235,10 @@ impl Exchange {
             }
             Page::Manage(_) => Page::Picker,
             #[cfg(feature = "networking")]
-            Page::Sync(..) => Page::Picker,
+            Page::Sync(..) | Page::Pending(_) => Page::Picker,
             Page::Delivery(..) => Page::Books,
+            Page::Decisions(plan) => Page::Marks(plan),
+            Page::Reviewed(plan) => Page::Decisions(plan),
             _ => Page::Home,
         };
         true
@@ -234,6 +248,14 @@ impl Exchange {
         let Some(folder) = self.folder.clone() else {
             return;
         };
+        if matches!(action, Action::ChooseDeletions | Action::ReviewDeletions) {
+            self.page = match (action, std::mem::take(&mut self.page)) {
+                (Action::ChooseDeletions, Page::Marks(p) | Page::Reviewed(p)) => Page::Decisions(p),
+                (Action::ReviewDeletions, Page::Decisions(p)) => Page::Reviewed(p),
+                (_, page) => page,
+            };
+            return;
+        }
         if action == Action::Books {
             self.page = Page::Books;
             return;
@@ -267,7 +289,7 @@ impl Exchange {
                     Page::done("Reader position saved", "Open this EPUB on the reader.")
                 }
                 (Marks, Page::Home) => Page::Marks(Box::new(folder.passages()?)),
-                (ApplyMarks(choice), Page::Marks(p)) => {
+                (ApplyMarks(choice), Page::Marks(p) | Page::Reviewed(p)) => {
                     p.apply(choice)?;
                     Page::done("Passages updated", "Review again to compare copies.")
                 }
@@ -308,8 +330,9 @@ impl Exchange {
                         None
                     };
                     let import = action == Receive;
-                    let plan = books::Plan::preview(
+                    let plan = books::Plan::preview_sources(
                         &folder.library,
+                        &folder.sources,
                         root,
                         folder.kind == Kind::Kindle,
                         import,
@@ -331,6 +354,10 @@ impl Exchange {
 impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     pub(super) fn show_exchange(&mut self) -> Change {
         self.shelf.show(Some(Panel::Devices));
+        #[cfg(feature = "networking")]
+        {
+            self.shelf.exchange.pending_count = self.pending_books().len();
+        }
         if let Some(state) = &self.state {
             self.shelf.exchange.remembered =
                 [Kind::X4, Kind::Kindle].map(|kind| Profile::load(state, kind));
@@ -370,6 +397,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         let book = self.exchange_book();
         let stats = self.statistics.directory();
         let library = self.catalog.root().to_path_buf();
+        let sources = self.catalog.sources.clone();
         let state = self.state.clone();
         self.shelf.focus = 0;
         self.shelf
@@ -383,6 +411,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                     kind,
                     device,
                     library,
+                    sources,
                     stats,
                     book,
                 };
@@ -457,6 +486,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                     FileTooLarge => "Too many files · use a smaller folder",
                     InvalidData => "Data changed or invalid · review again",
                     Unsupported => "This transfer is unavailable",
+                    NotConnected => "Reconnect watched folders to receive",
                     NotFound | NotADirectory => "Folder missing or changed · reselect",
                     InvalidInput => "Check the reader and library folders",
                     PermissionDenied => "Check folder permissions",
@@ -472,9 +502,19 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         true
     }
 
-    pub(super) fn exchange_action(&mut self, action: Action) -> Change {
+    pub(super) fn exchange_action(&mut self, action: Action, _frame: &Frame) -> Change {
+        #[cfg(feature = "networking")]
+        let frame = _frame;
         if self.shelf.exchange.busy() {
             return Change::None;
+        }
+        if let Action::ToggleDeletion(i) = action
+            && let Page::Decisions(plan) = &mut self.shelf.exchange.page
+        {
+            if plan.toggle_deletion(i) {
+                self.shelf.focus = i + 1;
+            }
+            return Change::Redraw;
         }
         if let Action::Toggle(i) = action
             && let Page::Delivery(plan, ..) = &mut self.shelf.exchange.page
@@ -521,6 +561,14 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                     crate::launcher::Picked::Cancelled => (),
                     _ => ex.error = Some("Cannot open folder picker."),
                 }
+            }
+            #[cfg(feature = "networking")]
+            Action::Pending => {
+                return self.show_pending();
+            }
+            #[cfg(feature = "networking")]
+            Action::Reopen(index) => {
+                return self.reopen_pending(index, frame);
             }
             #[cfg(feature = "networking")]
             Action::Sync => {

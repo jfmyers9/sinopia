@@ -263,9 +263,13 @@ impl<'a> Launcher<'a> {
             window_hidden: false,
             return_library: None,
             #[cfg(feature = "networking")]
-            services_config,
+            handoff: {
+                let mut handoff = crate::handoff::Handoff::default();
+                handoff.resume(&services_config, progress_dirs.as_ref());
+                handoff
+            },
             #[cfg(feature = "networking")]
-            handoff: Default::default(),
+            services_config,
             #[cfg(feature = "networking")]
             services: None,
             #[cfg(feature = "networking")]
@@ -311,9 +315,13 @@ impl<'a> Launcher<'a> {
             window_hidden: false,
             return_library,
             #[cfg(feature = "networking")]
-            services_config,
+            handoff: {
+                let mut handoff = crate::handoff::Handoff::default();
+                handoff.resume(&services_config, progress_dirs.as_ref());
+                handoff
+            },
             #[cfg(feature = "networking")]
-            handoff: Default::default(),
+            services_config,
             #[cfg(feature = "networking")]
             services: None,
             #[cfg(feature = "networking")]
@@ -490,6 +498,8 @@ impl<'a> Launcher<'a> {
     fn close_services(&mut self, resume: bool) -> Change {
         if let Some(mut panel) = self.services.take() {
             self.handoff.panel_changed(&panel, &self.services_config);
+            self.handoff
+                .resume(&self.services_config, self.progress_dirs.as_ref());
             panel.cancel_in_flight();
             if resume
                 && !self.window_hidden

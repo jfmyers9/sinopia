@@ -1,16 +1,18 @@
 //! One automatic progress session per desktop window. The protocol worker
 //! never holds a view. Only the event loop may accept a restore.
+mod queue;
 use crate::{
     services::{
         ServicesPanel,
         config::SessionConfig,
         sync::{
             ProgressDirs,
-            automatic::{self, Account, Failure, Session},
+            automatic::{self, Account, Edit, Edition, Failure, Ledger, Session},
         },
     },
     window::WindowView,
 };
+use queue::Queue;
 use sinopia::networking::Cancellation;
 use sinopia_core::{BookId, ReadingPosition};
 use std::{
@@ -31,6 +33,8 @@ pub enum Status {
     Ready,
     Restored,
     Pending,
+    Queued,
+    NeedsReview,
     Sending,
     Sent,
     Review,
@@ -47,6 +51,8 @@ impl Status {
             Self::Retrying => "Retrying sync…",
             Self::Ready => "Sync ready",
             Self::Restored => "Resumed from KOReader",
+            Self::Queued => "Progress queued",
+            Self::NeedsReview => "Pending progress · reopen to sync",
             Self::Pending => "Will sync on close",
             Self::Sending => "Sending progress…",
             Self::Sent => "Progress synced",
@@ -71,6 +77,8 @@ impl From<Failure> for Status {
 }
 
 struct Opening {
+    edition: Edition,
+    previous: Option<Edit>,
     path: PathBuf,
     dirs: ProgressDirs,
     book: BookId,
@@ -79,6 +87,7 @@ struct Opening {
 }
 
 struct Active {
+    book: BookId,
     session: Session,
     initial: ReadingPosition,
 }
@@ -158,6 +167,7 @@ impl Drop for Handoff {
 #[derive(Default)]
 pub struct Handoff {
     job: Option<Job>,
+    queue: Queue,
     opening: Option<Opening>,
     active: Option<Active>,
     status: Option<Status>,
@@ -165,6 +175,7 @@ pub struct Handoff {
 
 impl Handoff {
     pub fn cancel(&mut self) {
+        self.queue.cancel();
         if let Some(job) = self.job.take() {
             job.cancel.cancel();
         }
@@ -183,14 +194,21 @@ impl Handoff {
         let Some(job) = &self.job else {
             return false;
         };
-        match job.result.recv_timeout(timeout) {
+        let result = job.result.recv_timeout(timeout);
+        let cancelled = job.cancel.check().is_err();
+        match result {
             Err(mpsc::RecvTimeoutError::Timeout) => return true,
-            Ok(Ok(Work::Sent)) => self.status = Some(Status::Sent),
+            Ok(Ok(Work::Sent)) if !cancelled => self.status = Some(Status::Sent),
             Ok(Err(error)) => self.status = Some(Status::from(error)),
             _ => self.status = Some(Status::Unavailable),
         }
-        self.job = None;
-        false
+        drop(result);
+        self.queue.complete(self.status == Some(Status::Sent));
+        self.job = self.queue.next();
+        if self.job.is_some() {
+            self.status = Some(Status::Sending);
+        }
+        self.job.is_some()
     }
 
     pub fn status(&self, view: Option<&dyn WindowView>) -> Option<Status> {
@@ -201,6 +219,9 @@ impl Handoff {
         {
             return Some(Status::Retrying);
         }
+        if self.queue.waiting() {
+            return Some(Status::Queued);
+        }
         if let Some(active) = &self.active {
             return match view.and_then(WindowView::sync_anchor) {
                 None => Some(Status::Unavailable),
@@ -210,6 +231,14 @@ impl Handoff {
                 _ => self.status,
             };
         }
+        if self.job.is_none()
+            && matches!(
+                self.status,
+                None | Some(Status::Sent | Status::Local | Status::Ready)
+            )
+        {
+            return self.queue.status().or(self.status);
+        }
         self.status
     }
 
@@ -218,15 +247,23 @@ impl Handoff {
     }
 
     pub fn sending(&self) -> bool {
-        self.job
-            .as_ref()
-            .is_some_and(|job| job.sending && job.cancel.check().is_ok())
+        self.queue.waiting()
+            || self
+                .job
+                .as_ref()
+                .is_some_and(|job| job.sending && job.cancel.check().is_ok())
     }
 
     pub fn panel_changed(&mut self, panel: &ServicesPanel, config: &SessionConfig) {
         // Manual review takes over for this book. A later sign-in must not
         // inherit a previous account's open session or pending upload.
         if !config.automatic_sync() || panel.reviewed_sync() {
+            self.queue.cancel();
+            if !config.automatic_sync() {
+                self.queue = Queue::default();
+            } else {
+                self.queue.reload();
+            }
             self.active = None;
             self.opening = None;
             if let Some(job) = &self.job {
@@ -258,6 +295,7 @@ impl Handoff {
         book: BookId,
         view: &dyn WindowView,
     ) {
+        self.resume(config, dirs);
         if !self.sending() {
             self.status = None;
         }
@@ -282,7 +320,24 @@ impl Handoff {
                 return;
             }
         };
+        let Ok(edition) = Edition::read(path) else {
+            self.status = Some(Status::Unavailable);
+            return;
+        };
+        let previous = match self.prior(book) {
+            Ok(edit) => edit,
+            Err(error) => {
+                self.status = Some(Status::from(error));
+                return;
+            }
+        };
+        if previous.is_some_and(|edit| edit.edition != edition || saved != Some(edit.at)) {
+            self.status = Some(Status::Review);
+            return;
+        }
         self.opening = Some(Opening {
+            edition,
+            previous,
             path: path.to_owned(),
             dirs: dirs.clone(),
             book,
@@ -296,6 +351,16 @@ impl Handoff {
         // Serialize a previous send, even when reopening the same EPUB.
         // Rapid switches retain one network operation and the latest open.
         if self.job.is_some() {
+            return;
+        }
+        if !self.queue.authorized(config) {
+            self.cancel();
+            self.queue = Queue::default();
+            return;
+        }
+        if let Some(job) = self.queue.next() {
+            self.status = Some(Status::Sending);
+            self.job = Some(job);
             return;
         }
         let Some(open) = &self.opening else {
@@ -319,18 +384,42 @@ impl Handoff {
     }
 
     pub fn close(&mut self, config: &SessionConfig, view: &dyn WindowView) {
+        if !self.queue.authorized(config) {
+            self.cancel();
+            self.queue = Queue::default();
+            return;
+        }
         let opening = self.opening.take();
+        if let Some(open) = &opening
+            && Self::account(config)
+                .and_then(|account| Ledger::for_account(&open.dirs.current, &account).ok())
+                != self.queue.ledger
+        {
+            self.cancel();
+            self.queue = Queue::default();
+            return;
+        }
         if let Some(job) = self.job.take() {
             if job.sending || job.cancel.check().is_err() {
                 self.job = Some(job);
+                if let (Some(open), Some(at), Some(account)) =
+                    (opening, view.sync_anchor(), Self::account(config))
+                    && open.needs_send(at)
+                {
+                    self.queue.record(open.edit(at));
+                    self.status = Some(self.queue.defer(open, at, account));
+                }
                 return;
             }
             // A rapid close can precede the first comparison. Continue that
             // same cancellable job with the final saved anchor, never the view.
             if let (Some(open), Some(at), Some(account)) =
                 (opening, view.sync_anchor(), Self::account(config))
-                && at != open.anchor
+                && open.needs_send(at)
             {
+                let edit = open.edit(at);
+                self.queue.record(edit);
+                self.queue.submitted(edit);
                 self.status = Some(Status::Sending);
                 self.job = Some(Job::spawn(
                     true,
@@ -343,9 +432,7 @@ impl Handoff {
                             return Err(Failure::Conflict);
                         };
                         cancel.check().map_err(|_| Failure::Conflict)?;
-                        session.check_account(&account)?;
-                        session.moved(open.anchor, at)?;
-                        session.expect_close(at);
+                        open.prepare_close(&mut session, &account, at)?;
                         retry(cancel, flag, || session.finish(&account, cancel))
                             .map(|()| Work::Sent)
                     },
@@ -357,7 +444,18 @@ impl Handoff {
             }
             return;
         }
+        // An offline opening comparison left no session. Remember only a
+        // successfully saved turn, so a later reopen can check it afresh.
+        if let Some(open) = opening
+            && self.status == Some(Status::Offline)
+            && let Some(at) = view.sync_anchor()
+            && open.anchor != at
+            && automatic::opening_save(&open.dirs, open.book) == Ok(Some(at))
+        {
+            self.queue.record(open.edit(at));
+        }
         let Some(Active {
+            book,
             mut session,
             initial,
         }) = self.active.take()
@@ -375,6 +473,13 @@ impl Handoff {
         let Some(account) = Self::account(config) else {
             return;
         };
+        let edit = Edit {
+            book,
+            at,
+            edition: session.edition(),
+        };
+        self.queue.record(edit);
+        self.queue.submitted(edit);
         session.expect_close(at);
         self.status = Some(Status::Sending);
         self.job = Some(Job::start(true, move |cancel, flag| {
@@ -410,6 +515,10 @@ impl Handoff {
         let cancelled = job.cancel.check().is_err();
         let sending = job.sending;
         self.job = None;
+        if sending {
+            self.queue
+                .complete(!cancelled && matches!(result, Ok(Work::Sent)));
+        }
         if cancelled {
             // Release the previous book's agreement lock before a rapid reopen.
             drop(result);
@@ -423,6 +532,12 @@ impl Handoff {
                                 .unwrap_or_else(Status::from),
                         );
                     }
+                }
+                Err(Failure::Offline) if !sending => {
+                    // Retain the opening stamp for close, without rescheduling
+                    // the failed request or accepting a late restore.
+                    self.status = Some(Status::Offline);
+                    return true;
                 }
                 Err(error) => {
                     if !sending {
@@ -444,6 +559,7 @@ impl Handoff {
         view: &mut dyn WindowView,
     ) -> Result<Status, Failure> {
         session.check_account(&Self::account(config).ok_or(Failure::Credentials)?)?;
+        open.verify(&mut session)?;
         // Never move a reader who has already started navigating. A changed
         // save on disk is checked again by activate, immediately before commit.
         if let Some(at) = view.sync_anchor()
@@ -451,6 +567,7 @@ impl Handoff {
         {
             session.moved(open.anchor, at)?;
             self.active = Some(Active {
+                book: open.book,
                 session,
                 initial: open.anchor,
             });
@@ -488,7 +605,16 @@ impl Handoff {
                 return Err(error);
             }
         };
-        self.active = Some(Active { session, initial });
+        if !session.pending()
+            && let Some(edit) = open.previous
+        {
+            self.queue.ack(edit);
+        }
+        self.active = Some(Active {
+            book: open.book,
+            session,
+            initial,
+        });
         Ok(status)
     }
 }

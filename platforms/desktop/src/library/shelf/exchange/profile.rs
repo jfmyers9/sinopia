@@ -35,6 +35,28 @@ impl Profile {
         Ok(())
     }
 
+    // A path alone is not enough evidence that a missing highlight was
+    // deleted. In particular two different cards can mount under /Volumes
+    // with the same label. Do not create identity files on the reader.
+    pub(super) fn agreement_id(&self) -> io::Result<sinopia_core::BookId> {
+        self.check()?;
+        let path = self.path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+        let created = self
+            .path
+            .symlink_metadata()?
+            .created()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos());
+        #[cfg(unix)]
+        let (device, file) = self.identity;
+        #[cfg(not(unix))]
+        let (device, file) = (0u64, 0u64);
+        Ok(sinopia_core::BookId::for_text(&format!(
+            "{device}/{file}/{created:?}/{path}"
+        )))
+    }
+
     fn file(dir: &Path, kind: Kind) -> PathBuf {
         dir.join(format!("reader-{}-v1", kind.key()))
     }

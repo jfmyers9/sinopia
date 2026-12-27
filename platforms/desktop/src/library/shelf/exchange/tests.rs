@@ -186,20 +186,20 @@ fn remembered_card_reconnects_and_position_conflicts_require_review() {
     app.command(Command::Select, &frame);
     assert_eq!(reader.load(id).unwrap(), Some(b));
     assert_eq!(desktop.load(id).unwrap(), Some(a));
-    app.exchange_action(Action::Position);
+    app.exchange_action(Action::Position, &frame);
     settle(&mut app);
     let changed = ReadingPosition {
         chapter: Some(1),
         byte_offset: 10,
     };
     reader.save(id, changed).unwrap();
-    app.exchange_action(Action::UseReader);
+    app.exchange_action(Action::UseReader, &frame);
     settle(&mut app);
     assert!(app.shelf.exchange.error.is_some());
     assert_eq!(desktop.load(id).unwrap(), Some(a));
-    app.exchange_action(Action::Position);
+    app.exchange_action(Action::Position, &frame);
     settle(&mut app);
-    app.exchange_action(Action::UseReader);
+    app.exchange_action(Action::UseReader, &frame);
     settle(&mut app);
     assert_eq!(desktop.load(id).unwrap(), Some(changed));
     assert!(!app.shelf.exchange.busy());
@@ -231,7 +231,7 @@ fn shelf_can_exclude_a_title_before_publication_and_reject_a_damaged_save() {
     app.review_reader(&root);
     settle(&mut app);
     for action in [Action::Books, Action::SendAll, Action::Titles] {
-        app.exchange_action(action);
+        app.exchange_action(action, &frame);
         settle(&mut app);
     }
     let rows = app.shelf.exchange.rows();
@@ -252,7 +252,7 @@ fn shelf_can_exclude_a_title_before_publication_and_reject_a_damaged_save() {
         Action::Back,
         Action::ApplyBooks,
     ] {
-        app.exchange_action(action);
+        app.exchange_action(action, &frame);
         settle(&mut app);
     }
     assert_eq!(
@@ -262,8 +262,186 @@ fn shelf_can_exclude_a_title_before_publication_and_reject_a_damaged_save() {
     app.command(Command::Back, &frame);
     let save = root.join(format!("{id}.position"));
     fs::write(&save, b"truncated").unwrap();
-    app.exchange_action(Action::Position);
+    app.exchange_action(Action::Position, &frame);
     settle(&mut app);
     assert!(app.shelf.exchange.error.is_some());
     assert_eq!(fs::read(save).unwrap(), b"truncated");
+}
+
+#[cfg(unix)]
+#[test]
+fn replacement_card_at_the_same_path_does_not_inherit_deletions() {
+    let temp = LibraryDir::new();
+    let card = tempfile::tempdir().unwrap();
+    let root = card.path().join("Sinopia");
+    fs::create_dir(&root).unwrap();
+    fs::write(temp.books().join("clock.epub"), EPUB).unwrap();
+    let frame = Frame::new(320, 360, 115200).unwrap();
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app);
+    let id = app.catalog.selected().unwrap().id.unwrap();
+    let local = app.shelf.cache.progress.clone().unwrap();
+    Marks::load(&local, id).unwrap().add(bookmark(0)).unwrap();
+    app.shortcut(Shortcut::Devices, &frame);
+    app.shelf.exchange.picking = Some(Kind::X4);
+    app.review_reader(&root);
+    settle(&mut app);
+    let first = app.shelf.exchange.folder.as_ref().unwrap().clone();
+    first
+        .passages()
+        .unwrap()
+        .apply(passages::Choice::Export)
+        .unwrap();
+    Marks::load(&root, id)
+        .unwrap()
+        .replace_with(std::iter::empty())
+        .unwrap();
+    assert_eq!(first.passages().unwrap().deleted_on_reader, 1);
+    fs::rename(&root, card.path().join("old")).unwrap();
+    fs::create_dir(&root).unwrap();
+    assert!(first.check().is_err());
+    let mut second = first.clone();
+    second.device = Profile::inspect(&root).unwrap();
+    let review = second.passages().unwrap();
+    assert_eq!(review.deleted_on_reader, 0);
+    assert_eq!(review.to_reader, 1);
+    assert!(!review.can_apply(passages::Choice::Delete));
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+}
+
+#[test]
+fn review_individual_removals_keeps_choices_private_until_confirmed() {
+    let temp = LibraryDir::new();
+    let card = tempfile::tempdir().unwrap();
+    let root = card.path().join("Sinopia");
+    fs::create_dir(&root).unwrap();
+    fs::write(temp.books().join("clock.epub"), EPUB).unwrap();
+    let frame = Frame::new(320, 360, 115200).unwrap();
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app);
+    let id = app.catalog.selected().unwrap().id.unwrap();
+    let local = app.shelf.cache.progress.clone().unwrap();
+    let a = bookmark(10);
+    let b = bookmark(20);
+    Marks::load(&local, id)
+        .unwrap()
+        .replace_with([&a, &b])
+        .unwrap();
+    app.shortcut(Shortcut::Devices, &frame);
+    app.shelf.exchange.picking = Some(Kind::X4);
+    app.review_reader(&root);
+    settle(&mut app);
+    app.exchange_action(Action::Marks, &frame);
+    settle(&mut app);
+    app.exchange_action(Action::ApplyMarks(passages::Choice::Export), &frame);
+    settle(&mut app);
+    app.command(Command::Back, &frame);
+    Marks::load(&local, id).unwrap().replace_with([&b]).unwrap();
+    Marks::load(&root, id).unwrap().replace_with([&a]).unwrap();
+    app.exchange_action(Action::Marks, &frame);
+    settle(&mut app);
+    let choose = |v: &mut Exchange, a| v.rows().iter().position(|r| r.1 == a).unwrap();
+    let row = choose(&mut app.shelf.exchange, Action::ChooseDeletions);
+    app.choose_item(row, &frame);
+    let ex = &app.shelf.exchange;
+    assert!(ex.lines(&app.catalog, 1)[0].contains("Desktop"));
+    assert!(ex.lines(&app.catalog, 2)[0].contains("X4 Pro"));
+    assert_ne!(ex.lines(&app.catalog, 1)[1], ex.lines(&app.catalog, 2)[1]);
+    // Keep the first, remove the second. Both have the same caption.
+    app.command(Command::Down, &frame);
+    app.command(Command::Down, &frame);
+    app.command(Command::Select, &frame);
+    assert_eq!(app.shelf.focus, 2);
+    assert!(app.shelf.exchange.rows()[2].0.starts_with("[  ]"));
+    app.choose_item(0, &frame);
+    assert_eq!(
+        app.shelf.exchange.lines(&app.catalog, 0)[1],
+        "Restore 1 · Remove 1"
+    );
+    app.command(Command::Back, &frame);
+    assert!(app.shelf.exchange.rows()[2].0.starts_with("[  ]"));
+    app.choose_item(0, &frame);
+    assert_eq!(
+        Marks::load(&local, id).unwrap().entries(),
+        std::slice::from_ref(&b)
+    );
+    assert_eq!(
+        Marks::load(&root, id).unwrap().entries(),
+        std::slice::from_ref(&a)
+    );
+    let confirm = choose(
+        &mut app.shelf.exchange,
+        Action::ApplyMarks(passages::Choice::Custom),
+    );
+    app.choose_item(confirm, &frame);
+    settle(&mut app);
+    assert!(app.shelf.exchange.error.is_none());
+    for path in [&local, &root] {
+        assert_eq!(
+            Marks::load(path, id).unwrap().entries(),
+            std::slice::from_ref(&a)
+        );
+    }
+}
+
+#[test]
+fn exchange_uses_the_visible_library_and_blocks_incomplete_receives() {
+    use crate::library::sources::Edit;
+    for kind in [Kind::X4, Kind::Kindle] {
+        let temp = LibraryDir::new();
+        let watched = tempfile::tempdir().unwrap();
+        let series = watched.path().join("Series");
+        fs::create_dir(&series).unwrap();
+        fs::write(series.join("Clock.epub"), EPUB).unwrap();
+        let card = tempfile::tempdir().unwrap();
+        let (dir, books) = match kind {
+            Kind::X4 => (card.path().join("Sinopia"), card.path().join("Books")),
+            Kind::Kindle => (card.path().join("state"), card.path().join("books")),
+        };
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(&books).unwrap();
+        let frame = Frame::new(480, 640, 480 * 640).unwrap();
+        let mut app = temp.browser();
+        app.layout_shelf(&frame, 100);
+        settle(&mut app);
+        app.catalog
+            .edit_sources(Edit::Watch(watched.path().into()))
+            .unwrap();
+        app.catalog.edit_sources(Edit::ToggleSubfolders).unwrap();
+        settle(&mut app);
+        let id = app.catalog.selected().unwrap().id.unwrap();
+        app.shortcut(Shortcut::Devices, &frame);
+        app.shelf.exchange.picking = Some(kind);
+        app.review_reader(&dir);
+        settle(&mut app);
+        for action in [Action::Books, Action::Send, Action::ApplyBooks] {
+            app.exchange_action(action, &frame);
+            settle(&mut app);
+        }
+        assert_eq!(fs::read(books.join(format!("{id}.epub"))).unwrap(), EPUB);
+        for action in [Action::Back, Action::Books, Action::Receive] {
+            app.exchange_action(action, &frame);
+            settle(&mut app);
+        }
+        let Page::Delivery(plan, true) = &app.shelf.exchange.page else {
+            panic!("missing preview")
+        };
+        assert_eq!(plan.counts().unchanged, 1);
+        assert_eq!(plan.counts().added, 0);
+        app.command(Command::Back, &frame);
+        drop(watched);
+        app.exchange_action(Action::SendAll, &frame);
+        settle(&mut app);
+        assert!(app.shelf.exchange.lines(&app.catalog, 0)[3].contains("offline"));
+        app.command(Command::Back, &frame);
+        app.exchange_action(Action::Receive, &frame);
+        settle(&mut app);
+        assert_eq!(
+            app.shelf.exchange.error,
+            Some("Reconnect watched folders to receive")
+        );
+        assert!(!temp.books().join(format!("{id}.epub")).exists());
+    }
 }

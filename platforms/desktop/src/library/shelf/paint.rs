@@ -8,7 +8,12 @@ use std::path::PathBuf;
 pub(super) type Volume = Book<PathBuf>;
 
 impl Shelf {
-    pub(super) fn draw_books(&self, cat: &Catalog, c: &mut Canvas<'_>) {
+    pub(super) fn draw_books(
+        &self,
+        cat: &Catalog,
+        c: &mut Canvas<'_>,
+        pending: &[sinopia_core::BookId],
+    ) {
         let (w, h) = (c.w, c.h);
         let margin = if w < 500 { 12 } else { 24 };
         let right = w - margin;
@@ -239,7 +244,11 @@ impl Shelf {
                 false,
             );
             c.more(Rect(x + space - 23, y - 2, 26, 26), Hit::Info(index));
-            c.label(Rect(x, y + 21, space, 17), detail, 12, c.muted);
+            if book.id.is_some_and(|id| pending.contains(&id)) {
+                c.label(Rect(x, y + 21, space, 17), "Sync pending", 12, c.accent);
+            } else {
+                c.label(Rect(x, y + 21, space, 17), detail, 12, c.muted);
+            }
             let (status, percent) = progress(cat, book, preview);
             let badge = if cat.is_favourite(book) {
                 "Fav · "
@@ -312,7 +321,11 @@ impl Shelf {
         c.rect(Rect(margin, h - 44, width, 1), 0, c.line);
         let nav = cat.navigation();
         let count = cat.len();
-        let info = format!("{count} book{}", if count == 1 { "" } else { "s" });
+        let info = if pending.is_empty() {
+            format!("{count} book{}", if count == 1 { "" } else { "s" })
+        } else {
+            format!("{} pending · E", pending.len())
+        };
         let message =
             cat.message
                 .as_deref()
