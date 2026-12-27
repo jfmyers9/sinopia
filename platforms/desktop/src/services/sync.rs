@@ -32,6 +32,8 @@ const SECTOR: usize = 512;
 /// One local EPUB candidate that can be reviewed against a KOReader Sync server.
 #[derive(Clone, Debug)]
 pub struct SyncCandidate {
+    /// Identity pinned by the catalog or the currently open reader.
+    pub expected_id: Option<BookId>,
     pub path: PathBuf,
     pub title: String,
     pub has_save: bool,
@@ -525,6 +527,7 @@ pub struct WorkerRequest {
     pub service: Service,
     pub credentials: (String, String),
     pub device_id: String,
+    pub expected_id: Option<BookId>,
     pub epub_path: PathBuf,
     pub book_title: String,
     pub progress_dirs: ProgressDirs,
@@ -542,6 +545,7 @@ pub fn run_review_worker(
         service,
         credentials,
         device_id,
+        expected_id,
         epub_path,
         book_title,
         progress_dirs,
@@ -565,6 +569,14 @@ pub fn run_review_worker(
             return;
         }
     };
+    // A refresh, move, or edit while the picker was open must not turn
+    // this request into a review of some other book at the same path.
+    if expected_id.is_some_and(|id| id != snapshot.book) {
+        let _ = events.send(SyncEvent::Failed(
+            "The selected EPUB changed. Rescan the library and choose a copy again.".into(),
+        ));
+        return;
+    }
     if !snapshot.unchanged() {
         let _ = events.send(SyncEvent::Failed(sync_failure(Error::Changed)));
         return;

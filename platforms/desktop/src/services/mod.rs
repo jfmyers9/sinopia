@@ -363,6 +363,17 @@ impl ServicesPanel {
         panel
     }
 
+    /// The host has narrowed the list to copies of one title. Do not
+    /// start a worker or pick a fingerprint until a file is selected.
+    pub fn choose_sync_copy(context: HostContext, config: &SessionConfig) -> Self {
+        let mut panel = Self::open_sync(context, config);
+        panel.screen = Screen::SyncPickBook {
+            books: panel.context.library_epubs.clone(),
+            focus: 0,
+        };
+        panel
+    }
+
     pub fn entry(&self) -> ServiceEntry {
         self.entry
     }
@@ -1829,6 +1840,7 @@ impl ServicesPanel {
                     service,
                     credentials,
                     device_id,
+                    expected_id: book.expected_id,
                     epub_path: path,
                     book_title: title,
                     progress_dirs,

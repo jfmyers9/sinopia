@@ -74,6 +74,54 @@ struct Selection {
     path: PathBuf,
 }
 
+/// A grouped local book can have several KOReader fingerprints. Keep every
+/// EPUB path and label it from the first folder component that differs.
+/// Derive the shared prefix once, without canonicalizing or reading files.
+pub(in crate::library) fn epub_copies(
+    book: &Book<PathBuf>,
+) -> impl Iterator<Item = (&PathBuf, String)> {
+    let paths = book.locations.iter().filter(|p| {
+        p.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
+    });
+    let mut iter = paths.clone();
+    let first = iter
+        .next()
+        .and_then(|path| path.parent())
+        .unwrap_or(Path::new(""));
+    let mut shared = first.components().count();
+    let mut count = 1;
+    for path in iter {
+        count += 1;
+        shared = first
+            .components()
+            .take(shared)
+            .zip(path.components())
+            .take_while(|(a, b)| a == b)
+            .count();
+    }
+    paths.enumerate().map(move |(i, path)| {
+        if count == 1 {
+            return (path, book.title.clone());
+        }
+        let mut parts = path.components();
+        if shared != 0 {
+            parts.nth(shared - 1);
+        }
+        let name = parts.as_path().to_string_lossy();
+        let mut title = format!("{}/{count} · ", i + 1);
+        let limit = 128 - title.len();
+        title.extend(
+            name.chars()
+                .chain(" · ".chars())
+                .chain(book.title.chars())
+                .filter(|c| !c.is_control())
+                .take(limit),
+        );
+        (path, title)
+    })
+}
+
 impl Catalog {
     pub fn new(root: PathBuf, state: Option<PathBuf>) -> Self {
         let mut message = None;
@@ -164,38 +212,22 @@ impl Catalog {
 
     #[cfg(feature = "networking")]
     pub fn epub_books(&self) -> Vec<(PathBuf, String, Option<BookId>)> {
-        let mut out = Vec::new();
-        let selected_path = self.selected().and_then(|b| {
-            b.locations
-                .iter()
-                .find(|p| {
-                    p.extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
-                })
-                .cloned()
-        });
-        for book in self.books() {
-            if matches!(
-                book.availability,
-                Availability::Missing | Availability::Unreadable(_)
-            ) {
-                continue;
-            }
-            if let Some(path) = book.locations.iter().find(|p| {
-                p.extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
-            }) {
-                out.push((path.clone(), book.title.clone(), book.id));
-            }
-        }
-        if let Some(preferred) = selected_path
-            && let Some(pos) = out.iter().position(|(p, _, _)| p == &preferred)
-            && pos > 0
-        {
-            let chosen = out.remove(pos);
-            out.insert(0, chosen);
-        }
-        out
+        let selected = self.selected();
+        selected
+            .into_iter()
+            .chain(
+                self.books()
+                    .iter()
+                    .filter(|book| !selected.is_some_and(|current| std::ptr::eq(current, *book))),
+            )
+            .filter(|book| {
+                !matches!(
+                    book.availability,
+                    Availability::Missing | Availability::Unreadable(_)
+                )
+            })
+            .flat_map(|book| epub_copies(book).map(|(path, label)| (path.clone(), label, book.id)))
+            .collect()
     }
 
     pub(super) fn books(&self) -> &[Book<PathBuf>] {

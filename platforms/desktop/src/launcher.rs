@@ -1116,6 +1116,7 @@ impl WindowView for Launcher<'_> {
                     let ctx = ServiceContext {
                         library_dir: None,
                         active_book: Some(SyncCandidate {
+                            expected_id: *book_id,
                             path: book_path.clone(),
                             title,
                             has_save,
