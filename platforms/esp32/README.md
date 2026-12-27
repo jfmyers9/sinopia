@@ -432,8 +432,11 @@ same line breaks and reserve room for the highlight controls. In Quiet page, tap
 **Advanced layout** sets each edge separately, paragraph spacing, first-line
 indent, heavier strokes and optional hyphenation. At 0 px, paragraphs in
 the book and footnotes use ordinary line spacing. A positive gap adds that
-many pixels between paragraphs. Automatic word breaks use a conservative
-rule for lowercase ASCII words and can miss language-specific breaks.
+many pixels between paragraphs. Justified text balances adjacent body
+lines and leaves headings and paragraph endings unstretched. **Hyphens**
+uses offline patterns for US and British English, French and Spanish.
+Untagged books use US English. Other languages use only breaks supplied
+by the publisher and ordinary word wrapping.
 **Text & layout** in a book changes only that book. **Apply** keeps
 the passage. **Use reading defaults** clears the override, including
 an older per-book size. Press both page keys to switch rows, use either

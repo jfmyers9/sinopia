@@ -75,6 +75,7 @@ pub struct Publication<'a> {
     pub(crate) illustrations: bool,
     title: String,
     author: String,
+    pub(crate) language: crate::hyphenation::Language,
     cover: super::cover::Art<super::cover::Cover>,
     spine: Vec<SpineItem>,
     parts: Vec<String>,
@@ -162,6 +163,7 @@ impl<'a> Publication<'a> {
         Ok(Self {
             title: package.title,
             author: package.author,
+            language: package.language,
             cover,
             spine,
             parts,
@@ -699,6 +701,7 @@ mod streaming_tests {
         Publication {
             title: String::new(),
             author: String::new(),
+            language: Default::default(),
             cover: Err("absent"),
             spine: vec![SpineItem {
                 title: "Chapter 1".into(),

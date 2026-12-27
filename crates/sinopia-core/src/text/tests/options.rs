@@ -78,7 +78,7 @@ fn discretionary_breaks_only_paint_on_wrap_and_do_not_gain_source_bytes() {
     for (text, first) in [("automatic", "auto"), ("auto\u{ad}matic", "auto\u{ad}")] {
         let mut r = reader(text, &narrow).with_layout(style).unwrap();
         assert_eq!(r.page_text(), first);
-        assert!(r.visible[0].hyphen);
+        assert!(r.visible[0].ending == Ending::Hyphen);
         r.render(&mut narrow);
         assert_eq!(narrow.pixels(), expected);
         assert_eq!(r.page_byte_at(36, 9), None);
@@ -97,7 +97,7 @@ fn discretionary_breaks_only_paint_on_wrap_and_do_not_gain_source_bytes() {
     assert_eq!(r.page_byte_at(39, 12), Some(6));
     for word in ["123456789012", "UPPERCASE", "éléphant", "x\u{301}yzxyzxyz"] {
         let r = reader(word, &narrow).with_layout(style).unwrap();
-        assert!(!r.visible[0].hyphen);
+        assert!(r.visible[0].ending != Ending::Hyphen);
         assert!(word.is_char_boundary(r.page_range().end));
     }
 }

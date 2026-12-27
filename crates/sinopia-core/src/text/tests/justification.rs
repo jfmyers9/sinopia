@@ -42,13 +42,9 @@ fn shifted_word_ink_hit_and_underline_agree_on_plain_and_styled_lines() {
             let original_left = reader
                 .placement(line, base, text, reader.source.spans())
                 .left;
-            let space = reader
-                .metrics
-                .font
-                .h_advance(reader.metrics.font.glyph_id(' '));
-            let right = original_left + (width + gaps as f32 * space * 1.5 + 0.5) as usize;
-            // On a very sparse line the cap should leave a ragged edge.
-            assert!(right < panel.width() - 80);
+            assert_eq!(gaps, 3);
+            let right = original_left + reader.metrics.line_width(line.blockquote) as usize;
+            assert!(original_left + (width as usize) < right - 80);
             let x = (right - 8) as u16;
             let y = style.margin + 10;
             assert!(!reader.justified());
@@ -66,7 +62,7 @@ fn shifted_word_ink_hit_and_underline_agree_on_plain_and_styled_lines() {
                     .any(|row| (right - 12..right).any(|col| panel.gray_at(col, row) < 255))
             );
             let mut overlay = DictionaryOverlay::default();
-            assert_eq!(overlay.open_at(&reader, 440, y), Change::None);
+            assert_eq!(overlay.open_at(&reader, right as u16, y), Change::None);
             assert_eq!(overlay.open_at(&reader, x, y), Change::Opened);
             assert_eq!(overlay.selected_word(&reader), Some("café"));
             reader.render_selection(&mut panel, overlay.selected_range(&reader));
@@ -96,7 +92,13 @@ fn indentation_stays_fixed_and_each_word_gap_gets_one_share() {
     };
     let original = noon(&reader);
     reader.set_justified(true);
-    assert_eq!(noon(&reader) - original, 9);
+    let line = &reader.visible[0];
+    let (ink, gaps) = reader
+        .metrics
+        .measure_line(line, 0, text[..line.end].trim_end(), &[]);
+    assert_eq!(gaps, 2);
+    let share = (reader.metrics.width - ink) / 2.;
+    assert!((f32::from(noon(&reader) - original) - share).abs() < 1.);
     assert_eq!(reader.page_byte_at(46, 40), first);
     let mut overlay = DictionaryOverlay::default();
     assert_eq!(overlay.open_at(&reader, noon(&reader), 40), Change::Opened);
@@ -110,8 +112,20 @@ fn hard_breaks_last_lines_headings_and_centering_keep_their_pixels() {
     let book = epub_with_body(
         "<h1>A long heading that must wrap over several lines</h1><hr/><p>Last line</p>",
     );
-    let heading = TextReader::from_epub(book, FONT, &panel, style).unwrap();
-    assert!(heading.visible.iter().any(|l| l.heading && l.soft_wrap));
+    let heading = TextReader::from_epub(book, FONT, &panel, style)
+        .unwrap()
+        .with_layout(LayoutOptions {
+            hyphenate: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(heading.visible.iter().all(|l| l.ending != Ending::Hyphen));
+    assert!(
+        heading
+            .visible
+            .iter()
+            .any(|l| l.heading && l.ending != Ending::Fixed)
+    );
     assert!(heading.visible.iter().any(|l| l.centered));
     let plain = TextReader::new(
         "two words\r\nthree words\nfour words\rfive words\u{2028}six words\u{2029}last line",
@@ -202,4 +216,111 @@ fn screen_keeps_alignment_through_chapters_settings_resize_and_restore() {
     screen.set_justified(false);
     assert!(!screen.reader().justified());
     assert_eq!(screen.anchor(), original);
+}
+
+#[test]
+fn language_from_the_package_governs_eager_and_streamed_reflow() {
+    use crate::hyphenation::Language;
+    let panel = frame(240, 480);
+    let style = TextStyle::new(20);
+    let mut keys = Vec::new();
+    for (tag, language) in [
+        ("en-US", Language::American),
+        ("en-gb", Language::British),
+        ("es", Language::Spanish),
+        ("fr", Language::French),
+        ("it", Language::Other),
+    ] {
+        let metadata = alloc::format!(
+            "<metadata><language>{tag}</language><language>en</language></metadata>"
+        );
+        let bytes = tagged_epub_bytes("<p>automatic hyphenation</p>", &metadata);
+        let eager =
+            TextReader::from_epub(Rc::new(Epub::load(&bytes).unwrap()), FONT, &panel, style)
+                .unwrap();
+        let streamed = TextReader::from_publication(
+            Rc::new(Publication::open(bytes.as_slice()).unwrap()),
+            0,
+            FONT,
+            &panel,
+            style,
+        )
+        .unwrap();
+        for r in [eager, streamed] {
+            let mut r = r
+                .with_layout(LayoutOptions {
+                    hyphenate: true,
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(r.metrics.language, language);
+            r.set_justified(true);
+            let here = r.position();
+            assert!(r.try_restyle(FONT, TextStyle::new(26)).unwrap());
+            assert_eq!(r.metrics.language, language);
+            assert_eq!(r.position(), here);
+            assert!(r.justified());
+            if r.publication().is_some() {
+                assert!(!keys.contains(&r.metrics.index_key()));
+                keys.push(r.metrics.index_key());
+            }
+        }
+    }
+}
+
+#[test]
+fn balancing_moves_whole_words_only_and_survives_turns_and_alignment_changes() {
+    let body = "<p>By the time they reached the lighthouse the fog had lifted. She could see the narrow channel and, beyond it, the unmistakable silhouette of the island.</p>";
+    let file = epub_bytes(&body.repeat(20));
+    let mut panel = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+    let style = TextStyle::new(28);
+    let mut r = TextReader::from_publication(
+        Rc::new(Publication::open(file.as_slice()).unwrap()),
+        0,
+        FONT,
+        &panel,
+        style,
+    )
+    .unwrap();
+    let page = r.page_range();
+    let initial = r.position();
+    let original = r
+        .visible_lines()
+        .1
+        .iter()
+        .map(|l| l.end)
+        .collect::<Vec<_>>();
+    r.set_justified(true);
+    let mut from = 0;
+    let mut shifted = false;
+    for line in r.visible_lines().1 {
+        let text = r.page_text()[from..line.end].trim_end();
+        let place = r.placement(line, from, text, &[]);
+        let (width, gaps) = r.metrics.measure_line(line, from, text, &[]);
+        if line.ending == Ending::Fixed {
+            assert_eq!(place.extra, 0.);
+        } else if gaps > 0 {
+            assert!((width + gaps as f32 * place.extra - r.metrics.width).abs() < 0.01);
+        }
+        if line.shift != 0 {
+            shifted = true;
+            assert!(r.page_text()[..line.end].ends_with(' '));
+            let next_y = line.top + usize::from(style.margin) + 48;
+            assert_eq!(
+                r.page_byte_at(style.margin + 2, next_y as u16),
+                Some(line.end)
+            );
+        }
+        from = line.end;
+    }
+    assert!(shifted);
+    assert_eq!((r.page_range(), r.position()), (page, initial));
+    r.render(&mut panel);
+    let expected = panel.pixels().to_vec();
+    assert!(r.try_turn(Input::Next).unwrap());
+    assert!(r.try_turn(Input::Previous).unwrap());
+    r.render(&mut panel);
+    assert_eq!(panel.pixels(), expected);
+    r.set_justified(false);
+    assert!(r.visible_lines().1.iter().map(|l| l.end).eq(original));
 }

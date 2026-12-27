@@ -87,6 +87,7 @@ pub struct Chapter {
 pub struct Epub {
     title: String,
     author: String,
+    pub(crate) language: crate::hyphenation::Language,
     nav: Option<String>,
     styles: xhtml::sheets::Manifest,
     cover: cover::Art<cover::Paths>,
@@ -100,6 +101,7 @@ impl Epub {
         Self {
             title: String::new(),
             author: String::new(),
+            language: Default::default(),
             nav: None,
             styles: Default::default(),
             cover: Err("absent"),
@@ -278,12 +280,14 @@ impl Epub {
         let mut order = Vec::new();
         let mut field = None;
         let mut layout = String::new();
+        let mut language = String::new();
         let mut cover = cover::Selection::default();
         let mut guide = cover::Selection::default();
         parse(&mut |event| {
             match event {
                 Event::Open(tag) => match (tag.parent, tag.name) {
                     ("", root) if root != "package" => return Err(EpubError::Package),
+                    ("metadata", "language") if language.is_empty() => field = Some("language"),
                     ("metadata", "title") if self.title.is_empty() => field = Some("title"),
                     ("metadata", "creator") if self.author.is_empty() => field = Some("creator"),
                     ("metadata", "meta") if tag.attr("property") == Some("rendition:layout") => {
@@ -341,6 +345,7 @@ impl Epub {
                     _ => {}
                 },
                 Event::Text(s) => match field {
+                    Some("language") => strings.append(&mut language, s)?,
                     Some("title") => strings.append(&mut self.title, s)?,
                     Some("creator") => strings.append(&mut self.author, s)?,
                     Some("meta") => strings.append(&mut layout, s)?,
@@ -356,6 +361,9 @@ impl Epub {
             }
             Ok(())
         })?;
+        if !language.trim().is_empty() {
+            self.language = crate::hyphenation::Language::from_tag(&language);
+        }
         for value in [&mut self.title, &mut self.author] {
             value.truncate(value.trim_end().len());
             value.drain(..value.len() - value.trim_start().len());

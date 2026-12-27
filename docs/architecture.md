@@ -1182,6 +1182,20 @@ keeps up to 32 local entries per BookId with a 96-byte UTF-8 excerpt per
 entry. Reflow clips each chapter range to the current page. The manual
 sync protocol exchanges the reading position only.
 
+**Justification and hyphenation.** The core balances adjacent body lines
+once per displayed page. It can move one word across each eligible break
+and skips pairs over 512 bytes. The reversible shifts leave page boundaries
+and source offsets intact. Drawing, selection and hit testing use the same
+word spacing. The host can stop between pages.
+
+With hyphenation enabled, the first EPUB language selects a set of
+[offline patterns](../crates/sinopia-core/patterns/README.md). The host
+build compiles them into about 262 KiB of read-only tables. Lookup only
+examines the overflowing token, up to 64 bytes, using fixed stack arrays
+and no heap allocation. Streamed layout waits for up to 68 bytes of
+lookahead at a decode boundary. The language and pattern version enter
+the page index key only when hyphenation is enabled.
+
 **Cover stack safety.** The original, grayscale buffer and decoder are temporary. The X4 reader
 has a 48 KiB task stack. Keep the decoder tables on the heap and finish
 construction before parsing the JPEG headers. On Xtensa, overlapping
