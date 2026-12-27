@@ -996,6 +996,21 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             .write(file)
     }
     #[cfg(target_os = "macos")]
+    fn recovery_title(&self, id: BookId) -> Option<&str> {
+        self.catalog
+            .books()
+            .iter()
+            .find(|b| b.id == Some(id))
+            .map(|b| b.title.as_str())
+    }
+    #[cfg(target_os = "macos")]
+    fn notes_recovered(&mut self) {
+        self.shelf.cache.clear();
+        if self.notebook.is_some() {
+            self.show_notebook();
+        }
+    }
+    #[cfg(target_os = "macos")]
     fn take_notebook_export(&mut self) -> bool {
         self.notebook
             .as_mut()

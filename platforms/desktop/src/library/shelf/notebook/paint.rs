@@ -82,7 +82,20 @@ impl Panel {
         if !self.search.query().is_empty() {
             c.button(Rect(right - 48, 60, 44, 28), "Clear", false, Hit::Clear);
         }
-        c.label(Rect(x, 96, w - 83, 28), &self.status(), 13, c.muted);
+        let status_width = w - 83;
+        #[cfg(target_os = "macos")]
+        let mut status_width = status_width;
+        #[cfg(target_os = "macos")]
+        if self.data.skipped > 0 {
+            status_width -= 91;
+            c.button(
+                Rect(x + status_width, 96, 86, 27),
+                "Recover…",
+                false,
+                Hit::Manage(0),
+            );
+        }
+        c.label(Rect(x, 96, status_width, 28), &self.status(), 13, c.muted);
         if self.matches.len() > 1 {
             c.button(
                 Rect(right - 72, 96, 33, 27),

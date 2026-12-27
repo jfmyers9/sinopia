@@ -1027,3 +1027,6 @@ fn switch_library_folder_action_and_dropped_paths_update_catalog_and_remembered_
     while app.advance() {}
     assert_eq!(app.catalog.selected().unwrap().title, "first.txt");
 }
+
+#[cfg(unix)]
+mod profile_restore;

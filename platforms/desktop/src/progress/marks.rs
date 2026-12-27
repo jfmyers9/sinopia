@@ -19,9 +19,15 @@ pub(super) struct Annotations {
 
 impl Annotations {
     pub fn new(root: Option<&Path>, book: BookId) -> Self {
-        let saved = root
-            .ok_or("Local storage is unavailable.")
-            .and_then(|dir| Notebook::load(dir, book).map_err(|_| "Cannot read saved passages."));
+        let saved = root.ok_or("Local storage is unavailable.").and_then(|dir| {
+            Notebook::load(dir, book).map_err(|_| {
+                if cfg!(target_os = "macos") {
+                    "Close book, then File → Recover Notes…"
+                } else {
+                    "Cannot read saved passages."
+                }
+            })
+        });
         Self {
             book,
             saved,
