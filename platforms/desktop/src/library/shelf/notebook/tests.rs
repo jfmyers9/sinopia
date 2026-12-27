@@ -290,3 +290,89 @@ fn notebook_jump_rechecks_copies_when_the_file_changes_after_search() {
     let other = Publication::open(&replacement[..]).unwrap().book_id();
     assert_eq!(store.load(other).unwrap(), None);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn accessible_notebook_mirrors_visible_rows_and_only_open_can_jump() {
+    use crate::window::accessibility::Action;
+    use sinopia_appkit::accessibility::Role;
+    let dir = LibraryDir::new();
+    let progress = dir.books().parent().unwrap().join("progress");
+    fs::write(dir.books().join("Letter.txt"), TEXT).unwrap();
+    let text = std::str::from_utf8(TEXT).unwrap();
+    let id = BookId::for_text(text);
+    let entries: Vec<_> = (0..6)
+        .map(|index| {
+            let start = text.char_indices().nth(index * 10).unwrap().0;
+            let end = text.floor_char_boundary(start + 1800);
+            Entry {
+                mark: highlight(None, start, end),
+                quote: text[start..end].into(),
+                note: format!("Harbour {index}"),
+                color: Color::Green,
+                shared: false,
+            }
+        })
+        .collect();
+    Notebook::seed(&progress, id, &entries);
+    let frame = Frame::new(1280, 960, 1280 * 960).unwrap();
+    let mut app = dir.browser();
+    app.layout_shelf(&frame, 200);
+    app.shortcut(Shortcut::Notebook, &frame);
+    settle(&mut app);
+    let mut rgb = vec![0; 1280 * 960];
+    app.paint_shelf(&mut rgb, 1280, 0xffffff, 0x151515);
+    let page = app.notebook.as_ref().unwrap().accessible();
+    assert!(page.items[page.selected].contains("Harbour 0"));
+    assert!(page.items.iter().any(|it| it == "Note, Harbour 0"));
+    assert!(!page.items.iter().any(|it| it.contains("Harbour 4")));
+    assert!(page.actions.contains(&Some(Action::Export)));
+    assert!(
+        page.actions
+            .contains(&Some(Action::Command(Command::Select)))
+    );
+    assert!(
+        page.actions
+            .contains(&Some(Action::Command(Command::Right)))
+    );
+    assert!(!page.items.iter().any(|it| it.contains(&entries[0].quote)));
+    let row = page
+        .items
+        .iter()
+        .position(|it| it.contains("Harbour 1"))
+        .unwrap();
+    let Some(Action::Tap(x, y)) = page.actions[row] else {
+        panic!()
+    };
+    app.touch(Gesture::Tap(x, y), &frame);
+    app.paint_shelf(&mut rgb, 1280, 0xffffff, 0x151515);
+    let page = app.notebook.as_ref().unwrap().accessible();
+    assert_eq!(page.anchor, Some((id, entries[1].mark.start)));
+    assert_eq!(page.selected, row);
+    assert_eq!(FileProgressStore::new(&progress).load(id).unwrap(), None);
+    app.command(Command::Right, &frame);
+    app.paint_shelf(&mut rgb, 1280, 0xffffff, 0x151515);
+    let page = app.notebook.as_ref().unwrap().accessible();
+    assert!(page.actions.contains(&Some(Action::Command(Command::Left))));
+    assert!(!page.items.iter().any(|it| it.starts_with("Note,")));
+    app.shortcut(Shortcut::Search, &frame);
+    app.paste_text("brass", &frame);
+    let page = app.notebook.as_ref().unwrap().accessible();
+    assert_eq!(
+        page.roles[page.selected],
+        Role::Input {
+            value: "brass".into(),
+            selection: 5..5,
+        }
+    );
+    assert!(!page.actions.contains(&Some(Action::Export)));
+    assert!(
+        !page
+            .actions
+            .contains(&Some(Action::Command(Command::Select)))
+    );
+    assert!(page.actions.contains(&Some(Action::Key(NamedKey::Clear))));
+    assert!(page.heading.contains("Searching"));
+    let page = Panel::new(None).accessible();
+    assert!(page.heading.contains("Local storage unavailable"));
+}

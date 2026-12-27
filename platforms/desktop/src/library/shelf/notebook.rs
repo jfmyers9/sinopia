@@ -1,5 +1,7 @@
 //! An independent, read-only library view. The only transition that opens
 //! a book (and thus changes reading state) is an explicit Open passage.
+#[cfg(target_os = "macos")]
+mod accessibility;
 mod paint;
 mod results;
 mod scan;
@@ -34,6 +36,10 @@ pub(in crate::library) struct Panel {
 
 #[derive(Default)]
 struct Layout {
+    #[cfg(target_os = "macos")]
+    scale: f32,
+    #[cfg(target_os = "macos")]
+    detail_end: usize,
     hits: Vec<(Rect, Hit)>,
     pages: Vec<usize>,
     next: Option<usize>,
@@ -190,8 +196,13 @@ impl Panel {
     fn reset(&mut self, index: usize) {
         self.selected = index;
         self.detail = 0;
-        self.layout.get_mut().pages.clear();
-        self.layout.get_mut().next = None;
+        let layout = self.layout.get_mut();
+        layout.pages.clear();
+        layout.next = None;
+        #[cfg(target_os = "macos")]
+        {
+            layout.detail_end = 0;
+        }
         if self.data.len > 0 {
             self.error = self.data.focus(index).err();
         }
