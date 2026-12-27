@@ -641,6 +641,23 @@ impl WindowView for Launcher<'_> {
             view.layout_shelf(frame, scale);
         }
     }
+    fn paint_color(
+        &self,
+        frame: &Frame,
+        output: &mut [u32],
+        stride: usize,
+        viewport: (usize, usize, usize, usize),
+    ) {
+        #[cfg(feature = "networking")]
+        if self.services.is_some() {
+            return;
+        }
+        match &self.mode {
+            Mode::Library(view) => view.paint_color(frame, output, stride, viewport),
+            Mode::Book { view, .. } => view.paint_color(frame, output, stride, viewport),
+            _ => {}
+        }
+    }
     fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
         if let Mode::Library(view) = &self.mode {
             view.paint_shelf(pixels, width, paper, ink);

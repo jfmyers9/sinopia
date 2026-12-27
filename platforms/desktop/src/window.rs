@@ -120,6 +120,12 @@ impl Screen {
         #[cfg(not(target_os = "macos"))]
         let (paper, ink) = default_colors;
         view.paint_shelf(&mut buffer, width, paper, ink);
+        view.paint_color(
+            frame,
+            &mut buffer,
+            width,
+            (viewport.left, viewport.top, viewport.w, viewport.h),
+        );
         buffer.present()?;
         self.presented = Some(viewport);
         Ok(())
@@ -465,6 +471,7 @@ pub enum ReaderAction {
 #[derive(Default)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct ReaderTools {
+    pub illustration: bool,
     pub unsaved: bool,
     pub selection: bool,
     pub bookmarked: bool,
@@ -516,6 +523,14 @@ pub trait WindowView {
     }
 
     fn layout_shelf(&mut self, _frame: &Frame, _scale: u16) {}
+    fn paint_color(
+        &self,
+        _frame: &Frame,
+        _output: &mut [u32],
+        _stride: usize,
+        _viewport: (usize, usize, usize, usize),
+    ) {
+    }
     fn paint_shelf(&self, _pixels: &mut [u32], _width: usize, _paper: u32, _ink: u32) {}
 
     #[cfg(feature = "networking")]
@@ -652,6 +667,7 @@ pub enum Shortcut {
     Statistics,
     Dictionary,
     Contents,
+    References,
     Opds,
     Sync,
     ZoomIn,
@@ -708,6 +724,7 @@ fn shortcut(key: &Key) -> Option<Shortcut> {
         Key::Character(k) if k.eq_ignore_ascii_case("s") => Some(Shortcut::Statistics),
         Key::Character(k) if k.eq_ignore_ascii_case("d") => Some(Shortcut::Dictionary),
         Key::Character(k) if k.eq_ignore_ascii_case("t") => Some(Shortcut::Contents),
+        Key::Character(k) if k.eq_ignore_ascii_case("p") => Some(Shortcut::References),
         Key::Character(k) if k.eq_ignore_ascii_case("o") => Some(Shortcut::Opds),
         Key::Character(k) if k.eq_ignore_ascii_case("k") => Some(Shortcut::Sync),
         _ => None,
@@ -1494,6 +1511,7 @@ mod tests {
             ("D", Shortcut::Dictionary),
             ("t", Shortcut::Contents),
             ("T", Shortcut::Contents),
+            ("p", Shortcut::References),
             ("o", Shortcut::Opds),
             ("O", Shortcut::Opds),
             ("k", Shortcut::Sync),

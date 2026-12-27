@@ -1,7 +1,9 @@
 //! Desktop adapter for the shared reading session. Exports bypass this view.
+mod illustration;
 mod journal;
 mod marks;
 mod recovery;
+mod references;
 pub(crate) use recovery::DesktopStore;
 use recovery::Recovery;
 pub mod statistics;
@@ -310,6 +312,7 @@ pub struct ReadingView<'a, S, F> {
     dictionary: Option<DictionaryChain>,
     overlay: DictionaryOverlay,
     toc: TocOverlay,
+    navigation: references::Navigation,
 }
 
 impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
@@ -344,6 +347,7 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             dictionary: None,
             overlay: DictionaryOverlay::default(),
             toc: TocOverlay::default(),
+            navigation: Default::default(),
         };
         // An explicit CLI start replaces the saved position before Open.
         // Only subsequent navigation uses the session's save_position effect.
@@ -353,14 +357,12 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
         Ok(view)
     }
 
-    #[cfg(any(target_os = "macos", test))]
     pub fn with_progress_path(mut self, path: &Path) -> Self {
+        #[cfg(any(target_os = "macos", test))]
         self.estimate.start(path, self.screen.reader().book_id());
-        self
-    }
-
-    #[cfg(not(any(target_os = "macos", test)))]
-    pub fn with_progress_path(self, _path: &Path) -> Self {
+        if self.screen.reader().publication().is_some() {
+            self.navigation.path = Some(path.to_owned());
+        }
         self
     }
 
@@ -582,13 +584,17 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
 
     fn contents_title(&self) -> Option<String> {
         self.toc.is_open().then(|| {
+            if self.navigation.links_open {
+                return "Illustrations & Links  •  ↑ / ↓ focus  •  Enter open  •  Esc close".into();
+            }
             let total = self.toc.chapter_count();
             if total == 0 {
                 return "Contents  •  No chapters  •  Esc close".into();
             }
             let selected = self.toc.selected_chapter().unwrap_or(0) + 1;
+            let unit = self.navigation.contents_unit(selected - 1);
             format!(
-                "Contents  •  Chapter {selected}/{total}  •  ↑ / ↓ focus  •  ← / → page  •  Enter jump  •  Esc close"
+                "Contents  •  {unit} {selected}/{total}  •  ↑ / ↓ focus  •  ← / → page  •  Enter jump  •  Esc close"
             )
         })
     }
@@ -605,10 +611,24 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
 
     fn reader_tools(&self) -> ReaderTools {
         let mut status = self.tools.status(&self.screen);
+        if self.navigation.image.is_some() && self.recovery.prompt.is_none() {
+            status.illustration = true;
+            status.title = Some("Illustration");
+        }
+        if !self.menu_open() && status.notice.is_none() {
+            status.notice = self.navigation.notice(self.screen.reader());
+        }
         if self.advanced.is_some() {
             status.title = Some("Advanced Typography");
         }
-        if !self.menu_open() && matches!(self.tools.message, Some(PAGE_ERROR | CHAPTER_ERROR)) {
+        if !self.menu_open()
+            && matches!(
+                self.tools.message,
+                Some(
+                    PAGE_ERROR | CHAPTER_ERROR | references::IMAGE_ERROR | references::UNAVAILABLE
+                )
+            )
+        {
             status.title = self.tools.message;
         }
         status.unsaved = self.recovery.issue.is_some() || self.recovery.dirty;
@@ -636,11 +656,13 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         if self.estimate.pending() {
             return true;
         }
-        self.recovery.retry_at.is_some() && self.recovery.prompt.is_none()
+        self.navigation.pending()
+            || (self.recovery.retry_at.is_some() && self.recovery.prompt.is_none())
     }
 
     fn advance(&mut self) -> bool {
         let mut changed = self.tools.advance(self.screen.reader());
+        changed |= self.navigation.advance(self.screen.reader(), &mut self.toc);
         #[cfg(any(target_os = "macos", test))]
         {
             changed |= self.estimate.advance();
@@ -661,18 +683,31 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         if self.recovery.prompt.is_some() {
             return Change::None;
         }
+        if let Some(image) = &mut self.navigation.image {
+            let change = match key {
+                Shortcut::ZoomIn => image.zoom_in(),
+                Shortcut::ZoomOut => image.zoom_out(),
+                Shortcut::ZoomReset => image.fit(),
+                Shortcut::References => Change::Closed,
+                _ => return Change::None,
+            };
+            return self.image_changed(change);
+        }
         match key {
             Shortcut::Rescan if !self.menu_open() => self.retry_command(),
             Shortcut::Reader(action) => self.reader_action(action, frame),
             Shortcut::Search => self.reader_action(ReaderAction::Find, frame),
             Shortcut::Filter => self.reader_action(ReaderAction::Select, frame),
             Shortcut::Statistics => self.toggle_statistics(),
-            Shortcut::Contents if self.toc.is_open() => {
-                let change = self.toc.close();
+            Shortcut::Contents | Shortcut::References if self.toc.is_open() => self.close_list(),
+            Shortcut::References if self.session.visible() => {
+                let change = self
+                    .navigation
+                    .open_links(self.screen.reader(), &mut self.toc);
                 self.overlay_changed(change)
             }
             Shortcut::Contents if self.session.visible() => {
-                let change = self.toc.open(self.screen.reader());
+                let change = self.navigation.open_contents(&self.screen, &mut self.toc);
                 self.overlay_changed(change)
             }
             Shortcut::Dictionary if self.overlay.is_open() && !self.session.occluded() => {
@@ -730,6 +765,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             || self.screen.menu_open()
             || self.overlay.is_open()
             || self.toc.is_open()
+            || self.navigation.image.is_some()
     }
 
     fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
@@ -738,6 +774,10 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         }
         if self.recovery.prompt.is_some() {
             return self.prompt_touch(gesture, frame);
+        }
+        if let Some(image) = &mut self.navigation.image {
+            let change = image.touch(gesture, frame);
+            return self.image_changed(change);
         }
         if self.tools.open() {
             return self.tool_touch(gesture, frame);
@@ -750,6 +790,12 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         {
             self.tools.clear(&mut self.screen);
             return Change::Redraw;
+        }
+        if !self.menu_open()
+            && let Gesture::Tap(x, y) = gesture
+            && let Some(index) = self.navigation.hit(self.screen.reader(), x, y)
+        {
+            return self.follow(index, false);
         }
         // A modal consumes even a missed row or an unsupported gesture.
         let command = if self.toc.is_open() {
@@ -807,6 +853,10 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         if self.recovery.prompt.is_some() {
             return self.prompt_command(command);
         }
+        if let Some(image) = &mut self.navigation.image {
+            let change = image.command(command, frame);
+            return self.image_changed(change);
+        }
         if self.tools.open() {
             return self.tool_command(command, frame);
         }
@@ -830,8 +880,8 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             return match action {
                 TocAction::None => Change::None,
                 TocAction::Redraw => self.overlay_changed(Change::Redraw),
-                TocAction::Closed => self.overlay_changed(Change::Closed),
-                TocAction::Jump(index) => self.jump_to_chapter(index),
+                TocAction::Closed => self.close_list(),
+                TocAction::Jump(index) => self.choose_destination(index),
             };
         }
         if self.overlay.is_open()
@@ -915,6 +965,9 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         match self.screen.resize(frame, scale_percent) {
             Ok(true) => {
                 self.tools.clear(&mut self.screen);
+                if let Some(image) = &mut self.navigation.image {
+                    image.set_scale(scale_percent);
+                }
                 self.overlay
                     .remap_after_reflow(old_page_start, self.screen.reader());
                 let effects = self.session.resized();
@@ -934,6 +987,20 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         }
     }
 
+    fn paint_color(
+        &self,
+        frame: &Frame,
+        output: &mut [u32],
+        stride: usize,
+        viewport: (usize, usize, usize, usize),
+    ) {
+        if self.recovery.prompt.is_none()
+            && let Some(image) = &self.navigation.image
+        {
+            image.paint_color(frame, output, stride, viewport);
+        }
+    }
+
     fn draw(&self, frame: &mut Frame) {
         if self.recovery.prompt.is_some() {
             return self.recovery.draw(frame);
@@ -942,7 +1009,10 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             self.tools.draw(frame, self.screen.scale_percent());
             return;
         }
-        match self.toc.draw(self.screen.reader(), frame, DEFAULT_FONT) {
+        if let Some(image) = &self.navigation.image {
+            return image.draw(frame);
+        }
+        match self.navigation.draw_list(&self.toc, &self.screen, frame) {
             Ok(true) => return,
             Ok(false) => {}
             Err(error) => eprintln!("sinopia: could not draw contents: {error}"),
@@ -951,6 +1021,9 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             Ok(true) => return,
             Ok(false) => {}
             Err(error) => eprintln!("sinopia: could not draw dictionary: {error}"),
+        }
+        if !self.menu_open() && self.navigation.render_links(&self.screen, frame) {
+            return;
         }
         if let Err(error) = self.screen.render(frame, DEFAULT_FONT) {
             eprintln!("sinopia: could not draw menu: {error}");
@@ -969,6 +1042,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
 
 #[cfg(test)]
 mod tests {
+    mod reference_flow;
     use super::*;
     use sinopia_core::{Input, TextReader, TextStyle};
     use sinopia_storage::MemoryProgressStore;

@@ -85,8 +85,10 @@ you apply in Aa, which saves all four settings.
 Set SINOPIA_STATISTICS_DIR for reading history, or leave it empty for memory only.
 D selects words. Set SINOPIA_DICTIONARY to an uncompressed StarDict .ifo file
 or SINOPIA_DICTIONARIES to an ordered path list of up to eight .ifo files.
-T opens the table of contents. Up/down chooses a chapter, left/right pages,
-Enter jumps, and T or Escape closes.
+T opens the table of contents. P lists illustrations and links in the EPUB chapter.
+Use arrows to navigate, Enter to open or Escape to close. Click a link to follow it.
+[ returns to the previous passage and ] goes forward. In an illustration, click
+to enlarge, pan with the arrows and use Cmd/Ctrl + 0 to fit the image.
 S in a folder shows saved statistics across all books. S while reading shows this book.
 Down shows this session and Up returns to book totals. S, Enter or Escape dismisses statistics.
 O opens OPDS catalog (networking feature) to browse, search and download EPUBs from any

@@ -153,6 +153,7 @@ impl Tools {
         let selection = self.marks.selected(screen.reader()).is_some();
         let bookmarked = self.marks.anchored(screen.anchor());
         ReaderTools {
+            illustration: false,
             unsaved: false,
             selection,
             bookmarked,
@@ -187,6 +188,29 @@ impl Tools {
             ranges.push(hit);
         }
         screen.set_highlights(ranges);
+    }
+
+    // A fragment jump can stay on the same page. Mark the destination
+    // briefly using the same transient range as a search result.
+    pub(super) fn show_destination(&mut self, screen: &mut ReaderScreen<'_>) {
+        let position = screen.anchor();
+        let reader = screen.reader();
+        let Some(start) = (position.byte_offset as usize).checked_sub(reader.page_range().start)
+        else {
+            return;
+        };
+        let Some(line) = reader
+            .page_text()
+            .get(start..)
+            .and_then(|s| s.lines().next())
+        else {
+            return;
+        };
+        let len = line.char_indices().nth(48).map_or(line.len(), |(i, _)| i);
+        if len > 0 {
+            self.hit = Some((position, position.byte_offset + len as u64));
+            self.refresh(screen);
+        }
     }
 
     pub fn clear(&mut self, screen: &mut ReaderScreen<'_>) {
@@ -246,7 +270,7 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
         self.overlay_changed(Change::Closed)
     }
 
-    fn go_to_passage(&mut self, position: ReadingPosition, end: Option<u64>) -> Change {
+    pub(super) fn go_to_passage(&mut self, position: ReadingPosition, end: Option<u64>) -> Change {
         let previous = self.screen.anchor();
         let changed = previous != position;
         if changed && !matches!(self.screen.restore(position), Ok(true)) {
