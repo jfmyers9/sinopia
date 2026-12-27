@@ -91,13 +91,13 @@ fn names_only_do_not_migrate_and_an_explicit_empty_list_blocks_later_imports() {
     wifi::materialize(&card.0, DEVICE).unwrap();
     legacy(&card, true, "Old", "old-network");
     assert!(saved(&card).names().next().is_none());
-    assert!(decode_saved(b"1\n\nhttps://reader.test\nlogin\n\nservice-key").is_some());
+    assert!(decode_saved(b"1\n\nhttps://reader.test\nlogin\n\nservice-key", false).is_some());
     for data in [
         &b"1\n\nhttps://reader.test\nlogin\nwifi-key\nservice-key"[..],
         b"1\nHome\nhttps://reader.test\nlogin\n\nservice-key",
         b"1\n\nhttps://reader.test\nlogin\n\n",
     ] {
-        assert!(decode_saved(data).is_none());
+        assert!(decode_saved(data, false).is_none());
     }
 }
 

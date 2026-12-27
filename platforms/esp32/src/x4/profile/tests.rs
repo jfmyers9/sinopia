@@ -399,3 +399,54 @@ fn catalog_can_reuse_the_network_but_never_the_sync_account() {
 }
 
 mod wifi_store;
+
+#[test]
+fn public_catalog_and_password_opt_out_survive_reopening_independently() {
+    use super::super::{
+        Event,
+        connect::{Action, Mode},
+    };
+    use sinopia_core::touch::Gesture;
+    let tap = |x, y| Event::Touch(Gesture::Tap(x, y));
+    let card = Card::new();
+    let device = Some([2; 6]);
+    for catalog in [false, true] {
+        let mut form = Form::default();
+        form.catalog = catalog;
+        form.can_save_passwords = true;
+        assert!(form.recall(["", "", "https://reader.test", "name", "secret"], false));
+        form.configure(Mode::Account, false);
+        assert_eq!(form.input(tap(350, 704)), Action::Redraw);
+        assert_eq!(
+            form.input(if catalog {
+                tap(112, 416)
+            } else {
+                tap(112, 498)
+            }),
+            Action::Redraw
+        );
+        assert_eq!(form.input(tap(350, 704)), Action::Check);
+        save_form(&card.0, &form, device).unwrap();
+    }
+    for catalog in [true, false] {
+        let mut form = Form::default();
+        form.catalog = catalog;
+        restore(&card.0, &mut form, device);
+        form.configure(Mode::Run, false);
+        assert!(form.saved);
+        assert_eq!(
+            form.fields(),
+            (
+                "",
+                "",
+                "https://reader.test",
+                if catalog { "" } else { "name" },
+                ""
+            )
+        );
+        assert_eq!(form.public_catalog(), catalog);
+        assert_eq!(form.ready(), catalog);
+        assert!(!form.save_passwords);
+    }
+    assert!(decode_saved(b"4\n\nhttps://reader.test\n\n\n", false).is_none());
+}

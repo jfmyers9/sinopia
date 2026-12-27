@@ -265,6 +265,10 @@ impl Reviewer for Worker {
         self.pending.as_ref().map(|offer| offer.upload())
     }
 
+    fn server_position(&self) -> Option<ReadingPosition> {
+        self.pending.as_deref().and_then(Offer::server_position)
+    }
+
     fn passages(&self) -> Option<(&str, Option<&str>)> {
         self.pending.as_deref().map(Offer::passages)
     }

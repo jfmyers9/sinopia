@@ -7,6 +7,7 @@ pub(crate) mod cover;
 mod device;
 mod marks;
 mod reading;
+mod statistics;
 mod usb;
 use crate::sdcard::appearance;
 pub(crate) mod footer;
@@ -90,7 +91,7 @@ enum View {
     Appearance(appearance::Editor, bool),
     Finding(Box<connect::Form>),
     Home(home::Home),
-    Statistics,
+    Statistics(Box<statistics::Panel>),
     Marks(Box<marks::Panel>),
     #[cfg(feature = "catalog")]
     Catalog(Box<catalog::Browser>),
@@ -412,11 +413,7 @@ impl<'a> Reader<'a> {
                 page.center(270, 26, "Finding saved networks…")?;
                 page.button(review::screen::Target::Cancel, "Cancel", true)?;
             }
-            View::Statistics => self
-                .app
-                .session()
-                .tools()
-                .draw_activity(&mut overlay.frame, UI_FONT)?,
+            View::Statistics(stats) => stats.draw(&mut overlay.frame)?,
             View::Home(home) => {
                 let session = self.app.session();
                 let title = session.path().map(|path| {
@@ -706,12 +703,12 @@ impl<'a> Reader<'a> {
             && matches!(outcome, Outcome::Ahead | Outcome::Behind | Outcome::Missing)
             && let Some(upload @ (Transfer::Publish | Transfer::SetNow)) = worker.upload()
         {
-            let mut menu = transfer::Menu::new(outcome, upload);
-            // Both excerpts belong to the same detached review. Rendering
-            // never reopens the book or contacts the server.
-            if let Some((reader, server)) = worker.passages() {
-                menu = menu.with_passages(reader, server);
-            }
+            let session = self.app.session();
+            let menu = transfer::Menu::new(outcome, upload).with_positions(
+                session.reader(),
+                session.displayed(),
+                worker.server_position(),
+            );
             return self.show(panel, host, View::Review(menu));
         }
         // A plain check can never move the reader. While checking, all
@@ -1016,6 +1013,7 @@ impl<'a> Reader<'a> {
                     host.reviewer().ok_or("missing Wi-Fi scanner")?.cancel();
                 }
                 let check = match action {
+                    Action::TestService => return self.test_service(panel, host, event),
                     Action::ForgetAccount => return self.forget_prompt(panel, host),
                     Action::Close if mode == connect::Mode::Network => {
                         return self.networks(panel, host, None);
@@ -1058,13 +1056,7 @@ impl<'a> Reader<'a> {
                 }
                 return self.start_request(panel, host, event, check);
             }
-            Some((View::Statistics, _)) => {
-                return match event {
-                    Event::Button(Button::Middle | Button::HoldMiddle)
-                    | Event::Touch(Gesture::Tap(24..456, 692..756)) => self.home(panel, host),
-                    _ => Ok(false),
-                };
-            }
+            Some((View::Statistics(_), _)) => return self.statistics_input(panel, host, event),
             Some((View::Home(home), _)) => {
                 return match home.input(event) {
                     H::None => Ok(false),
@@ -1077,7 +1069,7 @@ impl<'a> Reader<'a> {
                         #[cfg(not(feature = "catalog"))]
                         Ok(false)
                     }
-                    H::Statistics => self.show(panel, host, View::Statistics),
+                    H::Statistics => self.statistics(panel, host),
                     H::Continue => self.leave_home(panel, false),
                     H::Library => self.leave_home(panel, true),
                     H::Settings => self.preferences(panel, host, None),

@@ -27,6 +27,8 @@ pub enum Action {
     Scan,
     ForgetTailnet,
     ForgetAccount,
+    /// Validate the service independently of a book, without saving.
+    TestService,
     /// Test the network using only the first two fields. No sync or time change.
     Wifi,
     /// Request a read-only comparison with the selected provider.
@@ -85,7 +87,8 @@ impl Drop for Value {
 #[derive(Default)]
 pub struct Form {
     pub(super) mode: Mode,
-    enabled: bool,
+    summary: bool,
+    public_catalog: bool,
     pub(super) catalog: bool,
     values: [Value; 5],
     standard: bool,
@@ -175,6 +178,11 @@ impl Form {
         self.focus = self.values.iter().position(|v| v.0.is_empty()).unwrap_or(0);
     }
 
+    /// Public catalog access is explicit. Never infer it from missing credentials.
+    pub fn public_catalog(&self) -> bool {
+        self.catalog && self.public_catalog
+    }
+
     pub fn bookorbit(&self) -> bool {
         !self.standard
     }
@@ -210,7 +218,7 @@ impl Form {
             ..Self::default()
         };
         for (i, text) in [(0, ssid), (ORIGIN, origin), (3, user)] {
-            if separate && i == 0 {
+            if separate && (i == 0 || (i == 3 && self.catalog && user.is_empty())) {
                 continue;
             }
             if text.len() > LIMIT[i]
@@ -246,8 +254,12 @@ impl Form {
         {
             return false;
         }
+        next.public_catalog = self.catalog && separate && user.is_empty() && sync.is_empty();
+        if user.is_empty() && !next.public_catalog {
+            return false;
+        }
         for (i, text) in [(1, wifi), (4, sync)] {
-            if separate && i == 1 {
+            if separate && (i == 1 || text.is_empty()) {
                 continue;
             }
             if text.len() > LIMIT[i]
@@ -260,7 +272,7 @@ impl Form {
             next.values[i].0.extend_from_slice(text.as_bytes());
             next.recalled[i] = true;
         }
-        next.save_passwords = true;
+        next.save_passwords = !sync.is_empty();
         next.focus = CHECK;
         next.menu = Some(Choice::Check);
         *self = next;
@@ -393,7 +405,7 @@ impl Form {
                     // always needs a fresh selection on this reader.
                     if self.can_save_passwords {
                         self.save_passwords = !self.save_passwords;
-                        self.remember = self.save_passwords;
+                        self.remember = self.save_passwords || self.mode == Mode::Account;
                     } else {
                         self.remember = !self.remember;
                     }
@@ -509,7 +521,7 @@ impl Form {
                     self.values[self.focus] = committed;
                 }
                 if (self.mode == Mode::Network && self.focus == 1)
-                    || (self.mode != Mode::Session && self.focus == 4)
+                    || (self.mode != Mode::Session && (self.focus == 4 || self.public_catalog()))
                 {
                     self.focus = CHECK;
                 } else if self.focus + 1 < count {

@@ -118,6 +118,10 @@ impl Channel<'_> {
 }
 
 impl Offer {
+    pub(super) fn server_position(&self) -> Option<ReadingPosition> {
+        self.pending.server_position()
+    }
+
     pub(super) fn passages(&self) -> (&str, Option<&str>) {
         self.pending.passages()
     }

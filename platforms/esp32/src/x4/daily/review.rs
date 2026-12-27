@@ -129,6 +129,11 @@ pub trait Reviewer {
     fn upload(&self) -> Option<Transfer> {
         None
     }
+    /// The held review's exact mapped position. A percentage alone is never
+    /// a position and must not enable either transfer.
+    fn server_position(&self) -> Option<ReadingPosition> {
+        None
+    }
     /// Local book excerpts for the held comparison, in reader, server
     /// order. Never supply server response text or credentials here.
     fn passages(&self) -> Option<(&str, Option<&str>)> {
@@ -247,17 +252,17 @@ pub(super) fn notice(frame: &mut Frame, result: Outcome) -> Result<()> {
     use Outcome::*;
     let (title, detail) = match result {
         Restore(_) => ("Couldn’t open position", "Check the book on this reader."),
-        Published => ("Position saved", "The server confirmed your position."),
+        Published => ("Server updated", "Position verified."),
         Changed => ("Position changed", "Check again before syncing."),
-        Unverified => ("Save not confirmed", "Check progress before trying again."),
+        Unverified => ("Send uncertain", "Check progress before trying again."),
         SaveFailed => ("Couldn’t save position", "Check the SD card."),
         WifiOk => ("Wi-Fi connected", "Ready to check progress."),
-        Same => ("Already in sync", "Both positions match."),
+        Same => ("In sync", "Both positions match."),
         Ahead => ("The server is ahead", "Your position here is unchanged."),
         Behind => ("This reader is ahead", "Your position here is unchanged."),
         Missing => ("No server save", "This book has no save on the server."),
         MissingPointer => ("No server passage", "The save has no exact position."),
-        Unmapped => ("Server passage unknown", "Can’t match it in this book."),
+        Unmapped => ("Position not found", "Neither save changed."),
         LocalUnmapped => ("Can’t sync this page", "Turn a page and check again."),
         NoBook => ("Book unavailable", "Check the book on this reader."),
         Credentials => ("Sign-in failed", "Check your username and password."),
