@@ -1,8 +1,8 @@
 # Feature parity by platform
 
-**Round 44 in progress.** [Footnotes and internal navigation](roadmap.md#round-44--footnotes-and-internal-navigation)
-start with the Desktop reference browser and shared EPUB anchors. Verify
-each adapter separately before claiming support.
+**Round 44 · [Footnotes and internal navigation](#round-44--footnotes-and-internal-navigation).**
+Desktop, Web and all three simulated device families passed offline
+preview and return checks. Physical validation remains open.
 
 **X4 Pro installed · `7b23116`.** Round 43 booted, reopened the saved
 passage and passed the unplugged baseline. The owner enabled recording.
@@ -12,7 +12,6 @@ touch after transfer and overnight drain still need physical evidence.
 **Earlier builds.** The owner confirmed the cover on both
 Home and the sleep screen. Double-tapping Home toggled the frontlight
 and restored brightness and warmth after sleep on `dcefb0a`.
-
 
 **[Round 42](roadmap.md#round-42--x4-library-paging-and-preferences) passed [virtual card and build checks](#round-42-validation).** The X4 Library keeps one slot per file, displays page totals and restores list or covers and sort order after sleep.
 
@@ -106,6 +105,36 @@ the reading menu and choose **Text & layout** for typography. The connected
 keyboard for BookOrbit and search. Hold a word for half a second and
 release to look it up with an installed dictionary.
 
+## Round 44 · Footnotes and internal navigation
+
+Use [Northern Reach](../examples/northern-reach.epub) to try **tide table**.
+Open the note, follow **Return to the bell** inside it and back out. The
+original passage, save and page turn count should be unchanged. Choose
+**Go to** to move deliberately, then return via the controls below.
+
+| Reader | Open a preview | Return after a jump | Evidence on `ed6d683` |
+| --- | --- | --- | --- |
+| Desktop | Click the link or press P and select an item | `[` goes back, `]` forward | 300 Desktop tests passed, including [reference flows](../platforms/desktop/src/progress/tests/reference_flow.rs). |
+| Web | Tap the link or use Notes or P | Back and forward buttons or `[` and `]` | 90 WASM and Node checks, 100 Chromium checks at two widths including [offline touch and keyboard](../platforms/web/e2e/notes.spec.mjs). |
+| Kindle PW5 and PW6 | Tap the link or use Tools → Notes & links | Tools → Return to passage | Five [filesystem tests](../platforms/kindle/tests/filesystem/notes.rs), staged input and display replays, mono and grayscale checks and ARMv7 build passed. |
+| Waveshare SD | Tools → Notes & links | Tools → Return to passage | [Single-frame preview and return](../platforms/esp32/tests/x4_notes.rs) and desktop frame comparisons passed. |
+| X4 Pro daily | Tap the underlined text or open page center → Notes & links | Page center → Jump back | [Card tests](../platforms/esp32/tests/x4_notes.rs) covered touch, keys, long notes, nested links, refused display and wake. The simulator returned a byte-identical page. |
+
+**Scope.** The panel shows text. A long note becomes an excerpt at 8 KiB.
+The page list holds 32 links. Each preview can offer 12 nested links and
+keep four previous layers. The chapter index accepts up to 512 references
+including images. Supplementary XHTML outside the linear reading order
+is preview-only. Jump history belongs to the open book. External links
+stay offline. See [limits and scanning](architecture.md#footnotes-and-internal-navigation).
+
+**X4 build.** The 3,699,584-byte full image passed checksum, hash, bundled
+font, cover stack and offline CrossPoint restore checks. All 153 full
+firmware host tests and 22 daily and power simulator checks passed.
+Five repeated nested previews peaked at 103,427 additional Rust heap
+bytes and retained zero in the release host test. This excludes the
+open reader, stack, allocator overhead and drivers. Real device memory,
+latency and touch accuracy await a [later trial](x4-batch.md#round-44--after-the-diagnostics-week).
+
 ## X4 Pro evidence
 
 ### Round 43 · Daily-driver reliability
@@ -127,9 +156,9 @@ stack, allocator overhead, file caches, drivers and the rest of the reader.
 An abrupt reset can lose up to 31 buffered events. A failed history write
 can lose a batch. See [export and privacy](usb.md#export-diagnostics).
 
-**Physical evidence pending.** Use the [unplugged trial](x4-batch.md) to
-check recording and export, touch after USB, battery drain, memory and
-page timing. The installed app predates diagnostics.
+**Physical trial in progress.** The owner verified the unplugged baseline
+and enabled recording on `7b23116`. [Export, touch after USB, battery
+drain, memory and page timing](x4-batch.md) remain open.
 
 ### Sleep screens
 
@@ -866,13 +895,15 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | All four in daily firmware, host tested |
 | User-installed fonts | No | Yes | No | No | Daily firmware and daily simulator · up to four user TTFs in `/Sinopia/Fonts` |
 | [Sleep screen](#sleep-screens) | — | macOS/Linux image sender | — | — | Book cover confirmed on device · Custom image and Minimal passed simulation |
-| [Diagnostic history](#round-43--daily-driver-reliability) | — | USB CSV receiver on macOS/Linux | — | — | Opt-in on daily firmware · physical check pending |
+| [Diagnostic history](#round-43--daily-driver-reliability) | — | USB CSV receiver on macOS/Linux | — | — | Recording enabled on device · export pending |
 | [USB font installation](usb.md) | No | macOS/Linux sender | No | No | Device & USB → USB transfer · Bookerly and Literata installed over USB, touch retest pending |
 | Reading defaults and per-book reset | Aa → book override | L → This book or Use reading defaults | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
 | Justified paragraphs | Aa | L → Alignment or `--justify` | — | — | Optional in daily firmware |
 | Four margins, paragraph gap, indent, heavier text and automatic hyphens | Advanced layout | L → Advanced Typography or CLI | — | — | Advanced layout, defaults and overrides |
 | X4 cover grid, filename order and mark collections | — | — | — | — | Library heading, grid and order survive wake, collection resets on fresh open |
-| Find in book and jump history | — | / to find, [ and ] for history | — | — | — |
+| Find in book | — | / to find | — | — | — |
+| [Footnotes and internal links](#round-44--footnotes-and-internal-navigation) | Tap or Notes | Click or P | Tap or Tools | Tools | Tap or Notes & links · simulator |
+| Return after a link jump | Back and forward | `[` and `]` | Return to passage | Return to passage | Jump back · simulator |
 | Local bookmarks and text highlights | — | B, M and H · drag or V to select and copy | Swipe up or Down key to bookmark or visit a saved passage | — | Center → Bookmarks, 32 entries per book |
 | Footer chapter shortcuts and configurable page tap zones | — | — | — | — | Tap footer or open Settings → Device & USB → Tap zones |
 | [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |

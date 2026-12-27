@@ -468,8 +468,10 @@ in Desktop to try the following controls.
    magnify it, then use the arrows to pan. Enter cycles through zoom levels
    up to 16×. Use **Fit** to see the whole map or **Done** to return.
    Viewing a map pauses reading time and leaves your position unchanged.
-2. Click **tide table** to read the footnote. Press **[** to return to
-   the passage or **]** to go forward again.
+2. Click **tide table** to preview the footnote. Press **Esc** to close
+   it without moving. Open it again and choose **Go to** or press **Enter**
+   to read at the destination. Press **[** to return to the original
+   passage or **]** to go forward again.
 3. Press **T** and choose **Ridge Road**. It shares a chapter with
    **The harbour**. Each entry takes you to the named heading.
 
@@ -481,8 +483,10 @@ In the viewer, Cmd/Ctrl and +, − or 0 zoom in, zoom out or fit the image.
 Desktop can open JPEG and PNG files packaged in the EPUB, including
 raster layers in simple inline SVG wrappers. The reading page retains
 the book’s image descriptions so pagination, highlights and saved text
-offsets stay compatible with other readers. Internal links can reach
-documents in the linear reading order. External links stay offline.
+offsets stay compatible with other readers. A note in a supplementary
+XHTML file can be previewed even when it falls outside the book’s reading
+order. Only passages in that order offer **Go to**. External links stay
+offline. See [footnote controls on each platform](docs/parity.md#round-44--footnotes-and-internal-navigation).
 Run `python3 examples/build-reference-epub.py` to rebuild the sample.
 
 ### Desktop notebook

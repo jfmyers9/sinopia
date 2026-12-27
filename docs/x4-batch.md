@@ -1,11 +1,12 @@
 # X4 Pro daily-driver trial · round 43
 
-**Installed · `d32f8d4`.** The owner confirmed cover art on Home and
-sleep, and previously confirmed the double-tap light toggle across sleep.
-Both regular fonts installed. Touch after a transfer still needs a retest.
-The diagnostics below require a later build. Only the main session may
-flash after approval. Keep the verified app and CrossPoint backups. They
-exclude the microSD card. No live sync or account changes are needed.
+**Installed · `7b23116`.** The owner confirmed the unplugged baseline
+and enabled recording. Continue at step 2. Keep this build for the week.
+The earlier trials verified both regular fonts, cover art and the light
+toggle across sleep. Touch after a transfer still needs a retest. Only
+the main session may flash after approval. Keep the verified app and
+CrossPoint backups. They exclude the microSD card. No live sync or account
+changes are needed.
 
 ## One week of ordinary reading
 
@@ -43,6 +44,15 @@ settings. Report battery change and elapsed time separately. Investigate
 any sustained degradation before treating this as a reliability pass.
 Keep raw CSV files private and record only aggregate results in the
 [tracker](parity.md#round-43--daily-driver-reliability).
+
+## Round 44 · After the diagnostics week
+
+On a later approved build, open [Northern Reach](../examples/northern-reach.epub)
+and tap **tide table**. Check that the panel is legible and no page turns.
+Try **Links → Return to the bell**, then back out. Use the page keys to
+open **Notes & links** from the menu. Choose the note and **Go to**.
+From **Field notes**, use page center → **Jump back**. Sleep and wake to
+confirm the original passage. Record any slow response or missed tap.
 
 ## Earlier combined trial · rounds 37–42 and interface pass
 

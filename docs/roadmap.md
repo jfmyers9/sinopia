@@ -11,9 +11,10 @@ The entire flow works offline with directional controls, select and back.
 
 ## Round 44 · Footnotes and internal navigation
 
-Starting from local main `7b23116`. Open a note without losing the reading
-passage. Follow an internal link deliberately, then return. Keep the X4
-daily-driver trial on the existing firmware. Use host fixtures only.
+Integrated from local main `7b23116` with Desktop changes through
+`635b222`. Open a footnote or internal link in a preview. Follow nested
+links, dismiss the panel at the original passage or choose **Go to** and
+return through jump history. The X4 Pro trial continues on round 43.
 
 | Owner | Work and acceptance |
 | --- | --- |
@@ -22,9 +23,10 @@ daily-driver trial on the existing firmware. Use host fixtures only.
 | Web · `codex/web` | Browser and WASM, keyboard and accessible note controls. Test dismissal and navigation. |
 | Kindle · `codex/kindle` | Shared opt-in Device tools menu (including Waveshare), Paperwhite filesystem and simulated controls. Verify both profiles, with no writes or turns for previews. |
 
-All adapters use the same Rust reference policy and the Northern Reach
-fixture. Keep external targets offline. Distinguish simulated, compiled and
-physical evidence in the [tracker](parity.md).
+All five readers share Rust resolution and preview state. The
+[Northern Reach](../examples/northern-reach.epub) fixture exercises a note
+and its return link. The [tracker](parity.md#round-44--footnotes-and-internal-navigation)
+lists controls, test coverage and the remaining physical checks.
 
 ## Round 43 · X4 Pro daily-driver reliability and diagnostics
 
@@ -45,9 +47,9 @@ network. Failed history writes leave saving, page turns and sleep available.
 
 The two round-specific branches preserved earlier unmerged work.
 The integrated app at `16bec6c` passed the [software checks](parity.md#round-43--daily-driver-reliability).
-The [device trial](x4-batch.md) remains open. Check touch after USB,
-passage recovery, overnight drain and memory over repeated reading sessions
-after a separately approved flash.
+The [device trial](x4-batch.md) is underway on `7b23116`. The owner
+verified the unplugged baseline and enabled recording. Check touch after
+USB, passage recovery, overnight drain and memory across longer sessions.
 
 ## Desktop milestones
 

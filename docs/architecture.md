@@ -610,11 +610,33 @@ Cancellation is checked at EPUB source reads and between 64 KiB text
 reads. A blocking read, in-memory text pass or image decode can finish
 before cancellation takes effect.
 
-Desktop windows opt into the portable core `references` feature.
+### Footnotes and internal navigation
+
+Desktop, Web and the Kindle and ESP32 filesystem readers enable the
+portable core `references` feature.
 The [chapter index](../crates/sinopia-core/src/epub/publication/references.rs)
 observes the same normalized XHTML stream as the text reader. Images with
 no alt text occupy zero bytes. No placeholder enters saved text, page
-layout or the sync position. Firmware builds do not enable this index.
+layout or the sync position. Card readers carry local link ranges through
+normal layout to paint underlines and skip unrelated taps. Missing range
+hints allow a lookup. A hint alone cannot authorize a jump.
+
+The [shared panel](../crates/sinopia-reader/src/notes.rs) can list the
+first 32 visible text links. An uncached marker tap may scan the source
+chapter for references and then the target document for a preview. Each
+scan streams up to the configured chapter limit (8 MiB by default), plus
+bounded package metadata. The [extractor](../crates/sinopia-core/src/epub/publication/references/preview.rs)
+finishes the target scan to validate the checksum and reject duplicate
+IDs. Synchronous scans allow cancellation between requests. Long previews
+page from memory. Each layer retains at most 8 KiB of preview text and
+up to 12 nested links with a 4 KiB string budget. The panel allows four
+prior layers. Previews outside the linear spine have no save destination.
+
+An adapter suspends reading while the panel is visible. Dismissal leaves
+the reading anchor and turn count intact. An explicit jump uses the host’s
+existing passage restore path. The return trail is local to the open book.
+Web renders the extracted text and controls in a native dialog without
+injecting markup or requesting external links.
 
 One [Desktop worker](../platforms/desktop/src/progress/references.rs)
 reopens the current book under the inspector’s read budget, checks its
