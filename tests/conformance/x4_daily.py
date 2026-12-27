@@ -107,15 +107,15 @@ class Daily(unittest.TestCase):
         # Harbour → Change word → Next word → Look up Bell → Back to book.
         touch = self.capture("words", [
             "hold:115,50", tap(240, 400), tap(110, 750), tap(350, 395),
-            tap(350, 450), tap(350, 750),
+            tap(350, 450), tap(350, 750), tap(350, 750),
         ])
         keys = self.capture("word-keys", [
-            "hold:115,50", "select", "select", "right", "select", "back",
+            "hold:115,50", "select", "select", "right", "select", "right", "back",
         ])
-        self.assertEqual(len(touch), 7)
+        self.assertEqual(len(touch), 8)
         # Select presents the cancellable index check before the result.
         # A tap resolves this small fixture in the same input cycle.
-        self.assertEqual(len(keys), 8)
+        self.assertEqual(len(keys), 9)
         self.assertTrue(keys[:2] + keys[3:] == touch)
         self.assertTrue(page == touch[0] == touch[-1])
         self.assertTrue(touch[2] != touch[5] and touch[3] != touch[4])

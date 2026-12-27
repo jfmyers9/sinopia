@@ -56,6 +56,7 @@ struct Station {
     scanning: bool,
     catalog: Option<Box<Form>>,
     progress: Option<Box<Form>>,
+    account: Option<Box<Form>>,
     requests: usize,
     signouts: usize,
     sync_outcome: Option<Outcome>,
@@ -130,13 +131,30 @@ impl Reviewer for Station {
         path: &Path,
         _: ReadingPosition,
     ) -> Result<(), Outcome> {
+        if check == Check::Account {
+            assert!(
+                path.is_dir()
+                    && !self.scanning
+                    && self.catalog.is_none()
+                    && self.progress.is_none()
+            );
+            assert!(self.account.replace(form).is_none());
+            self.requests += 1;
+            return Ok(());
+        }
         assert!(check == Check::Progress && path.ends_with("Books/clock.epub"));
         assert!(!self.scanning && self.catalog.is_none());
         assert!(self.progress.replace(form).is_none());
         self.requests += 1;
         Ok(())
     }
+    fn take_form(&mut self) -> Option<Box<Form>> {
+        self.account.take()
+    }
     fn poll(&mut self) -> Option<Outcome> {
+        if self.account.is_some() {
+            return Some(Outcome::AccountOk);
+        }
         // A private lookup failure must never retry via the direct route.
         assert!(self.progress.take().is_some());
         Some(self.sync_outcome.take().unwrap_or(Outcome::Peer))
@@ -144,6 +162,7 @@ impl Reviewer for Station {
     fn cancel(&mut self) {
         self.scanning = false;
         self.progress = None;
+        self.account = None;
         self.catalog = None;
     }
 }
@@ -421,4 +440,28 @@ fn public_catalog_reopens_without_reusing_the_saved_sync_login() {
     );
     device.press([POLL, BACK]);
     assert_eq!((device.station.scans, device.station.requests), (1, 1));
+}
+
+#[test]
+fn test_connection_returns_to_the_unsaved_service_without_a_book() {
+    let card = card::Card::new();
+    let mut device = Device::open(&card);
+    device.save_networks();
+    for (i, service) in [KOSYNC, OPDS].into_iter().enumerate() {
+        device.press([service]);
+        device.fields(&["books.test", "user", "demo"]);
+        for j in 1..=2 {
+            device.press([tap(112, 704)]);
+            assert!(device.reader.loading());
+            assert_eq!(device.station.requests, i * 2 + j);
+            assert_eq!(device.station.catalog.is_some(), i == 1);
+            assert_eq!(device.station.account.is_some(), i == 0);
+            device.press([POLL]);
+            assert!(!device.reader.loading());
+        }
+        device.press([BACK]);
+    }
+    for file in ["x4opds.txt", "x4sync.txt", "last.id"] {
+        assert!(!card.0.join("Sinopia").join(file).exists());
+    }
 }

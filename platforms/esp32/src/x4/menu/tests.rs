@@ -61,9 +61,11 @@ fn page_keys_reach_every_target_and_wrap_without_selecting() {
 
 #[test]
 fn controls_include_visible_edges_and_leave_clear_gutters() {
-    let mut menu = Menu::default();
-    menu.chapter = 1;
-    menu.count = 3;
+    let mut menu = Menu {
+        chapter: 1,
+        count: 3,
+        ..Menu::default()
+    };
     for i in 0..11 {
         let (Rect(l, t, w, h), action) = menu.target(i).unwrap();
         let (left, top) = (l as u16, t as u16);

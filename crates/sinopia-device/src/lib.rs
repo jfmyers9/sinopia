@@ -186,10 +186,7 @@ impl Tools {
                 .overlay
                 .lookup_selected(reader, |word| self.lexicon.lookup(word)),
             Ok(true) => self.overlay.open(reader),
-            Err(message) => {
-                self.overlay = DictionaryOverlay::default();
-                self.overlay.message(message)
-            }
+            Err(message) => self.overlay.message_at_selection(message),
         };
         self.panel = Panel::Dictionary;
         Change::Redraw

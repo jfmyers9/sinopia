@@ -275,11 +275,7 @@ impl Reader<'_> {
         };
         menu.add(Item::Dictionary, dictionaries)?;
         menu.add(Item::Light, &alloc::format!("{}%", self.levels.0))?;
-        if host.usb().is_some() {
-            menu.add(Item::Device, "")?;
-        } else {
-            menu.add(Item::Zones, zones_label(self.zones))?;
-        }
+        menu.add(Item::Device, "")?;
         let catalog = host.has_catalog();
         if let Some(worker) = host.reviewer()
             && let Some(device) = worker.profile_device()
@@ -554,7 +550,7 @@ impl Reader<'_> {
                 | Page::Keys
                 | Page::Fonts
                 | Page::Storage(_) => self.device_menu(panel, host),
-                Page::Zones if host.usb().is_some() => self.device_menu(panel, host),
+                Page::Zones => self.device_menu(panel, host),
                 Page::SignOut => self.private(panel, host, None),
                 Page::Forget(form) => self.show(panel, host, View::Setup(form)),
                 Page::Wifi if self.resume_service.take().is_some() => self.close(panel, host),

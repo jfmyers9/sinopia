@@ -19,7 +19,8 @@ use sinopia_esp32::{
 use std::{fs, io, path::Path};
 
 const SETTINGS: Input = tap(350, 650);
-const ZONES: Input = tap(240, 424);
+const DEVICE: Input = tap(240, 424);
+const ZONES: Input = tap(240, 550);
 const NORMAL: Input = tap(240, 143);
 const REVERSE: Input = tap(240, 230);
 const FORWARD: Input = tap(240, 317);
@@ -77,12 +78,17 @@ fn keys_touch_and_reboot_share_the_same_choice_without_a_book() {
     let file = card.0.join("Sinopia/x4zones.txt");
     let mut panel = Panel::default();
     let mut reader = panel.open(&card.0);
-    // Home starts on Library. Tap zones follows Reading, Library, Dictionaries and Light.
+    // Home starts on Library. Reach Device & USB, then Tap zones with just the page buttons.
     panel.press(&mut reader, &[NEXT, SELECT]);
     let before = panel.updates;
     panel.press(&mut reader, &[tap(240, 623), tap(240, 684), tap(456, 654)]);
     assert_eq!(panel.updates, before);
-    panel.press(&mut reader, &[NEXT, NEXT, NEXT, NEXT, SELECT]);
+    panel.press(
+        &mut reader,
+        &[
+            NEXT, NEXT, NEXT, NEXT, SELECT, NEXT, NEXT, NEXT, NEXT, SELECT,
+        ],
+    );
     let normal = panel.crc;
     panel.press(&mut reader, &[NEXT, BACK]);
     assert!(!file.exists());
@@ -99,7 +105,7 @@ fn keys_touch_and_reboot_share_the_same_choice_without_a_book() {
     drop(reader);
 
     let mut reader = panel.open(&card.0);
-    panel.press(&mut reader, &[SETTINGS, ZONES]);
+    panel.press(&mut reader, &[SETTINGS, DEVICE, ZONES]);
     assert_eq!(panel.crc, reversed);
     panel.press(&mut reader, &[FORWARD]);
     assert_eq!(fs::read(&file).unwrap(), b"v1 forward\n");
@@ -123,7 +129,7 @@ fn interrupted_rotation_and_failed_save_preserve_last_committed_choice() {
     fs::write(&stage, b"v1 forward\n").unwrap();
     let mut panel = Panel::default();
     let mut reader = panel.open(&card.0);
-    panel.press(&mut reader, &[SETTINGS, ZONES, REVERSE]);
+    panel.press(&mut reader, &[SETTINGS, DEVICE, ZONES, REVERSE]);
     assert!(!file.exists());
     let recovered = panel.crc;
     drop(reader);
@@ -131,7 +137,7 @@ fn interrupted_rotation_and_failed_save_preserve_last_committed_choice() {
     fs::remove_file(&stage).unwrap();
     fs::create_dir(&stage).unwrap();
     let mut reader = panel.open(&card.0);
-    panel.press(&mut reader, &[SETTINGS, ZONES]);
+    panel.press(&mut reader, &[SETTINGS, DEVICE, ZONES]);
     assert_eq!(panel.crc, recovered);
     panel.press(&mut reader, &[FORWARD]);
     assert_ne!(panel.crc, recovered);
@@ -146,7 +152,7 @@ fn interrupted_rotation_and_failed_save_preserve_last_committed_choice() {
     fs::write(&file, [b'x'; 65]).unwrap();
     fs::write(&backup, b"v2 reversed\n").unwrap();
     let mut reader = panel.open(&card.0);
-    panel.press(&mut reader, &[SETTINGS, ZONES, NORMAL]);
+    panel.press(&mut reader, &[SETTINGS, DEVICE, ZONES, NORMAL]);
     assert_eq!(fs::read(&file).unwrap(), [b'x'; 65]);
     panel.press(&mut reader, &[NEXT, SELECT]);
     assert_eq!(fs::read(&file).unwrap(), b"v1 reversed\n");
@@ -166,7 +172,17 @@ fn changing_zones_preserves_passage_lookup_swipes_and_physical_keys() {
     let resume = tap(240, 438);
     panel.press(
         &mut reader,
-        &[Input::Home, SETTINGS, ZONES, REVERSE, BACK, BACK, resume],
+        &[
+            Input::Home,
+            SETTINGS,
+            DEVICE,
+            ZONES,
+            REVERSE,
+            BACK,
+            BACK,
+            BACK,
+            resume,
+        ],
     );
     assert!(reader.reading());
     assert_eq!(reader.app().session().displayed(), Some(anchor));
