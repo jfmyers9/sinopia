@@ -1,4 +1,4 @@
-//! One opt-in transfer. At most four 512-byte reads per input poll. Do
+//! One opt-in transfer, in exactly one direction. At most four 512-byte reads per input poll. Do
 //! not touch the card until the exact payload and CRC are available.
 use super::{super::sleep, UsbSerial};
 pub(super) const IMAGE: &str = "sleep.mono";
@@ -16,6 +16,7 @@ const BLOCK: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum End {
+    Exported,
     Image,
     Installed,
     LostReceipt,
@@ -41,7 +42,7 @@ impl End {
                 InstallError::Storage => "STORAGE",
                 InstallError::Memory => "MEMORY",
             },
-            Self::Image | Self::Installed | Self::LostReceipt => unreachable!(),
+            Self::Exported | Self::Image | Self::Installed | Self::LostReceipt => unreachable!(),
         }
     }
 }
@@ -113,12 +114,61 @@ impl Upload {
     }
 }
 
+/// Never resolve a path from USB input. Only an explicit diagnostics
+/// screen can provide this immutable snapshot, before opening the port.
+struct Snapshot {
+    bytes: Vec<u8>,
+    crc: u32,
+    offset: usize,
+}
+
+impl Snapshot {
+    fn packet(
+        &mut self,
+        port: &mut dyn UsbSerial,
+        id: u64,
+        command: &str,
+        argument: Option<&str>,
+    ) -> Result<Option<End>, End> {
+        match (command, argument) {
+            ("READ", Some(offset))
+                if decimal(offset) == Some(self.offset) && self.offset < self.bytes.len() =>
+            {
+                // 22 prefix + 2 command + 5 offset + 1 space + 32 hex + LF = 63.
+                let chunk = &self.bytes[self.offset..self.bytes.len().min(self.offset + 16)];
+                let mut encoded = [0; 32];
+                let mut out = &mut encoded[..];
+                for b in chunk {
+                    write!(out, "{b:02x}").map_err(|_| End::BadData)?;
+                }
+                let hex =
+                    core::str::from_utf8(&encoded[..chunk.len() * 2]).map_err(|_| End::BadData)?;
+                reply(port, id, format_args!("D {} {hex}", self.offset))?;
+                self.offset += chunk.len();
+                Ok(None)
+            }
+            ("END", Some(crc))
+                if self.offset == self.bytes.len()
+                    && crc.len() == 8
+                    && lower_hex(crc)
+                    && u32::from_str_radix(crc, 16).ok() == Some(self.crc) =>
+            {
+                reply(port, id, format_args!("OK"))?;
+                Ok(Some(End::Exported))
+            }
+            ("CANCEL", None) => Err(End::Cancelled),
+            _ => Err(End::BadData),
+        }
+    }
+}
+
 pub(super) struct Receiver {
     pub(super) index: Option<usize>,
     pub(super) allow_image: bool,
     line: Vec<u8>,
     id: Option<u64>,
     upload: Option<Upload>,
+    snapshot: Option<Snapshot>,
     opened: Instant,
     last: Instant,
 }
@@ -143,12 +193,34 @@ impl Receiver {
             line,
             id: None,
             upload: None,
+            snapshot: None,
             opened,
             last: opened,
         })
     }
 
+    pub(super) fn export(bytes: Vec<u8>) -> Result<Self, End> {
+        if bytes.len() > 32_768
+            || !bytes.starts_with(b"elapsed_ms,event,a,b,c,d\n")
+            || !bytes.ends_with(b"\n")
+        {
+            return Err(End::BadData);
+        }
+        let mut session = Self::new()?;
+        session.snapshot = Some(Snapshot {
+            crc: crc32fast::hash(&bytes),
+            bytes,
+            offset: 0,
+        });
+        Ok(session)
+    }
+
     pub(super) fn progress(&self) -> Option<(&str, usize, usize)> {
+        if let Some(s) = &self.snapshot {
+            return self
+                .id
+                .map(|_| ("Diagnostics CSV", s.offset, s.bytes.len()));
+        }
         let u = self.upload.as_ref()?;
         Some((&u.name, u.data.len(), u.length))
     }
@@ -183,13 +255,19 @@ impl Receiver {
             return Err(End::Timeout);
         }
         let mut block = [0; BLOCK];
-        for _ in 0..4 {
+        // Export never receives a large payload. Limit reads and reject
+        // pipelined commands so a noisy port cannot monopolize input.
+        let exporting = self.snapshot.is_some();
+        for _ in 0..if exporting { 1 } else { 4 } {
             let count = match port.read(&mut block) {
                 Ok(0) => break,
                 Ok(n) if n <= BLOCK => n,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 _ => return Err(End::Disconnected),
             };
+            if exporting && block[..count].iter().filter(|&&b| b == b'\n').count() > 1 {
+                return Err(End::BadData);
+            }
             for &byte in &block[..count] {
                 if byte == b'\n' {
                     let mut line = core::mem::take(&mut self.line);
@@ -228,18 +306,38 @@ impl Receiver {
         let id = u64::from_str_radix(token, 16).map_err(|_| End::BadData)?;
         let cmd = fields.next().ok_or(End::BadData)?;
         if self.id.is_none() {
-            if cmd != "HELLO" || fields.next().is_some() {
+            let opening = if self.snapshot.is_some() {
+                "EXPORT"
+            } else {
+                "HELLO"
+            };
+            if cmd != opening || fields.next().is_some() {
                 return Ok(None);
             }
             self.id = Some(id);
             self.last = Instant::now();
-            reply(port, id, format_args!("READY"))?;
+            if let Some(snapshot) = &self.snapshot {
+                reply(
+                    port,
+                    id,
+                    format_args!("CSV {} {:08x}", snapshot.bytes.len(), snapshot.crc),
+                )?;
+            } else {
+                reply(port, id, format_args!("READY"))?;
+            }
             return Ok(None);
         }
         if self.id != Some(id) {
             return Ok(None);
         }
         self.last = Instant::now();
+        if let Some(snapshot) = &mut self.snapshot {
+            let argument = fields.next();
+            if fields.next().is_some() {
+                return Err(End::BadData);
+            }
+            return snapshot.packet(port, id, cmd, argument);
+        }
         match (
             cmd,
             fields.next(),

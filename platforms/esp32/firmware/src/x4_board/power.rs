@@ -4,9 +4,9 @@ use std::io;
 #[cfg(not(test))]
 mod idf;
 #[cfg(not(test))]
-pub(crate) use idf::start_board;
-#[cfg(not(test))]
 use idf::{Pwm, Wake};
+#[cfg(not(test))]
+pub(crate) use idf::{boot_cause, start_board};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

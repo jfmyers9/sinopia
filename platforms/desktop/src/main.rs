@@ -42,6 +42,7 @@ const DEFAULT_FONT: &[u8] = sinopia_fonts::SERIF;
 const HELP: &str = "\
 Sinopia desktop reader
     install-sleep-image FILE [--port DEVICE]   Send a PNG or JPEG to an X4 Pro (macOS/Linux, window feature)
+    export-diagnostics FILE [--port DEVICE]   Save X4 Pro diagnostics to a new CSV (macOS/Linux)
     install-font FILE [--port DEVICE]   Send one TTF to an X4 Pro over USB (macOS/Linux)
     FILE                                Open a reflowable EPUB or UTF-8 text file
     DIRECTORY                           Browse EPUB and TXT books in a window
@@ -197,13 +198,16 @@ fn open_screen<'a>(
 
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
-    if args
-        .peek()
-        .is_some_and(|arg| arg == "install-font" || arg == "install-sleep-image")
-    {
+    if args.peek().is_some_and(|arg| {
+        arg == "install-font" || arg == "install-sleep-image" || arg == "export-diagnostics"
+    }) {
         let command = args.next().unwrap();
         #[cfg(unix)]
-        return usb::run(args.collect(), command == "install-sleep-image");
+        return if command == "export-diagnostics" {
+            usb::export(args.collect())
+        } else {
+            usb::run(args.collect(), command == "install-sleep-image")
+        };
         #[cfg(not(unix))]
         return Err(format!("{} requires macOS or Linux", command.to_string_lossy()).into());
     }

@@ -1,10 +1,38 @@
 use super::*;
 use crate::library::tests::EPUB;
-use sinopia_core::Publication;
+use sinopia_core::{Display, Frame, Publication};
+use sinopia_esp32::{
+    waveshare::Button::Middle,
+    x4::{
+        Event,
+        daily::{Host, Input, Reader},
+    },
+};
 use sinopia_kindle::filesystem::Library;
 
 static RUN: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(true);
+
+struct HostDevice;
+impl Host for HostDevice {
+    fn light(&mut self, _: u8, _: u8) -> io::Result<()> {
+        Ok(())
+    }
+    fn battery(&mut self) -> Option<(u8, bool)> {
+        None
+    }
+}
+
+#[derive(Default)]
+struct Screen(Vec<u8>);
+impl Display for Screen {
+    type Error = io::Error;
+    fn present(&mut self, frame: &Frame) -> io::Result<()> {
+        self.0.clear();
+        self.0.extend_from_slice(frame.pixels());
+        Ok(())
+    }
+}
 
 struct Fixture {
     desktop: tempfile::TempDir,
@@ -91,34 +119,13 @@ fn review_is_read_only_and_both_directions_keep_epub_bytes_across_renames() {
             let library = Library::open_book(&dir, &f.state, &target).unwrap();
             assert_eq!(library.shelf().selected().unwrap().id, Some(f.id));
         } else {
-            use sinopia_esp32::{
-                waveshare::Button::Middle,
-                x4::{
-                    Event,
-                    daily::{Host, Input, Reader},
-                },
-            };
-            struct HostDevice;
-            impl Host for HostDevice {
-                fn light(&mut self, _: u8, _: u8) -> io::Result<()> {
-                    Ok(())
-                }
-                fn battery(&mut self) -> Option<(u8, bool)> {
-                    None
-                }
-            }
-            impl sinopia_core::Display for HostDevice {
-                type Error = io::Error;
-                fn present(&mut self, _: &sinopia_core::Frame) -> io::Result<()> {
-                    Ok(())
-                }
-            }
+            let mut screen = Screen::default();
             let mut reader = Reader::open(f.reader.path(), &mut HostDevice).unwrap();
-            reader.start(&mut HostDevice).unwrap();
+            reader.start(&mut screen).unwrap();
             for _ in 0..2 {
                 reader
                     .step(
-                        &mut HostDevice,
+                        &mut screen,
                         Input::Reader(Event::Button(Middle)),
                         &mut HostDevice,
                     )
@@ -134,6 +141,105 @@ fn review_is_read_only_and_both_directions_keep_epub_bytes_across_renames() {
         assert_eq!(get.apply(&RUN).unwrap().added, 1);
         assert_eq!(fs::read(f.target(f.desktop.path())).unwrap(), EPUB);
         assert_eq!(f.plan(true).unwrap().counts().unchanged, 1);
+    }
+}
+
+// Two synthetic horizontal bands in a 960 × 1600 PNG. The uncompressed
+// PNG exceeds the X4 limits on both dimensions and encoded bytes.
+const OVERSIZED: &[u8] = include_bytes!("../../../../../tests/fixtures/oversized-cover.epub");
+
+#[test]
+fn x4_exchange_prepares_oversized_cover_and_preserves_epub_in_both_directions() {
+    use sinopia_device::x4_cover;
+
+    let f = Fixture::new(false);
+    fs::write(f.source(), OVERSIZED).unwrap();
+    let book = Publication::open(OVERSIZED).unwrap();
+    assert_eq!(book.cover_image(x4_cover::MAX_BYTES).unwrap_err(), "limit");
+    let id = book.book_id();
+    let plan = f.plan(false).unwrap();
+    let dir = plan.destination().to_path_buf();
+    let cover = dir.join(x4_cover::filename(&book).unwrap());
+    assert!(!dir.exists());
+
+    // Rust allocations on the transfer thread. Excludes stack and OS buffers.
+    let usage = allocation_counter::measure(|| assert_eq!(plan.apply(&RUN).unwrap().added, 1));
+    assert!(usage.bytes_max < 12 << 20, "{usage:?}");
+    assert_eq!(fs::read(f.source()).unwrap(), OVERSIZED);
+    let target = dir.join(format!("{id}.epub"));
+    assert_eq!(fs::read(&target).unwrap(), OVERSIZED);
+
+    let data = fs::read(&cover).unwrap();
+    assert!(data.len() <= x4_cover::MAX_BYTES);
+    let decoder = png::Decoder::new(io::Cursor::new(data));
+    let mut image = decoder.read_info().unwrap();
+    let mut gray = vec![0; image.output_buffer_size().unwrap()];
+    let info = image.next_frame(&mut gray).unwrap();
+    assert_eq!(
+        (info.width, info.height, info.color_type),
+        (480, 800, png::ColorType::Grayscale)
+    );
+    assert!(gray[..480 * 400].iter().all(|&v| v == 0));
+    assert!(gray[480 * 400..].iter().all(|&v| v == 255));
+
+    // Rename the EPUB and exercise the real Library, Home and sleep paths.
+    fs::rename(target, dir.join("renamed.EPUB")).unwrap();
+    let mut reader = Reader::open(f.reader.path(), &mut HostDevice).unwrap();
+    let mut screen = Screen::default();
+    reader.start(&mut screen).unwrap();
+    let select = Input::Reader(Event::Button(Middle));
+    reader.step(&mut screen, select, &mut HostDevice).unwrap();
+    let pixel = |screen: &Screen, x: usize, y: usize| screen.0[y * 60 + x / 8] & (0x80 >> (x % 8));
+    assert_eq!(pixel(&screen, 50, 155), 0);
+    assert_ne!(pixel(&screen, 50, 215), 0);
+    reader.step(&mut screen, select, &mut HostDevice).unwrap();
+    let position = reader.app().session().reader().position();
+    assert_eq!(reader.app().session().reader().book_id(), id);
+    reader
+        .step(&mut screen, Input::Home, &mut HostDevice)
+        .unwrap();
+    assert_eq!(pixel(&screen, 100, 150), 0);
+    assert_ne!(pixel(&screen, 100, 340), 0);
+    assert_eq!(reader.app().session().reader().position(), position);
+    let sleep = reader.into_sleep_screen(&HostDevice);
+    assert!(sleep.pixels()[..24_000].iter().all(|&v| v == 0));
+    assert!(sleep.pixels()[24_000..].iter().all(|&v| v == 255));
+
+    let mut truncated = fs::read(&cover).unwrap();
+    truncated.pop();
+    fs::write(&cover, truncated).unwrap();
+    let mut reader = Reader::open(f.reader.path(), &mut HostDevice).unwrap();
+    reader.start(&mut screen).unwrap();
+    assert_ne!(
+        reader.into_sleep_screen(&HostDevice).pixels(),
+        sleep.pixels()
+    );
+    assert_eq!(f.plan(false).unwrap().counts().unchanged, 1);
+    fs::remove_file(f.source()).unwrap();
+    assert_eq!(f.plan(true).unwrap().apply(&RUN).unwrap().added, 1);
+    assert_eq!(
+        fs::read(f.desktop.path().join(format!("{id}.epub"))).unwrap(),
+        OVERSIZED
+    );
+    assert_eq!(fs::read_dir(f.desktop.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn x4_fitting_covers_and_kindle_transfers_use_only_the_epub() {
+    let platforms = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let fitting = fs::read(platforms.join("esp32/tests/support/cover.epub")).unwrap();
+    for (kindle, data) in [(false, fitting.as_slice()), (true, OVERSIZED)] {
+        let f = Fixture::new(kindle);
+        fs::write(f.source(), data).unwrap();
+        let plan = f.plan(false).unwrap();
+        let destination = plan.destination().to_path_buf();
+        assert_eq!(plan.apply(&RUN).unwrap().added, 1);
+        let files = fs::read_dir(destination)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(fs::read(files[0].path()).unwrap(), data);
     }
 }
 

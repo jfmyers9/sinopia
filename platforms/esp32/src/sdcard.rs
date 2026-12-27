@@ -326,6 +326,13 @@ impl<'a> Session<'a> {
         &self.screen
     }
 
+    pub(crate) fn pending_saves(&self) -> (bool, bool) {
+        (
+            self.pending.position.is_some(),
+            self.pending.settings.is_some(),
+        )
+    }
+
     /// The last acknowledged anchor, even if the pending frame was rejected.
     pub fn displayed(&self) -> Option<ReadingPosition> {
         self.displayed

@@ -220,3 +220,100 @@ fn image_upload_is_scoped_to_device_transfer_and_protects_existing_files() {
     assert_eq!(fs::read(stored.with_extension("bak")).unwrap(), before);
     fs::remove_dir_all(card).unwrap();
 }
+
+const CSV: &[u8] = b"elapsed_ms,event,a,b,c,d\n0,Boot,1,2,3,4\n";
+
+#[test]
+fn export_is_explicit_short_and_read_only() {
+    let card = root();
+    let mut wire = Link {
+        fragment: 3,
+        ..Link::default()
+    };
+    let mut upload = Receiver::new().unwrap();
+    for command in ["EXPORT", "READ 0", "EXPORT ../../data"] {
+        assert_eq!(send(&mut upload, &mut wire, &card, command), None);
+    }
+    assert!(wire.last.is_empty());
+    let mut session = Receiver::export(CSV.to_vec()).unwrap();
+    for command in ["HELLO", "BEGIN 3 00000000 file", "READ 0", "EXPORT data"] {
+        assert_eq!(send(&mut session, &mut wire, &card, command), None);
+    }
+    assert!(wire.last.is_empty());
+    let crc = crc32fast::hash(CSV);
+    assert_eq!(send(&mut session, &mut wire, &card, "EXPORT"), None);
+    assert_eq!(
+        wire.last,
+        format!("SNP1 {ID} CSV {} {crc:08x}\n", CSV.len())
+    );
+    for (i, chunk) in CSV.chunks(16).enumerate() {
+        let offset = i * 16;
+        assert_eq!(
+            send(&mut session, &mut wire, &card, &format!("READ {offset}")),
+            None
+        );
+        let hex = chunk.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(wire.last, format!("SNP1 {ID} D {offset} {hex}\n"));
+    }
+    assert_eq!(
+        send(&mut session, &mut wire, &card, &format!("END {crc:08x}")),
+        Some(End::Exported)
+    );
+    assert_eq!(wire.last, format!("SNP1 {ID} OK\n"));
+    assert!(!card.exists());
+}
+
+#[test]
+fn export_rejects_wrong_direction_offsets_receipts_and_stops_cleanly() {
+    let card = root();
+    for (commands, end) in [
+        (&["BEGIN 12 00000000 Test.ttf"][..], End::BadData),
+        (&["READ 1"], End::BadData),
+        (&["READ 0", "READ 0"], End::BadData),
+        (&["READ 0 ../other.csv"], End::BadData),
+        (&["END 00000000"], End::BadData),
+        (
+            &["READ 0", "READ 16", "READ 32", "END 00000000"],
+            End::BadData,
+        ),
+        (&["READ 0", "CANCEL"], End::Cancelled),
+    ] {
+        let mut rx = Receiver::export(CSV.to_vec()).unwrap();
+        let mut wire = Link::default();
+        assert_eq!(send(&mut rx, &mut wire, &card, "EXPORT"), None);
+        let mut result = None;
+        for command in commands {
+            assert_eq!(result, None);
+            result = send(&mut rx, &mut wire, &card, command);
+        }
+        assert_eq!(result, Some(end));
+        assert_eq!(wire.last, format!("SNP1 {ID} ERR {}\n", end.code()));
+    }
+    let mut rx = Receiver::export(CSV.to_vec()).unwrap();
+    let mut wire = Link::default();
+    send(&mut rx, &mut wire, &card, "EXPORT");
+    rx.last -= Duration::from_secs(31);
+    assert_eq!(rx.poll(&card, &mut wire), Some(End::Timeout));
+    assert!(!card.exists());
+}
+
+#[test]
+fn largest_snapshot_fits_one_buffer_and_maximum_offset_reply_fits_driver() {
+    let card = root();
+    let usage = allocation_counter::measure(|| {
+        let mut bytes = vec![b'\n'; 32768];
+        bytes[..CSV.len()].copy_from_slice(CSV);
+        let mut rx = Receiver::export(bytes).unwrap();
+        let mut wire = Link::default();
+        send(&mut rx, &mut wire, &card, "EXPORT");
+        rx.snapshot.as_mut().unwrap().offset = 32752;
+        assert_eq!(send(&mut rx, &mut wire, &card, "READ 32752"), None);
+        assert_eq!(wire.last.len(), 63);
+        rx.cancel(&mut wire);
+        assert_eq!(wire.last, format!("SNP1 {ID} ERR CANCELLED\n"));
+    });
+    assert_eq!(usage.bytes_current, 0);
+    assert!(usage.bytes_max <= 32768 + 2048, "{usage:?}");
+    assert!(Receiver::export(vec![0; 32769]).is_err());
+    assert!(Receiver::export(b"console dump\n".to_vec()).is_err());
+}

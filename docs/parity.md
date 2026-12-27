@@ -1,10 +1,10 @@
 # Feature parity by platform
 
-**[X4 interface trial](x4-batch.md) in progress.** The X4 Pro booted
-`95f636d` and reported a mounted card, touch, light and a saved passage.
-Both USB font installs succeeded. Touch stopped responding after a
-transfer while page keys continued to work. See the [recovery tests
-and remaining physical check](#x4-interface-validation).
+**X4 Pro installed · `d32f8d4`.** The owner confirmed the cover on both
+Home and the sleep screen. Double-tapping Home toggled the frontlight
+and restored brightness and warmth after sleep on `dcefb0a`.
+The [round 43 trial](x4-batch.md) is pending. Keep touch after USB,
+overnight battery drain and extended offline reading open.
 
 **[Round 42](roadmap.md#round-42--x4-library-paging-and-preferences) passed [virtual card and build checks](#round-42-validation).** The X4 Library keeps one slot per file, displays page totals and restores list or covers and sort order after sleep.
 
@@ -27,7 +27,7 @@ The physical reader verified the two bundled faces and restoring reading default
 The [batch plan](roadmap.md#rounds-3235--x4-pro-batch-before-the-next-device-trial)
 and [test evidence](#x4-pro-evidence) distinguish host checks from physical results.
 
-Installed X4 Pro build from `95f636d` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Installed X4 Pro build from `d32f8d4` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **New in rounds 32–35.** On a connected build, **Home → Browse OPDS books**
 opens a [BookOrbit catalog](../platforms/esp32/x4-networking.md#download-books-from-bookorbit).
@@ -100,7 +100,36 @@ release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
+### Round 43 · Daily-driver reliability
+
+**Software verified at `16bec6c`.** The full 3,587,168-byte X4 Pro app
+passed image checksum, validation hash, bundled font and cover stack
+checks and the offline CrossPoint restore rehearsal. All eight firmware
+profiles passed host tests, including 153 tests for the full build.
+
+| Check | Observed result |
+| --- | --- |
+| [Daily reading](../tests/conformance/x4_daily.py) and [power](../tests/conformance/x4_power.py) | 18 daily and four power scenarios passed, including 50 turns, ten cold wakes and native windows. Page and sleep frames and turn counts matched with recording on and off. |
+| [Faults and storage](../platforms/esp32/src/x4/daily/diagnostics/tests.rs) | 13 release tests passed. The first touch and save faults survived a simulated restart. A broken history still allowed a turn, checkpoint and cold resume. Rotation, damaged batches and interrupted clearing were exercised on disposable cards. |
+| [Controls](../platforms/esp32/tests/x4_diagnostics_ui.rs) and [export](../platforms/desktop/tests/usb_font.rs) | Five UI tests and three virtual USB transfers passed. The desktop command checked the CSV on a virtual serial port. Export and confirmed clearing kept the passage and turn count. |
+
+Peak tracked host heap was 1,480 bytes for append, 7,624 for load and
+24,608 for history plus CSV. These isolated Rust measurements exclude
+stack, allocator overhead, file caches, drivers and the rest of the reader.
+An abrupt reset can lose up to 31 buffered events. A failed history write
+can lose a batch. See [export and privacy](usb.md#export-diagnostics).
+
+**Physical evidence pending.** Use the [unplugged trial](x4-batch.md) to
+check recording and export, touch after USB, battery drain, memory and
+page timing. The installed app predates diagnostics.
+
 ### Sleep screens
+
+**Physical follow-up.** The previous app logged a cover limit for a
+349,054-byte JPEG. The 384 KiB update at `d32f8d4` passed a simulator
+comparison on that EPUB, firmware image verification and a physical boot.
+The owner saw the cover on Home and during sleep. This verifies one book.
+Custom image, cover update latency and touch after USB remain open.
 
 The [daily simulator](../tests/conformance/x4_daily.py) passed 17 scenarios,
 including Book cover as the default for older preferences, Minimal,
@@ -110,8 +139,7 @@ a private serial port, applied it on a virtual card and checked the packed
 image after a restart. Desktop tests also cover JPEG conversion.
 The full firmware at `7fec3d1` includes the touch retry fix. The 3,568,064-byte
 image passed the checksum, image hash, cover stack checks and offline CrossPoint
-restore rehearsal. Physical image quality, sleep latency, touch recovery and
-wake on this build remain [pending](x4-batch.md).
+restore rehearsal. See the [combined trial](x4-batch.md) for follow-up.
 
 
 ### X4 interface validation
@@ -197,7 +225,8 @@ No device or live account was used.
 
 The full X4 Pro app built from `8930862` is 3,309,376 bytes. Its image
 checksum, validation hash, bundled font counts and offline CrossPoint
-restore rehearsal passed. The physical reader remains on round 36.
+restore rehearsal passed. At the end of round 37 the physical reader
+was still on round 36.
 
 | Check | Evidence | Still open |
 | --- | --- | --- |
@@ -828,7 +857,8 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import or optional Tailscale in the full app |
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | All four in daily firmware, host tested |
 | User-installed fonts | No | Yes | No | No | Daily firmware and daily simulator · up to four user TTFs in `/Sinopia/Fonts` |
-| [Sleep screen](#sleep-screens) | — | macOS/Linux image sender | — | — | Book cover by default, Custom image and Minimal · simulator verified |
+| [Sleep screen](#sleep-screens) | — | macOS/Linux image sender | — | — | Book cover confirmed on device · Custom image and Minimal passed simulation |
+| [Diagnostic history](#round-43--daily-driver-reliability) | — | USB CSV receiver on macOS/Linux | — | — | Opt-in on daily firmware · physical check pending |
 | [USB font installation](usb.md) | No | macOS/Linux sender | No | No | Device & USB → USB transfer · Bookerly and Literata installed over USB, touch retest pending |
 | Reading defaults and per-book reset | Aa → book override | L → This book or Use reading defaults | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
 | Justified paragraphs | Aa | L → Alignment or `--justify` | — | — | Optional in daily firmware |

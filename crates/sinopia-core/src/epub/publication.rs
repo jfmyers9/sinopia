@@ -207,6 +207,13 @@ impl<'a> Publication<'a> {
             .map_err(|&code| code)?
             .read(&self.read_at, max_bytes, true)
     }
+
+    /// ZIP size and CRC of the declared encoded cover, without reading it.
+    /// Use for disposable cache lookup. `cover_image` validates the payload.
+    pub fn cover_image_key(&self) -> Option<(u64, u32)> {
+        self.cover.as_ref().ok()?.image_key()
+    }
+
     pub fn spine(&self) -> &[SpineItem] {
         &self.spine
     }

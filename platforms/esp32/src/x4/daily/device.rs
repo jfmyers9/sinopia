@@ -37,6 +37,11 @@ pub(super) enum Item {
     Fonts,
     Font(usize),
     Storage,
+    Diagnostics,
+    Recording,
+    ExportDiagnostics,
+    ClearHistory,
+    ConfirmClear,
     Choose(Options),
     Zones,
     Zone(TapZones),
@@ -60,6 +65,8 @@ enum Page {
     Library,
     Dictionary,
     Device,
+    Diagnostics { lost: bool },
+    ClearHistory,
     Usb,
     Timer,
     SleepScreen,
@@ -135,6 +142,8 @@ impl Panel {
                 Page::Main => unreachable!(),
                 Page::Library => "Library layout",
                 Page::Device
+                | Page::Diagnostics { .. }
+                | Page::ClearHistory
                 | Page::Usb
                 | Page::Storage(_)
                 | Page::Keys
@@ -335,6 +344,22 @@ impl Reader<'_> {
         self.show(panel, host, View::Device(menu))
     }
 
+    pub(super) fn diagnostics_menu(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+        note: Option<&'static str>,
+    ) -> Result<bool> {
+        let mut menu = Panel::new(Page::Diagnostics {
+            lost: self.diagnostics.failed(),
+        })?;
+        menu.choice(Item::Recording, "Recording", self.diagnostics_enabled())?;
+        menu.add(Item::ExportDiagnostics, "Export via USB")?;
+        menu.add(Item::ClearHistory, "Clear history")?;
+        menu.note = note;
+        self.show(panel, host, View::Device(menu))
+    }
+
     pub(super) fn networks(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
@@ -464,6 +489,32 @@ impl Reader<'_> {
                 self.preferences(panel, host, None)
             }
             Item::Device => self.device_menu(panel, host),
+            Item::Diagnostics => self.diagnostics_menu(panel, host, None),
+            Item::Recording => {
+                let enabled = !self.diagnostics_enabled();
+                let note = self
+                    .diagnostics
+                    .set_enabled(self.root, enabled)
+                    .err()
+                    .map(|_| "Could not save. Check card.");
+                self.diagnostics_menu(panel, host, note)
+            }
+            Item::ExportDiagnostics => self.export_diagnostics(panel, host),
+            Item::ClearHistory => {
+                // Neither a repeated tap nor pressing Select twice confirms deletion.
+                let mut confirm = Panel::new(Page::ClearHistory)?;
+                confirm.add(Item::Back, "Cancel")?;
+                confirm.add(Item::ConfirmClear, "Clear history")?;
+                self.show(panel, host, View::Device(confirm))
+            }
+            Item::ConfirmClear => {
+                let note = if self.diagnostics.clear(self.root).is_ok() {
+                    "History cleared"
+                } else {
+                    "Could not clear history. Check card."
+                };
+                self.diagnostics_menu(panel, host, Some(note))
+            }
             Item::Start => self.install_font(panel, host),
             Item::Install
             | Item::SleepScreen
@@ -601,7 +652,8 @@ impl Reader<'_> {
                 | Page::Keys
                 | Page::Fonts
                 | Page::Storage(_) => self.device_menu(panel, host),
-                Page::Zones => self.device_menu(panel, host),
+                Page::Zones | Page::Diagnostics { .. } => self.device_menu(panel, host),
+                Page::ClearHistory => self.diagnostics_menu(panel, host, None),
                 Page::SignOut => self.private(panel, host, None),
                 Page::Forget(form) => self.show(panel, host, View::Setup(form)),
                 Page::Wifi(_) if self.resume_service.take().is_some() => self.close(panel, host),

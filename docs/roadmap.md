@@ -9,6 +9,29 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round 43 · X4 Pro daily-driver reliability and diagnostics
+
+Integrated from `d32f8d4`. **Home → Settings → Device & USB → Diagnostics**
+lets the reader owner record ordinary unplugged use and
+[export the latest 256 events](usb.md#export-diagnostics). Recording
+starts off. The rolling history under `/Sinopia` excludes book IDs, text,
+paths, credentials, input contents and raw console logs. It needs no
+network. Failed history writes leave saving, page turns and sleep available.
+
+| Workstream | Ownership and acceptance |
+| --- | --- |
+| Hardware · `codex/hardware` | Board firmware events for boot, Power, touch, turn and refresh timing, stack and heap. Test injected faults and off mode without a physical port. |
+| Reading Statistics · `codex/reading-statistics-r43` | Bounded on-card history in the X4 diagnostic store. Exercise rotation, interrupted writes and malformed data independently of reading statistics. |
+| Library · `codex/library-r43` | Explicit USB export, device and desktop protocol and CLI dispatch. Check cancellation, privacy and integrity with virtual ports. |
+| Reader Experience · `codex/reader-experience` | Device settings for recording, export and clearing history. Keep touch and key control usable. |
+| Integration · `codex/x4-calendar-integration` | Event schema, buffering, cover and save outcomes, daily reader entry points, cross-feature tests and documentation. Review and integrate into local main. |
+
+The two round-specific branches preserved earlier unmerged work.
+The integrated app at `16bec6c` passed the [software checks](parity.md#round-43--daily-driver-reliability).
+The [device trial](x4-batch.md) remains open. Check touch after USB,
+passage recovery, overnight drain and memory over repeated reading sessions
+after a separately approved flash.
+
 ## Desktop milestones
 
 1. **First-class macOS app** · Native bundle, Finder opening, menus,
@@ -133,7 +156,7 @@ Integrated from local main `4978b6c`. All nine workstreams used linked
 worktrees based on the shared plan in `b6f2e02`. The full app passed
 [host and offline build checks](parity.md#rounds-3841-validation).
 [One later device trial](x4-batch.md) includes the round 37 USB installer.
-The physical reader remains on round 36.
+At the end of round 41 the physical reader was still on round 36.
 
 | Round | Owner | Acceptance |
 | --- | --- | --- |

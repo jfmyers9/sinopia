@@ -1,10 +1,50 @@
-# X4 Pro combined trial · rounds 37–42 and interface pass
+# X4 Pro daily-driver trial · round 43
 
-**In progress.** The interface build at `95f636d` is installed. Both font
-transfers succeeded. Touch recovery still needs a device check.
-Only the main session handles USB, after explicit approval for
-the write and verification of the installed slot and CrossPoint recovery
-files. The flash backup excludes the card. Keep writes under `/Sinopia`.
+**Installed · `d32f8d4`.** The owner confirmed cover art on Home and
+sleep, and previously confirmed the double-tap light toggle across sleep.
+Both regular fonts installed. Touch after a transfer still needs a retest.
+The diagnostics below require a later build. Only the main session may
+flash after approval. Keep the verified app and CrossPoint backups. They
+exclude the microSD card. No live sync or account changes are needed.
+
+## One week of ordinary reading
+
+1. **Baseline.** On the new build, keep recording off. Open the current
+   book, turn a page and use Power to sleep and wake on battery. Check the
+   passage, light and cover. Then open **Settings → Device & USB →
+   Diagnostics** and enable recording. Sleep and wake once for a fresh start.
+2. **Read unplugged.** Over several days, use both page keys and touch,
+   switch between two books and visit Home. Try a custom font, a chapter
+   jump and a bookmark. Aim for at least 50 turns and ten sleep/wake
+   cycles in normal use. Include one inactivity sleep. Note any missed
+   input, unexpected restart, lost passage, ghosting or long pause.
+3. **Check overnight drain.** Record the percentage and approximate time
+   before sleep and just after Power wake on two nights. Keep USB unplugged
+   throughout. Note light use and any charging separately. Compare the
+   recorded sleep and wake samples. Missing gauge or clock data stays
+   unknown. A charged USB trial cannot establish battery drain.
+4. **Export.** Before the rolling history fills, or soon after a fault,
+   [export diagnostics](usb.md#export-diagnostics) to a new private file.
+   Check for the expected turns, start and sleep pairs, memory samples,
+   and any touch or save failures. Check that the same page remains after
+   export. Turn recording off, wake again and verify it stays off. Clear
+   the history once the private copy is safe. Check that progress, marks
+   and reading totals are intact.
+5. **Retest touch after USB.** Enable recording again for the font test
+   below. If touch stalls, compare the page keys and Home pad and note
+   how it recovers. Export this run separately and turn recording off.
+   Do not induce a reset, remove the card or interrupt a real save to test
+   recovery. Use simulated faults for those checks.
+
+**Pass criteria.** Every acknowledged page reopens at the expected
+passage. No unexplained reset, persistent touch loss, failed save or
+uncommanded wake. Compare timing and memory for the same book and
+settings. Report battery change and elapsed time separately. Investigate
+any sustained degradation before treating this as a reliability pass.
+Keep raw CSV files private and record only aggregate results in the
+[tracker](parity.md#round-43--daily-driver-reliability).
+
+## Earlier combined trial · rounds 37–42 and interface pass
 
 1. **Check touch after a font transfer.** Check the saved page and installed
    fonts first. Keep Bookerly and Literata. Close the monitor before a

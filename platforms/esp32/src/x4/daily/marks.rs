@@ -31,6 +31,7 @@ enum Action {
     Redraw,
     Close,
     Changed,
+    SaveFailed,
     Jump(ReadingPosition),
     Chapter(usize),
     Contents,
@@ -211,11 +212,15 @@ impl Panel {
                 self.go(Page::Main, CLOSE);
                 Action::Changed
             }
-            Err(e) => self.fail(match e.kind() {
-                io::ErrorKind::AlreadyExists => "Already saved",
-                io::ErrorKind::StorageFull => "No space for more passages",
-                _ => "Could not save changes",
-            }),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => self.fail("Already saved"),
+            Err(e) => {
+                self.fail(if e.kind() == io::ErrorKind::StorageFull {
+                    "No space for more passages"
+                } else {
+                    "Could not save changes"
+                });
+                Action::SaveFailed
+            }
         }
     }
     fn add(&mut self, record: Option<Mark>) -> Action {
@@ -407,6 +412,10 @@ impl Reader<'_> {
             Action::None => return Ok(false),
             Action::Redraw => return self.redraw(panel),
             Action::Close => return self.close(panel, host),
+            Action::SaveFailed => {
+                self.save_failed(super::Save::Marks);
+                return self.redraw(panel);
+            }
             Action::Changed => {
                 session.update_highlights(frame, m.marks.as_ref().ok_or("No annotations")?)?;
                 return self.close(panel, host);

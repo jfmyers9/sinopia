@@ -384,3 +384,113 @@ fn validate_only_a_safe_filename_and_a_complete_bounded_face() {
     file.set_len(1572865).unwrap();
     assert!(font::read(&path).is_err());
 }
+
+const CSV_HEADER: &str = "elapsed_ms,event,a,b,c,d\n";
+
+fn snapshot(csv: &str) -> Script {
+    use std::fmt::Write as _;
+    let crc = crc32fast::hash(csv.as_bytes());
+    let mut script = Script::new(&[&format!("CSV {} {crc:08x}", csv.len())]);
+    for (i, chunk) in csv.as_bytes().chunks(16).enumerate() {
+        let mut reply = format!("{PREFIX}D {} ", i * 16);
+        for b in chunk {
+            write!(reply, "{b:02x}").unwrap();
+        }
+        reply.push('\n');
+        script.replies.push_back(reply.into_bytes());
+    }
+    script
+        .replies
+        .push_back(format!("{PREFIX}OK\n").into_bytes());
+    script
+}
+
+#[test]
+fn diagnostics_receive_only_one_valid_snapshot_with_matching_receipt() {
+    for csv in [
+        CSV_HEADER.to_owned(),
+        format!("{CSV_HEADER}0,Boot,1,2,3,4\n123,SaveFailed,0,0,0,0\n"),
+        format!("{CSV_HEADER}{}", "4294967295,Touch,1,2,3,4\n".repeat(256)),
+    ] {
+        let mut script = snapshot(&csv);
+        script.split = 1;
+        let mut noise =
+            b"untrusted console output\nSNP1 0000000000000000 CSV 1 00000000\n".to_vec();
+        noise.extend_from_slice(&script.replies[0]);
+        script.replies[0] = noise;
+        let bytes = protocol::export(&mut script, TAG, &|| false).unwrap();
+        assert_eq!(bytes, csv.as_bytes());
+        assert_eq!(script.lines[0], "EXPORT");
+        for (i, _) in bytes.chunks(16).enumerate() {
+            assert_eq!(script.lines[1 + i], format!("READ {}", i * 16));
+        }
+        assert_eq!(
+            script.lines.last().unwrap(),
+            &format!("END {:08x}", crc32fast::hash(&bytes))
+        );
+    }
+}
+
+#[test]
+fn diagnostics_reject_raw_text_malformed_fields_stale_offsets_and_bad_crc() {
+    for invalid in [
+        "1,Turn,1,2,3\n",
+        "1,Turn,1,2,3,4",
+        "4294967296,Turn,1,2,3,4\n",
+        "1,=FORMULA,1,2,3,4\n",
+        "1,Boot,1,2,3,+4\n",
+        "1,Secret,1,2,3,4\n",
+    ] {
+        let mut wire = snapshot(&format!("{CSV_HEADER}{invalid}"));
+        assert_eq!(
+            protocol::export(&mut wire, TAG, &|| false),
+            Err(Error::Protocol)
+        );
+        assert_eq!(wire.lines.last().unwrap(), "CANCEL");
+    }
+    for (i, reply) in [
+        (0, "CSV 32769 00000000"),
+        (0, "CSV 25 00000000"),
+        (1, "D 16 00000000000000000000000000000000"),
+        (1, "D 0 f0"),
+        (1, "D 0 0000000000000000000000000000000x"),
+        (3, "NOT OK"),
+    ] {
+        let mut wire = snapshot(CSV_HEADER);
+        wire.replies[i] = format!("{PREFIX}{reply}\n").into_bytes();
+        assert_eq!(
+            protocol::export(&mut wire, TAG, &|| false),
+            Err(Error::Protocol)
+        );
+    }
+    let mut wire = snapshot(CSV_HEADER);
+    wire.replies.pop_back();
+    assert_eq!(
+        protocol::export(&mut wire, TAG, &|| false),
+        Err(Error::Timeout)
+    );
+    let mut wire = snapshot(CSV_HEADER);
+    wire.cancel_after = 2;
+    let stop = wire.cancel.clone();
+    assert_eq!(
+        protocol::export(&mut wire, TAG, &|| stop.get()),
+        Err(Error::Cancelled)
+    );
+    assert_eq!(wire.lines, ["EXPORT", "READ 0", "CANCEL"]);
+}
+
+#[test]
+fn diagnostics_publish_is_private_and_cannot_replace_files_or_links() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("report.csv");
+    super::publish(&file, CSV_HEADER.as_bytes()).unwrap();
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(super::publish(&file, b"second").is_err());
+    let link = dir.path().join("copy.csv");
+    symlink(&file, &link).unwrap();
+    assert!(super::publish(&link, b"third").is_err());
+    assert!(link.is_symlink());
+    assert_eq!(fs::read(&file).unwrap(), CSV_HEADER.as_bytes());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+}

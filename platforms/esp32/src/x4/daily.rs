@@ -5,6 +5,7 @@
 pub mod catalog;
 pub(crate) mod cover;
 mod device;
+pub mod diagnostics;
 mod marks;
 mod reading;
 mod statistics;
@@ -16,6 +17,7 @@ mod review;
 mod transfer;
 use super::connect;
 use alloc::boxed::Box;
+use diagnostics::{Kind, Save};
 pub use review::{Check, Outcome, Reviewer, Transfer};
 mod settings;
 use super::{App, Event, Result, ShelfLabels, State, UI_FONT, light, menu};
@@ -131,6 +133,7 @@ impl Overlay {
 }
 
 pub struct Reader<'a> {
+    diagnostics: diagnostics::Log,
     root: &'a Path,
     app: App<'a>,
     cover: cover::Cache,
@@ -200,6 +203,7 @@ impl<'a> Reader<'a> {
             None
         };
         Ok(Self {
+            diagnostics: diagnostics::Log::open(root),
             root,
             app,
             overlay,
@@ -355,7 +359,10 @@ impl<'a> Reader<'a> {
 
     fn save_light(&mut self) -> io::Result<()> {
         if self.light != self.saved {
-            self.light.save(self.root)?;
+            if let Err(err) = self.light.save(self.root) {
+                self.save_failed(Save::Frontlight);
+                return Err(err);
+            }
             self.saved = self.light;
         }
         Ok(())
@@ -522,6 +529,9 @@ impl<'a> Reader<'a> {
             self.cover
                 .get(session.reader(), path, host.cover_memory_available())
         });
+        if let Some(reason) = self.cover.failure.take() {
+            self.record_diagnostic(Kind::Cover, [1, reason, 0, 0]);
+        }
         self.show(
             panel,
             host,
@@ -621,7 +631,11 @@ impl<'a> Reader<'a> {
         if self.app.state == State::Awake {
             self.app.step(panel, Event::Sleep, &LABELS)?;
         }
-        if self.app.session.checkpoint().is_err() || self.save_light().is_err() {
+        if self.app.session.checkpoint().is_err() {
+            self.save_failed(Save::Checkpoint);
+            return self.show(panel, host, View::Warning("Save failed"));
+        }
+        if self.save_light().is_err() {
             return self.show(panel, host, View::Warning("Save failed"));
         }
         Ok(true)
@@ -796,7 +810,23 @@ impl<'a> Reader<'a> {
         input: Input,
         host: &mut impl Host,
     ) -> Result<bool> {
+        let before = self.app.session.pending_saves();
         let result = self.dispatch(panel, self.map_input(input), host);
+        if self.diagnostics_enabled() {
+            // Observe new failures only. Idle polls must never flood the log.
+            let after = self.app.session.pending_saves();
+            if after.0 && !before.0 {
+                self.save_failed(Save::Position);
+            }
+            if after.1 && !before.1 {
+                self.save_failed(Save::Typography);
+            }
+        }
+        let mut failures = self.app.session.take_cover_failures();
+        while failures != 0 {
+            self.record_diagnostic(Kind::Cover, [3, failures.trailing_zeros(), 0, 0]);
+            failures &= failures - 1;
+        }
         if result.is_err() && self.usb_active() {
             self.abort_usb(host);
         }

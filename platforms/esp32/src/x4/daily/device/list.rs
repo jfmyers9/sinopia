@@ -125,6 +125,11 @@ fn circle(frame: &mut Frame, x: usize, y: usize, r: usize) {
 
 pub(super) fn icon(frame: &mut Frame, item: Item, y: usize, title: &Labels<'_>) {
     match item {
+        Item::Diagnostics => {
+            for (x, height) in [(30, 17), (41, 31), (52, 23)] {
+                outline(frame, x, y + 15 - height, 8, height);
+            }
+        }
         Item::Reading => title.line(frame, 34., "Aa", 25..67, y, true),
         Item::Library => {
             for x in [30, 40] {

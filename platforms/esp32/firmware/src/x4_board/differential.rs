@@ -42,6 +42,10 @@ impl<B: Bus> Panel<B> {
         }
     }
 
+    pub(super) fn partial_turn(&self) -> bool {
+        self.1.enabled() && self.1.remaining > 0
+    }
+
     pub(super) fn present_turn(&mut self, frame: &Frame) -> io::Result<()> {
         self.update(frame, true)
     }
@@ -74,10 +78,10 @@ impl<B: Bus> Panel<B> {
             return self.draw(frame, false);
         }
         let remaining = self.1.remaining;
+        let partial = eligible && self.partial_turn();
         // Fail closed before the first fallible operation. DTM1 is only
         // trusted after BUSY, the full copy and power-off all succeeded.
         self.1.remaining = 0;
-        let partial = eligible && remaining > 0;
         self.draw(frame, partial)?;
         self.1.remaining = if partial {
             remaining - 1

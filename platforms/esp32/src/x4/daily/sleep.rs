@@ -1,6 +1,6 @@
 //! Prepare the final panel image only after the reader has checkpointed.
 //! Reuse its 48,000-byte surface and release the SD volume before presenting.
-use super::{Frame, Host, Reader, cover, settings};
+use super::{Frame, Host, Reader, cover, diagnostics::Kind, settings};
 use crate::x4::preference_path;
 use std::{
     fs::{self, File},
@@ -56,15 +56,34 @@ impl Reader<'_> {
             Mode::Custom => custom(self.root, &mut frame),
             Mode::Cover => {
                 let session = &self.app.session;
-                session.displayed().is_some()
-                    && host.cover_memory_available()
-                    && session
+                let art = if session.displayed().is_none() {
+                    Err("absent")
+                } else if !host.cover_memory_available() {
+                    Err("memory")
+                } else {
+                    session
                         .reader()
                         .publication()
-                        .and_then(|book| book.cover_image(cover::MAX_IMAGE).ok())
-                        .is_some_and(|bytes| jacket(self.root, &bytes, &mut frame))
+                        .ok_or("absent")
+                        .and_then(|book| {
+                            if session
+                                .path()
+                                .and_then(|path| cover::prepared(book, path))
+                                .is_some_and(|bytes| jacket(self.root, &bytes, &mut frame).is_ok())
+                            {
+                                return Ok(());
+                            }
+                            jacket(self.root, &cover::encoded(book)?, &mut frame)
+                        })
+                };
+                if let Err(code) = art {
+                    self.diagnostics
+                        .record(self.root, Kind::Cover, [2, cover::reason(code), 0, 0]);
+                }
+                art.is_ok()
             }
         };
+        self.diagnostics.flush(self.root);
         if !ready {
             frame.clear();
             let _ = settings::sleeping(&mut frame);
@@ -76,21 +95,19 @@ impl Reader<'_> {
 // One replaceable cache for the current jacket, keyed by the compressed
 // artwork itself. A replaced or missing EPUB cannot inherit stale artwork.
 // Repeated sleeps skip the image decoder and all cache writes.
-fn jacket(root: &Path, bytes: &[u8], frame: &mut Frame) -> bool {
+fn jacket(root: &Path, bytes: &[u8], frame: &mut Frame) -> Result<(), &'static str> {
     let key = crc32fast::hash(bytes);
     if let Ok(path) = preference_path(root, CACHE, false)
         && read(&path, COVER_TAG, key, Some(frame)).is_ok()
     {
-        return true;
+        return Ok(());
     }
-    if cover::render(bytes, frame).is_err() {
-        return false;
-    }
+    cover::render(bytes, frame)?;
     if let Ok(path) = preference_path(root, CACHE, true) {
         // A torn cache is disposable. Never rotate it into a second copy.
         let _ = write(&path, COVER_TAG, key, frame.pixels());
     }
-    true
+    Ok(())
 }
 
 fn custom(root: &Path, frame: &mut Frame) -> bool {

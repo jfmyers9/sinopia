@@ -380,3 +380,49 @@ fn personal_card_settings_suspend_then_resume_and_cold_start_on_the_same_page() 
         fixture::EPUB
     );
 }
+
+#[cfg(feature = "x4-daily")]
+#[test]
+fn diagnostics_require_enabled_and_acknowledged_turn_with_actual_waveform() {
+    use sinopia_esp32::x4::daily::{Input as Action, Reader};
+    use std::fs;
+    for enabled in [false, true] {
+        let card = fixture::Card::new();
+        let root = &card.0;
+        fs::create_dir(root.join("Sinopia")).unwrap();
+        fs::write(root.join("clock.epub"), fixture::EPUB).unwrap();
+        fs::write(root.join("Sinopia/last.id"), "9ad7e5a436520384").unwrap();
+        if enabled {
+            fs::write(root.join("Sinopia/x4diag.txt"), "on1\n").unwrap();
+        }
+        let mut board = daily::Board::open();
+        let mut bus = Mock::default();
+        let mut panel = Panel::open(&mut bus, true).unwrap().unwrap();
+        panel.enable_differential();
+        panel.set_refresh(2);
+        let mut reader = Reader::open(root, &mut board).unwrap();
+        reader.start(&mut panel).unwrap();
+        assert_eq!(reader.diagnostics_enabled(), enabled);
+        let mut keyboard = daily::Keyboard::default();
+        let page = |direction| Action::Reader(Event::Button(Button::Page(direction)));
+        let mut take = |action| {
+            let start = panel.0.now_ms();
+            let step = keyboard
+                .step(&mut reader, &mut board, &mut panel, action, |_| None)
+                .unwrap();
+            step.turn_sample(panel.0.now_ms() - start + 35)
+        };
+        assert_eq!(take(page(Input::Previous)), None);
+        for (direction, partial) in [(Input::Next, 1), (Input::Previous, 0)] {
+            let sample = take(page(direction));
+            assert_eq!(sample.is_some(), enabled);
+            if let Some([total, refresh, actual, zero]) = sample {
+                assert_eq!(total, refresh + 35);
+                assert!(refresh >= 42);
+                assert_eq!((actual, zero), (partial, 0));
+            }
+        }
+        assert_eq!(take(Action::Home), None);
+        assert_eq!(reader.app().session().tools().totals().turns, 2);
+    }
+}

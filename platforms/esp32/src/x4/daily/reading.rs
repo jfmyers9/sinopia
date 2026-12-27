@@ -62,12 +62,15 @@ impl Reader<'_> {
         };
         let session = &mut self.app.session;
         let id = session.reader().book_id();
-        let save = || -> Result<()> {
-            if action == Action::Reset {
-                appearance::reset(root, id)?;
+        let mut failed = false;
+        let mut save = || -> Result<()> {
+            let result = if action == Action::Reset {
+                appearance::reset(root, id)
             } else {
-                appearance::store(root, book.then_some(id), fonts, prefs)?;
-            }
+                appearance::store(root, book.then_some(id), fonts, prefs)
+            };
+            failed = result.is_err();
+            result?;
             Ok(())
         };
         let affected = book || (session.displayed().is_some() && !appearance::overrides(root, id));
@@ -82,6 +85,9 @@ impl Reader<'_> {
             save()
         };
         if result.is_err() {
+            if failed {
+                self.save_failed(super::Save::Typography);
+            }
             return self.show(
                 panel,
                 host,

@@ -988,6 +988,30 @@ These figures exclude decoder scratch, ZIP, book and display buffers.
 The board skips decoding below 2.5 MB free external memory or a 1.6 MB
 contiguous block. These thresholds are provisional until measured.
 
+**Opt-in diagnostics.** The [recorder](../platforms/esp32/src/x4/daily/diagnostics.rs)
+only enables writes when the complete `/Sinopia/x4diag.txt` flag is present.
+The reader holds up to 32 typed samples. It flushes a batch at capacity,
+on startup, when toggled and after the sleep save, before releasing the
+card. The first touch fault and first save failure per session or after
+clearing history also trigger a flush so evidence can survive a reset.
+The recorder drops a failed batch and flags the loss for the current
+reader session. It never changes the result of an ordinary save.
+No background writer, new clock source or radio session is needed.
+
+The [card store](../platforms/esp32/src/x4/daily/diagnostics/store.rs)
+uses two generations in `x4log0.bin` and `x4log1.bin`, at most 7,319 bytes
+each. A normal 32-sample write adds 677 bytes plus a 12-byte header
+when a segment starts. A generation must hold at least 256 samples before
+it can replace the older segment. A CRC binds each batch to its generation
+and offset. On interruption, reading stops at the last complete batch.
+A clear marker prevents an interrupted deletion from reviving older data.
+Append scans at most one segment in 1 KiB blocks. Snapshot scans both
+once and combines the latest 256 records including the in-memory tail.
+These synchronous operations finish before accepting another input.
+Only an explicit [export](usb.md#export-diagnostics) opens the serial port
+for retrieving a snapshot. Input polling permits cancellation between
+packets. The panel never needs a second full framebuffer for diagnostics.
+
 The [daily soak](../platforms/esp32/tests/x4_daily_soak.rs) uses the
 desktop benchmark’s `allocation-counter` crate as a host test dependency.
 It compares live bytes and blocks after each cycle, checks the high water
@@ -1100,6 +1124,17 @@ Statistics review scans at most 16,384 entries, retains up to 4,096
 changes and repeats the scan before applying them. History cancellation
 takes effect between entries or individual book writes. A filesystem
 call already in progress may still finish.
+
+New outbound X4 EPUBs keep their exact bytes. Desktop prepares a grayscale
+PNG alongside the staged EPUB when the original cover exceeds 480 × 800
+or 384 KiB and fits the Desktop artwork decoder limits (4 MiB encoded,
+4,096 pixels per side and 8 Mi pixels). It preserves aspect ratio and checks
+cancellation between resize rows. Only one cover is decoded at a time, with
+up to 32 MiB of decoded pixels plus codec scratch. The PNG is at most
+480 × 800 and 384 KiB. Desktop publishes this disposable file before the
+EPUB, so an interrupted transfer can leave a complete cache without a book.
+Library, Home and Book cover sleep mode look up the PNG by BookId and the
+declared cover's ZIP size and CRC, then fall back to the embedded cover.
 
 The selected EPUB is authoritative for position validation. Desktop
 rechecks the book stamp and both positions before publishing a reviewed

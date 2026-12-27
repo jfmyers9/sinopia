@@ -74,6 +74,7 @@ pub(super) struct Browser {
     layout: Layout,
     views: views::Views,
     grid: Option<grid::Grid>,
+    cover_failures: u16,
     rows: [Row; WINDOW],
     message: Option<&'static str>,
 }

@@ -1,10 +1,13 @@
-//! SNP1 stop-and-wait sender. Every packet has one absolute deadline,
+//! SNP1 stop-and-wait transfers. Every packet has one absolute deadline,
 //! including partial writes, fragmented replies and unrelated diagnostics.
 use std::{
     fmt::Write as _,
     io::{self, Read, Write},
     time::{Duration, Instant},
 };
+
+mod diagnostics;
+pub(super) use diagnostics::export;
 
 const LINE: usize = 1100;
 const PACKET: usize = 512;
@@ -73,7 +76,33 @@ struct Session<'a, L> {
     end_sent: bool,
 }
 
-impl<L: Link> Session<'_, L> {
+impl<'a, L: Link> Session<'a, L> {
+    fn new(link: &'a mut L, tag: u64, stop: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            link,
+            prefix: format!("SNP1 {tag:016x} "),
+            stop,
+            until: Instant::now() + TOTAL,
+            boundary: false,
+            end_sent: false,
+        }
+    }
+
+    fn abort_on_failure<T>(&mut self, result: Result<T>) -> Result<T> {
+        if self.boundary
+            && matches!(
+                result,
+                Err(Error::Protocol | Error::Timeout | Error::Cancelled)
+            )
+        {
+            // One best-effort abort with a short deadline, even on Ctrl-C.
+            self.stop = &|| false;
+            self.until = Instant::now() + Duration::from_millis(500);
+            let _ = self.request("CANCEL", "ERR CANCELLED", STEP);
+        }
+        result
+    }
+
     fn io(
         &mut self,
         writing: bool,
@@ -112,6 +141,17 @@ impl<L: Link> Session<'_, L> {
     }
 
     fn request(&mut self, command: &str, expected: &str, timeout: Duration) -> Result<()> {
+        self.exchange(command, timeout, |reply| {
+            (reply == expected).then_some(()).ok_or(Error::Protocol)
+        })
+    }
+
+    fn exchange<T>(
+        &mut self,
+        command: &str,
+        timeout: Duration,
+        parse: impl FnOnce(&str) -> Result<T>,
+    ) -> Result<T> {
         let deadline = self.until.min(Instant::now() + timeout);
         let line = format!("{}{command}\n", self.prefix);
         if line.len() > LINE {
@@ -151,13 +191,10 @@ impl<L: Link> Session<'_, L> {
                 if too_long {
                     return Err(Error::Protocol);
                 }
-                if reply == expected.as_bytes() {
-                    return Ok(());
-                }
                 if let Some(code) = reply.strip_prefix(b"ERR ") {
                     return Err(reject(code));
                 }
-                return Err(Error::Protocol);
+                return parse(std::str::from_utf8(reply).map_err(|_| Error::Protocol)?);
             }
         }
     }
@@ -202,27 +239,9 @@ pub(super) fn install(
     data: &[u8],
     stop: &dyn Fn() -> bool,
 ) -> Result<()> {
-    let mut session = Session {
-        link,
-        prefix: format!("SNP1 {tag:016x} "),
-        stop,
-        until: Instant::now() + TOTAL,
-        boundary: true,
-        end_sent: false,
-    };
+    let mut session = Session::new(link, tag, stop);
     let crc = crc32fast::hash(data);
     session.request("HELLO", "READY", STEP)?;
     let result = session.upload(name, data, crc);
-    if session.boundary
-        && matches!(
-            result,
-            Err(Error::Protocol | Error::Timeout | Error::Cancelled)
-        )
-    {
-        // One best-effort abort, with its own short deadline even on Ctrl-C.
-        session.stop = &|| false;
-        session.until = Instant::now() + Duration::from_millis(500);
-        let _ = session.request("CANCEL", "ERR CANCELLED", STEP);
-    }
-    result
+    session.abort_on_failure(result)
 }
