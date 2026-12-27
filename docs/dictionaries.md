@@ -106,9 +106,11 @@ SINOPIA_DICTIONARIES="/books/dicts/English.ifo:/books/dicts/Nautical Terms.ifo" 
 ```
 
 Press **D** inside a book, move to a word with the arrows, and press
-**Enter** to look it up. **Esc** returns to the same passage. File reads
-start when you select a word. In automatic mode the first set with a usable
-definition wins. A missing file, invalid index, or damaged entry is
+**Enter** to look it up. During a search, **Esc** cancels the lookup and
+returns to the same passage. Moving to another word or switching sources
+with **D** also cancels the old lookup and keeps the picker open.
+File reads start when you select a word. In automatic mode the first set
+with a usable definition wins. A missing file, invalid index, or damaged entry is
 skipped so a later dictionary can provide the definition. If every lookup
 misses, the overlay shows “No definition found.” If nothing is found and
 a dictionary failed, it shows the first error. When you pick a single
@@ -118,8 +120,8 @@ to the same highlighted word and clears the old result.
 Each book view keeps the highest-priority dictionary it has successfully
 opened warm. Other dictionaries are opened only when needed and released
 after the attempt. A repeated search of a later dictionary can therefore
-require reading and validating its index again. The cache is released when
-the book closes.
+require reading and validating its index again. Cancelling a lookup can drop the
+cache. Closing the book releases it.
 
 ## Files and limits
 
@@ -196,12 +198,20 @@ heap measurement covers opening only. It excludes fixture storage, stack
 space, allocator overhead, host I/O buffers and subsequent definition
 lookups. Inline size depends on the source types and target.
 
-The desktop fallback chain still uses blocking `StarDict::open`. Each
-uncached dictionary reached can require a full index scan, up to eight
-in one search. Host file opening, metadata parsing, size queries, lookup
-and definition reads are synchronous. A host adopting batches should
-drop pending work when the overlay or book closes and publish a result
-only after a successful finish for the current selection.
+Desktop runs file opening, validation and lookup on one background
+worker per open book. A cold miss can scan up to eight indexes. The
+worker checks for cancellation between file opens, after each batch
+of 128 index entries and between sources. An OS read or a bounded
+word lookup already in progress can finish before cancellation takes
+effect. The window never waits for that work. It accepts a result only
+for the current word and dictionary selection.
+
+The worker can retain one warm source while validating one fallback.
+Each validation has a 16 KiB metadata or checkpoint budget. The query is
+at most 255 UTF-8 bytes and the returned definition at most 8 KiB.
+These limits exclude the worker stack, host file buffers, stored paths,
+channel and allocator overhead. A new lookup waits for a cancelled
+worker to finish before starting the latest selection.
 
 ## Window dispatch and statistics
 
@@ -214,10 +224,10 @@ their own scale, leaving space for at least three definition lines.
 1. The desktop dispatcher routes **D** to `overlay.open(screen.reader())`
    while the book page is visible. Keep one overlay per active book
    and use the current UI font for measurement and drawing.
-2. While the modal is open, send commands through
-   `overlay.command(command, screen.reader(), frame, ui_font, |word| dictionary.lookup(word))`.
-   Fall through to the reader only for the outer `None`. Arrows move by
-   visible word, Select looks up the underlined word, and Back returns
+2. While picking a word, Select schedules a lookup. Its result reaches
+   `overlay.lookup_selected` on the window thread. Route other controls
+   through `overlay.command` and fall through to the reader only for
+   the outer `None`. Arrows move by visible word and Back returns
    directly to the passage. In a long definition, arrows scroll a screenful
    and Select returns to the same word. A standalone setup message or
    wordless page closes with Select or Back.
