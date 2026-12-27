@@ -23,7 +23,7 @@ export function createNotes({ get, current, layout, apply }) {
   }
 
   function paint() {
-    title.textContent = panel.title;
+    title.textContent = panel.truncated ? panel.title + ' · Excerpt' : panel.title;
     title.tabIndex = -1;
     body.textContent = panel.text;
     body.style.setProperty('--note-size', Math.max(16, Number(get('size').value) - 2) + 'px');

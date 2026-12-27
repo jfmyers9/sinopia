@@ -44,6 +44,9 @@ impl Reader {
     /// Reading-surface underlines use the same page-relative coordinates as taps.
     /// Leave raw frame exports and cross-device typography checks undecorated.
     pub fn render_links(&mut self) -> Vec<u8> {
+        if !self.book.page_may_have_links() {
+            return self.render();
+        }
         self.index_links();
         let Some((_, links)) = &self.links else {
             return self.render();
@@ -77,15 +80,19 @@ impl Reader {
             return None;
         };
         let byte = self.book.page_range().start + self.book.page_byte_at(x, y)?;
+        if !self.book.may_link_at(byte) {
+            return None;
+        }
         self.index_links();
-        self.links
+        let link = self
+            .links
             .as_ref()?
             .1
             .iter()
             .find(|link| (link.start..link.end).contains(&byte))?;
         Some(Notes {
             id: self.book.book_id(),
-            panel: Panel::at(&self.book, x, y)?,
+            panel: Panel::open(&self.book, link),
         })
     }
 }
@@ -100,6 +107,11 @@ impl Notes {
     #[wasm_bindgen(getter)]
     pub fn text(&self) -> String {
         self.panel.text().into()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn truncated(&self) -> bool {
+        self.panel.truncated()
     }
 
     #[wasm_bindgen(getter)]

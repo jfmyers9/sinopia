@@ -83,11 +83,9 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#statistics-icon"/></svg>
             Statistics
           </button>
-        </div>
-        <div id="references" hidden>
-          <button id="notes" aria-label="Notes &amp; links" aria-haspopup="dialog" aria-keyshortcuts="p" title="Notes &amp; links (P)" disabled>Notes &amp; links</button>
-          <button id="jump-forward" aria-label="Forward to next passage" aria-keyshortcuts="]" title="Forward to next passage (])" hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 6 6-6 6m6-6h-9a7 7 0 0 0-7 7v1"/></svg>
+          <button type="button" id="notes" aria-label="Notes &amp; links" aria-haspopup="dialog" aria-keyshortcuts="p" title="Notes &amp; links (P)" hidden disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v12l-6 6H5zM13 21v-6h6M9 8h6m-6 4h3"/></svg>
+            Notes
           </button>
         </div>
         <button id="sync" type="button" aria-label="KOReader Sync" aria-describedby="sync-provider" aria-haspopup="dialog" hidden>
@@ -97,6 +95,10 @@
           <span class="touch-help">Tap Aa to close. Swipe or tap either side to turn. Tap bottom center for Library. Hold a word to look it up.</span>
           <span class="key-help">Esc closes settings. On the page, use ← and → to turn and L for Library.</span>
         </p>
+        <button id="jump-forward" aria-keyshortcuts="]" title="Forward to next passage (])" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 6 6-6 6m6-6h-9a7 7 0 0 0-7 7v1"/></svg>
+          Forward to next passage
+        </button>
         <details id="layout-options">
           <summary>Advanced layout</summary>
           <div class="layout-grid">

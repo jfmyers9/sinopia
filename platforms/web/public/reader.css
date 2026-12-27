@@ -234,10 +234,9 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
   main { grid-template-rows: minmax(0, 1fr) 64px }
   footer { padding: 0 }
 }
-#references, #location, .note-actions { display: flex; align-items: center; gap: 8px }
-#references { margin-bottom: 10px }
-#notes { flex: 1 }
-#references button, #notes-panel button { border: 1px solid var(--line) }
+#location, .note-actions { display: flex; align-items: center; gap: 8px }
+#jump-forward { width: 100%; margin-bottom: 10px }
+#jump-forward, #notes-panel button { border: 1px solid var(--line) }
 #jump-back { color: var(--accent); min-width: 44px; min-height: 44px }
 #note-text { font: var(--note-size, 19px)/1.5 Georgia, serif; white-space: pre-line; margin-block: 0 16px }
 #notes-panel :empty { display: none }

@@ -22,7 +22,7 @@ and **Look up** for a keyboard or button-only lookup.
 
 ## Read EPUB footnotes
 
-Tap an underlined reference, or choose **Aa → Notes & links** (P) for the
+Tap an underlined reference, or choose **Aa → Notes** (P) for the
 current page. Select an entry with Tab and Enter. Scroll inside the note,
 choose another link or use **Back** to retrace a preview. Escape, **Close**
 and a tap outside the panel return to your page. Previewing a note pauses

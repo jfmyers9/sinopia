@@ -519,7 +519,7 @@ function openBook(book, filename, { title = '', file = null, sample = false, sel
     return false;
   }
   if (previous instanceof EpubBook) previous.free();
-  $('references').hidden = $('contents').hidden = !epub;
+  $('notes').hidden = $('contents').hidden = !epub;
   $('jump-back').hidden = $('jump-forward').hidden = true;
   importPosition.hidden = exportPosition.hidden = !epub;
   progress.setAttribute('aria-label', epub ? 'Go to page in chapter' : 'Go to page');
