@@ -1,8 +1,13 @@
 //! Private copies owned by Sinopia's Settings. Each active or disabled
 //! resource is one complete directory. A single rename publishes a set.
+mod maintenance;
 #[cfg(test)]
 mod tests;
 mod validate;
+
+#[cfg(target_os = "macos")]
+pub use maintenance::Menu;
+pub use maintenance::{menu, remove, replace};
 
 use std::{
     fs::{self, File},
@@ -36,6 +41,10 @@ impl Kind {
     }
 
     fn check_capacity(self, entries: &[Item], additional: Option<u64>) -> io::Result<()> {
+        self.capacity(entries, additional, true)
+    }
+
+    fn capacity(self, entries: &[Item], additional: Option<u64>, active: bool) -> io::Result<()> {
         let (count, total) = match self {
             Self::Font => (32, 256 << 20),
             Self::Dictionary => (8, 512 << 20),
@@ -44,7 +53,12 @@ impl Kind {
             && (entries.len() >= 2 * count
                 || entries.iter().map(|i| i.bytes).sum::<u64>() + bytes > total)
         {
-            return Err(Error::other("Sinopia's local resource storage is full."));
+            return Err(Error::other(
+                "Storage is full. Remove an installed copy, including disabled items, to free space.",
+            ));
+        }
+        if !active {
+            return Ok(());
         }
         let configured = if self == Self::Dictionary {
             crate::progress::configured_dictionaries().len()
@@ -166,6 +180,7 @@ fn inventory(root: &Path, kind: Kind) -> io::Result<Vec<Item>> {
     Ok(entries)
 }
 
+#[cfg(test)]
 pub fn list(root: &Path, kind: Kind) -> io::Result<Vec<String>> {
     Ok(inventory(root, kind)?
         .into_iter()
@@ -174,6 +189,7 @@ pub fn list(root: &Path, kind: Kind) -> io::Result<Vec<String>> {
         .collect())
 }
 
+#[cfg(test)]
 pub fn disabled(root: &Path, kind: Kind) -> io::Result<Vec<String>> {
     Ok(inventory(root, kind)?
         .into_iter()
@@ -216,16 +232,7 @@ fn publish(from: &Path, to: &Path, lock: &File) -> io::Result<()> {
     Ok(())
 }
 
-pub fn install(root: &Path, kind: Kind, source: &Path) -> io::Result<String> {
-    let Some(name) = source
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| valid(s))
-    else {
-        return Err(Error::other(
-            "Use a visible filename with a name of up to 96 UTF-8 bytes.",
-        ));
-    };
+fn extension(kind: Kind, source: &Path) -> io::Result<String> {
     let ext = source
         .extension()
         .unwrap_or_default()
@@ -242,6 +249,20 @@ pub fn install(root: &Path, kind: Kind, source: &Path) -> io::Result<String> {
         }
         _ => {}
     }
+    Ok(ext)
+}
+
+pub fn install(root: &Path, kind: Kind, source: &Path) -> io::Result<String> {
+    let Some(name) = source
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| valid(s))
+    else {
+        return Err(Error::other(
+            "Use a visible filename with a name of up to 96 UTF-8 bytes.",
+        ));
+    };
+    let ext = extension(kind, source)?;
     let dir = directory(root, kind, true)?;
     let lock = lock(&dir)?;
     let entries = inventory(root, kind)?;
@@ -256,9 +277,23 @@ pub fn install(root: &Path, kind: Kind, source: &Path) -> io::Result<String> {
         return Err(Error::other("A disabled copy already uses this name."));
     }
     kind.check_capacity(&entries, Some(0))?;
+    let stage = stage(&dir, kind, source, name, &ext, &entries, true)?;
+    publish(stage.path(), &dir.join(format!("{name}.on")), &lock)?;
+    Ok(name.to_owned())
+}
+
+fn stage(
+    dir: &Path,
+    kind: Kind,
+    source: &Path,
+    name: &str,
+    ext: &str,
+    entries: &[Item],
+    active: bool,
+) -> io::Result<tempfile::TempDir> {
     let stage = tempfile::Builder::new()
         .prefix(".install-")
-        .tempdir_in(&dir)?;
+        .tempdir_in(dir)?;
     let target = stage.path().join(format!("{name}.{ext}"));
     match kind {
         Kind::Font => validate::copy(source, &target, FONT_BYTES)?,
@@ -275,12 +310,11 @@ pub fn install(root: &Path, kind: Kind, source: &Path) -> io::Result<String> {
         }
     }
     let item = inspect(kind, stage.path(), name, true)?;
-    kind.check_capacity(&entries, Some(item.bytes))?;
+    kind.capacity(entries, Some(item.bytes), active)?;
     validate::check(kind, &item.path)?;
     #[cfg(unix)]
     File::open(stage.path())?.sync_all()?;
-    publish(stage.path(), &dir.join(format!("{name}.on")), &lock)?;
-    Ok(item.name)
+    Ok(stage)
 }
 
 fn set(root: &Path, kind: Kind, name: &str, enabled: bool) -> io::Result<()> {

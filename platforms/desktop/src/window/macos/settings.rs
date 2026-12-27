@@ -3,13 +3,13 @@
 use super::{Mac, WindowView};
 use crate::{
     launcher::resume,
-    resources::{self, Kind},
+    resources::{self, Kind, Menu},
     typography::settings_dir,
 };
 use std::{io, path::Path, thread};
 
 pub(super) struct Snapshot {
-    lists: Vec<(Kind, Vec<String>, Vec<String>)>,
+    lists: Vec<(Kind, Menu)>,
     message: String,
 }
 
@@ -24,6 +24,29 @@ fn change(root: &Path, kind: Kind, op: &str, value: &str) -> io::Result<String> 
         "enable" => {
             resources::enable(root, kind, value)?;
             Ok(format!("Enabled {value}. {HELP}"))
+        }
+        "replace" | "remove" => {
+            // Names cannot contain controls. The picker path is the final
+            // field so a newline in a parent directory is preserved.
+            let mut fields = value.splitn(3, '\n');
+            let name = fields.next().unwrap_or_default();
+            let token = fields.next().ok_or(io::ErrorKind::InvalidInput)?;
+            let result = match (op, fields.next()) {
+                ("replace", Some(source)) => {
+                    resources::replace(root, kind, name, token, Path::new(source))?;
+                    "Replaced"
+                }
+                ("remove", None) => {
+                    resources::remove(root, kind, name, token)?;
+                    "Removed"
+                }
+                _ => return Err(io::ErrorKind::InvalidInput.into()),
+            };
+            let hint = match kind {
+                Kind::Font => "Quit and reopen Sinopia to refresh loaded fonts.",
+                Kind::Dictionary => "The change applies the next time you open lookup.",
+            };
+            Ok(format!("{result} {name}. {hint}"))
         }
         "disable" => {
             resources::disable(root, kind, value)?;
@@ -44,11 +67,7 @@ fn snapshot(root: &Path, request: Option<(Kind, &str, &str)>) -> io::Result<Snap
     };
     let mut lists = Vec::new();
     for kind in [Kind::Font, Kind::Dictionary] {
-        lists.push((
-            kind,
-            resources::list(root, kind)?,
-            resources::disabled(root, kind)?,
-        ));
+        lists.push((kind, resources::menu(root, kind)?));
     }
     Ok(Snapshot { lists, message })
 }
@@ -94,7 +113,10 @@ impl Mac {
         }
         let request = match action.split_once('-') {
             Some(("settings", "open")) => None,
-            Some((op @ ("enable" | "disable" | "install"), name @ ("font" | "dictionary"))) => {
+            Some((
+                op @ ("enable" | "disable" | "install" | "replace" | "remove"),
+                name @ ("font" | "dictionary"),
+            )) => {
                 let kind = if name == "font" {
                     Kind::Font
                 } else {
@@ -135,9 +157,13 @@ impl Mac {
         if self.settings_task.as_ref().is_some_and(|t| t.is_finished()) {
             match self.settings_task.take().unwrap().join() {
                 Ok(snapshot) => {
-                    for (kind, on, off) in snapshot.lists {
-                        self.native
-                            .resource_list(kind == Kind::Dictionary, &on, &off);
+                    for (kind, menu) in snapshot.lists {
+                        self.native.resource_list(
+                            kind == Kind::Dictionary,
+                            &menu.enabled,
+                            &menu.disabled,
+                            &menu.tokens,
+                        );
                     }
                     self.settings_ready(&snapshot.message);
                 }
@@ -159,13 +185,29 @@ mod tests {
         let installed =
             snapshot(dir, Some((Kind::Font, "install", font.to_str().unwrap()))).unwrap();
         assert!(installed.message.starts_with("Installed Sail."));
-        assert_eq!(installed.lists[0].1, ["Sail"]);
-        assert!(installed.lists[1].1.is_empty());
+        assert_eq!(installed.lists[0].1.enabled, ["Sail"]);
+        assert!(installed.lists[1].1.enabled.is_empty());
         let off = snapshot(dir, Some((Kind::Font, "disable", "Sail"))).unwrap();
-        assert!(off.lists[0].1.is_empty());
-        assert_eq!(off.lists[0].2, ["Sail"]);
+        assert!(off.lists[0].1.enabled.is_empty());
+        assert_eq!(off.lists[0].1.disabled, ["Sail"]);
         let on = snapshot(dir, Some((Kind::Font, "enable", "Sail"))).unwrap();
-        assert_eq!(on.lists, installed.lists);
+        assert_eq!(on.lists[0].1.enabled, installed.lists[0].1.enabled);
+        let request = format!("Sail\n{}", on.lists[0].1.tokens[0]);
+        let source = dir.join("New\nedition").join("Revised.ttf");
+        std::fs::create_dir(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, crate::DEFAULT_FONT).unwrap();
+        let payload = format!("{request}\n{}", source.display());
+        let changed = snapshot(dir, Some((Kind::Font, "replace", &payload))).unwrap();
+        assert!(changed.message.starts_with("Replaced Sail."));
+        assert_eq!(changed.lists[0].1.enabled, ["Sail"]);
+        assert!(source.is_file());
+        let stale = snapshot(dir, Some((Kind::Font, "remove", &request))).unwrap();
+        assert_eq!(stale.lists[0].1.enabled, ["Sail"]);
+        let request = format!("Sail\n{}", changed.lists[0].1.tokens[0]);
+        let removed = snapshot(dir, Some((Kind::Font, "remove", &request))).unwrap();
+        assert!(removed.message.starts_with("Removed Sail."));
+        assert!(removed.lists[0].1.enabled.is_empty());
+        assert!(font.is_file());
     }
 
     #[test]
@@ -177,7 +219,7 @@ mod tests {
         assert!(
             s.lists
                 .iter()
-                .all(|(_, on, off)| on.is_empty() && off.is_empty())
+                .all(|(_, menu)| menu.enabled.is_empty() && menu.disabled.is_empty())
         );
     }
 }
