@@ -476,7 +476,10 @@ impl Handoff {
             return Err(Failure::Unavailable);
         }
         let (initial, status) = match session.activate() {
-            Ok(Some(at)) => (at, Status::Restored),
+            Ok(Some(at)) => {
+                view.confirm_restore();
+                (at, Status::Restored)
+            }
             Ok(None) => (open.anchor, Status::Ready),
             Err(error) => {
                 if target.is_some() && !view.restore_position(open.book, open.anchor) {

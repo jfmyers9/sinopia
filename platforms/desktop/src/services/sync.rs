@@ -15,7 +15,7 @@ use sinopia_kosync::{
     Service, TransportError,
 };
 use sinopia_reader::sync::manual::{Choice, Request as ManualRequest, Review, Status, Upload};
-use sinopia_storage::{FileProgressStore, record};
+use sinopia_storage::FileProgressStore;
 use std::{
     cell::RefCell,
     fs::{self, File},
@@ -452,20 +452,18 @@ impl ProgressStore for CheckedProgressStore<'_> {
         }
         if self.undoing && !self.snapshot.had_prior_save {
             // Restoring an unopened book back to no saved file leaves no stray record.
-            let file = self
+            let expected = self
                 .snapshot
-                .progress_dirs
-                .current
-                .join(format!("{book}.position"));
-            match fs::remove_file(&file) {
-                Ok(()) => return Ok(()),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-                Err(error) => return Err(error),
-            }
+                .expected_saved
+                .ok_or(io::ErrorKind::InvalidData)?;
+            return FileProgressStore::new(&self.snapshot.progress_dirs.current)
+                .remove_if_unchanged(book, expected);
         }
-        // Validate encoding before writing to Desktop's progress store.
-        let _ = record::encode(position);
-        FileProgressStore::new(&self.snapshot.progress_dirs.current).save(book, position)
+        self.snapshot.progress_dirs.open_store().save_if_unchanged(
+            book,
+            self.snapshot.expected_saved,
+            position,
+        )
     }
 }
 

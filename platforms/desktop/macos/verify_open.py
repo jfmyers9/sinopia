@@ -33,14 +33,18 @@ static NSMenuItem *control(NSString *action, BOOL enabled) {
 static void checkReaderControls(void) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 720)
         styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-    const char *idle = "Paper Medium true true false false false false false ";
-    const char *selected = "Paper Medium true true true true true false true Will_sync_on_close";
+    const char *idle = "Paper Medium true true false false false false false  false";
+    const char *selected = "Paper Medium true true true true true false true Will_sync_on_close false";
     sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
     if (!window.toolbar || ![control(@"search", YES).keyEquivalent isEqual:@"f"]) abort();
     control(@"grid", NO);
     control(@"details", NO);
     control(@"copy", NO);
     control(@"bookmark", YES);
+    control(@"retry", NO);
+    sinopia_update("book-epub", "Paper Medium true true false false false false false  true",
+                   "Position unsaved", 65535, 0xffffff, 0);
+    if (![control(@"retry", YES).keyEquivalent isEqual:@"s"]) abort();
     control(@"goback", NO);
     control(@"advanced", YES);
     sinopia_update("book-epub", selected, "Text selected", 500, 0xffffff, 0);
@@ -63,6 +67,7 @@ static void checkReaderControls(void) {
     if (@available(macOS 11, *)) {
         if (window.subtitle.length) abort();
     }
+    control(@"retry", NO);
     control(@"grid", YES);
     control(@"list", YES);
     control(@"collections", YES);

@@ -7,7 +7,7 @@ mod collections;
 mod marks;
 mod overview;
 pub mod reader;
-mod reading;
+pub(crate) mod reading;
 mod recent;
 mod render;
 pub(crate) mod search;
@@ -347,8 +347,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             }
             ServiceEffect::Restored { book, position } => {
                 self.shelf.cache.clear();
-                if let Some(view) = &mut self.reader {
-                    view.restore_position(book, position);
+                if let Some(view) = &mut self.reader
+                    && view.restore_position(book, position)
+                {
+                    view.confirm_restore();
                 }
                 Change::Redraw
             }
@@ -603,12 +605,12 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn pending_work(&self) -> bool {
-        if self.shelf.exchange.busy() {
-            return true;
-        }
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
             return panel.pending_work();
+        }
+        if self.reader.as_ref().is_some_and(|v| v.pending_work()) || self.shelf.exchange.busy() {
+            return true;
         }
         if self.shelf.enabled
             && self.shelf.cache.busy()
@@ -744,6 +746,17 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         }
     }
 
+    fn prepare_leave(&mut self, why: crate::window::Departure) -> bool {
+        self.reader.as_mut().is_none_or(|v| v.prepare_leave(why))
+    }
+    fn take_departure(&mut self) -> Option<crate::window::Departure> {
+        self.reader.as_mut()?.take_departure()
+    }
+    fn cancel_leave(&mut self) {
+        if let Some(v) = &mut self.reader {
+            v.cancel_leave();
+        }
+    }
     fn reader_tools(&self) -> crate::window::ReaderTools {
         #[cfg(feature = "networking")]
         if self.services.is_some() {
@@ -812,6 +825,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         if let Some(view) = &mut self.reader {
             return match key {
                 #[cfg(feature = "networking")]
+                Shortcut::Opds | Shortcut::Sync if view.reader_tools().unsaved => {
+                    view.shortcut(Shortcut::Rescan, frame)
+                }
+                #[cfg(feature = "networking")]
                 Shortcut::Opds if !view.menu_open() => {
                     let ctx = self.services_context();
                     let panel = ServicesPanel::open_opds(ctx, &self.services_config);
@@ -824,6 +841,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                     self.open_services_panel(panel)
                 }
                 Shortcut::Reader(_)
+                | Shortcut::Rescan
                 | Shortcut::Search
                 | Shortcut::Filter
                 | Shortcut::Statistics
@@ -1049,6 +1067,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         Change::Redraw
     }
     fn open_path(&mut self, path: PathBuf, frame: &Frame) -> Change {
+        if !self.prepare_leave(crate::window::Departure::Open(path.clone())) {
+            return Change::Opened;
+        }
         if path.is_dir() {
             return self.switch_folder(path);
         }

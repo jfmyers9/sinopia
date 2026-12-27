@@ -5,7 +5,7 @@ use crate::{
     Result,
     progress::{self, ReadingView},
 };
-use sinopia_core::{EpubLimits, Frame, ProgressStore, Publication, TextReader};
+use sinopia_core::{EpubLimits, Frame, Publication, TextReader};
 use sinopia_storage::{FileCache, FileReader};
 use std::{fmt::Display, fs, path::Path};
 
@@ -16,7 +16,7 @@ pub struct Options<'a> {
 
 impl<'a> Options<'a> {
     #[cfg(test)]
-    pub fn open<S: ProgressStore<Error: Display> + 'a>(
+    pub fn open<S: progress::DesktopStore<Error: Display> + 'a>(
         &self,
         path: &Path,
         frame: &Frame,
@@ -27,7 +27,7 @@ impl<'a> Options<'a> {
         self.open_scaled(path, frame, 100, store, cache, statistics)
     }
 
-    pub fn open_scaled<S: ProgressStore<Error: Display> + 'a>(
+    pub fn open_scaled<S: progress::DesktopStore<Error: Display> + 'a>(
         &self,
         path: &Path,
         frame: &Frame,
@@ -63,7 +63,8 @@ impl<'a> Options<'a> {
         let id = reader.book_id();
         let screen = self.typography.screen_scaled(reader, scale_percent);
         let view = ReadingView::new(screen, store, false, resume, statistics)?
-            .with_typography(self.typography);
+            .with_typography(self.typography)
+            .with_progress_path(path);
         Ok((id, Box::new(view)))
     }
 }

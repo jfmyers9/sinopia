@@ -115,7 +115,8 @@ fn automatic_switching_is_opt_in_guarded_and_recovers_offline_turns() {
                 while app.advance() {}
                 app.command(Select, &frame);
                 assert_eq!(app.sync_status(), None);
-                assert!(!app.pending_work());
+                // A local percentage scan may run even with sync off.
+                assert!(!app.handoff().unwrap().pending());
                 app.command(Back, &frame);
                 app.services_config_mut().set_automatic_sync(true).unwrap();
                 app.command(Select, &frame);

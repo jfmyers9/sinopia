@@ -155,6 +155,7 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"copy"] || [key isEqual:@"highlight"]) return reading && [self.options[4] boolValue];
     if ([key isEqual:@"goback"]) return reading && [self.options[6] boolValue];
     if ([key isEqual:@"goforward"]) return reading && [self.options[7] boolValue];
+    if ([key isEqual:@"retry"]) return reading && [self.options[10] boolValue];
     if ([@[@"bookmark", @"marks", @"selecttext", @"advanced"] containsObject:key]) return reading;
     if ([key isEqual:@"contents"]) return [self.context hasPrefix:@"book-epub"];
     if ([@[@"previous", @"next", @"type", @"lookup", @"larger", @"smaller", @"reset"] containsObject:key])
@@ -210,6 +211,7 @@ static NSColor *rgb(uint32_t color) {
     [self add:file title:@"Open Book…" key:@"o" action:@"open"];
     [self add:file title:@"Open Library Folder…" key:@"O" action:@"folder"];
     [file addItem:NSMenuItem.separatorItem];
+    [self add:file title:@"Retry Saving Position" key:@"s" action:@"retry"];
     [self add:file title:@"Rescan Library" key:@"r" action:@"rescan"];
     if (self.network) {
         [file addItem:NSMenuItem.separatorItem];
@@ -494,7 +496,7 @@ void sinopia_update(const char *context, const char *options, const char *detail
         app.welcome.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
     }
     NSArray *values = [@(options) componentsSeparatedByString:@" "];
-    if (values.count != 10) return;
+    if (values.count != 11) return;
     if (![app.options[9] isEqual:values[9]]) {
         NSString *status = [values[9] stringByReplacingOccurrencesOfString:@"_" withString:@" "];
         if (@available(macOS 11, *)) app.window.subtitle = status;
@@ -530,11 +532,12 @@ void sinopia_update(const char *context, const char *options, const char *detail
         (selected ? app.selectedDetail : app.normalDetail).active = YES;
     }
     app.selectionActions.hidden = !selected;
-    app.progress.hidden = app.percent.hidden = selected;
+    app.percent.hidden = selected;
+    app.progress.hidden = selected || progress > 1000;
     app.detail.stringValue = @(detail);
     app.detail.toolTip = app.detail.stringValue;
-    app.progress.doubleValue = progress;
-    app.percent.stringValue = [NSString stringWithFormat:@"%d%%", progress / 10];
+    app.progress.doubleValue = progress > 1000 ? 0 : progress;
+    app.percent.stringValue = progress > 1000 ? @"—" : [NSString stringWithFormat:@"%d%%", progress / 10];
     app.percent.toolTip = @"Estimated book progress";
     app.footer.layer.backgroundColor = rgb(paper).CGColor;
     app.detail.textColor = [rgb(ink) colorWithAlphaComponent:0.75];

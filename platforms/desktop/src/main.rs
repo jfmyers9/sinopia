@@ -501,7 +501,8 @@ fn run() -> Result<()> {
             resume,
             progress::statistics::Statistics::local(),
         )?
-        .with_typography(&typography);
+        .with_typography(&typography)
+        .with_progress_path(&path);
         let options = library::reader::Options {
             typography: &typography,
             limits,

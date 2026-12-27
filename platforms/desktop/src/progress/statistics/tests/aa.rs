@@ -48,6 +48,8 @@ struct Progress {
     writes: Vec<(BookId, ReadingPosition)>,
 }
 
+impl crate::progress::DesktopStore for Progress {}
+
 impl ProgressStore for Progress {
     type Error = io::Error;
 

@@ -114,8 +114,8 @@ pub(super) fn exact(passage: Option<&Passage>) -> Result<&Passage, Failure> {
         .ok_or(Conflict)
 }
 
-// LocalProgress deliberately tolerates invalid saves. Automatic restores
-// must never interpret those, legacy records or a linked file as a fresh book.
+// Automatic restores also require a canonical EPUB encoding and reject
+// a leftover FAT backup or staging file when the main record is missing.
 fn canonical(dirs: &ProgressDirs, book: BookId) -> Result<Option<(ReadingPosition, u64)>, Failure> {
     for root in std::iter::once(&dirs.current).chain(dirs.previous.iter()) {
         let path = root.join(format!("{book}.position"));
@@ -353,7 +353,12 @@ impl Session {
         let target = match self.action {
             Automatic::Restore(target) => {
                 let mut store = s.progress_dirs.open_store();
-                store.save(s.book, target).map_err(|_| Unavailable)?;
+                store
+                    .save_if_unchanged(s.book, expected, target)
+                    .map_err(|error| match error.kind() {
+                        std::io::ErrorKind::AlreadyExists => Conflict,
+                        _ => Unavailable,
+                    })?;
                 if store.load(s.book).map_err(|_| Unavailable)? != Some(target) {
                     return Err(Conflict);
                 }
