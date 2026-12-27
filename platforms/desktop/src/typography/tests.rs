@@ -844,3 +844,48 @@ fn pointer_targets_match_visible_advanced_rows_at_both_scales() {
         assert!(book.reader().layout_options().bold);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_fallback_renders_distinct_cjk_and_shaped_rtl_without_moving_the_page() {
+    use sinopia_core::View;
+    let mut frame = Frame::new(800, 480, 384000).unwrap();
+    let fixture = Fixture::new();
+    let types = fixture.load(&frame, Overrides::default());
+    let (font, style) = types.layout();
+    let mut paint = |text: &str, native: bool| {
+        let mut reader = TextReader::new(text, font, &frame, style).unwrap();
+        let original = reader.page_range();
+        if native {
+            reader = types.configure(reader).unwrap();
+        }
+        reader.render(&mut frame);
+        assert_eq!(reader.page_range(), original);
+        frame.pixels().to_vec()
+    };
+    let water = paint("Water 水", true);
+    assert!(water != paint("Water 山", true));
+    assert!(water != paint("Water 水", false));
+    assert!(paint("Αθήνα and café", true) == paint("Αθήνα and café", false));
+    for script in ["العربية", "हिन्दी", "日本語"] {
+        let raster = paint(script, true);
+        assert!(raster.iter().filter(|&&v| v < 160).count() > 20);
+        assert!(raster != paint(script, false));
+    }
+
+    let label = "At אבג";
+    let reader = types
+        .configure(TextReader::new(label, font, &frame, style).unwrap())
+        .unwrap();
+    let mut boxes = Vec::new();
+    for byte in [3, 5, 7] {
+        reader.highlight_rects(byte..byte + 2, |x, y| {
+            assert!(x.start < x.end);
+            let col = (x.start + x.end) / 2;
+            assert_eq!(reader.page_byte_at(col as u16, y.start as u16), Some(byte));
+            boxes.push(col);
+        });
+    }
+    assert_eq!(boxes.len(), 3);
+    assert!(boxes.windows(2).all(|pair| pair[0] > pair[1]), "{boxes:?}");
+}
