@@ -269,3 +269,204 @@ fn a_damaged_late_chapter_fails_even_when_the_spine_identity_matches() {
     assert_eq!(plan.counts().rejected, 1);
     assert_eq!(plan.counts().added, 0);
 }
+
+impl Fixture {
+    fn preview(
+        &self,
+        sources: &Sources,
+        import: bool,
+        selected: Option<&Path>,
+    ) -> io::Result<Plan> {
+        Plan::preview_sources(
+            self.desktop.path(),
+            sources,
+            &self.state,
+            self.kindle,
+            import,
+            selected.map(|p| (p, self.id)),
+            &RUN,
+        )
+    }
+}
+
+#[test]
+fn both_readers_use_the_full_shelf_for_selected_bulk_and_receive() {
+    for kindle in [false, true] {
+        for (watched, recursive) in [(false, true), (true, false), (true, true)] {
+            let f = Fixture::new(kindle);
+            let extra = tempfile::tempdir().unwrap();
+            let root = if watched {
+                extra.path()
+            } else {
+                f.desktop.path()
+            };
+            let dir = if recursive {
+                root.join("Series").join("Volume 1")
+            } else {
+                root.to_owned()
+            };
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("The Tide Clock.EPUB");
+            fs::rename(f.source(), &path).unwrap();
+            let sources = Sources {
+                recursive,
+                folders: if watched {
+                    vec![root.to_owned()]
+                } else {
+                    vec![]
+                },
+            };
+            assert!(f.preview(&Sources::default(), false, Some(&path)).is_err());
+            let selected = f.preview(&sources, false, Some(&path)).unwrap();
+            let all = f.preview(&sources, false, None).unwrap();
+            assert_eq!(selected.counts().added, 1);
+            assert_eq!(all.counts(), selected.counts());
+            let target = f.target(selected.destination());
+            assert_eq!(selected.apply(&RUN).unwrap().added, 1);
+            assert_eq!(fs::read(&target).unwrap(), EPUB);
+            assert_eq!(all.apply(&RUN).unwrap().unchanged, 1);
+            assert_eq!(
+                f.preview(&sources, true, None).unwrap().counts().unchanged,
+                1
+            );
+
+            // A copy arriving in any configured subtree while reviewing
+            // an import must preclude a duplicate in the main library.
+            fs::remove_file(&path).unwrap();
+            let get = f.preview(&sources, true, None).unwrap();
+            assert_eq!(get.counts().added, 1);
+            assert_eq!(get.destination(), f.desktop.path().canonicalize().unwrap());
+            let late = if recursive {
+                root.join("Other")
+            } else {
+                root.to_owned()
+            };
+            fs::create_dir_all(&late).unwrap();
+            let late = late.join("new arrival.epub");
+            fs::write(&late, EPUB).unwrap();
+            assert_eq!(get.apply(&RUN).unwrap().unchanged, 1);
+            assert!(!f.target(f.desktop.path()).exists());
+            fs::remove_file(&late).unwrap();
+            let incoming = f.preview(&sources, true, None).unwrap();
+            assert_eq!(incoming.apply(&RUN).unwrap().added, 1);
+            assert_eq!(fs::read(f.target(f.desktop.path())).unwrap(), EPUB);
+            assert!(!f.target(extra.path()).exists());
+        }
+    }
+}
+
+#[test]
+fn overlapping_roots_do_not_repeat_titles_and_offline_receives_are_blocked() {
+    let f = Fixture::new(true);
+    let dir = f.desktop.path().join("Series");
+    fs::create_dir(&dir).unwrap();
+    fs::rename(f.source(), dir.join("Story.epub")).unwrap();
+    let mut sources = Sources {
+        recursive: true,
+        folders: vec![dir.clone()],
+    };
+    let all = f.preview(&sources, false, None).unwrap();
+    assert_eq!(
+        all.counts(),
+        Counts {
+            added: 1,
+            ..Default::default()
+        }
+    );
+    assert_eq!(all.apply(&RUN).unwrap().added, 1);
+    sources.folders.push(dir.join("Missing"));
+    let all = f.preview(&sources, false, None).unwrap();
+    assert_eq!(all.counts().unchanged, 1);
+    assert_eq!(all.unavailable_sources(), 1);
+    assert_eq!(
+        f.preview(&sources, true, None).err().unwrap().kind(),
+        ErrorKind::NotConnected
+    );
+    for watched in [
+        f.reader.path().to_owned(),
+        f.state.clone(),
+        all.destination().to_owned(),
+    ] {
+        sources.folders = vec![watched];
+        assert!(f.preview(&sources, false, None).is_err());
+        assert!(f.preview(&sources, true, None).is_err());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nested_selection_rejects_escape_hidden_paths_symlinks_and_replaced_parent() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new(true);
+    let root = f.desktop.path();
+    let dir = root.join("Series");
+    fs::create_dir(&dir).unwrap();
+    let hidden = root.join(".private");
+    fs::create_dir(&hidden).unwrap();
+    fs::write(hidden.join("ignored.epub"), EPUB).unwrap();
+    let nested = dir.join("story.epub");
+    fs::rename(f.source(), &nested).unwrap();
+    symlink(&dir, root.join("alias")).unwrap();
+    let sources = Sources {
+        recursive: true,
+        folders: Vec::new(),
+    };
+    for path in [
+        root.join("alias/story.epub"),
+        root.join("Series/../Series/story.epub"),
+        hidden.join("ignored.epub"),
+    ] {
+        assert!(f.preview(&sources, false, Some(&path)).is_err());
+    }
+    let plan = f.preview(&sources, false, None).unwrap();
+    assert_eq!(
+        plan.counts(),
+        Counts {
+            added: 1,
+            ..Default::default()
+        }
+    );
+    let target = f.target(plan.destination());
+    let selected = f.preview(&sources, false, Some(&nested)).unwrap();
+    fs::rename(&dir, root.join("moved")).unwrap();
+    fs::create_dir(&dir).unwrap();
+    fs::write(nested, EPUB).unwrap();
+    assert!(selected.apply(&RUN).is_err());
+    assert!(plan.apply(&RUN).is_err());
+    assert!(!target.exists());
+}
+
+#[test]
+fn recursive_scan_checks_cancellation_between_entries_and_caps_discovered_books() {
+    let f = Fixture::new(false);
+    let stop = AtomicBool::new(false);
+    let seed = RandomState::new();
+    let budget = Budget::new(&stop, &seed);
+    let sources = Sources {
+        recursive: true,
+        folders: Vec::new(),
+    };
+    let (scope, _) = Scope::desktop(f.desktop.path(), &sources, false, &budget).unwrap();
+    assert_eq!(
+        scope
+            .scan(&budget, |_, _| stop.store(true, Ordering::Relaxed))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Interrupted
+    );
+    stop.store(false, Ordering::Relaxed);
+    let nested = f.desktop.path().join("many");
+    fs::create_dir(&nested).unwrap();
+    for index in 0..MAX_BOOKS {
+        fs::write(nested.join(format!("{index}.epub")), []).unwrap();
+    }
+    // Measure enumeration only. Excludes fixture construction, OS file
+    // caches, caller stack and the independent EPUB decoder budget.
+    let usage = allocation_counter::measure(|| {
+        assert_eq!(
+            scope.scan(&budget, |_, _| {}).unwrap_err().kind(),
+            ErrorKind::FileTooLarge
+        );
+    });
+    assert!(usage.bytes_max < 128 * 1024, "{usage:?}");
+}
