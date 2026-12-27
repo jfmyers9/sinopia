@@ -305,21 +305,36 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Bro
             path.extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
                 .then(|| SyncCandidate {
+                    expected_id: Some(*id),
                     path: path.clone(),
                     title: title.clone(),
                     has_save: has_save(Some(*id)),
                 })
         });
-        let library_epubs = self
-            .catalog
-            .epub_books()
-            .into_iter()
-            .map(|(path, title, id)| SyncCandidate {
-                path,
-                title,
-                has_save: has_save(id),
-            })
-            .collect();
+        // Grouped copies share a local save. Check it only once per title,
+        // and skip the shelf altogether when reviewing an open EPUB.
+        let mut last = None;
+        let library_epubs = if active_book.is_some() {
+            Vec::new()
+        } else {
+            self.catalog
+                .epub_books()
+                .into_iter()
+                .map(|(path, title, id)| {
+                    let saved = match last {
+                        Some((previous, saved)) if previous == id => saved,
+                        _ => has_save(id),
+                    };
+                    last = Some((id, saved));
+                    SyncCandidate {
+                        expected_id: id,
+                        path,
+                        title,
+                        has_save: saved,
+                    }
+                })
+                .collect()
+        };
         ServiceContext {
             library_dir: Some(self.catalog.root().to_path_buf()),
             active_book,
@@ -494,39 +509,57 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Bro
         self.catalog.message = Some(CANNOT_OPEN.into());
     }
 
+    #[cfg(feature = "networking")]
+    pub(in crate::library) fn review_copy(&mut self, path: &Path, id: BookId) -> Change {
+        self.review_candidates(Some((path, id)))
+    }
+
+    #[cfg(feature = "networking")]
+    fn review_candidates(&mut self, chosen: Option<(&Path, BookId)>) -> Change {
+        let book = match chosen {
+            Some((_, id)) => self.catalog.books().iter().find(|b| b.id == Some(id)),
+            None => self.catalog.selected(),
+        };
+        let Some(book) = book.filter(|book| book.availability == Availability::Available) else {
+            self.catalog.message = Some("Book changed. Rescan the library.".into());
+            return Change::Closed;
+        };
+        let has_save = book
+            .id
+            .zip(self.progress_dirs.as_ref())
+            .is_some_and(|(id, dirs)| dirs.has_saved_book(id));
+        let copies: Vec<_> = catalog::epub_copies(book)
+            .filter(|(path, _)| chosen.is_none_or(|(p, _)| p == *path))
+            .map(|(path, title)| SyncCandidate {
+                expected_id: book.id,
+                path: path.clone(),
+                title,
+                has_save,
+            })
+            .collect();
+        let ctx = ServiceContext {
+            library_dir: Some(self.catalog.root().to_owned()),
+            library_epubs: copies,
+            progress_dirs: self.progress_dirs.clone(),
+            active_book: None,
+        };
+        let panel = match ctx.library_epubs.as_slice() {
+            [] => {
+                self.catalog.message = Some("Copy changed. Rescan the library.".into());
+                return Change::Closed;
+            }
+            [one] => ServicesPanel::open_sync_for(one.clone(), ctx, &self.services_config),
+            _ => ServicesPanel::choose_sync_copy(ctx, &self.services_config),
+        };
+        self.open_services_panel(panel)
+    }
+
     fn choose_action(&mut self, index: usize, frame: &Frame) -> Change {
         let mut menu = self.actions.take().unwrap();
         match menu.rows.swap_remove(index).1 {
             Action::Shortcut(key) => self.shortcut(key, frame),
             #[cfg(feature = "networking")]
-            Action::SyncProgress => {
-                let Some(book) = self.catalog.selected() else {
-                    return Change::Closed;
-                };
-                let Some(path) = book
-                    .locations
-                    .iter()
-                    .find(|p| {
-                        p.extension()
-                            .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
-                    })
-                    .cloned()
-                else {
-                    return Change::Closed;
-                };
-                let has_save = book
-                    .id
-                    .zip(self.progress_dirs.as_ref())
-                    .is_some_and(|(id, dirs)| dirs.has_saved_book(id));
-                let target = SyncCandidate {
-                    path,
-                    title: book.title.clone(),
-                    has_save,
-                };
-                let ctx = self.services_context();
-                let panel = ServicesPanel::open_sync_for(target, ctx, &self.services_config);
-                self.open_services_panel(panel)
-            }
+            Action::SyncProgress => self.review_candidates(None),
             Action::SwitchFolder => match (self.pick_folder)() {
                 Picked::Path(dir) => self.switch_folder(dir),
                 Picked::Cancelled => {

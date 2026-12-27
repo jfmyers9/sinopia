@@ -928,6 +928,7 @@ fn sync_settings_open_offline_and_show_status_even_for_a_new_book() {
     config.set_sync("https://sync.example.org".into(), Service::KoSync, false);
     config.sync_auth = Some(("reader".into(), "secret".into()));
     let book = SyncCandidate {
+        expected_id: None,
         path: "tide.epub".into(),
         title: "The Tide Clock".into(),
         has_save: false,
@@ -1061,6 +1062,7 @@ fn server_menu_and_failed_changes_keep_the_sync_settings_reachable() {
     let mut panel = ServicesPanel::open_sync(
         HostContext {
             active_book: Some(SyncCandidate {
+                expected_id: None,
                 path: "test.epub".into(),
                 title: "Test".into(),
                 has_save: false,
@@ -1213,6 +1215,7 @@ fn koreader_sync_works_end_to_end_for_both_standard_kosync_and_bookorbit() {
                     config.sync_auth = Some(("reader".into(), "syncpass".into()));
                     let mut panel = ServicesPanel::open_sync_for(
                         SyncCandidate {
+                            expected_id: None,
                             path: epub_path.clone(),
                             title: "The Tide Clock".into(),
                             has_save: false,
@@ -1356,6 +1359,7 @@ fn koreader_sync_works_end_to_end_for_both_standard_kosync_and_bookorbit() {
                     config.sync_auth = Some(("reader".into(), "syncpass".into()));
                     let mut panel = ServicesPanel::open_sync_for(
                         SyncCandidate {
+                            expected_id: None,
                             path: epub_path.clone(),
                             title: "The Tide Clock".into(),
                             has_save: true,
@@ -1395,6 +1399,7 @@ fn koreader_sync_works_end_to_end_for_both_standard_kosync_and_bookorbit() {
                     config.sync_auth = Some(("reader".into(), "syncpass".into()));
                     let mut panel = ServicesPanel::open_sync_for(
                         SyncCandidate {
+                            expected_id: None,
                             path: epub_path.clone(),
                             title: "The Tide Clock".into(),
                             has_save: true,

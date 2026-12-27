@@ -186,6 +186,7 @@ mod tests {
         let mut panel = ServicesPanel::open_sync(HostContext::default(), &config);
         let books = (0..10000)
             .map(|index| SyncCandidate {
+                expected_id: None,
                 path: "fixture.epub".into(),
                 title: format!("Book {index}"),
                 has_save: false,
