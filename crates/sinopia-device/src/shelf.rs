@@ -158,16 +158,25 @@ impl<const N: usize> ShelfActions<N> {
     }
 
     pub fn sync_info(&self, id: sinopia_core::BookId) -> Vec<String> {
+        if self.root.as_os_str().is_empty() {
+            return vec!["No storage".into()];
+        }
         sync::lines(&self.root, id, self.fat_progress)
     }
 
     pub fn statistics(&self, id: sinopia_core::BookId) -> Vec<String> {
+        if self.root.as_os_str().is_empty() {
+            return vec!["No storage".into()];
+        }
         details::lines(&self.root, id)
     }
 
     /// Refresh the selected book before changing a single flag. On failure
     /// leave the last presented state intact, including all visible copies.
     pub fn toggle(&mut self, shelf: &EpubShelf<N>, flag: Flag) -> Result<(), &'static str> {
+        if self.root.as_os_str().is_empty() {
+            return Err("No storage");
+        }
         let id = shelf.selected().and_then(|b| b.id).ok_or("No book ID")?;
         let mut flags = marks::load(&self.root, id).map_err(|_| "Read failed")?;
         match flag {

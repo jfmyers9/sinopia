@@ -162,6 +162,22 @@ mod tests {
     }
 
     #[test]
+    fn direct_actions_need_a_mounted_state_root() {
+        let books = Root::new();
+        fs::write(books.0.join("title.epub"), EPUB).unwrap();
+        let shelf = Shelf::open(&books.0, None).unwrap();
+        let id = shelf.selected().unwrap().id.unwrap();
+        let mut actions = Actions::default();
+        assert_eq!(actions.sync_info(id), ["No storage"]);
+        assert_eq!(actions.statistics(id), ["No storage"]);
+        assert_eq!(
+            actions.toggle(&shelf, crate::shelf::Flag::Favourite),
+            Err("No storage")
+        );
+        assert_eq!(actions.flags(0), None);
+    }
+
+    #[test]
     fn shelf_touches_use_only_visible_actions_and_leave_info_read_only() {
         use sinopia_core::{Frame, touch::Gesture::*};
         let books = Root::new();
