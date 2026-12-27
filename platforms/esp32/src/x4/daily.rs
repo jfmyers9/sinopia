@@ -96,7 +96,7 @@ enum View {
     #[cfg(feature = "catalog")]
     Catalog(Box<catalog::Browser>),
     Menu(menu::Menu),
-    Contents(sinopia_core::toc::TocOverlay),
+    Contents(menu::Contents),
     ChapterUnavailable,
     Setup(Box<connect::Form>),
     Checking(review::Pending),
@@ -445,7 +445,11 @@ impl<'a> Reader<'a> {
                 page.center(270, 29, "Couldn’t open this chapter.")?;
                 page.button(review::screen::Target::Dismiss, "Back", true)?;
             }
-            View::Menu(menu) => menu.draw(&mut overlay.frame)?,
+            View::Menu(menu) => menu.draw_on(
+                &mut overlay.frame,
+                self.app.frame(),
+                self.app.session().reader(),
+            )?,
             View::Setup(form) => form.draw(&mut overlay.frame)?,
             View::Checking(pending) => pending.draw(&mut overlay.frame)?,
             View::Review(menu) => {
@@ -453,7 +457,12 @@ impl<'a> Reader<'a> {
                 return Ok(false);
             }
             View::Result(result) => review::notice(&mut overlay.frame, *result)?,
-            View::Light(settings, battery) => settings.draw(&mut overlay.frame, *battery)?,
+            View::Light(settings, battery) => settings.draw_on(
+                &mut overlay.frame,
+                *battery,
+                (!self.in_settings && self.app.session().displayed().is_some())
+                    .then_some(self.app.frame()),
+            )?,
             View::Warning(title) => draw_list(
                 &mut overlay.frame,
                 UI_FONT,
@@ -1092,7 +1101,6 @@ impl<'a> Reader<'a> {
                         return self.preferences(panel, host, None);
                     }
                     L::Close => return self.close(panel, host),
-                    L::Sleep => return self.sleep(panel, host),
                     L::Light(level, warmth) => {
                         if host.light(level, warmth).is_ok() {
                             self.levels = (level, warmth);
@@ -1111,33 +1119,17 @@ impl<'a> Reader<'a> {
                     Ok(false)
                 };
             }
-            Some((View::Contents(toc), frame)) => {
-                use sinopia_core::{Input as Page, controls::Command, toc::TocAction};
-                let command = match event {
-                    Event::Touch(gesture) => toc.touch_command(frame, gesture),
-                    Event::Button(Button::Page(Page::Next)) => Some(Command::Down),
-                    Event::Button(Button::Page(Page::Previous)) => Some(Command::Up),
-                    Event::Button(Button::Middle) => Some(Command::Select),
-                    Event::Button(Button::HoldMiddle) => Some(Command::Back),
-                    _ => None,
-                };
-                return match command.and_then(|cmd| toc.command(cmd, frame)) {
-                    Some(TocAction::Redraw) => self.redraw(panel),
-                    Some(TocAction::Closed) => self.close(panel, host),
-                    Some(TocAction::Jump(index)) => {
-                        if self
-                            .app
-                            .session
-                            .jump_chapter(&mut self.app.frame, panel, index)
-                            .is_err()
-                        {
-                            return self.show(panel, host, View::ChapterUnavailable);
-                        }
-                        self.app.state = State::Awake;
-                        self.overlay = None;
-                        Ok(false)
+            Some((View::Contents(toc), _)) => {
+                use menu::ChapterAction as C;
+                return match toc.input(event, self.app.session().reader()) {
+                    C::Redraw => self.redraw(panel),
+                    C::Menu => {
+                        let menu = menu::Menu::new(host.reviewer().is_some());
+                        self.show(panel, host, View::Menu(menu))
                     }
-                    _ => Ok(false),
+                    C::Closed => self.close(panel, host),
+                    C::Jump(index) => self.show_chapter(panel, host, index),
+                    C::None => Ok(false),
                 };
             }
             Some((View::Marks(_), _)) => return self.marks_input(panel, host, event),
@@ -1148,12 +1140,13 @@ impl<'a> Reader<'a> {
                     M::Close => return self.close(panel, host),
                     M::Marks => return self.open_marks(panel, host, false),
                     M::Contents => {
-                        let mut toc = sinopia_core::toc::TocOverlay::default();
+                        let mut toc = menu::Contents::default();
                         toc.open(self.app.session().reader());
                         return self.show(panel, host, View::Contents(toc));
                     }
                     M::Sync => return self.account(panel, host, false, true, event),
-                    M::Home => return self.home(panel, host),
+                    M::Stats => return self.statistics(panel, host),
+                    M::Chapter(index) => return self.show_chapter(panel, host, index),
                     M::Light => return self.light_panel(panel, host),
                     M::Sleep => return self.sleep(panel, host),
                     M::Library => Button::HoldMiddle,
@@ -1179,6 +1172,9 @@ impl<'a> Reader<'a> {
             }
         }
         self.app.step(panel, event, &LABELS)?;
+        if self.app.session.take_saved_request() {
+            return self.open_marks(panel, host, false);
+        }
         Ok(false)
     }
 }

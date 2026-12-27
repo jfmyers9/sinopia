@@ -385,7 +385,7 @@ impl Reader<'_> {
                 return self.close(panel, host);
             }
             Action::Contents => {
-                let mut toc = sinopia_core::toc::TocOverlay::default();
+                let mut toc = super::menu::Contents::default();
                 toc.open(session.reader());
                 return self.show(panel, host, View::Contents(toc));
             }
