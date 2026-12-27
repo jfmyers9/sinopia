@@ -308,6 +308,27 @@ class Daily(unittest.TestCase):
         self.assertEqual(int(counts[3], 16), 50)
         self.assertEqual((self.state / f"{ID}.position").read_text(), "2:0:0")
 
+    def test_diagnostics_on_and_off_keep_page_and_sleep_frames_identical(self):
+        page, moon, resumed = self.capture(
+            "before-log", [LIBRARY, OPEN, "right", "sleep", "wake"]
+        )[-3:]
+        self.assertEqual(page, resumed)
+        self.assertFalse(list(self.state.glob("x4log*")))
+        controls = ["home", SETTINGS, tap(240, 424), tap(240, 758)]
+        toggle = tap(240, 143)
+        cycle = ["home", CONTINUE, "sleep", "wake"]
+        recorded = self.capture("record", [*controls, toggle, *cycle])
+        self.assertEqual(recorded[-3:], [page, moon, resumed])
+        history = self.state / "x4log0.bin"
+        self.assertTrue(history.stat().st_size > 0)
+        stopped = self.capture("stop", [*controls, toggle, *cycle])
+        self.assertEqual(stopped[-3:], [page, moon, resumed])
+        saved = history.read_bytes()
+        self.assertEqual(self.capture("off", cycle)[-3:], [page, moon, resumed])
+        self.assertEqual(history.read_bytes(), saved)
+        self.assertEqual((self.state / f"{ID}.position").read_text(), "2:1:0")
+        self.assertEqual((self.state / f"statistics/{ID}.txt").read_text().split()[3], "1")
+
     def test_sleep_after_rejected_light_save_keeps_reader_available(self):
         visible = self.capture("reader", [LIBRARY, OPEN])[-1]
         blocked = self.state / "frontlight.new"

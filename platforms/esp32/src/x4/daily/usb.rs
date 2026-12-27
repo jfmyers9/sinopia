@@ -362,6 +362,9 @@ impl Reader<'_> {
         else {
             unreachable!()
         };
+        if usb.exporting {
+            return self.diagnostics_menu(panel, host, None);
+        }
         if usb.from_fonts {
             return self.hardware_menu(panel, host, super::device::Item::Fonts);
         }

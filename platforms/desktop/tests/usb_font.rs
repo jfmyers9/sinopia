@@ -91,7 +91,7 @@ fn replay(reader: &mut Reader<'_>, screen: &mut Panel, host: &mut Station, input
     }
 }
 
-fn upload(
+fn transfer(
     reader: &mut Reader<'_>,
     screen: &mut Panel,
     host: &mut Station,
@@ -181,7 +181,7 @@ fn cli_to_card_preview_apply_and_cold_resume() {
     replay(&mut reader, &mut panel, &mut host, &defaults);
     assert_eq!(host.opens, 0);
     replay(&mut reader, &mut panel, &mut host, &[tap(240, 672)]);
-    let output = upload(
+    let output = transfer(
         &mut reader,
         &mut panel,
         &mut host,
@@ -218,7 +218,7 @@ fn cli_to_card_preview_apply_and_cold_resume() {
     replay(&mut reader, &mut panel, &mut host, &[tap(240, 672)]);
     let alias = tmp.path().join("Copy.ttf");
     fs::rename(font, &alias).unwrap();
-    let output = upload(
+    let output = transfer(
         &mut reader,
         &mut panel,
         &mut host,
@@ -278,7 +278,7 @@ fn sleep_image_sender_and_reader_agree_on_ink_orientation_and_persistence() {
             tap(240, 724),
         ],
     );
-    let output = upload(
+    let output = transfer(
         &mut reader,
         &mut panel,
         &mut host,
@@ -300,4 +300,118 @@ fn sleep_image_sender_and_reader_agree_on_ink_orientation_and_persistence() {
     reader.start(&mut panel).unwrap();
     assert!(reader.step(&mut panel, Input::Sleep, &mut host).unwrap());
     assert_eq!(screen.pixels(), reader.into_sleep_screen(&host).pixels());
+}
+
+#[test]
+fn diagnostics_export_is_explicit_private_and_preserves_the_saved_page() {
+    use sinopia_esp32::x4::daily::diagnostics::Kind;
+    use std::os::unix::fs::PermissionsExt;
+    let _session = SERIAL.lock().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("card");
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("private-book.epub"),
+        include_bytes!("../../../examples/the-tide-clock.epub"),
+    )
+    .unwrap();
+    let pty = openpty(None, None).unwrap();
+    let port = ttyname(&pty.slave).unwrap();
+    fcntl(&pty.master, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
+    let mut host = Station {
+        master: File::from(pty.master),
+        armed: false,
+        opens: 0,
+        closes: 0,
+        replies: 0,
+    };
+    let mut panel = Panel::default();
+    let mut reader = Reader::open(&root, &mut host).unwrap();
+    reader.start(&mut panel).unwrap();
+    let settings = [Input::Home, tap(350, 650), tap(240, 424), tap(240, 758)];
+    replay(&mut reader, &mut panel, &mut host, &settings);
+    assert!(!reader.diagnostics_enabled());
+    replay(&mut reader, &mut panel, &mut host, &[tap(240, 143)]);
+    assert!(reader.diagnostics_enabled());
+    replay(
+        &mut reader,
+        &mut panel,
+        &mut host,
+        &[Input::Home, tap(128, 646), tap(240, 130), tap(420, 380)],
+    );
+    assert!(reader.reading());
+    let position = reader.app().session().displayed().unwrap();
+    let turns = reader.app().session().tools().totals().turns;
+    // One real virtual-card checkpoint, then a mix of persisted and
+    // buffered hardware measurements on the next cold start.
+    reader.record_diagnostic(Kind::Battery, [1, 85, 0, 1_800_000_000]);
+    assert!(reader.step(&mut panel, Input::Sleep, &mut host).unwrap());
+    reader.into_sleep_screen(&host);
+    let mut reader = Reader::open(&root, &mut host).unwrap();
+    reader.start(&mut panel).unwrap();
+    assert!(reader.diagnostics_enabled());
+    reader.record_diagnostic(Kind::Boot, [8, 3, 1_800_028_800, 0]);
+    reader.record_diagnostic(Kind::Battery, [0, 84, 0, 1_800_028_800]);
+    for _ in 0..64 {
+        reader.record_diagnostic(Kind::Turn, [1500, 1000, 1, 0]);
+    }
+    reader.record_diagnostic(Kind::Touch, [1, 2, 0, 0]);
+    replay(&mut reader, &mut panel, &mut host, &settings);
+    assert_eq!(host.opens, 0);
+    let export = tap(240, 230);
+    replay(&mut reader, &mut panel, &mut host, &[export]);
+    let file = tmp.path().join("report.csv");
+    let output = transfer(
+        &mut reader,
+        &mut panel,
+        &mut host,
+        &port,
+        &file,
+        "export-diagnostics",
+    );
+    assert!(output.status.success(), "{output:?}");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("elapsed_ms,event,a,b,c,d\n"));
+    assert!(text.contains(",Battery,1,85,0,1800000000\n"));
+    assert!(text.contains(",Boot,8,3,1800028800,0\n"));
+    assert!(text.contains(",Touch,1,2,0,0\n"));
+    assert_eq!(text.matches(",Turn,1500,1000,1,0\n").count(), 64);
+    assert!(!text.contains("private-book"));
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o077, 0);
+    assert_eq!(reader.app().session().displayed(), Some(position));
+    assert_eq!(reader.app().session().tools().totals().turns, turns);
+
+    // Close export, turn off, confirm deletion, then export just the header.
+    replay(
+        &mut reader,
+        &mut panel,
+        &mut host,
+        &[
+            tap(240, 724),
+            tap(240, 143),
+            tap(240, 317),
+            tap(240, 230),
+            export,
+        ],
+    );
+    assert!(!reader.diagnostics_enabled());
+    let empty = tmp.path().join("empty.csv");
+    let output = transfer(
+        &mut reader,
+        &mut panel,
+        &mut host,
+        &port,
+        &empty,
+        "export-diagnostics",
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(&empty).unwrap(), b"elapsed_ms,event,a,b,c,d\n");
+    assert_eq!(host.opens, 2);
+    assert!(reader.step(&mut panel, Input::Sleep, &mut host).unwrap());
+    reader.into_sleep_screen(&host);
+    let mut reader = Reader::open(&root, &mut host).unwrap();
+    reader.start(&mut panel).unwrap();
+    assert!(!reader.diagnostics_enabled());
+    assert_eq!(reader.app().session().displayed(), Some(position));
+    assert_eq!(reader.app().session().tools().totals().turns, turns);
 }

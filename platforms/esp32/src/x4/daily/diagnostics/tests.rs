@@ -161,3 +161,28 @@ fn broken_history_does_not_block_a_turn_checkpoint_or_cold_resume() {
     let reader = start(root);
     assert_eq!(reader.app().session().displayed(), Some(position));
 }
+
+#[test]
+fn first_fault_survives_an_abrupt_restart_but_retries_do_not_write_per_poll() {
+    let card = card::Card::new();
+    let root = &card.0;
+    let mut log = Log::open(root);
+    log.set_enabled(root, true).unwrap();
+    log.record(root, Kind::Touch, [0, 1, 0, 0]);
+    let saved = store::load(root).unwrap();
+    assert_eq!(saved.last().unwrap().kind, Kind::Touch);
+    for _ in 0..5 {
+        log.record(root, Kind::Touch, [1, 1, 0, 0]);
+        log.record(root, Kind::Touch, [0, 1, 0, 0]);
+    }
+    assert_eq!(store::load(root).unwrap(), saved);
+    log.record(root, Kind::SaveFailed, [Save::Position as u32, 0, 0, 0]);
+    log.record(root, Kind::Turn, [12, 8, 1, 0]);
+    drop(log);
+    let log = Log::open(root);
+    assert!(
+        log.export(root)
+            .unwrap()
+            .ends_with(b",SaveFailed,1,0,0,0\n")
+    );
+}

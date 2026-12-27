@@ -52,6 +52,8 @@ pub(super) struct Log {
     enabled: bool,
     pending: Vec<Record>,
     failed: bool,
+    touch_reported: bool,
+    save_reported: bool,
 }
 
 impl Log {
@@ -69,6 +71,8 @@ impl Log {
             enabled,
             pending: Vec::new(),
             failed: false,
+            touch_reported: false,
+            save_reported: false,
         }
     }
 
@@ -107,6 +111,8 @@ impl Log {
         store::clear(root)?;
         self.pending.clear();
         self.failed = false;
+        self.touch_reported = false;
+        self.save_reported = false;
         Ok(())
     }
 
@@ -127,7 +133,15 @@ impl Log {
             kind,
             values,
         });
-        if self.pending.len() == BATCH {
+        // A frozen controller or failed save may prompt an immediate reset.
+        // Persist the first incident of each kind, then batch repeats so a
+        // flapping controller cannot cause a separate write on every retry.
+        let urgent = match kind {
+            Kind::Touch if values[0] == 0 => !core::mem::replace(&mut self.touch_reported, true),
+            Kind::SaveFailed => !core::mem::replace(&mut self.save_reported, true),
+            _ => false,
+        };
+        if urgent || self.pending.len() == BATCH {
             self.flush(root);
         }
     }
