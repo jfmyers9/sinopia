@@ -33,6 +33,7 @@ static NSColor *rgb(uint32_t color) {
 }
 
 #import "ReadingSettings.h"
+#import "Review.h"
 
 @implementation Sinopia
 
@@ -99,6 +100,7 @@ static NSColor *rgb(uint32_t color) {
         ([key isEqual:@"add-book"] && ![self.context hasSuffix:@"-shelf"])) [self openPanel:key];
     else if ([key isEqual:@"clear-recent"]) [NSDocumentController.sharedDocumentController clearRecentDocuments:sender];
     else if ([key isEqual:@"settings"]) [ReadingSettings present];
+    else if ([key isEqual:@"backup"] || [key isEqual:@"restore"]) chooseBackup([key isEqual:@"restore"]);
     else if ([key isEqual:@"fullscreen"]) [self.window toggleFullScreen:nil];
     else if ([themes() containsObject:key]) [self emit:@"theme" value:key];
     else [self emit:key value:@""];
@@ -116,6 +118,8 @@ static NSColor *rgb(uint32_t color) {
     BOOL finding = [self.context isEqual:@"find"];
     BOOL notebook = [self.context hasPrefix:@"notebook"];
     BOOL passages = [self.context isEqual:@"passages"];
+    if ([key isEqual:@"backup"] || [key isEqual:@"restore"] || [key isEqual:@"recover-notes"])
+        return library || notebook || [self.context hasPrefix:@"welcome"];
     if ([key isEqual:@"export-notebook"]) return notebook || passages;
     if ([key isEqual:@"notebook"]) return library;
     if ([key isEqual:@"annotate"]) return reading || passages;
@@ -246,6 +250,10 @@ static NSColor *rgb(uint32_t color) {
         NSEventModifierFlagCommand | NSEventModifierFlagOption;
     [file addItem:NSMenuItem.separatorItem];
     [self add:file title:@"Export Notebook…" key:@"E" action:@"export-notebook"];
+    [self add:file title:@"Recover Notes…" key:@"" action:@"recover-notes"];
+    [self add:file title:@"Back Up Reading Data…" key:@"" action:@"backup"];
+    [self add:file title:@"Restore Reading Data…" key:@"" action:@"restore"];
+    [file addItem:NSMenuItem.separatorItem];
     [self add:file title:@"Retry Saving Position" key:@"s" action:@"retry"];
     [self add:file title:@"Rescan Library" key:@"r" action:@"rescan"];
     if (self.network) {

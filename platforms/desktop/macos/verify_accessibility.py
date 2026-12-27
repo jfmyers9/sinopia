@@ -55,6 +55,27 @@ int main(void) {
         [app attach:window];
         const char *options = "Paper Medium true true false false false false false  false";
         sinopia_update("shelf", options, "", -1, 0xffffff, 0);
+        CHECK([app enabled:@"recover-notes"] && [app enabled:@"backup"] && [app enabled:@"restore"]);
+        sinopia_request_recovery();
+        CHECK([action isEqual:@"recover-notes"]);
+        SinopiaReview *review = [[SinopiaReview alloc] initWithContentRect:NSMakeRect(0,0,680,450)
+            styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        [review build];
+        const char *fields[] = {"A book", "Passage 1", "Saved note", "Changed note", "No mark",
+            "Cancel", "Skip Book", "Previous", "Next", "Review…"};
+        [review displayFields:fields options:11 selected:1];
+        CHECK(review.choices.selectedSegment == 1 && ![review.choices isEnabledForSegment:2]);
+        CHECK(!review.columns[1].hidden && ![(NSTextView *)review.columns[1].documentView isEditable]);
+        CHECK([[(NSTextView *)review.columns[1].documentView string] isEqual:@"Changed note"]);
+        CHECK(NSMaxX(review.actions[0].frame) < NSMinX(review.actions[1].frame));
+        review.choices.selectedSegment = 0;
+        [review press:review.choices];
+        CHECK([action isEqual:@"review-action"] && [value isEqual:@"5"]);
+        CHECK(!review.actions[4].enabled);
+        [review displayFields:fields options:0 selected:0];
+        CHECK(review.choices.hidden && review.columns[1].hidden && review.actions[4].enabled);
+        [review cancelOperation:nil];
+        CHECK([value isEqual:@"0"]);
         SinopiaAXItem books[] = {
             ITEM("First book", .1, .15, .8, .1), ITEM("Second — author", .1, .25, .8, .1)
         };
@@ -145,7 +166,7 @@ def main():
             "-framework", "AppKit", "-framework", "QuartzCore", "-o", probe,
         ], check=True)
         subprocess.run([probe], check=True, timeout=20)
-    print("AppKit shelf, reading text and accessibility action checks passed")
+    print("AppKit backup, recovery, shelf, reading text and accessibility action checks passed")
 
 
 if __name__ == "__main__":
