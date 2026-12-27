@@ -11,6 +11,7 @@ use sinopia_storage::fat;
 use std::{fs, path::Path};
 
 mod list;
+mod network;
 mod zones;
 
 pub(super) fn load_zones(root: &Path) -> TapZones {
@@ -93,6 +94,9 @@ impl Panel {
         if matches!(self.page, Page::Main) {
             return self.draw_list(frame);
         }
+        if matches!(self.page, Page::Wifi | Page::Tailnet) {
+            return self.draw_network(frame);
+        }
         let mut s = Screen::new(
             frame,
             match self.page {
@@ -144,6 +148,9 @@ impl Panel {
             Event::Button(Button::Middle) => return Some(self.focused()),
             Event::Touch(Gesture::Tap(x, y)) if matches!(self.page, Page::Main) => {
                 return self.list_tap(x, y);
+            }
+            Event::Touch(Gesture::Tap(x, y)) if matches!(self.page, Page::Wifi | Page::Tailnet) => {
+                return self.network_tap(x, y);
             }
             Event::Touch(Gesture::Tap(x, y)) if Target::Cancel.contains(x, y) => {
                 return Some(Item::Back);
@@ -321,6 +328,7 @@ impl Reader<'_> {
     ) -> Result<bool> {
         let mut menu = Panel::new(Page::Tailnet)?;
         let on = enabled(self.root, id(host)?).unwrap_or(false);
+        menu.active = on.then_some(0);
         menu.add(
             Item::Toggle,
             if on {
@@ -329,6 +337,9 @@ impl Reader<'_> {
                 "Turn Tailscale on"
             },
         )?;
+        menu.add(Item::Networks, "Wi-Fi")?;
+        menu.add(Item::Account(false), "KOReader Sync")?;
+        menu.add(Item::Account(true), "OPDS catalog")?;
         if host.reviewer().is_some_and(|w| w.persistent_tailnet()) {
             menu.add(Item::SignOut, "Sign out of Tailscale")?;
         }
@@ -535,14 +546,29 @@ impl Reader<'_> {
             on,
         );
         form.set_network("", "")?;
-        if run && form.uses_tailnet() && !on {
-            return self.show(panel, host, View::Warning("Enable Tailscale in Settings"));
+        if run
+            && form.saved
+            && let Some(reason) = form.route_error()
+        {
+            return self.show(panel, host, View::Warning(reason));
         }
         if run && form.ready() {
             self.overlay.as_mut().ok_or("missing action")?.view = View::Setup(form);
             return self.run_service(panel, host, event);
         }
         self.show(panel, host, View::Setup(form))
+    }
+
+    pub(super) fn test_service(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        _host: &mut impl Host,
+        _event: Event,
+    ) -> Result<bool> {
+        if let Some(View::Setup(form)) = self.overlay.as_mut().map(|o| &mut o.view) {
+            form.message = Some("Service test unavailable.");
+        }
+        self.redraw(panel)
     }
 
     pub(super) fn save_setup(

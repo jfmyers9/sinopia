@@ -682,12 +682,12 @@ impl<'a> Reader<'a> {
             && matches!(outcome, Outcome::Ahead | Outcome::Behind | Outcome::Missing)
             && let Some(upload @ (Transfer::Publish | Transfer::SetNow)) = worker.upload()
         {
-            let mut menu = transfer::Menu::new(outcome, upload);
-            // Both excerpts belong to the same detached review. Rendering
-            // never reopens the book or contacts the server.
-            if let Some((reader, server)) = worker.passages() {
-                menu = menu.with_passages(reader, server);
-            }
+            let session = self.app.session();
+            let menu = transfer::Menu::new(outcome, upload).with_positions(
+                session.reader(),
+                session.displayed(),
+                worker.server_position(),
+            );
             return self.show(panel, host, View::Review(menu));
         }
         // A plain check can never move the reader. While checking, all
@@ -992,6 +992,7 @@ impl<'a> Reader<'a> {
                     host.reviewer().ok_or("missing Wi-Fi scanner")?.cancel();
                 }
                 let check = match action {
+                    Action::TestService => return self.test_service(panel, host, event),
                     Action::ForgetAccount => return self.forget_prompt(panel, host),
                     Action::Close if mode == connect::Mode::Network => {
                         return self.networks(panel, host, None);
