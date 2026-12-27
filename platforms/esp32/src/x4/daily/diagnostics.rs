@@ -9,6 +9,8 @@ use std::{
 };
 
 mod store;
+#[cfg(all(test, not(target_os = "espidf")))]
+mod tests;
 
 const CAPACITY: usize = 256;
 const BATCH: usize = 32;
@@ -70,31 +72,45 @@ impl Log {
         }
     }
 
+    pub(super) fn failed(&self) -> bool {
+        self.failed
+    }
+
     pub(super) fn set_enabled(&mut self, root: &Path, enabled: bool) -> io::Result<()> {
         let path = crate::x4::preference_path(root, FLAG, true)?;
         if enabled {
-            let mut file = fs::File::create(&path)?;
+            // Only publish consent after the complete marker is durable.
+            // A torn enable must not start logging after a failed operation.
+            let staged = path.with_extension("new");
+            let mut file = fs::File::create(&staged)?;
             file.write_all(b"on1\n")?;
             file.sync_all()?;
+            drop(file);
+            if path.try_exists()? {
+                fs::remove_file(&path)?;
+            }
+            fs::rename(staged, path)?;
         } else if path.try_exists()? {
             fs::remove_file(path)?;
         }
-        self.enabled = enabled;
-        if enabled {
-            self.record(root, Kind::Recording, [1, 0, 0, 0]);
+        // The stop marker belongs to the last enabled session.
+        if enabled || self.enabled {
+            self.enabled = true;
+            self.record(root, Kind::Recording, [u32::from(enabled), 0, 0, 0]);
+            self.flush(root);
         }
-        self.flush(root);
+        self.enabled = enabled;
         Ok(())
     }
 
     pub(super) fn clear(&mut self, root: &Path) -> io::Result<()> {
-        self.pending.clear();
         store::clear(root)?;
+        self.pending.clear();
         self.failed = false;
         Ok(())
     }
 
-    fn record(&mut self, root: &Path, kind: Kind, values: [u32; 4]) {
+    pub(super) fn record(&mut self, root: &Path, kind: Kind, values: [u32; 4]) {
         if !self.enabled {
             return;
         }
@@ -116,7 +132,7 @@ impl Log {
         }
     }
 
-    fn flush(&mut self, root: &Path) {
+    pub(super) fn flush(&mut self, root: &Path) {
         if !self.pending.is_empty() {
             self.failed |= store::append(root, &self.pending).is_err();
             self.pending.clear();
@@ -138,7 +154,21 @@ impl Log {
     }
 }
 
+/// Save failures are observations only. Leave retry policy with the reader.
+#[repr(u32)]
+pub(super) enum Save {
+    Position = 1,
+    Typography,
+    Checkpoint,
+    Frontlight,
+    Marks,
+}
+
 impl Reader<'_> {
+    pub(super) fn save_failed(&mut self, source: Save) {
+        self.record_diagnostic(Kind::SaveFailed, [source as u32, 0, 0, 0]);
+    }
+
     pub fn diagnostics_enabled(&self) -> bool {
         self.diagnostics.enabled
     }

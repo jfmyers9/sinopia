@@ -15,7 +15,30 @@ use zune_jpeg::{
 /// One absolute path from the visible shelf. Finish discovery and close
 /// the file before allocating any codec buffers.
 pub(crate) fn thumbnail(path: &Path) -> Option<Frame> {
-    decode(&from_path(path).ok()?).ok()
+    try_thumbnail(path).ok()
+}
+
+pub(crate) fn try_thumbnail(path: &Path) -> Art<Frame> {
+    decode(&from_path(path)?)
+}
+
+pub(super) fn encoded(book: &Publication<'_>) -> Art<Vec<u8>> {
+    book.cover_image(MAX_IMAGE)
+        .map_err(|e| if e == "limit" { "source-limit" } else { e })
+}
+
+// Stable, non-identifying failure codes for the card history.
+pub(crate) fn reason(code: &str) -> u32 {
+    match code {
+        "absent" => 1,
+        "memory" => 2,
+        "source-limit" => 3,
+        "limit" => 4,
+        "encoding" | "png" | "multi-scan" | "progressive" => 5,
+        "metadata" | "conflict" | "wrapper" => 6,
+        "read" => 7,
+        _ => 8,
+    }
 }
 
 #[inline(never)]
@@ -32,7 +55,7 @@ fn from_path(path: &Path) -> Art<Vec<u8>> {
     headroom(1024 * 1024)?;
     let source = ReadSeekReader::new(File::open(path).map_err(|_| "read")?);
     let book = Publication::with_limits(source, Limits::embedded().epub).map_err(|_| "read")?;
-    book.cover_image(MAX_IMAGE)
+    encoded(&book)
 }
 
 const WIDTH: usize = 144;
@@ -46,6 +69,7 @@ type Art<T> = Result<T, &'static str>;
 
 #[derive(Default)]
 pub(super) struct Cache {
+    pub(super) failure: Option<u32>,
     key: Option<(BookId, u32)>,
     thumbnail: Option<Rc<Frame>>,
 }
@@ -71,6 +95,7 @@ impl Cache {
                 Err(code) => {
                     // Fixed codes only. Never include a filename, a local
                     // book key, a title or a source/decoder error.
+                    self.failure = Some(reason(code));
                     std::println!("Home cover fallback={code}");
                     if matches!(code, "memory" | "read") {
                         return None; // retry transient failures next visit
@@ -91,10 +116,7 @@ fn load(reader: &TextReader<'_>, available: bool) -> Art<Frame> {
     }
     // Reuse the exact publication that supplies the acknowledged page.
     // No second archive or filename lookup is needed for a PNG jacket.
-    let bytes = reader
-        .publication()
-        .ok_or("absent")?
-        .cover_image(MAX_IMAGE)?;
+    let bytes = encoded(reader.publication().ok_or("absent")?)?;
     decode(&bytes)
 }
 
