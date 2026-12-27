@@ -9,6 +9,27 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round 43 · X4 Pro daily-driver reliability and diagnostics
+
+Starting at `d32f8d4`. Make a week of ordinary, unplugged reading useful
+for diagnosing faults. Recording is optional and off by default. Keep
+bounded, numeric observations under `/Sinopia`, without book IDs, text,
+paths, credentials, input contents or raw console logs. No automatic
+network access. A failed diagnostic write must never block a book save,
+turn or sleep. Export only on explicit request.
+
+| Workstream | Ownership and acceptance |
+| --- | --- |
+| Hardware · `codex/hardware` | Board firmware events for boot, Power, touch, turn and refresh timing, stack and heap. Test injected faults and off mode without a physical port. |
+| Reading Statistics · `codex/reading-statistics-r43` | Bounded on-card history in the X4 diagnostic store. Exercise rotation, interrupted writes and malformed data independently of reading statistics. |
+| Library · `codex/library-r43` | Explicit USB export, device and desktop protocol and CLI dispatch. Check cancellation, privacy and integrity with virtual ports. |
+| Reader Experience · `codex/reader-experience` | Device settings for recording, export and clearing history. Keep touch and key control usable. |
+| Integration · `codex/x4-calendar-integration` | Event schema, buffering, cover and save outcomes, daily reader entry points, cross-feature tests and documentation. Review and integrate into local main. |
+
+The two round-specific branches preserve earlier unmerged work. Land the
+shared contract first, then review each consumer. Run the [device trial](x4-batch.md)
+separately after software checks and explicit approval for a future flash.
+
 ## Desktop milestones
 
 1. **First-class macOS app** · Native bundle, Finder opening, menus,

@@ -5,6 +5,7 @@
 pub mod catalog;
 pub(crate) mod cover;
 mod device;
+pub mod diagnostics;
 mod marks;
 mod reading;
 mod statistics;
@@ -131,6 +132,7 @@ impl Overlay {
 }
 
 pub struct Reader<'a> {
+    diagnostics: diagnostics::Log,
     root: &'a Path,
     app: App<'a>,
     cover: cover::Cache,
@@ -200,6 +202,7 @@ impl<'a> Reader<'a> {
             None
         };
         Ok(Self {
+            diagnostics: diagnostics::Log::open(root),
             root,
             app,
             overlay,
