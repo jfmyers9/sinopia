@@ -25,22 +25,34 @@ fn chapter(
     }
 }
 
+/// Visit each window of normalized text in reading order. The callback
+/// receives a zero-based chapter, its UTF-8 byte offset and the window.
+/// Return None to cancel between windows. Treat all output as provisional
+/// until the full scan succeeds, including CRC checks at chapter ends.
+pub fn visit(
+    book: &Publication<'_>,
+    mut window: impl FnMut(usize, usize, &str) -> Option<()>,
+) -> Option<()> {
+    for index in 0..book.spine().len() {
+        chapter(book, index, |base, text| window(index, base, text))?;
+    }
+    Some(())
+}
+
 // Always finish the scan. A late decode or CRC error invalidates the total.
 fn measure(book: &Publication<'_>, anchor: Option<(usize, usize)>) -> Option<(u64, Option<u64>)> {
     let mut total = 0u64;
     let mut before = None;
-    for index in 0..book.spine().len() {
-        chapter(book, index, |base, text| {
-            if let Some((item, byte)) = anchor
-                && item == index
-                && (base..base + text.len()).contains(&byte)
-            {
-                before = Some(total.checked_add(text.get(..byte - base)?.chars().count() as u64)?);
-            }
-            total = total.checked_add(text.chars().count() as u64)?;
-            Some(())
-        })?;
-    }
+    visit(book, |item, base, text| {
+        if let Some((index, byte)) = anchor
+            && item == index
+            && (base..base + text.len()).contains(&byte)
+        {
+            before = Some(total.checked_add(text.get(..byte - base)?.chars().count() as u64)?);
+        }
+        total = total.checked_add(text.chars().count() as u64)?;
+        Some(())
+    })?;
     (total != 0).then_some((total, before))
 }
 
@@ -50,12 +62,19 @@ fn anchor(book: &Publication<'_>, position: ReadingPosition) -> Option<(usize, u
     Some((index, usize::try_from(position.byte_offset).ok()?))
 }
 
+/// Exact normalized scalar counts (before the anchor, whole spine).
+/// Use these for consistent integer rounding at display boundaries.
+pub fn counts(book: &Publication<'_>, position: ReadingPosition) -> Option<(u64, u64)> {
+    let (total, before) = measure(book, Some(anchor(book, position)?))?;
+    Some((before?, total))
+}
+
 /// Fraction of normalized Unicode scalars strictly before a valid scalar
 /// start, including whitespace and final newlines. Empty chapters keep their
 /// spine indices. Like KOSync's whole_book_fraction, this is always below 1.
 pub fn fraction(book: &Publication<'_>, position: ReadingPosition) -> Option<f64> {
-    let (total, before) = measure(book, Some(anchor(book, position)?))?;
-    Some(before? as f64 / total as f64)
+    let (before, total) = counts(book, position)?;
+    Some(before as f64 / total as f64)
 }
 
 /// Preview only. Count once, then stream up to and including the target
@@ -194,6 +213,24 @@ mod tests {
             chapter: Some(chapter),
             byte_offset,
         }
+    }
+
+    #[test]
+    fn visit_keeps_empty_chapter_indices_and_propagates_cancellation() {
+        let bytes = with_bodies(["<p>船</p>", "", "123"]);
+        let book = Publication::open(&bytes[..]).unwrap();
+        let mut calls = 0;
+        assert_eq!(
+            visit(&book, |index, base, text| {
+                assert_eq!((index, base, text), (0, 0, "船\n"));
+                calls += 1;
+                None
+            }),
+            None
+        );
+        assert_eq!(calls, 1);
+        assert_eq!(counts(&book, at(2, 1)), Some((3, 6)));
+        assert_eq!(counts(&book, at(0, 1)), None);
     }
 
     #[test]

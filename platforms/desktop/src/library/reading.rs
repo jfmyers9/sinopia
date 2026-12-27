@@ -3,6 +3,11 @@
 //! A worker shares the opened publication with the cover decoder. No layout,
 //! pagination, statistics events or decoder state survive the job.
 
+#[cfg(any(target_os = "macos", test))]
+mod estimate;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use estimate::Estimate;
+
 use sinopia_core::{BookId, ProgressStore, Publication, ReadAt, ReadingPosition, location};
 use sinopia_storage::FileReader;
 use std::{
@@ -30,6 +35,8 @@ pub(super) struct Reading {
     /// Percentage strictly before the saved anchor. Reserve 100 for a
     /// user-marked finished book. None means no verified progress.
     pub percent: Option<u8>,
+    /// Only an affirmative empty lookup can support "Not started".
+    pub no_save: bool,
     pub chapters: Option<usize>,
     pub chapter: Option<usize>, // one-based
     pub location: Option<String>,
@@ -48,7 +55,7 @@ pub(super) fn inspect_in<T>(
         }
         let file = File::open(path).ok()?;
         let before = file.metadata().ok()?;
-        let load = |id| store?.load(id).ok().flatten();
+        let load = |id| store?.load(id).ok();
         let result = if path.extension()?.eq_ignore_ascii_case("epub") {
             let book = Publication::open(Source {
                 file: file.into(),
@@ -66,10 +73,12 @@ pub(super) fn inspect_in<T>(
                 chapters: Some(book.spine().len()),
                 ..Default::default()
             };
-            if !cancelled()
-                && let Some(saved) = load(id)
-            {
-                reading.epub_anchor(&book, saved);
+            if !cancelled() {
+                match load(id) {
+                    Some(Some(saved)) => reading.epub_anchor(&book, saved),
+                    Some(None) => reading.no_save = true,
+                    None => (),
+                }
             }
             (reading, art)
         } else if path.extension()?.eq_ignore_ascii_case("txt") {
@@ -82,8 +91,10 @@ pub(super) fn inspect_in<T>(
                 id: Some(id),
                 ..Default::default()
             };
-            if let Some(saved) = load(id) {
-                reading.text_anchor(&text, saved);
+            match load(id) {
+                Some(Some(saved)) => reading.text_anchor(&text, saved),
+                Some(None) => reading.no_save = true,
+                None => (),
             }
             (reading, None)
         } else {
@@ -141,8 +152,19 @@ fn read_text(mut file: File, len: u64, cancelled: impl Fn() -> bool) -> Option<S
     String::from_utf8(bytes).ok()
 }
 
-fn percent(fraction: f64) -> u8 {
-    (fraction * 100.0).round().min(99.0) as u8
+// Round halfway cases up, including values that f64 represents just
+// below a half. A saved passage never implies completion.
+fn percent(before: u64, total: u64) -> u8 {
+    ((u128::from(before) * 200 + u128::from(total)) / (2 * u128::from(total))).min(99) as u8
+}
+
+fn within_budget(book: &Publication<'_>) -> bool {
+    book.spine()
+        .iter()
+        .try_fold(MAX_SPINE_BYTES, |left, item| {
+            left.checked_sub(item.expanded())
+        })
+        .is_some()
 }
 
 impl Reading {
@@ -150,19 +172,11 @@ impl Reading {
         let Some(index) = saved.chapter.map(|c| c as usize) else {
             return;
         };
-        if index >= book.spine().len()
-            || book
-                .spine()
-                .iter()
-                .try_fold(MAX_SPINE_BYTES, |left, item| {
-                    left.checked_sub(item.expanded())
-                })
-                .is_none()
-        {
+        if index >= book.spine().len() || !within_budget(book) {
             return;
         }
-        if let Some(fraction) = location::fraction(book, saved) {
-            self.percent = Some(percent(fraction));
+        if let Some((before, total)) = location::counts(book, saved) {
+            self.percent = Some(percent(before, total));
             self.chapter = Some(index + 1);
             self.location = location::excerpt(book, saved, EXCERPT_CHARS);
         }
@@ -176,7 +190,8 @@ impl Reading {
             return;
         }
         self.percent = Some(percent(
-            text[..at].chars().count() as f64 / text.chars().count() as f64,
+            text[..at].chars().count() as u64,
+            text.chars().count() as u64,
         ));
         let mut excerpt = String::new();
         if excerpt.try_reserve_exact(4 * EXCERPT_CHARS).is_err() {

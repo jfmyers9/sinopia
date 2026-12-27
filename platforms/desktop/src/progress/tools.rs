@@ -8,7 +8,7 @@ use crate::{
     window::{ReaderAction as Action, ReaderTools, WindowView},
 };
 use sinopia_core::{
-    Frame, Input, ProgressStore, ReadingPosition, Search, SearchHit, TextReader,
+    Frame, Input, ReadingPosition, Search, SearchHit, TextReader,
     controls::{Change, Command, ReaderScreen},
     touch::{Direction, Gesture},
 };
@@ -126,7 +126,7 @@ pub(super) struct Tools {
     mark_index: usize,
     hit: Option<(ReadingPosition, u64)>,
     history: History,
-    message: Option<&'static str>,
+    pub(super) message: Option<&'static str>,
 }
 
 impl Tools {
@@ -153,6 +153,7 @@ impl Tools {
         let selection = self.marks.selected(screen.reader()).is_some();
         let bookmarked = self.marks.anchored(screen.anchor());
         ReaderTools {
+            unsaved: false,
             selection,
             bookmarked,
             previous: self.history.target(Input::Previous).is_some(),
@@ -234,7 +235,7 @@ impl Tools {
     }
 }
 
-impl<S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
+impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
     fn feedback(&mut self, message: &'static str) -> Change {
         self.tools.message = Some(message);
         Change::Redraw

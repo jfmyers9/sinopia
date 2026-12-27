@@ -465,6 +465,7 @@ pub enum ReaderAction {
 #[derive(Default)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct ReaderTools {
+    pub unsaved: bool,
     pub selection: bool,
     pub bookmarked: bool,
     pub previous: bool,
@@ -474,7 +475,23 @@ pub struct ReaderTools {
     pub notice: Option<&'static str>,
 }
 
+pub enum Departure {
+    Back,
+    Quit,
+    Open(PathBuf),
+}
+
 pub trait WindowView {
+    fn prepare_leave(&mut self, _why: Departure) -> bool {
+        true
+    }
+    fn take_departure(&mut self) -> Option<Departure> {
+        None
+    }
+    fn cancel_leave(&mut self) {}
+    #[cfg(feature = "networking")]
+    fn confirm_restore(&mut self) {}
+
     fn layout_shelf(&mut self, _frame: &Frame, _scale: u16) {}
     fn paint_shelf(&self, _pixels: &mut [u32], _width: usize, _paper: u32, _ink: u32) {}
 
@@ -826,6 +843,10 @@ impl App<'_> {
                 handoff.cancel();
             }
             return events.exit();
+        }
+        let searching = self.view.search_focused();
+        if !self.view.prepare_leave(Departure::Quit) {
+            return self.changed(events, searching, Change::Opened);
         }
         self.view.lifecycle(Cause::Close);
         self.closing = Some(Instant::now());
@@ -1272,6 +1293,19 @@ impl ApplicationHandler<(String, String)> for App<'_> {
 
 impl App<'_> {
     fn changed(&mut self, events: &ActiveEventLoop, searching: bool, change: Change) {
+        let change = match self.view.take_departure() {
+            Some(Departure::Quit) => return self.request_exit(events),
+            Some(Departure::Open(path)) => {
+                let result = self.view.open_path(path, &self.frame);
+                self.view.cancel_leave();
+                if result == Change::None {
+                    Change::Closed
+                } else {
+                    result
+                }
+            }
+            _ => change,
+        };
         let Some(screen) = &mut self.screen else {
             return;
         };

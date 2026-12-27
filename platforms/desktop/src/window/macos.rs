@@ -90,7 +90,7 @@ impl Mac {
         #[cfg(not(feature = "networking"))]
         let sync = "";
         let options = format!(
-            "{:?} {:?} {} {} {} {} {} {} {} {}",
+            "{:?} {:?} {} {} {} {} {} {} {} {} {}",
             prefs.theme,
             prefs.width,
             prefs.toolbar,
@@ -100,7 +100,8 @@ impl Mac {
             tools.previous,
             tools.next,
             tools.matches,
-            sync.replace(' ', "_")
+            sync.replace(' ', "_"),
+            tools.unsaved
         );
         self.native.update(
             context,
@@ -274,7 +275,7 @@ impl App<'_> {
                         "devices" => Shortcut::Devices,
                         "reader-folder" => Shortcut::ReaderFolder(PathBuf::from(value)),
                         "continue" => Shortcut::Continue,
-                        "rescan" => Shortcut::Rescan,
+                        "retry" | "rescan" => Shortcut::Rescan,
                         "opds" => Shortcut::Opds,
                         "sync" => Shortcut::Sync,
                         _ => return,

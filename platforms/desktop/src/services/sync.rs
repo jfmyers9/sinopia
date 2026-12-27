@@ -15,7 +15,7 @@ use sinopia_kosync::{
     Service, TransportError,
 };
 use sinopia_reader::sync::manual::{Choice, Request as ManualRequest, Review, Status, Upload};
-use sinopia_storage::{FileProgressStore, record};
+use sinopia_storage::FileProgressStore;
 use std::{
     cell::RefCell,
     fs::{self, File},
@@ -306,6 +306,19 @@ impl DesktopSnapshot {
         progress_dirs: ProgressDirs,
         cancel: Cancellation,
     ) -> Result<Self, String> {
+        Self::open_with(path, progress_dirs, cancel, |dirs, book| {
+            dirs.open_store()
+                .load(book)
+                .map_err(|_| "Cannot read local progress.".to_owned())
+        })
+    }
+
+    fn open_with(
+        path: &Path,
+        progress_dirs: ProgressDirs,
+        cancel: Cancellation,
+        load: impl FnOnce(&ProgressDirs, BookId) -> Result<Option<ReadingPosition>, String>,
+    ) -> Result<Self, String> {
         let epub = BookFile::open(path, cancel).map_err(|error| {
             if error.kind() == io::ErrorKind::Interrupted {
                 "Review cancelled.".to_owned()
@@ -326,14 +339,10 @@ impl DesktopSnapshot {
                 }
             })?;
         let book = publication.book_id();
-        let store = progress_dirs.open_store();
-        let saved = store
-            .load(book)
-            .map_err(|_| "Cannot read local progress.".to_owned())?
-            .filter(|pos| {
-                pos.chapter
-                    .is_some_and(|ch| (ch as usize) < publication.spine().len())
-            });
+        let saved = load(&progress_dirs, book)?.filter(|pos| {
+            pos.chapter
+                .is_some_and(|ch| (ch as usize) < publication.spine().len())
+        });
         let (had_prior_save, position, whole_book_fraction) = match saved {
             Some(pos) => {
                 let fraction = location::fraction(&publication, pos)
@@ -443,25 +452,27 @@ impl ProgressStore for CheckedProgressStore<'_> {
         }
         if self.undoing && !self.snapshot.had_prior_save {
             // Restoring an unopened book back to no saved file leaves no stray record.
-            let file = self
+            let expected = self
                 .snapshot
-                .progress_dirs
-                .current
-                .join(format!("{book}.position"));
-            match fs::remove_file(&file) {
-                Ok(()) => return Ok(()),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-                Err(error) => return Err(error),
-            }
+                .expected_saved
+                .ok_or(io::ErrorKind::InvalidData)?;
+            return FileProgressStore::new(&self.snapshot.progress_dirs.current)
+                .remove_if_unchanged(book, expected);
         }
-        // Validate encoding before writing to Desktop's progress store.
-        let _ = record::encode(position);
-        FileProgressStore::new(&self.snapshot.progress_dirs.current).save(book, position)
+        self.snapshot.progress_dirs.open_store().save_if_unchanged(
+            book,
+            self.snapshot.expected_saved,
+            position,
+        )
     }
 }
 
 struct GuardedSender<'a, S> {
     inner: S,
+    // Opening a book may race a genuine page turn. During this read-only
+    // comparison the document must stay intact. Activation checks the
+    // reader's current anchor against the on-disk save before trusting it.
+    opening: bool,
     snapshot: &'a DesktopSnapshot,
     cancel: &'a Cancellation,
     baseline: Option<&'a automatic::Baseline>,
@@ -471,14 +482,21 @@ impl<S: Sender> Sender for GuardedSender<'_, S> {
     fn send(&mut self, request: Request) -> Result<Response, TransportError> {
         if self.cancel.check().is_err()
             || self.baseline.is_some_and(|b| b.check().is_err())
-            || (request.method == "PUT" && !self.snapshot.unchanged())
+            || (request.method == "PUT" && (self.opening || !self.snapshot.unchanged()))
         {
             return Err(TransportError::Cancelled);
         }
         let check = request.method == "GET" && request.url.contains("/syncs/progress/");
         let response = self.inner.send(request)?;
-        if check && (!self.snapshot.unchanged() || self.cancel.check().is_err()) {
-            return Err(TransportError::Cancelled);
+        if check {
+            let valid = if self.opening {
+                self.snapshot.epub.unchanged()
+            } else {
+                self.snapshot.unchanged()
+            };
+            if !valid || self.cancel.check().is_err() {
+                return Err(TransportError::Cancelled);
+            }
         }
         Ok(response)
     }
@@ -563,6 +581,7 @@ pub fn run_review_worker(
     let mut client = match Client::loopback(
         GuardedSender {
             inner: sender,
+            opening: false,
             baseline: None,
             snapshot: &snapshot,
             cancel: &cancel,

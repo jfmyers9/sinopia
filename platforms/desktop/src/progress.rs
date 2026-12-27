@@ -1,5 +1,9 @@
 //! Desktop adapter for the shared reading session. Exports bypass this view.
+mod journal;
 mod marks;
+mod recovery;
+pub(crate) use recovery::DesktopStore;
+use recovery::Recovery;
 pub mod statistics;
 mod summary;
 #[cfg(test)]
@@ -9,7 +13,7 @@ use summary::Summary;
 
 use crate::{
     DEFAULT_FONT,
-    window::{ReaderAction, ReaderTools, Shortcut, WindowView},
+    window::{Departure, ReaderAction, ReaderTools, Shortcut, WindowView},
 };
 use sinopia_core::dictionary::{DictionaryOverlay, LookupError, StarDict};
 use sinopia_core::toc::{TocAction, TocOverlay};
@@ -31,6 +35,8 @@ use std::{
 
 const MAX_DICTIONARIES: usize = 8;
 const DEFAULT_ZOOM_SIZE: u16 = 24;
+const PAGE_ERROR: &str = "Cannot load page · Try again";
+const CHAPTER_ERROR: &str = "Cannot load chapter · Try again";
 type FileDictionary = StarDict<FileReader, FileReader>;
 
 fn load_dictionary(path: &Path) -> Result<FileDictionary, LookupError> {
@@ -166,14 +172,15 @@ fn open_dictionary(path: &Path) -> Result<DictionaryChain, LookupError> {
 pub struct LocalProgress {
     current: FileProgressStore,
     previous: Option<FileProgressStore>,
+    journal: Option<PathBuf>,
 }
 
 impl LocalProgress {
-    #[cfg(feature = "networking")]
     pub fn from_dirs(current: PathBuf, previous: Option<PathBuf>) -> Self {
         Self {
             current: FileProgressStore::new(current),
             previous: previous.map(FileProgressStore::new),
+            journal: None,
         }
     }
 }
@@ -191,8 +198,8 @@ impl ProgressStore for LocalProgress {
     }
 
     fn load(&self, book: BookId) -> io::Result<Option<ReadingPosition>> {
-        match (self.current.load(book)?, &self.previous) {
-            (None, Some(previous)) => previous.load(book),
+        match (self.current.load_checked(book)?, &self.previous) {
+            (None, Some(previous)) => previous.load_checked(book),
             (position, _) => Ok(position),
         }
     }
@@ -220,10 +227,9 @@ pub fn progress_dirs() -> Option<(PathBuf, Option<PathBuf>)> {
 
 pub fn local_store() -> Option<LocalProgress> {
     let (current, previous) = progress_dirs()?;
-    Some(LocalProgress {
-        current: FileProgressStore::new(current),
-        previous: previous.map(FileProgressStore::new),
-    })
+    let mut store = LocalProgress::from_dirs(current.clone(), previous);
+    store.journal = journal::root(&current);
+    Some(store)
 }
 
 fn state_dirs() -> Option<(PathBuf, PathBuf)> {
@@ -281,6 +287,9 @@ impl<F: FnMut(ReadingEvent)> EventSink for F {
 pub struct ReadingView<'a, S, F> {
     #[cfg(feature = "networking")]
     sync_eligible: bool,
+    recovery: Recovery,
+    #[cfg(any(target_os = "macos", test))]
+    estimate: crate::library::reading::Estimate,
     tools: tools::Tools,
     typography: Option<&'a crate::typography::Typography>,
     advanced: Option<crate::typography::Advanced<'a>>,
@@ -297,7 +306,7 @@ pub struct ReadingView<'a, S, F> {
     toc: TocOverlay,
 }
 
-impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
+impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
     pub fn new(
         mut screen: ReaderScreen<'a>,
         store: Option<S>,
@@ -305,20 +314,11 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
         epub_resume: Option<ReadingPosition>,
         events: F,
     ) -> Result<Self, sinopia_core::EpubError> {
-        if !explicit_start && let Some(store) = &store {
-            let saved = if screen.reader().is_chapter_layout() {
-                epub_resume.filter(|pos| screen.anchor().chapter == pos.chapter)
-            } else {
-                store.load(screen.reader().book_id()).unwrap_or_else(|e| {
-                    eprintln!("sinopia: could not read local progress: {e}");
-                    None
-                })
-            };
-            if let Some(position) = saved {
-                screen.restore(position)?;
-            }
-        }
+        let recovery = Recovery::open(&mut screen, store.as_ref(), explicit_start, epub_resume)?;
         let mut view = Self {
+            recovery,
+            #[cfg(any(target_os = "macos", test))]
+            estimate: Default::default(),
             #[cfg(feature = "networking")]
             sync_eligible: !explicit_start
                 && store.is_some()
@@ -341,10 +341,21 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
         };
         // An explicit CLI start replaces the saved position before Open.
         // Only subsequent navigation uses the session's save_position effect.
-        if explicit_start {
+        if explicit_start || view.recovery.dirty {
             view.save();
         }
         Ok(view)
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub fn with_progress_path(mut self, path: &Path) -> Self {
+        self.estimate.start(path, self.screen.reader().book_id());
+        self
+    }
+
+    #[cfg(not(any(target_os = "macos", test)))]
+    pub fn with_progress_path(self, _path: &Path) -> Self {
+        self
     }
 
     pub fn with_typography(mut self, typography: &'a crate::typography::Typography) -> Self {
@@ -419,15 +430,8 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
     }
 
     fn save(&mut self) {
-        if let Some(store) = &mut self.store
-            && let Err(e) = store.save(self.screen.reader().book_id(), self.screen.anchor())
-        {
-            #[cfg(feature = "networking")]
-            {
-                self.sync_eligible = false;
-            }
-            eprintln!("sinopia: could not save local progress: {e}");
-        }
+        self.recovery.dirty = self.store.is_some();
+        self.retry_save();
     }
 
     fn apply(&mut self, change: Change, effects: Effects) -> Change {
@@ -469,6 +473,7 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             Ok(false) => self.overlay_changed(Change::Closed),
             Err(error) => {
                 eprintln!("sinopia: could not jump to chapter: {error}");
+                self.tools.message = Some(CHAPTER_ERROR);
                 self.overlay_changed(Change::Closed)
             }
         }
@@ -516,7 +521,7 @@ impl<'a, S: ProgressStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
     }
 }
 
-impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<'_, S, F> {
+impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'_, S, F> {
     #[cfg(target_os = "macos")]
     fn book_name(&self) -> Option<String> {
         self.screen.reader().title().map(|title| {
@@ -550,7 +555,7 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
             pages: progress.chapter_pages,
             chapter_number,
             chapter_count: chapter_number.map(|_| reader.chapter_count()),
-            book_permille: progress.book_permille,
+            book_permille: self.estimate.permille(reader, self.screen.anchor()),
         })
     }
 
@@ -582,31 +587,76 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
         })
     }
 
+    fn prepare_leave(&mut self, why: Departure) -> bool {
+        self.guard_leave(why)
+    }
+    fn take_departure(&mut self) -> Option<Departure> {
+        self.recovery.take_departure()
+    }
+    fn cancel_leave(&mut self) {
+        self.cancel_discard();
+    }
+
     fn reader_tools(&self) -> ReaderTools {
         let mut status = self.tools.status(&self.screen);
         if self.advanced.is_some() {
             status.title = Some("Advanced Typography");
         }
+        if !self.menu_open() && matches!(self.tools.message, Some(PAGE_ERROR | CHAPTER_ERROR)) {
+            status.title = self.tools.message;
+        }
+        status.unsaved = self.recovery.issue.is_some() || self.recovery.dirty;
+        if self.recovery.prompt.is_some() {
+            status.title = self.recovery.issue.or(Some("Position unsaved"));
+        } else if !self.menu_open()
+            && let Some(issue) = self.recovery.issue
+        {
+            status.notice = Some(issue);
+            status.title = Some(issue);
+        }
         status
     }
 
     fn search_focused(&self) -> bool {
-        self.tools.editing()
+        self.recovery.prompt.is_none() && self.tools.editing()
     }
 
     fn search_key(&mut self, key: &winit::keyboard::Key, frame: &Frame) -> Change {
         self.find_input(key, frame)
     }
 
+    fn pending_work(&self) -> bool {
+        #[cfg(any(target_os = "macos", test))]
+        if self.estimate.pending() {
+            return true;
+        }
+        self.recovery.retry_at.is_some() && self.recovery.prompt.is_none()
+    }
+
     fn advance(&mut self) -> bool {
-        self.tools.advance(self.screen.reader())
+        let mut changed = self.tools.advance(self.screen.reader());
+        #[cfg(any(target_os = "macos", test))]
+        {
+            changed |= self.estimate.advance();
+        }
+        if self.recovery.prompt.is_none()
+            && self.recovery.retry_at.is_some_and(|at| (self.now)() >= at)
+        {
+            self.retry_save();
+            changed = true;
+        }
+        changed
     }
 
     fn shortcut(&mut self, key: Shortcut, frame: &Frame) -> Change {
         if !self.session.accepts_input() {
             return Change::None;
         }
+        if self.recovery.prompt.is_some() {
+            return Change::None;
+        }
         match key {
+            Shortcut::Rescan if !self.menu_open() => self.retry_command(),
             Shortcut::Reader(action) => self.reader_action(action, frame),
             Shortcut::Search => self.reader_action(ReaderAction::Find, frame),
             Shortcut::Filter => self.reader_action(ReaderAction::Select, frame),
@@ -642,7 +692,7 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn toggle_statistics(&mut self) -> Change {
-        if !self.session.accepts_input() {
+        if self.recovery.prompt.is_some() || !self.session.accepts_input() {
             return Change::None;
         }
         if self.summary.take().is_some() {
@@ -667,7 +717,8 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn menu_open(&self) -> bool {
-        self.tools.open()
+        self.recovery.prompt.is_some()
+            || self.tools.open()
             || self.advanced.is_some()
             || self.summary.is_some()
             || self.screen.menu_open()
@@ -678,6 +729,9 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
         if self.started.is_none() || !self.session.accepts_input() || self.session.occluded() {
             return Change::None;
+        }
+        if self.recovery.prompt.is_some() {
+            return self.prompt_touch(gesture, frame);
         }
         if self.tools.open() {
             return self.tool_touch(gesture, frame);
@@ -744,6 +798,9 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
         if !self.session.accepts_input() {
             return Change::None;
         }
+        if self.recovery.prompt.is_some() {
+            return self.prompt_command(command);
+        }
         if self.tools.open() {
             return self.tool_command(command, frame);
         }
@@ -797,15 +854,23 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
             return self.overlay_changed(change);
         }
         match self.session.dispatch(&mut self.screen, command, frame) {
+            Ok((Change::Exit, _)) if !self.prepare_leave(Departure::Back) => Change::Opened,
             Ok((change, effects)) => self.apply(change, effects),
             Err(error) => {
                 eprintln!("sinopia: could not update page: {error}");
-                Change::None
+                self.tools.message = Some(PAGE_ERROR);
+                Change::Redraw
             }
         }
     }
 
     fn lifecycle(&mut self, cause: Cause) {
+        if cause == Cause::Close {
+            self.close_recovery();
+        } else if matches!(cause, Cause::Hidden | Cause::Suspend) && self.recovery.prompt.is_none()
+        {
+            self.retry_save();
+        }
         if let Some(event) = self.session.lifecycle(cause) {
             self.emit(event);
         }
@@ -813,12 +878,17 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
 
     #[cfg(feature = "networking")]
     fn sync_anchor(&self) -> Option<ReadingPosition> {
-        self.sync_eligible.then(|| self.screen.anchor())
+        (self.sync_eligible && !self.reader_tools().unsaved).then(|| self.screen.anchor())
+    }
+
+    #[cfg(feature = "networking")]
+    fn confirm_restore(&mut self) {
+        self.rebase_restore();
     }
 
     #[cfg(feature = "networking")]
     fn restore_position(&mut self, book: BookId, position: ReadingPosition) -> bool {
-        if self.screen.reader().book_id() != book {
+        if self.reader_tools().unsaved || self.screen.reader().book_id() != book {
             return false;
         }
         match self.screen.restore(position) {
@@ -859,6 +929,9 @@ impl<S: ProgressStore<Error: Display>, F: EventSink> WindowView for ReadingView<
     }
 
     fn draw(&self, frame: &mut Frame) {
+        if self.recovery.prompt.is_some() {
+            return self.recovery.draw(frame);
+        }
         if self.tools.open() {
             self.tools.draw(frame, self.screen.scale_percent());
             return;
@@ -918,6 +991,7 @@ mod tests {
             let mut store = LocalProgress {
                 current: FileProgressStore::new(dir.join("sinopia")),
                 previous: Some(FileProgressStore::new(dir.join("previous"))),
+                journal: None,
             };
             let saved = resume_epub(&epub, &mut store);
             let chapter = saved.and_then(|p| p.chapter).unwrap_or(0);
@@ -1051,6 +1125,8 @@ mod tests {
 
     #[derive(Default)]
     struct Writes(Vec<ReadingPosition>);
+
+    impl DesktopStore for Writes {}
 
     impl ProgressStore for Writes {
         type Error = std::convert::Infallible;
@@ -2419,6 +2495,7 @@ mod tests {
         assert!(!view.session.visible());
         assert_eq!(view.screen.anchor(), before);
         assert!(view.store.as_ref().unwrap().0.is_empty());
+        assert_eq!(view.reader_tools().notice, Some(CHAPTER_ERROR));
         // Unocclude resumes visibility once.
         view.lifecycle(Cause::Shown);
         assert!(view.session.visible());
@@ -2426,6 +2503,22 @@ mod tests {
             view.events.log.iter().map(|e| e.cause).collect::<Vec<_>>(),
             [Cause::Open, Cause::Hidden, Cause::Shown]
         );
+        // Advance to the actual boundary at this window size.
+        loop {
+            let anchor = view.screen.anchor();
+            let writes = view.store.as_ref().unwrap().0.len();
+            let events = view.events.log.len();
+            let change = view.command(Command::Right, &frame);
+            if change == Change::Turned {
+                continue;
+            }
+            assert_eq!(change, Change::Redraw);
+            assert_eq!(view.reader_tools().notice, Some(PAGE_ERROR));
+            assert_eq!(view.screen.anchor(), anchor);
+            assert_eq!(view.store.as_ref().unwrap().0.len(), writes);
+            assert_eq!(view.events.log.len(), events);
+            break;
+        }
     }
 
     #[test]

@@ -33,6 +33,7 @@ fn cold_library_reads_the_latest_verified_epub_position_without_creating_a_save(
     assert_eq!(new.id, Some(id));
     assert_eq!(new.chapters, Some(3));
     assert_eq!(new.percent, None);
+    assert!(new.no_save);
     assert_eq!(new.chapter, None);
     assert_eq!(art, Some(id));
     assert!(!progress.exists());
@@ -72,6 +73,7 @@ fn invalid_records_and_replaced_books_never_inherit_a_percentage() {
         let reading = inspect_saved(&path, Some(id), &store);
         assert_eq!(reading.chapters, Some(3));
         assert_eq!(reading.percent, None);
+        assert!(!reading.no_save);
         assert_eq!(reading.chapter, None);
         assert_eq!(reading.location, None);
     }
@@ -80,7 +82,9 @@ fn invalid_records_and_replaced_books_never_inherit_a_percentage() {
     assert_eq!(inspect_saved(&path, Some(id), &store).percent, None);
     assert_eq!(fs::read_to_string(record).unwrap(), "invalid");
     let bad_store = FileProgressStore::new(&path);
-    assert_eq!(inspect_saved(&path, Some(id), &bad_store).percent, None);
+    let failed = inspect_saved(&path, Some(id), &bad_store);
+    assert_eq!(failed.percent, None);
+    assert!(!failed.no_save);
 
     let (wrong, art) = inspect_in(
         &path,
@@ -186,4 +190,95 @@ fn bounded_sample_preview_and_oversize_text_rejection() {
         assert_eq!(inspect_saved(&txt, None, &store).id, None);
     });
     assert!(usage.bytes_max < 1024 * 1024, "{usage:?}");
+}
+
+fn settle(estimate: &mut Estimate) {
+    use std::time::{Duration, Instant};
+    let until = Instant::now() + Duration::from_secs(10);
+    while estimate.pending() {
+        assert!(Instant::now() < until);
+        if !estimate.advance() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+#[test]
+fn footer_uses_the_saved_passage_across_reflow_without_reopening_or_allocating() {
+    use sinopia_core::{Frame, TextReader, TextStyle, controls::ReaderScreen};
+    let files = tempfile::tempdir().unwrap();
+    let path = files.path().join("story.epub");
+    fs::write(&path, SAMPLE).unwrap();
+    let book = Publication::open(SAMPLE).unwrap();
+    let id = book.book_id();
+    let mut store = FileProgressStore::new(files.path());
+    let saved = position(Some(1), 439);
+    store.save(id, saved).unwrap();
+    let percent = inspect_saved(&path, Some(id), &store).percent.unwrap();
+
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    let reader = TextReader::from_publication(
+        book.into(),
+        1,
+        crate::DEFAULT_FONT,
+        &frame,
+        TextStyle::new(24),
+    )
+    .unwrap();
+    let mut screen = ReaderScreen::new(reader, crate::DEFAULT_FONT, 24);
+    assert!(screen.restore(saved).unwrap());
+    let mut estimate = Estimate::default();
+    assert_eq!(
+        estimate.permille(screen.reader(), saved),
+        screen.reader().progress().book_permille
+    );
+    estimate.start(&path, id);
+    assert_eq!(estimate.permille(screen.reader(), saved), u16::MAX);
+    settle(&mut estimate);
+    assert_eq!(
+        estimate.permille(screen.reader(), saved),
+        10 * u16::from(percent)
+    );
+    fs::remove_file(path).unwrap();
+    screen
+        .resize(&Frame::new(760, 640, 760 * 640).unwrap(), 100)
+        .unwrap();
+    assert_eq!(screen.anchor(), saved);
+    let usage = allocation_counter::measure(|| {
+        assert_eq!(estimate.permille(screen.reader(), screen.anchor()), 560);
+        assert_eq!(
+            estimate.permille(screen.reader(), position(Some(2), 472)),
+            990
+        );
+    });
+    assert_eq!(usage.count_total, 0);
+}
+
+#[test]
+fn text_estimate_discards_replaced_jobs_and_rejects_changed_or_oversize_sources() {
+    use sinopia_core::{Frame, TextReader, TextStyle};
+    let files = tempfile::tempdir().unwrap();
+    let path = files.path().join("story.txt");
+    let source = "船😀éab\n  cd";
+    fs::write(&path, source).unwrap();
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    let reader = TextReader::new(source, crate::DEFAULT_FONT, &frame, TextStyle::new(24)).unwrap();
+    let id = reader.book_id();
+    let at = position(None, "船😀é".len() as u64);
+    let mut estimate = Estimate::default();
+    estimate.start(&path, BookId::for_text("other"));
+    estimate.start(&path, id);
+    settle(&mut estimate);
+    assert_eq!(estimate.permille(&reader, at), 300);
+    fs::write(&path, "new file").unwrap();
+    estimate.start(&path, id);
+    settle(&mut estimate);
+    assert_eq!(estimate.permille(&reader, at), u16::MAX);
+    File::create(&path)
+        .unwrap()
+        .set_len(MAX_TEXT_BYTES as u64 + 1)
+        .unwrap();
+    estimate.start(&path, id);
+    settle(&mut estimate);
+    assert_eq!(estimate.permille(&reader, at), u16::MAX);
 }

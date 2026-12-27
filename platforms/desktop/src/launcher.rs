@@ -476,8 +476,10 @@ impl<'a> Launcher<'a> {
             ServiceEffect::Closed => self.close_services(true),
             ServiceEffect::Downloaded { .. } => Change::Redraw,
             ServiceEffect::Restored { book, position } => {
-                if let Mode::Book { view, .. } = &mut self.mode {
-                    view.restore_position(book, position);
+                if let Mode::Book { view, .. } = &mut self.mode
+                    && view.restore_position(book, position)
+                {
+                    view.confirm_restore();
                 }
                 Change::Redraw
             }
@@ -706,6 +708,27 @@ impl WindowView for Launcher<'_> {
         }
     }
 
+    fn prepare_leave(&mut self, why: crate::window::Departure) -> bool {
+        match &mut self.mode {
+            Mode::Library(v) => v.prepare_leave(why),
+            Mode::Book { view, .. } => view.prepare_leave(why),
+            _ => true,
+        }
+    }
+    fn take_departure(&mut self) -> Option<crate::window::Departure> {
+        match &mut self.mode {
+            Mode::Library(v) => v.take_departure(),
+            Mode::Book { view, .. } => view.take_departure(),
+            _ => None,
+        }
+    }
+    fn cancel_leave(&mut self) {
+        match &mut self.mode {
+            Mode::Library(v) => v.cancel_leave(),
+            Mode::Book { view, .. } => view.cancel_leave(),
+            _ => {}
+        }
+    }
     fn reader_tools(&self) -> crate::window::ReaderTools {
         #[cfg(feature = "networking")]
         if self.services.is_some() {
@@ -841,6 +864,10 @@ impl WindowView for Launcher<'_> {
                 book_id,
                 ..
             } => {
+                #[cfg(feature = "networking")]
+                if key == Shortcut::Sync && view.reader_tools().unsaved {
+                    return view.shortcut(Shortcut::Rescan, frame);
+                }
                 #[cfg(feature = "networking")]
                 if key == Shortcut::Sync
                     && !view.menu_open()
@@ -1025,6 +1052,9 @@ impl WindowView for Launcher<'_> {
     }
 
     fn open_path(&mut self, path: PathBuf, frame: &Frame) -> Change {
+        if !self.prepare_leave(crate::window::Departure::Open(path.clone())) {
+            return Change::Opened;
+        }
         if let Mode::Library(browser) = &mut self.mode {
             return browser.open_path(path, frame);
         }

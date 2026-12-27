@@ -60,6 +60,10 @@ pub struct Session {
     remote: Option<Remote>,
     action: Automatic,
     active: bool,
+    // If a send lost its response, recognize the exact published pointer on
+    // a fresh pull. Once acknowledged, never repeat the PUT.
+    attempted: Option<String>,
+    acknowledged: bool,
     closing: Option<ReadingPosition>,
     device: String,
 }
@@ -110,8 +114,8 @@ pub(super) fn exact(passage: Option<&Passage>) -> Result<&Passage, Failure> {
         .ok_or(Conflict)
 }
 
-// LocalProgress deliberately tolerates invalid saves. Automatic restores
-// must never interpret those, legacy records or a linked file as a fresh book.
+// Automatic restores also require a canonical EPUB encoding and reject
+// a leftover FAT backup or staging file when the main record is missing.
 fn canonical(dirs: &ProgressDirs, book: BookId) -> Result<Option<(ReadingPosition, u64)>, Failure> {
     for root in std::iter::once(&dirs.current).chain(dirs.previous.iter()) {
         let path = root.join(format!("{book}.position"));
@@ -160,9 +164,11 @@ fn connect<'a, S: Sender>(
     snapshot: &'a DesktopSnapshot,
     baseline: &'a Baseline,
     cancel: &'a Cancellation,
+    opening: bool,
 ) -> Result<Client<impl Sender + use<'a, S>>, Failure> {
     let guard = GuardedSender {
         inner: sender,
+        opening,
         snapshot,
         cancel,
         baseline: Some(baseline),
@@ -196,14 +202,29 @@ fn pull<'a, S: Sender>(
     )?)
 }
 
+/// Capture only the bounded position record before the reader can turn.
+/// Worker startup and retries can otherwise see a later save as the opening.
+pub fn opening_save(dirs: &ProgressDirs, book: BookId) -> Result<Option<ReadingPosition>, Failure> {
+    Ok(canonical(dirs, book)?.map(|(at, _)| at))
+}
+
 pub fn prepare(
     account: &Account,
     path: &Path,
     dirs: &ProgressDirs,
     book: BookId,
+    saved: Option<ReadingPosition>,
     cancel: &Cancellation,
 ) -> Result<Session, Failure> {
-    prepare_with(account, path, dirs, book, cancel, sender(account, cancel)?)
+    prepare_with(
+        account,
+        path,
+        dirs,
+        book,
+        saved,
+        cancel,
+        sender(account, cancel)?,
+    )
 }
 
 fn prepare_with(
@@ -211,14 +232,14 @@ fn prepare_with(
     path: &Path,
     dirs: &ProgressDirs,
     book: BookId,
+    saved: Option<ReadingPosition>,
     cancel: &Cancellation,
     sender: impl Sender,
 ) -> Result<Session, Failure> {
     cancel.check().map_err(|_| Unavailable)?;
-    let saved = canonical(dirs, book)?.map(|(p, _)| p);
-    let snapshot =
-        DesktopSnapshot::open(path, dirs.clone(), cancel.clone()).map_err(|_| Unavailable)?;
-    if snapshot.book != book || snapshot.expected_saved != saved || !snapshot.unchanged() {
+    let snapshot = DesktopSnapshot::open_with(path, dirs.clone(), cancel.clone(), |_, _| Ok(saved))
+        .map_err(|_| Unavailable)?;
+    if snapshot.book != book || snapshot.expected_saved != saved || !snapshot.epub.unchanged() {
         return Err(Conflict);
     }
     let baseline = Baseline::acquire(
@@ -226,7 +247,7 @@ fn prepare_with(
         book,
         account.scope(book, &snapshot.local.document)?,
     )?;
-    let mut client = connect(sender, account, &snapshot, &baseline, cancel)?;
+    let mut client = connect(sender, account, &snapshot, &baseline, cancel, true)?;
     let preview = pull(&mut client, &snapshot)?;
     let remote = preview.remote().map(copy_revision);
     let incoming = match &remote {
@@ -253,7 +274,7 @@ fn prepare_with(
     }
     drop(client);
     baseline.check()?;
-    if !snapshot.unchanged() {
+    if !snapshot.epub.unchanged() {
         return Err(Conflict);
     }
     Ok(Session {
@@ -262,12 +283,21 @@ fn prepare_with(
         remote,
         action,
         active: false,
+        attempted: None,
+        acknowledged: false,
         closing: None,
         device: account.device.clone(),
     })
 }
 
 impl Session {
+    pub fn check_account(&self, account: &Account) -> Result<(), Failure> {
+        let scope = account.scope(self.snapshot.book, &self.snapshot.local.document)?;
+        if self.device != account.device || !self.baseline.matches(&scope) {
+            return Err(Conflict);
+        }
+        Ok(())
+    }
     pub fn opening_position(&self) -> Option<ReadingPosition> {
         self.snapshot.expected_saved
     }
@@ -289,18 +319,46 @@ impl Session {
     /// UI thread. Recheck file identities and bounded records, never decode
     /// the EPUB here. The caller also checks its own window generation.
     pub fn activate(&mut self) -> Result<Option<ReadingPosition>, Failure> {
+        self.activate_at(self.opening_position())
+    }
+
+    /// A late comparison may establish an agreement for a guarded close,
+    /// never restore over a turn. A saved passage at opening must match the
+    /// initial view, and the final passage must be persisted at activation.
+    pub fn moved(
+        &mut self,
+        opened: ReadingPosition,
+        current: ReadingPosition,
+    ) -> Result<(), Failure> {
+        if self.restore_target().is_some() || self.opening_position().is_some_and(|at| at != opened)
+        {
+            return Err(Conflict);
+        }
+        self.activate_at(Some(current))?;
+        Ok(())
+    }
+
+    fn activate_at(
+        &mut self,
+        expected: Option<ReadingPosition>,
+    ) -> Result<Option<ReadingPosition>, Failure> {
         let s = &self.snapshot;
         self.baseline.check()?;
         if self.active
             || s.epub.check_identity(&s.epub.file.borrow()).is_err()
-            || canonical(&s.progress_dirs, s.book)?.map(|(p, _)| p) != self.opening_position()
+            || canonical(&s.progress_dirs, s.book)?.map(|(p, _)| p) != expected
         {
             return Err(Conflict);
         }
         let target = match self.action {
             Automatic::Restore(target) => {
                 let mut store = s.progress_dirs.open_store();
-                store.save(s.book, target).map_err(|_| Unavailable)?;
+                store
+                    .save_if_unchanged(s.book, expected, target)
+                    .map_err(|error| match error.kind() {
+                        std::io::ErrorKind::AlreadyExists => Conflict,
+                        _ => Unavailable,
+                    })?;
                 if store.load(s.book).map_err(|_| Unavailable)? != Some(target) {
                     return Err(Conflict);
                 }
@@ -324,26 +382,22 @@ impl Session {
         Ok(target)
     }
 
-    pub fn finish(self, account: &Account, cancel: &Cancellation) -> Result<(), Failure> {
+    pub fn finish(&mut self, account: &Account, cancel: &Cancellation) -> Result<(), Failure> {
         self.finish_with(account, cancel, sender(account, cancel)?)
     }
 
     fn finish_with(
-        mut self,
+        &mut self,
         account: &Account,
         cancel: &Cancellation,
         sender: impl Sender,
     ) -> Result<(), Failure> {
         let opened = &self.snapshot;
         let book = opened.book;
-        let doc = &opened.local.document;
-        if !self.active
-            || self.device != account.device
-            || !self.baseline.matches(&account.scope(book, doc)?)
-            || cancel.check().is_err()
-        {
+        if !self.active || cancel.check().is_err() {
             return Err(Conflict);
         }
+        self.check_account(account)?;
         self.baseline.check()?;
         let start = match self.action {
             Automatic::Restore(p) => Some(p),
@@ -386,9 +440,24 @@ impl Session {
         }
         // An offline retry must retain the reading event time, not "now".
         snapshot.local.modified = modified;
-        let mut client = connect(sender, account, &snapshot, &self.baseline, cancel)?;
+        let mut client = connect(sender, account, &snapshot, &self.baseline, cancel, false)?;
         let preview = pull(&mut client, &snapshot)?;
         if preview.remote() != self.remote.as_ref() {
+            if let Some(pointer) = &self.attempted
+                && preview.remote().is_some_and(|remote| {
+                    remote.progress.as_ref() == Some(pointer)
+                        && remote.device_id.as_ref() == Some(&self.device)
+                })
+                && exact(preview.incoming())?.position == saved
+                && snapshot.unchanged()
+            {
+                let remote = preview.remote().map(copy_revision);
+                drop(client);
+                return self.baseline.remember(Some(saved), remote.as_ref());
+            }
+            return Err(Conflict);
+        }
+        if self.acknowledged {
             return Err(Conflict);
         }
         if preview.remote().is_some() {
@@ -398,15 +467,16 @@ impl Session {
                 return self.baseline.remember(Some(saved), self.remote.as_ref());
             }
         }
-        let pointer = exact(preview.outgoing())?.pointer.clone();
+        self.attempted = Some(exact(preview.outgoing())?.pointer.clone());
         if !matches!(
             preview.decide(&snapshot.local, Decision::PushLocal)?,
             Outcome::Acknowledged { .. }
         ) {
             return Err(Conflict);
         }
+        self.acknowledged = true;
         let verified = pull(&mut client, &snapshot)?;
-        if verified.remote().and_then(|r| r.progress.as_ref()) != Some(&pointer)
+        if verified.remote().and_then(|r| r.progress.as_ref()) != self.attempted.as_ref()
             || exact(verified.incoming())?.position != saved
             || !snapshot.unchanged()
         {
