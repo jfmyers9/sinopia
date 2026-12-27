@@ -146,7 +146,7 @@ pub(super) struct Flow {
 }
 
 impl Flow {
-    #[cfg(feature = "sync")]
+    #[cfg(any(feature = "sync", feature = "references"))]
     pub(super) fn visible(&self) -> bool {
         self.body && self.hidden == 0
     }
