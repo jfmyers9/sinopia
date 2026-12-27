@@ -664,10 +664,22 @@ fn shortcuts_modifier_guards_password_masking_and_fluid_hidpi_resize_work_offlin
     type_str(&mut browser, "alice", &retina);
     handle_key(&mut browser, &Key::Named(NamedKey::Enter), &retina);
     assert!(browser.search_focused());
-    type_str(&mut browser, "topsecret99", &retina);
+    let password = "  sécret  99 ";
+    assert_eq!(browser.paste_text(password, &retina), Change::Redraw);
+    assert_eq!(browser.paste_text(&"x".repeat(512), &retina), Change::None);
+    assert_eq!(browser.paste_text("invalid\nline", &retina), Change::None);
+    let panel = browser.services_panel_mut().unwrap();
+    let super::Screen::AuthPass { field, .. } = &panel.screen else {
+        panic!("expected the password field");
+    };
+    assert_eq!(field.value(), password);
+    assert_eq!(
+        field.display(),
+        format!("{}|", "•".repeat(password.chars().count()))
+    );
     let pass_title = browser.service_title().unwrap();
     assert!(pass_title.contains("hidden"));
-    assert!(!pass_title.contains("topsecret99"));
+    assert!(!pass_title.contains("sécret"));
     handle_key(&mut browser, &Key::Named(NamedKey::Escape), &retina);
     assert!(!browser.search_focused());
 
@@ -1546,6 +1558,8 @@ fn opening_opds_and_sync_while_reading_pauses_time_preserves_passage_and_book_ac
 
 #[test]
 fn separate_opds_and_koreader_sign_in_sign_out_and_single_book_k_shortcut() {
+    const OPDS_PASSWORD: &str = " pá  ss ";
+    const SYNC_PASSWORD: &str = " sync  clé ";
     let root = temp_dir("auth-and-single");
     let settings = root.join("settings");
     let epub_path = root.join("solo.epub");
@@ -1557,10 +1571,11 @@ fn separate_opds_and_koreader_sign_in_sign_out_and_single_book_k_shortcut() {
             assert_eq!(method, "GET");
             match path {
                 "/custom/opds" => {
+                    let auth = "Basic b3BkczogcMOhICBzcyA=";
                     assert!(
                         headers
                             .iter()
-                            .any(|(k, v)| k == "authorization" && v == "Basic b3BkczpwMQ==")
+                            .any(|(k, v)| k == "authorization" && v == auth)
                     );
                     assert!(headers.iter().all(|(k, _)| !k.starts_with("x-auth-")));
                     http_reply(
@@ -1601,11 +1616,14 @@ fn separate_opds_and_koreader_sign_in_sign_out_and_single_book_k_shortcut() {
             assert_eq!(opds_panel.command(Select, &mut config), Effect::Redraw);
             type_panel_str(&mut opds_panel, &mut config, "opds");
             opds_panel.text_key(&Key::Named(NamedKey::Enter), &mut config);
-            type_panel_str(&mut opds_panel, &mut config, "p1");
+            assert_eq!(opds_panel.paste_text(OPDS_PASSWORD), Effect::Redraw);
             opds_panel.text_key(&Key::Named(NamedKey::Enter), &mut config);
             assert_eq!(opds_panel.command(Select, &mut config), Effect::Redraw); // Test and sign in
             poll_panel_until_idle(&mut opds_panel, &mut config);
-            assert_eq!(config.opds_auth, Some(("opds".into(), "p1".into())));
+            assert_eq!(
+                config.opds_auth,
+                Some(("opds".into(), OPDS_PASSWORD.into()))
+            );
             assert!(config.sync_auth.is_none());
 
             // 2. Sign in to Standard KOSync via SyncSettings (row 0: KOReader · Sign in).
@@ -1614,12 +1632,18 @@ fn separate_opds_and_koreader_sign_in_sign_out_and_single_book_k_shortcut() {
             assert_eq!(sync_panel.command(Select, &mut config), Effect::Redraw);
             type_panel_str(&mut sync_panel, &mut config, "syncu");
             sync_panel.text_key(&Key::Named(NamedKey::Enter), &mut config);
-            type_panel_str(&mut sync_panel, &mut config, "p2");
+            assert_eq!(sync_panel.paste_text(SYNC_PASSWORD), Effect::Redraw);
             sync_panel.text_key(&Key::Named(NamedKey::Enter), &mut config);
             assert_eq!(sync_panel.command(Select, &mut config), Effect::Redraw); // Test and sign in
             poll_panel_until_idle(&mut sync_panel, &mut config);
-            assert_eq!(config.sync_auth, Some(("syncu".into(), "p2".into())));
-            assert_eq!(config.opds_auth, Some(("opds".into(), "p1".into())));
+            assert_eq!(
+                config.sync_auth,
+                Some(("syncu".into(), SYNC_PASSWORD.into()))
+            );
+            assert_eq!(
+                config.opds_auth,
+                Some(("opds".into(), OPDS_PASSWORD.into()))
+            );
 
             // 3. Sign out OPDS leaves KOReader signed in.
             assert_eq!(opds_panel.command(Select, &mut config), Effect::Redraw); // dismiss note
