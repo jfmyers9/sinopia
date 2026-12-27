@@ -42,6 +42,9 @@ struct Pending {
 }
 
 impl Folder {
+    /// Maximum number of EPUB and text file locations across all watched roots.
+    pub const MAX_FILES: usize = watch::MAX_FILES;
+
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),

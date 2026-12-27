@@ -3,7 +3,7 @@
 //! reader's text ID requires a single bounded UTF-8 buffer. EPUBs need only
 //! one metadata decoder. No changes to the source, progress or reading view.
 use sinopia_core::{BookId, Publication, ReadAt};
-use sinopia_storage::FileReader;
+use sinopia_storage::{FileReader, library::Folder};
 use std::{
     cell::Cell,
     fs::{self, File, Metadata},
@@ -12,8 +12,13 @@ use std::{
 };
 
 const MAX_BYTES: u64 = 64 << 20;
-const MAX_ENTRIES: usize = 4096;
 const MAX_READS: u64 = 2 << 30;
+
+fn full() -> io::Error {
+    io::Error::other(
+        "The library can watch up to 16,384 EPUB and TXT files. Move some books out of the library before adding this one.",
+    )
+}
 
 fn open(path: &Path) -> io::Result<File> {
     if !path.symlink_metadata()?.is_file() {
@@ -61,7 +66,9 @@ impl Budget {
             .set(self.0.get().and_then(|v| v.checked_sub(n as u64)));
         self.0
             .get()
-            .ok_or_else(|| io::Error::other("Too much data to check for duplicates"))?;
+            .ok_or_else(|| io::Error::other(
+                "Reached the 2 GiB read limit for duplicate checks. Move some books out of the main folder and retry.",
+            ))?;
         Ok(())
     }
 
@@ -149,17 +156,23 @@ fn copy(source: &Path, expected: BookId, root: &Path) -> io::Result<PathBuf> {
         return Ok(source.to_owned());
     }
     let mut conflict = false;
-    for (i, entry) in fs::read_dir(root)?.enumerate() {
-        if i >= MAX_ENTRIES {
-            return Err(io::Error::other("Library exceeds 4,096 entries"));
-        }
+    // Match the folder watcher's unit, including hidden books and both
+    // formats. Never spend a slot on an unrelated file, link or directory.
+    // Additional watched roots and recursive folders are checked on rescan.
+    let mut available = Folder::MAX_FILES;
+    for entry in fs::read_dir(root)? {
         let entry = entry?;
         let path = entry.path();
-        if entry.file_name().as_encoded_bytes().starts_with(b".")
-            || !path
-                .extension()
-                .is_some_and(|v| v.eq_ignore_ascii_case(ext))
+        let Some(kind) = path.extension() else {
+            continue;
+        };
+        if !(kind.eq_ignore_ascii_case("epub") || kind.eq_ignore_ascii_case("txt"))
             || !entry.file_type()?.is_file()
+        {
+            continue;
+        }
+        available = available.checked_sub(1).ok_or_else(full)?;
+        if !kind.eq_ignore_ascii_case(ext) || entry.file_name().as_encoded_bytes().starts_with(b".")
         {
             continue;
         }
@@ -184,6 +197,10 @@ fn copy(source: &Path, expected: BookId, root: &Path) -> io::Result<PathBuf> {
         ));
     }
 
+    // At capacity an existing byte-identical copy is still reusable.
+    if available == 0 {
+        return Err(full());
+    }
     unchanged(root, &directory)?;
     let mut stage = tempfile::Builder::new()
         .prefix(".sinopia-")
