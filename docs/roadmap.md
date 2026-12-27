@@ -157,6 +157,14 @@ USB, passage recovery, overnight drain and memory across longer sessions.
     exercises Desktop, simulated X4 Pro and simulated Paperwhite saves
     against one loopback server, including a stale upload.
 
+19. **[Everyday reading polish](../README.md#navigation-and-lookup)** ·
+    Return to a chapter page after reflow, jump across the whole book
+    or use percentages. Find canonically equivalent spellings and keep
+    the original selection. Cancel a cold dictionary search or a large
+    library Notebook export without losing a passage or replacing an
+    existing document. Host checks cover chapter five, both reader
+    adapters, Mac controls and search across decoder boundaries.
+
 ## X4 Pro sync priorities
 
 **MVP · Manual sync.** Open, read, save and close a book from the shelf

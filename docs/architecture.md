@@ -308,9 +308,23 @@ of `Search::new` retain their result limit. The constrained continuation
 test covers Rust allocations during a 20,000-hit scan after the first
 batch, excluding the source, reader, stack and OS buffers.
 
+Desktop’s window feature enables `sinopia-core/unicode-find`. The optional
+`no_std` dependency `unicode-normalization` supplies canonical decomposition
+and combining classes for the shared matcher. The base firmware and
+headless builds omit it. To preserve UTF-8 offsets, the matcher retains
+the original spelling and ordered decomposition of one sequence across
+input blocks. Each buffer holds up to 512 scalars, together 4 KiB of
+character data. Longer sequences break the match. The constrained scan
+of 131,072 combining marks uses less than 8 KiB of Rust heap for the
+scan and hit, excluding the source, reader, stack, allocator overhead
+and OS buffers. Case conversion is locale independent.
+
 [Jump](../crates/sinopia-core/src/text/jump.rs) resolves a one-based page
 using the active layout or a whole percentage using two passes over
-normalized Unicode scalars. One step lays out at most one page and reads
+normalized Unicode scalars. A chapter page starts at the requested EPUB
+section and stops at its end, so it skips earlier chapters and never
+spills into a later one. An existing anchor inside the requested page
+survives a page jump. One step lays out at most one page and reads
 at most one 4 KiB block plus pending markup. The streamed page window
 retains up to 32 KiB of lookahead plus decoder output and paragraph context.
 Desktop checks the same 32-step and 6 ms limits as Find. Cancelling drops
@@ -321,8 +335,11 @@ input and checks cache isolation, excluding total heap and final restore.
 
 For selected-word lookup Desktop passes the moving endpoint to the
 shared dictionary overlay. It visits at most the current visible page
-before lookup. Incomplete words prompt for a new selection. Closing the
-definition leaves the selection and passage intact.
+before lookup. Incomplete words prompt for a new selection. A
+[cancellable worker](dictionaries.md#window-dispatch-and-statistics)
+checks the word against local dictionaries. The view accepts the result
+only for the current selection and source. Closing the definition leaves
+the selection and passage intact.
 
 ## Text layout
 
@@ -826,8 +843,15 @@ individual matches. The current book load can finish first.
 
 Mac export streams the completed snapshot through a 64 KiB buffer and
 flushes and syncs a temporary Markdown file beside the chosen destination
-before publication. The export is synchronous. The open-book export may
-synchronously recover old captions from the corresponding chapter.
+before publication. The shelf worker reads one row at a time through
+an independent cursor on the immutable result set. It checks cancellation
+between rows. The live Notebook owns the staging name and checks the
+destination revision before publishing. A blocked write may finish after
+cancellation. Creation and publication still run on the window thread.
+The 1,024-entry cancellation test keeps encoder heap below 256 KiB,
+excluding the result snapshot, index, stack, UI, OS and filesystem.
+Open-book export remains synchronous to recover old captions from the
+corresponding chapter.
 
 #### Mac notebook recovery and profile backups
 
