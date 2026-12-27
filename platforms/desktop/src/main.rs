@@ -12,6 +12,8 @@ mod notebook_export;
 mod progress;
 #[cfg(all(test, feature = "window"))]
 mod reading_flow;
+#[cfg(all(feature = "window", any(target_os = "macos", test)))]
+mod resources;
 #[cfg(all(feature = "window", feature = "networking"))]
 mod services;
 mod typography;
@@ -70,7 +72,8 @@ Sinopia desktop reader
     --output PATH                       Export binary PGM (use - for stdout)
 
 Windowed reading resumes locally unless --chapter or --page is supplied.
-Launching without a path opens your remembered library folder or the welcome launcher.
+Launching without a path normally opens your remembered library or the welcome screen.
+On macOS you can enable reopening the last book in Settings.
 Use --card to open calibration cards directly. Drop a folder or EPUB/TXT onto the window
 to switch libraries or open a book; switching via the UI remembers the folder in library-v1.
 Exports ignore saved progress and typography. Set SINOPIA_PROGRESS_DIR to choose the local directory.
@@ -408,9 +411,9 @@ fn run() -> Result<()> {
                 typography: &typography,
                 limits,
             };
-            let open = |file: &std::path::Path, panel: &Frame, scale: u16| {
-                options.open_scaled(
-                    file,
+            let open = |file: &std::path::Path, panel: &Frame, scale: u16, expected| {
+                options.open_edition(
+                    (file, expected),
                     panel,
                     scale,
                     progress::local_store(),
@@ -418,14 +421,18 @@ fn run() -> Result<()> {
                     progress::statistics::Statistics::local(),
                 )
             };
+            #[cfg(not(target_os = "macos"))]
             if let Some(dir) = settings
                 .as_deref()
                 .and_then(library::state::load_library_dir)
             {
-                let mut browser = library::Browser::new(dir, open);
+                let mut browser =
+                    library::Browser::new(dir, |file, frame, scale| open(file, frame, scale, None));
                 return window::run(_profile_label, mode, &mut browser, frame);
             }
             let mut launcher = launcher::Launcher::welcome(settings, open);
+            #[cfg(target_os = "macos")]
+            launcher.launch_session();
             return window::run(_profile_label, mode, &mut launcher, frame);
         }
         return export(&card.unwrap_or_default(), frame);

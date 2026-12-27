@@ -65,6 +65,8 @@ enum LookupStatus {
 
 #[derive(Default)]
 struct DictionaryChain {
+    #[cfg(any(target_os = "macos", test))]
+    revision: Option<u64>,
     paths: Vec<PathBuf>,
     // None searches all configured sources in priority order. The choice
     // lasts only for this overlay, independent of the open-file cache.
@@ -75,7 +77,37 @@ struct DictionaryChain {
     cached: Option<(usize, FileDictionary)>,
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn configured_dictionaries() -> Vec<PathBuf> {
+    DictionaryChain::from_settings(
+        env::var_os("SINOPIA_DICTIONARIES").as_deref(),
+        env::var_os("SINOPIA_DICTIONARY").as_deref(),
+    )
+    .unwrap_or_default()
+    .paths
+}
+
 impl DictionaryChain {
+    #[cfg(any(target_os = "macos", test))]
+    fn configured(root: Option<&Path>, mut paths: Vec<PathBuf>) -> Option<Self> {
+        let revision = Some(crate::resources::revision());
+        if let Some(dir) = root {
+            for path in crate::resources::paths(dir, crate::resources::Kind::Dictionary) {
+                if paths.len() == MAX_DICTIONARIES {
+                    break;
+                }
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+        }
+        (!paths.is_empty()).then_some(Self {
+            paths,
+            revision,
+            ..Self::default()
+        })
+    }
+
     fn from_settings(list: Option<&OsStr>, legacy: Option<&OsStr>) -> Option<Self> {
         let mut paths = Vec::new();
         if let Some(list) = list {
@@ -497,6 +529,18 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
     }
 
     fn open_dictionary(&mut self, selection: Option<DictionaryOverlay>, frame: &Frame) -> Change {
+        #[cfg(any(target_os = "macos", test))]
+        if self.dictionary.as_ref().is_none_or(|chain| {
+            chain
+                .revision
+                .is_some_and(|rev| rev != crate::resources::revision())
+        }) {
+            self.dictionary = DictionaryChain::configured(
+                self.typography.and_then(|t| t.resource_dir()),
+                configured_dictionaries(),
+            );
+        }
+        #[cfg(not(any(target_os = "macos", test)))]
         if self.dictionary.is_none() {
             self.dictionary = DictionaryChain::from_settings(
                 env::var_os("SINOPIA_DICTIONARIES").as_deref(),
@@ -505,6 +549,9 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
         }
         let change = if self.dictionary.is_none() {
             self.overlay.message(
+                #[cfg(target_os = "macos")]
+                "Install a StarDict .ifo in Settings or set SINOPIA_DICTIONARIES before launch.",
+                #[cfg(not(target_os = "macos"))]
                 "Set SINOPIA_DICTIONARIES to a path list or SINOPIA_DICTIONARY to one StarDict .ifo file, then restart Sinopia.",
             )
         } else if let Some(selection) = selection {
@@ -539,6 +586,18 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
 }
 
 impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'_, S, F> {
+    #[cfg(target_os = "macos")]
+    fn accessible_page(&self, frame: &Frame) -> crate::window::accessibility::Page {
+        if self.menu_open() {
+            return Default::default();
+        }
+        crate::window::accessibility::Page::reader(
+            &self.screen,
+            frame,
+            self.source_title.as_deref(),
+        )
+    }
+
     #[cfg(target_os = "macos")]
     fn book_name(&self) -> Option<String> {
         self.screen.reader().title().map(|title| {
@@ -1438,6 +1497,28 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn accessible_page_uses_the_visible_anchor_and_only_turns_on_request() {
+        let frame = Frame::new(640, 860, 640 * 860).unwrap();
+        let mut view = trace_view(&frame, false);
+        view.lifecycle(Cause::Open);
+        let anchor = ReadingPosition {
+            chapter: None,
+            byte_offset: 32,
+        };
+        assert!(view.screen.restore(anchor).unwrap());
+        let page = view.accessible_page(&frame);
+        assert_eq!(page.context, "reader");
+        assert!(page.items[page.selected].starts_with("At half past six"));
+        assert!(page.frames[page.selected][2] > 0.0);
+        assert_eq!(view.screen.anchor(), anchor);
+        assert_eq!(page, view.accessible_page(&frame));
+        assert_ne!(page.action(&mut view, &frame, "ax-next", ""), Change::None);
+        assert_ne!(view.screen.anchor(), anchor);
+        assert_eq!(page.action(&mut view, &frame, "ax-next", ""), Change::None);
+    }
+
+    #[test]
     fn find_and_history_save_jumps_only_and_cancel_preserves_the_passage() {
         use crate::window::handle_key;
         use winit::keyboard::{Key, NamedKey};
@@ -1860,6 +1941,73 @@ mod tests {
             std::fs::write(path.with_extension("dict"), data).unwrap();
             path
         }
+    }
+
+    #[test]
+    fn resources_dictionary_discovery_refreshes_the_open_reader_and_preserves_priority() {
+        use crate::{
+            resources::{Kind::Dictionary, disable, enable, install},
+            typography::{Overrides, Typography},
+        };
+        let fixture = DictionaryFixture::new();
+        let root = fixture.root();
+        let source = fixture.write("Sea", &[("tide", b"Current")]);
+        let frame = Frame::new(480, 800, 384_000).unwrap();
+        let types =
+            Typography::load(&frame, 24, Overrides::default(), Some(root.to_owned())).unwrap();
+        let (font, style) = types.layout();
+        let reader = TextReader::new("Tide clock", font, &frame, style).unwrap();
+        let mut view = ReadingView::new(
+            types.screen(reader),
+            Some(Writes::default()),
+            false,
+            None,
+            TestSink::default(),
+        )
+        .unwrap();
+        view.typography = Some(&types);
+        view.lifecycle(Cause::Open);
+        let anchor = view.screen.anchor();
+        let name = install(root, Dictionary, &source).unwrap();
+        std::fs::remove_file(source.with_extension("dict")).unwrap();
+        assert_eq!(view.shortcut(Shortcut::Dictionary, &frame), Change::Opened);
+        let dict = view.dictionary.as_mut().unwrap();
+        assert_eq!(dict.lookup("Tide"), Ok(Some("Current".into())));
+        view.command(Command::Back, &frame);
+        disable(root, Dictionary, &name).unwrap();
+        view.shortcut(Shortcut::Dictionary, &frame);
+        assert_eq!(
+            view.dictionary
+                .as_ref()
+                .map_or(0, |chain| chain.paths.len()),
+            configured_dictionaries().len()
+        );
+        view.command(Command::Back, &frame);
+        enable(root, Dictionary, &name).unwrap();
+        view.shortcut(Shortcut::Dictionary, &frame);
+        assert_eq!(
+            view.dictionary.as_mut().unwrap().lookup("Tide"),
+            Ok(Some("Current".into()))
+        );
+        assert_eq!(view.screen.anchor(), anchor);
+        let launch = fixture.write("Launch", &[("tide", b"First")]);
+        let mut reopened = DictionaryChain::configured(Some(root), vec![launch]).unwrap();
+        assert_eq!(reopened.lookup("Tide"), Ok(Some("First".into())));
+        assert_eq!(reopened.paths.len(), 2);
+    }
+
+    #[test]
+    fn resources_missing_corrupt_and_unreadable_stardict_data_never_publish() {
+        use crate::resources::{Kind::Dictionary, install, list};
+        let fixture = DictionaryFixture::new();
+        let root = fixture.root();
+        let source = fixture.write("Bad", &[("tide", b"ok"), ("wave", b"\xff")]);
+        assert!(install(root, Dictionary, &source).is_err());
+        std::fs::remove_file(source.with_extension("dict")).unwrap();
+        assert!(install(root, Dictionary, &source).is_err());
+        let source = fixture.write("Bad", &[("wave", b"ok"), ("tide", b"out of order")]);
+        assert!(install(root, Dictionary, &source).is_err());
+        assert!(list(root, Dictionary).unwrap().is_empty());
     }
 
     #[test]

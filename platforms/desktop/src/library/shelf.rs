@@ -5,6 +5,8 @@ mod canvas;
 mod exchange;
 pub(super) mod notebook;
 mod paint;
+#[cfg(target_os = "macos")]
+pub(super) use paint::display_title;
 mod panel;
 #[cfg(test)]
 mod tests;
@@ -83,6 +85,26 @@ pub(super) struct Shelf {
 
 const VIEW_FILE: &str = "library-view-v1";
 impl Shelf {
+    #[cfg(target_os = "macos")]
+    pub(super) fn book_frame(&self, index: usize, frame: &Frame) -> [f64; 4] {
+        let sx = f64::from(self.scale) / frame.width() as f64;
+        let sy = f64::from(self.scale) / frame.height() as f64;
+        self.hits
+            .borrow()
+            .iter()
+            .find_map(|(Rect(x, y, w, h), hit)| {
+                (*hit == Hit::Open(index)).then(|| {
+                    [
+                        f64::from(*x) * sx,
+                        f64::from(*y) * sy,
+                        f64::from(*w) * sx,
+                        f64::from(*h) * sy,
+                    ]
+                })
+            })
+            .unwrap_or_default()
+    }
+
     pub fn layout(
         &mut self,
         frame: &Frame,

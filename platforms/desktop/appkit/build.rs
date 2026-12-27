@@ -2,6 +2,8 @@ fn main() {
     #[cfg(target_os = "macos")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/AppKit.m");
+        println!("cargo:rerun-if-changed=src/Accessibility.h");
+        println!("cargo:rerun-if-changed=src/ReadingSettings.h");
         println!("cargo:rerun-if-changed=src/Keychain.m");
         cc::Build::new()
             .file("src/AppKit.m")

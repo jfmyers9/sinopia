@@ -5,6 +5,7 @@
 typedef void (*Handler)(const char *, const char *);
 
 @interface Sinopia : NSObject <NSToolbarDelegate, NSMenuItemValidation, NSToolbarItemValidation, NSMenuDelegate>
+- (void)emit:(NSString *)name value:(NSString *)value;
 @property Handler send;
 @property BOOL network;
 @property (weak) NSWindow *window;
@@ -23,12 +24,15 @@ typedef void (*Handler)(const char *, const char *);
 @end
 
 static Sinopia *app;
+#import "Accessibility.h"
 static NSArray *themes(void) { return @[@"System", @"Paper", @"Sepia", @"Dark"]; }
 static NSArray *widths(void) { return @[@"Narrow", @"Medium", @"Wide", @"Full"]; }
 static NSColor *rgb(uint32_t color) {
     return [NSColor colorWithSRGBRed:(color >> 16) / 255.0 green:((color >> 8) & 255) / 255.0
                               blue:(color & 255) / 255.0 alpha:1];
 }
+
+#import "ReadingSettings.h"
 
 @implementation Sinopia
 
@@ -84,51 +88,9 @@ static NSColor *rgb(uint32_t color) {
     }];
 }
 
-- (void)settings {
-    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 428, 254)
-        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-    panel.title = @"Reading Settings";
-    for (NSInteger i = 0; i < 2; i++) {
-        NSTextField *label = [NSTextField labelWithString:i ? @"Page width" : @"Appearance"];
-        label.frame = NSMakeRect(22, 205 - i * 44, 90, 20);
-        label.alignment = NSTextAlignmentRight;
-        [panel.contentView addSubview:label];
-        NSArray *values = i ? widths() : themes();
-        NSSegmentedControl *choices = [NSSegmentedControl segmentedControlWithLabels:values
-            trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(setting:)];
-        choices.tag = i;
-        choices.selectedSegment = [values indexOfObject:self.options[i]];
-        choices.frame = NSMakeRect(124, 201 - i * 44, 284, 28);
-        choices.accessibilityLabel = label.stringValue;
-        [panel.contentView addSubview:choices];
-    }
-    for (NSInteger i = 0; i < 2; i++) {
-        NSButton *check = [NSButton checkboxWithTitle:i ? @"Show reading progress" : @"Show toolbar"
-            target:self action:@selector(setting:)];
-        check.tag = 2 + i;
-        check.state = [self.options[2+i] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-        check.frame = NSMakeRect(126, 116 - i * 30, 280, 22);
-        [panel.contentView addSubview:check];
-    }
-    NSButton *done = [NSButton buttonWithTitle:@"Done" target:self action:@selector(done:)];
-    done.frame = NSMakeRect(318, 14, 90, 32);
-    done.keyEquivalent = @"\r";
-    [panel.contentView addSubview:done];
-    [self emit:@"pause" value:@""];
-    [self.window beginSheet:panel completionHandler:^(NSModalResponse __unused result) {
-        [self emit:@"resume" value:@""];
-    }];
-}
-
-- (void)done:(NSButton *)sender { [self.window endSheet:sender.window]; }
-
-- (void)setting:(NSControl *)sender {
-    if (sender.tag < 2) {
-        NSSegmentedControl *choice = (NSSegmentedControl *)sender;
-        [self emit:sender.tag ? @"width" : @"theme" value:[choice labelForSegment:choice.selectedSegment]];
-    } else {
-        [self emit:sender.tag == 2 ? @"toolbar" : @"footer" value:@""];
-    }
+- (void)didLaunch:(NSNotification *)notification {
+    // The initial open-documents Apple event has priority over restoration.
+    dispatch_async(dispatch_get_main_queue(), ^{ [self emit:@"launch-ready" value:@""]; });
 }
 
 - (void)perform:(id)sender {
@@ -136,7 +98,7 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"open"] || [key isEqual:@"folder"] || [key isEqual:@"watch-folder"] ||
         ([key isEqual:@"add-book"] && ![self.context hasSuffix:@"-shelf"])) [self openPanel:key];
     else if ([key isEqual:@"clear-recent"]) [NSDocumentController.sharedDocumentController clearRecentDocuments:sender];
-    else if ([key isEqual:@"settings"]) [self settings];
+    else if ([key isEqual:@"settings"]) [ReadingSettings present];
     else if ([key isEqual:@"fullscreen"]) [self.window toggleFullScreen:nil];
     else if ([themes() containsObject:key]) [self emit:@"theme" value:key];
     else [self emit:key value:@""];
@@ -524,6 +486,8 @@ bool sinopia_install(Handler handler, bool network) {
     // before the initial Finder request. winit keeps its application delegate.
     [NSNotificationCenter.defaultCenter addObserver:app selector:@selector(willLaunch:)
         name:NSApplicationWillFinishLaunchingNotification object:NSApp];
+    [NSNotificationCenter.defaultCenter addObserver:app selector:@selector(didLaunch:)
+        name:NSApplicationDidFinishLaunchingNotification object:NSApp];
     [app menus];
     return true;
 }

@@ -1,6 +1,9 @@
 //! Desktop welcome launcher and native file/folder pickers.
 //! Lets bare `sinopia` open a remembered library folder, pick a folder or book,
 //! switch to calibration cards, or accept drag-and-drop paths.
+#[cfg(target_os = "macos")]
+pub(crate) mod resume;
+
 #[cfg(feature = "networking")]
 use crate::services::{
     Effect as ServiceEffect, HostContext as ServiceContext, ServiceEntry, ServicesPanel,
@@ -189,7 +192,8 @@ impl View for EmptyView {
     }
 }
 
-type Opener<'a> = Rc<RefCell<dyn FnMut(&Path, &Frame, u16) -> Result<Opened<'a>> + 'a>>;
+type Opener<'a> =
+    Rc<RefCell<dyn FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>> + 'a>>;
 type FolderPicker<'a> = Rc<RefCell<dyn FnMut() -> Picked + 'a>>;
 type BookPicker<'a> = Box<dyn FnMut() -> Picked + 'a>;
 type StatsFactory<'a> = Box<dyn FnMut() -> Statistics + 'a>;
@@ -212,6 +216,8 @@ enum Mode<'a> {
 
 pub struct Launcher<'a> {
     mode: Mode<'a>,
+    #[cfg(target_os = "macos")]
+    pending_restore: bool,
     open: Opener<'a>,
     scale_percent: u16,
     state: Option<PathBuf>,
@@ -235,7 +241,7 @@ pub struct Launcher<'a> {
 impl<'a> Launcher<'a> {
     pub fn welcome<F>(settings: Option<PathBuf>, open: F) -> Self
     where
-        F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>> + 'a,
+        F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>> + 'a,
     {
         #[cfg(feature = "networking")]
         let services_config = SessionConfig::load(settings.clone());
@@ -264,6 +270,8 @@ impl<'a> Launcher<'a> {
             services: None,
             #[cfg(feature = "networking")]
             progress_dirs,
+            #[cfg(target_os = "macos")]
+            pending_restore: false,
             fallback: EmptyView,
         }
     }
@@ -273,7 +281,7 @@ impl<'a> Launcher<'a> {
         path: Option<PathBuf>,
         book_id: Option<BookId>,
         settings: Option<PathBuf>,
-        open: F,
+        mut open: F,
     ) -> Self
     where
         F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>> + 'a,
@@ -291,7 +299,9 @@ impl<'a> Launcher<'a> {
                 book_id,
                 return_to_welcome: return_library.is_some(),
             },
-            open: Rc::new(RefCell::new(open)),
+            open: Rc::new(RefCell::new(move |path: &Path, frame: &Frame, scale, _| {
+                open(path, frame, scale)
+            })),
             scale_percent: 100,
             state: state::directory(),
             settings,
@@ -308,6 +318,8 @@ impl<'a> Launcher<'a> {
             services: None,
             #[cfg(feature = "networking")]
             progress_dirs,
+            #[cfg(target_os = "macos")]
+            pending_restore: false,
             fallback: EmptyView,
         }
     }
@@ -330,7 +342,7 @@ impl<'a> Launcher<'a> {
         make_statistics: SF,
     ) -> Self
     where
-        F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>> + 'a,
+        F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>> + 'a,
         PF: FnMut() -> Picked + 'a,
         PB: FnMut() -> Picked + 'a,
         SF: FnMut() -> Statistics + 'a,
@@ -359,15 +371,27 @@ impl<'a> Launcher<'a> {
             services: None,
             #[cfg(feature = "networking")]
             progress_dirs: None,
+            #[cfg(target_os = "macos")]
+            pending_restore: false,
             fallback: EmptyView,
         }
+    }
+
+    /// Only an ordinary app launch is eligible. Let AppKit deliver any
+    /// explicit Finder open before attempting the saved document.
+    #[cfg(target_os = "macos")]
+    pub fn launch_session(&mut self) {
+        if let Some(dir) = self.settings.as_deref().and_then(state::load_library_dir) {
+            self.mode = Mode::Library(self.make_browser(dir));
+        }
+        self.pending_restore = true;
     }
 
     fn make_browser(&mut self, dir: PathBuf) -> Box<Browser<'a, BoxedOpener<'a>>> {
         let open = Rc::clone(&self.open);
         let picker = Rc::clone(&self.pick_folder);
         let opener: BoxedOpener<'a> =
-            Box::new(move |path, frame, scale| (open.borrow_mut())(path, frame, scale));
+            Box::new(move |path, frame, scale| (open.borrow_mut())(path, frame, scale, None));
         let mut browser =
             Browser::with_state(dir, self.state.clone(), (self.make_statistics)(), opener);
         #[cfg(feature = "networking")]
@@ -411,8 +435,11 @@ impl<'a> Launcher<'a> {
         Change::Redraw
     }
 
-    fn enter_book(&mut self, path: &Path, frame: &Frame) -> Change {
+    fn enter_book(&mut self, path: &Path, frame: &Frame, expected: Option<BookId>) -> Change {
         if !is_supported_book(path) {
+            if expected.is_some() {
+                return Change::None;
+            }
             return self.set_welcome_message("Drop a folder, EPUB or TXT");
         }
         let return_to_welcome = !matches!(
@@ -422,9 +449,14 @@ impl<'a> Launcher<'a> {
                 ..
             }
         );
-        let opened = (self.open.borrow_mut())(path, frame, self.scale_percent);
+        let opened = (self.open.borrow_mut())(path, frame, self.scale_percent, expected);
         match opened {
+            Ok((id, _)) if expected.is_some_and(|key| key != id) => Change::None,
             Ok((id, mut new_view)) => {
+                if let Mode::Library(browser) = &mut self.mode {
+                    browser.adopt_book(path.to_owned(), id, new_view);
+                    return Change::Redraw;
+                }
                 #[cfg(feature = "networking")]
                 self.close_services(false);
                 self.close_active_book();
@@ -446,6 +478,7 @@ impl<'a> Launcher<'a> {
                 };
                 Change::Redraw
             }
+            Err(_) if expected.is_some() => Change::None,
             Err(error) => {
                 eprintln!("sinopia: cannot open {}: {error}", path.display());
                 self.set_welcome_message("Cannot open book")
@@ -510,7 +543,7 @@ impl<'a> Launcher<'a> {
                 }
             }
             1 => match (self.pick_book)() {
-                Picked::Path(file) => self.enter_book(&file, frame),
+                Picked::Path(file) => self.enter_book(&file, frame, None),
                 Picked::Cancelled => self.set_welcome_message("Cancelled — or drop a book"),
                 Picked::Unavailable => self.set_welcome_message("Drop a book onto the window"),
             },
@@ -524,6 +557,29 @@ impl<'a> Launcher<'a> {
 }
 
 impl WindowView for Launcher<'_> {
+    #[cfg(target_os = "macos")]
+    fn accessible_page(&self, frame: &Frame) -> crate::window::accessibility::Page {
+        if self.menu_open() || self.search_focused() {
+            return Default::default();
+        }
+        match &self.mode {
+            Mode::Library(browser) => browser.accessible_page(frame),
+            Mode::Book { view, .. } => view.accessible_page(frame),
+            _ => Default::default(),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn accessible_open(&mut self, index: usize, frame: &Frame) -> Change {
+        if !self.menu_open()
+            && let Mode::Library(browser) = &mut self.mode
+        {
+            browser.accessible_open(index, frame)
+        } else {
+            Change::None
+        }
+    }
+
     #[cfg(any(target_os = "macos", test))]
     fn notebook_open(&self) -> bool {
         #[cfg(feature = "networking")]
@@ -1190,7 +1246,26 @@ impl WindowView for Launcher<'_> {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn reopen_last(&mut self, frame: &Frame) -> Change {
+        if !std::mem::take(&mut self.pending_restore)
+            || self.menu_open()
+            || self.current_book().is_some()
+            || !matches!(self.mode, Mode::Welcome { .. } | Mode::Library(_))
+        {
+            return Change::None;
+        }
+        let Some((path, id)) = resume::last(self.settings.as_deref()) else {
+            return Change::None;
+        };
+        self.enter_book(&path, frame, Some(id))
+    }
+
     fn open_path(&mut self, path: PathBuf, frame: &Frame) -> Change {
+        #[cfg(target_os = "macos")]
+        {
+            self.pending_restore = false;
+        }
         if !self.prepare_leave(crate::window::Departure::Open(path.clone())) {
             return Change::Opened;
         }
@@ -1200,13 +1275,16 @@ impl WindowView for Launcher<'_> {
         if path.is_dir() {
             self.enter_folder(path)
         } else {
-            self.enter_book(&path, frame)
+            self.enter_book(&path, frame, None)
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    mod relaunch;
+
     use super::*;
     use crate::{library::reader::Options, typography::Typography};
     use sinopia_core::{EpubLimits, controls::Command::*};
@@ -1261,16 +1339,18 @@ mod tests {
             self.root.join("statistics")
         }
 
-        fn opener<'a>(&'a self) -> impl FnMut(&Path, &Frame, u16) -> Result<Opened<'a>> + 'a {
+        fn opener<'a>(
+            &'a self,
+        ) -> impl FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>> + 'a {
             let progress = self.progress();
             let stats = self.stats();
-            move |path: &Path, frame: &Frame, scale: u16| {
+            move |path: &Path, frame: &Frame, scale: u16, expected| {
                 Options {
                     typography: &self.typography,
                     limits: EpubLimits::default(),
                 }
-                .open_scaled(
-                    path,
+                .open_edition(
+                    (path, expected),
                     frame,
                     scale,
                     Some(FileProgressStore::new(&progress)),
@@ -1487,7 +1567,7 @@ mod tests {
         let mut launcher = Launcher::with_test_hooks(
             Some(env.state()),
             Some(env.settings()),
-            move |path: &Path, _: &Frame, _: u16| {
+            move |path: &Path, _: &Frame, _: u16, _| {
                 let n = spy_count.get() + 1;
                 spy_count.set(n);
                 let id = sinopia_core::BookId::from_key(&format!("{n:016x}")).unwrap();
@@ -1570,9 +1650,9 @@ mod tests {
         let mut launcher = Launcher::with_test_hooks(
             Some(env.state()),
             Some(env.settings()),
-            move |path: &Path, frame: &Frame, scale: u16| {
+            move |path: &Path, frame: &Frame, scale: u16, expected| {
                 record_scales.borrow_mut().push(scale);
-                inner_opener(path, frame, scale)
+                inner_opener(path, frame, scale, expected)
             },
             || Picked::Cancelled,
             || Picked::Cancelled,

@@ -10,6 +10,8 @@ use std::{path::PathBuf, thread::JoinHandle};
 
 use winit::{dpi::PhysicalSize, event_loop::ActiveEventLoop, window::Window};
 
+mod settings;
+
 struct Addition {
     book: BookId,
     task: JoinHandle<Result<PathBuf, String>>,
@@ -24,6 +26,9 @@ pub(super) struct Mac {
     document: Option<(PathBuf, BookId)>,
     sources: Option<Sources>,
     addition: Option<Addition>,
+    settings_task: Option<JoinHandle<settings::Snapshot>>,
+    pub access: super::accessibility::Presentation,
+    pub launch_pending: bool,
     pub quit_after_copy: bool,
 }
 
@@ -43,6 +48,9 @@ impl Mac {
             document: None,
             sources: None,
             addition: None,
+            settings_task: None,
+            access: super::accessibility::Presentation::default(),
+            launch_pending: true,
             quit_after_copy: false,
         })
     }
@@ -119,6 +127,10 @@ impl Mac {
         // must not silently put the current title back in Open Recent.
         let current = view.current_book();
         if self.document.as_ref().map(|(p, id)| (p.as_path(), *id)) != current {
+            let settings = crate::typography::settings_dir();
+            if let Err(error) = crate::launcher::resume::record(settings.as_deref(), current) {
+                eprintln!("sinopia: could not remember the open book: {error}");
+            }
             self.document = current.map(|(path, id)| {
                 if let Ok(absolute) = std::path::absolute(path) {
                     self.native.note_recent(&absolute);
@@ -310,6 +322,9 @@ impl App<'_> {
             }
             return;
         }
+        if mac.sheet && mac.settings_action(self.view, action, &value) {
+            return;
+        }
         self.pointer.cancel();
         self.scroll.reset();
         let searching = self.view.search_focused();
@@ -320,7 +335,16 @@ impl App<'_> {
                     .error("Couldn’t save settings. Changes apply until you quit.");
             }
             Change::Reflow
+        } else if action == "launch-ready" {
+            if !std::mem::take(&mut mac.launch_pending)
+                || mac.sheet
+                || self.view.current_book().is_some()
+            {
+                return;
+            }
+            self.view.reopen_last(&self.frame)
         } else if action == "path" {
+            mac.launch_pending = false;
             let path = PathBuf::from(value);
             let file = !path.is_dir();
             let result = self.view.open_path(path, &self.frame);
@@ -331,6 +355,10 @@ impl App<'_> {
             result
         } else if mac.sheet {
             return;
+        } else if action.starts_with("ax-") {
+            mac.access
+                .page
+                .action(self.view, &self.frame, action, &value)
         } else if action == "export-notebook" && self.view.notebook_open() {
             mac.native.export_notebook();
             return;

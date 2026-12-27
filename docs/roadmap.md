@@ -83,6 +83,13 @@ after a separately approved flash.
     on Mac with the title, full quotation and normalized offsets. Choose
     up to 32 passages for reader exchange from the larger local notebook.
 
+11. **[Mac reading settings and accessibility](../README.md#mac-reading-settings-and-accessibility)** ·
+    Install fonts and local dictionaries from Settings. Expose the visible
+    shelf, book buttons, current paragraph and page actions through AppKit.
+    Optionally reopen the last book at its saved passage after verifying
+    its identity. Native tests cover the accessibility interface and
+    Finder launch order. Spoken VoiceOver output still needs a listening test.
+
 ## X4 Pro sync priorities
 
 **MVP · Manual sync.** Open, read, save and close a book from the shelf
