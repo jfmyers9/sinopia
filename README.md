@@ -133,7 +133,10 @@ open target/release/Sinopia.app
 ```
 
 The script prints the actual bundle path if you use a custom Cargo target
-directory. You can copy **Sinopia.app** into Applications. The local build
+directory. For daily use, copy **Sinopia.app** to `~/Applications` in
+Finder. Double-click the copy or run `open ~/Applications/Sinopia.app`.
+You can launch the installed app without Cargo. Rebuilding the project
+leaves an installed copy unchanged until you replace it. The local build
 is ad hoc signed and has no Developer ID signature or notarization.
 Choose **Open With → Sinopia** in Finder for an EPUB or UTF-8 text file.
 The app uses one window. Opening another file closes the current reading
@@ -162,10 +165,14 @@ controls. The File menu also offers OPDS from a library.
 | ⌘L | Edit advanced typography for all books or just this one |
 | ⌘D / ⌘I | Open the dictionary / show reading statistics |
 | ⌘K / ⇧⌘K | Open KOReader sync settings and review / open the OPDS catalog |
+| ⌘S or R | Retry a failed position save while reading |
 | ⌘W / ⌘Q | Close the window / quit |
 
 The footer shows the current page in the chapter and its page count when
-known. The bar and percentage estimate progress through the whole book.
+known. The bar and percentage use the same passage as the shelf. Both
+measure the share of text before that passage, rounded to the nearest
+percent and capped at 99%. A dash means the estimate is still being
+calculated or the book exceeds the scan limits.
 Changing the page width reflows text around the saved passage. Appearance,
 width and bar visibility are saved in `appearance-v1` in the settings
 directory. Fixed panel previews and exported images keep their original
@@ -432,6 +439,27 @@ Editing the text can give the book a new identity.
 - **Web** stores a book identifier and position in this site's `localStorage`.
   Use the same browser profile, hostname and port to resume, including when
   upgrading from Rustle. Clearing site data removes these records.
+
+### Recover a Desktop position
+
+If you see **Position unsaved**, you can keep reading. Check that the
+progress folder is available and writable. Press **R** or choose
+**File → Retry Saving Position** (⌘S on Mac). Sinopia retries temporary
+write failures after one second and again three seconds later. Turning
+another page updates the pending passage. A retry never counts as a turn.
+
+Returning to the shelf, opening another book or quitting normally tries
+once more. If that fails, choose **Retry save**, **Keep reading** or
+**Leave without saving**. Escape keeps the book open. A conflicting or
+damaged record is protected. If another copy of Sinopia saved a different
+passage, leave without saving and reopen to use that copy’s position.
+
+After a temporary write failure, Sinopia tries to keep a small recovery
+record under `recovery-v1` in its state folder. It contains a book ID,
+positions and a checksum. After an interruption, reopen the same book
+with the same progress directory. Sinopia retries only if the previous
+save still matches and the passage can be displayed. If both locations
+are unwritable, only the open window holds the new position.
 
 Reading stays local by default. To pick up an EPUB from KOReader,
 open **BookOrbit → Read with sync** in the simulator and choose the

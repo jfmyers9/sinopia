@@ -26,6 +26,13 @@ The entire flow works offline with directional controls, select and back.
    inline EPUB styles and an [ARMv7 Kindle launcher](../platforms/kindle/device/README.md).
    Tested with virtual X4 Pro and Paperwhite state folders. Physical Kindle
    input, refresh and exit still need a trial on a compatible reader.
+6. **[Reliability and recovery](../README.md#recover-a-desktop-position)** ·
+   Show failed position writes, retry the latest passage and ask before
+   leaving an unsaved book. Recover interrupted saves only against the
+   original local position. Preserve turns during automatic sync and
+   recheck the remote revision before a retry. The Mac shelf and footer
+   use the same text-based estimate. Tested with temporary stores,
+   local servers, native document delivery and host simulators.
 
 ## X4 Pro sync priorities
 
