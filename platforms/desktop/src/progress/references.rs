@@ -1,6 +1,7 @@
 //! Index only the current chapter. A reading page never waits for this
 //! optional scan. A selected destination is verified against the open book.
 use super::{DesktopStore, EventSink, ReadingView, illustration::Illustration};
+use crate::library::reading::{ReferenceRequest, ReferenceWindow};
 use sinopia_core::{
     ContentsEntry, Frame, ReadingPosition, Reference, ReferenceKind, TextReader,
     controls::{Change, ReaderScreen},
@@ -22,17 +23,17 @@ pub(super) const UNAVAILABLE: &str = "Passage unavailable";
 pub(super) const IMAGE_ERROR: &str = "Cannot open this illustration";
 
 struct Scan {
-    chapter: usize,
+    request: ReferenceRequest,
     cancel: Arc<AtomicBool>,
-    task: JoinHandle<Option<Vec<Reference>>>,
+    task: JoinHandle<Option<ReferenceWindow>>,
 }
 
 #[derive(Default)]
 pub(super) struct Navigation {
     pub path: Option<PathBuf>,
     pending: Option<Scan>,
-    chapter: Option<usize>,
-    items: Vec<Reference>,
+    current: Option<ReferenceRequest>,
+    window: ReferenceWindow,
     failed: bool,
     contents: Option<Vec<ContentsEntry>>,
     last_heading: Option<(ReadingPosition, usize)>,
@@ -54,12 +55,64 @@ impl Navigation {
         self.pending.is_some()
     }
 
+    fn matches_chapter(&self, reader: &TextReader<'_>) -> bool {
+        self.current
+            .is_some_and(|query| Some(query.chapter) == reader.chapter_index())
+    }
+
+    // Fetch a bounded window around the focused row. A typical chapter fits
+    // in the first response; leave it alone as the reader turns pages.
+    fn request(&self, reader: &TextReader<'_>, toc: &TocOverlay) -> Option<ReferenceRequest> {
+        let chapter = reader.chapter_index()?;
+        let start = reader.page_range().start;
+        let page = ReferenceRequest {
+            chapter,
+            skip: 0,
+            from_byte: start,
+        };
+        if !self.matches_chapter(reader) {
+            return Some(page);
+        }
+        let window = &self.window;
+        if self.failed || window.items.len() == window.total {
+            return None;
+        }
+        if self.links_open
+            && let Some(i) = toc.selected_chapter()
+        {
+            let margin = sinopia_core::toc::MAX_CHAPTERS_PER_PAGE - 1;
+            if i.saturating_sub(margin) < window.first
+                || (i + margin + 1).min(window.total) > window.first + window.items.len()
+            {
+                // Requests stay stable while the user holds an arrow key.
+                return Some(ReferenceRequest {
+                    chapter,
+                    skip: (i / 32 * 32).saturating_sub(16),
+                    from_byte: 0,
+                });
+            }
+            return None;
+        }
+        if self.current == Some(page) {
+            return None;
+        }
+        let covered_start =
+            window.first == 0 || window.items.first().is_some_and(|r| r.start <= start);
+        let covered_end = window.first + window.items.len() == window.total
+            || window
+                .items
+                .last()
+                .is_some_and(|r| r.start >= reader.page_range().end);
+        (!(covered_start && covered_end)).then_some(page)
+    }
+
     pub fn advance(&mut self, reader: &TextReader<'_>, toc: &mut TocOverlay) -> bool {
-        let (Some(book), Some(chapter)) = (reader.publication(), reader.chapter_index()) else {
+        let Some(book) = reader.publication() else {
             return false;
         };
+        let wanted = self.request(reader, toc);
         if let Some(job) = &self.pending {
-            if job.chapter != chapter {
+            if Some(job.request) != wanted {
                 job.cancel.store(true, Ordering::Relaxed);
             }
             if !job.task.is_finished() {
@@ -67,19 +120,24 @@ impl Navigation {
             }
             let job = self.pending.take().unwrap();
             if !job.cancel.load(Ordering::Relaxed) {
-                self.set_items(chapter, job.task.join().ok().flatten());
-                if self.links_open {
+                self.set_items(job.request, job.task.join().ok().flatten());
+                if self.links_open && toc.chapter_count() != self.window.total {
                     toc.close();
                     self.open_links(reader, toc);
                 }
                 return true;
             }
         }
-        if self.chapter == Some(chapter) {
+        let Some(request) = wanted else {
             return false;
-        }
+        };
         let Some(path) = self.path.clone() else {
-            return false;
+            // Tests and in-memory readers have no separate source to reopen.
+            if !self.links_open {
+                return false;
+            }
+            self.set_items(request, request.read(book));
+            return true;
         };
         let id = book.book_id();
         let limits = book.reference_limits();
@@ -88,34 +146,45 @@ impl Navigation {
         match thread::Builder::new()
             .name("sinopia-references".into())
             .spawn(move || {
-                crate::library::reading::chapter_references(&path, id, chapter, limits, || {
+                crate::library::reading::chapter_references(&path, id, request, limits, || {
                     stop.load(Ordering::Relaxed)
                 })
             }) {
             Ok(task) => {
                 self.pending = Some(Scan {
-                    chapter,
+                    request,
                     task,
                     cancel,
                 })
             }
-            Err(_) => self.set_items(chapter, None),
+            Err(_) => {
+                self.set_items(request, None);
+                if self.links_open {
+                    toc.close();
+                    self.open_links(reader, toc);
+                }
+                return true;
+            }
         }
         false
     }
 
-    fn set_items(&mut self, chapter: usize, items: Option<Vec<Reference>>) {
-        self.failed = items.is_none();
-        self.chapter = Some(chapter);
-        self.items = items.unwrap_or_default();
+    fn set_items(&mut self, request: ReferenceRequest, window: Option<ReferenceWindow>) {
+        self.failed = window.is_none();
+        self.current = Some(request);
+        self.window = window.unwrap_or_default();
     }
 
     fn entries(&self, reader: &TextReader<'_>) -> &[Reference] {
-        if self.chapter == reader.chapter_index() {
-            &self.items
+        if self.matches_chapter(reader) {
+            &self.window.items
         } else {
             &[]
         }
+    }
+
+    fn entry(&self, reader: &TextReader<'_>, i: usize) -> Option<&Reference> {
+        self.entries(reader).get(i.checked_sub(self.window.first)?)
     }
 
     fn on_page(reader: &TextReader<'_>, item: &Reference) -> bool {
@@ -157,21 +226,42 @@ impl Navigation {
             return false;
         }
         screen.render_references(frame, &links);
+        if self.window.items.len() < self.window.total {
+            // A particularly dense page can span more than one batch.
+            reader.underline_links(frame);
+        }
         true
     }
 
-    pub fn hit(&self, reader: &TextReader<'_>, x: u16, y: u16) -> Option<usize> {
-        let entries = self.entries(reader);
-        if entries.is_empty() {
+    pub fn hit(&mut self, reader: &TextReader<'_>, x: u16, y: u16) -> Option<usize> {
+        let byte = reader.page_range().start + reader.page_byte_at(x, y)?;
+        let select = |items: &[Reference]| {
+            items
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| (r.start..r.end).contains(&byte))
+                .min_by_key(|(_, r)| r.kind != ReferenceKind::Image)
+                .map(|(i, _)| i)
+        };
+        if let Some(i) = select(self.entries(reader)) {
+            return Some(self.window.first + i);
+        }
+        if !reader.may_link_at(byte)
+            || (self.matches_chapter(reader) && self.window.items.len() == self.window.total)
+        {
             return None;
         }
-        let byte = reader.page_range().start + reader.page_byte_at(x, y)?;
-        entries
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| (r.start..r.end).contains(&byte))
-            .min_by_key(|(_, r)| r.kind != ReferenceKind::Image)
-            .map(|(i, _)| i)
+        // A direct tap can race the background scan or land outside an
+        // exceptionally dense page's retained window. Verify the exact byte.
+        let query = ReferenceRequest {
+            chapter: reader.chapter_index()?,
+            skip: 0,
+            from_byte: byte,
+        };
+        let window = query.read(reader.publication()?)?;
+        let hit = window.first + select(&window.items)?;
+        self.set_items(query, Some(window));
+        Some(hit)
     }
 
     fn active(&self, screen: &ReaderScreen<'_>) -> Option<usize> {
@@ -218,11 +308,17 @@ impl Navigation {
     }
 
     pub fn open_links(&mut self, reader: &TextReader<'_>, toc: &mut TocOverlay) -> Change {
-        let (Some(book), Some(chapter)) = (reader.publication(), reader.chapter_index()) else {
+        let Some(book) = reader.publication() else {
             return Change::None;
         };
-        if self.chapter != Some(chapter) && self.path.is_none() {
-            self.set_items(chapter, book.references(chapter).ok());
+        if let Some(query) = self.request(reader, toc) {
+            if self.path.is_none() {
+                self.set_items(query, query.read(book));
+            } else {
+                // The user can open the list before a page turn's index
+                // arrives. Never focus row one from the previous window.
+                self.current = None;
+            }
         }
         self.links_open = true;
         let entries = self.entries(reader);
@@ -234,8 +330,13 @@ impl Navigation {
                     .iter()
                     .position(|r| r.start >= reader.page_range().end)
             })
-            .unwrap_or(0);
-        toc.open_entries(entries.len(), focus)
+            .map_or(0, |i| i + self.window.first);
+        let total = if self.matches_chapter(reader) {
+            self.window.total
+        } else {
+            0
+        };
+        toc.open_entries(total, focus)
     }
 
     pub fn draw_list(
@@ -249,20 +350,21 @@ impl Navigation {
         }
         let reader = screen.reader();
         if self.links_open {
-            let empty = if self.chapter != reader.chapter_index() {
+            let empty = if !self.matches_chapter(reader) {
                 "Finding links…"
             } else if self.failed {
                 "Links unavailable"
             } else {
                 "None in this chapter"
             };
-            let entries = self.entries(reader);
             // Only the visible rows need labels. Keep raw alt text for the viewer.
             let visible = toc.visible(frame).unwrap_or_default();
             let first = visible.start;
-            let labels: Vec<_> = entries[visible]
-                .iter()
-                .map(|item| {
+            let labels: Vec<_> = visible
+                .map(|index| {
+                    let Some(item) = self.entry(reader, index) else {
+                        return "Finding link…".to_owned();
+                    };
                     let kind = match item.kind {
                         ReferenceKind::Image => "Image",
                         ReferenceKind::Footnote => "Note",
@@ -282,12 +384,11 @@ impl Navigation {
                 "Chapter links",
                 empty,
                 |i| {
-                    entries.get(i).map_or((None, false), |item| {
-                        (
-                            Some(labels[i - first].as_str()),
-                            Self::on_page(reader, item),
-                        )
-                    })
+                    (
+                        Some(labels[i - first].as_str()),
+                        self.entry(reader, i)
+                            .is_some_and(|item| Self::on_page(reader, item)),
+                    )
                 },
             );
         }
@@ -355,7 +456,18 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
 
     pub(super) fn follow(&mut self, index: usize, from_list: bool) -> Change {
         let reader = self.screen.reader();
-        let item = self.navigation.entries(reader).get(index);
+        // Explicit selection is authoritative, including when a held key
+        // moved focus past the window before the worker finished.
+        let selected;
+        let item = if let Some(entry) = self.navigation.entry(reader, index) {
+            Some(entry)
+        } else {
+            selected = reader
+                .publication()
+                .zip(reader.chapter_index())
+                .and_then(|(book, ch)| book.reference_window(ch, index, 0, 1).ok());
+            selected.as_ref().and_then(|(_, _, items)| items.first())
+        };
         if let (Some(book), Some(chapter), Some(item)) =
             (reader.publication(), reader.chapter_index(), item)
         {

@@ -46,3 +46,37 @@ fn a_tap_and_button_selection_preview_the_same_note_without_a_turn() {
         assert_eq!(before, reader.position());
     }
 }
+
+#[test]
+fn the_chapter_cap_does_not_hide_a_late_note_from_buttons_or_touch() {
+    let data = include_bytes!("../../../sinopia-core/tests/fixtures/late-note.epub");
+    for format in [PixelFormat::Mono1, PixelFormat::Gray8] {
+        let frame = Frame::with_format(480, 800, format, 384000).unwrap();
+        let book =
+            Publication::with_limits(&data[..], sinopia_core::EpubLimits::embedded()).unwrap();
+        let source = book.fragment_position(0, "late").unwrap();
+        let target = book.fragment_position(1, "target").unwrap();
+        let mut reader =
+            TextReader::from_publication(book.into(), 0, FONT, &frame, TextStyle::new(24)).unwrap();
+        assert!(reader.restore_position(source));
+        let origin = reader.position();
+        let byte = reader.page_text().find("Last note").unwrap();
+        let (x, y) = (0..800)
+            .step_by(8)
+            .flat_map(|y| (0..480).step_by(4).map(move |x| (x, y)))
+            .find(|&(x, y)| reader.page_byte_at(x, y) == Some(byte))
+            .unwrap();
+        let mut tap = Panel::at(&reader, x, y).unwrap();
+        let mut list = Panel::list(&reader);
+        assert_eq!(list.items().next(), Some("Last note"));
+        assert_eq!(list.command(&reader, Command::Select), Action::Stay);
+        for panel in [&mut tap, &mut list] {
+            assert_eq!(panel.text(), "The bell was bronze.");
+            assert_eq!(
+                panel.command(&reader, Command::Select),
+                Action::Jump(target)
+            );
+        }
+        assert_eq!(reader.position(), origin);
+    }
+}

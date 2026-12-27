@@ -110,15 +110,42 @@ pub(super) fn inspect_in<T>(
     read().unwrap_or_default()
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct ReferenceRequest {
+    pub chapter: usize,
+    pub skip: usize,
+    pub from_byte: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct ReferenceWindow {
+    pub first: usize,
+    pub total: usize,
+    pub items: Vec<sinopia_core::Reference>,
+}
+
+impl ReferenceRequest {
+    pub fn read(self, book: &Publication<'_>) -> Option<ReferenceWindow> {
+        let (first, total, items) = book
+            .reference_window(self.chapter, self.skip, self.from_byte, 64)
+            .ok()?;
+        Some(ReferenceWindow {
+            first,
+            total,
+            items,
+        })
+    }
+}
+
 /// One independently cancellable background pass. Only normalized
 /// ranges in the matching edition escape the worker.
 pub(crate) fn chapter_references(
     path: &Path,
     id: BookId,
-    chapter: usize,
+    request: ReferenceRequest,
     limits: sinopia_core::EpubLimits,
     cancelled: impl Fn() -> bool,
-) -> Option<Vec<sinopia_core::Reference>> {
+) -> Option<ReferenceWindow> {
     let before = fs::symlink_metadata(path).ok()?;
     if !before.is_file() || cancelled() {
         return None;
@@ -135,7 +162,7 @@ pub(crate) fn chapter_references(
     if book.book_id() != id || cancelled() {
         return None;
     }
-    let items = book.references(chapter).ok()?;
+    let items = request.read(&book)?;
     let after = fs::symlink_metadata(path).ok()?;
     (after.is_file()
         && after.len() == before.len()
