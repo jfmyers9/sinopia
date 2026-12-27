@@ -278,3 +278,27 @@ fn exchange_copies_only_new_ranges_in_one_rotation_and_rejects_stale_writes() {
     assert_eq!(fs::read(card.path()).unwrap(), before);
     assert_eq!(card.load().entries(), target.entries());
 }
+
+#[test]
+fn reviewed_replacement_checks_capacity_duplicates_and_stale_records_before_writing() {
+    let card = Card::new();
+    let mut target = card.load();
+    let mut stale = card.load();
+    let entries = [mark(7, Some(8)), mark(7, None)];
+    target.replace_with(&entries).unwrap();
+    assert_eq!(target.entries(), [entries[1].clone(), entries[0].clone()]);
+    let before = fs::read(card.path()).unwrap();
+    assert!(stale.replace_with([&entries[0]]).is_err());
+    assert!(target.replace_with([&entries[0], &entries[0]]).is_err());
+    assert!(target.replace_with([&mark(7, Some(3))]).is_err());
+    let many = (0..=MAX_MARKS)
+        .map(|i| mark(i as u64, None))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        target.replace_with(&many).unwrap_err().kind(),
+        ErrorKind::StorageFull
+    );
+    assert_eq!(fs::read(card.path()).unwrap(), before);
+    target.replace_with([]).unwrap();
+    assert!(card.load().entries().is_empty());
+}

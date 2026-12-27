@@ -116,15 +116,39 @@ impl Marks {
         if count == 0 {
             return Ok(0);
         }
-        let mut merged = Vec::new();
-        merged
-            .try_reserve_exact(self.entries.len() + count)
-            .map_err(|_| ErrorKind::OutOfMemory)?;
-        for m in self.entries.iter().chain(source.entries.iter().filter(|m| {
+        let missing = source.entries.iter().filter(|m| {
             self.entries
                 .binary_search_by_key(&m.key(), Mark::key)
                 .is_err()
-        })) {
+        });
+        let merged = Self::collect(self.entries.iter().chain(missing))?;
+        self.publish(merged)?;
+        Ok(count)
+    }
+
+    /// Replace a reviewed snapshot in a single checked rotation. The caller
+    /// decides which ranges to retain. Reject excess or duplicate entries
+    /// before touching the old record, including for an empty replacement.
+    pub fn replace_with<'a>(
+        &mut self,
+        marks: impl IntoIterator<Item = &'a Mark>,
+    ) -> io::Result<()> {
+        self.publish(Self::collect(marks.into_iter())?)
+    }
+
+    fn collect<'a>(marks: impl Iterator<Item = &'a Mark>) -> io::Result<Vec<Mark>> {
+        let mut merged = Vec::new();
+        merged
+            .try_reserve_exact(marks.size_hint().0.min(MAX_MARKS))
+            .map_err(|_| ErrorKind::OutOfMemory)?;
+        for m in marks {
+            if merged.len() == MAX_MARKS {
+                return Err(ErrorKind::StorageFull.into());
+            }
+            if !m.valid() {
+                return Err(ErrorKind::InvalidInput.into());
+            }
+            merged.try_reserve(1).map_err(|_| ErrorKind::OutOfMemory)?;
             merged.push(Mark {
                 start: m.start,
                 end: m.end,
@@ -132,9 +156,18 @@ impl Marks {
             });
         }
         merged.sort_unstable_by_key(Mark::key);
-        store::commit(self, merged.iter())?;
-        self.entries = merged;
-        Ok(count)
+        if merged.windows(2).any(|w| w[0].key() == w[1].key()) {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        Ok(merged)
+    }
+
+    fn publish(&mut self, merged: Vec<Mark>) -> io::Result<()> {
+        if self.entries != merged {
+            store::commit(self, merged.iter())?;
+            self.entries = merged;
+        }
+        Ok(())
     }
 
     /// Removing the last entry commits an empty list, so a backup cannot
