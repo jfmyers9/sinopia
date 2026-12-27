@@ -23,7 +23,7 @@ static _Noreturn void fail(int line) {
 
 extern bool sinopia_install(void (*callback)(const char *, const char *), bool network);
 extern void sinopia_update(const char *, const char *, const char *, int32_t, uint32_t, uint32_t);
-extern void sinopia_resource_list(bool, const char *const *, size_t, size_t);
+extern void sinopia_resource_list(bool, const char *const *, const char *const *, size_t, size_t);
 
 extern bool sinopia_review(const char *const *, uint32_t, NSUInteger);
 extern void sinopia_close_review(void);
@@ -209,17 +209,21 @@ static void checkReaderControls(void) {
     NSWindow *sheet = window.attachedSheet;
     if (!sheet) abort();
     const char *names[] = {"Sample", "Second"};
-    sinopia_resource_list(false, names, 2, 1);
-    sinopia_resource_list(true, names, 1, 1);
+    const char *tokens[] = {"first-id", "second-id"};
+    sinopia_resource_list(false, names, tokens, 2, 1);
+    sinopia_resource_list(true, names, tokens, 1, 1);
     sinopia_settings_ready(false, "Ready");
     NSPopUpButton *fonts = nil;
     NSButton *reopen = nil, *font = nil, *dictionary = nil, *done = nil;
+    NSButton *remove = nil, *replace = nil;
     for (NSView *view in sheet.contentView.subviews) {
         if ([view isKindOfClass:NSPopUpButton.class]) {
             if (!view.tag) fonts = (NSPopUpButton *)view;
         } else if ([view isKindOfClass:NSButton.class]) {
             NSButton *button = (NSButton *)view;
             if (button.tag == 4) reopen = button;
+            if (!button.tag && [button.title isEqual:@"Remove…"]) remove = button;
+            if (button.tag == 1 && [button.title isEqual:@"Replace…"]) replace = button;
             if ([button.title isEqual:@"Done"]) done = button;
             if ([button.title isEqual:@"Disable"]) {
                 if (button.tag) dictionary = button;
@@ -227,16 +231,33 @@ static void checkReaderControls(void) {
             }
         }
     }
-    if (!reopen || !font || !dictionary || !done || fonts.numberOfItems != 2) abort();
+    if (!remove || !replace || !reopen || !font || !dictionary || !done || fonts.numberOfItems != 2) abort();
     [reopen performClick:nil];
     if (![lastAction isEqual:@"reopen"] || ![lastValue isEqual:@"on"] || done.enabled) abort();
     sinopia_settings_ready(true, "Saved");
     [fonts selectItemAtIndex:1];
     [NSApp sendAction:fonts.action to:fonts.target from:fonts];
     if (![font.title isEqual:@"Enable"]) abort();
+    if (!remove.enabled || !replace.enabled ||
+        ![remove.accessibilityLabel isEqual:@"Remove font Second"] ||
+        ![replace.accessibilityLabel isEqual:@"Replace dictionary Sample"]) abort();
+    [remove performClick:nil];
+    if (!sheet.attachedSheet) abort();
+    [sheet endSheet:sheet.attachedSheet returnCode:NSAlertFirstButtonReturn];
+    for (int i=0; i<50 && sheet.attachedSheet; ++i)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+    if (sheet.attachedSheet || ![lastAction isEqual:@"reopen"] || !done.enabled) abort();
+    [remove performClick:nil];
+    if (!sheet.attachedSheet) abort();
+    [sheet endSheet:sheet.attachedSheet returnCode:NSAlertSecondButtonReturn];
+    for (int i=0; i<50 && ![lastAction isEqual:@"remove-font"]; ++i)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+    if (![lastAction isEqual:@"remove-font"] || ![lastValue isEqual:@"Second\nsecond-id"] ||
+        remove.enabled || replace.enabled || done.enabled) abort();
+    sinopia_settings_ready(true, "Updated");
     [font performClick:nil];
     if (![lastAction isEqual:@"enable-font"] || ![lastValue isEqual:@"Second"]) abort();
-    sinopia_resource_list(false, names, 2, 2);
+    sinopia_resource_list(false, names, tokens, 2, 2);
     sinopia_settings_ready(true, "Updated");
     if (![font.title isEqual:@"Disable"] || fonts.indexOfSelectedItem != 1) abort();
     [dictionary performClick:nil];

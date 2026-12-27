@@ -1,9 +1,23 @@
-// Private implementation included once in AppKit.m. Resource I/O stays in Rust.
+// Private implementation included once in AppKit.m.
+#import <stdio.h>
+
+// Called from a worker. A single Darwin operation swaps complete
+// resource directories. An unsupported filesystem fails closed.
+int sinopia_exchange_directories(const char *a, const char *b) {
+    return renamex_np(a, b, RENAME_SWAP);
+}
+
+@interface ResourceChoice : NSMenuItem
+@property (copy) NSString *token;
+@end
+@implementation ResourceChoice
+@end
+
 @interface ReadingSettings : NSPanel
 @property NSButton *reopen, *doneButton;
 @property NSTextField *status;
 @property NSArray<NSPopUpButton *> *lists;
-@property NSArray<NSButton *> *toggles, *additions;
+@property NSArray<NSButton *> *toggles, *additions, *replacements, *removals;
 + (void)present;
 @end
 
@@ -20,8 +34,13 @@
     NSButton *button = self.toggles[list.tag];
     button.enabled = list.enabled && list.selectedItem.representedObject != nil;
     button.title = list.selectedItem.tag == 1 ? @"Enable" : @"Disable";
-    button.accessibilityLabel = [NSString stringWithFormat:@"%@ %@", button.title,
-        list.selectedItem.representedObject ?: list.accessibilityLabel];
+    NSButton *replace = self.replacements[list.tag], *remove = self.removals[list.tag];
+    replace.enabled = remove.enabled = button.enabled;
+    NSString *resource = [NSString stringWithFormat:@"%@ %@", list.tag ? @"dictionary" : @"font",
+                          list.selectedItem.representedObject ?: @""];
+    button.accessibilityLabel = [NSString stringWithFormat:@"%@ %@", button.title, resource];
+    replace.accessibilityLabel = [@"Replace " stringByAppendingString:resource];
+    remove.accessibilityLabel = [@"Remove " stringByAppendingString:resource];
 }
 
 - (void)busy:(BOOL)busy message:(NSString *)message {
@@ -50,13 +69,40 @@
     [app emit:dictionary ? @"install-dictionary" : @"install-font" value:path];
 }
 
+- (void)confirm:(ResourceChoice *)item dictionary:(BOOL)dictionary replacement:(NSString *)path {
+    if (!item.token.length || !item.representedObject) return;
+    NSString *kind = dictionary ? @"dictionary" : @"font";
+    NSString *verb = path ? @"Replace" : @"Remove";
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [NSString stringWithFormat:@"%@ the %@ “%@”?", verb, kind, item.representedObject];
+    alert.informativeText = path
+        ? [NSString stringWithFormat:@"Sinopia will check “%@” before replacing its installed copy. The installed name and enabled state stay the same. The original files stay unchanged.", path.lastPathComponent]
+        : @"This deletes only the copy installed in Sinopia. The original files stay unchanged.";
+    [alert addButtonWithTitle:@"Cancel"];
+    NSButton *confirm = [alert addButtonWithTitle:verb];
+    if (@available(macOS 11, *)) confirm.hasDestructiveAction = YES;
+    [alert beginSheetModalForWindow:self completionHandler:^(NSModalResponse response) {
+        if (response != NSAlertSecondButtonReturn) return;
+        NSString *value = [NSString stringWithFormat:@"%@\n%@", item.representedObject, item.token];
+        if (path) value = [value stringByAppendingFormat:@"\n%@", path];
+        [self busy:YES message:path ? @"Checking and replacing…" : @"Removing installed copy…"];
+        [app emit:[(path ? @"replace-" : @"remove-") stringByAppendingString:kind] value:value];
+    }];
+}
+
+- (void)remove:(NSButton *)sender {
+    [self confirm:(ResourceChoice *)self.lists[sender.tag].selectedItem dictionary:sender.tag == 1 replacement:nil];
+}
+
 - (void)install:(NSButton *)sender {
     BOOL dictionary = sender.tag == 1;
+    BOOL replacing = sender == self.replacements[sender.tag];
+    ResourceChoice *item = replacing ? (ResourceChoice *)self.lists[sender.tag].selectedItem : nil;
     NSOpenPanel *picker = [NSOpenPanel openPanel];
     picker.canChooseDirectories = NO;
     picker.canChooseFiles = YES;
     picker.allowsMultipleSelection = NO;
-    picker.prompt = @"Install";
+    picker.prompt = replacing ? @"Choose" : @"Install";
     picker.message = dictionary
         ? @"Choose a StarDict .ifo file next to its .idx and uncompressed .dict files."
         : @"Choose a TrueType or OpenType font to use in Sinopia.";
@@ -66,7 +112,8 @@
 #pragma clang diagnostic pop
     [picker beginSheetModalForWindow:self completionHandler:^(NSModalResponse response) {
         if (response != NSModalResponseOK || !picker.URL.fileURL || !picker.URL.path.length) return;
-        [self installPath:picker.URL.path dictionary:dictionary];
+        if (replacing) [self confirm:item dictionary:dictionary replacement:picker.URL.path];
+        else [self installPath:picker.URL.path dictionary:dictionary];
     }];
 }
 
@@ -89,7 +136,7 @@
     NSView *view = self.contentView;
     for (NSInteger i = 0; i < 2; i++) {
         NSString *title = i ? @"Page width" : @"Appearance";
-        NSInteger y = 416 - 38 * i;
+        NSInteger y = 490 - 38 * i;
         [self label:title at:y];
         NSArray *values = i ? widths() : themes();
         NSSegmentedControl *choices = [NSSegmentedControl segmentedControlWithLabels:values
@@ -106,23 +153,24 @@
         check.tag = 2+i;
         if (i == 2) self.reopen = check;
         else check.state = [app.options[2+i] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-        check.frame = NSMakeRect(137, 342-i*27, 358, 22);
+        check.frame = NSMakeRect(137, 416-i*27, 358, 22);
         [view addSubview:check];
     }
     NSBox *rule = [NSBox new];
     rule.boxType = NSBoxSeparator;
-    rule.frame = NSMakeRect(22, 267, 476, 1);
+    rule.frame = NSMakeRect(22, 341, 476, 1);
     [view addSubview:rule];
     NSTextField *header = [NSTextField labelWithString:@"Installed in Sinopia"];
     header.font = [NSFont boldSystemFontOfSize:13];
-    header.frame = NSMakeRect(24, 233, 450, 21);
+    header.frame = NSMakeRect(24, 307, 450, 21);
     [view addSubview:header];
     NSMutableArray *lists = [NSMutableArray array], *toggles = [NSMutableArray array], *adds = [NSMutableArray array];
+    NSMutableArray *replacements = [NSMutableArray array], *removals = [NSMutableArray array];
     for (NSInteger i = 0; i < 2; i++) {
-        NSInteger y = 193 - i*45;
+        NSInteger y = 267 - i*82;
         NSString *name = i ? @"Dictionaries" : @"Fonts";
         [self label:name at:y];
-        NSPopUpButton *list = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(136, y-4, 170, 28) pullsDown:NO];
+        NSPopUpButton *list = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(136, y-4, 258, 28) pullsDown:NO];
         list.tag = i;
         list.target = self;
         list.action = @selector(updateToggle:);
@@ -131,9 +179,19 @@
         [view addSubview:list];
         NSButton *toggle = [NSButton buttonWithTitle:@"Disable" target:self action:@selector(toggle:)];
         toggle.tag = i;
-        toggle.frame = NSMakeRect(314, y-6, 84, 32);
+        toggle.frame = NSMakeRect(136, y-42, 112, 32);
         [toggles addObject:toggle];
         [view addSubview:toggle];
+        NSButton *replace = [NSButton buttonWithTitle:@"Replace…" target:self action:@selector(install:)];
+        replace.tag = i;
+        replace.frame = NSMakeRect(262, y-42, 112, 32);
+        [replacements addObject:replace];
+        [view addSubview:replace];
+        NSButton *remove = [NSButton buttonWithTitle:@"Remove…" target:self action:@selector(remove:)];
+        remove.tag = i;
+        remove.frame = NSMakeRect(388, y-42, 112, 32);
+        [removals addObject:remove];
+        [view addSubview:remove];
         NSButton *add = [NSButton buttonWithTitle:@"Install…" target:self action:@selector(install:)];
         add.tag = i;
         add.frame = NSMakeRect(406, y-6, 94, 32);
@@ -144,6 +202,8 @@
     self.lists = lists;
     self.toggles = toggles;
     self.additions = adds;
+    self.replacements = replacements;
+    self.removals = removals;
     self.status = [NSTextField wrappingLabelWithString:@""];
     self.status.frame = NSMakeRect(26, 60, 470, 62);
     self.status.textColor = NSColor.secondaryLabelColor;
@@ -158,7 +218,7 @@
 
 + (void)present {
     if (!app.window || app.window.attachedSheet) return;
-    ReadingSettings *sheet = [[self alloc] initWithContentRect:NSMakeRect(0,0,520,462)
+    ReadingSettings *sheet = [[self alloc] initWithContentRect:NSMakeRect(0,0,520,536)
         styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
     [sheet build];
     [app emit:@"pause" value:@""];
@@ -175,7 +235,7 @@ static ReadingSettings *currentSettings(void) {
     return [sheet isKindOfClass:ReadingSettings.class] ? (ReadingSettings *)sheet : nil;
 }
 
-void sinopia_resource_list(bool dictionary, const char *const *names, size_t count, size_t enabled) {
+void sinopia_resource_list(bool dictionary, const char *const *names, const char *const *tokens, size_t count, size_t enabled) {
     NSPopUpButton *list = currentSettings().lists[dictionary ? 1 : 0];
     if (!list) return;
     NSString *previous = list.selectedItem.representedObject;
@@ -184,8 +244,9 @@ void sinopia_resource_list(bool dictionary, const char *const *names, size_t cou
     for (size_t i=0; i<count; i++) {
         NSString *name = @(names[i]);
         NSString *label = i < enabled ? name : [name stringByAppendingString:@" (off)"];
-        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:label action:nil keyEquivalent:@""];
+        ResourceChoice *item = [[ResourceChoice alloc] initWithTitle:label action:nil keyEquivalent:@""];
         item.representedObject = name;
+        item.token = @(tokens[i]);
         item.tag = i < enabled ? 0 : 1;
         [list.menu addItem:item];
         if (!i || [previous isEqual:name]) [list selectItem:item];
@@ -198,4 +259,7 @@ void sinopia_settings_ready(bool reopen, const char *message) {
     sheet.reopen.state = reopen ? NSControlStateValueOn : NSControlStateValueOff;
     [sheet busy:NO message:@(message)];
     NSAccessibilityPostNotification(sheet.status, NSAccessibilityValueChangedNotification);
+    NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
+        @{ NSAccessibilityAnnouncementKey: sheet.status.stringValue,
+           NSAccessibilityPriorityKey: @(NSAccessibilityPriorityMedium) });
 }
