@@ -89,7 +89,7 @@ def check_package(package, paths):
             if not dep.get("optional") or package["features"].get("default"):
                 yield "sinopia-s3: keep the BookOrbit adapter opt-in"
         kind = dep["kind"] or "normal"
-        if name == "sinopia" and target in ("sinopia-device", "arboard", "ab_glyph", "png", "zune-jpeg") and kind == "normal":
+        if name == "sinopia" and target in ("sinopia-device", "arboard", "ab_glyph", "png", "zune-jpeg", "unicode-segmentation") and kind == "normal":
             if not dep.get("optional"):
                 yield f"sinopia: keep {target} optional behind window"
         if name == "sinopia" and target == "resvg":

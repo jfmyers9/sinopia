@@ -1868,6 +1868,7 @@ dependencies = [
  "softbuffer",
  "tempfile",
  "time",
+ "unicode-segmentation",
  "ureq",
  "url",
  "winit",
