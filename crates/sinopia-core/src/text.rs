@@ -1043,6 +1043,16 @@ impl<'a> TextReader<'a> {
         }
     }
 
+    /// Outermost named group in a streamed EPUB's nested XHTML navigation.
+    /// The identifier distinguishes adjacent groups with identical titles.
+    /// Flat navigation, plain text and eager chapters return None.
+    pub fn chapter_part(&self, index: usize) -> Option<(usize, &str)> {
+        match &self.source {
+            Source::Stream(book, _) => book.part(index),
+            _ => None,
+        }
+    }
+
     /// Read-only chapter label without archive I/O. Uses the decoded heading
     /// or document title for the active streamed chapter when available.
     pub fn chapter_label(&self, index: usize) -> Option<&str> {
