@@ -53,6 +53,7 @@ pub struct SearchHit {
 
 /// A scan retains one independent stream decoder, a query-sized rolling
 /// buffer and at most the requested number of hits (64 scalars per excerpt).
+/// Opt-in paged scans hold one additional match to resume at the boundary.
 /// No pagination, visible window, reading position or cache is changed.
 pub struct Search {
     source: Option<usize>,
@@ -61,6 +62,7 @@ pub struct Search {
     window: Option<Window>,
     matcher: Matcher,
     finished: bool,
+    chunk_end: usize,
 }
 
 impl Search {
@@ -82,7 +84,31 @@ impl Search {
             window: None,
             matcher: Matcher::new(query.trim(), limit)?,
             finished: false,
+            chunk_end: 0,
         })
+    }
+
+    /// Request a resumable batch after skipping the first `skip` matches.
+    /// This opt-in mode retains at most MAX_RESULTS hits and one lookahead
+    /// while paused, together with the decoder for the unfinished block.
+    /// Seeking backwards replays the stream without allocating skipped hits.
+    pub fn paged(query: &str, skip: usize) -> Result<Self, SearchError> {
+        let mut scan = Self::new(query)?;
+        scan.matcher.paged = true;
+        scan.matcher.skip = skip;
+        Ok(scan)
+    }
+
+    /// Move a paged scan to the following batch after truncation. The
+    /// lookahead becomes its first hit. Keep calling advance as usual.
+    pub fn next_batch(&mut self) -> bool {
+        let Some(first) = self.matcher.lookahead.take() else {
+            return false;
+        };
+        self.matcher.hits.clear();
+        self.matcher.hits.push(first);
+        self.matcher.truncated = false;
+        true
     }
 
     pub fn results(&self) -> &[SearchHit] {
@@ -100,7 +126,7 @@ impl Search {
     /// XML and its normalized output. A step can produce no visible text.
     /// On read error drop the scan. No wall-clock or storage latency bound.
     pub fn advance(&mut self, reader: &TextReader<'_>) -> Result<bool, SearchError> {
-        if self.finished {
+        if self.finished || self.truncated() {
             return Ok(true);
         }
         // Check the active allocation, not a content hash. Computing a new
@@ -121,10 +147,18 @@ impl Search {
                     self.window = Some(book.search_window(self.chapter)?);
                 }
                 let window = self.window.as_mut().ok_or(SearchError::Changed)?;
-                window.search_step(book)?;
-                self.matcher
-                    .feed(chapter, window.base, window.section.text())?;
-                window.done()
+                if self.offset == 0 {
+                    window.search_step(book)?;
+                }
+                let text = window.section.text();
+                self.offset +=
+                    self.matcher
+                        .feed(chapter, window.base + self.offset, &text[self.offset..])?;
+                let consumed = self.offset == text.len();
+                if consumed {
+                    self.offset = 0;
+                }
+                consumed && window.done()
             }
             source => {
                 let mut text = source.text();
@@ -139,23 +173,27 @@ impl Search {
                         .map_or(text.len(), |c| c.start);
                     text = &text[start..end];
                 }
-                let end = text.floor_char_boundary(self.offset.saturating_add(CHUNK));
-                let chunk = text.get(self.offset..end).ok_or(SearchError::Changed)?;
-                self.matcher.feed(chapter, self.offset, chunk)?;
-                self.offset = end;
-                end == text.len()
+                if self.offset == self.chunk_end {
+                    self.chunk_end = text.floor_char_boundary(self.offset.saturating_add(CHUNK));
+                }
+                let chunk = text
+                    .get(self.offset..self.chunk_end)
+                    .ok_or(SearchError::Changed)?;
+                self.offset += self.matcher.feed(chapter, self.offset, chunk)?;
+                self.offset == text.len()
             }
         };
         if done {
             self.chapter += 1;
             self.offset = 0;
+            self.chunk_end = 0;
             self.matcher.reset();
         }
-        self.finished = self.chapter >= count || self.truncated();
-        if done || self.finished {
+        self.finished = self.chapter >= count;
+        if done || (self.truncated() && !self.matcher.paged) {
             self.window = None;
         }
-        Ok(self.finished)
+        Ok(self.finished || self.truncated())
     }
 }
 
@@ -186,6 +224,9 @@ struct Matcher {
     hits: Vec<SearchHit>,
     limit: usize,
     truncated: bool,
+    paged: bool,
+    skip: usize,
+    lookahead: Option<SearchHit>,
 }
 
 impl Matcher {
@@ -224,6 +265,9 @@ impl Matcher {
             hits: Vec::new(),
             limit,
             truncated: false,
+            paged: false,
+            skip: 0,
+            lookahead: None,
         })
     }
 
@@ -233,7 +277,12 @@ impl Matcher {
         self.recent.clear();
     }
 
-    fn feed(&mut self, chapter: Option<u32>, base: usize, text: &str) -> Result<(), SearchError> {
+    fn feed(
+        &mut self,
+        chapter: Option<u32>,
+        base: usize,
+        text: &str,
+    ) -> Result<usize, SearchError> {
         for (i, original) in text.char_indices() {
             let Some(ch) = collapse(original, &mut self.space) else {
                 continue;
@@ -257,23 +306,32 @@ impl Matcher {
                 if first.is_none() || folded.peek().is_some() {
                     continue;
                 }
-                if self.hits.len() == self.limit {
-                    self.truncated = true;
-                    return Ok(());
+                if self.skip > 0 {
+                    self.skip -= 1;
+                    continue;
                 }
                 let end = i + original.len_utf8();
-                self.hits.try_reserve(1)?;
-                self.hits.push(SearchHit {
+                self.truncated = self.hits.len() == self.limit;
+                if self.truncated && !self.paged {
+                    return Ok(end);
+                }
+                let hit = SearchHit {
                     start: ReadingPosition {
                         chapter,
                         byte_offset: offset as u64,
                     },
                     end: (base + end) as u64,
                     excerpt: self.excerpt(&text[end..])?,
-                });
+                };
+                if self.truncated {
+                    self.lookahead = Some(hit);
+                    return Ok(end);
+                }
+                self.hits.try_reserve(1)?;
+                self.hits.push(hit);
             }
         }
-        Ok(())
+        Ok(text.len())
     }
 
     fn excerpt(&self, tail: &str) -> Result<String, SearchError> {

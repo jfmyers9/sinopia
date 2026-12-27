@@ -1,26 +1,20 @@
 //! Per-open navigation and transient reader controls. Only committing an
 //! annotation writes its store. Explicit jumps use the normal session effects.
+mod find;
 mod list;
 mod note;
 mod tint;
 
 use super::{EventSink, ReadingView, marks::Annotations};
-use crate::{
-    library::search::Search as Field,
-    window::{ReaderAction as Action, ReaderTools, WindowView},
-};
+use crate::window::{ReaderAction as Action, ReaderTools, WindowView};
+use find::Find;
 use sinopia_core::{
-    Frame, Input, ReadingPosition, Search, SearchHit, TextReader,
+    Frame, Input, ReadingPosition, SearchHit,
     controls::{Change, Command, ReaderScreen},
     touch::{Direction, Gesture},
 };
 use sinopia_reader::history::History;
-use std::{
-    cell::RefCell,
-    fmt::Display,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, fmt::Display, path::Path};
 use winit::keyboard::{Key, NamedKey};
 
 thread_local! {
@@ -47,82 +41,8 @@ enum Panel {
     Remove,
 }
 
-#[derive(Default)]
-struct Find {
-    field: Field,
-    scan: Option<Search>,
-    running: bool,
-    error: Option<String>,
-    replace: bool,
-    cursor: usize,
-}
-
-impl Find {
-    fn hits(&self) -> &[SearchHit] {
-        self.scan.as_ref().map_or(&[], Search::results)
-    }
-
-    fn restart(&mut self) {
-        self.cursor = 0;
-        self.error = None;
-        self.scan = match Search::new(self.field.query()) {
-            Ok(scan) => Some(scan),
-            Err(sinopia_core::SearchError::Empty) => None,
-            Err(error) => {
-                self.error = Some(error.to_string());
-                None
-            }
-        };
-        self.running = self.scan.is_some();
-    }
-
-    fn edit(&mut self, key: &Key) {
-        let replace = std::mem::take(&mut self.replace)
-            && matches!(
-                key,
-                Key::Character(_)
-                    | Key::Named(NamedKey::Space | NamedKey::Backspace | NamedKey::Delete)
-            );
-        if replace {
-            self.field.edit(&Key::Named(NamedKey::Clear));
-        }
-        if self.field.edit(key) || replace {
-            self.restart();
-        }
-    }
-
-    // One paint schedules at most 32 source blocks. Check the clock between
-    // blocks as well. No worker or borrowed file survives cancellation.
-    fn advance(&mut self, reader: &TextReader<'_>) -> bool {
-        if !self.running {
-            return false;
-        }
-        let Some(scan) = &mut self.scan else {
-            return false;
-        };
-        let start = Instant::now();
-        for _ in 0..32 {
-            match scan.advance(reader) {
-                Ok(false) if start.elapsed() < Duration::from_millis(6) => continue,
-                Ok(false) => break,
-                Ok(true) => {
-                    self.running = false;
-                    break;
-                }
-                Err(e) => {
-                    self.error = Some(format!("Search stopped · {e}"));
-                    self.running = false;
-                    self.scan = None;
-                    break;
-                }
-            }
-        }
-        true
-    }
-}
-
 pub(super) struct Tools {
-    marks: Annotations,
+    pub(super) marks: Annotations,
     note: Option<note::Draft>,
     #[cfg(target_os = "macos")]
     export_requested: bool,
@@ -179,17 +99,13 @@ impl Tools {
                 }
             },
             notice: self.message.or(if selection {
-                Some("N   Add note   ·   Esc to clear")
+                Some("D   Look up   ·   N   Add note   ·   Esc to clear")
             } else if bookmarked {
                 Some("Bookmarked")
             } else {
                 None
             }),
         }
-    }
-
-    pub fn advance(&mut self, reader: &TextReader<'_>) -> bool {
-        self.find.advance(reader)
     }
 
     pub fn refresh(&self, screen: &mut ReaderScreen<'_>) {
@@ -263,15 +179,30 @@ impl Tools {
 
     fn dismiss(&mut self, cancel_search: bool) {
         self.message = None;
-        if cancel_search && self.find.running {
-            self.find.scan = None;
-            self.find.running = false;
-        }
+        self.find.dismiss(cancel_search);
         self.panel = None;
     }
 }
 
 impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
+    pub(super) fn advance_find(&mut self) -> bool {
+        let find = &mut self.tools.find;
+        if !self.session.accepts_input()
+            || self.session.occluded()
+            || self.recovery.prompt.is_some()
+        {
+            find.follow = false;
+        }
+        let changed = find.advance(self.screen.reader());
+        if find.follow && !find.waiting() && self.tools.panel == Some(Panel::Find) {
+            find.follow = false;
+            if let Some(&SearchHit { start, end, .. }) = find.hits().get(find.cursor) {
+                self.go_to_passage(start, Some(end));
+            }
+        }
+        changed
+    }
+
     fn feedback(&mut self, message: &'static str) -> Change {
         self.tools.message = Some(message);
         Change::Redraw
@@ -337,6 +268,7 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
                     Change::Redraw
                 }
                 (Some(Panel::Find), Action::Find) => {
+                    self.tools.find.follow = false;
                     self.tools.find.replace = true;
                     Change::Redraw
                 }
@@ -384,10 +316,18 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
                     return self.reader_action(Action::Find, frame);
                 }
                 let find = &mut self.tools.find;
-                find.cursor = match input {
-                    Input::Previous => (find.cursor + n - 1) % n,
-                    Input::Next => (find.cursor + 1) % n,
-                };
+                find.navigate(input, 1, true);
+                if find.waiting() {
+                    find.advance(self.screen.reader());
+                }
+                if find.waiting() || find.hits().is_empty() {
+                    // A backward replay can take many ticks. Allow Escape
+                    // before the jump and never navigate from a hidden scan.
+                    find.follow = find.waiting();
+                    find.field.focus();
+                    self.tools.panel = Some(Panel::Find);
+                    return self.overlay_changed(Change::Opened);
+                }
                 let SearchHit { start, end, .. } = find.hits()[find.cursor];
                 return self.go_to_passage(start, Some(end));
             }
@@ -532,12 +472,29 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
         }
         let i = self.tools.index();
         let rows = list::Layout::new(frame, self.screen.scale_percent()).rows;
+        if self.tools.editing() {
+            let find = &mut self.tools.find;
+            find.follow = false;
+            match command {
+                Command::Select if !find.waiting() => {
+                    let SearchHit { start, end, .. } = find.hits()[i];
+                    return self.go_to_passage(start, Some(end));
+                }
+                Command::Up | Command::Turn(Input::Previous) => {
+                    find.navigate(Input::Previous, 1, true)
+                }
+                Command::Down | Command::Turn(Input::Next) => find.navigate(Input::Next, 1, true),
+                Command::Left => find.navigate(Input::Previous, rows, false),
+                Command::Right => find.navigate(Input::Next, rows, false),
+                _ => return Change::None,
+            }
+            if find.waiting() {
+                find.advance(self.screen.reader());
+            }
+            return Change::Redraw;
+        }
         match command {
             Command::Select => {
-                if self.tools.editing() {
-                    let hit = &self.tools.find.hits()[i];
-                    return self.go_to_passage(hit.start, Some(hit.end));
-                }
                 let mark = &self.tools.marks.entries()[i].mark;
                 return self.go_to_passage(mark.start, mark.end);
             }
@@ -604,6 +561,7 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
                     if index >= self.tools.count() {
                         return Change::None;
                     }
+                    self.tools.find.dismiss(false);
                     self.tools.focus(index);
                     Command::Select
                 } else {
