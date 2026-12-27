@@ -32,6 +32,11 @@ impl TextField {
         &self.value
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn cursor(&self) -> usize {
+        self.cursor
+    }
+
     /// Insert a whole string if it fits in this single-line field.
     pub fn insert(&mut self, text: &str) -> bool {
         if text.is_empty()

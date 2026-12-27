@@ -2,6 +2,8 @@
 //! standalone Desktop reader, with an optional 1-step BookOrbit quick-setup
 //! preset.
 
+#[cfg(target_os = "macos")]
+mod accessibility;
 pub mod catalog;
 pub mod config;
 pub mod field;
@@ -267,6 +269,7 @@ enum Screen {
 struct RenderedList {
     title: String,
     info: Vec<String>,
+    // Only the visible page is materialized. Selection and tap indices are global.
     actions: Vec<String>,
     selected: Option<usize>,
     page_start: usize,
@@ -276,8 +279,8 @@ impl RenderedList {
     fn visible_rows(&self) -> (Vec<String>, usize) {
         let mut rows = self.info.clone();
         let info_len = rows.len();
-        let end = (self.page_start + PAGE_SIZE).min(self.actions.len());
-        rows.extend(self.actions[self.page_start..end].iter().cloned());
+        let end = self.page_start + self.actions.len();
+        rows.extend(self.actions.iter().cloned());
         let focus = match self.selected {
             Some(sel) if sel >= self.page_start && sel < end => info_len + (sel - self.page_start),
             _ => rows.len(),
@@ -289,8 +292,7 @@ impl RenderedList {
         let (rows, _) = self.visible_rows();
         let row = touch::list_row(frame, rows.len(), x, y)?;
         let action_offset = row.checked_sub(self.info.len())?;
-        let index = self.page_start + action_offset;
-        (index < self.actions.len()).then_some(index)
+        (action_offset < self.actions.len()).then_some(self.page_start + action_offset)
     }
 }
 
@@ -900,8 +902,21 @@ impl ServicesPanel {
         }
     }
 
+    fn paged_count(&self) -> Option<usize> {
+        match &self.screen {
+            Screen::SyncPickBook { books, .. } => Some(books.len() + 2),
+            Screen::Catalog { .. } => Some(
+                self.catalog
+                    .as_ref()
+                    .map_or(2, |session| session.items().count()),
+            ),
+            _ => None,
+        }
+    }
+
     fn action_count(&self, config: &SessionConfig) -> usize {
-        self.build_view(config).actions.len()
+        self.paged_count()
+            .unwrap_or_else(|| self.build_view(config).actions.len())
     }
 
     fn submit_text_field(&mut self) -> Effect {
@@ -1922,35 +1937,32 @@ impl ServicesPanel {
             self.screen = Screen::OpdsSettings { focus: 0 };
             return Effect::Redraw;
         };
-        let items = session.items();
-        if index == items.len() {
-            self.screen = Screen::OpdsSettings { focus: 0 };
-            return Effect::Redraw;
-        }
-        let Some(item) = items.get(index).cloned() else {
-            self.cancel_in_flight();
-            return Effect::Closed;
+        let Some(item) = session.items().nth(index) else {
+            return Effect::None;
         };
         match item {
+            CatalogItem::Settings => self.screen = Screen::OpdsSettings { focus: 0 },
+            CatalogItem::Close => {
+                self.cancel_in_flight();
+                return Effect::Closed;
+            }
             CatalogItem::Search => {
                 self.screen = Screen::CatalogSearch {
                     field: TextField::new("", false, 256),
                     focus: 0,
                 };
             }
-            CatalogItem::Download {
-                title, author, url, ..
-            } => {
+            CatalogItem::Download { entry, url, .. } => {
                 self.screen = Screen::DownloadPrompt {
-                    title,
-                    author,
-                    url,
+                    title: entry.title.clone(),
+                    author: entry.authors.first().cloned().unwrap_or_default(),
+                    url: url.clone(),
                     focus: 0,
                 };
             }
-            CatalogItem::Subsection { url, .. } => self.spawn_fetch_page(url, true),
+            CatalogItem::Subsection { url, .. } => self.spawn_fetch_page(url.clone(), true),
             CatalogItem::NextPage(url) | CatalogItem::PreviousPage(url) | CatalogItem::Up(url) => {
-                self.spawn_fetch_page(url, false)
+                self.spawn_fetch_page(url.clone(), false)
             }
             CatalogItem::Back => {
                 if let Some(session) = &mut self.catalog {
@@ -2278,7 +2290,7 @@ impl ServicesPanel {
                     })
                     .collect();
                 let sel = (*focus).min(actions.len().saturating_sub(1));
-                let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
+                debug_assert!(actions.len() <= PAGE_SIZE);
                 RenderedList {
                     title: if config.opds_url.is_some() {
                         "OPDS settings"
@@ -2289,7 +2301,7 @@ impl ServicesPanel {
                     info,
                     actions,
                     selected: Some(sel),
-                    page_start,
+                    page_start: 0,
                 }
             }
             Screen::OpdsUrlInput { field, focus } => RenderedList {
@@ -2414,7 +2426,7 @@ impl ServicesPanel {
                     })
                     .collect();
                 let sel = (*focus).min(actions.len().saturating_sub(1));
-                let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
+                debug_assert!(actions.len() <= PAGE_SIZE);
                 RenderedList {
                     title: if server_menu {
                         "Sync server"
@@ -2427,7 +2439,7 @@ impl ServicesPanel {
                     info,
                     actions,
                     selected: Some(sel),
-                    page_start,
+                    page_start: 0,
                 }
             }
             Screen::SyncServerInput {
@@ -2548,16 +2560,16 @@ impl ServicesPanel {
                         page_start: 0,
                     };
                 };
-                let mut actions: Vec<String> = session
+                let count = session.items().count();
+                let sel = (*focus).min(count - 1);
+                let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
+                let pages = count.div_ceil(PAGE_SIZE);
+                let actions = session
                     .items()
-                    .into_iter()
+                    .skip(page_start)
+                    .take(PAGE_SIZE)
                     .map(|item| truncate_line(&item.label(), 44))
                     .collect();
-                actions.push("OPDS settings…".into());
-                actions.push("Close".into());
-                let sel = (*focus).min(actions.len().saturating_sub(1));
-                let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
-                let pages = actions.len().div_ceil(PAGE_SIZE).max(1);
                 let title = if pages > 1 {
                     format!(
                         "{} ({}/{})",
@@ -2606,18 +2618,23 @@ impl ServicesPanel {
                 }
             }
             Screen::SyncPickBook { books, focus } => {
-                let mut actions: Vec<String> = books
-                    .iter()
-                    .map(|book| {
-                        let tag = if book.has_save { "Saved" } else { "New" };
-                        truncate_line(&format!("[{tag}] {}", book.title), 44)
+                let count = books.len() + 2;
+                let sel = (*focus).min(count - 1);
+                let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
+                let actions = (page_start..count)
+                    .take(PAGE_SIZE)
+                    .map(|index| {
+                        if let Some(book) = books.get(index) {
+                            let tag = if book.has_save { "Saved" } else { "New" };
+                            truncate_line(&format!("[{tag}] {}", book.title), 44)
+                        } else if index == books.len() {
+                            "Sync settings…".into()
+                        } else {
+                            "Close".into()
+                        }
                     })
                     .collect();
-                actions.push("Sync settings…".into());
-                actions.push("Close".into());
-                let sel = (*focus).min(actions.len().saturating_sub(1));
-                let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
-                let pages = actions.len().div_ceil(PAGE_SIZE).max(1);
+                let pages = count.div_ceil(PAGE_SIZE);
                 let title = if pages > 1 {
                     format!("KOReader sync ({}/{})", sel / PAGE_SIZE + 1, pages)
                 } else {
