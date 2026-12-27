@@ -95,6 +95,36 @@ impl<'a> Canvas<'a> {
             }
         }
     }
+    // Wrap before rendering with the same font and scale as text().
+    pub fn line_end(&self, text: &str, width: i32, size: i32, face: Face) -> usize {
+        let font = if matches!(face, Face::Serif) {
+            &self.serif
+        } else {
+            &self.sans
+        };
+        let font = font.as_scaled(size as f32 * self.scale * 1.13);
+        let mut remaining = self.px(width - 2) as f32;
+        let mut last = 0;
+        for (i, ch) in text.char_indices() {
+            if ch == '\n' {
+                return i + 1;
+            }
+            remaining -= font.h_advance(font.glyph_id(if ch.is_control() { ' ' } else { ch }));
+            if remaining < 0. || i >= 510 {
+                return if last > 0 {
+                    last
+                } else if i == 0 {
+                    ch.len_utf8()
+                } else {
+                    i
+                };
+            }
+            if ch.is_whitespace() {
+                last = i + ch.len_utf8();
+            }
+        }
+        text.len()
+    }
     // One line, ellipsized at a glyph boundary. Rect height centers the line.
     pub fn text(&mut self, r: Rect, text: &str, size: i32, face: Face, color: Color, center: bool) {
         let font = if matches!(face, Face::Serif) {
