@@ -5,9 +5,15 @@ use crate::{EpubError, ReadingPosition};
 use alloc::{collections::VecDeque, rc::Rc, string::String, vec::Vec};
 use core::fmt;
 
+#[cfg(feature = "unicode-find")]
+mod canonical;
+
 const CHUNK: usize = 4096;
 const PREFIX: usize = 12;
 const EXCERPT: usize = 64;
+// A nonempty source span cannot start at usize::MAX. Use the offset
+// itself to flag expansion continuations, keeping the 32-bit ring compact.
+const CONTINUATION: usize = usize::MAX;
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum SearchError {
@@ -54,6 +60,9 @@ pub struct SearchHit {
 /// A scan retains one independent stream decoder, a query-sized rolling
 /// buffer and at most the requested number of hits (64 scalars per excerpt).
 /// Opt-in paged scans hold one additional match to resume at the boundary.
+/// With `unicode-find`, both query and source undergo canonical decomposition
+/// before case conversion. Only entire base-and-mark sequences can match.
+/// One pending sequence retains up to 512 source and 512 decomposed scalars.
 /// No pagination, visible window, reading position or cache is changed.
 pub struct Search {
     source: Option<usize>,
@@ -147,17 +156,21 @@ impl Search {
                     self.window = Some(book.search_window(self.chapter)?);
                 }
                 let window = self.window.as_mut().ok_or(SearchError::Changed)?;
-                if self.offset == 0 {
+                // A paged match at a block boundary can pause before
+                // consuming even the first byte of the lookahead block.
+                if self.offset == self.chunk_end {
                     window.search_step(book)?;
-                }
-                let text = window.section.text();
-                self.offset +=
-                    self.matcher
-                        .feed(chapter, window.base + self.offset, &text[self.offset..])?;
-                let consumed = self.offset == text.len();
-                if consumed {
                     self.offset = 0;
                 }
+                let text = window.section.text();
+                self.chunk_end = text.len();
+                self.offset += self.matcher.feed(
+                    chapter,
+                    window.base + self.offset,
+                    &text[self.offset..],
+                    window.done(),
+                )?;
+                let consumed = self.offset == text.len();
                 consumed && window.done()
             }
             source => {
@@ -179,7 +192,9 @@ impl Search {
                 let chunk = text
                     .get(self.offset..self.chunk_end)
                     .ok_or(SearchError::Changed)?;
-                self.offset += self.matcher.feed(chapter, self.offset, chunk)?;
+                self.offset +=
+                    self.matcher
+                        .feed(chapter, self.offset, chunk, self.chunk_end == text.len())?;
                 self.offset == text.len()
             }
         };
@@ -219,7 +234,10 @@ struct Matcher {
     pattern: Vec<char>,
     failure: Vec<usize>,
     matched: usize,
+    #[cfg(not(feature = "unicode-find"))]
     space: bool,
+    #[cfg(feature = "unicode-find")]
+    segment: canonical::Segment,
     recent: VecDeque<(usize, Option<char>)>,
     hits: Vec<SearchHit>,
     limit: usize,
@@ -234,16 +252,22 @@ impl Matcher {
         if query.is_empty() {
             return Err(SearchError::Empty);
         }
-        let mut space = false;
-        let mut pattern = Vec::new();
-        for ch in query
-            .chars()
-            .filter_map(|c| collapse(c, &mut space))
-            .flat_map(fold)
-        {
-            pattern.try_reserve(1)?;
-            pattern.push(ch);
-        }
+        #[cfg(feature = "unicode-find")]
+        let pattern = canonical::pattern(query)?;
+        #[cfg(not(feature = "unicode-find"))]
+        let pattern = {
+            let mut space = false;
+            let mut pattern = Vec::new();
+            for ch in query
+                .chars()
+                .filter_map(|c| collapse(c, &mut space))
+                .flat_map(fold)
+            {
+                pattern.try_reserve(1)?;
+                pattern.push(ch);
+            }
+            pattern
+        };
         let mut recent = VecDeque::new();
         recent.try_reserve_exact(pattern.len() + PREFIX)?;
         let mut failure = Vec::new();
@@ -260,7 +284,10 @@ impl Matcher {
             pattern,
             failure,
             matched: 0,
+            #[cfg(not(feature = "unicode-find"))]
             space: false,
+            #[cfg(feature = "unicode-find")]
+            segment: canonical::Segment::default(),
             recent,
             hits: Vec::new(),
             limit,
@@ -273,65 +300,120 @@ impl Matcher {
 
     fn reset(&mut self) {
         self.matched = 0;
-        self.space = false;
+        #[cfg(not(feature = "unicode-find"))]
+        {
+            self.space = false;
+        }
         self.recent.clear();
     }
 
+    #[cfg(feature = "unicode-find")]
     fn feed(
         &mut self,
         chapter: Option<u32>,
         base: usize,
         text: &str,
+        last: bool,
+    ) -> Result<usize, SearchError> {
+        // Borrow the reusable buffers separately while advancing KMP.
+        let mut segment = core::mem::take(&mut self.segment);
+        let result = segment.feed(base, text, last, |part, span, tail| {
+            if part.oversized {
+                self.reset();
+                return Ok(false);
+            }
+            self.accept(
+                chapter,
+                span,
+                tail,
+                part.folded(),
+                part.source.iter().copied(),
+            )
+        });
+        self.segment = segment;
+        result
+    }
+
+    #[cfg(not(feature = "unicode-find"))]
+    fn feed(
+        &mut self,
+        chapter: Option<u32>,
+        base: usize,
+        text: &str,
+        _last: bool,
     ) -> Result<usize, SearchError> {
         for (i, original) in text.char_indices() {
             let Some(ch) = collapse(original, &mut self.space) else {
                 continue;
             };
-            let mut folded = fold(ch).peekable();
-            let mut raw = Some(ch);
-            while let Some(unit) = folded.next() {
-                if self.recent.len() == self.pattern.len() + PREFIX {
-                    self.recent.pop_front();
-                }
-                self.recent.push_back((base + i, raw.take()));
-                while self.matched > 0 && self.pattern[self.matched] != unit {
-                    self.matched = self.failure[self.matched - 1];
-                }
-                self.matched += usize::from(self.pattern[self.matched] == unit);
-                if self.matched != self.pattern.len() {
-                    continue;
-                }
-                self.matched = self.failure[self.matched - 1];
-                let (offset, first) = self.recent[self.recent.len() - self.pattern.len()];
-                if first.is_none() || folded.peek().is_some() {
-                    continue;
-                }
-                if self.skip > 0 {
-                    self.skip -= 1;
-                    continue;
-                }
-                let end = i + original.len_utf8();
-                self.truncated = self.hits.len() == self.limit;
-                if self.truncated && !self.paged {
-                    return Ok(end);
-                }
-                let hit = SearchHit {
-                    start: ReadingPosition {
-                        chapter,
-                        byte_offset: offset as u64,
-                    },
-                    end: (base + end) as u64,
-                    excerpt: self.excerpt(&text[end..])?,
-                };
-                if self.truncated {
-                    self.lookahead = Some(hit);
-                    return Ok(end);
-                }
-                self.hits.try_reserve(1)?;
-                self.hits.push(hit);
+            let end = i + original.len_utf8();
+            if self.accept(
+                chapter,
+                base + i..base + end,
+                &text[end..],
+                fold(ch),
+                core::iter::once(ch),
+            )? {
+                return Ok(end);
             }
         }
         Ok(text.len())
+    }
+
+    // Every spelling yields at least as many folded units as source
+    // scalars. Store the original sequence in order, only once, and
+    // require matches to start and end at a complete source boundary.
+    fn accept(
+        &mut self,
+        chapter: Option<u32>,
+        span: core::ops::Range<usize>,
+        tail: &str,
+        folded: impl Iterator<Item = char>,
+        mut raw: impl Iterator<Item = char>,
+    ) -> Result<bool, SearchError> {
+        let mut folded = folded.enumerate().peekable();
+        while let Some((index, unit)) = folded.next() {
+            if self.recent.len() == self.pattern.len() + PREFIX {
+                self.recent.pop_front();
+            }
+            let offset = if index == 0 { span.start } else { CONTINUATION };
+            self.recent.push_back((offset, raw.next()));
+            while self.matched > 0 && self.pattern[self.matched] != unit {
+                self.matched = self.failure[self.matched - 1];
+            }
+            self.matched += usize::from(self.pattern[self.matched] == unit);
+            if self.matched != self.pattern.len() {
+                continue;
+            }
+            self.matched = self.failure[self.matched - 1];
+            let (offset, _) = self.recent[self.recent.len() - self.pattern.len()];
+            if offset == CONTINUATION || folded.peek().is_some() {
+                continue;
+            }
+            if self.skip > 0 {
+                self.skip -= 1;
+                continue;
+            }
+            self.truncated = self.hits.len() == self.limit;
+            if self.truncated && !self.paged {
+                return Ok(true);
+            }
+            let hit = SearchHit {
+                start: ReadingPosition {
+                    chapter,
+                    byte_offset: offset as u64,
+                },
+                end: span.end as u64,
+                excerpt: self.excerpt(tail)?,
+            };
+            if self.truncated {
+                self.lookahead = Some(hit);
+                return Ok(true);
+            }
+            self.hits.try_reserve(1)?;
+            self.hits.push(hit);
+        }
+        Ok(false)
     }
 
     fn excerpt(&self, tail: &str) -> Result<String, SearchError> {
