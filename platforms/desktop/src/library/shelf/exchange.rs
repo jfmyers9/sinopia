@@ -1,6 +1,7 @@
 //! One foreground review and one cancellable worker. A folder selection
 //! authorizes inspection only. Apply always consumes a specific preview.
 mod books;
+mod copies;
 #[cfg(test)]
 mod devices;
 mod menu;
@@ -72,7 +73,9 @@ pub(super) enum Action {
     #[cfg(feature = "networking")]
     Pending,
     #[cfg(feature = "networking")]
-    Reopen(usize),
+    ManagePending(pending::Choice),
+    CopyFile(usize),
+    CopiesPage(Input),
     Statistics,
     ApplyStatistics,
     Back,
@@ -152,9 +155,14 @@ enum Page {
     Delivery(Box<books::Plan>, bool),
     History(Box<HistoryPreview>),
     #[cfg(feature = "networking")]
-    Sync(position::Passage, position::Passage, &'static str),
+    Sync(
+        position::Passage,
+        position::Passage,
+        &'static str,
+        Box<Book>,
+    ),
     #[cfg(feature = "networking")]
-    Pending(Vec<pending::Item>),
+    Pending(pending::Panel),
     Done([String; 4]),
 }
 
@@ -174,10 +182,13 @@ pub(in crate::library) struct Exchange {
     remembered: [Option<Profile>; 2],
     #[cfg(feature = "networking")]
     pending_count: usize,
+    #[cfg(feature = "networking")]
+    from_sync: bool,
     picking: Option<Kind>,
     titles: bool,
     folder: Option<Folder>,
     page: Page,
+    copies: Option<copies::Picker>,
     pending: Option<Job>,
     error: Option<&'static str>,
 }
@@ -215,6 +226,10 @@ impl Exchange {
             Err(_) => self.error = Some("Cannot start reader exchange."),
         }
     }
+    pub(super) fn choosing_copy(&self) -> bool {
+        self.copies.is_some()
+    }
+
     pub(super) fn back(&mut self) -> bool {
         if let Some(job) = &mut self.pending {
             job.cancel.store(true, Ordering::Relaxed);
@@ -223,6 +238,19 @@ impl Exchange {
         }
         self.error = None;
         self.picking = None;
+        if self.copies.take().is_some() {
+            #[cfg(feature = "networking")]
+            if self.from_sync && matches!(self.page, Page::Picker) {
+                return false;
+            }
+            return true;
+        }
+        #[cfg(feature = "networking")]
+        if let Page::Pending(panel) = &mut self.page
+            && panel.back()
+        {
+            return true;
+        }
         if self.titles {
             self.titles = false;
             return true;
@@ -234,6 +262,8 @@ impl Exchange {
                 Page::Picker
             }
             Page::Manage(_) => Page::Picker,
+            #[cfg(feature = "networking")]
+            Page::Pending(_) if self.from_sync => return false,
             #[cfg(feature = "networking")]
             Page::Sync(..) | Page::Pending(_) => Page::Picker,
             Page::Delivery(..) => Page::Books,
@@ -504,9 +534,12 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<sinopia_core::BookId>) -> Result<Op
         true
     }
 
-    pub(super) fn exchange_action(&mut self, action: Action, _frame: &Frame) -> Change {
-        #[cfg(feature = "networking")]
-        let frame = _frame;
+    fn exchange_error(&mut self, message: &'static str) -> Change {
+        self.shelf.exchange.error = Some(message);
+        Change::Redraw
+    }
+
+    pub(super) fn exchange_action(&mut self, action: Action, frame: &Frame) -> Change {
         if self.shelf.exchange.busy() {
             return Change::None;
         }
@@ -569,32 +602,35 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<sinopia_core::BookId>) -> Result<Op
                 return self.show_pending();
             }
             #[cfg(feature = "networking")]
-            Action::Reopen(index) => {
-                return self.reopen_pending(index, frame);
+            Action::ManagePending(choice) => return self.pending_choice(choice, frame),
+            #[cfg(feature = "networking")]
+            Action::ReviewSync => {
+                let Page::Sync(_, _, _, book) = &ex.page else {
+                    return Change::None;
+                };
+                let (path, id) = (book.path.clone(), book.id);
+                self.shelf.show(None);
+                return self.review_copy(&path, id);
             }
             #[cfg(feature = "networking")]
             Action::Sync => {
                 let Some(book) = self.exchange_book() else {
-                    self.shelf.exchange.error = Some("Select an EPUB to see sync status.");
-                    return Change::Redraw;
+                    return self.exchange_error("Select an EPUB to see sync status.");
                 };
-                let config = &self.services_config;
-                let account = config
-                    .sync_origin
-                    .as_ref()
-                    .zip(config.sync_auth.as_ref())
-                    .map(|(origin, (user, _))| position::Account {
-                        origin: origin.clone(),
-                        service: config.sync_service,
-                        user: user.clone(),
-                        automatic: config.automatic_sync(),
-                    });
-                self.shelf
-                    .exchange
-                    .start("Checking saved positions…", move |cancel| {
-                        let (a, b, msg) = position::sync(&book, account, cancel)?;
-                        Ok(Update::Show(Page::Sync(a, b, msg)))
-                    })
+                return self.choose_copy(book.id, copies::Task::Compare, 0, frame);
+            }
+            Action::CopyFile(_) | Action::CopiesPage(_) => return self.select_copy(action, frame),
+            Action::Send | Action::Position => {
+                let Some(book) = ex.folder.as_ref().and_then(|f| f.book.as_ref()) else {
+                    return Change::None;
+                };
+                let id = book.id;
+                let task = if action == Action::Send {
+                    copies::Task::Send
+                } else {
+                    copies::Task::Position
+                };
+                return self.choose_copy(id, task, 0, frame);
             }
             _ => ex.run(action),
         }

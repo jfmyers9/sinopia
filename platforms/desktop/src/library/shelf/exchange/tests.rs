@@ -445,3 +445,25 @@ fn exchange_uses_the_visible_library_and_blocks_incomplete_receives() {
         assert!(!temp.books().join(format!("{id}.epub")).exists());
     }
 }
+
+#[cfg(feature = "networking")]
+#[test]
+fn comparison_pins_the_requested_copy_across_pages() {
+    let temp = LibraryDir::new();
+    for i in 0..9 {
+        fs::write(temp.books().join(format!("{i}.epub")), EPUB).unwrap();
+    }
+    let frame = Frame::new(640, 800, 512000).unwrap();
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app);
+    app.shortcut(Shortcut::Devices, &frame);
+    app.exchange_action(Action::Sync, &frame);
+    assert_eq!(app.shelf.exchange.rows().len(), 9);
+    app.exchange_action(Action::CopiesPage(Input::Next), &frame);
+    assert_eq!(app.shelf.exchange.rows().len(), 2);
+    app.exchange_action(Action::CopyFile(0), &frame);
+    settle(&mut app);
+    assert!(matches!(&app.shelf.exchange.page, Page::Sync(_, _, _, book)
+        if book.path == temp.books().join("8.epub")));
+}

@@ -558,6 +558,27 @@ void sinopia_export_notebook(void) {
     }];
 }
 
+bool sinopia_pending_epub(void) {
+    if (![NSThread isMainThread] || !app.window || app.window.attachedSheet) return false;
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = NO;
+    panel.canChooseFiles = YES;
+    panel.allowsMultipleSelection = NO;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    panel.allowedFileTypes = @[@"epub"];
+#pragma clang diagnostic pop
+    panel.prompt = @"Check and Retry";
+    panel.message = @"Choose the original EPUB. Sinopia will retry only if the file and both saved positions still match.";
+    [app emit:@"pause" value:@""];
+    [panel beginSheetModalForWindow:app.window completionHandler:^(NSModalResponse response) {
+        [app emit:@"resume" value:@""];
+        if (response == NSModalResponseOK && panel.URL.path)
+            [app emit:@"pending-epub" value:panel.URL.path];
+    }];
+    return true;
+}
+
 bool sinopia_reader_folder(void) {
     if (![NSThread isMainThread] || !app.window || app.window.attachedSheet) return false;
     NSOpenPanel *panel = [NSOpenPanel openPanel];

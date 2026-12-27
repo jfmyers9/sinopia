@@ -158,6 +158,10 @@ fn automatic_switching_is_opt_in_guarded_and_recovers_offline_turns() {
                 app.command(Select, &frame);
                 assert!(!app.handoff().unwrap().pending());
                 app.command(Select, &frame);
+                assert!(!app.handoff().unwrap().pending());
+                app.command(Down, &frame);
+                app.command(Down, &frame);
+                app.command(Select, &frame);
                 assert_eq!(app.sync_status(), Some(Status::Checking));
                 settle(&mut app, &frame);
                 assert_eq!(app.sync_status(), Some(Status::Offline));

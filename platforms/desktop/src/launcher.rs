@@ -521,7 +521,7 @@ impl<'a> Launcher<'a> {
         match effect {
             ServiceEffect::None => Change::None,
             ServiceEffect::Redraw => Change::Redraw,
-            ServiceEffect::Closed => self.close_services(true),
+            ServiceEffect::Closed | ServiceEffect::PendingSync => self.close_services(true),
             ServiceEffect::Downloaded { .. } => Change::Redraw,
             ServiceEffect::Restored { book, position } => {
                 if let Mode::Book { view, .. } = &mut self.mode

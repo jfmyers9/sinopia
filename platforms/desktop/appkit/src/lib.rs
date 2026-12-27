@@ -32,6 +32,7 @@ unsafe extern "C" {
     fn sinopia_has_sample() -> bool;
     fn sinopia_choose(index: u32);
     fn sinopia_reader_folder() -> bool;
+    fn sinopia_pending_epub() -> bool;
     fn sinopia_export_notebook();
     fn sinopia_watch_folder() -> bool;
     fn sinopia_note_recent(path: *const c_char);
@@ -65,6 +66,12 @@ pub fn installed() -> bool {
 pub fn choose_reader_folder() -> bool {
     // SAFETY: The native side checks the main thread before touching the window.
     unsafe { sinopia_reader_folder() }
+}
+
+/// Locate an existing pending upload without starting a reading session.
+pub fn choose_pending_epub() -> bool {
+    // SAFETY: AppKit verifies the main thread and owns the panel lifetime.
+    unsafe { sinopia_pending_epub() }
 }
 
 /// Request the same picker from the shelf panel as from the Library menu.

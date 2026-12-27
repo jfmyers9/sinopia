@@ -345,6 +345,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Bro
 
     #[cfg(feature = "networking")]
     fn open_services_panel(&mut self, mut panel: ServicesPanel) -> Change {
+        if self.reader.is_none() && self.shelf.enabled {
+            panel.set_pending_count(self.pending_books().len());
+        }
         if let Some(status) = self.sync_status() {
             panel.set_sync_status(status.label());
         }
@@ -406,6 +409,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Bro
         match effect {
             ServiceEffect::None => Change::None,
             ServiceEffect::Redraw => Change::Redraw,
+            ServiceEffect::PendingSync => {
+                self.close_services_panel(true);
+                self.open_pending_sync()
+            }
             ServiceEffect::Closed => self.close_services_panel(true),
             ServiceEffect::Downloaded { path, open_after } => {
                 self.shelf.cache.clear();
@@ -485,6 +492,15 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Bro
         let Some(book) = self.catalog.selected() else {
             return;
         };
+        #[cfg(feature = "networking")]
+        if self.shelf.enabled
+            && self.services_config.automatic_sync()
+            && let Some(id) = book.id
+            && catalog::epub_copies(book).nth(1).is_some()
+        {
+            self.choose_reading_copy(id, frame);
+            return;
+        }
         let title = book.title.clone();
         // A stale path or damaged chapter in one copy needn't prevent
         // reading another. Re-check the key before accepting a replacement.
@@ -930,7 +946,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
         }
         #[cfg(feature = "networking")]
         {
-            !self.window_hidden && !self.menu_open() && self.handoff.pending()
+            !self.window_hidden
+                && (!self.menu_open() || self.shelf.exchange.showing_pending())
+                && self.handoff.pending()
         }
         #[cfg(not(feature = "networking"))]
         {
@@ -956,6 +974,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
                 .handoff
                 .poll(&self.services_config, self.reader.as_deref_mut())
         {
+            self.pending_changed();
             return true;
         }
         // Hold the folder cursor and its current selection for the entire modal.
@@ -1220,6 +1239,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
         if let Shortcut::ReaderFolder(ref path) = key {
             return self.review_reader(path);
         }
+        #[cfg(all(target_os = "macos", feature = "networking"))]
+        if let Shortcut::PendingFile(path) = key {
+            return self.located_pending(path);
+        }
         if self.actions.is_some() || self.shelf.modal() {
             return Change::None;
         }
@@ -1266,6 +1289,8 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
         match key {
             #[cfg(target_os = "macos")]
             Shortcut::ReaderFolder(_) => return Change::None,
+            #[cfg(all(target_os = "macos", feature = "networking"))]
+            Shortcut::PendingFile(_) => return Change::None,
             Shortcut::Grid | Shortcut::List | Shortcut::Devices => return Change::None,
             Shortcut::Details
             | Shortcut::Collections

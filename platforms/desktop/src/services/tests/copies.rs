@@ -153,3 +153,35 @@ fn stale_and_missing_copy_do_not_contact_the_server_or_open_a_sibling() {
     );
     assert!(requests.is_empty());
 }
+
+#[test]
+fn automatic_sync_requires_a_choice_before_opening_a_grouped_epub() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, original) = variants(temp.path());
+    let frame = Frame::new(640, 800, 512000).unwrap();
+    let selected = RefCell::new(Vec::new());
+    let mut app = Browser::with_state(
+        temp.path().to_owned(),
+        None,
+        Statistics::new(None),
+        |path, _, _, id| {
+            selected.borrow_mut().push((path.to_owned(), id));
+            Err("simulated open failure".into())
+        },
+    );
+    let config = app.services_config_mut();
+    config.set_sync("https://example.org".into(), Service::BookOrbit, false);
+    config.sync_auth = Some(("reader".into(), "fixture".into()));
+    config.set_automatic_sync(true).unwrap();
+    app.layout_shelf(&frame, 100);
+    while app.advance() {}
+    for key in [Select, Back, Select, Down] {
+        app.command(key, &frame);
+        assert!(selected.borrow().is_empty());
+    }
+    app.command(Select, &frame);
+    assert_eq!(
+        *selected.borrow(),
+        [(original, Some(Publication::open(EPUB).unwrap().book_id()))]
+    );
+}

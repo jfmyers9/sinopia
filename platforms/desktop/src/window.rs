@@ -716,6 +716,8 @@ pub enum Shortcut {
     GoTo,
     #[cfg(target_os = "macos")]
     ReaderFolder(PathBuf),
+    #[cfg(all(target_os = "macos", feature = "networking"))]
+    PendingFile(PathBuf),
     Grid,
     List,
     Continue,

@@ -55,6 +55,7 @@ pub struct HostContext {
 /// Side effect returned by `ServicesPanel` for the host to apply.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Effect {
+    PendingSync,
     None,
     Redraw,
     Closed,
@@ -316,6 +317,7 @@ pub struct ServicesPanel {
     catalog: Option<CatalogSession>,
     active_sync_title: Option<String>,
     sync_status: Option<&'static str>,
+    pending_count: usize,
     screen: Screen,
     worker: Option<InFlight>,
 }
@@ -330,6 +332,7 @@ impl ServicesPanel {
             catalog: None,
             active_sync_title: None,
             sync_status: None,
+            pending_count: 0,
             screen: Screen::OpdsSettings { focus: 0 },
             worker: None,
         };
@@ -348,12 +351,17 @@ impl ServicesPanel {
             catalog: None,
             active_sync_title: None,
             sync_status: None,
+            pending_count: 0,
             screen: Screen::SyncSettings {
                 focus: 0,
                 after: PendingTarget::None,
             },
             worker: None,
         }
+    }
+
+    pub(crate) fn set_pending_count(&mut self, count: usize) {
+        self.pending_count = count;
     }
 
     pub fn set_sync_status(&mut self, message: &'static str) {
@@ -1528,14 +1536,22 @@ impl ServicesPanel {
             ];
         }
         // Keep every settings action directly tappable on a single page.
+        let pending =
+            self.pending_count > 0 && config.automatic_sync() && self.context.active_book.is_none();
+        let remember =
+            (!config.sync_remembered || config.sync_from_legacy) && config.settings_dir().is_some();
         if matches!(self.screen, Screen::SyncServerSettings { .. }) {
-            return vec![
+            let mut rows = vec![
                 SyncSettingsAction::EditServer,
                 SyncSettingsAction::ToggleMode,
                 SyncSettingsAction::BookOrbitPreset,
                 SyncSettingsAction::ForgetServer,
-                SyncSettingsAction::BackOrClose,
             ];
+            if pending && remember {
+                rows.push(SyncSettingsAction::RememberServer);
+            }
+            rows.push(SyncSettingsAction::BackOrClose);
+            return rows;
         }
         let mut actions = Vec::new();
         if let Some(book) = &self.context.active_book {
@@ -1544,6 +1560,9 @@ impl ServicesPanel {
             actions.push(SyncSettingsAction::PickBook);
         }
         if config.sync_auth.is_some() {
+            if pending {
+                actions.push(SyncSettingsAction::Pending);
+            }
             actions.push(SyncSettingsAction::Automatic);
             if config.login_remembered() {
                 actions.push(SyncSettingsAction::ForgetLogin);
@@ -1554,7 +1573,7 @@ impl ServicesPanel {
         } else {
             actions.push(SyncSettingsAction::SignInSync);
         }
-        if (!config.sync_remembered || config.sync_from_legacy) && config.settings_dir().is_some() {
+        if !pending && remember {
             actions.push(SyncSettingsAction::RememberServer);
         }
         actions.push(SyncSettingsAction::ServerSettings);
@@ -1585,6 +1604,7 @@ impl ServicesPanel {
             return Effect::None;
         };
         match action {
+            SyncSettingsAction::Pending => Effect::PendingSync,
             SyncSettingsAction::SyncBook(book) => {
                 self.start_sync_flow(book, config);
                 Effect::Redraw
@@ -2424,6 +2444,9 @@ impl ServicesPanel {
                         SyncSettingsAction::SyncBook(book) => {
                             truncate_line(&format!("Review · {}", book.title), 24)
                         }
+                        SyncSettingsAction::Pending => {
+                            format!("Pending sync ({})…", self.pending_count)
+                        }
                         SyncSettingsAction::PickBook => "Review EPUB sync…".into(),
                         SyncSettingsAction::SignInSync => "KOReader · Sign in".into(),
                         SyncSettingsAction::SignOutSync if config.login_remembered() => {
@@ -2787,6 +2810,7 @@ enum OpdsSettingsAction {
 
 #[derive(Clone)]
 enum SyncSettingsAction {
+    Pending,
     SyncBook(SyncCandidate),
     PickBook,
     SignInSync,

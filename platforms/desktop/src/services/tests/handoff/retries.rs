@@ -92,90 +92,152 @@ impl Fixture {
     }
 }
 
+fn check_retry(service: Service, check: impl FnOnce(Fixture, BookId)) {
+    let prefix = if service == Service::BookOrbit {
+        "/api/v1/koreader"
+    } else {
+        ""
+    };
+    let digest = Document::fingerprint(Cursor::new(EPUB))
+        .unwrap()
+        .digest()
+        .to_string();
+    let mut sent = Vec::new();
+    let (_, seen) = with_mock_server(
+        move |method, route, _, body| {
+            if route == format!("{prefix}/users/auth") {
+                return http_reply("200 OK", "", br#"{"authorized":"OK"}"#);
+            }
+            if method == "GET" {
+                assert_eq!(route, format!("{prefix}/syncs/progress/{digest}"));
+                return http_reply("200 OK", "", if sent.is_empty() { b"{}" } else { &sent });
+            }
+            assert_eq!(route, format!("{prefix}/syncs/progress"));
+            assert!(sent.is_empty(), "duplicate send");
+            assert_eq!(
+                std::str::from_utf8(body).unwrap().contains("\"timestamp\""),
+                service == Service::BookOrbit
+            );
+            sent = body.to_vec();
+            http_reply(
+                "200 OK",
+                "",
+                format!(r#"{{"document":"{digest}","timestamp":101}}"#).as_bytes(),
+            )
+        },
+        |origin| {
+            let mut f = Fixture::new(origin, service);
+            let outside = BookId::for_text("Outside library");
+            f.ledger
+                .remember(Edit {
+                    book: outside,
+                    at: OTHER,
+                    edition: Edition::read(&f.path).unwrap(),
+                })
+                .unwrap();
+            f.handoff.resume(&f.config, Some(&f.dirs));
+            check(f, outside);
+        },
+    );
+    assert_eq!(seen.iter().filter(|(m, _)| m == "PUT").count(), 1);
+}
+
 #[test]
 fn both_protocols_retry_only_matching_pending_edits_and_preserve_missing_books() {
     for service in [Service::KoSync, Service::BookOrbit] {
-        let prefix = if service == Service::BookOrbit {
-            "/api/v1/koreader"
-        } else {
-            ""
-        };
-        let digest = Document::fingerprint(Cursor::new(EPUB))
-            .unwrap()
-            .digest()
-            .to_string();
-        let mut sent = Vec::new();
-        let (_, seen) = with_mock_server(
-            move |method, route, _, body| {
-                if route == format!("{prefix}/users/auth") {
-                    return http_reply("200 OK", "", br#"{"authorized":"OK"}"#);
-                }
-                if method == "GET" {
-                    assert_eq!(route, format!("{prefix}/syncs/progress/{digest}"));
-                    return http_reply("200 OK", "", if sent.is_empty() { b"{}" } else { &sent });
-                }
-                assert_eq!(route, format!("{prefix}/syncs/progress"));
-                assert!(sent.is_empty(), "duplicate send");
-                assert_eq!(
-                    std::str::from_utf8(body).unwrap().contains("\"timestamp\""),
-                    service == Service::BookOrbit
-                );
-                sent = body.to_vec();
-                http_reply(
-                    "200 OK",
-                    "",
-                    format!(r#"{{"document":"{digest}","timestamp":101}}"#).as_bytes(),
+        check_retry(service, |mut f, outside| {
+            let missing = f.handoff.pending_edit(outside).unwrap();
+            let id = f.token.book;
+            let sibling = f.path.with_file_name("A-repacked.epub");
+            fs::write(&sibling, b"wrong file").unwrap();
+            f.handoff
+                .retry_pending(
+                    &f.config,
+                    Some(&f.dirs),
+                    vec![missing, f.token.clone()],
+                    vec![(id, sibling), (id, f.path.clone())],
                 )
-            },
-            |origin| {
-                let mut f = Fixture::new(origin, service);
-                let outside = BookId::for_text("Outside library");
-                f.ledger
-                    .remember(Edit {
-                        book: outside,
-                        at: OTHER,
-                        edition: Edition::read(&f.path).unwrap(),
-                    })
-                    .unwrap();
-                f.handoff.resume(&f.config, Some(&f.dirs));
-                let missing = f.handoff.pending_edit(outside).unwrap();
-                let id = f.token.book;
-                let sibling = f.path.with_file_name("A-repacked.epub");
-                fs::write(&sibling, b"wrong file").unwrap();
+                .unwrap();
+            assert!(f.handoff.retrying_pending());
+            assert!(
                 f.handoff
-                    .retry_pending(
-                        &f.config,
-                        Some(&f.dirs),
-                        vec![missing, f.token.clone()],
-                        vec![(id, sibling), (id, f.path.clone())],
-                    )
-                    .unwrap();
-                assert!(f.handoff.retrying_pending());
-                assert!(
-                    f.handoff
-                        .forget_pending(&f.config, Some(&f.dirs), &f.token)
-                        .is_err()
-                );
-                f.settle();
-                assert_eq!(
-                    f.handoff.retry_status().as_deref(),
-                    Some("1 synced · 1 pending")
-                );
-                assert_eq!(
-                    f.handoff.retry_reason(outside),
-                    Some("Locate original EPUB")
-                );
-                assert_eq!(f.handoff.pending_books(), &[outside]);
-                assert_eq!(f.dirs.open_store().load(id).unwrap(), Some(AT));
-                assert!(
-                    f.handoff
-                        .retry_pending(&f.config, Some(&f.dirs), vec![f.token], vec![])
-                        .is_err()
-                );
-            },
-        );
-        assert_eq!(seen.iter().filter(|(m, _)| m == "PUT").count(), 1);
+                    .forget_pending(&f.config, Some(&f.dirs), &f.token)
+                    .is_err()
+            );
+            f.settle();
+            assert_eq!(
+                f.handoff.retry_status().as_deref(),
+                Some("1 synced · 1 pending")
+            );
+            assert_eq!(
+                f.handoff.retry_reason(outside),
+                Some("Locate original EPUB")
+            );
+            assert_eq!(f.handoff.pending_books(), &[outside]);
+            assert_eq!(f.dirs.open_store().load(id).unwrap(), Some(AT));
+            assert!(
+                f.handoff
+                    .retry_pending(&f.config, Some(&f.dirs), vec![f.token], vec![])
+                    .is_err()
+            );
+        });
     }
+}
+
+#[test]
+fn bookorbit_pending_menu_retries_without_opening_and_confirms_forget() {
+    check_retry(Service::BookOrbit, |f, outside| {
+        let frame = Frame::new(640, 800, 512000).unwrap();
+        let mut app = Browser::with_state(
+            f.path.parent().unwrap().to_owned(),
+            None,
+            Statistics::new(None),
+            |_, _, _, _| panic!("retry must not open a book"),
+        );
+        f.dirs.open_store().save(outside, OTHER).unwrap();
+        app.inherit_services(None, f.config, f.handoff, Some(f.dirs.clone()));
+        app.layout_shelf(&frame, 100);
+        while app.advance() {}
+        settle(&mut app, &frame);
+        app.shortcut(Shortcut::Sync, &frame);
+        #[cfg(target_os = "macos")]
+        assert!(
+            app.accessible_page(&frame)
+                .items
+                .iter()
+                .any(|i| i.contains("Pending sync (2)"))
+        );
+        app.command(Down, &frame);
+        app.command(Select, &frame);
+        assert!(!app.handoff().unwrap().pending());
+        app.command(Select, &frame);
+        assert!(app.handoff().unwrap().retrying_pending());
+        settle(&mut app, &frame);
+        assert_eq!(
+            app.handoff().unwrap().retry_status().as_deref(),
+            Some("1 synced · 1 pending")
+        );
+        assert_eq!(app.handoff().unwrap().pending_books(), &[outside]);
+        app.command(Select, &frame);
+        #[cfg(target_os = "macos")]
+        {
+            app.shortcut(Shortcut::PendingFile(f.path.clone()), &frame);
+            settle(&mut app, &frame);
+            assert_eq!(app.handoff().unwrap().pending_books(), &[outside]);
+            app.command(Select, &frame);
+        }
+        for key in [Down, Select, Select] {
+            app.command(key, &frame);
+        }
+        assert_eq!(app.handoff().unwrap().pending_books(), &[outside]);
+        for key in [Down, Select, Down, Select] {
+            app.command(key, &frame);
+        }
+        assert!(f.ledger.read().unwrap().is_empty());
+        assert!(app.current_book().is_none());
+        assert_eq!(f.dirs.open_store().load(outside).unwrap(), Some(OTHER));
+        assert_eq!(f.dirs.open_store().load(f.token.book).unwrap(), Some(AT));
+    });
 }
 
 #[test]
@@ -287,4 +349,36 @@ fn stale_save_copy_or_edit_requires_review_before_network_access() {
             .is_err()
     );
     assert_eq!(f.ledger.read().unwrap()[0].at, OTHER);
+}
+
+#[test]
+fn failed_login_stops_the_batch_and_keeps_every_save_pending() {
+    let (_, seen) = with_mock_server(
+        |_, _, _, _| http_reply("401 Unauthorized", "", b"{}"),
+        |origin| {
+            let mut f = Fixture::new(origin, Service::BookOrbit);
+            let other = BookId::for_text("Second book");
+            f.ledger
+                .remember(Edit {
+                    book: other,
+                    at: OTHER,
+                    edition: Edition::read(&f.path).unwrap(),
+                })
+                .unwrap();
+            f.handoff.resume(&f.config, Some(&f.dirs));
+            let second = f.handoff.pending_edit(other).unwrap();
+            f.handoff
+                .retry_pending(
+                    &f.config,
+                    Some(&f.dirs),
+                    vec![f.token.clone(), second],
+                    vec![(f.token.book, f.path.clone())],
+                )
+                .unwrap();
+            f.settle();
+            assert_eq!(f.handoff.retry_reason(other), Some("Sign in again"));
+            assert_eq!(f.ledger.read().unwrap().len(), 2);
+        },
+    );
+    assert_eq!(seen, [("GET".into(), "/api/v1/koreader/users/auth".into())]);
 }

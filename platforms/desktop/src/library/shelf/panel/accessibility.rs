@@ -84,7 +84,7 @@ impl Shelf {
         let Some(panel) = self.panel else {
             return Page::default();
         };
-        let mut page = Page::overlay("library-panel", panel.title());
+        let mut page = Page::overlay("library-panel", self.panel_title(panel));
         // Equal titles must not authorize a new selection after a refresh.
         if let Some(book) = cat.selected() {
             page.books.push((book.locations[0].clone(), book.id));

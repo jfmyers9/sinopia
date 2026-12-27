@@ -67,13 +67,16 @@ impl Exchange {
         if matches!(self.page, Page::Pending(_)) {
             return true;
         }
-        self.titles || matches!(self.page, Page::Decisions(_))
+        self.copies.is_some() || self.titles || matches!(self.page, Page::Decisions(_))
     }
 
     pub(in crate::library::shelf) fn rows(&self) -> Vec<(String, Action)> {
         use Action::*;
         if self.busy() {
             return vec![];
+        }
+        if let Some(picker) = &self.copies {
+            return picker.rows();
         }
         let mut rows = vec![];
         let mut add = |name: &str, a| rows.push((name.to_owned(), a));
@@ -205,11 +208,7 @@ impl Exchange {
             #[cfg(feature = "networking")]
             Page::Sync(..) => add("Open KOReader review…", ReviewSync),
             #[cfg(feature = "networking")]
-            Page::Pending(items) => {
-                for (index, item) in items.iter().enumerate() {
-                    add(&item.label, Reopen(index));
-                }
-            }
+            Page::Pending(panel) => return panel.rows(),
             Page::History(p) if p.added + p.updated != 0 => {
                 add("Import reviewed statistics", ApplyStatistics)
             }
@@ -222,6 +221,9 @@ impl Exchange {
     }
 
     pub(super) fn lines(&self, cat: &Catalog, focus: usize) -> [String; 4] {
+        if let Some(picker) = &self.copies {
+            return picker.lines(focus);
+        }
         let title = cat
             .selected()
             .map_or("No book selected", |b| b.title.as_str());
@@ -354,12 +356,7 @@ impl Exchange {
                 ]
             }
             #[cfg(feature = "networking")]
-            Page::Pending(items) => [
-                "KOReader · Pending sync".into(),
-                format!("{} saved locally", items.len()),
-                "Open a book to check its progress.".into(),
-                "Close to send if positions agree.".into(),
-            ],
+            Page::Pending(panel) => panel.lines(focus),
             Page::History(p) => history(p, false),
             Page::Done(lines) => lines.clone(),
             _ => Default::default(),
@@ -387,7 +384,7 @@ impl Exchange {
                 },
             )),
             #[cfg(feature = "networking")]
-            Page::Sync(a, b, msg) => Some((a, b, "Last confirmed", *msg)),
+            Page::Sync(a, b, msg, _) => Some((a, b, "Last confirmed", *msg)),
             _ => None,
         }?;
         let show_offset = a.at != b.at && a.label == b.label;

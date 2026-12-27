@@ -268,6 +268,13 @@ impl Handoff {
         self.queue.reload();
         if let Some(reason) = reason {
             report.failures.push((token.book, reason));
+            // Every item uses the same server and credentials. Stop after
+            // authentication fails or the connection retry is exhausted.
+            if matches!(result, Err(Failure::Credentials | Failure::Offline)) {
+                report
+                    .failures
+                    .extend(batch.edits.by_ref().map(|edit| (edit.book, reason)));
+            }
         } else {
             report.sent += 1;
         }

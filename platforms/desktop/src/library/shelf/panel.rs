@@ -60,13 +60,7 @@ impl Panel {
             Panel::Devices => exchange
                 .rows()
                 .into_iter()
-                .map(|(name, a)| {
-                    #[cfg(feature = "networking")]
-                    if a == exchange::Action::ReviewSync {
-                        return (name, Choice::Sync);
-                    }
-                    (name, Choice::Exchange(a))
-                })
+                .map(|(name, a)| (name, Choice::Exchange(a)))
                 .collect(),
             Panel::Details => {
                 let Some(b) = cat.selected() else {
@@ -350,7 +344,7 @@ impl Shelf {
         let bottom = c.h - top;
         c.text(
             Rect(x, top, width - 75, 36),
-            panel.title(),
+            self.panel_title(panel),
             if width < 365 { 21 } else { 26 },
             Face::Serif,
             c.ink,
@@ -517,6 +511,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<sinopia_core::BookId>) -> Result<Op
     Browser<'a, F>
 {
     pub(super) fn panel_back(&mut self) -> Change {
+        #[cfg(feature = "networking")]
+        if self.stop_pending() {
+            return Change::Redraw;
+        }
         if self.shelf.exchange.back() {
             self.shelf.focus = 0;
             return Change::Redraw;

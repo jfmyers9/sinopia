@@ -513,6 +513,8 @@ impl App<'_> {
                         "details" => Shortcut::Details,
                         "collections" => Shortcut::Collections,
                         "devices" => Shortcut::Devices,
+                        #[cfg(feature = "networking")]
+                        "pending-epub" => Shortcut::PendingFile(PathBuf::from(value)),
                         "reader-folder" => Shortcut::ReaderFolder(PathBuf::from(value)),
                         "continue" => Shortcut::Continue,
                         "retry" | "rescan" => Shortcut::Rescan,
