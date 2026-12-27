@@ -2,7 +2,7 @@ use super::*;
 
 const SAMPLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/northern-reach.epub"
+    "/../../examples/northern-reach.epub"
 );
 
 fn tap(reader: &TextReader<'_>, label: &str) -> Gesture {
@@ -86,7 +86,17 @@ fn map_note_history_and_two_headings_preserve_reading_state() {
     );
 
     let link = tap(view.screen.reader(), "tide table");
-    assert_eq!(view.touch(link, &frame), Change::Redraw);
+    assert_eq!(view.touch(link, &frame), Change::Opened);
+    view.draw(&mut frame);
+    assert_eq!(view.reader_tools().title, Some("Footnote"));
+    assert_eq!(view.screen.anchor(), origin);
+    assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+    assert_eq!(view.screen.anchor(), origin);
+    assert!(view.store.as_ref().unwrap().0.is_empty());
+    assert_eq!(view.events.log.last().unwrap().cause, Cause::Shown);
+    assert_eq!(view.touch(link, &frame), Change::Opened);
+    view.draw(&mut frame);
+    assert_eq!(view.command(Command::Select, &frame), Change::Closed);
     assert_eq!(view.screen.anchor(), note);
     view.shortcut(
         Shortcut::Reader(ReaderAction::History(Input::Previous)),

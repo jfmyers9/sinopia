@@ -5,6 +5,8 @@
 
 pub mod app;
 pub mod history;
+#[cfg(feature = "references")]
+pub mod notes;
 
 #[cfg(feature = "opds")]
 pub mod opds;

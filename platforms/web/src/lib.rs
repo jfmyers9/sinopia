@@ -1,6 +1,7 @@
 //! Browser bridge. Both fonts live in the module, the text belongs to the
 //! reader, and each returned pixel buffer is a snapshot safe across WASM calls.
 mod dictionary;
+mod notes;
 mod statistics;
 mod sync;
 
@@ -92,6 +93,7 @@ pub struct Reader {
     frame: Frame,
     session: Session,
     effects: Effects,
+    links: Option<(usize, Vec<sinopia_core::Reference>)>,
 }
 
 impl Reader {
@@ -133,6 +135,7 @@ impl Reader {
             frame,
             session: Session::default(),
             effects: Effects::default(),
+            links: None,
         })
     }
 
@@ -215,7 +218,7 @@ impl Reader {
 
     /// Resolve the release without moving or recording a turn. The host
     /// retains the furthest sample to reject a drag back to the start.
-    pub fn page_action(&self, points: &[u16], elapsed_ms: u32) -> Option<String> {
+    fn gesture(&self, points: &[u16], elapsed_ms: u32) -> Option<Gesture> {
         let &[x, y, far_x, far_y, end_x, end_y] = points else {
             return None;
         };
@@ -232,6 +235,11 @@ impl Reader {
         if !matches!(gesture, Gesture::Swipe(_)) && classify((far_x, far_y))? != gesture {
             return None;
         }
+        Some(gesture)
+    }
+
+    pub fn page_action(&self, points: &[u16], elapsed_ms: u32) -> Option<String> {
+        let gesture = self.gesture(points, elapsed_ms)?;
         Some(
             match touch::page(&self.frame, gesture)? {
                 PageAction::Turn(Input::Previous) => "previous",
@@ -407,6 +415,7 @@ impl Reader {
 pub struct EpubBook {
     book: Rc<Publication<'static>>,
     archive: Rc<MemoryReader>,
+    history: sinopia_reader::history::History,
 }
 
 #[wasm_bindgen]
@@ -432,7 +441,11 @@ impl EpubBook {
             Some(cache) => publication.with_cache(cache),
             None => publication,
         });
-        Ok(Self { book, archive })
+        Ok(Self {
+            book,
+            archive,
+            history: Default::default(),
+        })
     }
 
     #[wasm_bindgen(getter)]

@@ -781,7 +781,7 @@ test('browser cancels stale restore and chapter work, paints before saving and t
   t.mock.method(globalThis, 'clearTimeout', fn => timers.delete(fn));
   t.mock.method(performance, 'now', () => 0);
   const index = t.mock.method(Reader.prototype, 'index_more');
-  const render = t.mock.method(Reader.prototype, 'render');
+  const render = t.mock.method(Reader.prototype, 'render_links');
   function pending(delay = 0) {
     return [...timers].find(([, ms]) => ms === delay)?.[0];
   }

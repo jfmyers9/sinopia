@@ -191,3 +191,75 @@ fn generated_list_markers_are_outside_the_link_range() {
     );
     assert_eq!(&section.text()[image.start..image.end], "Map");
 }
+
+#[test]
+fn empty_note_does_not_borrow_the_next_paragraph() {
+    let data = fixture(
+        "<p><a epub:type='noteref' href='#empty'>1</a></p><aside id='empty'></aside><p>Unrelated</p>",
+        PNG,
+        false,
+    );
+    let book = Publication::open(&data[..]).unwrap();
+    let refs = book.references(0).unwrap();
+    assert!(book.preview_reference(&refs[0], 512).is_err());
+}
+
+#[test]
+fn preview_stops_at_note_boundary_and_validates_the_whole_document() {
+    let data=fixture("<p>before<a role='doc-noteref' href='#n'>1</a>
+        <a href='#nested'>ordinary</a><a href='#bad'>broken</a></p>
+        <aside epub:type='footnote' id='n'><p>One 🌊</p><p>Two <a href='#nested'>next</a></p></aside>
+        <p>Not part of the note</p><p id='nested'>Other</p><p id='bad'>X</p><p id='bad'>Y</p>",PNG,false);
+    let book = Publication::open(&data[..]).unwrap();
+    let refs = book.references(0).unwrap();
+    let preview = book.preview_reference(&refs[0], 512).unwrap();
+    assert!(preview.footnote && !preview.truncated);
+    assert!(preview.text.starts_with("One 🌊") && preview.text.ends_with("Two next"));
+    assert_eq!(
+        preview.target,
+        Some(book.follow_reference(0, &refs[0]).unwrap())
+    );
+    assert_eq!(
+        book.preview_reference(&preview.links[0], 512).unwrap().text,
+        "Other"
+    );
+    let short = book.preview_reference(&refs[0], 6).unwrap();
+    assert!(short.truncated);
+    assert_eq!(short.text, "One");
+    assert!(book.preview_reference(&refs[2], 512).is_err());
+}
+
+#[test]
+fn supplemental_endnotes_are_preview_only_and_reject_encryption() {
+    let xml=b"<html><body><p>Text<a href='../Notes%20here.xhtml#n1' epub:type='noteref'>1</a></p></body></html>";
+    let package = core::str::from_utf8(PACKAGE)
+        .unwrap()
+        .replace("idref='b'", "idref='b' linear='no'");
+    for encrypted in [false, true] {
+        let mut files = alloc::vec![
+            ("META-INF/container.xml", CONTAINER),
+            ("OPS/book.opf", package.as_bytes()),
+            ("OPS/Text/ch.xhtml", &xml[..]),
+            ("OPS/Notes here.xhtml", NOTES)
+        ];
+        if encrypted {
+            files.push((
+                "META-INF/encryption.xml",
+                b"<encryption><CipherReference URI='OPS/Notes%20here.xhtml'/></encryption>",
+            ));
+        }
+        let data = archive(&files);
+        let book = Publication::open(&data[..]).unwrap();
+        assert_eq!(book.spine().len(), 1);
+        let note = book.references(0).unwrap().pop().unwrap();
+        assert!(book.follow_reference(0, &note).is_err());
+        let preview = book.preview_reference(&note, 256);
+        if encrypted {
+            assert!(matches!(preview, Err(EpubError::Encrypted)));
+        } else {
+            let preview = preview.unwrap();
+            assert_eq!(preview.target, None);
+            assert_eq!(preview.text, "Footnote Back");
+        }
+    }
+}

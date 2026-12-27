@@ -13,6 +13,17 @@ with a swipe, a tap on either side, or the arrow keys. Press **Home** to see the
 Tap the totals to explore **Week**, **Month** and **Books**.
 Tap the jacket or **Continue reading** to resume.
 
+To try footnotes on a separate virtual card, run
+
+```sh
+cargo run --locked -p sinopia --example simulator -- --device x4-daily --root target/notes-card --book examples/northern-reach.epub
+```
+
+Open **Library → Northern Reach** and tap the underlined **tide table**.
+Choose **Close** to keep your place. Open the note again and choose
+**Go to**, then tap page center → **Jump back**. For small markers, use
+page center → **Notes & links** to pick a link by name.
+
 To try **Contents**, tap the page center, choose **Contents** and tap *The Green Buoy*. Close and reopen the simulator to check the
 passage. From a page, **Enter → Enter** opens Contents with the
 current chapter highlighted. Choose with **↑ / ↓** and **Enter**, or

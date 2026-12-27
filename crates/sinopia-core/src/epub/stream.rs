@@ -15,6 +15,8 @@ struct Decoder {
     block: Box<[u8]>,
     xml: Fragments,
     flow: Flow,
+    #[cfg(feature = "references")]
+    link: bool,
 }
 
 pub(crate) struct Window {
@@ -31,6 +33,8 @@ impl Window {
                 index,
                 title: title.into(),
                 output: Output::default(),
+                #[cfg(feature = "references")]
+                links: Some(alloc::vec::Vec::new()),
             }),
             base: 0,
             more_cached: false,
@@ -39,6 +43,8 @@ impl Window {
                 block: vec![0; BLOCK].into_boxed_slice(),
                 xml: Fragments::default(),
                 flow: Flow::default(),
+                #[cfg(feature = "references")]
+                link: false,
             })),
         }
     }
@@ -67,6 +73,26 @@ impl Window {
     }
     pub fn done(&self) -> bool {
         self.decoder.is_none() && !self.more_cached
+    }
+
+    /// Clip candidate anchors to this page during the normal layout pass.
+    /// Cached text without hints can still resolve a deliberate tap.
+    #[cfg(feature = "references")]
+    pub fn links(
+        &self,
+        page: core::ops::Range<usize>,
+    ) -> Option<alloc::vec::Vec<core::ops::Range<usize>>> {
+        let links = self.section.links.as_ref()?;
+        let mut visible = alloc::vec::Vec::new();
+        for range in links {
+            let start = range.start.max(page.start);
+            let end = range.end.min(page.end);
+            if start < end {
+                visible.try_reserve(1).ok()?;
+                visible.push(start - page.start..end - page.start);
+            }
+        }
+        Some(visible)
     }
 
     pub fn spans(&self) -> &[super::xhtml::StyleSpan] {
@@ -108,9 +134,8 @@ impl Window {
     }
 
     fn discard(&mut self, keep: usize) {
-        let out = &mut Rc::get_mut(&mut self.section)
-            .expect("live windows are private")
-            .output;
+        let section = Rc::get_mut(&mut self.section).expect("live windows are private");
+        let out = &mut section.output;
         let n = out
             .text
             .ceil_char_boundary(keep.saturating_sub(self.base).min(out.text.len()));
@@ -118,6 +143,10 @@ impl Window {
             return;
         }
         out.text.drain(..n);
+        #[cfg(feature = "references")]
+        if let Some(links) = &mut section.links {
+            links.retain(|range| range.end > self.base + n);
+        }
         out.spans.retain_mut(|span| {
             if span.range.end <= n {
                 return false;
@@ -153,8 +182,47 @@ impl Window {
         let before = out.text.len();
         loop {
             let (n, done) = d.input.read_blocks(read, &mut d.block, single)?;
-            d.xml
-                .feed(&d.block[..n], done, |event| d.flow.event(out, event))?;
+            d.xml.feed(&d.block[..n], done, |event| {
+                #[cfg(feature = "references")]
+                let start = self.base + out.text.len();
+                #[cfg(feature = "references")]
+                match &event {
+                    super::xml::Event::Open(t) if t.name == "a" && d.flow.visible() => {
+                        d.link = t.attr("hidden").is_none()
+                            && t.attr("aria-hidden") != Some("true")
+                            && t.attr("href").map(str::trim).is_some_and(|href| {
+                                let path = href.split('#').next().unwrap_or("");
+                                !href.is_empty()
+                                    && href.len() <= 2048
+                                    && !path.starts_with('/')
+                                    && !path.contains([':', '?', '\\'])
+                                    && !href.chars().any(char::is_control)
+                            })
+                    }
+                    super::xml::Event::Close("a") if d.flow.visible() => d.link = false,
+                    _ => {}
+                }
+                d.flow.event(out, event)?;
+                #[cfg(feature = "references")]
+                if d.link
+                    && let Some(links) = &mut section.links
+                {
+                    let end = self.base + out.text.len();
+                    if end > start {
+                        if let Some(last) = links.last_mut().filter(|l| l.end == start) {
+                            last.end = end;
+                        } else if links.len() < 512 && links.try_reserve(1).is_ok() {
+                            let first = out.text[start - self.base..].trim_start();
+                            if !first.is_empty() {
+                                links.push(end - first.len()..end);
+                            }
+                        } else {
+                            section.links = None;
+                        }
+                    }
+                }
+                Ok(())
+            })?;
             if let Some(title) = d.flow.label()
                 && section.title != title
             {

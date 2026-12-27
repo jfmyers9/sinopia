@@ -391,6 +391,15 @@ pad below the screen once to open Home, or twice quickly to turn on the
 frontlight from the current screen.
 [Try the same controls on your desktop](../../docs/simulator.md#try-the-x4-pro-daily-firmware-controls).
 
+**Notes and links.** Tap a footnote marker or an internal link directly,
+even near the edge of the page. For small markers, open the chapter panel
+and choose **Notes & links** when available. Hold Next to select and
+hold Previous to go back. Hold both page keys to browse links inside
+a note. Dismissing a preview preserves the passage.
+An explicit jump saves the new position after the panel accepts it.
+Use **Jump back** in the chapter panel to return to an earlier passage.
+The return history belongs to this open book and resets on cold wake.
+
 **Saved passages.** Tap page center → **Bookmarks**. Choose **Bookmark
 page** or **Highlight text**. Tap the first and last words on the page.
 Use the arrows beside **Start** and **End** to move either boundary by a
@@ -923,9 +932,11 @@ including refresh, and framebuffer CRC-32. An `EDGE` must cause no flash.
 
 Hold Up and Down together while reading, then release both. Tap Middle
 for **Statistics**, or press Down once and tap Middle for **Dictionary**.
-Down twice from the first row selects **Back**. Hold Middle anywhere in
-the tools to return to the same passage, including during dictionary
-validation.
+For card books with references, press Down twice for **Notes & links**.
+Use Up and Down in the list or longer notes. Tap Middle to select a link,
+or hold Middle to dismiss. After a jump, **Return to passage** appears
+in the tools menu. **Back** remains the last row. Hold Middle to close
+tools, including during dictionary validation.
 
 In **Statistics**, Down shows the current session's turns and active
 time alongside the average session time for this book. Up returns to

@@ -8,6 +8,8 @@ extern crate std;
 #[cfg(feature = "filesystem")]
 pub mod filesystem;
 #[cfg(feature = "filesystem")]
+mod notes;
+#[cfg(feature = "filesystem")]
 mod passages;
 #[cfg(feature = "filesystem")]
 mod tools;
@@ -164,13 +166,19 @@ impl<H: Host> Context<'_, H> {
             return Ok(());
         }
         #[cfg(feature = "filesystem")]
-        if let Some(library) = &self.library
-            && let Some(active) = &library.tools.active
-            && active.tools.draw(screen.reader(), frame, font)?
+        if let Some(library) = &mut self.library
+            && let Some(active) = &mut library.tools.active
+            && (active.notes.draw(screen, frame, font)?
+                || active.tools.draw(screen.reader(), frame, font)?)
         {
             return Ok(());
         }
-        screen.render(frame, font)
+        screen.render(frame, font)?;
+        #[cfg(feature = "filesystem")]
+        if self.library.is_some() && !screen.menu_open() {
+            screen.reader().underline_links(frame);
+        }
+        Ok(())
     }
 }
 

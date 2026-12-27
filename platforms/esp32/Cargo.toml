@@ -9,7 +9,7 @@ license.workspace = true
 workspace = true
 
 [features]
-sdcard = ["sinopia-storage/filesystem", "dep:sinopia-device", "dep:zune-jpeg", "dep:png", "dep:qrcodegen-no-heap"]
+sdcard = ["sinopia-reader/references", "sinopia-storage/filesystem", "dep:sinopia-device", "dep:zune-jpeg", "dep:png", "dep:qrcodegen-no-heap"]
 catalog = ["sdcard", "sinopia-reader/opds"]
 
 [dependencies]

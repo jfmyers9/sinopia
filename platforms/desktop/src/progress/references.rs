@@ -6,7 +6,9 @@ use sinopia_core::{
     controls::{Change, ReaderScreen},
     toc::TocOverlay,
 };
+use sinopia_reader::notes::{Action, Panel};
 use std::{
+    cell::RefCell,
     fmt::Display,
     path::PathBuf,
     sync::{
@@ -36,6 +38,7 @@ pub(super) struct Navigation {
     last_heading: Option<(ReadingPosition, usize)>,
     pub links_open: bool,
     pub image: Option<Illustration>,
+    pub note: Option<RefCell<Panel>>,
 }
 
 impl Drop for Navigation {
@@ -372,14 +375,13 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
                     });
                 }
                 self.tools.message = Some(IMAGE_ERROR);
-            } else if let Ok(position) = book.follow_reference(chapter, item) {
-                let previous = self.screen.anchor();
-                self.go_to_reference(position);
-                if self.screen.anchor() == position && position != previous {
-                    self.tools.message = Some("Previous location   ·   [ to return");
-                }
             } else {
-                self.tools.message = Some(UNAVAILABLE);
+                self.navigation.note = Some(RefCell::new(Panel::open(reader, item)));
+                return self.overlay_changed(if from_list {
+                    Change::Redraw
+                } else {
+                    Change::Opened
+                });
             }
         } else {
             self.tools.message = Some(UNAVAILABLE);
@@ -389,6 +391,22 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
         } else {
             Change::Redraw
         }
+    }
+
+    pub(super) fn note_action(&mut self, action: Action) -> Change {
+        match action {
+            Action::Stay => return Change::Redraw,
+            Action::Close => (),
+            Action::Jump(position) => {
+                let previous = self.screen.anchor();
+                self.go_to_reference(position);
+                if self.screen.anchor() == position && position != previous {
+                    self.tools.message = Some("Previous location   ·   [ to return");
+                }
+            }
+        }
+        self.navigation.note = None;
+        self.overlay_changed(Change::Closed)
     }
 
     pub(super) fn image_changed(&mut self, change: Change) -> Change {

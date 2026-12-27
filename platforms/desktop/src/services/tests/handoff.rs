@@ -369,7 +369,7 @@ fn late_checks_only_send_a_saved_turn_when_the_opening_agrees() {
 
 #[test]
 fn a_slow_upload_does_not_hide_or_drop_the_next_book_on_quit() {
-    const SECOND: &[u8] = include_bytes!("../../../tests/fixtures/northern-reach.epub");
+    const SECOND: &[u8] = include_bytes!("../../../../../examples/northern-reach.epub");
     let root = tempfile::tempdir().unwrap();
     let books = root.path().join("books");
     let progress = root.path().join("progress");

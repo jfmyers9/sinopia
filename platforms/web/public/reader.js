@@ -5,6 +5,7 @@ import { createShelf } from './shelf.mjs';
 import { createStatistics } from './statistics.mjs';
 import { createDictionary } from './dictionary.mjs';
 import { Preferences, layoutChoices, layoutFlags } from './preferences.mjs';
+import { createNotes } from './notes.mjs';
 import { createPositionReview } from './position.mjs';
 import { createSync } from './sync.mjs';
 import init, { EpubBook, Reader, library_matches, library_route } from './sinopia_web.js';
@@ -81,6 +82,18 @@ const sync = createSync({ ...passage, apply(next, byte) {
   passage.apply(next, byte);
 } });
 
+const notes = createNotes({ ...passage, apply(next, byte) {
+  // Publish the jump exactly once, before presenting resets the candidate's
+  // transient effects. A preview never enters this path.
+  const save = next.should_save_position;
+  sync.moved();
+  positions.forget();
+  preview = false;
+  statistics.event(next, next.event);
+  passage.apply(next, byte);
+  if (save) savePosition(byte);
+} });
+
 function visibility() {
   const visible = !away && !document.hidden && !tools.open && $('settings').hidden && !restoring;
   if (pendingOpen && visible) {
@@ -91,9 +104,14 @@ function visibility() {
   statistics.visible(visible);
 }
 
-const panels = { library, statistics, dictionary, 'import-position': positions, sync };
+const panels = { library, statistics, dictionary, notes, 'import-position': positions, sync };
 for (const key of Object.keys(panels)) $(key).onclick = () => openTool(key);
 $('sync-finish').onclick = () => openTool('sync', 'finish');
+function historyJump(forward) {
+  if (!restoring && source instanceof EpubBook && source.history_target(forward)) openTool('notes', forward);
+}
+$('jump-back').onclick = () => historyJump(false);
+$('jump-forward').onclick = () => historyJump(true);
 function openTool(key, held) {
   finishDialog();
   if (tools.open || $(key).disabled) return;
@@ -101,7 +119,7 @@ function openTool(key, held) {
   cancelContact();
   // Library gestures and shortcuts have no focusable opener. Settings
   // shortcuts disappear. Restore focus to a visible toolbar button instead.
-  if (key === 'library' || (!$('settings').hidden && key !== 'import-position' && key !== 'sync')) {
+  if (key === 'library' || (!$('settings').hidden && !['import-position', 'sync', 'notes'].includes(key))) {
     $(key).focus();
   }
   activeTool = key;
@@ -112,6 +130,7 @@ function openTool(key, held) {
   settings(false);
   if (key === 'dictionary') dictionary.show(reader.content, held);
   else if (key === 'sync') sync.show(held);
+  else if (key === 'notes') notes.show(held);
   else panels[key].show();
 }
 // Let the native dialog handle focus restoration for both Escape and the
@@ -132,7 +151,7 @@ function finishDialog() {
   }
   if (activeTool === 'dictionary') dictionary.close();
   if (activeTool === 'statistics') statistics.dismiss();
-  if (activeTool === 'import-position' || activeTool === 'sync') {
+  if (['import-position', 'sync', 'notes'].includes(activeTool)) {
     panels[activeTool].dismiss();
     $('type').focus();
   }
@@ -141,11 +160,17 @@ function finishDialog() {
   visibility();
 }
 tools.onclose = finishDialog;
+tools.onclick = event => {
+  if (activeTool !== 'notes' || event.target !== tools) return;
+  const r = tools.getBoundingClientRect();
+  if (event.clientX < r.left || event.clientX > r.right ||
+      event.clientY < r.top || event.clientY > r.bottom) tools.close();
+};
 document.addEventListener('visibilitychange', visibility);
 window.addEventListener('pagehide', () => {
   away = true;
   sync.signOut();
-  if (activeTool === 'sync') tools.close();
+  if (activeTool === 'sync' || activeTool === 'notes') tools.close();
   dictionary.dispose();
   if (activeTool === 'dictionary') tools.close();
   if (activeTool === 'library' && !$('shelf-panel').hidden) {
@@ -206,9 +231,10 @@ function readPosition(id, load) {
   return load({ getItem: name => name === key ? unsaved.get(key) : null });
 }
 
-function savePosition() {
+function savePosition(byte) {
+  const write = store => byte === undefined ? reader.save_progress(store) : reader.save_anchor(byte, store);
   const saved = withProgress(store => {
-    reader.save_progress(store);
+    write(store);
     return true;
   });
   unsaved.delete(progressKey(reader.book_id));
@@ -216,7 +242,7 @@ function savePosition() {
     storageWarned = false;
     return;
   }
-  reader.save_progress({ setItem: (key, value) => unsaved.set(key, value) });
+  write({ setItem: (key, value) => unsaved.set(key, value) });
   if (unsaved.size > 64) unsaved.delete(unsaved.keys().next().value);
 }
 
@@ -277,6 +303,8 @@ function paint() {
 function controls() {
   const page = reader.page;
   if (source instanceof EpubBook) {
+    $('jump-back').hidden = !source.history_target(false);
+    $('jump-forward').hidden = !source.history_target(true);
     const chapters = $('chapters');
     chapters.disabled = false;
     chapters.selectedIndex = reader.chapter;
@@ -300,7 +328,7 @@ function controls() {
 function draw() {
   cancelContact();
   $('frontispiece').style.visibility = reader.page === 1 ? 'visible' : 'hidden';
-  pixels = reader.render();
+  pixels = reader.render_links();
   paint();
   $('content').textContent = reader.content;
   $('status').hidden = true;
@@ -388,6 +416,10 @@ function layout(opening = false, expectedId) {
     showError(error.message);
     return false;
   }
+  if (activeTool === 'notes') {
+    tools.close();
+    finishDialog();
+  }
   if (prefs) applyPreferences(prefs);
   if (opening) {
     positions.forget();
@@ -433,7 +465,7 @@ function present(reflow) {
     if (!pendingOpen) statistics.event(reader, reader.event);
   }
   if (!reflow || reader.needs_refresh) draw();
-  importPosition.disabled = exportPosition.disabled = !(source instanceof EpubBook);
+  $('notes').disabled = importPosition.disabled = exportPosition.disabled = !(source instanceof EpubBook);
   sync.buttons();
   $('dictionary').disabled = $('statistics').disabled = false;
   visibility();
@@ -445,7 +477,8 @@ function updatePages(reflow = false) {
   present(reflow);
   if (restoring) {
     sync.buttons();
-    importPosition.disabled = exportPosition.disabled = true;
+    $('notes').disabled = importPosition.disabled = exportPosition.disabled = true;
+    $('jump-back').hidden = $('jump-forward').hidden = true;
     $('dictionary').disabled = $('statistics').disabled = true;
     visibility();
     pixels = undefined;
@@ -486,7 +519,8 @@ function openBook(book, filename, { title = '', file = null, sample = false, sel
     return false;
   }
   if (previous instanceof EpubBook) previous.free();
-  $('contents').hidden = !epub;
+  $('notes').hidden = $('contents').hidden = !epub;
+  $('jump-back').hidden = $('jump-forward').hidden = true;
   importPosition.hidden = exportPosition.hidden = !epub;
   progress.setAttribute('aria-label', epub ? 'Go to page in chapter' : 'Go to page');
   $('chapters').replaceChildren();
@@ -605,7 +639,12 @@ viewport.onpointerup = event => {
   const end = point(event, rect);
   if (!end) return;
   const points = new Uint16Array([...start, ...far, ...end]);
-  switch (reader.page_action(points, Math.max(0, event.timeStamp - time))) {
+  const elapsed = Math.max(0, event.timeStamp - time);
+  if (source instanceof EpubBook) {
+    const note = reader.note_at(points, elapsed);
+    if (note) return openTool('notes', note);
+  }
+  switch (reader.page_action(points, elapsed)) {
     case 'previous': return turn(false);
     case 'next': return turn(true);
     case 'library': return openTool('library');
@@ -645,7 +684,8 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input, select, #settings')) return;
-  const shortcut = { l: 'library', s: 'statistics', d: 'dictionary' }[event.key.toLowerCase()];
+  if (!event.repeat && ['[', ']'].includes(event.key)) return historyJump(event.key === ']');
+  const shortcut = { l: 'library', s: 'statistics', d: 'dictionary', p: 'notes' }[event.key.toLowerCase()];
   if (shortcut && !event.repeat) $(shortcut).click();
   if (['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(event.key)) {
     event.preventDefault();

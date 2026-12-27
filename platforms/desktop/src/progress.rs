@@ -734,6 +734,13 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             };
         }
         let mut status = self.tools.status(&self.screen);
+        if let Some(note) = &self.navigation.note {
+            status.title = Some(match note.borrow().title() {
+                "Footnote" => "Footnote",
+                "Link" => "Link",
+                _ => "Notes & links",
+            });
+        }
         if self.navigation.image.is_some() && self.recovery.prompt.is_none() {
             status.illustration = true;
             status.title = Some("Illustration");
@@ -835,6 +842,13 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             self.destination = Some(Default::default());
             return self.overlay_changed(Change::Opened);
         }
+        if let Some(note) = &mut self.navigation.note {
+            if key != Shortcut::References {
+                return Change::None;
+            }
+            let action = note.get_mut().command(self.screen.reader(), Command::Back);
+            return self.note_action(action);
+        }
         if let Some(image) = &mut self.navigation.image {
             let change = match key {
                 Shortcut::ZoomIn => image.zoom_in(),
@@ -920,6 +934,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             || self.overlay.is_open()
             || self.toc.is_open()
             || self.navigation.image.is_some()
+            || self.navigation.note.is_some()
     }
 
     fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
@@ -928,6 +943,16 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         }
         if self.recovery.prompt.is_some() {
             return self.prompt_touch(gesture, frame);
+        }
+        if let Some(note) = &mut self.navigation.note {
+            let reader = self.screen.reader();
+            let action = match gesture {
+                Gesture::Tap(x, y) => note.get_mut().tap(reader, x, y),
+                Gesture::Swipe(Direction::Left) => note.get_mut().command(reader, Command::Down),
+                Gesture::Swipe(Direction::Right) => note.get_mut().command(reader, Command::Up),
+                _ => return Change::None,
+            };
+            return self.note_action(action);
         }
         if let Some(image) = &mut self.navigation.image {
             let change = image.touch(gesture, frame);
@@ -1009,6 +1034,10 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         }
         if self.recovery.prompt.is_some() {
             return self.prompt_command(command);
+        }
+        if let Some(note) = &mut self.navigation.note {
+            let action = note.get_mut().command(self.screen.reader(), command);
+            return self.note_action(action);
         }
         if let Some(image) = &mut self.navigation.image {
             let change = image.command(command, frame);
@@ -1187,6 +1216,15 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         }
         if self.tools.open() {
             self.tools.draw(frame, self.screen.scale_percent());
+            return;
+        }
+        if let Some(note) = &self.navigation.note {
+            let reader = self.screen.reader();
+            if !self.navigation.render_links(&self.screen, frame) {
+                reader.render(frame);
+            }
+            note.borrow_mut()
+                .draw(frame, reader.body_font(), reader.font_size());
             return;
         }
         if let Some(image) = &self.navigation.image {

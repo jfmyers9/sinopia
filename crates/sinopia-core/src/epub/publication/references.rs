@@ -15,6 +15,9 @@ use crate::epub::{
 use alloc::{string::String, vec::Vec};
 use percent_encoding::percent_decode_str;
 
+mod preview;
+pub use preview::ReferencePreview;
+
 const MAX_ITEMS: usize = 512;
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_URI: usize = 2048;
@@ -42,12 +45,13 @@ pub struct Reference {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Target {
     Passage(usize, String),
+    Supplement(String, String),
     Image(String, Media),
 }
 
 impl Publication<'_> {
-    /// Scan one chapter. Only links within the linear reading spine and
-    /// declared PNG/JPEG resources are eligible. No external documents.
+    /// Scan one chapter. Only declared XHTML, PNG and JPEG resources are eligible.
+    /// Supplemental documents are preview-only. No external documents.
     pub fn references(&self, chapter: usize) -> Result<Vec<Reference>> {
         let index = Index::open(self, chapter)?;
         let mut budget = Budget(MAX_BYTES.min(self.limits.metadata_string_bytes));
@@ -219,8 +223,21 @@ impl Publication<'_> {
         mut visit: impl FnMut(Option<Tag<'_, '_>>, Option<&str>, usize, &str) -> Result<()>,
     ) -> Result<()> {
         let item = self.spine.get(chapter).ok_or(EpubError::Chapter)?;
-        let mut input = EntryReader::new(&item.resource, self.limits.chapter_bytes)?;
-        let mut block = [0; BLOCK];
+        self.walk_document(&item.resource, &mut visit)
+    }
+
+    fn walk_document(
+        &self,
+        resource: &crate::epub::archive::Resource,
+        mut visit: impl FnMut(Option<Tag<'_, '_>>, Option<&str>, usize, &str) -> Result<()>,
+    ) -> Result<()> {
+        let mut input = EntryReader::new(resource, self.limits.chapter_bytes)?;
+        // Avoid adding a full inflate buffer to the device UI task's stack.
+        let mut block = Vec::new();
+        block
+            .try_reserve_exact(BLOCK)
+            .map_err(|_| EpubError::Limit)?;
+        block.resize(BLOCK, 0);
         let mut xml = Fragments::default();
         let mut flow = Flow::default();
         let mut output = Output::default();
@@ -303,6 +320,7 @@ struct Index {
     base: String,
     spine: Vec<(String, usize)>,
     images: Vec<(String, Media)>,
+    documents: Vec<String>,
 }
 
 impl Index {
@@ -310,12 +328,25 @@ impl Index {
         let archive = tinyzip::Archive::open(Borrowed(book))?;
         let mut files = Files::new(book, &archive, book.limits)?;
         let mut images = Vec::new();
+        let mut documents = Vec::new();
         let mut budget = Budget(book.limits.metadata_string_bytes);
         let (_, paths) = Epub::metadata_with::<_, false>(&mut files, |package, event| {
             if let Event::Open(tag) = event
                 && tag.parent == "manifest"
                 && tag.name == "item"
             {
+                if tag.attr("media-type").map(media_type).is_some_and(|mime| {
+                    mime.eq_ignore_ascii_case("application/xhtml+xml")
+                        || mime.eq_ignore_ascii_case("text/html")
+                }) && let Some(href) = tag.attr("href")
+                    && let Ok(path) = resolve(package, href)
+                    && !path.starts_with("META-INF/")
+                    && path != "mimetype"
+                {
+                    budget.charge(path.len())?;
+                    documents.try_reserve(1).map_err(|_| EpubError::Limit)?;
+                    documents.push(path);
+                }
                 let kind = Media::parse(tag.attr("media-type").map(media_type), false);
                 if matches!(kind, Media::Jpeg | Media::Png)
                     && let Some(href) = tag.attr("href")
@@ -340,12 +371,14 @@ impl Index {
             spine.push((path, i));
         }
         spine.sort_unstable();
+        documents.sort_unstable();
         images.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         Ok(Self {
             origin: chapter,
             base,
             spine,
             images,
+            documents,
         })
     }
 
@@ -389,12 +422,24 @@ impl Index {
                 Target::Image(budget.copy(path)?, media),
             )));
         }
-        let chapter = if self.base == path {
-            self.origin
+        let target = if self.base == path && self.origin != usize::MAX {
+            Target::Passage(self.origin, budget.copy(fragment)?)
         } else if let Some(index) = unique(&self.spine, path) {
-            index
+            Target::Passage(index, budget.copy(fragment)?)
         } else {
-            return Ok(None);
+            // A supplemental XHTML document may hold endnotes outside the
+            // reading order. It has no chapter number or restorable position.
+            let first = self.documents.partition_point(|p| p.as_str() < path);
+            if !self.documents.get(first).is_some_and(|p| p == path)
+                || self.documents.get(first + 1).is_some_and(|p| p == path)
+                || self
+                    .spine
+                    .binary_search_by(|p| p.0.as_str().cmp(path))
+                    .is_ok()
+            {
+                return Ok(None);
+            }
+            Target::Supplement(budget.copy(path)?, budget.copy(fragment)?)
         };
         let note = |name, token| {
             tag.attr(name)
@@ -405,10 +450,7 @@ impl Index {
         } else {
             ReferenceKind::Link
         };
-        Ok(Some((
-            kind,
-            Target::Passage(chapter, budget.copy(fragment)?),
-        )))
+        Ok(Some((kind, target)))
     }
 }
 
