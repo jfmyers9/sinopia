@@ -16,6 +16,27 @@ def absolute(value):
     return value
 
 
+def stage_reader(reader, output):
+    with reader.open("rb") as file:
+        header = file.read(52)
+    if (len(header) != 52 or header[:6] != b"\x7fELF\x01\x01"
+            or header[18:20] != b"\x28\x00" or header[16:18] not in (b"\x02\0", b"\x03\0")):
+        raise ValueError("expected a little-endian ARM32 ELF executable")
+
+    # Never overlay an existing package, even an empty directory.
+    output.mkdir()
+    package = output / "extensions/sinopia"
+    package.mkdir(parents=True)
+    for name in ("books", "state"):
+        (package / name).mkdir()
+    shutil.copyfile(REPO / "LICENSE", package / "LICENSE")
+    shutil.copyfile(REPO / "crates/sinopia-fonts/fonts/LICENSE", package / "LICENSE-fonts")
+    binary = package / "kindle_device"
+    shutil.copyfile(reader, binary)
+    binary.chmod(0o755)
+    return package
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reader", type=Path, help="ARM32 kindle_device executable")
@@ -31,25 +52,12 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"/dev/input/event[0-9]+", args.input):
         parser.error("supply the verified touchscreen event path")
-    with args.reader.open("rb") as file:
-        header = file.read(52)
-    if (len(header) != 52 or header[:6] != b"\x7fELF\x01\x01"
-            or header[18:20] != b"\x28\x00" or header[16:18] not in (b"\x02\0", b"\x03\0")):
-        parser.error("expected a little-endian ARM32 ELF executable")
-
-    # Never overlay an existing package, even an empty directory.
-    args.output.mkdir()
-    package = args.output / "extensions/sinopia"
-    package.mkdir(parents=True)
-    for name in ("books", "state"):
-        (package / name).mkdir()
+    try:
+        package = stage_reader(args.reader, args.output)
+    except ValueError as error:
+        parser.error(str(error))
     for name in ("menu.json", "config.xml"):
         shutil.copyfile(HERE / name, package / name)
-    shutil.copyfile(REPO / "LICENSE", package / "LICENSE")
-    shutil.copyfile(REPO / "crates/sinopia-fonts/fonts/LICENSE", package / "LICENSE-fonts")
-    binary = package / "kindle_device"
-    shutil.copyfile(args.reader, binary)
-    binary.chmod(0o755)
     runner = shlex.quote(args.runner) + " " if args.runner else ""
     launch = package / "launch.sh"
     launch.write_text(f"""#!/bin/sh

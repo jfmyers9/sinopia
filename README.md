@@ -24,9 +24,9 @@ typography, **M** for tools, **Esc** for the library and **Q** to quit.
 On X4 Pro, press **S** to sleep and **W** to wake.
 [Compare the simulator and firmware](docs/simulator.md#try-sleep-and-wake)
 without connecting a device. Other profiles are `waveshare`, `pw5` and `pw6`.
-An [experimental Kindle launcher](platforms/kindle/device/README.md) is
-available for compatible user-enabled Paperwhites. Physical testing is
-still pending. For the X4 Pro,
+For an 11th-generation Paperwhite with KMC and KOReader, build the
+[Sinopia no-framework package](platforms/kindle/device/README.md).
+The launch and recovery tests use simulated hardware. For the X4 Pro,
 see the [offline reader](platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily),
 [USB font installation](docs/usb.md) and
 [experimental native Tailscale check](platforms/esp32/x4-networking.md).

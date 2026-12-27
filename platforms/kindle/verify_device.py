@@ -10,6 +10,7 @@ import tempfile
 import time
 from xml.etree import ElementTree
 
+from device import verify_pw5
 from verify import EPUB, PANELS, ROOT, desktop_page
 
 HERE = Path(__file__).resolve().parent
@@ -18,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 def build():
     messages = subprocess.check_output([
         "cargo", "build", "--locked", "--offline", "--quiet", "-p", "sinopia-kindle",
-        "--features", "filesystem", "--example", "kindle_device", "--message-format=json",
+        "--features", "filesystem", "--example", "kindle_device", "--message-format=json-render-diagnostics",
     ], cwd=ROOT, text=True)
     for message in map(json.loads, messages.splitlines()):
         if (message["reason"] == "compiler-artifact" and message["executable"]
@@ -134,5 +135,6 @@ def verify(binary, profile, width, height, size):
 
 if __name__ == "__main__":
     reader = build()
+    verify_pw5.verify(reader, desktop_page, gesture)
     for panel in PANELS:
         verify(reader, *panel)

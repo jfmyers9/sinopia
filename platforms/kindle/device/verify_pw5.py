@@ -1,0 +1,129 @@
+"""Exercise both KMC entries with simulated Upstart, powerd and a padded display."""
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import tempfile
+from zipfile import ZipFile
+
+from .build_pw5 import pack
+
+
+def executable(path, text):
+    path.write_text("#!/bin/sh\nset -eu\n" + text)
+    path.chmod(0o755)
+
+
+def verify(binary, desktop_page, gesture):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        arm = root / "header"
+        arm.write_bytes(b"\x7fELF\x01\x01" + bytes(10) + b"\2\0\x28\0" + bytes(32))
+        archive = root / "Sinopia-PW5.zip"
+        pack(arm, archive)
+        with ZipFile(archive) as package:
+            assert package.testzip() is None
+            assert all(n.startswith(("extensions/sinopia/", "documents/")) or n == "extensions/"
+                       for n in package.namelist())
+            for name in ("documents/Sinopia Check.sh", "documents/Sinopia No Framework.sh",
+                         "extensions/sinopia/kindle_device"):
+                assert package.getinfo(name).external_attr >> 16 & 0o111
+            package.extractall(root)
+        app = root / "extensions/sinopia"
+        shutil.copyfile(binary, app / "kindle_device")
+        (app / "kindle_device").chmod(0o755)
+        # No access to real service commands, even on a Linux host.
+        tools = root / "tools"
+        tools.mkdir()
+        for name in ("sh", "mkdir", "rmdir", "cp"):
+            (tools / name).symlink_to(shutil.which(name))
+        for name in ("start", "stop", "status", "lipc-set-prop", "sleep"):
+            executable(tools / name, r'''
+case "${0##*/}" in
+    status) read -r state < "$root/gui"; echo "lab126_gui $state" ;;
+    start) echo start >> "$root/trace"; echo start/running > "$root/gui" ;;
+    stop)
+        [ "$1" = lab126_gui ]
+        echo stop >> "$root/trace"
+        echo stop/waiting > "$root/gui"
+        # The system may send TERM to the launcher during GUI teardown.
+        kill -TERM "$PPID"
+        [ "$case_name" != partial-stop ] || exit 2
+        ;;
+    lipc-set-prop)
+        [ "$*" = "-i com.lab126.powerd touchScreenSaverTimeout 1" ]
+        echo timer >> "$root/trace"
+        [ "$case_name" != power-error ] || exit 1
+        ;;
+    sleep) exit 0 ;;
+esac
+''')
+        (root / "koreader").mkdir()
+        executable(root / "koreader/fbink", r'''
+if [ "$*" = "-e" ]; then
+    echo probe >> "$root/trace"
+    echo "screenWidth=1236;screenHeight=1648;viewWidth=1236;viewHeight=1648;"
+    echo "deviceName='PaperWhite 5';BPP=$bpp;invertedGrayscale=0;lineLength=1248;"
+    exit 0
+fi
+[ "$*" = "-q -f -w -s" ]
+echo refresh >> "$root/trace"
+n=1
+while [ -f "$frames/$n" ]; do n=$((n+1)); done
+cp "$root/fb0" "$frames/$n"
+[ "$n" != "$fail" ]
+''')
+        blank = b"\x55" * (1248 * 1648)
+        (root / "fb0").write_bytes(blank)
+        trace = root / "trace"
+        gui = root / "gui"
+
+        def launch(name, events=b"", *, check=False, active=True, bpp=8, fail=0, ok=True):
+            frames = root / name
+            frames.mkdir()
+            trace.write_text("")
+            gui.write_text("start/running\n" if active else "stop/waiting\n")
+            (root / "events").write_bytes(events)
+            entry = "Sinopia Check.sh" if check else "Sinopia No Framework.sh"
+            script = (root / "documents" / entry).read_text()
+            assert "# DontUseFBInk" in script and "cd /mnt/us/extensions/sinopia" in script
+            script = script.replace("/mnt/us", shlex.quote(str(root)))
+            result = subprocess.run(["sh", "-c", script], cwd=root, timeout=15, capture_output=True,
+                                    env={"PATH": str(tools), "root": str(root), "frames": str(frames),
+                                         "case_name": name, "SINOPIA_PW5_FIXTURES": str(root),
+                                         "bpp": str(bpp), "fail": str(fail)})
+            log = (app / "last-run.txt").read_text()
+            assert (result.returncode == 0) == ok, (name, result.stderr, log)
+            assert not (app / ".running").exists()
+            assert gui.read_text().strip() == ("start/running" if active else "stop/waiting")
+            return trace.read_text().splitlines()
+
+        assert launch("check", check=True) == ["probe"]
+        assert "PW5 check passed" in (app / "last-run.txt").read_text()
+        (app / ".running").mkdir()
+        result = subprocess.run(["sh", "./no-framework.sh", "read"], cwd=app,
+                                env={"PATH": str(tools)}, capture_output=True, timeout=5)
+        assert result.returncode and (app / ".running").is_dir()
+        assert "PW5 check passed" in (app / "last-run.txt").read_text()
+        (app / ".running").rmdir()
+        assert launch("other-reader", active=False, ok=False) == []
+        assert launch("unsupported", bpp=32, ok=False) == ["probe"]
+        assert launch("partial-stop", ok=False) == ["probe", "stop", "start"]
+        assert (root / "fb0").read_bytes() == blank and not list((app / "state").iterdir())
+        first, turn, back = gesture(600, 250), gesture(1100, 800), gesture(600, 30, (600, 700))
+        start = ["probe", "stop", "probe", "timer"]
+        assert launch("power-error", ok=False) == start + ["start"]
+        assert launch("rejected", first + turn, fail=3, ok=False) == start + ["refresh"] * 3 + ["start"]
+        assert not list((app / "state").glob("*.position"))
+        assert launch("read", first + turn + back * 2) == start + ["refresh"] * 4 + ["start"]
+        position, = (app / "state").glob("*.position")
+        save = position.read_bytes()
+        assert launch("resume", first + back * 2) == start + ["refresh"] * 3 + ["start"]
+        assert position.read_bytes() == save
+        assert (root / "read/3").read_bytes() == (root / "resume/2").read_bytes()
+        expected = desktop_page("pw5", "gray8", 1236 * 1648, 42, 2)
+        pixels = memoryview((root / "read/3").read_bytes())
+        rows = [pixels[i:i + 1248] for i in range(0, len(blank), 1248)]
+        assert all(row[1236:] == b"\x55" * 12 for row in rows)
+        assert b"P5\n1236 1648\n255\n" + b"".join(row[:1236] for row in rows) == expected
+        print("PW5 KMC: check, refusal, UI recovery, refresh failure, padded turn and resume passed")

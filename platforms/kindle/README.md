@@ -1,7 +1,8 @@
 # Paperwhite reader
 
-For an existing, compatible foreground launcher, see the
-[experimental Kindle build and staging guide](device/README.md).
+For a PW5 with KMC and KOReader, see the [no-framework package](device/PW5.md).
+The [build and staging guide](device/README.md) also covers an external
+foreground launcher on PW5 and PW6.
 The normal adapter and offline verifier require no device.
 
 ## Host verification
@@ -432,7 +433,8 @@ spine items. I/O and rendering have no time bound.
 
 ## Device trials
 
-The [foreground device example](examples/kindle_device/main.rs) uses an
-external FBInk CLI and a configured touch device. The [staging guide](device/README.md)
+The [foreground reader](examples/kindle_device/main.rs) uses an
+external FBInk CLI. The PW5 KMC build discovers touch automatically.
+The [staging guide](device/README.md)
 lists the prerequisites, exit gesture and outstanding hardware checks.
 PW5 and PW6 in this document remain host-tested profiles.
