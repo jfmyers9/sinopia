@@ -4,6 +4,9 @@ use super::{Frame, Host, Item, Page, Panel, Path, Reader, Result, fat, io, list:
 use alloc::format;
 use sinopia_core::controls::bookshelf::Labels;
 
+// Keep established tap targets inside their rows. The final two rows
+// tighten slightly to leave room for Diagnostics and the bottom bezel.
+const DEVICE_EDGES: [usize; 10] = [178, 250, 320, 390, 460, 530, 600, 668, 730, 786];
 const SLEEP: [(u8, &str); 4] = [(5, "5 min"), (15, "15 min"), (30, "30 min"), (0, "Never")];
 const REFRESH: [(u8, &str); 3] = [(1, "Every page"), (6, "6 pages"), (12, "12 pages")];
 const FILE: &str = "x4device.txt";
@@ -100,6 +103,8 @@ impl Panel {
         matches!(
             self.page,
             Page::Device
+                | Page::Diagnostics { .. }
+                | Page::ClearHistory
                 | Page::Usb
                 | Page::Storage(_)
                 | Page::Keys
@@ -126,6 +131,14 @@ impl Panel {
                 self.add(Item::Zones, super::zones_label(reader.zones))?;
                 self.add(Item::Fonts, &format!("{}", fonts.font_count()))?;
                 self.add(Item::Storage, "microSD")?;
+                self.add(
+                    Item::Diagnostics,
+                    if reader.diagnostics_enabled() {
+                        "On"
+                    } else {
+                        "Off"
+                    },
+                )?;
             }
             Page::Usb => self.add(Item::Start, "Start transfer")?,
             Page::Storage(_) => self.add(Item::Install, "USB transfer")?,
@@ -178,7 +191,7 @@ impl Panel {
     }
     fn center(&self, i: usize) -> usize {
         match self.page {
-            Page::Device => 214 + i * 73,
+            Page::Device => (DEVICE_EDGES[i] + DEVICE_EDGES[i + 1]) / 2,
             Page::Usb | Page::Storage(_) => 724,
             Page::SleepScreen if i == 3 => 724,
             _ => 143 + i * 87,
@@ -191,6 +204,13 @@ impl Panel {
         if !(24..456).contains(&x) {
             return None;
         }
+        if matches!(self.page, Page::Device) {
+            return DEVICE_EDGES
+                .windows(2)
+                .position(|bounds| (bounds[0]..bounds[1]).contains(&usize::from(y)))
+                .and_then(|i| self.rows.get(i))
+                .map(|r| r.0);
+        }
         self.rows
             .iter()
             .enumerate()
@@ -202,6 +222,8 @@ impl Panel {
         frame.clear();
         let heading = match self.page {
             Page::Device => "Device & USB",
+            Page::Diagnostics { .. } => "Diagnostics",
+            Page::ClearHistory => "Clear history?",
             Page::Usb => "USB transfer",
             Page::Keys => "Page buttons",
             Page::Storage(_) => "Storage",
@@ -281,6 +303,37 @@ impl Panel {
             }
             _ => {}
         }
+        if matches!(self.page, Page::Diagnostics { .. } | Page::ClearHistory) {
+            for (i, (item, value)) in self.rows.iter().enumerate() {
+                let y = self.center(i);
+                outline(frame, 24, y - 36, 432, 72);
+                if *item == Item::Recording {
+                    font.line(frame, 29., value, 42..315, y, false);
+                    let on = self.active == Some(i);
+                    outline(frame, 344, y - 23, 92, 46);
+                    font.line(frame, 26., if on { "On" } else { "Off" }, 344..436, y, true);
+                    if on {
+                        invert(frame, 344, 436, y - 23, 46)
+                    }
+                } else {
+                    font.line(frame, 29., value, 34..446, y, true);
+                }
+                if self.focus == i {
+                    if matches!(self.page, Page::ClearHistory) {
+                        invert(frame, 24, 456, y - 36, 72)
+                    } else {
+                        fill(frame, 12, y - 28, 5, 56)
+                    }
+                }
+            }
+            if matches!(self.page, Page::Diagnostics { lost: true }) {
+                font.line(frame, 25., "Some history was lost.", 24..456, 401, true);
+            }
+            if let Some(note) = self.note {
+                font.line(frame, 25., note, 24..456, 446, true);
+            }
+            return Ok(());
+        }
         for (i, (item, value)) in self.rows.iter().enumerate() {
             let y = self.center(i);
             if matches!(item, Item::Install | Item::Start) {
@@ -301,6 +354,7 @@ impl Panel {
                     Item::Zones => "Tap zones",
                     Item::Fonts => "Installed fonts",
                     Item::Storage => "Storage",
+                    Item::Diagnostics => "Diagnostics",
                     _ => unreachable!(),
                 };
                 let glyph = match item {
@@ -337,7 +391,12 @@ impl Panel {
                 fill(frame, 12, y - 28, 5, 56)
             }
             if i + 1 < self.rows.len() {
-                fill(frame, 24, y + 37, 432, 1)
+                let edge = if matches!(self.page, Page::Device) {
+                    DEVICE_EDGES[i + 1]
+                } else {
+                    y + 37
+                };
+                fill(frame, 24, edge, 432, 1)
             }
         }
         if let Some(note) = self.note {
