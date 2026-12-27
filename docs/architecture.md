@@ -330,8 +330,22 @@ The font's ascent and descent determine the line box. Both wrapping and
 drawing use the same glyph advances and pair kerning. Breaks prefer spaces
 and hyphens. A word wider than a line splits at extended grapheme boundaries
 using `unicode-segmentation`. A single oversized cluster consumes a line and
-is clipped to the frame. The first version handles left-to-right text with
-one font and no script shaping or bidirectional reordering.
+is clipped to the frame. On macOS the optional `shaping` hook uses Core
+Text for missing glyphs and complex runs within these line boxes. It
+maps UTF-16 caret positions back to UTF-8 graphemes. Each synchronous
+line accepts up to 8 KiB of text, 64 runs of up to 512 bytes each and
+1 MiB of ink. These budgets exclude the open reader, stack and native
+font allocations. Paragraph-level bidi and vertical layout remain open.
+
+The [stylesheet reader](../crates/sinopia-core/src/epub/xhtml/sheets.rs)
+compiles at most 16 local manifest sheets during package discovery.
+Linked styles share 64 KiB and 256 selectors per book. Chapter head
+styles use a separate bounded budget during XHTML decoding. Embedded
+limits reduce these budgets to 8 KiB and 64 selectors. Caller limits
+apply throughout. Source reads provide cancellation points. Each parse
+finishes synchronously. The cascade controls emphasis, super/subscripts
+and alignment. A stylesheet change invalidates derived layout and span
+caches while preserving the reading identity and normalized text.
 
 Opening a book lays out only the first page. `page_range()` returns its
 half-open byte range in the plain text or the current normalized EPUB
@@ -637,8 +651,9 @@ Desktop, Web and the Kindle and ESP32 filesystem readers enable the
 portable core `references` feature.
 The [chapter index](../crates/sinopia-core/src/epub/publication/references.rs)
 observes the same normalized XHTML stream as the text reader. Images with
-no alt text occupy zero bytes. No placeholder enters saved text, page
-layout or the sync position. Card readers carry local link ranges through
+no alt text occupy zero bytes. Desktop reserves space for figures in
+page layout without adding placeholders to saved text or sync positions.
+Card readers carry local link ranges through
 normal layout to paint underlines and skip unrelated taps. Missing range
 hints allow a lookup. A hint alone cannot authorize a jump.
 
@@ -672,15 +687,34 @@ One [Desktop worker](../platforms/desktop/src/progress/references.rs)
 reopens the current book under the inspector’s read budget, checks its
 identity and streams one chapter through the checksum. Changing chapters
 or dropping the view cancels at a source read. The last blocking read and
-buffered decoder work may complete. The index caps a chapter at 512 items,
-256 KiB of strings, 2 KiB per URI and 192 bytes per label. Desktop checks
-at most 512 ranges on a redraw and formats up to eight visible rows.
+buffered decoder work may complete. Desktop requests 64 references in
+source order and formats up to eight visible rows. Only the legacy
+full-list API caps the chapter at 512 items. A window retains at most
+512 results plus an active link, with a 256 KiB result string budget,
+2 KiB per URI and 192 bytes per label. Seeking inside a nested image
+link may replay the chapter once. An uncached click can synchronously
+scan the source chapter.
 The first contents request reads package and navigation metadata under
 the book limits. It retains at most 4,096 destinations and 512 KiB of
 strings. A fragment selection can synchronously scan a full target chapter
 to reject duplicate IDs and check the checksum before restoring a passage.
 These operations keep metadata and decoder buffers in addition to the
 label budgets. An unavailable index leaves plain reading usable.
+
+The optional `illustrations` feature keeps up to 64 figures and 128 KiB
+of inline SVG in the sliding chapter window. A first asset can require
+a manifest lookup under the package limits. An image-only XHTML chapter
+has a layout boundary at byte zero. Text searches still see empty text.
+Desktop fits up to four previews on a page, decoding one asset at a
+time from up to 4 MiB of encoded data. A page change may finish these
+synchronous decodes before the next input. Repainting the cached map
+in the Desktop regression test allocates zero additional Rust heap bytes.
+This excludes first decode, retained tiles, frame, stack and OS buffers.
+
+Desktop uses `resvg` only with the window feature. The static SVG reader
+accepts up to 256 KiB, 4,096 nodes and 32 levels, and rasterizes to a
+longest edge of at most 1,536 pixels. It disables image resolvers and
+rejects scripts, filters, resource references and nested documents.
 
 The illustration viewer decodes one image on demand under the artwork
 limits below. It samples that raster directly into the viewport even at

@@ -465,7 +465,7 @@ remains optional.
 Open [Northern Reach](examples/northern-reach.epub)
 in Desktop to try the following controls.
 
-1. Click the underlined **Map of the northern coast**. Click a point to
+1. Click the map or its **Map of the northern coast** description. Click a point to
    magnify it, then use the arrows to pan. Enter cycles through zoom levels
    up to 16×. Use **Fit** to see the whole map or **Done** to return.
    Viewing a map pauses reading time and leaves your position unchanged.
@@ -477,14 +477,24 @@ in Desktop to try the following controls.
    **The harbour**. Each entry takes you to the named heading.
 
 Press **P** or choose **Reading → Illustrations & Links** on macOS to
-browse the chapter with the keyboard. The list includes images without
-descriptions. Use ↑ / ↓ and Enter to open an item. Esc returns to the book.
+browse the chapter with the keyboard. The list includes packaged images
+without descriptions. Use ↑ / ↓ and Enter to open an item. On a page
+with a single illustration and no text, **P** opens the image directly.
+Esc returns to the book.
 In the viewer, Cmd/Ctrl and +, − or 0 zoom in, zoom out or fit the image.
 
-Desktop can open JPEG and PNG files packaged in the EPUB, including
-raster layers in simple inline SVG wrappers. The reading page retains
-the book’s image descriptions so pagination, highlights and saved text
-offsets stay compatible with other readers. A note in a supplementary
+Desktop fits up to four illustrations on a reading page. It supports
+packaged JPEG and PNG images, raster layers in simple SVG wrappers and
+static SVG diagrams in XHTML or packaged as images. Click a diagram to
+enlarge it. The standard Desktop export includes the illustrations.
+An explicit `--profile` uses the portable text layout for panel comparisons.
+
+Illustrations can change page breaks. Text offsets, image descriptions
+and highlights keep their original meaning. Desktop can reopen an
+image-only XHTML chapter locally. Transferring a passage to a text reader
+requires a position that maps to text in the book.
+
+A note in a supplementary
 XHTML file can be previewed even when it falls outside the book’s reading
 order. Only passages in that order offer **Go to**. External links stay
 offline. See [footnote controls on each platform](docs/parity.md#round-44--footnotes-and-internal-navigation).
@@ -762,13 +772,19 @@ The reader enlarges headings, separates paragraphs, shows list bullets and
 uses image descriptions when available. Run `python3 examples/build-epub.py`
 to rebuild the included three-chapter book.
 
-The reader honors emphasis, strong text, superscripts, subscripts and
-simple inline declarations for `font-style`, `font-weight`, `vertical-align`
-and block `text-align`. It can synthesize emphasis from a single font.
-Desktop opens [illustrations and internal links](#illustrated-epubs)
-separately from the flowing text. The reader skips vector graphics,
-stylesheets, complex CSS and embedded fonts. It does not support DRM,
-fixed layouts, complex script shaping or font fallback. Desktop reads selected ZIP entries from disk. The browser
+The reader honors emphasis, strong text, superscripts and subscripts.
+It reads `font-style`, `font-weight`, super/subscript `vertical-align` and
+block `text-align` from inline declarations, head styles and local EPUB
+stylesheets. Simple element, class and ID selectors can be combined.
+On macOS, Core Text supplies missing glyphs and shapes complex runs
+within a line. See [illustrations and internal links](#illustrated-epubs)
+for diagram and footnote controls.
+
+Limitations include advanced CSS, publisher fonts, fixed-layout spreads,
+vertical writing and paragraph-level bidirectional layout. Sinopia
+cannot open DRM-protected books.
+
+Desktop reads selected ZIP entries from disk. The browser
 keeps the compressed archive in WASM memory. Both stream EPUB chapters
 in 4 KiB blocks and keep the visible page plus a sliding text window.
 A cache miss beyond that window can require decoding from the start of

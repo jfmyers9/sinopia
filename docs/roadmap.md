@@ -128,6 +128,12 @@ USB, passage recovery, overnight drain and memory across longer sessions.
     and look up a word in the selection. A two-chapter Desktop test
     exercises the 300th match, a jump to 72% and the exact return anchor.
 
+15. **[EPUB fidelity](../README.md#illustrated-epubs)** ·
+    Read styled text, mixed scripts and diagrams on the same page.
+    Zoom a map, reopen an image-only chapter and follow the 513th
+    endnote. Check that a turn past an illustration maps to the same
+    text position after a device handoff.
+
 ## X4 Pro sync priorities
 
 **MVP · Manual sync.** Open, read, save and close a book from the shelf

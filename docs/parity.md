@@ -122,8 +122,10 @@ original passage, save and page turn count should be unchanged. Choose
 
 **Scope.** The panel shows text. A long note becomes an excerpt at 8 KiB.
 The page list holds 32 links. Each preview can offer 12 nested links and
-keep four previous layers. The chapter index accepts up to 512 references
-including images. Supplementary XHTML outside the linear reading order
+keep four previous layers. Page links and Desktop’s chapter browser
+use bounded windows, so the 513th reference remains reachable. The
+legacy full-list API accepts up to 512 references including images.
+Supplementary XHTML outside the linear reading order
 is preview-only. Jump history belongs to the open book. External links
 stay offline. See [limits and scanning](architecture.md#footnotes-and-internal-navigation).
 
