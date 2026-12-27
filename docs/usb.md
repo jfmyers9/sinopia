@@ -3,7 +3,9 @@
 Leave the microSD card in the reader. You need a USB data cable, a Mac
 or Linux computer and the [full X4 Pro firmware](../platforms/esp32/README.md#physical-x4-pro)
 from round 37 or later. The round 36 app cannot receive files. This flow
-has passed a virtual serial test and awaits a physical trial.
+has installed Bookerly Regular and Literata Regular on a physical X4 Pro.
+An intermittent loss of touch after transfer was reported on that build.
+The automatic touch recovery fix awaits a physical retest.
 
 ## Install a font
 

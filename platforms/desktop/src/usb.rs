@@ -48,6 +48,6 @@ pub(super) fn run(args: Vec<OsString>) -> super::Result<()> {
     })
     .map_err(|error| error.message())?;
     drop(port);
-    println!("Font installed. Choose “Sleep to load font”, then wake with Power.");
+    println!("Font installed. Check the preview on your reader.");
     Ok(())
 }
