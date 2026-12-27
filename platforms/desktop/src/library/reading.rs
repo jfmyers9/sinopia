@@ -171,6 +171,21 @@ impl ReadAt for Source<'_> {
     }
 }
 
+pub(super) fn notebook_text(
+    path: &Path,
+    budget: &mut u64,
+    cancelled: &impl Fn() -> bool,
+) -> Option<String> {
+    if !path.extension()?.eq_ignore_ascii_case("txt") || !fs::symlink_metadata(path).ok()?.is_file()
+    {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    *budget = budget.checked_sub(len)?;
+    read_text(file, len, cancelled)
+}
+
 fn read_text(mut file: File, len: u64, cancelled: impl Fn() -> bool) -> Option<String> {
     let len = usize::try_from(len).ok().filter(|&n| n <= MAX_TEXT_BYTES)?;
     let mut bytes = Vec::new();

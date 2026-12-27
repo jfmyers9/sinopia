@@ -3,6 +3,7 @@
 mod cache;
 mod canvas;
 mod exchange;
+pub(super) mod notebook;
 mod paint;
 mod panel;
 #[cfg(test)]
@@ -69,7 +70,7 @@ pub(super) struct Shelf {
     pub cache: Cache,
     pub exchange: exchange::Exchange,
     list: bool,
-    scale: f32,
+    pub(super) scale: f32,
     columns: usize,
     panel: Option<Panel>,
     focus: usize,

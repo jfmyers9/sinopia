@@ -70,6 +70,7 @@ pub struct Browser<'a, F> {
     settings: Option<PathBuf>,
     statistics: Statistics,
     overview: Option<AllBooks>,
+    notebook: Option<Box<shelf::notebook::Panel>>,
     actions: Option<Actions>,
     reader: Option<Box<dyn WindowView + 'a>>,
     active_book: Option<(PathBuf, String, BookId)>,
@@ -113,6 +114,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             settings: None,
             statistics,
             overview: None,
+            notebook: None,
             actions: None,
             reader: None,
             active_book: None,
@@ -230,6 +232,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         self.close_reader();
         self.actions = None;
         self.overview = None;
+        self.notebook = None;
         if let Some(settings) = &self.settings
             && let Err(error) = state::save_library_dir(settings, &dir)
         {
@@ -507,6 +510,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
 
     fn edit_sources(&mut self, edit: sources::Edit) -> std::result::Result<(), &'static str> {
         if self.reader.is_some()
+            || self.notebook.is_some()
             || self.overview.is_some()
             || self.actions.is_some()
             || self.service_title().is_some()
@@ -570,6 +574,11 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
     fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
         if self.shelf.enabled
+            && let Some(panel) = &self.notebook
+        {
+            return panel.draw(pixels, width, self.shelf.scale, paper, ink);
+        }
+        if self.shelf.enabled
             && self.reader.is_none()
             && self.overview.is_none()
             && self.actions.is_none()
@@ -609,6 +618,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     fn draw(&self, frame: &mut Frame) {
         if let Some(view) = &self.reader {
             view.draw(frame);
+        } else if let Some(panel) = &self.notebook {
+            if !self.shelf.enabled {
+                panel.draw_fixed(frame);
+            }
         } else if let Some(overview) = &self.overview {
             overview.draw(frame);
         } else {
@@ -637,6 +650,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         #[cfg(feature = "networking")]
         if self.services.is_some() {
             return None;
+        }
+        if let Some(panel) = &self.notebook {
+            return Some(panel.title());
         }
         (self.reader.is_none() && self.overview.is_none()).then(|| {
             if let Some(title)=self.shelf.title(){return title;}
@@ -686,6 +702,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn pending_work(&self) -> bool {
+        if let Some(panel) = &self.notebook {
+            return panel.pending();
+        }
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
             return panel.pending_work();
@@ -711,6 +730,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn advance(&mut self) -> bool {
+        if let Some(panel) = &mut self.notebook {
+            return panel.advance(&mut self.catalog);
+        }
         if self.shelf.exchange.busy() {
             return self.advance_exchange();
         }
@@ -767,7 +789,11 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         if let Some(view) = &mut self.reader {
             return view.toggle_statistics();
         }
-        if self.search_focused() || self.actions.is_some() || self.shelf.modal() {
+        if self.notebook.is_some()
+            || self.search_focused()
+            || self.actions.is_some()
+            || self.shelf.modal()
+        {
             return Change::None;
         }
         if self.overview.take().is_some() {
@@ -799,6 +825,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         }
         self.shelf.modal()
             || self.actions.is_some()
+            || self.notebook.is_some()
             || self.overview.is_some()
             || self.reader.as_ref().is_some_and(|view| view.menu_open())
     }
@@ -849,7 +876,31 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             .unwrap_or_default()
     }
 
+    fn notebook_open(&self) -> bool {
+        self.notebook.is_some() || self.reader.as_ref().is_some_and(|v| v.notebook_open())
+    }
+    fn notebook_export(&self, file: &mut std::fs::File) -> std::io::Result<usize> {
+        if let Some(view) = &self.reader {
+            return view.notebook_export(file);
+        }
+        self.notebook
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("Open the notebook first."))?
+            .write(file)
+    }
+    fn take_notebook_export(&mut self) -> bool {
+        self.notebook
+            .as_mut()
+            .is_some_and(|p| std::mem::take(&mut p.export))
+            || self
+                .reader
+                .as_mut()
+                .is_some_and(|v| v.take_notebook_export())
+    }
     fn search_focused(&self) -> bool {
+        if let Some(panel) = &self.notebook {
+            return panel.search.focused();
+        }
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
             return panel.text_input_focused();
@@ -861,6 +912,11 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn search_key(&mut self, key: &Key, frame: &Frame) -> Change {
+        if let Some(panel) = &mut self.notebook {
+            return panel
+                .key(key)
+                .map_or(Change::Redraw, |c| self.notebook_command(c, frame));
+        }
         #[cfg(feature = "networking")]
         if let Some(panel) = &mut self.services {
             let effect = panel.text_key(key, &mut self.services_config);
@@ -896,6 +952,16 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn shortcut(&mut self, key: Shortcut, frame: &Frame) -> Change {
+        if let Some(panel) = &mut self.notebook {
+            return match key {
+                Shortcut::Notebook => self.notebook_command(Command::Back, frame),
+                Shortcut::Search | Shortcut::Reader(crate::window::ReaderAction::Find) => {
+                    panel.search.focus();
+                    Change::Redraw
+                }
+                _ => Change::None,
+            };
+        }
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
             return match (key, panel.entry()) {
@@ -937,6 +1003,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 | Shortcut::Statistics
                 | Shortcut::Dictionary
                 | Shortcut::Contents
+                | Shortcut::Notebook
                 | Shortcut::References
                 | Shortcut::ZoomIn
                 | Shortcut::ZoomOut
@@ -960,6 +1027,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             | Shortcut::Reader(_) => return Change::None,
             Shortcut::Statistics => return self.toggle_statistics(),
             _ if self.overview.is_some() => return Change::None,
+            Shortcut::Notebook => return self.show_notebook(),
             #[cfg(feature = "networking")]
             Shortcut::Opds => {
                 let ctx = self.services_context();
@@ -997,6 +1065,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
+        if self.notebook.is_some() {
+            return self.notebook_touch(gesture, frame);
+        }
         #[cfg(feature = "networking")]
         if let Some(panel) = &mut self.services {
             let effect = panel.touch(gesture, frame, &mut self.services_config);
@@ -1068,6 +1139,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     }
 
     fn command(&mut self, command: Command, frame: &Frame) -> Change {
+        if self.notebook.is_some() {
+            return self.notebook_command(command, frame);
+        }
         #[cfg(feature = "networking")]
         if let Some(panel) = &mut self.services {
             let effect = panel.command(command, &mut self.services_config);
@@ -1176,6 +1250,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             Ok((id, view)) => {
                 self.actions = None;
                 self.overview = None;
+                self.notebook = None;
                 self.shelf.reset();
                 self.catalog.opened(&path, id);
                 let title = path

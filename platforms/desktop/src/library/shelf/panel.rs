@@ -27,6 +27,7 @@ impl Panel {
 
 #[derive(Clone, Copy)]
 enum Choice {
+    Notebook,
     Devices,
     Exchange(exchange::Action),
     Open,
@@ -122,6 +123,7 @@ impl Panel {
                     .collect();
                 rows.insert(rows.len() - 1, ("Reader exchange…".into(), Choice::Devices));
                 rows.insert(rows.len() - 1, ("Watched folders…".into(), Choice::Folders));
+                rows.insert(rows.len() - 1, ("Notebook".into(), Choice::Notebook));
                 rows
             }
             Panel::Folders => {
@@ -560,6 +562,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         let cat = &mut self.catalog;
         let shelf = &mut self.shelf;
         let choice = match action {
+            Choice::Notebook => {
+                shelf.show(None);
+                return self.show_notebook();
+            }
             Choice::Devices => return self.show_exchange(),
             Choice::Exchange(action) => return self.exchange_action(action),
             Choice::Back => return self.panel_back(),

@@ -179,7 +179,7 @@ impl Catalog {
         out
     }
 
-    fn books(&self) -> &[Book<PathBuf>] {
+    pub(super) fn books(&self) -> &[Book<PathBuf>] {
         let committed = self.folder.library();
         let library = if committed.is_empty() {
             self.folder.preview().unwrap_or(committed)
