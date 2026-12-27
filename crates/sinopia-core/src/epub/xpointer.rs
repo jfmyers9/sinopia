@@ -239,7 +239,7 @@ fn convert(
     let (mut fragments, mut linear) = (0, 0);
     let mut selected = None;
     let mut spine = false;
-    let (_, paths) = Epub::metadata_with::<_, true>(&mut files, |event| {
+    let (_, paths) = Epub::metadata_with::<_, true>(&mut files, |_, event| {
         check(cancelled).map_err(storage)?;
         if let Event::Open(tag) = event {
             if tag.name == "spine" {
