@@ -394,7 +394,8 @@ frontlight from the current screen.
 **Notes and links.** Tap a footnote marker or an internal link directly,
 even near the edge of the page. For small markers, open the chapter panel
 and choose **Notes & links** when available. Hold Next to select and
-hold Previous to go back. Dismissing a preview preserves the passage.
+hold Previous to go back. Hold both page keys to browse links inside
+a note. Dismissing a preview preserves the passage.
 An explicit jump saves the new position after the panel accepts it.
 Use **Jump back** in the chapter panel to return to an earlier passage.
 The return history belongs to this open book and resets on cold wake.
