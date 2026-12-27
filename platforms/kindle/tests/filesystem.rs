@@ -424,7 +424,7 @@ fn cancel_and_menu_boundaries_do_not_save_or_turn() {
             FONT,
             &Limits::embedded(),
             &mut panel,
-            [Select, Up, Down, Back, Up, Down, Down, Down, Select],
+            [Select, Up, Down, Back, Up, Down, Down, Down, Down, Select],
         )
         .unwrap();
     // Three moves reach Back after Statistics, Dictionary and Notes & links.
@@ -600,6 +600,9 @@ mod direct;
 
 #[path = "filesystem/navigation.rs"]
 mod navigation;
+
+#[path = "filesystem/notes.rs"]
+mod notes;
 
 #[path = "filesystem/overview.rs"]
 mod overview;

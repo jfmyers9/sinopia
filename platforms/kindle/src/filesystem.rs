@@ -244,7 +244,8 @@ impl Library {
 
     /// Start at the shelf or the book requested by `open_book`.
     /// Return the last displayed reading anchor, if any.
-    /// Back from reading returns to the selected row. EOF keeps the last frame.
+    /// Back retraces explicit links, then returns to the shelf.
+    /// EOF keeps the last frame.
     pub fn run<D: Display>(
         &mut self,
         profile: Profile,

@@ -119,7 +119,9 @@ remain available.
 * Tap a visible book to open it or hold its row for actions. Tap an action
   to choose it. Swipe up or left to move to the next book, down or right
   for the previous book.
-* While reading, tap the left or right third to turn back or forward.
+* Tap a footnote or internal link to preview it. This takes precedence over
+  the page-turn zones. Tap outside the preview to dismiss it.
+* Elsewhere, tap the left or right third to turn back or forward.
   Swipe left to advance or right to go back. In the middle third, tap
   the top quarter for Tools, the bottom quarter for the shelf or the
   center for Aa. A hold sends the word coordinates to the dictionary tool.
@@ -193,7 +195,7 @@ In Statistics, press `down` to see turns and active time for this
 session and average session time for the book. Press `up` for book totals.
 Use `select` or `back` on either screen to resume the same passage.
 Page gestures are ignored while tools are open. Use `back` to dismiss a
-tool or Aa, then `back` again to return to the shelf. EOF keeps the last
+tool or Aa. With no return passage, `back` returns to the shelf. EOF keeps the last
 frame. Restart to rescan after renames.
 
 In the stdin example, enter `sleep` to checkpoint reading time and pause.
@@ -224,6 +226,24 @@ failure closes the last displayed book. A failed refresh cannot count a turn
 or commit new typography.
 
 The shared tools save per-book totals in `$state/statistics/`.
+
+### Footnotes and internal links
+
+Open **Reading tools → Notes & links** (`up down down select`) for
+links on the visible page. Move with `up` or `down`, then press `select`
+to preview one. Use `up` and `down` to page through longer notes and
+`back` to dismiss. Reading time pauses while the panel is visible.
+Previews preserve the original passage, position file and page-turn count.
+
+Where **Go to** is available, `select` follows the destination. A successful
+refresh saves that position. Use `back` from the page or **Reading tools →
+Return to passage** to retrace the jump, including after a font change.
+Jump history lasts until the book closes. Neither action counts as a turn.
+
+The PW5 and PW6 [filesystem tests](tests/filesystem/notes.rs) use
+[Northern Reach](../desktop/tests/fixtures/northern-reach.epub). They cover
+direct touch on “tide table”, keyboard selection, simulated sleep with the
+preview visible, and display rejection before a jump or return is saved.
 
 ### Look up words offline
 
