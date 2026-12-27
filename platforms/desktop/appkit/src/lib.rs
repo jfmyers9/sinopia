@@ -5,6 +5,7 @@
 pub mod accessibility;
 pub mod review;
 pub mod settings;
+pub mod shaping;
 
 use std::{
     ffi::{CStr, CString, c_char},
