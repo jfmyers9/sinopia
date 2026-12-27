@@ -6,12 +6,14 @@ use crate::{
     epub::{StyleFlags, StyleSpan, Window, flags_at},
 };
 mod breaks;
+mod jump;
 mod layout;
 mod pages;
 mod search;
 use ab_glyph::{Font, FontRef, GlyphId, PxScaleFont, ScaleFont, point};
 use alloc::{borrow::Cow, boxed::Box, rc::Rc, vec::Vec};
 use core::{cell::OnceCell, fmt, ops::Range};
+pub use jump::Jump;
 use pages::Pages;
 pub use search::{Search, SearchError, SearchHit};
 use unicode_segmentation::UnicodeSegmentation;
@@ -640,7 +642,10 @@ impl<'a> TextReader<'a> {
 
     /// Anchor the first byte of the visible page.
     pub fn position(&self) -> ReadingPosition {
-        let at = self.page_range().start;
+        self.position_at(self.page_range().start)
+    }
+
+    fn position_at(&self, at: usize) -> ReadingPosition {
         match &self.source {
             Source::Stream(_, section) => ReadingPosition {
                 chapter: Some(section.chapter as u32),
@@ -1959,6 +1964,7 @@ pub(crate) fn line_len(font: &Typeface<'_>, text: &str, width: f32) -> usize {
 
 #[cfg(test)]
 mod tests {
+    mod jump;
     mod justification;
     mod options;
     mod publisher;

@@ -190,6 +190,49 @@ impl Pages {
     // Run the same line breaker as the contiguous reader. Hold back the last
     // grapheme, which may gain a combining mark, ZWJ suffix or LF. Refill if
     // layout touches that boundary (including consumed paragraph separators).
+    pub(super) fn layout_ready(
+        w: &Window,
+        metrics: &Metrics<'_>,
+        start: usize,
+        mut lines: Option<&mut Vec<Line>>,
+    ) -> Result<Option<usize>> {
+        let offset = start - w.base;
+        if let Some(text) = w.section.text().get(offset..) {
+            let safe = if w.done() {
+                text.len()
+            } else {
+                text.grapheme_indices(true)
+                    .next_back()
+                    .map_or(0, |(i, _)| i)
+            };
+            let mut end = 0;
+            if let Some(dst) = &mut lines {
+                dst.clear();
+            }
+            let paragraph =
+                start == 0 || super::breaks::paragraph(&w.section.text()[..offset], true);
+            for line in metrics.lines(&text[..safe], 0, true, offset, w.spans(), paragraph) {
+                end = line.end;
+                if let Some(dst) = &mut lines {
+                    dst.push(line);
+                }
+            }
+            if end > MAX_PAGE {
+                return Err(EpubError::Limit);
+            }
+            if end > 0 && (w.done() || end < safe) {
+                return Ok(Some(start + end));
+            }
+            if text.len() > MAX_PAGE {
+                return Err(EpubError::Limit);
+            }
+        }
+        if w.done() {
+            return Err(EpubError::Archive);
+        }
+        Ok(None)
+    }
+
     fn layout(
         w: &mut Window,
         book: &Publication<'_>,
@@ -198,39 +241,8 @@ impl Pages {
         mut lines: Option<&mut Vec<Line>>,
     ) -> Result<usize> {
         loop {
-            let offset = start - w.base;
-            if let Some(text) = w.section.text().get(offset..) {
-                let safe = if w.done() {
-                    text.len()
-                } else {
-                    text.grapheme_indices(true)
-                        .next_back()
-                        .map_or(0, |(i, _)| i)
-                };
-                let mut end = 0;
-                if let Some(dst) = &mut lines {
-                    dst.clear();
-                }
-                let paragraph =
-                    start == 0 || super::breaks::paragraph(&w.section.text()[..offset], true);
-                for line in metrics.lines(&text[..safe], 0, true, offset, w.spans(), paragraph) {
-                    end = line.end;
-                    if let Some(dst) = &mut lines {
-                        dst.push(line);
-                    }
-                }
-                if end > MAX_PAGE {
-                    return Err(EpubError::Limit);
-                }
-                if end > 0 && (w.done() || end < safe) {
-                    return Ok(start + end);
-                }
-                if text.len() > MAX_PAGE {
-                    return Err(EpubError::Limit);
-                }
-            }
-            if w.done() {
-                return Err(EpubError::Archive);
+            if let Some(end) = Self::layout_ready(w, metrics, start, lines.as_deref_mut())? {
+                return Ok(end);
             }
             w.advance(book, start.saturating_sub(HISTORY))?;
         }

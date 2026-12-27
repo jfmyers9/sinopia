@@ -132,7 +132,13 @@ impl Window {
     /// For a fresh search_window only. Use the normal XML and flow state,
     /// dropping consumed output and yielding at hidden and empty blocks too.
     pub(crate) fn search_step(&mut self, book: &Publication<'_>) -> Result<()> {
-        self.discard(self.end());
+        self.scan_step(book, self.end())
+    }
+
+    /// Retain the unmeasured portion of a private pagination scan. Unlike
+    /// ordinary reader lookahead, a scan must yield even on hidden markup.
+    pub(crate) fn scan_step(&mut self, book: &Publication<'_>, keep: usize) -> Result<()> {
+        self.discard(keep);
         self.fill(&book.read_at, true)
     }
 
