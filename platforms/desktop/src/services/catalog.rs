@@ -22,36 +22,39 @@ pub struct CatalogSession {
 
 /// Interactive row in the OPDS catalog browser.
 #[derive(Clone)]
-pub enum CatalogItem {
+pub enum CatalogItem<'a> {
     Search,
     Download {
-        label: String,
-        title: String,
-        author: String,
-        url: Url,
+        entry: &'a Entry,
+        edition: usize,
+        url: &'a Url,
     },
     Subsection {
-        label: String,
-        url: Url,
+        label: &'a str,
+        url: &'a Url,
     },
-    NextPage(Url),
-    PreviousPage(Url),
-    Up(Url),
+    NextPage(&'a Url),
+    PreviousPage(&'a Url),
+    Up(&'a Url),
     Back,
     Home,
+    Settings,
+    Close,
 }
 
-impl CatalogItem {
+impl CatalogItem<'_> {
     pub fn label(&self) -> String {
         match self {
             Self::Search => "Search catalog…".into(),
-            Self::Download { label, .. } => label.clone(),
+            Self::Download { entry, edition, .. } => download_label(entry, *edition),
             Self::Subsection { label, .. } => format!("▸ {label}"),
             Self::NextPage(_) => "Next page".into(),
             Self::PreviousPage(_) => "Previous page".into(),
             Self::Up(_) => "Up".into(),
             Self::Back => "Back".into(),
             Self::Home => "Home".into(),
+            Self::Settings => "OPDS settings…".into(),
+            Self::Close => "Close".into(),
         }
     }
 }
@@ -108,47 +111,44 @@ impl CatalogSession {
         &self.page.title
     }
 
-    pub fn items(&self) -> Vec<CatalogItem> {
-        let mut items = Vec::new();
-        if self.page.can_search() {
-            items.push(CatalogItem::Search);
-        }
-        for entry in &self.page.entries {
-            for (edition, link) in entry.epubs.iter().enumerate() {
-                items.push(CatalogItem::Download {
-                    label: download_label(entry, edition),
-                    title: entry.title.clone(),
-                    author: entry.authors.first().cloned().unwrap_or_default(),
-                    url: link.url.clone(),
+    /// Borrow the bounded feed so paging and AX snapshots copy only visible labels.
+    pub fn items(&self) -> impl Iterator<Item = CatalogItem<'_>> {
+        let entries =
+            self.page.entries.iter().flat_map(|entry| {
+                let downloads = entry.epubs.iter().enumerate().map(move |(edition, link)| {
+                    CatalogItem::Download {
+                        entry,
+                        edition,
+                        url: &link.url,
+                    }
                 });
-            }
-            for link in &entry.catalogs {
-                let label = link
-                    .title
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&entry.title)
-                    .to_owned();
-                items.push(CatalogItem::Subsection {
-                    label,
-                    url: link.url.clone(),
-                });
-            }
-        }
-        if let Some(url) = &self.page.next {
-            items.push(CatalogItem::NextPage(url.clone()));
-        }
-        if let Some(url) = &self.page.previous {
-            items.push(CatalogItem::PreviousPage(url.clone()));
-        }
-        if let Some(url) = &self.page.up {
-            items.push(CatalogItem::Up(url.clone()));
-        }
-        if !self.history.is_empty() {
-            items.push(CatalogItem::Back);
-            items.push(CatalogItem::Home);
-        }
-        items
+                downloads.chain(entry.catalogs.iter().map(move |link| {
+                    let label = link
+                        .title
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&entry.title);
+                    CatalogItem::Subsection {
+                        label,
+                        url: &link.url,
+                    }
+                }))
+            });
+        self.page
+            .can_search()
+            .then_some(CatalogItem::Search)
+            .into_iter()
+            .chain(entries)
+            .chain(self.page.next.as_ref().map(CatalogItem::NextPage))
+            .chain(self.page.previous.as_ref().map(CatalogItem::PreviousPage))
+            .chain(self.page.up.as_ref().map(CatalogItem::Up))
+            .chain(
+                (!self.history.is_empty())
+                    .then_some([CatalogItem::Back, CatalogItem::Home])
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain([CatalogItem::Settings, CatalogItem::Close])
     }
 
     fn push_history(&mut self, previous: Page) {
