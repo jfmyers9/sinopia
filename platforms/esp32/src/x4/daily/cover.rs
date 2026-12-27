@@ -38,7 +38,7 @@ fn from_path(path: &Path) -> Art<Vec<u8>> {
 const WIDTH: usize = 144;
 const HEIGHT: usize = 224;
 const THUMB: usize = WIDTH * HEIGHT / 8;
-pub(super) const MAX_IMAGE: usize = 192 * 1024;
+pub(super) const MAX_IMAGE: usize = 384 * 1024;
 const MAX_PIXELS: usize = 1_280_000;
 const MAX_SIDE: usize = 1600;
 
