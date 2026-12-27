@@ -6,7 +6,12 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+covers = ["dep:png", "dep:zune-jpeg"]
+
 [dependencies]
+png = { version = "0.18.1", default-features = false, optional = true }
+zune-jpeg = { version = "0.5.15", default-features = false, optional = true }
 sinopia-core.workspace = true
 sinopia-fonts.workspace = true
 sinopia-storage = { workspace = true, features = ["filesystem"] }

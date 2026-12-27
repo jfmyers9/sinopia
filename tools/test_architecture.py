@@ -59,6 +59,12 @@ class ArchitectureTests(unittest.TestCase):
             self.assertEqual(bool(result), defaults or not optional)
         self.assertTrue(self.check("sinopia-core", "resvg", optional=True))
 
+    def test_shared_cover_codecs(self):
+        for codec in ("png", "zune-jpeg"):
+            self.assertFalse(self.check("sinopia-device", codec, optional=True, uses_default_features=False))
+            self.assertTrue(self.check("sinopia-device", codec, optional=False, uses_default_features=False))
+            self.assertTrue(self.check("sinopia-device", codec, optional=True, uses_default_features=True))
+
     def test_device_service_features_stay_opt_in(self):
         self.assertFalse(self.check("sinopia-esp32", "zune-jpeg", optional=True, uses_default_features=False))
         self.assertTrue(self.check("sinopia-esp32", "zune-jpeg", optional=False, uses_default_features=False))

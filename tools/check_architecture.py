@@ -46,7 +46,7 @@ EXTERNAL = {
     "sinopia-reader": {"xmlparser"},
     "sinopia-statistics": {"crc32fast"},
     "sinopia-storage": {"wasm-bindgen"},
-    "sinopia-device": set(),
+    "sinopia-device": {"png", "zune-jpeg"},
     "sinopia-esp32": {"crc32fast", "zune-jpeg", "png", "qrcodegen-no-heap"},
     "sinopia-kindle": set(),
 }
@@ -79,9 +79,9 @@ def check_package(package, paths):
         if name == "sinopia-esp32" and target == "qrcodegen-no-heap":
             if not dep.get("optional") or dep.get("uses_default_features", True):
                 yield "sinopia-esp32: keep QR rendering optional and no_std"
-        if name == "sinopia-esp32" and target in ("zune-jpeg", "png"):
+        if name in ("sinopia-esp32", "sinopia-device") and target in ("zune-jpeg", "png"):
             if not dep.get("optional") or dep.get("uses_default_features", True):
-                yield "sinopia-esp32: keep cover decoding optional without SIMD or std defaults"
+                yield f"{name}: keep cover decoding optional without SIMD or std defaults"
         if name == "sinopia-reader" and target == "xmlparser":
             if not dep.get("optional") or dep.get("uses_default_features", True):
                 yield "sinopia-reader: keep OPDS Atom parsing opt-in and no_std"

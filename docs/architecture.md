@@ -26,6 +26,10 @@ for parity tests through explicit dev dependencies. Keep shared assets
 outside platform trees. When releasing the desktop package, publish
 the matching font package first.
 
+Desktop windows and Kindle filesystem builds enable `sinopia-device/covers`
+for bounded PNG and JPEG decoding and area sampling. The X4 keeps its own
+smaller decoder budget. Neither codec is a default device dependency.
+
 The desktop `window` feature uses `sinopia-device` for its shared, bounded
 filesystem annotation store and `arboard` for text-only clipboard writes.
 Both dependencies stay out of headless exports. Search, word boundaries

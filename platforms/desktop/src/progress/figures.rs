@@ -1,7 +1,7 @@
 //! Only the page owns previews. Retain up to four fitted color tiles, never
 //! full-resolution originals, between redraws. Opening a tile decodes for zoom.
 use super::illustration::Illustration;
-use crate::library::artwork::Raster;
+use crate::library::artwork::illustration;
 use sinopia_core::{Figure, Frame, TextReader, controls::labels::draw};
 use std::cell::RefCell;
 
@@ -35,7 +35,7 @@ impl Tile {
         if width == 0 || height == 0 {
             return tile;
         }
-        if let Some(raster) = bytes(reader, figure).and_then(|data| Raster::illustration(&data)) {
+        if let Some(raster) = bytes(reader, figure).and_then(|data| illustration(&data)) {
             let w = width.min((raster.width * height / raster.height).max(1));
             let h = height.min((raster.height * width / raster.width).max(1));
             if w.saturating_mul(h) <= 8 << 20 && tile.pixels.try_reserve_exact(w * h).is_ok() {

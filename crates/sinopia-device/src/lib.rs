@@ -2,6 +2,8 @@
 //! acknowledges a successful frame, and supplies a writable state root.
 pub mod activity;
 pub mod annotations;
+#[cfg(feature = "covers")]
+pub mod artwork;
 mod history;
 mod lexicon;
 mod menu;

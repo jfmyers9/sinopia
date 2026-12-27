@@ -1920,7 +1920,6 @@ dependencies = [
  "ureq",
  "url",
  "winit",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -1947,10 +1946,12 @@ dependencies = [
 name = "sinopia-device"
 version = "0.1.0"
 dependencies = [
+ "png 0.18.1",
  "sinopia-core",
  "sinopia-fonts",
  "sinopia-statistics",
  "sinopia-storage",
+ "zune-jpeg",
 ]
 
 [[package]]

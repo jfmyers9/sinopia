@@ -20,7 +20,7 @@ sinopia-fonts.workspace = true
 evdev = { version = "0.13.2", default-features = false }
 
 [features]
-filesystem = ["sinopia-reader/references", "dep:sinopia-storage", "dep:sinopia-device"]
+filesystem = ["sinopia-reader/references", "dep:sinopia-storage", "dep:sinopia-device", "sinopia-device/covers"]
 
 [lints]
 workspace = true
