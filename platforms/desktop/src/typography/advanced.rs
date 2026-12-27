@@ -209,19 +209,7 @@ impl<'a> Advanced<'a> {
         self.command(action, screen, frame)
     }
 
-    pub fn draw(&self, frame: &mut Frame) {
-        let g = Geometry::new(frame, self.scale);
-        if g.row < 6 {
-            return;
-        }
-        let title = g.first - 2 * g.row;
-        let bottom = g.first + (ROWS + 1) * g.row;
-        for y in title..bottom {
-            for x in g.left..g.right {
-                let border = x == g.left || x + 1 == g.right || y == title || y + 1 == bottom;
-                frame.set_gray(x, y, if border { 0 } else { 255 });
-            }
-        }
+    fn rows(&self) -> [(&'static str, String); ROWS] {
         let v = self.draft.values;
         let side = |value: Option<u16>| {
             value.map_or_else(|| format!("Auto · {}", self.margin), |v| v.to_string())
@@ -231,28 +219,7 @@ impl<'a> Advanced<'a> {
             Scope::Book => "This book",
             Scope::Inherit => "Use defaults",
         };
-        let body = g.row * 3 / 5;
-        let inset = g.row / 2;
-        let left = g.left + inset;
-        let right = g.right - inset;
-        let draw = |f: &mut Frame, text: &str, x, y, size, end| {
-            labels::draw(f, DEFAULT_FONT, text, x, y, size, end)
-        };
-        draw(
-            frame,
-            "Advanced typography",
-            left,
-            title + g.row / 4,
-            g.row * 3 / 4,
-            right,
-        );
-        let help = self.error.unwrap_or(match self.scope {
-            Scope::Defaults => "Applies to books without an override.",
-            Scope::Book => "Includes this book’s Aa settings.",
-            Scope::Inherit => "Apply to remove this book’s override.",
-        });
-        draw(frame, help, left, title + g.row * 6 / 5, g.row / 2, right);
-        let rows = [
+        [
             ("Save for", scope.to_owned()),
             ("Left margin", side(v.left)),
             ("Right margin", side(v.right)),
@@ -284,7 +251,55 @@ impl<'a> Advanced<'a> {
             ),
             ("Apply", String::new()),
             ("Cancel", String::new()),
-        ];
+        ]
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn accessible(&self) -> crate::window::accessibility::Page {
+        let mut page =
+            crate::window::accessibility::Page::overlay("advanced", "Advanced typography");
+        let rows = self.rows();
+        let (name, value) = &rows[self.focus];
+        page.text(self.error.unwrap_or_default());
+        page.adjustments(format!("{name} {value}"), self.focus < RESET);
+        page
+    }
+
+    pub fn draw(&self, frame: &mut Frame) {
+        let g = Geometry::new(frame, self.scale);
+        if g.row < 6 {
+            return;
+        }
+        let title = g.first - 2 * g.row;
+        let bottom = g.first + (ROWS + 1) * g.row;
+        for y in title..bottom {
+            for x in g.left..g.right {
+                let border = x == g.left || x + 1 == g.right || y == title || y + 1 == bottom;
+                frame.set_gray(x, y, if border { 0 } else { 255 });
+            }
+        }
+        let body = g.row * 3 / 5;
+        let inset = g.row / 2;
+        let left = g.left + inset;
+        let right = g.right - inset;
+        let draw = |f: &mut Frame, text: &str, x, y, size, end| {
+            labels::draw(f, DEFAULT_FONT, text, x, y, size, end)
+        };
+        draw(
+            frame,
+            "Advanced typography",
+            left,
+            title + g.row / 4,
+            g.row * 3 / 4,
+            right,
+        );
+        let help = self.error.unwrap_or(match self.scope {
+            Scope::Defaults => "Applies to books without an override.",
+            Scope::Book => "Includes this book’s Aa settings.",
+            Scope::Inherit => "Apply to remove this book’s override.",
+        });
+        draw(frame, help, left, title + g.row * 6 / 5, g.row / 2, right);
+        let rows = self.rows();
         let minus = g.split - 5 * g.row / 2;
         for (index, (label, value)) in rows.iter().enumerate() {
             let y = g.first + index * g.row;

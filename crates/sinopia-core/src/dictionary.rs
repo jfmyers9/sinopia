@@ -277,6 +277,14 @@ impl DictionaryOverlay {
         Some(page_start + word.start..page_start + word.end)
     }
 
+    /// Text of the current lookup, including setup or error messages.
+    pub fn definition(&self) -> Option<&str> {
+        match self.state.as_ref()? {
+            State::Definition { body, .. } => Some(body.as_ref()),
+            State::Select(_) => None,
+        }
+    }
+
     pub fn selected_word<'a>(&self, reader: &'a TextReader<'_>) -> Option<&'a str> {
         reader.page_text().get(self.word()?.clone())
     }

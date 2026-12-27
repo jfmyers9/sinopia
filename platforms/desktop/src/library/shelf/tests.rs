@@ -453,3 +453,99 @@ fn stale_first_copy_keeps_the_second_preview_position_and_reader() {
         app.command(Back, &frame);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn accessibility_book_search_contents_note_and_export() {
+    use crate::window::ReaderAction;
+    use sinopia_appkit::accessibility::Role;
+    let temp = LibraryDir::new();
+    fs::write(temp.books().join("book.epub"), EPUB).unwrap();
+    let mut app = temp.browser();
+    let frame = Frame::new(640, 800, 512000).unwrap();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app, &frame);
+    render(&app, &frame);
+    let press = |app: &mut dyn WindowView, name: &str| {
+        let page = app.accessible_page(&frame);
+        let i = page
+            .items
+            .iter()
+            .position(|s| s.starts_with(name))
+            .unwrap_or_else(|| panic!("missing {name} in {:?}", page.items));
+        assert_ne!(
+            page.action(app, &frame, "ax-open", &i.to_string()),
+            Change::None,
+            "{name}"
+        );
+    };
+    app.shortcut(Shortcut::Search, &frame);
+    app.paste_text("tide", &frame);
+    settle(&mut app, &frame);
+    let query = app.accessible_page(&frame);
+    assert_eq!(query.context, "library-search");
+    assert!(matches!(&query.roles[query.selected],Role::Input{value,..} if value=="tide"));
+    press(&mut app, "Show results");
+    let page = app.accessible_page(&frame);
+    page.action(&mut app, &frame, "ax-open", "0");
+    assert_eq!(app.accessible_page(&frame).context, "reader");
+    app.shortcut(Shortcut::Contents, &frame);
+    assert_eq!(app.accessible_page(&frame).context, "contents");
+    press(&mut app, "Close");
+    app.shortcut(Shortcut::Search, &frame);
+    app.paste_text("the", &frame);
+    settle(&mut app, &frame);
+    let page = app.accessible_page(&frame);
+    assert_eq!(page.context, "find");
+    assert!(matches!(&page.roles[page.selected],Role::Input{value,..} if value=="the"));
+    press(&mut app, "Match 2,");
+    assert_eq!(app.accessible_page(&frame).context, "reader");
+    app.shortcut(Shortcut::Notebook, &frame);
+    let note = app.accessible_page(&frame);
+    assert_eq!(note.context, "note-edit");
+    assert_eq!(
+        note.action(&mut app, &frame, "ax-replace", "0:📚: text"),
+        Change::Redraw
+    );
+    assert_eq!(
+        note.action(&mut app, &frame, "ax-replace", "0:stale"),
+        Change::None
+    );
+    let note = app.accessible_page(&frame);
+    assert_eq!(
+        note.action(&mut app, &frame, "ax-set-selection", "0:1:4"),
+        Change::None
+    );
+    assert_eq!(
+        note.action(&mut app, &frame, "ax-set-selection", "0:0:4"),
+        Change::Redraw
+    );
+    let note = app.accessible_page(&frame);
+    assert_eq!(
+        note.action(&mut app, &frame, "ax-replace", "0:Edited"),
+        Change::Redraw
+    );
+    press(&mut app, "Save note");
+    let saved = app.accessible_page(&frame);
+    assert_eq!(saved.context, "reader", "{:?}", saved.items);
+    app.shortcut(Shortcut::Reader(ReaderAction::Marks), &frame);
+    let page = app.accessible_page(&frame);
+    assert_eq!(page.context, "marks");
+    assert!(page.items[page.selected].contains("Edited: text"));
+    let i = page
+        .items
+        .iter()
+        .position(|s| s.starts_with("Export"))
+        .unwrap()
+        .to_string();
+    assert!(page.export(&app, &frame, &i));
+    let mut out = tempfile::tempfile().unwrap();
+    assert_eq!(app.notebook_export(&mut out).unwrap(), 1);
+    press(&mut app, "Remove selected");
+    assert!(!page.export(&app, &frame, &i));
+    press(&mut app, "Cancel");
+    press(&mut app, "Close");
+    app.shortcut(Shortcut::Dictionary, &frame);
+    assert_eq!(app.accessible_page(&frame).context, "lookup");
+    press(&mut app, "Close");
+}

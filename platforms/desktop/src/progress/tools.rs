@@ -1,5 +1,7 @@
 //! Per-open navigation and transient reader controls. Only committing an
 //! annotation writes its store. Explicit jumps use the normal session effects.
+#[cfg(target_os = "macos")]
+mod accessibility;
 mod find;
 mod list;
 mod note;

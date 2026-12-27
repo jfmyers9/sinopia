@@ -3,6 +3,8 @@ pub(crate) mod destination;
 pub(crate) fn draw_figures(reader: &sinopia_core::TextReader<'_>, frame: &mut Frame) {
     figures::Previews::default().draw(reader, frame);
 }
+#[cfg(target_os = "macos")]
+mod accessibility;
 mod figures;
 mod illustration;
 mod journal;
@@ -418,10 +420,15 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
 
     pub fn with_typography(mut self, typography: &'a crate::typography::Typography) -> Self {
         self.typography = Some(typography);
-        self.tools = tools::Tools::new(
-            progress_dirs().as_ref().map(|(root, _)| root.as_path()),
-            &self.screen,
-        );
+        #[cfg(not(test))]
+        let root = progress_dirs().map(|(root, _)| root);
+        // Browser fixtures supply a temporary settings directory. Never load
+        // or commit their annotations in the signed-in user's notebook.
+        #[cfg(test)]
+        let root = typography
+            .resource_dir()
+            .map(|dir| dir.join("fixture-notes"));
+        self.tools = tools::Tools::new(root.as_deref(), &self.screen);
         self.tools.refresh(&mut self.screen);
         self.with_default_size(typography.default_size())
     }
@@ -625,13 +632,25 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
     #[cfg(target_os = "macos")]
     fn accessible_page(&self, frame: &Frame) -> crate::window::accessibility::Page {
         if self.menu_open() {
-            return Default::default();
+            let mut page = self.accessible_overlay(frame);
+            page.anchor = Some((self.screen.reader().book_id(), self.screen.anchor()));
+            return page;
         }
-        crate::window::accessibility::Page::reader(
+        let mut page = crate::window::accessibility::Page::reader(
             &self.screen,
             frame,
             self.source_title.as_deref(),
-        )
+        );
+        if let Some(text) = self.tools.marks.selected(self.screen.reader()) {
+            page.heading.push_str(&format!(
+                ", selected {}",
+                crate::window::accessibility::label(text)
+            ));
+        }
+        if let Some(message) = self.reader_tools().notice {
+            page.heading.push_str(&format!(", {message}"));
+        }
+        page
     }
 
     #[cfg(target_os = "macos")]
@@ -2142,6 +2161,27 @@ mod tests {
         let mut reopened = DictionaryChain::configured(Some(root), vec![launch]).unwrap();
         assert_eq!(reopened.lookup("Tide"), Ok(Some("First".into())));
         assert_eq!(reopened.paths.len(), 2);
+
+        #[cfg(target_os = "macos")]
+        {
+            use crate::resources::{menu, replace};
+            view.command(Command::Back, &frame);
+            let updated = fixture.write("Ocean", &[("tide", b"Rising water")]);
+            let token = menu(root, Dictionary).unwrap().tokens.remove(0);
+            replace(root, Dictionary, &name, &token, &updated).unwrap();
+            view.shortcut(Shortcut::Dictionary, &frame);
+            let picker = view.accessible_page(&frame);
+            assert_eq!(picker.context, "lookup");
+            let button = picker.items.iter().position(|s| s == "Look up").unwrap();
+            picker.action(&mut view, &frame, "ax-open", &button.to_string());
+            let lookup = view.accessible_page(&frame);
+            assert!(
+                lookup.items.iter().any(|s| s.contains("Rising water")),
+                "{lookup:?}"
+            );
+            assert_eq!(menu(root, Dictionary).unwrap().enabled, [name]);
+            assert_eq!(view.screen.anchor(), anchor);
+        }
     }
 
     #[test]

@@ -16,9 +16,9 @@ const MAX_ZOOM: usize = 16;
 
 pub(super) struct Illustration {
     image: Raster,
-    caption: String,
+    pub(super) caption: String,
     scale: u16,
-    zoom: usize,
+    pub(super) zoom: usize,
     center: (f64, f64),
 }
 

@@ -272,3 +272,38 @@ fn invalid_chapter_cannot_be_overwritten_from_a_fallback_page() {
     assert!(view.reader_tools().unsaved);
     assert_eq!(store.load_checked(id).unwrap(), Some(bad));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn accessibility_retry_after_reconnection_preserves_anchor() {
+    let f = Fixture::new();
+    let mut view = f.interrupt();
+    let anchor = view.screen.anchor();
+    assert!(!view.prepare_leave(Departure::Quit));
+    let page = view.accessible_page(&f.frame);
+    assert_eq!(page.context, "recovery");
+    assert_eq!(page.items[page.selected], "Retry save");
+    assert_eq!(
+        page.action(&mut view, &f.frame, "ax-open", &page.selected.to_string()),
+        Change::Redraw
+    );
+    let failed = view.accessible_page(&f.frame);
+    assert!(failed.heading.contains("failed"));
+    let leave = page
+        .items
+        .iter()
+        .position(|s| s == "Leave without saving")
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        page.action(&mut view, &f.frame, "ax-open", &leave),
+        Change::None
+    );
+    f.reconnect();
+    assert_eq!(
+        failed.action(&mut view, &f.frame, "ax-open", &failed.selected.to_string()),
+        Change::Closed
+    );
+    assert!(matches!(view.take_departure(), Some(Departure::Quit)));
+    assert_eq!(f.open().screen.anchor(), anchor);
+}

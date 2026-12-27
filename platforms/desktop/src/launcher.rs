@@ -569,13 +569,29 @@ impl<'a> Launcher<'a> {
 impl WindowView for Launcher<'_> {
     #[cfg(target_os = "macos")]
     fn accessible_page(&self, frame: &Frame) -> crate::window::accessibility::Page {
-        if self.menu_open() || self.search_focused() {
-            return Default::default();
+        use crate::window::accessibility::Page;
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &self.services {
+            return panel.accessible(&self.services_config);
         }
         match &self.mode {
             Mode::Library(browser) => browser.accessible_page(frame),
             Mode::Book { view, .. } => view.accessible_page(frame),
-            _ => Default::default(),
+            Mode::Welcome { focus, message } => {
+                let mut page = Page::overlay(
+                    "welcome",
+                    message.as_deref().unwrap_or("Welcome to Sinopia"),
+                );
+                for (i, title) in WELCOME_ROWS.iter().enumerate() {
+                    page.choice(*title, i, *focus);
+                }
+                page
+            }
+            Mode::Calibration(_) => {
+                let mut page = Page::overlay("calibration", "Calibration cards");
+                page.close();
+                page
+            }
         }
     }
 

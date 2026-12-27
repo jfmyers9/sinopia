@@ -551,14 +551,50 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
     #[cfg(target_os = "macos")]
     fn accessible_page(&self, frame: &Frame) -> crate::window::accessibility::Page {
         use crate::window::accessibility::{Page, label};
-        if self.menu_open() || self.search_focused() {
-            return Page::default();
+        if let Some(panel) = &self.notebook {
+            return panel.accessible();
+        }
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &self.services {
+            return panel.accessible(&self.services_config);
         }
         if let Some(view) = &self.reader {
             return view.accessible_page(frame);
         }
+        if let Some(menu) = &self.actions {
+            let mut page = Page::overlay("actions", "Book actions");
+            for (i, (name, _)) in menu.rows.iter().enumerate() {
+                page.choice(*name, i, menu.focus);
+            }
+            page.close();
+            return page;
+        }
+        if let Some(overview) = &self.overview {
+            let mut page = Page::overlay("overview", overview.title());
+            page.close();
+            return page;
+        }
+        if self.shelf.modal() {
+            return self.shelf.accessible_panel(&self.catalog);
+        }
         let nav = self.catalog.navigation();
         let total = self.catalog.len();
+        if self.catalog.search.focused() {
+            let mut page =
+                Page::overlay("library-search", format!("Search library, {total} books"));
+            page.field(
+                "Search library",
+                self.catalog.search.accessible(),
+                None,
+                true,
+            );
+            page.command("Show results", Command::Select);
+            page.command("Clear search", Command::Back);
+            for book in self.catalog.page() {
+                page.text(label(shelf::display_title(book)));
+            }
+            return page;
+        }
         let visible = nav.visible();
         let mut page = Page {
             context: "shelf",

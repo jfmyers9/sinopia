@@ -22,7 +22,7 @@ const NO_PAGE: &str = "Page outside this book. Try a smaller number.";
 
 #[derive(Default)]
 pub(super) struct Panel {
-    input: String,
+    pub(super) input: String,
     scan: Option<Jump>,
     error: Option<&'static str>,
 }

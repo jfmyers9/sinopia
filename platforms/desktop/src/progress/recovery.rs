@@ -159,6 +159,25 @@ impl Recovery {
         Ok(state)
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn accessible(&self) -> crate::window::accessibility::Page {
+        let mut page = crate::window::accessibility::Page::overlay(
+            "recovery",
+            if self.retry_failed {
+                "Save failed again"
+            } else {
+                "Unsaved reading progress"
+            },
+        );
+        if let Some(issue) = self.issue {
+            page.text(issue);
+        }
+        for (i, name) in CHOICES.iter().enumerate() {
+            page.choice(*name, i, self.focus);
+        }
+        page
+    }
+
     pub(super) fn draw(&self, frame: &mut Frame) {
         let _ = sinopia_core::controls::draw_list(
             frame,

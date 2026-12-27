@@ -1423,8 +1423,14 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                 if let Some(mac) = &mut self.mac
                     && let Some(viewport) = screen.presented
                 {
+                    // A bundled launch already presents native Welcome buttons
+                    // (including the sample book) above the host canvas.
+                    let mut page = self.view.accessible_page(&self.frame);
+                    if mac.bundled && page.context == "welcome" {
+                        page = accessibility::Page::default();
+                    }
                     mac.access.present(
-                        self.view.accessible_page(&self.frame),
+                        page,
                         viewport,
                         screen.window.inner_size().width as usize,
                         mac.prefs.footer,

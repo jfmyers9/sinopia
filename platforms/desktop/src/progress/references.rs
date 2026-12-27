@@ -339,6 +339,68 @@ impl Navigation {
         toc.open_entries(total, focus)
     }
 
+    fn link_label(&self, reader: &TextReader<'_>, index: usize) -> String {
+        let Some(item) = self.entry(reader, index) else {
+            return "Finding link…".to_owned();
+        };
+        let kind = match item.kind {
+            ReferenceKind::Image => "Image",
+            ReferenceKind::Footnote => "Note",
+            ReferenceKind::Link => "Link",
+        };
+        if item.label.trim().is_empty() {
+            kind.to_owned()
+        } else {
+            format!("{kind} · {}", item.label)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn accessible_list(
+        &self,
+        toc: &TocOverlay,
+        screen: &ReaderScreen<'_>,
+        frame: &Frame,
+    ) -> crate::window::accessibility::Page {
+        use crate::window::accessibility::Page;
+        let reader = screen.reader();
+        let mut page = if self.links_open {
+            Page::overlay("links", "Chapter links")
+        } else {
+            Page::overlay("contents", "Contents")
+        };
+        let focus = toc.selected_chapter().unwrap_or_default();
+        for i in toc.visible(frame).unwrap_or_default() {
+            let title = if self.links_open {
+                self.link_label(reader, i)
+            } else {
+                self.contents
+                    .as_ref()
+                    .and_then(|entries| entries.get(i))
+                    .map(|e| e.title.as_str())
+                    .or_else(|| reader.chapter_label(i))
+                    .unwrap_or("Chapter")
+                    .to_owned()
+            };
+            page.choice(format!("{}, {title}", i + 1), i, focus);
+        }
+        if page.items.is_empty() {
+            page.text(if !self.links_open {
+                "No chapters"
+            } else if !self.matches_chapter(reader) {
+                "Finding links…"
+            } else if self.failed {
+                "Links unavailable"
+            } else {
+                "None in this chapter"
+            });
+        } else {
+            page.pages();
+        }
+        page.close();
+        page
+    }
+
     pub fn draw_list(
         &self,
         toc: &TocOverlay,
@@ -361,21 +423,7 @@ impl Navigation {
             let visible = toc.visible(frame).unwrap_or_default();
             let first = visible.start;
             let labels: Vec<_> = visible
-                .map(|index| {
-                    let Some(item) = self.entry(reader, index) else {
-                        return "Finding link…".to_owned();
-                    };
-                    let kind = match item.kind {
-                        ReferenceKind::Image => "Image",
-                        ReferenceKind::Footnote => "Note",
-                        ReferenceKind::Link => "Link",
-                    };
-                    if item.label.trim().is_empty() {
-                        kind.to_owned()
-                    } else {
-                        format!("{kind} · {}", item.label)
-                    }
-                })
+                .map(|index| self.link_label(reader, index))
                 .collect();
             return toc.draw_entries(
                 reader,
