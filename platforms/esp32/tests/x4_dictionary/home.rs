@@ -54,11 +54,12 @@ fn dictionaries(card: &Card) {
 fn check_result(reader: &daily::Reader<'_>, damaged: bool) {
     let text = reader.app().session().reader();
     let mut overlay = DictionaryOverlay::default();
+    overlay.open_at(text, 110, 50);
     if damaged {
-        overlay
-            .message("Invalid dictionary. Replace the three files with a matching StarDict set.");
+        overlay.message_at_selection(
+            "Invalid dictionary. Replace the three files with a matching StarDict set.",
+        );
     } else {
-        overlay.open_at(text, 110, 50);
         overlay.lookup_selected(text, |word| {
             assert_eq!(word, "Green");
             Ok(Some(BODY.into()))

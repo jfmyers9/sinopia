@@ -54,9 +54,9 @@ const MAX_INDEX: u64 = 8 * 1024 * 1024;
 // Keep every possible file position representable on signed 32-bit seek hosts.
 const MAX_DATA: u64 = i32::MAX as u64;
 
-const INSTALL: &str = "Add matching .ifo, .idx and .dict files to the state folder. \
+const INSTALL: &str = "No dictionary installed.\n\nAdd matching .ifo, .idx and .dict files to the state folder. \
     Use dictionary, dictionary2, dictionary3 or dictionary4 as the name.";
-const CARD_INSTALL: &str = "Copy matching .ifo, .idx and .dict files to the Sinopia folder. \
+const CARD_INSTALL: &str = "No dictionary installed.\n\nCopy matching .ifo, .idx and .dict files to the Sinopia folder. \
     Choose a free name from dictionary, dictionary2, dictionary3 or dictionary4.";
 const NO_INDEX: &str =
     "Missing .idx file. Add the matching uncompressed index next to the .ifo file.";
@@ -412,7 +412,7 @@ mod tests {
             } else {
                 assert_eq!(tools.advance(&reader), Change::Redraw);
                 assert!(!tools.loading());
-                assert_eq!(tools.overlay.selected_word(&reader), None);
+                assert_eq!(tools.overlay.selected_word(&reader), Some("Sea"));
                 assert_eq!(send(&mut tools, Tap(240, 400)), Change::Closed);
             }
             assert_eq!(tools.advance(&reader), Change::None);
@@ -565,9 +565,10 @@ mod tests {
         files.install(&[("reader's", b"Possessive")]);
         assert_eq!(tools.advance(&reader), Change::None);
         assert!(tools.lexicon.pending.is_none() && tools.lexicon.ready.is_none());
-        assert!(tools.overlay.selected_word(&reader).is_none());
+        assert_eq!(tools.overlay.selected_word(&reader), Some("Reader’s"));
         let mut expected = DictionaryOverlay::default();
-        expected.message(INSTALL);
+        expected.open_at(&reader, 115, 45);
+        expected.message_at_selection(INSTALL);
         let mut reference = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
         assert!(expected.draw(&reader, &mut reference, FONT).unwrap());
         assert!(tools.draw(&reader, &mut frame, FONT).unwrap());
@@ -611,8 +612,8 @@ mod tests {
             change
         };
         assert_eq!(touch(&mut tools, Hold(115, 45)), Change::Opened);
-        assert!(tools.overlay.selected_word(&reader).is_none());
-        // Guidance has one full-width Back button, even on the left.
+        assert_eq!(tools.overlay.selected_word(&reader), Some("Reader’s"));
+        // Setup keeps the held word in view but never offers a new lookup.
         assert_eq!(touch(&mut tools, Tap(120, 750)), Change::Closed);
         files.install(&[("first", b"Entry")]);
         assert_eq!(touch(&mut tools, Hold(115, 45)), Change::Opened);
@@ -622,6 +623,7 @@ mod tests {
         assert_eq!(tools.overlay.selected_word(&reader), Some("First"));
         assert_eq!(touch(&mut tools, Tap(320, 450)), Change::Redraw);
         assert!(tools.lexicon.ready.is_some() && !tools.loading());
+        assert_eq!(touch(&mut tools, Tap(350, 750)), Change::Redraw);
         assert_eq!(touch(&mut tools, Tap(350, 750)), Change::Closed);
         assert!(tools.lexicon.ready.is_none() && !tools.active());
         assert_eq!(reader.position(), anchor);
@@ -696,7 +698,7 @@ mod tests {
         check(&tools, &mut frame, &long);
         let first = frame.pixels().to_vec();
         assert_eq!(
-            tools.touch(Tap(395, 420), &reader, &frame, FONT),
+            tools.touch(Tap(350, 750), &reader, &frame, FONT),
             Change::Redraw
         );
         tools.draw(&reader, &mut frame, FONT).unwrap();
@@ -776,7 +778,7 @@ mod tests {
         fs::remove_file(files.path("dict")).unwrap();
         assert_eq!(send(&mut tools, Hold(115, 45)), Change::Opened);
         assert_eq!(tools.advance(&reader), Change::None);
-        assert_eq!(tools.overlay.selected_word(&reader), None);
+        assert_eq!(tools.overlay.selected_word(&reader), Some("Reader’s"));
         assert_eq!(send(&mut tools, Tap(240, 400)), Change::Closed);
     }
 
