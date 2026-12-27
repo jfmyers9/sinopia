@@ -15,6 +15,10 @@ pub mod xpointer;
 
 use limits::Budget;
 pub use limits::EpubLimits;
+#[cfg(feature = "illustrations")]
+pub use publication::figures::Figure;
+#[cfg(feature = "illustrations")]
+pub(crate) use publication::figures::Figures;
 #[cfg(feature = "references")]
 pub use publication::{ContentsEntry, Reference, ReferenceKind, ReferencePreview};
 pub use publication::{Publication, Section, SpineItem};

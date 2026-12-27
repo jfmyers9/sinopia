@@ -2,7 +2,6 @@
 //! paginator are absolute within the item even as the prefix is discarded.
 use super::{
     EpubError, Publication, Result, Section,
-    archive::PayloadRead,
     blocks::{self, Block},
     inflate::{BLOCK, EntryReader},
     xhtml::{Flow, Output},
@@ -20,6 +19,8 @@ struct Decoder {
 }
 
 pub(crate) struct Window {
+    #[cfg(feature = "illustrations")]
+    pub(crate) figures: Option<Box<super::Figures>>,
     pub section: Rc<Section>,
     pub base: usize,
     decoder: Option<Box<Decoder>>,
@@ -37,6 +38,8 @@ impl Window {
                 links: Some(alloc::vec::Vec::new()),
             }),
             base: 0,
+            #[cfg(feature = "illustrations")]
+            figures: None,
             more_cached: false,
             decoder: Some(Box::new(Decoder {
                 input,
@@ -53,6 +56,8 @@ impl Window {
         Self {
             section,
             base: 0,
+            #[cfg(feature = "illustrations")]
+            figures: None,
             more_cached: false,
             decoder: None,
         }
@@ -64,6 +69,8 @@ impl Window {
             section: Rc::new(block.section),
             base: block.base,
             decoder: None,
+            #[cfg(feature = "illustrations")]
+            figures: None,
             more_cached: !block.last,
         })
     }
@@ -116,7 +123,7 @@ impl Window {
             }
             // Missing, evicted or incomplete next block. Restart the decoder
             // once, then keep it live for subsequent forward turns.
-            *self = book.window(index)?.ok_or(EpubError::Empty)?;
+            *self = book.fresh_reader_window(index)?.ok_or(EpubError::Empty)?;
             while !self.done() && self.end() <= end {
                 self.decode(book, keep)?;
             }
@@ -128,7 +135,13 @@ impl Window {
     fn decode(&mut self, book: &Publication<'_>, keep: usize) -> Result<()> {
         self.discard(keep);
         let before = self.section.text().len();
-        self.fill(&book.read_at, false)?;
+        self.fill(book, false)?;
+        // A normalized block cannot reconstruct diagram geometry. Cache
+        // text-only ranges, and restart from the source on the first gap.
+        #[cfg(feature = "illustrations")]
+        if book.illustrations && self.figures.as_ref().is_none_or(|f| !f.items.is_empty()) {
+            return Ok(());
+        }
         blocks::store(book, &self.section, self.base, before, self.done());
         Ok(())
     }
@@ -143,6 +156,10 @@ impl Window {
             return;
         }
         out.text.drain(..n);
+        #[cfg(feature = "illustrations")]
+        if let Some(figures) = &mut self.figures {
+            figures.discard(self.base + n);
+        }
         #[cfg(feature = "references")]
         if let Some(links) = &mut section.links {
             links.retain(|range| range.end > self.base + n);
@@ -168,12 +185,12 @@ impl Window {
     /// ordinary reader lookahead, a scan must yield even on hidden markup.
     pub(crate) fn scan_step(&mut self, book: &Publication<'_>, keep: usize) -> Result<()> {
         self.discard(keep);
-        self.fill(&book.read_at, true)
+        self.fill(book, true)
     }
 
     // Stop at the first block that produces output, even for very long
     // paragraphs. Hidden subtrees and empty entries need no extra storage.
-    fn fill(&mut self, read: &PayloadRead<'_>, single: bool) -> Result<()> {
+    fn fill(&mut self, book: &Publication<'_>, single: bool) -> Result<()> {
         let Some(d) = self.decoder.as_mut() else {
             return Ok(());
         };
@@ -181,7 +198,7 @@ impl Window {
         let out = &mut section.output;
         let before = out.text.len();
         loop {
-            let (n, done) = d.input.read_blocks(read, &mut d.block, single)?;
+            let (n, done) = d.input.read_blocks(&book.read_at, &mut d.block, single)?;
             d.xml.feed(&d.block[..n], done, |event| {
                 #[cfg(feature = "references")]
                 let start = self.base + out.text.len();
@@ -201,6 +218,10 @@ impl Window {
                     }
                     super::xml::Event::Close("a") if d.flow.visible() => d.link = false,
                     _ => {}
+                }
+                #[cfg(feature = "illustrations")]
+                if let Some(figures) = &mut self.figures {
+                    figures.event(book, section.index, start, &event, d.flow.visible());
                 }
                 d.flow.event(out, event)?;
                 #[cfg(feature = "references")]
@@ -230,7 +251,14 @@ impl Window {
             }
             if done {
                 d.flow.finish()?;
-                if self.base > 0 || !out.text.is_empty() {
+                // A graphic-only reader page has an anchor at byte zero.
+                // Emit just its normal terminal newline in the layout window.
+                // Search, exchange and legacy ID scans use text-only windows.
+                #[cfg(feature = "illustrations")]
+                let illustrated = self.figures.as_ref().is_some_and(|f| !f.items.is_empty());
+                #[cfg(not(feature = "illustrations"))]
+                let illustrated = false;
+                if self.base > 0 || !out.text.is_empty() || illustrated {
                     out.text.push('\n');
                 }
                 self.decoder = None;

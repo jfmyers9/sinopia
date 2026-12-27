@@ -27,6 +27,8 @@ use core::{
 
 #[cfg(feature = "references")]
 mod contents;
+#[cfg(feature = "illustrations")]
+pub(crate) mod figures;
 #[cfg(feature = "references")]
 mod references;
 #[cfg(feature = "references")]
@@ -69,6 +71,8 @@ impl Section {
 }
 
 pub struct Publication<'a> {
+    #[cfg(feature = "illustrations")]
+    pub(crate) illustrations: bool,
     title: String,
     author: String,
     cover: super::cover::Art<super::cover::Cover>,
@@ -167,8 +171,28 @@ impl<'a> Publication<'a> {
             }),
             limits,
             cache: None,
+            #[cfg(feature = "illustrations")]
+            illustrations: false,
             recent: RefCell::default(),
         })
+    }
+
+    /// Enable page-local diagrams in the streamed reader. Text-only
+    /// APIs and transfer positions retain the original normalization.
+    #[cfg(feature = "illustrations")]
+    pub fn with_illustrations(mut self) -> Self {
+        self.illustrations = true;
+        self
+    }
+    #[cfg(feature = "illustrations")]
+    pub(crate) fn illustrated_window(&self, chapter: usize) -> Result<Window> {
+        let mut window = self.search_window(chapter)?;
+        Rc::get_mut(&mut window.section)
+            .expect("fresh decoder")
+            .title
+            .clone_from(&self.spine[chapter].title);
+        window.figures = Some(Box::default());
+        Ok(window)
     }
 
     /// Attach a local, disposable cache shared by layouts of this book.
@@ -276,6 +300,16 @@ impl<'a> Publication<'a> {
         item.resource.sizes(self.limits.chapter_bytes)?;
         if let Some(window) = Window::seek(self, index, at) {
             return Ok(Some(window));
+        }
+        self.fresh_reader_window(index)
+    }
+
+    pub(super) fn fresh_reader_window(&self, index: usize) -> Result<Option<Window>> {
+        #[cfg(feature = "illustrations")]
+        if self.illustrations {
+            let mut window = self.illustrated_window(index)?;
+            window.advance(self, 0)?;
+            return Ok((window.end() > 0).then_some(window));
         }
         self.window(index)
     }
@@ -665,6 +699,8 @@ mod streaming_tests {
             }),
             limits: EpubLimits::default(),
             cache: None,
+            #[cfg(feature = "illustrations")]
+            illustrations: false,
             recent: RefCell::default(),
         }
     }

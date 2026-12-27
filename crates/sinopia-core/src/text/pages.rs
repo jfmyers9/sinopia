@@ -132,6 +132,8 @@ pub(super) struct Page {
     pub range: Range<usize>,
     pub text: String,
     pub lines: Vec<Line>,
+    #[cfg(feature = "illustrations")]
+    figures: Vec<crate::Figure>,
     pub spans: Vec<StyleSpan>,
     #[cfg(feature = "references")]
     pub links: Option<Vec<Range<usize>>>,
@@ -196,7 +198,7 @@ impl Pages {
         w: &Window,
         metrics: &Metrics<'_>,
         start: usize,
-        mut lines: Option<&mut Vec<Line>>,
+        mut page: Option<&mut Page>,
     ) -> Result<Option<usize>> {
         let offset = start - w.base;
         if let Some(text) = w.section.text().get(offset..) {
@@ -208,15 +210,23 @@ impl Pages {
                     .map_or(0, |(i, _)| i)
             };
             let mut end = 0;
-            if let Some(dst) = &mut lines {
-                dst.clear();
+            if let Some(dst) = &mut page {
+                dst.lines.clear();
+                #[cfg(feature = "illustrations")]
+                dst.figures.clear();
             }
+            #[cfg(feature = "illustrations")]
+            let mut flow = DiagramLayout::new(w, start, metrics);
             let paragraph =
                 start == 0 || super::breaks::paragraph(&w.section.text()[..offset], true);
             for line in metrics.lines(&text[..safe], 0, true, offset, w.spans(), paragraph) {
+                #[cfg(feature = "illustrations")]
+                let Some(line) = flow.place(line, &mut page)? else {
+                    break;
+                };
                 end = line.end;
-                if let Some(dst) = &mut lines {
-                    dst.push(line);
+                if let Some(dst) = &mut page {
+                    dst.lines.push(line);
                 }
             }
             if end > MAX_PAGE {
@@ -240,10 +250,10 @@ impl Pages {
         book: &Publication<'_>,
         metrics: &Metrics<'_>,
         start: usize,
-        mut lines: Option<&mut Vec<Line>>,
+        mut page: Option<&mut Page>,
     ) -> Result<usize> {
         loop {
-            if let Some(end) = Self::layout_ready(w, metrics, start, lines.as_deref_mut())? {
+            if let Some(end) = Self::layout_ready(w, metrics, start, page.as_deref_mut())? {
                 return Ok(end);
             }
             w.advance(book, start.saturating_sub(HISTORY))?;
@@ -277,8 +287,8 @@ impl Pages {
                 .reader_window(self.chapter, context)?
                 .ok_or(EpubError::Empty)?,
         };
-        let mut lines = Vec::new();
-        let end = Self::layout(&mut w, book, metrics, start, show.then_some(&mut lines))?;
+        let mut snapshot = Page::default();
+        let end = Self::layout(&mut w, book, metrics, start, show.then_some(&mut snapshot))?;
         if page == self.index.count {
             self.index.append(end, w.done() && end == w.end());
             if page > 0 && (self.index.complete || self.index.count.is_multiple_of(16)) {
@@ -295,8 +305,8 @@ impl Pages {
                 #[cfg(feature = "references")]
                 links: w.links(start..end),
                 text: text.into(),
-                lines,
                 spans,
+                ..snapshot
             };
         }
         if self.title != w.section.title() {
@@ -439,5 +449,108 @@ impl Pages {
         };
         self.go(book, metrics, page - 1)?;
         Ok(true)
+    }
+}
+
+#[cfg(feature = "illustrations")]
+impl super::TextReader<'_> {
+    /// Diagrams on the current page in reading order, independent of zoom.
+    pub fn figures(&self) -> &[crate::Figure] {
+        if let super::Source::Stream(_, p) = &self.source {
+            &p.visible.figures
+        } else {
+            &[]
+        }
+    }
+}
+
+#[cfg(feature = "illustrations")]
+struct DiagramLayout<'a> {
+    metrics: &'a Metrics<'a>,
+    remaining: &'a [crate::Figure],
+    start: usize,
+    shift: usize,
+    full: bool,
+    count: usize,
+}
+
+#[cfg(feature = "illustrations")]
+impl<'a> DiagramLayout<'a> {
+    fn new(w: &'a Window, start: usize, metrics: &'a Metrics<'a>) -> Self {
+        let items = w
+            .figures
+            .as_ref()
+            .map_or(&[][..], |figures| figures.items.as_slice());
+        let remaining = &items[items.partition_point(|f| f.at < start)..];
+        Self {
+            metrics,
+            start,
+            remaining,
+            shift: 0,
+            full: start == 0 && w.done() && w.section.text() == "\n",
+            count: 0,
+        }
+    }
+
+    // Reserve space before the line containing the insertion point. Break
+    // before that line when it and its diagram would straddle a page. This
+    // same calculation runs for indexing, restores and whole-book jumps.
+    fn place(&mut self, mut line: Line, page: &mut Option<&mut Page>) -> Result<Option<Line>> {
+        let m = self.metrics;
+        let n = self
+            .remaining
+            .partition_point(|f| f.at < self.start + line.end);
+        line.top += self.shift;
+        if n == 0 && self.shift == 0 {
+            return Ok(Some(line));
+        }
+        use ab_glyph::ScaleFont;
+        let h = m.typeface(line.heading).height();
+        let ink = h as usize + usize::from(h > (h as usize) as f32);
+        let space = m.height.saturating_sub(line.top);
+        if space < ink {
+            return Ok(None);
+        }
+        if n == 0 {
+            return Ok(Some(line));
+        }
+        let gap = (m.gap + 4).min(m.height / 12);
+        let desired = if self.full { m.height } else { m.height / 3 };
+        if line.top > 0 && (space < desired + gap + ink || self.count >= 4) {
+            return Ok(None);
+        }
+        let h = if self.full {
+            m.height
+        } else {
+            desired.min(space.saturating_sub(ink + gap))
+        };
+        // Four adjacent images share a strip. The chapter list remains
+        // available for additional raster references at the same offset.
+        let count = n.min(4 - self.count);
+        if h > 0 && count > 0 {
+            if let Some(dst) = page {
+                dst.figures
+                    .try_reserve(count)
+                    .map_err(|_| EpubError::Limit)?;
+                let width = m.width as usize / count;
+                for (i, figure) in self.remaining[..count].iter().enumerate() {
+                    let mut figure = figure.clone();
+                    figure.bounds = (
+                        m.left() + i * width,
+                        m.top() + line.top,
+                        width.saturating_sub(2),
+                        h,
+                    );
+                    dst.figures.push(figure);
+                }
+            }
+            if !self.full {
+                self.shift += h + gap;
+                line.top += h + gap;
+            }
+            self.count += count;
+        }
+        self.remaining = &self.remaining[n..];
+        Ok(Some(line))
     }
 }

@@ -95,7 +95,13 @@ impl Jump {
         if let Source::Stream(book, _) = &reader.source
             && self.window.is_none()
         {
-            self.window = Some(book.search_window(self.chapter)?);
+            #[cfg(feature = "illustrations")]
+            if book.illustrations && matches!(self.target, Target::Page(_)) {
+                self.window = Some(book.illustrated_window(self.chapter)?);
+            }
+            if self.window.is_none() {
+                self.window = Some(book.search_window(self.chapter)?);
+            }
         }
         let done = if let Target::Page(remaining) = self.target {
             self.page_step(reader, remaining)?

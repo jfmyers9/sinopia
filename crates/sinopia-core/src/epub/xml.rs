@@ -10,7 +10,7 @@ pub(super) const MAX_DEPTH: usize = 128;
 pub(super) struct Tag<'a, 'b> {
     pub name: &'a str,
     pub parent: &'a str,
-    attrs: &'b [(&'a str, Cow<'a, str>)],
+    pub(super) attrs: &'b [(&'a str, Cow<'a, str>)],
     #[cfg(feature = "references")]
     qualified: &'b [Option<Cow<'a, str>>; QUALIFIED.len()],
 }
