@@ -766,6 +766,19 @@ impl WindowView for Launcher<'_> {
         }
     }
 
+    fn paste_text(&mut self, text: &str, frame: &Frame) -> Change {
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &mut self.services {
+            let effect = panel.paste_text(text);
+            return self.apply_services_effect(effect);
+        }
+        match &mut self.mode {
+            Mode::Library(browser) => browser.paste_text(text, frame),
+            Mode::Book { view, .. } => view.paste_text(text, frame),
+            Mode::Welcome { .. } | Mode::Calibration(_) => Change::None,
+        }
+    }
+
     #[cfg(feature = "networking")]
     fn handoff(&mut self) -> Option<&mut crate::handoff::Handoff> {
         match &mut self.mode {

@@ -31,7 +31,7 @@ use crate::{
     launcher::{self, Picked},
     progress::statistics::Statistics,
     typography,
-    window::{Shortcut, WindowView},
+    window::{Shortcut, WindowView, paste_query},
 };
 use sinopia_core::{
     BookId, Frame, Input, View,
@@ -803,6 +803,15 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             }
         }
         Change::Redraw
+    }
+
+    fn paste_text(&mut self, text: &str, frame: &Frame) -> Change {
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &mut self.services {
+            let effect = panel.paste_text(text);
+            return self.apply_services_effect(effect, Some(frame));
+        }
+        self.search_key(&paste_query(text), frame)
     }
 
     fn shortcut(&mut self, key: Shortcut, frame: &Frame) -> Change {

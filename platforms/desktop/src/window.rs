@@ -588,6 +588,9 @@ pub trait WindowView {
     fn search_key(&mut self, _key: &Key, _frame: &Frame) -> Change {
         Change::None
     }
+    fn paste_text(&mut self, text: &str, frame: &Frame) -> Change {
+        self.search_key(&paste_query(text), frame)
+    }
     fn library_title(&self) -> Option<String> {
         None
     }
@@ -742,6 +745,11 @@ pub(crate) fn handle_key_with_modifiers(
     frame: &Frame,
 ) -> Change {
     if view.search_focused() {
+        if *key == Key::Named(NamedKey::Paste) {
+            return arboard::Clipboard::new()
+                .and_then(|mut clipboard| clipboard.get_text())
+                .map_or(Change::None, |text| view.paste_text(&text, frame));
+        }
         return view.search_key(key, frame);
     }
     if view.content().page_number().is_some() && !view.menu_open() {
@@ -803,8 +811,11 @@ pub(crate) fn handle_key_with_modifiers(
 // combinations. AltGr may be reported as Ctrl+Alt on Windows.
 fn editing_key(key: Key, text: Option<Key>, modifiers: ModifiersState) -> Option<Key> {
     if modifiers.super_key() || (modifiers.control_key() && !modifiers.alt_key()) {
-        return matches!(key, Key::Character(k) if k.eq_ignore_ascii_case("u"))
-            .then_some(Key::Named(NamedKey::Clear));
+        return match key {
+            Key::Character(k) if k.eq_ignore_ascii_case("u") => Some(Key::Named(NamedKey::Clear)),
+            Key::Character(k) if k.eq_ignore_ascii_case("v") => Some(Key::Named(NamedKey::Paste)),
+            _ => None,
+        };
     }
     if matches!(key, Key::Character(_))
         && let Some(text) = text
@@ -812,6 +823,11 @@ fn editing_key(key: Key, text: Option<Key>, modifiers: ModifiersState) -> Option
         return Some(text);
     }
     Some(key)
+}
+
+pub(crate) fn paste_query(text: &str) -> Key {
+    let text = &text[..text.floor_char_boundary(1024)];
+    Key::Character(text.split_whitespace().collect::<Vec<_>>().join(" ").into())
 }
 
 struct App<'a> {
@@ -1427,6 +1443,10 @@ mod tests {
                 Some(Key::Named(NamedKey::Clear))
             );
             assert_eq!(editing_key(key("f"), Some(key("f")), modifier), None);
+            assert_eq!(
+                editing_key(key("v"), Some(key("v")), modifier),
+                Some(Key::Named(NamedKey::Paste))
+            );
         }
         assert_eq!(
             editing_key(key("e"), Some(key("é")), ModifiersState::empty()),
@@ -1434,12 +1454,13 @@ mod tests {
         );
         assert_eq!(
             editing_key(
-                key("q"),
+                key("v"),
                 Some(key("@")),
                 ModifiersState::CONTROL | ModifiersState::ALT
             ),
             Some(key("@"))
         );
+        assert_eq!(paste_query("  one\n two  "), key("one two"));
     }
 
     #[test]
