@@ -31,6 +31,7 @@ pub(super) enum Item {
     Install,
     Start,
     Timer,
+    SleepScreen,
     Refresh,
     Keys,
     Fonts,
@@ -61,6 +62,7 @@ enum Page {
     Device,
     Usb,
     Timer,
+    SleepScreen,
     Refresh,
     Keys,
     Fonts,
@@ -129,6 +131,7 @@ impl Panel {
                 | Page::Usb
                 | Page::Storage(_)
                 | Page::Keys
+                | Page::SleepScreen
                 | Page::Timer
                 | Page::Refresh
                 | Page::Fonts => unreachable!(),
@@ -456,6 +459,7 @@ impl Reader<'_> {
             Item::Device => self.device_menu(panel, host),
             Item::Start => self.install_font(panel, host),
             Item::Install
+            | Item::SleepScreen
             | Item::Timer
             | Item::Refresh
             | Item::Keys
@@ -584,6 +588,7 @@ impl Reader<'_> {
             Item::Back => match core::mem::replace(&mut menu.page, Page::Main) {
                 Page::Main => self.home(panel, host),
                 Page::Usb
+                | Page::SleepScreen
                 | Page::Timer
                 | Page::Refresh
                 | Page::Keys

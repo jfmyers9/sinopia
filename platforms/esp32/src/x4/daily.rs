@@ -79,11 +79,7 @@ fn frame(host: &impl Host) -> Result<Frame> {
     Ok(frame)
 }
 
-pub fn sleep_screen(host: &impl Host) -> Result<Frame> {
-    let mut screen = frame(host)?;
-    settings::sleeping(&mut screen)?;
-    Ok(screen)
-}
+mod sleep;
 
 enum View {
     Device(device::Panel),

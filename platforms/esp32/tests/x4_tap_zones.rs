@@ -86,7 +86,7 @@ fn keys_touch_and_reboot_share_the_same_choice_without_a_book() {
     panel.press(
         &mut reader,
         &[
-            NEXT, NEXT, NEXT, NEXT, SELECT, NEXT, NEXT, NEXT, NEXT, SELECT,
+            NEXT, NEXT, NEXT, NEXT, SELECT, NEXT, NEXT, NEXT, NEXT, NEXT, SELECT,
         ],
     );
     let normal = panel.crc;

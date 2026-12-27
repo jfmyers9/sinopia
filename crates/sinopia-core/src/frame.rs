@@ -115,6 +115,47 @@ impl Frame {
         self.pixels.chunks_exact_mut(self.stride)
     }
 
+    /// Fit an opaque Gray8 raster on white, preserving its aspect ratio.
+    /// Both the desktop image sender and the e-ink device use this ordered
+    /// dither. No allocation or second output surface is required.
+    pub fn fit_grayscale(&mut self, gray: &[u8], width: usize, height: usize) -> bool {
+        if width == 0
+            || height == 0
+            || width > u16::MAX as usize
+            || height > u16::MAX as usize
+            || width.checked_mul(height) != Some(gray.len())
+        {
+            return false;
+        }
+        self.clear();
+        let (fw, fh) = (self.width(), self.height());
+        let w = fw.min((width * fh / height).max(1));
+        let h = fh.min((height * fw / width).max(1));
+        // Ordered dithering uses no error buffer. Average the source rectangle
+        // to preserve narrow lettering on high-resolution covers.
+        const BAYER: [[usize; 4]; 4] =
+            [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+        for y in 0..h {
+            let top = y * height / h;
+            let bottom = ((y + 1) * height / h).max(top + 1);
+            for x in 0..w {
+                let left = x * width / w;
+                let right = ((x + 1) * width / w).max(left + 1);
+                let mut sum = 0u64;
+                for row in top..bottom {
+                    for &v in &gray[row * width + left..row * width + right] {
+                        sum += u64::from(v);
+                    }
+                }
+                let threshold = BAYER[y % 4][x % 4] * 16 + 8;
+                if sum < threshold as u64 * (right - left) as u64 * (bottom - top) as u64 {
+                    self.set_gray(x + (fw - w) / 2, y + (fh - h) / 2, 0);
+                }
+            }
+        }
+        true
+    }
+
     pub fn clear(&mut self) {
         self.pixels.fill(255);
     }
@@ -185,6 +226,19 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sleep_raster_fit_centers_without_stretching_or_leaving_old_ink() {
+        let mut frame = Frame::with_format(8, 8, PixelFormat::Mono1, 8).unwrap();
+        assert!(frame.fit_grayscale(&[0, 0], 2, 1));
+        assert_eq!(frame.pixels(), &[255, 255, 0, 0, 0, 0, 255, 255]);
+        assert!(frame.fit_grayscale(&[0, 0], 1, 2));
+        assert_eq!(frame.pixels(), &[0xc3; 8]);
+        assert!(!frame.fit_grayscale(&[], 0, 0));
+        assert!(!frame.fit_grayscale(&[1], usize::MAX, 1));
+        assert!(!frame.fit_grayscale(&[1], 1, 2));
+        assert_eq!(frame.pixels(), &[0xc3; 8]);
+    }
 
     #[test]
     fn checks_size_before_allocating() {

@@ -1,5 +1,5 @@
 //! Persistent board policy. A damaged or interrupted write keeps safe defaults.
-use super::super::{Display, View, appearance};
+use super::super::{Display, View, appearance, sleep::Mode};
 use super::{Frame, Host, Item, Page, Panel, Path, Reader, Result, fat, io, list::*};
 use alloc::format;
 use sinopia_core::controls::bookshelf::Labels;
@@ -12,21 +12,29 @@ pub(in crate::x4::daily) struct Options {
     pub minutes: u8,
     pub refresh: u8,
     pub reverse: bool,
+    pub sleep: Mode,
 }
 fn label(list: &[(u8, &'static str)], v: u8) -> Option<&'static str> {
     list.iter().find(|x| x.0 == v).map(|x| x.1)
 }
 fn parse(text: &str) -> Option<Options> {
-    let mut fields = text.strip_prefix("v1 ")?.strip_suffix('\n')?.split(' ');
+    let mut fields = text.strip_suffix('\n')?.split(' ');
+    let version = fields.next()?;
     let minutes = fields.next()?.parse().ok()?;
     let refresh = fields.next()?.parse().ok()?;
     let reverse = fields.next()?.parse().ok()?;
+    let sleep = match version {
+        "v1" => Mode::Cover,
+        "v2" => Mode::parse(fields.next()?)?,
+        _ => return None,
+    };
     label(&SLEEP, minutes)?;
     label(&REFRESH, refresh)?;
     fields.next().is_none().then_some(Options {
         minutes,
         refresh,
         reverse,
+        sleep,
     })
 }
 impl Options {
@@ -39,17 +47,19 @@ impl Options {
                 minutes: 15,
                 refresh: 6,
                 reverse: false,
+                sleep: Mode::Cover,
             })
     }
-    pub(super) fn save(self, root: &Path) -> io::Result<()> {
+    pub(in crate::x4::daily) fn save(self, root: &Path) -> io::Result<()> {
         let Self {
             minutes,
             refresh,
             reverse,
+            sleep,
         } = self;
         fat::save(
             &crate::x4::preference_path(root, FILE, true)?,
-            &format!("v1 {minutes} {refresh} {reverse}\n"),
+            &format!("v2 {minutes} {refresh} {reverse} {}\n", sleep.key()),
             parse,
         )
     }
@@ -65,6 +75,7 @@ impl Reader<'_> {
         let mut menu = Panel::new(match item {
             Item::Install => Page::Usb,
             Item::Timer => Page::Timer,
+            Item::SleepScreen => Page::SleepScreen,
             Item::Refresh => Page::Refresh,
             Item::Keys => Page::Keys,
             Item::Storage => Page::Storage(
@@ -92,6 +103,7 @@ impl Panel {
                 | Page::Usb
                 | Page::Storage(_)
                 | Page::Keys
+                | Page::SleepScreen
                 | Page::Timer
                 | Page::Refresh
                 | Page::Fonts
@@ -105,6 +117,7 @@ impl Panel {
                 self.battery = reader.battery.map(|b| b.0).filter(|&b| b <= 100);
                 self.add(Item::Install, "USB transfer")?;
                 self.add(Item::Timer, label(&SLEEP, opt.minutes).unwrap_or(""))?;
+                self.add(Item::SleepScreen, opt.sleep.label())?;
                 self.add(Item::Refresh, label(&REFRESH, opt.refresh).unwrap_or(""))?;
                 self.add(
                     Item::Keys,
@@ -116,6 +129,16 @@ impl Panel {
             }
             Page::Usb => self.add(Item::Start, "Start transfer")?,
             Page::Storage(_) => self.add(Item::Install, "USB transfer")?,
+            Page::SleepScreen => {
+                for sleep in Mode::ALL {
+                    self.choice(
+                        Item::Choose(Options { sleep, ..opt }),
+                        sleep.label(),
+                        sleep == opt.sleep,
+                    )?;
+                }
+                self.add(Item::Install, "USB transfer")?;
+            }
             Page::Timer => {
                 for (minutes, name) in SLEEP {
                     self.choice(
@@ -155,8 +178,9 @@ impl Panel {
     }
     fn center(&self, i: usize) -> usize {
         match self.page {
-            Page::Device => 230 + i * 80,
+            Page::Device => 214 + i * 73,
             Page::Usb | Page::Storage(_) => 724,
+            Page::SleepScreen if i == 3 => 724,
             _ => 143 + i * 87,
         }
     }
@@ -182,6 +206,7 @@ impl Panel {
             Page::Keys => "Page buttons",
             Page::Storage(_) => "Storage",
             Page::Timer => "Auto sleep",
+            Page::SleepScreen => "Sleep screen",
             Page::Refresh => "Full refresh",
             Page::Fonts => "Installed fonts",
             _ => unreachable!(),
@@ -213,7 +238,7 @@ impl Panel {
                 // A cable joining the computer and reader, in one-bit ink.
                 outline(frame, 65, 210, 180, 114);
                 fill(frame, 52, 324, 206, 6);
-                title.line(frame, 54., "Aa", 75..235, 267, true);
+                title.line(frame, 42., "USB", 75..235, 267, true);
                 outline(frame, 323, 182, 90, 148);
                 outline(frame, 329, 190, 78, 124);
                 for y in (226..280).step_by(12) {
@@ -222,7 +247,7 @@ impl Panel {
                 fill(frame, 151, 330, 4, 54);
                 fill(frame, 366, 330, 4, 54);
                 fill(frame, 151, 384, 219, 4);
-                title.line(frame, 38., "USB font transfer", 24..456, 477, true);
+                title.line(frame, 38., "Fonts & sleep images", 24..456, 477, true);
                 font.line(frame, 26., "Connect a USB data cable", 24..456, 534, true);
             }
             Page::Storage(Some((total, free))) => {
@@ -270,6 +295,7 @@ impl Panel {
             if matches!(self.page, Page::Device) {
                 let name = match item {
                     Item::Timer => "Auto sleep",
+                    Item::SleepScreen => "Sleep screen",
                     Item::Refresh => "Full refresh",
                     Item::Keys => "Page buttons",
                     Item::Zones => "Tap zones",
@@ -287,7 +313,14 @@ impl Panel {
                 };
                 icon(frame, glyph, y, &title);
                 font.line(frame, 28., name, 76..292, y, false);
-                font.line(frame, 24., value, 292..423, y, true);
+                font.line(
+                    frame,
+                    if *item == Item::SleepScreen { 20. } else { 24. },
+                    value,
+                    292..423,
+                    y,
+                    true,
+                );
                 chevron(frame, 444, y, true);
             } else {
                 font.line(frame, 28., value, 31..381, y, false);
@@ -304,7 +337,7 @@ impl Panel {
                 fill(frame, 12, y - 28, 5, 56)
             }
             if i + 1 < self.rows.len() {
-                fill(frame, 24, y + 39, 432, 1)
+                fill(frame, 24, y + 37, 432, 1)
             }
         }
         if let Some(note) = self.note {

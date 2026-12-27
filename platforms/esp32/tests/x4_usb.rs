@@ -212,17 +212,17 @@ fn device_choices_survive_restart_without_entering_transfer_mode() {
     for event in [
         MENU[0],
         tap(240, 424),
-        tap(240, 310),
+        tap(240, 278),
         tap(240, 404),
-        tap(240, 390),
+        tap(240, 426),
         tap(240, 317),
-        tap(240, 470),
+        tap(240, 500),
         tap(240, 230),
-        tap(240, 630),
+        tap(240, 648),
         tap(240, 230),
         BACK,
         BACK,
-        tap(240, 710),
+        tap(240, 722),
         BACK,
     ] {
         reader.step(&mut screen, event, &mut host).unwrap();
@@ -233,7 +233,7 @@ fn device_choices_survive_restart_without_entering_transfer_mode() {
     assert_eq!((reader.sleep_minutes(), reader.refresh_pages()), (0, 12));
     assert_eq!(
         fs::read_to_string(card.0.join("Sinopia/x4device.txt")).unwrap(),
-        "v1 0 12 true\n"
+        "v2 0 12 true cover\n"
     );
     assert_eq!(host.closed, 0);
 }

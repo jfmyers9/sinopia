@@ -38,7 +38,7 @@ fn from_path(path: &Path) -> Art<Vec<u8>> {
 const WIDTH: usize = 144;
 const HEIGHT: usize = 224;
 const THUMB: usize = WIDTH * HEIGHT / 8;
-const MAX_IMAGE: usize = 192 * 1024;
+pub(super) const MAX_IMAGE: usize = 192 * 1024;
 const MAX_PIXELS: usize = 1_280_000;
 const MAX_SIDE: usize = 1600;
 
@@ -143,6 +143,14 @@ fn new_decoder(data: &[u8]) -> Option<Vec<JpegDecoder<ZCursor<&[u8]>>>> {
 
 #[inline(never)]
 fn decode(data: &[u8]) -> Art<Frame> {
+    let mut result = Frame::with_format(WIDTH as u16, HEIGHT as u16, PixelFormat::Mono1, THUMB)
+        .map_err(|_| "memory")?;
+    render(data, &mut result)?;
+    Ok(result)
+}
+
+#[inline(never)]
+pub(super) fn render(data: &[u8], frame: &mut Frame) -> Art<()> {
     if data.len() > MAX_IMAGE {
         return Err("limit");
     }
@@ -151,7 +159,10 @@ fn decode(data: &[u8]) -> Art<Frame> {
     } else {
         jpeg_pixels(data)?
     };
-    dither(&gray, width, height)
+    frame
+        .fit_grayscale(&gray, width, height)
+        .then_some(())
+        .ok_or("invalid")
 }
 
 #[inline(never)]
@@ -175,35 +186,6 @@ fn jpeg_pixels(data: &[u8]) -> Art<(Vec<u8>, usize, usize)> {
     headroom(coefficients + 96 * 1024)?;
     decoder.decode_into(&mut gray).map_err(|_| "invalid")?;
     Ok((gray, width, height))
-}
-
-fn dither(gray: &[u8], width: usize, height: usize) -> Art<Frame> {
-    let mut result = Frame::with_format(WIDTH as u16, HEIGHT as u16, PixelFormat::Mono1, THUMB)
-        .map_err(|_| "memory")?;
-    let w = WIDTH.min((width * HEIGHT / height).max(1));
-    let h = HEIGHT.min((height * WIDTH / width).max(1));
-    // Ordered dithering uses no error buffer. Average the source rectangle
-    // to preserve narrow lettering on high-resolution covers.
-    const BAYER: [[usize; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-    for y in 0..h {
-        let top = y * height / h;
-        let bottom = ((y + 1) * height / h).max(top + 1);
-        for x in 0..w {
-            let left = x * width / w;
-            let right = ((x + 1) * width / w).max(left + 1);
-            let mut sum = 0usize;
-            for row in top..bottom {
-                for &v in &gray[row * width + left..row * width + right] {
-                    sum += usize::from(v);
-                }
-            }
-            let threshold = BAYER[y % 4][x % 4] * 16 + 8;
-            if sum < threshold * (right - left) * (bottom - top) {
-                result.set_gray(x + (WIDTH - w) / 2, y + (HEIGHT - h) / 2, 0);
-            }
-        }
-    }
-    Ok(result)
 }
 
 #[cfg(test)]

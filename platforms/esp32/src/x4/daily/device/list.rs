@@ -149,6 +149,11 @@ pub(super) fn icon(frame: &mut Frame, item: Item, y: usize, title: &Labels<'_>) 
                 fill(frame, x, y - 11, 2, 22);
             }
         }
+        Item::SleepScreen => {
+            use crate::x4::menu::draw::disk;
+            disk(frame, 46, y, 16, 0);
+            disk(frame, 53, y - 6, 14, 255);
+        }
         Item::Light => {
             circle(frame, 46, y, 9);
             for offset in [10, 16] {

@@ -1,5 +1,7 @@
 """Drive the same mounted daily reader as the board. Use a disposable card."""
 import os
+import struct
+import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -31,6 +33,74 @@ class Daily(unittest.TestCase):
     def capture(self, name, keys):
         return [path.read_bytes() for path in replay(
             self.card, "x4-daily", keys, frames=self.root / name)]
+
+    def test_sleep_cover_cache_and_minimal_preserve_the_book(self):
+        self.capture("initial", ["home"])
+        book = next((self.card / "Books").glob("*.epub"))
+        covers = Path(__file__).resolve().parents[2] / "platforms/esp32/src/x4/daily/cover"
+        book.write_bytes((covers / "transparent.epub").read_bytes())
+        self.state.mkdir(exist_ok=True)
+        # An existing device with no sleep preference defaults to Book cover.
+        prefs = self.state / "x4device.txt"
+        prefs.write_text("v1 30 12 true\n")
+        frames = self.capture("cover", [LIBRARY, OPEN, "power", "wake", MENU, SLEEP, "wake"])
+        self.assertEqual(frames[2], frames[4])
+        self.assertEqual(frames[4], frames[-1])
+        self.assertEqual(frames[3], frames[-2])
+        cover = frames[3]
+        # 600x800 artwork fitted to 480x640 with clean white margins.
+        pixels = cover.split(b"\n", 3)[3]
+        self.assertEqual(pixels[:80 * 480], b"\xff" * (80 * 480))
+        self.assertEqual(pixels[80 * 480:240 * 480], b"\0" * (160 * 480))
+        self.assertEqual(pixels[-80 * 480:], b"\xff" * (80 * 480))
+        cache = self.state / "jacket.bin"
+        saved = cache.read_bytes()
+        self.assertEqual(len(saved), 48012)
+        os.utime(cache, (100000, 100000))
+        self.assertEqual(self.capture("reuse", ["sleep"])[-1], cover)
+        self.assertEqual(cache.stat().st_mtime, 100000)
+        cache.write_bytes(saved[:-1])
+        self.assertEqual(self.capture("repair", ["sleep"])[-1], cover)
+        self.assertEqual(cache.read_bytes(), saved)
+        frames = self.capture("minimal", [
+            "home", SETTINGS, tap(240, 424), tap(240, 360), tap(240, 317), "power", "wake",
+        ])
+        minimal = frames[-2]
+        self.assertNotEqual(minimal, cover)
+        self.assertEqual(frames[-1], frames[0])
+        self.assertEqual(prefs.read_text(), "v2 30 12 true minimal\n")
+        self.assertEqual(self.capture("again", ["sleep"])[-1], minimal)
+        # Return to Book cover, then replace the same EPUB with another jacket.
+        self.capture("reset", ["home", SETTINGS, tap(240, 424), tap(240, 360), tap(240, 143)])
+        book.write_bytes((covers / "progressive.epub").read_bytes())
+        jpeg = self.capture("jpeg", ["sleep"])[-1]
+        # Both fixtures depict the same bands. Their compressed source keys
+        # must differ even if dithering yields identical monochrome pixels.
+        self.assertTrue(jpeg != minimal)
+        self.assertNotEqual(cache.read_bytes()[4:8], saved[4:8])
+        book.write_bytes(BOOK.read_bytes())
+        self.assertTrue(self.capture("missing", ["sleep"])[-1] == minimal)
+
+    def test_custom_sleep_recovery_and_no_book_fallback(self):
+        minimal = self.capture("empty", ["sleep"])[-1]
+        sleep = self.state / "sleep.bin"
+        raw = b"\0" * 24000 + b"\xff" * 24000
+        record = struct.pack("<4sII", b"X4S1", 0, zlib.crc32(raw)) + raw
+        sleep.write_bytes(record)
+        frames = self.capture("custom", [
+            SETTINGS, tap(240, 424), tap(240, 360), tap(240, 230), "sleep", "wake",
+        ])
+        image = frames[-2]
+        self.assertEqual(image.split(b"\n", 3)[3], b"\0" * 192000 + b"\xff" * 192000)
+        self.assertEqual(frames[-1], frames[0])
+        sleep.rename(sleep.with_suffix(".bak"))
+        sleep.with_suffix(".new").write_bytes(b"partial")
+        self.assertEqual(self.capture("recovery", ["power"])[-1], image)
+        sleep.write_bytes(record[:-1] + b"\0")
+        sleep.with_suffix(".bak").unlink()
+        self.assertEqual(self.capture("corrupt", ["power"])[-1], minimal)
+        sleep.unlink()
+        self.assertEqual(self.capture("absent", ["sleep"])[-1], minimal)
 
     def test_touch_menu_and_cold_wake(self):
         frames = self.capture("touch", [

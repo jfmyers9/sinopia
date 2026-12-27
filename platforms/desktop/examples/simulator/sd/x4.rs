@@ -127,7 +127,7 @@ pub(crate) fn daily(
     display: &mut impl Display<Error = io::Error>,
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
-    use sinopia_esp32::x4::daily::{Host, Input, Reader, sleep_screen};
+    use sinopia_esp32::x4::daily::{Host, Input, Reader};
     struct Virtual;
     impl Host for Virtual {
         fn light(&mut self, _: u8, _: u8) -> io::Result<()> {
@@ -181,8 +181,8 @@ pub(crate) fn daily(
             .step(&mut panel, action, &mut host)
             .map_err(sd_error)?
         {
-            awake = None;
-            panel.present(&sleep_screen(&host).map_err(sd_error)?)?;
+            let screen = awake.take().unwrap().into_sleep_screen(&host);
+            panel.present(&screen)?;
             continue;
         }
         while reader.loading() {

@@ -1,6 +1,7 @@
 //! One opt-in transfer. At most four 512-byte reads per input poll. Do
 //! not touch the card until the exact payload and CRC are available.
-use super::UsbSerial;
+use super::{super::sleep, UsbSerial};
+pub(super) const IMAGE: &str = "sleep.mono";
 use alloc::{string::String, vec::Vec};
 use sinopia_device::typography::{self, InstallError};
 use sinopia_storage::font_file::{MAX_FILE, valid_filename};
@@ -15,6 +16,7 @@ const BLOCK: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum End {
+    Image,
     Installed,
     LostReceipt,
     Cancelled,
@@ -39,7 +41,7 @@ impl End {
                 InstallError::Storage => "STORAGE",
                 InstallError::Memory => "MEMORY",
             },
-            Self::Installed | Self::LostReceipt => unreachable!(),
+            Self::Image | Self::Installed | Self::LostReceipt => unreachable!(),
         }
     }
 }
@@ -68,7 +70,11 @@ impl Upload {
         let length = decimal(size)
             .filter(|n| (12..=MAX_FILE).contains(n))
             .ok_or(End::Rejected(InstallError::Size))?;
-        if !valid_filename(name) {
+        if name == IMAGE {
+            if length != sleep::BYTES {
+                return Err(End::Rejected(InstallError::Size));
+            }
+        } else if !valid_filename(name) {
             return Err(End::Rejected(InstallError::Name));
         }
         if crc.len() != 8 || !lower_hex(crc) {
@@ -109,6 +115,7 @@ impl Upload {
 
 pub(super) struct Receiver {
     pub(super) index: Option<usize>,
+    pub(super) allow_image: bool,
     line: Vec<u8>,
     id: Option<u64>,
     upload: Option<Upload>,
@@ -132,6 +139,7 @@ impl Receiver {
         let opened = Instant::now();
         Ok(Self {
             index: None,
+            allow_image: false,
             line,
             id: None,
             upload: None,
@@ -240,6 +248,9 @@ impl Receiver {
             fields.next(),
         ) {
             ("BEGIN", Some(size), Some(crc), Some(name), None) if self.upload.is_none() => {
+                if name == IMAGE && !self.allow_image {
+                    return Err(End::Rejected(InstallError::Name));
+                }
                 self.upload = Some(Upload::begin(size, crc, name)?);
                 reply(port, id, format_args!("ACK 0"))?;
             }
@@ -259,6 +270,13 @@ impl Receiver {
                 if crc32fast::hash(&upload.data) != upload.crc {
                     let _ = reply(port, id, format_args!("ERR CHECKSUM"));
                     return Ok(Some(End::BadData));
+                }
+                if upload.name == IMAGE {
+                    sleep::install(root, &upload.data)
+                        .map_err(|_| End::Rejected(InstallError::Storage))?;
+                    // The card already committed, even if the host missed OK.
+                    let _ = reply(port, id, format_args!("OK"));
+                    return Ok(Some(End::Image));
                 }
                 self.index = typography::install_live(
                     &root.join("Sinopia"),

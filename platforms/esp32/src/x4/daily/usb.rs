@@ -24,7 +24,10 @@ impl Panel {
     }
 
     fn installed(&self) -> bool {
-        matches!(self.transfer, Err(End::Installed | End::LostReceipt))
+        matches!(
+            self.transfer,
+            Err(End::Image | End::Installed | End::LostReceipt)
+        )
     }
 
     pub(super) fn draw(&self, frame: &mut Frame, root: &std::path::Path) -> Result<()> {
@@ -69,11 +72,20 @@ impl Panel {
         if let Ok(rx) = &self.transfer
             && let Some((name, done, total)) = rx.progress()
         {
-            screen.center(212, 34, "Receiving font")?;
+            let image = name == receive::IMAGE;
+            screen.center(
+                212,
+                34,
+                if image {
+                    "Receiving image"
+                } else {
+                    "Receiving font"
+                },
+            )?;
             sinopia_core::controls::bookshelf::Labels::new(sinopia_fonts::SANS)?.line(
                 screen.frame,
                 25.,
-                name,
+                if image { "Sleep screen" } else { name },
                 24..456,
                 285,
                 true,
@@ -93,7 +105,9 @@ impl Panel {
             return screen.button(Target::Cancel, "Stop transfer", true);
         }
         let label = match &self.transfer {
+            Ok(rx) if rx.allow_image => "Waiting for file",
             Ok(_) => "Waiting for font",
+            Err(End::Image) => "Sleep image installed",
             Err(End::Installed | End::LostReceipt) => "Font installed",
             Err(End::Cancelled) => "Transfer cancelled",
             Err(End::Disconnected) => "USB unavailable",
@@ -101,7 +115,7 @@ impl Panel {
             Err(End::BadData) => "Transfer incomplete",
             Err(End::Rejected(error)) => match error {
                 InstallError::Name => "Invalid filename",
-                InstallError::Size => "Invalid font size",
+                InstallError::Size => "Invalid file size",
                 InstallError::Invalid => "Invalid TrueType font",
                 InstallError::Full => "Font library full",
                 InstallError::Exists => "Font already exists",
@@ -110,6 +124,10 @@ impl Panel {
             },
         };
         screen.center(300, 30, label)?;
+        if matches!(self.transfer, Err(End::Image)) {
+            screen.button(Target::Confirm, "Use for sleep", self.apply)?;
+            return screen.button(Target::Cancel, "Done", !self.apply);
+        }
         if self.installed() {
             screen.button(Target::Confirm, "Sleep to load font", self.apply)?;
         }
@@ -211,7 +229,8 @@ impl Reader<'_> {
         draft: Option<appearance::Editor>,
     ) -> Result<bool> {
         let overlay = self.overlay.as_mut().ok_or("Missing USB destination")?;
-        let transfer = Receiver::new().and_then(|receiver| {
+        let transfer = Receiver::new().and_then(|mut receiver| {
+            receiver.allow_image = draft.is_none();
             let port = host.usb().ok_or(End::Disconnected)?;
             if port.open().is_err() {
                 port.close();
@@ -247,11 +266,22 @@ impl Reader<'_> {
             return Ok(false);
         };
         let done = usb.installed();
-        if let Some(index) = usb.preview
-            && (matches!(event, Event::Button(Button::Middle)) && usb.apply
-                || matches!(event,Event::Touch(Gesture::Tap(x,y)) if Target::Confirm.contains(x,y)))
-        {
-            return self.apply_font(panel, host, index);
+        let confirm = matches!(event, Event::Button(Button::Middle)) && usb.apply
+            || matches!(event,Event::Touch(Gesture::Tap(x,y)) if Target::Confirm.contains(x,y));
+        if done && confirm {
+            if matches!(usb.transfer, Err(End::Image)) {
+                let mut options = self.options;
+                options.sleep = super::sleep::Mode::Custom;
+                if options.save(self.root).is_err() {
+                    return self.show(panel, host, View::Warning("Cannot save sleep screen"));
+                }
+                self.options = options;
+                return self.device_menu(panel, host);
+            }
+            if let Some(index) = usb.preview {
+                return self.apply_font(panel, host, index);
+            }
+            return self.sleep(panel, host);
         }
         match event {
             Event::Poll => {
@@ -283,12 +313,6 @@ impl Reader<'_> {
             Event::Button(Button::Page(_)) if done => {
                 usb.apply = !usb.apply;
                 return self.redraw(panel);
-            }
-            Event::Button(Button::Middle) if done && usb.apply => {
-                return self.sleep(panel, host);
-            }
-            Event::Touch(Gesture::Tap(x, y)) if done && Target::Confirm.contains(x, y) => {
-                return self.sleep(panel, host);
             }
             Event::Touch(Gesture::Tap(x, y)) if Target::Cancel.contains(x, y) => (),
             Event::Button(Button::Middle | Button::HoldMiddle) => (),

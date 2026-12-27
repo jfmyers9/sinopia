@@ -187,3 +187,36 @@ fn lost_final_reply_keeps_exactly_one_complete_file() {
     assert_eq!(fs::read(dir.join("Test.ttf")).unwrap(), bytes);
     fs::remove_dir_all(card).unwrap();
 }
+
+#[test]
+fn image_upload_is_scoped_to_device_transfer_and_protects_existing_files() {
+    let card = root();
+    fs::create_dir(&card).unwrap();
+    sleep::install(&card, &vec![0xaa; sleep::BYTES]).unwrap();
+    let stored = card.join("Sinopia/sleep.bin");
+    let before = fs::read(&stored).unwrap();
+    for (allow, packet, code) in [
+        (false, "BEGIN 48000 00000000 sleep.mono", "NAME"),
+        (true, "BEGIN 48001 00000000 sleep.mono", "SIZE"),
+        (true, "BEGIN 47999 00000000 sleep.mono", "SIZE"),
+        (true, "BEGIN 48000 00000000 ../sleep.mono", "NAME"),
+        (true, "BEGIN 48000 00000000 sleep.mono", "CANCELLED"),
+    ] {
+        let mut rx = Receiver::new().unwrap();
+        rx.allow_image = allow;
+        let mut link = Link::default();
+        assert_eq!(send(&mut rx, &mut link, &card, "HELLO"), None);
+        if send(&mut rx, &mut link, &card, packet).is_none() {
+            assert_eq!(send(&mut rx, &mut link, &card, "DATA 0 00"), None);
+            assert_eq!(
+                send(&mut rx, &mut link, &card, "CANCEL"),
+                Some(End::Cancelled)
+            );
+        }
+        assert_eq!(link.last, format!("SNP1 {ID} ERR {code}\n"));
+        assert_eq!(fs::read(&stored).unwrap(), before);
+    }
+    sleep::install(&card, &vec![0x55; sleep::BYTES]).unwrap();
+    assert_eq!(fs::read(stored.with_extension("bak")).unwrap(), before);
+    fs::remove_dir_all(card).unwrap();
+}

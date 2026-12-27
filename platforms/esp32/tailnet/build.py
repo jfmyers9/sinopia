@@ -101,7 +101,7 @@ def check_cover_stack(elf):
 
 def check_cover_frames(elf):
     limits = {"cover::Cache>::get": 4096, "cover::new_decoder": 30720,
-              "cover::decode": 4096, "cover::jpeg_pixels": 4096,
+              "cover::decode": 4096, "cover::render": 4096, "cover::jpeg_pixels": 4096,
               "cover::from_path": 4096, "cover::raster::png": 4096,
               "library::grid::Grid>::load": 4096}
     sizes = {}

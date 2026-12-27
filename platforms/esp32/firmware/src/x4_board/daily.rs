@@ -94,7 +94,7 @@ use sinopia_core::{Display, Frame};
 #[cfg(not(test))]
 use sinopia_esp32::{
     waveshare::Buttons,
-    x4::{Event, UI_FONT, daily::sleep_screen},
+    x4::{Event, UI_FONT},
 };
 
 #[cfg(not(test))]
@@ -112,7 +112,7 @@ fn report(reader: &Reader<'_>, input: &str) {
 }
 
 #[cfg(not(test))]
-fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Result<()> {
+fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Result<Frame> {
     let opened = panel.0.now_ms();
     #[cfg(feature = "x4-connected")]
     let start = board
@@ -197,7 +197,7 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
             // Reader returns true only after checkpoint and light save.
             // Card close and the sleep display still have to succeed.
             board.sample("checkpoint", seq + 1, reader.levels());
-            return Ok(());
+            return Ok(reader.into_sleep_screen(board));
         }
         if let Some((start, end)) = step.presented {
             let turn = step.turn;
@@ -261,9 +261,8 @@ pub(super) fn run() -> crate::Result<()> {
     };
     println!("X4 card mounted");
     let mut board = Board::open();
-    read(&mut panel, &card, &mut board)?;
+    let message = read(&mut panel, &card, &mut board)?;
     card.close()?;
-    let message = sleep_screen(&board)?;
     drop(board);
     panel.present(&message)?;
     println!("X4 sleep card=closed");
