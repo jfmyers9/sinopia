@@ -188,9 +188,19 @@ fn automatic_switching_is_opt_in_guarded_and_recovers_offline_turns() {
 }
 
 #[test]
-fn remembered_login_does_not_let_a_late_response_move_a_reader_or_a_replacement_book() {
+fn late_checks_only_send_a_saved_turn_when_the_opening_agrees() {
     use crate::launcher::Launcher;
-    for switch in [false, true] {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Scenario {
+        Switch,
+        LateRestore,
+        Turn,
+        RapidClose,
+        Retry,
+    }
+    use Scenario::*;
+    for scenario in [Switch, LateRestore, Turn, RapidClose, Retry] {
+        let agreed = matches!(scenario, Turn | RapidClose | Retry);
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("progress");
         let settings = root.path().join("settings");
@@ -202,12 +212,18 @@ fn remembered_login_does_not_let_a_late_response_move_a_reader_or_a_replacement_
             .unwrap()
             .digest()
             .to_owned();
+        let initial = ReadingPosition {
+            chapter: Some(0),
+            byte_offset: 54,
+        };
+        if agreed {
+            FileProgressStore::new(&dir)
+                .save(Publication::open(EPUB).unwrap().book_id(), initial)
+                .unwrap();
+        }
         let pointer = xpointer::encode_at(
             &FileReader::from(fs::File::open(&epub).unwrap()),
-            ReadingPosition {
-                chapter: Some(0),
-                byte_offset: 54,
-            },
+            initial,
             EpubLimits::default(),
             || false,
         )
@@ -216,8 +232,19 @@ fn remembered_login_does_not_let_a_late_response_move_a_reader_or_a_replacement_
         let (entered, waiting) = mpsc::channel();
         let (resume, wait) = mpsc::channel();
         let mut block = true;
+        let mut published = None;
         let ((), log) = with_mock_server(
-            move |method, path, _, _| {
+            move |method, path, _, body| {
+                if method == "PUT" {
+                    assert!(agreed);
+                    published = Some(body.to_owned());
+                    if scenario == Retry {
+                        // The update was applied, but its acknowledgement was lost.
+                        return http_reply("503 Unavailable", "", b"{}");
+                    }
+                    let ack = format!(r#"{{"document":"{digest}","timestamp":101}}"#);
+                    return http_reply("200 OK", "", ack.as_bytes());
+                }
                 assert_eq!(method, "GET");
                 if path == "/users/auth" {
                     return http_reply("200 OK", "", br#"{"authorized":"OK"}"#);
@@ -226,6 +253,12 @@ fn remembered_login_does_not_let_a_late_response_move_a_reader_or_a_replacement_
                     block = false;
                     entered.send(()).unwrap();
                     wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                    if scenario == Retry {
+                        return http_reply("503 Unavailable", "", b"{}");
+                    }
+                }
+                if let Some(data) = &published {
+                    return http_reply("200 OK", "", data);
                 }
                 let data = format!(
                     r#"{{"document":"{digest}","progress":"{pointer}","percentage":0.45,"device":"KOReader","device_id":"reader","timestamp":100}}"#
@@ -269,25 +302,38 @@ fn remembered_login_does_not_let_a_late_response_move_a_reader_or_a_replacement_
                 app.lifecycle(Cause::Open);
                 assert_eq!(app.sync_status(), Some(Status::Checking));
                 waiting.recv_timeout(Duration::from_secs(5)).unwrap();
-                if switch {
+                if scenario == Switch {
                     assert_eq!(app.open_path(text.clone(), &frame), Change::Redraw);
                 } else {
                     assert_eq!(app.command(Right, &frame), Change::Turned);
                 }
                 let store = FileProgressStore::new(&dir);
                 let expected = store.load(id).unwrap();
-                assert_eq!(expected.is_none(), switch);
+                assert_eq!(expected.is_none(), scenario == Switch);
+                assert_ne!(expected, Some(initial));
+                if scenario == RapidClose {
+                    app.lifecycle(Cause::Close);
+                    assert!(app.handoff().unwrap().sending());
+                }
                 resume.send(()).unwrap();
-                settle(&mut app, &frame);
+                if scenario != RapidClose {
+                    settle(&mut app, &frame);
+                    assert_eq!(app.sync_status() == Some(Status::Pending), agreed);
+                    assert_ne!(app.sync_status(), Some(Status::Restored));
+                    app.lifecycle(Cause::Close);
+                }
+                let handoff = app.handoff().unwrap();
+                assert_eq!(handoff.sending(), agreed);
+                if agreed {
+                    assert!(!handoff.drain(Duration::from_secs(5)));
+                    assert_eq!(app.sync_status(), Some(Status::Sent));
+                }
                 assert_eq!(store.load(id).unwrap(), expected);
-                assert!(!matches!(
-                    app.sync_status(),
-                    Some(Status::Restored | Status::Pending)
-                ));
-                app.lifecycle(Cause::Close);
-                assert!(!app.handoff().unwrap().sending());
             },
         );
-        assert!(log.iter().all(|(method, _)| method == "GET"));
+        assert_eq!(
+            log.iter().filter(|(method, _)| method == "PUT").count(),
+            usize::from(agreed)
+        );
     }
 }
