@@ -32,6 +32,19 @@ impl TextField {
         &self.value
     }
 
+    /// Insert a whole string if it fits in this single-line field.
+    pub fn insert(&mut self, text: &str) -> bool {
+        if text.is_empty()
+            || text.len() > self.max_bytes - self.value.len()
+            || text.chars().any(char::is_control)
+        {
+            return false;
+        }
+        self.value.insert_str(self.cursor, text);
+        self.cursor += text.len();
+        true
+    }
+
     #[cfg(test)]
     pub fn masked(&self) -> bool {
         self.masked
@@ -104,10 +117,7 @@ impl TextField {
                 let text = key.to_text().unwrap_or_default();
                 let room = self.max_bytes.saturating_sub(old_len);
                 let text = &text[..text.floor_char_boundary(room)];
-                if !text.is_empty() && !text.chars().any(char::is_control) {
-                    self.value.insert_str(self.cursor, text);
-                    self.cursor += text.len();
-                }
+                self.insert(text);
             }
             _ => {}
         }

@@ -541,19 +541,30 @@ impl ServicesPanel {
             Key::Named(NamedKey::ArrowDown) => return self.command(Command::Down, config),
             _ => {}
         }
-        let changed = match &mut self.screen {
+        if self.text_field().is_some_and(|field| field.edit(key)) {
+            Effect::Redraw
+        } else {
+            Effect::None
+        }
+    }
+
+    pub fn paste_text(&mut self, text: &str) -> Effect {
+        if self.text_field().is_some_and(|field| field.insert(text)) {
+            Effect::Redraw
+        } else {
+            Effect::None
+        }
+    }
+
+    fn text_field(&mut self) -> Option<&mut TextField> {
+        match &mut self.screen {
             Screen::OpdsUrlInput { field, .. }
             | Screen::SyncServerInput { field, .. }
             | Screen::BookOrbitPresetInput { field, .. }
             | Screen::AuthUser { field, .. }
             | Screen::AuthPass { field, .. }
-            | Screen::CatalogSearch { field, .. } => field.edit(key),
-            _ => false,
-        };
-        if changed {
-            Effect::Redraw
-        } else {
-            Effect::None
+            | Screen::CatalogSearch { field, .. } => Some(field),
+            _ => None,
         }
     }
 

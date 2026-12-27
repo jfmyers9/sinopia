@@ -81,6 +81,11 @@ static void checkReaderControls(void) {
     control(@"paste", YES);
     control(@"devices", NO);
     control(@"back", YES);
+    sinopia_update("field-edit", idle, "", -1, 0xffffff, 0);
+    if (![control(@"paste", YES).keyEquivalent isEqual:@"v"]) abort();
+    if (![control(@"back", YES).title isEqual:@"Close Panel"]) abort();
+    sinopia_update("overlay", idle, "", -1, 0xffffff, 0);
+    control(@"paste", NO);
     sinopia_update("book-epub", idle, "", -1, 0xffffff, 0);
     if (![window.toolbar.identifier isEqual:@"SinopiaReading"]) abort();
 }
