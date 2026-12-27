@@ -2,7 +2,7 @@
 use super::*;
 use crate::BookId;
 
-fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zip = Vec::new();
     let mut directory = Vec::new();
     for &(name, data) in files {

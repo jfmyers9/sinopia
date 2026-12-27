@@ -139,14 +139,14 @@ impl Epub {
     fn metadata<R: ReadAt<Error: fmt::Display>>(
         files: &mut Files<'_, R>,
     ) -> Result<(Self, Vec<String>)> {
-        Self::metadata_with::<_, false>(files, |_| Ok(()))
+        Self::metadata_with::<_, false>(files, |_, _| Ok(()))
     }
 
     // Sync also needs the original itemref ordinals, before the reader
     // filters out non-linear documents. Do not retain them on every book.
     fn metadata_with<R: ReadAt<Error: fmt::Display>, const ALL_REFS: bool>(
         files: &mut Files<'_, R>,
-        mut observe: impl FnMut(&Event<'_, '_>) -> Result<()>,
+        mut observe: impl FnMut(&str, &Event<'_, '_>) -> Result<()>,
     ) -> Result<(Self, Vec<String>)> {
         if files.contains("mimetype")
             && files
@@ -177,7 +177,7 @@ impl Epub {
         let mut book = Self::empty();
         let spine = book.parse_package::<ALL_REFS>(&path, files.limits, |visit| {
             files.walk(&path, |event| {
-                observe(&event)?;
+                observe(&path, &event)?;
                 visit(event)
             })
         })?;
