@@ -298,6 +298,8 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             Some(Hit::Info(1)) => return self.notebook_command(Command::Right, frame),
             #[cfg(target_os = "macos")]
             Some(Hit::Options) => panel.export = true,
+            #[cfg(target_os = "macos")]
+            Some(Hit::Manage(0)) => sinopia_appkit::review::request_recovery(),
             _ => (),
         }
         Change::Redraw

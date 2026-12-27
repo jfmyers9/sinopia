@@ -116,6 +116,12 @@ USB, passage recovery, overnight drain and memory across longer sessions.
     includes watched folders and optional subfolders. Review individual
     passage deletions against the last exchange with that reader folder.
 
+13. **[Recoverable notes and backups](../README.md#recover-notes-and-back-up-reading-data)** ·
+    Compare interrupted edits against saved notes and shared marks on Mac.
+    Recover passages independently and keep the original files. Back up
+    local reading data without credentials, inspect the archive and
+    restore a clean profile. Host tests reopen real records after restore.
+
 ## X4 Pro sync priorities
 
 **MVP · Manual sync.** Open, read, save and close a book from the shelf

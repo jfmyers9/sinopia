@@ -604,6 +604,20 @@ impl WindowView for Launcher<'_> {
     }
 
     #[cfg(target_os = "macos")]
+    fn recovery_title(&self, id: BookId) -> Option<&str> {
+        if let Mode::Library(v) = &self.mode {
+            v.recovery_title(id)
+        } else {
+            None
+        }
+    }
+    #[cfg(target_os = "macos")]
+    fn notes_recovered(&mut self) {
+        if let Mode::Library(v) = &mut self.mode {
+            v.notes_recovered();
+        }
+    }
+    #[cfg(target_os = "macos")]
     fn take_notebook_export(&mut self) -> bool {
         match &mut self.mode {
             Mode::Library(v) => v.take_notebook_export(),

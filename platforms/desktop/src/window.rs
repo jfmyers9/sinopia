@@ -515,6 +515,12 @@ pub trait WindowView {
         Err(std::io::Error::other("Open the notebook first."))
     }
     #[cfg(target_os = "macos")]
+    fn recovery_title(&self, _id: sinopia_core::BookId) -> Option<&str> {
+        None
+    }
+    #[cfg(target_os = "macos")]
+    fn notes_recovered(&mut self) {}
+    #[cfg(target_os = "macos")]
     fn take_notebook_export(&mut self) -> bool {
         false
     }
@@ -938,7 +944,11 @@ impl App<'_> {
     // send. A second quit skips the wait. Never start a pull on shutdown.
     fn request_exit(&mut self, events: &ActiveEventLoop) {
         #[cfg(target_os = "macos")]
-        if self.mac.as_ref().is_some_and(|m| m.installing()) {
+        if self
+            .mac
+            .as_ref()
+            .is_some_and(|m| m.installing() || m.preservation.busy())
+        {
             return;
         }
         if self.closing.is_some() {
@@ -1139,6 +1149,7 @@ impl ApplicationHandler<(String, String)> for App<'_> {
         #[cfg(target_os = "macos")]
         let adding = if let Some(mac) = &mut self.mac {
             mac.finish_settings();
+            mac.preservation.poll(&mac.native, self.view);
             if self.pointer.active.is_none() && mac.finish_addition(self.view) {
                 if std::mem::take(&mut mac.quit_after_copy) {
                     return self.request_exit(events);
@@ -1150,7 +1161,7 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                     screen.window.request_redraw();
                 }
             }
-            mac.installing() || (mac.adding() && !mac.sheet)
+            mac.installing() || mac.preservation.busy() || (mac.adding() && !mac.sheet)
         } else {
             false
         };
@@ -1249,6 +1260,19 @@ impl ApplicationHandler<(String, String)> for App<'_> {
             return;
         };
         let searching = self.view.search_focused();
+        #[cfg(target_os = "macos")]
+        if self.mac.as_ref().is_some_and(|m| m.preservation.open())
+            && !matches!(
+                event,
+                WindowEvent::CloseRequested
+                    | WindowEvent::RedrawRequested
+                    | WindowEvent::Resized(_)
+                    | WindowEvent::Occluded(_)
+                    | WindowEvent::Focused(_)
+            )
+        {
+            return;
+        }
         let change = match event {
             WindowEvent::Occluded(hidden) => {
                 self.pointer.cancel();

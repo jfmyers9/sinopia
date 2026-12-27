@@ -1,3 +1,5 @@
+#[cfg(all(feature = "window", unix, any(target_os = "macos", test)))]
+mod backup;
 #[cfg(all(feature = "window", feature = "networking"))]
 mod handoff;
 #[cfg(feature = "window")]

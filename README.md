@@ -524,6 +524,49 @@ Devices receive the text positions and short captions. Notes, colors
 and full quotations stay on this computer. Removing a previously shared
 mark from the exchange list can appear as a deletion at the next review.
 
+### Recover notes and back up reading data
+
+On macOS, close the book and use the **File** menu from the library or
+welcome screen. Wait for any progress upload to finish.
+
+**Recover Notes…** checks for interrupted edits. You can also choose
+**Recover…** when the library notebook reports unreadable books. Compare
+the saved and interrupted versions with the current exchange list.
+Conflicts appear first. Use **Previous** and **Next** to check each
+passage. Sinopia suggests the version with more personal information,
+preferring the interrupted edit when the two have equal detail.
+
+- **Keep Saved** and **Keep Interrupted** retain the selected note, color
+  and quotation. A missing shared mark stays private.
+- **Use Mark Only** keeps just the current shared caption and position.
+  **Remove** drops the passage from this Mac and its exchange list.
+- **Review…** shows totals before **Recover Notes** applies the choices
+  for that book. **Cancel** leaves the current book alone. Each confirmed
+  recovery saves the originals under `progress/notebook-v1/recovered-…`
+  and displays the actual folder path. Reader storage stays untouched.
+
+Recovery needs a readable exchange list and at least one surviving
+passage. The final report identifies unreadable books by ID. If the
+files are too damaged, keep the originals and try an earlier backup.
+
+**Back Up Reading Data…** saves a new `.sinopia-backup` file. The report
+counts positions, notebooks, shared marks, library organization, history
+and preferences, plus skipped items. **Keep this file private.** It is
+unencrypted and includes personal notes and local paths. Save books and
+any custom fonts and dictionaries separately. Accounts, credentials,
+sync records, reader connections, caches and local rollback copies are
+excluded. Keep a Markdown export as well if you want human-readable notes.
+
+**Restore Reading Data…** checks a trusted backup before offering
+**Restore**. For a new Mac account, start Sinopia and restore from the
+welcome screen before opening a book or changing settings. The destination
+must be empty of reading data or contain only identical records from the
+backup. Conflicts block the restore. If interrupted, review the same
+archive again to finish. Quit and reopen Sinopia to load the restored
+profile. Reconnect folders if their paths changed, reinstall resources
+and sign in separately. Pending position recovery still requires the
+original progress folder path.
+
 ### Desktop controls
 
 | Key | Action |

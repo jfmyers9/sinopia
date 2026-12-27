@@ -691,6 +691,39 @@ one row per tick. Mac export writes a temporary Markdown file beside
 the chosen destination before publishing it. The open-book export may
 synchronously recover old captions from the corresponding chapter.
 
+#### Mac notebook recovery and profile backups
+
+The [recovery worker](../platforms/desktop/src/window/macos/preservation/notes.rs)
+uses the same bounded ID discovery as the shelf. It checks cancellation
+between books. Only one comparison is live. It retains two notebook
+snapshots of up to 8 MiB each, their decoded entries, shared records and
+up to 8,288 distinct positions. One step may decode a whole book. The
+Mac sheet presents three versions at one coordinate. Confirmation builds
+one output within normal notebook limits, checks all original records
+under the notebook lock, archives their bytes locally and rechecks before
+publication. The shared list remains the commit witness. Cancellation
+ends before the confirmed write starts.
+
+The [backup worker](../platforms/desktop/src/backup.rs) maps settings,
+library state, progress, statistics and position recovery to logical
+archive paths. [Allowed records](../platforms/desktop/src/backup/profile.rs)
+are the same on export and import. One scan visits at most 65,536
+entries, retains at most 32,768 file records with names up to 512 bytes,
+and processes at most 1 GiB in total and 128 MiB per record. It checks
+cancellation between entries and 32 KiB blocks. A filesystem call or
+bounded sort can finish first. The worker retains metadata and two
+transfer buffers. A restore also needs staging space for missing files.
+
+The V1 archive is unencrypted. CRC32 detects accidental damage. Use
+trusted backups only. Export checks the inventory again before publishing
+a new file. Restore checks the entire archive, compares existing records
+byte for byte and blocks on conflicts or extra profile data. Confirmation
+repeats verification, stages each new file beside its target and publishes
+without overwriting. A failed commit attempts to remove only unchanged
+files from that transaction. A crash can leave a partial profile. Repeating
+the restore accepts identical files. The host prevents normal quit during
+publication and asks for a restart after a successful restore.
+
 #### Artwork
 
 The [artwork decoder](../platforms/desktop/src/library/artwork.rs) accepts

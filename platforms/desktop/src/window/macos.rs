@@ -10,6 +10,7 @@ use std::{path::PathBuf, thread::JoinHandle};
 
 use winit::{dpi::PhysicalSize, event_loop::ActiveEventLoop, window::Window};
 
+mod preservation;
 mod settings;
 
 struct Addition {
@@ -30,6 +31,7 @@ pub(super) struct Mac {
     pub access: super::accessibility::Presentation,
     pub launch_pending: bool,
     pub quit_after_copy: bool,
+    pub preservation: preservation::Panel,
 }
 
 impl Mac {
@@ -52,6 +54,7 @@ impl Mac {
             access: super::accessibility::Presentation::default(),
             launch_pending: true,
             quit_after_copy: false,
+            preservation: Default::default(),
         })
     }
 
@@ -320,6 +323,34 @@ impl App<'_> {
                     Cause::Shown
                 });
             }
+            return;
+        }
+        if action == "review-action" {
+            if mac.preservation.press(&mac.native, self.view, &value) {
+                self.request_exit(events);
+            } else if let Some(screen) = &self.screen {
+                screen.window.request_redraw();
+            }
+            return;
+        }
+        if mac.preservation.open() {
+            return;
+        }
+        if !mac.sheet && matches!(action, "create-backup" | "inspect-backup" | "recover-notes") {
+            self.pointer.cancel();
+            self.scroll.reset();
+            if mac.adding() || self.view.current_book().is_some() {
+                mac.native
+                    .error("Finish adding books and close the reader first.");
+                return;
+            }
+            #[cfg(feature = "networking")]
+            if self.view.handoff().is_some_and(|state| state.pending()) {
+                mac.native
+                    .error("Wait for progress sync to finish, then try again.");
+                return;
+            }
+            mac.preservation.begin(&mac.native, action, value);
             return;
         }
         if mac.sheet && mac.settings_action(self.view, action, &value) {

@@ -273,7 +273,7 @@ pub fn local_store() -> Option<LocalProgress> {
     Some(store)
 }
 
-fn state_dirs() -> Option<(PathBuf, PathBuf)> {
+pub(crate) fn state_dirs() -> Option<(PathBuf, PathBuf)> {
     let (root, name, previous) =
         if let Some(dir) = configured("XDG_STATE_HOME").filter(|p| p.is_absolute()) {
             (dir, "sinopia", "rustle")

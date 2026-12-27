@@ -3,6 +3,7 @@
 #![cfg(target_os = "macos")]
 
 pub mod accessibility;
+pub mod review;
 pub mod settings;
 
 use std::{

@@ -8,10 +8,14 @@ use std::{
     path::Path,
 };
 
-const DIR: &str = "notebook-v1";
+pub(super) const DIR: &str = "notebook-v1";
 const SCAN_LIMIT: usize = 65_536;
 
-fn inspect(path: &Path, directory: bool, write: bool) -> io::Result<Option<fs::Metadata>> {
+pub(super) fn inspect(
+    path: &Path,
+    directory: bool,
+    write: bool,
+) -> io::Result<Option<fs::Metadata>> {
     let meta = match path.symlink_metadata() {
         Err(e) if e.kind() == NotFound => return Ok(None),
         result => result?,
@@ -89,10 +93,16 @@ pub(super) fn lock(root: &Path) -> io::Result<File> {
 }
 
 fn read(id: BookId, path: &Path, write: bool) -> io::Result<Option<(u64, Vec<Entry>)>> {
+    bytes(path, write, record::MAX_BYTES)?
+        .map(|data| record::decode(id, &data))
+        .transpose()
+}
+
+pub(super) fn bytes(path: &Path, write: bool, limit: usize) -> io::Result<Option<Vec<u8>>> {
     let Some(meta) = inspect(path, false, write)? else {
         return Ok(None);
     };
-    if meta.len() > record::MAX_BYTES as u64 {
+    if meta.len() > limit as u64 {
         return Err(InvalidData.into());
     }
     let len = meta.len() as usize;
@@ -104,7 +114,7 @@ fn read(id: BookId, path: &Path, write: bool) -> io::Result<Option<(u64, Vec<Ent
     if file.read(&mut [0])? != 0 {
         return Err(InvalidData.into());
     }
-    record::decode(id, &bytes).map(Some)
+    Ok(Some(bytes))
 }
 
 fn subset(rows: &[Entry]) -> impl Iterator<Item = &Mark> {
@@ -141,22 +151,57 @@ pub(super) fn load(root: &Path, id: BookId, marks: &Marks, write: bool) -> io::R
 }
 
 pub(super) fn save(root: &Path, id: BookId, rows: &[Entry], marks: &mut Marks) -> io::Result<()> {
+    let bytes = record::encode(id, marks.entries(), rows)?;
+    publish(root, id, rows, marks, &bytes, None)
+}
+
+fn stage(dir: &Path, data: &[u8]) -> io::Result<tempfile::NamedTempFile> {
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(data)?;
+    file.as_file().sync_all()?;
+    Ok(file)
+}
+
+// Only a confirmed recovery with a durable archive may supersede a
+// conflicting pending record. Prepare its rollback before publication.
+pub(super) fn publish(
+    root: &Path,
+    id: BookId,
+    rows: &[Entry],
+    marks: &mut Marks,
+    bytes: &[u8],
+    previous_pending: Option<&[u8]>,
+) -> io::Result<()> {
     let dir = root.join(DIR);
     let path = dir.join(format!("{id}.notes"));
-    let bytes = record::encode(id, marks.entries(), rows)?;
-    let mut stage = tempfile::NamedTempFile::new_in(&dir)?;
-    stage.write_all(&bytes)?;
-    stage.as_file().sync_all()?;
-    if subset(rows).eq(marks.entries()) {
-        stage.persist(path).map_err(|e| e.error)?;
+    let next = stage(&dir, bytes)?;
+    let change_marks = !subset(rows).eq(marks.entries());
+    if previous_pending.is_none() && !change_marks {
+        next.persist(path).map_err(|e| e.error)?;
     } else {
         let pending = path.with_extension("pending");
-        stage.persist_noclobber(&pending).map_err(|e| e.error)?;
-        #[cfg(unix)]
-        File::open(&dir)?.sync_all()?;
-        if let Err(e) = marks.replace_with(subset(rows)) {
-            let _ = fs::remove_file(&pending);
-            return Err(e);
+        let rollback = previous_pending.map(|data| stage(&dir, data)).transpose()?;
+        if rollback.is_some() {
+            next.persist(&pending).map_err(|e| e.error)?;
+        } else {
+            next.persist_noclobber(&pending).map_err(|e| e.error)?;
+        }
+        // If the selected shared rows already match, the newly installed
+        // pending file itself commits the choice. Otherwise .marks commits it.
+        if change_marks {
+            let mut publish = || -> io::Result<()> {
+                #[cfg(unix)]
+                File::open(&dir)?.sync_all()?;
+                marks.replace_with(subset(rows))
+            };
+            if let Err(e) = publish() {
+                if let Some(original) = rollback {
+                    original.persist(&pending).map_err(|e| e.error)?;
+                } else {
+                    fs::remove_file(&pending)?;
+                }
+                return Err(e);
+            }
         }
         // Once .marks commits, a matching .pending is itself a valid
         // notebook. A failed final rename is retried at the next edit.
