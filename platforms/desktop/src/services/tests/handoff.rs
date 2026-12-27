@@ -135,10 +135,38 @@ fn automatic_switching_is_opt_in_guarded_and_recovers_offline_turns() {
                 assert_eq!(state.lock().unwrap().0, pointer);
                 assert_eq!(store.load(id).unwrap(), Some(local));
 
-                // Opening locally while offline must not replace the local edit.
+                // Replace the coordinator, as on a fresh launch. The shelf
+                // recovers the pending book before it starts any request.
+                let config = std::mem::take(app.services_config_mut());
+                app.inherit_services(
+                    None,
+                    config,
+                    Default::default(),
+                    Some(ProgressDirs {
+                        current: progress.clone(),
+                        previous: None,
+                    }),
+                );
+                assert_eq!(app.sync_status(), Some(Status::NeedsReview));
+                // Reopen from the pending shelf. Browsing the list is local.
+                assert_eq!(app.handoff().unwrap().pending_books(), &[id]);
+                app.layout_shelf(&frame, 100);
+                app.shortcut(Shortcut::Devices, &frame);
+                for _ in 0..3 {
+                    app.command(Down, &frame);
+                }
                 app.command(Select, &frame);
+                assert!(!app.handoff().unwrap().pending());
+                app.command(Select, &frame);
+                assert_eq!(app.sync_status(), Some(Status::Checking));
                 settle(&mut app, &frame);
                 assert_eq!(app.sync_status(), Some(Status::Offline));
+                if quit {
+                    // A further offline turn must supersede the interrupted
+                    // edit even when the opening request itself failed.
+                    assert_eq!(app.command(Right, &frame), Change::Turned);
+                    assert_ne!(store.load(id).unwrap(), Some(local));
+                }
                 app.command(Back, &frame);
                 offline.store(false, Ordering::SeqCst);
                 app.command(Select, &frame);
@@ -337,4 +365,109 @@ fn late_checks_only_send_a_saved_turn_when_the_opening_agrees() {
             usize::from(agreed)
         );
     }
+}
+
+#[test]
+fn a_slow_upload_does_not_hide_or_drop_the_next_book_on_quit() {
+    const SECOND: &[u8] = include_bytes!("../../../tests/fixtures/northern-reach.epub");
+    let root = tempfile::tempdir().unwrap();
+    let books = root.path().join("books");
+    let progress = root.path().join("progress");
+    fs::create_dir(&books).unwrap();
+    let paths = [books.join("A.epub"), books.join("B.epub")];
+    let data = [EPUB, SECOND];
+    for (path, bytes) in paths.iter().zip(data) {
+        fs::write(path, bytes).unwrap();
+    }
+    let ids = data.map(|bytes| Publication::open(bytes).unwrap().book_id());
+    let docs = data.map(|bytes| {
+        Document::fingerprint(Cursor::new(bytes))
+            .unwrap()
+            .digest()
+            .to_string()
+    });
+    assert_ne!(ids[0], ids[1]);
+    assert_ne!(docs[0], docs[1]);
+    let (started, started_rx) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel();
+    let mut sent = [Vec::new(), Vec::new()];
+    let (_, requests) = with_mock_server(
+        move |method, route, _, body| {
+            if route == "/users/auth" {
+                return http_reply("200 OK", "", br#"{"authorized":"OK"}"#);
+            }
+            if method == "GET" {
+                let i = docs.iter().position(|d| route.ends_with(d)).unwrap();
+                return http_reply(
+                    "200 OK",
+                    "",
+                    if sent[i].is_empty() { b"{}" } else { &sent[i] },
+                );
+            }
+            assert_eq!((method, route), ("PUT", "/syncs/progress"));
+            let json = std::str::from_utf8(body).unwrap();
+            let i = docs.iter().position(|d| json.contains(d)).unwrap();
+            assert!(sent[i].is_empty(), "duplicate upload");
+            if i == 0 {
+                started.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            } else {
+                assert!(!sent[0].is_empty());
+            }
+            sent[i] = body.to_vec();
+            let ack = format!(r#"{{"document":"{}","timestamp":101}}"#, docs[i]);
+            http_reply("200 OK", "", ack.as_bytes())
+        },
+        |origin| {
+            let frame = Frame::new(480, 800, 384_000).unwrap();
+            let types = Typography::load(&frame, 24, Default::default(), None).unwrap();
+            let open = Options {
+                typography: &types,
+                limits: EpubLimits::default(),
+            };
+            let store = FileProgressStore::new(&progress);
+            let mut app = Browser::with_state(
+                books,
+                None,
+                Statistics::new(None),
+                |path: &Path, panel: &Frame, scale| {
+                    open.open_scaled(
+                        path,
+                        panel,
+                        scale,
+                        Some(FileProgressStore::new(&progress)),
+                        || None,
+                        Statistics::new(None),
+                    )
+                },
+            );
+            app.set_progress_dir(progress.clone());
+            let config = app.services_config_mut();
+            config.set_sync(origin.to_owned(), Service::KoSync, false);
+            config.sync_auth = Some(("reader".into(), "fixture".into()));
+            config.set_automatic_sync(true).unwrap();
+            while app.advance() {}
+            app.open_path(paths[0].clone(), &frame);
+            settle(&mut app, &frame);
+            assert_eq!(app.sync_status(), Some(Status::Ready));
+            assert_eq!(app.command(Right, &frame), Change::Turned);
+            app.open_path(paths[1].clone(), &frame);
+            started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(app.command(Right, &frame), Change::Turned);
+            let saved = store.load(ids[1]).unwrap().unwrap();
+            app.lifecycle(Cause::Close);
+            assert_eq!(app.sync_status(), Some(Status::Queued));
+            let handoff = app.handoff().unwrap();
+            assert!(handoff.pending_books().contains(&ids[1]));
+            release.send(()).unwrap();
+            let until = Instant::now() + Duration::from_secs(10);
+            while handoff.drain(Duration::from_millis(100)) {
+                assert!(Instant::now() < until);
+            }
+            assert!(handoff.pending_books().is_empty());
+            assert_eq!(app.sync_status(), Some(Status::Sent));
+            assert_eq!(store.load(ids[1]).unwrap(), Some(saved));
+        },
+    );
+    assert_eq!(requests.iter().filter(|(m, _)| m == "PUT").count(), 2);
 }

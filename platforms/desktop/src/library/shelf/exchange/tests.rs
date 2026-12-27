@@ -186,20 +186,20 @@ fn remembered_card_reconnects_and_position_conflicts_require_review() {
     app.command(Command::Select, &frame);
     assert_eq!(reader.load(id).unwrap(), Some(b));
     assert_eq!(desktop.load(id).unwrap(), Some(a));
-    app.exchange_action(Action::Position);
+    app.exchange_action(Action::Position, &frame);
     settle(&mut app);
     let changed = ReadingPosition {
         chapter: Some(1),
         byte_offset: 10,
     };
     reader.save(id, changed).unwrap();
-    app.exchange_action(Action::UseReader);
+    app.exchange_action(Action::UseReader, &frame);
     settle(&mut app);
     assert!(app.shelf.exchange.error.is_some());
     assert_eq!(desktop.load(id).unwrap(), Some(a));
-    app.exchange_action(Action::Position);
+    app.exchange_action(Action::Position, &frame);
     settle(&mut app);
-    app.exchange_action(Action::UseReader);
+    app.exchange_action(Action::UseReader, &frame);
     settle(&mut app);
     assert_eq!(desktop.load(id).unwrap(), Some(changed));
     assert!(!app.shelf.exchange.busy());
@@ -231,7 +231,7 @@ fn shelf_can_exclude_a_title_before_publication_and_reject_a_damaged_save() {
     app.review_reader(&root);
     settle(&mut app);
     for action in [Action::Books, Action::SendAll, Action::Titles] {
-        app.exchange_action(action);
+        app.exchange_action(action, &frame);
         settle(&mut app);
     }
     let rows = app.shelf.exchange.rows();
@@ -252,7 +252,7 @@ fn shelf_can_exclude_a_title_before_publication_and_reject_a_damaged_save() {
         Action::Back,
         Action::ApplyBooks,
     ] {
-        app.exchange_action(action);
+        app.exchange_action(action, &frame);
         settle(&mut app);
     }
     assert_eq!(
@@ -262,7 +262,7 @@ fn shelf_can_exclude_a_title_before_publication_and_reject_a_damaged_save() {
     app.command(Command::Back, &frame);
     let save = root.join(format!("{id}.position"));
     fs::write(&save, b"truncated").unwrap();
-    app.exchange_action(Action::Position);
+    app.exchange_action(Action::Position, &frame);
     settle(&mut app);
     assert!(app.shelf.exchange.error.is_some());
     assert_eq!(fs::read(save).unwrap(), b"truncated");
@@ -333,14 +333,14 @@ fn review_individual_removals_keeps_choices_private_until_confirmed() {
     app.shelf.exchange.picking = Some(Kind::X4);
     app.review_reader(&root);
     settle(&mut app);
-    app.exchange_action(Action::Marks);
+    app.exchange_action(Action::Marks, &frame);
     settle(&mut app);
-    app.exchange_action(Action::ApplyMarks(passages::Choice::Export));
+    app.exchange_action(Action::ApplyMarks(passages::Choice::Export), &frame);
     settle(&mut app);
     app.command(Command::Back, &frame);
     Marks::load(&local, id).unwrap().replace_with([&b]).unwrap();
     Marks::load(&root, id).unwrap().replace_with([&a]).unwrap();
-    app.exchange_action(Action::Marks);
+    app.exchange_action(Action::Marks, &frame);
     settle(&mut app);
     let choose = |v: &mut Exchange, a| v.rows().iter().position(|r| r.1 == a).unwrap();
     let row = choose(&mut app.shelf.exchange, Action::ChooseDeletions);
@@ -417,12 +417,12 @@ fn exchange_uses_the_visible_library_and_blocks_incomplete_receives() {
         app.review_reader(&dir);
         settle(&mut app);
         for action in [Action::Books, Action::Send, Action::ApplyBooks] {
-            app.exchange_action(action);
+            app.exchange_action(action, &frame);
             settle(&mut app);
         }
         assert_eq!(fs::read(books.join(format!("{id}.epub"))).unwrap(), EPUB);
         for action in [Action::Back, Action::Books, Action::Receive] {
-            app.exchange_action(action);
+            app.exchange_action(action, &frame);
             settle(&mut app);
         }
         let Page::Delivery(plan, true) = &app.shelf.exchange.page else {
@@ -432,11 +432,11 @@ fn exchange_uses_the_visible_library_and_blocks_incomplete_receives() {
         assert_eq!(plan.counts().added, 0);
         app.command(Command::Back, &frame);
         drop(watched);
-        app.exchange_action(Action::SendAll);
+        app.exchange_action(Action::SendAll, &frame);
         settle(&mut app);
         assert!(app.shelf.exchange.lines(&app.catalog, 0)[3].contains("offline"));
         app.command(Command::Back, &frame);
-        app.exchange_action(Action::Receive);
+        app.exchange_action(Action::Receive, &frame);
         settle(&mut app);
         assert_eq!(
             app.shelf.exchange.error,

@@ -58,6 +58,10 @@ pub(super) fn books(n: books::Counts, import: bool, done: bool) -> [String; 4] {
 
 impl Exchange {
     pub(in crate::library::shelf) fn paging(&self) -> bool {
+        #[cfg(feature = "networking")]
+        if matches!(self.page, Page::Pending(_)) {
+            return true;
+        }
         self.titles || matches!(self.page, Page::Decisions(_))
     }
 
@@ -79,6 +83,10 @@ impl Exchange {
                 }
                 #[cfg(feature = "networking")]
                 add("Local and KOReader positions…", Sync);
+                #[cfg(feature = "networking")]
+                if self.pending_count > 0 {
+                    add(&format!("Pending sync ({})…", self.pending_count), Pending);
+                }
             }
             Page::Manage(k) => {
                 add("Reconnect", Reconnect(*k));
@@ -191,6 +199,12 @@ impl Exchange {
             }
             #[cfg(feature = "networking")]
             Page::Sync(..) => add("Open KOReader review…", ReviewSync),
+            #[cfg(feature = "networking")]
+            Page::Pending(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    add(&item.label, Reopen(index));
+                }
+            }
             Page::History(p) if p.added + p.updated != 0 => {
                 add("Import reviewed statistics", ApplyStatistics)
             }
@@ -334,6 +348,13 @@ impl Exchange {
                     .into(),
                 ]
             }
+            #[cfg(feature = "networking")]
+            Page::Pending(items) => [
+                "KOReader · Pending sync".into(),
+                format!("{} saved locally", items.len()),
+                "Open a book to check its progress.".into(),
+                "Close to send if positions agree.".into(),
+            ],
             Page::History(p) => history(p, false),
             Page::Done(lines) => lines.clone(),
             _ => Default::default(),

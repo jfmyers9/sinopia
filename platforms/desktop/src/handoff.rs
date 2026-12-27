@@ -444,6 +444,16 @@ impl Handoff {
             }
             return;
         }
+        // An offline opening comparison left no session. Remember only a
+        // successfully saved turn, so a later reopen can check it afresh.
+        if let Some(open) = opening
+            && self.status == Some(Status::Offline)
+            && let Some(at) = view.sync_anchor()
+            && open.anchor != at
+            && automatic::opening_save(&open.dirs, open.book) == Ok(Some(at))
+        {
+            self.queue.record(open.edit(at));
+        }
         let Some(Active {
             book,
             mut session,
@@ -522,6 +532,12 @@ impl Handoff {
                                 .unwrap_or_else(Status::from),
                         );
                     }
+                }
+                Err(Failure::Offline) if !sending => {
+                    // Retain the opening stamp for close, without rescheduling
+                    // the failed request or accepting a late restore.
+                    self.status = Some(Status::Offline);
+                    return true;
                 }
                 Err(error) => {
                     if !sending {

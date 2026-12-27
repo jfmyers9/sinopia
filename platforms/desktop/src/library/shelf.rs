@@ -172,12 +172,20 @@ impl Shelf {
             }
         })
     }
-    pub fn draw(&self, catalog: &Catalog, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+    pub fn draw(
+        &self,
+        catalog: &Catalog,
+        pixels: &mut [u32],
+        width: usize,
+        paper: u32,
+        ink: u32,
+        pending: &[sinopia_core::BookId],
+    ) {
         let mut c = Canvas::new(pixels, width, self.scale, paper, ink);
         if let Some(panel) = self.panel {
             self.draw_panel(catalog, &mut c, panel)
         } else {
-            self.draw_books(catalog, &mut c);
+            self.draw_books(catalog, &mut c, pending);
         }
         *self.hits.borrow_mut() = c.hits;
     }

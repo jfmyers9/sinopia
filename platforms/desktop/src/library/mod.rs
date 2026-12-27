@@ -141,6 +141,8 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         #[cfg(feature = "networking")]
         {
             self.services_config = SessionConfig::load(settings);
+            self.handoff
+                .resume(&self.services_config, self.progress_dirs.as_ref());
         }
     }
 
@@ -156,6 +158,8 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         self.services_config = config;
         self.handoff = handoff;
         self.progress_dirs = dirs;
+        self.handoff
+            .resume(&self.services_config, self.progress_dirs.as_ref());
     }
 
     #[cfg(all(test, feature = "networking"))]
@@ -182,6 +186,17 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
 
     pub(crate) fn set_scale_percent(&mut self, scale_percent: u16) {
         self.scale_percent = scale_percent;
+    }
+
+    fn pending_books(&self) -> &[BookId] {
+        #[cfg(feature = "networking")]
+        {
+            self.handoff.pending_books()
+        }
+        #[cfg(not(feature = "networking"))]
+        {
+            &[]
+        }
     }
 
     fn close_reader(&mut self) {
@@ -309,6 +324,8 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     fn close_services_panel(&mut self, resume_reader: bool) -> Change {
         if let Some(mut panel) = self.services.take() {
             self.handoff.panel_changed(&panel, &self.services_config);
+            self.handoff
+                .resume(&self.services_config, self.progress_dirs.as_ref());
             panel.cancel_in_flight();
             if resume_reader
                 && let Some(view) = &mut self.reader
@@ -532,6 +549,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
                 text.push_str(", ");
                 text.push_str(&label(&book.author));
             }
+            if book.id.is_some_and(|id| self.pending_books().contains(&id)) {
+                text.push_str(", sync pending");
+            }
             if self.catalog.is_favourite(book) {
                 text.push_str(", favourite");
             }
@@ -662,7 +682,14 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             && self.actions.is_none()
             && self.service_title().is_none()
         {
-            self.shelf.draw(&self.catalog, pixels, width, paper, ink);
+            self.shelf.draw(
+                &self.catalog,
+                pixels,
+                width,
+                paper,
+                ink,
+                self.pending_books(),
+            );
         }
     }
     fn content(&self) -> &dyn View {

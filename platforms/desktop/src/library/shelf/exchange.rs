@@ -5,6 +5,8 @@ mod books;
 mod devices;
 mod menu;
 mod passages;
+#[cfg(feature = "networking")]
+mod pending;
 mod position;
 mod profile;
 #[cfg(test)]
@@ -67,6 +69,10 @@ pub(super) enum Action {
     Toggle(usize),
     #[cfg(feature = "networking")]
     ReviewSync,
+    #[cfg(feature = "networking")]
+    Pending,
+    #[cfg(feature = "networking")]
+    Reopen(usize),
     Statistics,
     ApplyStatistics,
     Back,
@@ -147,6 +153,8 @@ enum Page {
     History(Box<HistoryPreview>),
     #[cfg(feature = "networking")]
     Sync(position::Passage, position::Passage, &'static str),
+    #[cfg(feature = "networking")]
+    Pending(Vec<pending::Item>),
     Done([String; 4]),
 }
 
@@ -164,6 +172,8 @@ struct Job {
 #[derive(Default)]
 pub(in crate::library) struct Exchange {
     remembered: [Option<Profile>; 2],
+    #[cfg(feature = "networking")]
+    pending_count: usize,
     picking: Option<Kind>,
     titles: bool,
     folder: Option<Folder>,
@@ -225,7 +235,7 @@ impl Exchange {
             }
             Page::Manage(_) => Page::Picker,
             #[cfg(feature = "networking")]
-            Page::Sync(..) => Page::Picker,
+            Page::Sync(..) | Page::Pending(_) => Page::Picker,
             Page::Delivery(..) => Page::Books,
             Page::Decisions(plan) => Page::Marks(plan),
             Page::Reviewed(plan) => Page::Decisions(plan),
@@ -344,6 +354,10 @@ impl Exchange {
 impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     pub(super) fn show_exchange(&mut self) -> Change {
         self.shelf.show(Some(Panel::Devices));
+        #[cfg(feature = "networking")]
+        {
+            self.shelf.exchange.pending_count = self.pending_books().len();
+        }
         if let Some(state) = &self.state {
             self.shelf.exchange.remembered =
                 [Kind::X4, Kind::Kindle].map(|kind| Profile::load(state, kind));
@@ -488,7 +502,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         true
     }
 
-    pub(super) fn exchange_action(&mut self, action: Action) -> Change {
+    pub(super) fn exchange_action(&mut self, action: Action, _frame: &Frame) -> Change {
+        #[cfg(feature = "networking")]
+        let frame = _frame;
         if self.shelf.exchange.busy() {
             return Change::None;
         }
@@ -545,6 +561,14 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                     crate::launcher::Picked::Cancelled => (),
                     _ => ex.error = Some("Cannot open folder picker."),
                 }
+            }
+            #[cfg(feature = "networking")]
+            Action::Pending => {
+                return self.show_pending();
+            }
+            #[cfg(feature = "networking")]
+            Action::Reopen(index) => {
+                return self.reopen_pending(index, frame);
             }
             #[cfg(feature = "networking")]
             Action::Sync => {

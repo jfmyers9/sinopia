@@ -567,7 +567,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                 return self.show_notebook();
             }
             Choice::Devices => return self.show_exchange(),
-            Choice::Exchange(action) => return self.exchange_action(action),
+            Choice::Exchange(action) => return self.exchange_action(action, frame),
             Choice::Back => return self.panel_back(),
             Choice::Open => {
                 shelf.show(None);
