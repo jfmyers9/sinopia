@@ -643,6 +643,18 @@ impl WindowView for Launcher<'_> {
     }
 
     #[cfg(any(target_os = "macos", test))]
+    fn exporting_notebook(&self) -> bool {
+        matches!(&self.mode, Mode::Library(v) if v.exporting_notebook())
+    }
+    #[cfg(any(target_os = "macos", test))]
+    fn start_notebook_export(&mut self, path: &Path) -> std::io::Result<Option<usize>> {
+        match &mut self.mode {
+            Mode::Library(v) => v.start_notebook_export(path),
+            Mode::Book { view, .. } => view.start_notebook_export(path),
+            _ => Err(std::io::Error::other("Open the notebook first.")),
+        }
+    }
+    #[cfg(any(target_os = "macos", test))]
     fn notebook_export(&self, file: &mut std::fs::File) -> std::io::Result<usize> {
         match &self.mode {
             Mode::Library(v) => v.notebook_export(file),

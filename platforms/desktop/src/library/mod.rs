@@ -1124,6 +1124,22 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
         self.notebook.is_some() || self.reader.as_ref().is_some_and(|v| v.notebook_open())
     }
     #[cfg(any(target_os = "macos", test))]
+    fn exporting_notebook(&self) -> bool {
+        self.notebook.as_ref().is_some_and(|p| p.exporting())
+    }
+    #[cfg(any(target_os = "macos", test))]
+    fn start_notebook_export(&mut self, path: &Path) -> std::io::Result<Option<usize>> {
+        if let Some(view) = &mut self.reader {
+            return view.start_notebook_export(path);
+        }
+        let panel = self
+            .notebook
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("Open the notebook first."))?;
+        panel.start_export(path)?;
+        Ok(None)
+    }
+    #[cfg(any(target_os = "macos", test))]
     fn notebook_export(&self, file: &mut std::fs::File) -> std::io::Result<usize> {
         if let Some(view) = &self.reader {
             return view.notebook_export(file);

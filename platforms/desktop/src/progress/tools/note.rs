@@ -48,7 +48,8 @@ impl Tools {
             return Err(io::Error::other("Open Saved Passages first."));
         }
         let title = reader.title().or(fallback).unwrap_or("Untitled");
-        writeln!(file, "# Sinopia Notebook\n")?;
+        let mut output = io::BufWriter::with_capacity(64 << 10, file);
+        writeln!(output, "# Sinopia Notebook\n")?;
         for row in self.marks.entries() {
             // Device records have short captions. Recover the quotation from
             // the same open book, keeping unavailable previews clearly marked.
@@ -59,8 +60,9 @@ impl Tools {
                 entry.quote = crate::progress::passage::quotation(reader, entry.mark.start, end)
                     .unwrap_or_default();
             }
-            crate::notebook_export::write_entry(file, title, reader.book_id(), &entry)?;
+            crate::notebook_export::write_entry(&mut output, title, reader.book_id(), &entry)?;
         }
+        output.flush()?;
         Ok(self.marks.entries().len())
     }
 }

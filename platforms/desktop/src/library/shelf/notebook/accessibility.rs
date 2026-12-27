@@ -97,10 +97,14 @@ impl Panel {
                 "Try another search."
             });
         }
-        if !self.searching() && self.data.len > 0 {
+        if self.exporting() {
+            page.command("Stop export", Command::Back);
+        } else if !self.searching() && self.data.len > 0 {
             page.button("Export results", Action::Export);
         }
-        page.command("Done", Command::Back);
+        if !self.exporting() {
+            page.command("Done", Command::Back);
+        }
         page
     }
 }

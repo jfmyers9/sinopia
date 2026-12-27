@@ -48,9 +48,18 @@ impl Panel {
             ink,
             false,
         );
-        c.button(Rect(right - 60, 14, 60, 30), "Done", false, Hit::Back);
         #[cfg(target_os = "macos")]
-        if !self.searching() && self.data.len > 0 {
+        let active = self.exporting();
+        #[cfg(not(target_os = "macos"))]
+        let active = false;
+        c.button(
+            Rect(right - 60, 14, 60, 30),
+            if active { "Stop" } else { "Done" },
+            false,
+            Hit::Back,
+        );
+        #[cfg(target_os = "macos")]
+        if !active && !self.searching() && self.data.len > 0 {
             c.button(
                 Rect(right - 144, 14, 76, 30),
                 "Export…",
