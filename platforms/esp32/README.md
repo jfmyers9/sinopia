@@ -244,9 +244,9 @@ and compares both boot records with the host. For *The Tide Clock* the
 saved chapter index is 1, byte 774, size 25, turns 2 and panel CRC
 `06d9bfc1`.
 
-For this sample, peak increases from the post-boot baseline were 66,176
-bytes of internal heap and 126,640 bytes of PSRAM. The dedicated 48 KiB
-reader stack had at least 15,280 bytes free in round 25. The runner rejects less
+For this sample, peak increases from the post-boot baseline were 67,212
+bytes of internal heap and 126,132 bytes of PSRAM. The dedicated 48 KiB
+reader stack had at least 11,248 bytes free. The runner rejects less
 than 4 KiB free on either boot. This measures an orderly restart on
 emulated flash. Physical SD, power loss during a write, drivers and
 networking remain outside the measurement.
