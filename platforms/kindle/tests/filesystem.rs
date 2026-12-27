@@ -776,3 +776,89 @@ fn passages_exchange_reflows_and_acknowledges_jump_without_turning() {
         ]
     );
 }
+
+#[test]
+fn removing_an_imported_highlight_requires_confirmation_and_never_moves_the_reader() {
+    use sinopia_core::touch::Gesture;
+    use sinopia_device::annotations::{Mark, Marks};
+    use sinopia_kindle::Event::{Command, Touch};
+    for by_touch in [false, true] {
+        let dir = Directory::new();
+        fs::write(dir.0.join("book.epub"), EPUB).unwrap();
+        let mut library = dir.open();
+        let id = library.shelf().selected().unwrap().id.unwrap();
+        let anchor = library
+            .run(
+                PROFILE,
+                FONT,
+                &Limits::embedded(),
+                &mut Panel::default(),
+                [Select, Right],
+            )
+            .unwrap()
+            .unwrap();
+        let start = ReadingPosition {
+            chapter: Some(0),
+            byte_offset: 0,
+        };
+        assert_ne!(anchor, start);
+        let bookmark = Mark {
+            start,
+            end: None,
+            excerpt: "The".into(),
+        };
+        let highlight = Mark {
+            end: Some(3),
+            ..bookmark.clone()
+        };
+        let mut saved = Marks::load(&dir.state(), id).unwrap();
+        saved.replace_with([&bookmark, &highlight]).unwrap();
+        let open = [Command(Select), Command(Down), Command(Down), Command(Down)];
+        // The third row on a four-row panel at 480 × 800 is the highlight.
+        let request = if by_touch {
+            Touch(Gesture::Hold(240, 448))
+        } else {
+            Command(Right)
+        };
+        // Enter alone accepts Cancel. Back closes the original panel.
+        dir.open()
+            .run_inputs(
+                PROFILE,
+                FONT,
+                &Limits::embedded(),
+                &mut Panel::default(),
+                open.into_iter()
+                    .chain([request, Command(Select), Command(Back)]),
+            )
+            .unwrap();
+        assert_eq!(
+            Marks::load(&dir.state(), id).unwrap().entries(),
+            saved.entries()
+        );
+        let mut library = dir.open();
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        let log = observed.clone();
+        library.on_event(move |_, _, cause| log.borrow_mut().push(cause));
+        let confirm = if by_touch {
+            Touch(Gesture::Tap(240, 448))
+        } else {
+            Command(Select)
+        };
+        let shown = library
+            .run_inputs(
+                PROFILE,
+                FONT,
+                &Limits::embedded(),
+                &mut Panel::default(),
+                open.into_iter().chain([request, Command(Down), confirm]),
+            )
+            .unwrap();
+        assert_eq!(shown, Some(anchor));
+        assert_eq!(FileHost::new(&dir.state()).load(id).unwrap(), Some(anchor));
+        assert_eq!(Marks::load(&dir.state(), id).unwrap().entries(), [bookmark]);
+        assert_eq!(
+            observed.borrow().as_slice(),
+            [Cause::Open, Cause::Hidden, Cause::Shown, Cause::Close]
+        );
+    }
+}
