@@ -451,7 +451,7 @@ remains optional.
 
 ### Illustrated EPUBs
 
-Open [Northern Reach](platforms/desktop/tests/fixtures/northern-reach.epub)
+Open [Northern Reach](examples/northern-reach.epub)
 in Desktop to try the following controls.
 
 1. Click the underlined **Map of the northern coast**. Click a point to

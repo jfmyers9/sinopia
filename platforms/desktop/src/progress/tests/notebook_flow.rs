@@ -11,7 +11,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 fn cross_page_note_color_and_markdown_survive_restart_without_leaking_to_device() {
     let root = tempfile::tempdir().unwrap();
     let mut frame = Frame::new(320, 280, 320 * 280).unwrap();
-    let bytes = include_bytes!("../../../tests/fixtures/northern-reach.epub");
+    let bytes = include_bytes!("../../../../../examples/northern-reach.epub");
     let book = Publication::open(&bytes[..]).unwrap();
     let id = book.book_id();
     let chapter = book.open_chapter(0).unwrap().unwrap();
