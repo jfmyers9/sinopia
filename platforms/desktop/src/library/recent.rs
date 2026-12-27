@@ -1,6 +1,8 @@
 //! A bounded MRU list. Only a freshly opened reader supplies a progress key.
 //! Text has no ID at discovery time, so a file stamp is a sorting hint only.
+mod older;
 use super::state::{save_records, stamp};
+use older::Older;
 use sinopia_core::BookId;
 use sinopia_storage::library::{Availability, Book};
 use std::{
@@ -14,6 +16,7 @@ const LIMIT: usize = 64;
 
 pub struct Recent {
     directory: Option<PathBuf>,
+    older: io::Result<Older>,
     entries: Vec<(String, String)>,
     stamps: HashMap<PathBuf, String>,
     pending: HashMap<PathBuf, String>,
@@ -39,11 +42,18 @@ impl Recent {
             .take(LIMIT)
             .collect();
         Self {
+            older: Older::load(directory.as_deref()),
             directory,
             entries,
             stamps: HashMap::new(),
             pending: HashMap::new(),
         }
+    }
+
+    pub fn history_error(&self) -> Option<&'static str> {
+        self.older
+            .is_err()
+            .then_some("Cannot load older Continue Reading titles")
     }
 
     pub fn cancel_scan(&mut self) {
@@ -57,7 +67,10 @@ impl Recent {
     // Gather text metadata alongside each batch. Sorting and rendering
     // must never stat an entire folder in response to a key press.
     pub fn observe(&mut self, books: &[Book<PathBuf>], include_text: bool) {
-        if !include_text && !self.entries.iter().any(|(_, hint)| !hint.is_empty()) {
+        if !include_text
+            && !self.older.as_ref().is_ok_and(Older::has_text)
+            && !self.entries.iter().any(|(_, hint)| !hint.is_empty())
+        {
             return;
         }
         for book in books {
@@ -85,16 +98,18 @@ impl Recent {
         stamps.insert(path.to_owned(), hint);
     }
 
-    pub fn rank(&self, book: &Book<PathBuf>) -> Option<usize> {
+    pub fn rank(&self, book: &Book<PathBuf>, hint: Option<&str>) -> Option<usize> {
         if let Some(id) = book.id {
             let id = id.to_string();
             return self.entries.iter().position(|(key, _)| *key == id);
         }
-        let hint = self
-            .stamps
-            .get(&book.locations[0])
-            .filter(|v| !v.is_empty())?;
+        let hint = hint.filter(|v| !v.is_empty())?;
         self.entries.iter().position(|(_, saved)| saved == hint)
+    }
+
+    pub fn continue_rank(&self, book: &Book<PathBuf>, hint: Option<&str>) -> Option<usize> {
+        self.rank(book, hint)
+            .or_else(|| Some(LIMIT + self.older.as_ref().ok()?.rank(book.id, hint)?))
     }
 
     pub fn opened(&mut self, id: BookId, text: Option<&Path>) -> io::Result<()> {
@@ -105,10 +120,18 @@ impl Recent {
         }
         self.entries.retain(|(key, _)| *key != id);
         self.entries.insert(0, (id, hint));
-        self.entries.truncate(LIMIT);
-        let Some(dir) = &self.directory else {
-            return Ok(());
+        let overflow = if self.entries.len() > LIMIT {
+            let evicted = self.entries.pop().unwrap();
+            match &mut self.older {
+                Ok(older) => older.push(evicted, self.directory.as_deref()),
+                Err(_) => Err(io::Error::other("Cannot extend Continue Reading history")),
+            }
+        } else {
+            Ok(())
         };
-        save_records(dir, NAME, self.entries.iter().map(|(id, hint)| (id, hint)))
+        if let Some(dir) = &self.directory {
+            save_records(dir, NAME, self.entries.iter().map(|(id, hint)| (id, hint)))?;
+        }
+        overflow
     }
 }
