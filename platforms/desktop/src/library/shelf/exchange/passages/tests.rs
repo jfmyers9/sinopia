@@ -198,3 +198,186 @@ fn interrupted_copy_can_be_reviewed_without_losing_either_addition() {
     assert_eq!(f.load(&f.desktop).entries(), [mark(1), mark(2)]);
     assert!(!f.preview().changed());
 }
+
+#[test]
+fn custom_choices_use_ranges_and_surviving_captions_in_book_order() {
+    let f = Fixture::new();
+    let mut highlight = mark(7);
+    highlight.end = Some(18);
+    // Both sides lack the first range. Both retain the last. Neither is a
+    // reviewable deletion, and the two in the middle share a start and caption.
+    f.load(&f.desktop)
+        .replace_with([&mark(2), &mark(7), &highlight, &mark(50)])
+        .unwrap();
+    f.preview().apply(Choice::Merge).unwrap();
+    f.load(&f.desktop)
+        .replace_with([&highlight, &mark(30), &mark(50)])
+        .unwrap();
+    f.load(&f.reader)
+        .replace_with([&mark(7), &mark(20), &mark(50)])
+        .unwrap();
+
+    let mut plan = f.preview();
+    assert_eq!(
+        plan.deletions()
+            .map(|d| (d.mark.clone(), d.deleted_on_desktop, d.restore))
+            .collect::<Vec<_>>(),
+        [(mark(7), true, true), (highlight.clone(), false, true)]
+    );
+    assert!(!plan.toggle_deletion(2));
+    assert!(plan.toggle_deletion(1));
+    assert!(plan.toggle_deletion(0));
+    assert!(plan.toggle_deletion(0));
+    assert_eq!(
+        plan.deletions().map(|d| d.restore).collect::<Vec<_>>(),
+        [true, false]
+    );
+    assert_eq!(
+        f.load(&f.desktop).entries(),
+        [highlight, mark(30), mark(50)]
+    );
+    assert_eq!(f.load(&f.reader).entries(), [mark(7), mark(20), mark(50)]);
+    assert!(plan.can_apply(Choice::Custom));
+    plan.apply(Choice::Custom).unwrap();
+    for root in [&f.reader, &f.desktop] {
+        assert_eq!(
+            f.load(root).entries(),
+            [mark(7), mark(20), mark(30), mark(50)]
+        );
+    }
+    let complete = f.preview();
+    assert!(!complete.changed());
+    assert!(!complete.can_apply(Choice::Custom));
+    assert!(
+        complete
+            .shared
+            .entries()
+            .iter()
+            .all(|m| m.excerpt.is_empty())
+    );
+}
+
+#[test]
+fn custom_merge_respects_the_exchange_limit_before_writing_either_side() {
+    let f = Fixture::new();
+    let marks = (0..MAX_MARKS).map(|i| mark(i as u64)).collect::<Vec<_>>();
+    f.load(&f.reader).replace_with(&marks).unwrap();
+    f.preview().apply(Choice::Merge).unwrap();
+    f.load(&f.desktop).remove(0).unwrap();
+    f.load(&f.desktop).remove(0).unwrap();
+    f.load(&f.desktop).add(mark(99)).unwrap();
+    let mut plan = f.preview();
+    assert!(!plan.can_apply(Choice::Custom)); // restore both needs 33 slots
+    assert_eq!(
+        plan.apply(Choice::Custom).unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(f.load(&f.reader).entries(), marks);
+    assert_eq!(f.load(&f.desktop).entries().len(), MAX_MARKS - 1);
+    assert!(plan.toggle_deletion(0));
+    assert!(plan.can_apply(Choice::Custom));
+    assert!(!plan.can_apply(Choice::Keep));
+    plan.apply(Choice::Custom).unwrap();
+    for root in [&f.desktop, &f.reader] {
+        let result = f.load(root);
+        assert_eq!(result.entries().len(), MAX_MARKS);
+        assert_eq!(&result.entries()[..MAX_MARKS - 1], &marks[1..]);
+        assert_eq!(result.entries().last(), Some(&mark(99)));
+    }
+}
+
+#[test]
+fn custom_merge_rechecks_every_snapshot_before_committing() {
+    for changed in 0..3 {
+        let f = Fixture::new();
+        f.load(&f.reader)
+            .replace_with([&mark(1), &mark(2)])
+            .unwrap();
+        f.preview().apply(Choice::Merge).unwrap();
+        f.load(&f.desktop).remove(0).unwrap();
+        f.load(&f.reader).remove(1).unwrap();
+        let mut plan = f.preview();
+        assert!(plan.toggle_deletion(0));
+        let roots = [&f.desktop, &f.reader, &f.baseline];
+        f.load(roots[changed]).add(mark(3)).unwrap();
+        let before = roots.map(|p| f.load(p));
+        assert_eq!(
+            plan.apply(Choice::Custom).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+        for (root, original) in roots.into_iter().zip(before) {
+            assert_eq!(f.load(root).entries(), original.entries());
+        }
+    }
+}
+
+#[test]
+fn mixed_deletion_keeps_private_material_local_and_preserves_the_restored_note() {
+    use crate::notebook::{Color, Entry, Notebook};
+    let f = Fixture::new();
+    let notes = || Notebook::load(&f.desktop, f.id).unwrap();
+    let mut original = notes();
+    for (offset, color) in [(1, Color::Pink), (60, Color::Blue)] {
+        let mut highlight = mark(offset);
+        let quote = "A passage with private context".to_owned();
+        highlight.end = Some(offset + quote.len() as u64);
+        original
+            .add(Entry {
+                mark: highlight,
+                quote,
+                note: format!("Personal note {offset}"),
+                color,
+                shared: true,
+            })
+            .unwrap();
+    }
+    f.preview().apply(Choice::Merge).unwrap();
+    f.load(&f.reader).replace_with([]).unwrap();
+    let mut plan = f.preview();
+    assert!(plan.toggle_deletion(0));
+    plan.apply(Choice::Custom).unwrap();
+    let mut expected = original.into_entries();
+    expected[0].shared = false;
+    assert_eq!(notes().entries(), expected);
+    assert_eq!(
+        f.load(&f.reader).entries(),
+        std::slice::from_ref(&expected[1].mark)
+    );
+    for dir in [&f.reader, &f.baseline] {
+        assert!(!dir.join("notebook-v1").exists());
+        let bytes = fs::read(dir.join(format!("annotations/{}.marks", f.id))).unwrap();
+        for private in [b"Personal note".as_slice(), b"private context"] {
+            assert!(!bytes.windows(private.len()).any(|w| w == private));
+        }
+    }
+    assert!(!f.preview().changed());
+}
+
+#[test]
+fn interrupted_mixed_merge_only_reoffers_unresolved_deletions() {
+    let f = Fixture::new();
+    f.load(&f.reader)
+        .replace_with([&mark(1), &mark(2)])
+        .unwrap();
+    f.preview().apply(Choice::Merge).unwrap();
+    f.load(&f.reader).replace_with([]).unwrap();
+    // Restore #1 to the reader. Remove #2 from Desktop.
+    let mut review = f.preview();
+    assert!(review.toggle_deletion(1));
+    let stage = |index| f.desktop.join(format!("annotations/{}.tmp{index}", f.id));
+    for i in 0..8 {
+        fs::write(stage(i), b"busy").unwrap();
+    }
+    assert!(review.apply(Choice::Custom).is_err());
+    assert_eq!(f.load(&f.reader).entries(), [mark(1)]);
+    assert_eq!(f.load(&f.desktop).entries(), [mark(1), mark(2)]);
+    assert!(review.apply(Choice::Custom).is_err());
+    fs::remove_file(stage(0)).unwrap();
+    let mut retry = f.preview();
+    assert_eq!(retry.deletions().count(), 1);
+    assert_eq!(retry.deletions().next().unwrap().mark, &mark(2));
+    assert!(retry.toggle_deletion(0));
+    retry.apply(Choice::Custom).unwrap();
+    assert_eq!(f.load(&f.desktop).entries(), [mark(1)]);
+    assert!(!f.preview().changed());
+}
