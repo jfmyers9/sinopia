@@ -227,6 +227,7 @@ impl Plan {
             return Err(ErrorKind::InvalidInput.into());
         }
         let [local, reader, baseline] = &self.paths;
+        let _notebook = crate::notebook::lock_for_exchange(local, self.id)?;
         let mut current = Self::preview(local, reader, baseline, self.id)?;
         if self.paths != current.paths
             || current.desktop.entries() != self.desktop.entries()

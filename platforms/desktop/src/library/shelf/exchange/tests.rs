@@ -309,3 +309,79 @@ fn replacement_card_at_the_same_path_does_not_inherit_deletions() {
     assert!(!review.can_apply(passages::Choice::Delete));
     assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
 }
+
+#[test]
+fn review_individual_removals_keeps_choices_private_until_confirmed() {
+    let temp = LibraryDir::new();
+    let card = tempfile::tempdir().unwrap();
+    let root = card.path().join("Sinopia");
+    fs::create_dir(&root).unwrap();
+    fs::write(temp.books().join("clock.epub"), EPUB).unwrap();
+    let frame = Frame::new(320, 360, 115200).unwrap();
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app);
+    let id = app.catalog.selected().unwrap().id.unwrap();
+    let local = app.shelf.cache.progress.clone().unwrap();
+    let a = bookmark(10);
+    let b = bookmark(20);
+    Marks::load(&local, id)
+        .unwrap()
+        .replace_with([&a, &b])
+        .unwrap();
+    app.shortcut(Shortcut::Devices, &frame);
+    app.shelf.exchange.picking = Some(Kind::X4);
+    app.review_reader(&root);
+    settle(&mut app);
+    app.exchange_action(Action::Marks);
+    settle(&mut app);
+    app.exchange_action(Action::ApplyMarks(passages::Choice::Export));
+    settle(&mut app);
+    app.command(Command::Back, &frame);
+    Marks::load(&local, id).unwrap().replace_with([&b]).unwrap();
+    Marks::load(&root, id).unwrap().replace_with([&a]).unwrap();
+    app.exchange_action(Action::Marks);
+    settle(&mut app);
+    let choose = |v: &mut Exchange, a| v.rows().iter().position(|r| r.1 == a).unwrap();
+    let row = choose(&mut app.shelf.exchange, Action::ChooseDeletions);
+    app.choose_item(row, &frame);
+    let ex = &app.shelf.exchange;
+    assert!(ex.lines(&app.catalog, 1)[0].contains("Desktop"));
+    assert!(ex.lines(&app.catalog, 2)[0].contains("X4 Pro"));
+    assert_ne!(ex.lines(&app.catalog, 1)[1], ex.lines(&app.catalog, 2)[1]);
+    // Keep the first, remove the second. Both have the same caption.
+    app.command(Command::Down, &frame);
+    app.command(Command::Down, &frame);
+    app.command(Command::Select, &frame);
+    assert_eq!(app.shelf.focus, 2);
+    assert!(app.shelf.exchange.rows()[2].0.starts_with("[  ]"));
+    app.choose_item(0, &frame);
+    assert_eq!(
+        app.shelf.exchange.lines(&app.catalog, 0)[1],
+        "Restore 1 · Remove 1"
+    );
+    app.command(Command::Back, &frame);
+    assert!(app.shelf.exchange.rows()[2].0.starts_with("[  ]"));
+    app.choose_item(0, &frame);
+    assert_eq!(
+        Marks::load(&local, id).unwrap().entries(),
+        std::slice::from_ref(&b)
+    );
+    assert_eq!(
+        Marks::load(&root, id).unwrap().entries(),
+        std::slice::from_ref(&a)
+    );
+    let confirm = choose(
+        &mut app.shelf.exchange,
+        Action::ApplyMarks(passages::Choice::Custom),
+    );
+    app.choose_item(confirm, &frame);
+    settle(&mut app);
+    assert!(app.shelf.exchange.error.is_none());
+    for path in [&local, &root] {
+        assert_eq!(
+            Marks::load(path, id).unwrap().entries(),
+            std::slice::from_ref(&a)
+        );
+    }
+}

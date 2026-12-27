@@ -191,7 +191,7 @@ impl Shelf {
         if p == Panel::Folders {
             // Four controls and the pager fit even at the minimum 360 pt height.
             self.panel_rows.saturating_sub(1).max(4)
-        } else if p == Panel::Devices && self.exchange.titles {
+        } else if p == Panel::Devices && self.exchange.paging() {
             self.panel_rows.saturating_sub(2).max(3)
         } else if p == Panel::Devices {
             4
@@ -411,7 +411,7 @@ impl Shelf {
                 cols = 2;
             }
             Panel::Devices => {
-                y += self.exchange.draw(cat, c, x, y, width);
+                y += self.exchange.draw(cat, c, x, y, width, self.focus);
             }
             Panel::Folders => {
                 let selected = self

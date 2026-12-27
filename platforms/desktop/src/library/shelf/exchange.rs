@@ -54,6 +54,9 @@ pub(super) enum Action {
     UseReader,
     UseDesktop,
     Marks,
+    ChooseDeletions,
+    ToggleDeletion(usize),
+    ReviewDeletions,
     ApplyMarks(passages::Choice),
     Books,
     Send,
@@ -136,6 +139,8 @@ enum Page {
     Home,
     Positions(position::Plan),
     Marks(Box<passages::Plan>),
+    Decisions(Box<passages::Plan>),
+    Reviewed(Box<passages::Plan>),
     Books,
     Delivery(Box<books::Plan>, bool),
     History(Box<HistoryPreview>),
@@ -159,7 +164,7 @@ struct Job {
 pub(in crate::library) struct Exchange {
     remembered: [Option<Profile>; 2],
     picking: Option<Kind>,
-    pub(super) titles: bool,
+    titles: bool,
     folder: Option<Folder>,
     page: Page,
     pending: Option<Job>,
@@ -211,7 +216,7 @@ impl Exchange {
             self.titles = false;
             return true;
         }
-        self.page = match self.page {
+        self.page = match std::mem::take(&mut self.page) {
             Page::Picker => return false,
             Page::Home => {
                 self.folder = None;
@@ -221,6 +226,8 @@ impl Exchange {
             #[cfg(feature = "networking")]
             Page::Sync(..) => Page::Picker,
             Page::Delivery(..) => Page::Books,
+            Page::Decisions(plan) => Page::Marks(plan),
+            Page::Reviewed(plan) => Page::Decisions(plan),
             _ => Page::Home,
         };
         true
@@ -230,6 +237,14 @@ impl Exchange {
         let Some(folder) = self.folder.clone() else {
             return;
         };
+        if matches!(action, Action::ChooseDeletions | Action::ReviewDeletions) {
+            self.page = match (action, std::mem::take(&mut self.page)) {
+                (Action::ChooseDeletions, Page::Marks(p) | Page::Reviewed(p)) => Page::Decisions(p),
+                (Action::ReviewDeletions, Page::Decisions(p)) => Page::Reviewed(p),
+                (_, page) => page,
+            };
+            return;
+        }
         if action == Action::Books {
             self.page = Page::Books;
             return;
@@ -263,7 +278,7 @@ impl Exchange {
                     Page::done("Reader position saved", "Open this EPUB on the reader.")
                 }
                 (Marks, Page::Home) => Page::Marks(Box::new(folder.passages()?)),
-                (ApplyMarks(choice), Page::Marks(p)) => {
+                (ApplyMarks(choice), Page::Marks(p) | Page::Reviewed(p)) => {
                     p.apply(choice)?;
                     Page::done("Passages updated", "Review again to compare copies.")
                 }
@@ -471,6 +486,14 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     pub(super) fn exchange_action(&mut self, action: Action) -> Change {
         if self.shelf.exchange.busy() {
             return Change::None;
+        }
+        if let Action::ToggleDeletion(i) = action
+            && let Page::Decisions(plan) = &mut self.shelf.exchange.page
+        {
+            if plan.toggle_deletion(i) {
+                self.shelf.focus = i + 1;
+            }
+            return Change::Redraw;
         }
         if let Action::Toggle(i) = action
             && let Page::Delivery(plan, ..) = &mut self.shelf.exchange.page

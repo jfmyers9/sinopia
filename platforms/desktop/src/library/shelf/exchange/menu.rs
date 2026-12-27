@@ -57,6 +57,10 @@ pub(super) fn books(n: books::Counts, import: bool, done: bool) -> [String; 4] {
 }
 
 impl Exchange {
+    pub(in crate::library::shelf) fn paging(&self) -> bool {
+        self.titles || matches!(self.page, Page::Decisions(_))
+    }
+
     pub(in crate::library::shelf) fn rows(&self) -> Vec<(String, Action)> {
         use Action::*;
         if self.busy() {
@@ -104,7 +108,8 @@ impl Exchange {
             }
             Page::Marks(p) => {
                 if p.deleted_on_desktop + p.deleted_on_reader > 0 {
-                    add("Keep both unchanged", Back)
+                    add("Keep both unchanged", Back);
+                    add("Review individual deletions…", ChooseDeletions);
                 }
                 for (choice, label) in [
                     (
@@ -123,6 +128,38 @@ impl Exchange {
                     if p.can_apply(choice) {
                         add(label, ApplyMarks(choice))
                     }
+                }
+            }
+            Page::Decisions(p) => {
+                add("Review choices…", ReviewDeletions);
+                for (i, d) in p.deletions().enumerate() {
+                    let mark = d.mark;
+                    let checked = if d.restore { "[x]" } else { "[  ]" };
+                    let kind = if mark.end.is_some() {
+                        "Highlight"
+                    } else {
+                        "Bookmark"
+                    };
+                    let excerpt = mark
+                        .excerpt
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let location = if excerpt.is_empty() {
+                        format!("offset {}", mark.start.byte_offset)
+                    } else {
+                        excerpt
+                    };
+                    add(
+                        &format!("{checked}  {kind} {} · {location}", i + 1),
+                        ToggleDeletion(i),
+                    );
+                }
+            }
+            Page::Reviewed(p) => {
+                add("Adjust choices…", ChooseDeletions);
+                if p.can_apply(Choice::Custom) {
+                    add("Merge and apply choices", ApplyMarks(Choice::Custom));
                 }
             }
             Page::Books => {
@@ -165,7 +202,7 @@ impl Exchange {
         rows
     }
 
-    fn lines(&self, cat: &Catalog) -> [String; 4] {
+    pub(super) fn lines(&self, cat: &Catalog, focus: usize) -> [String; 4] {
         let title = cat
             .selected()
             .map_or("No book selected", |b| b.title.as_str());
@@ -246,6 +283,50 @@ impl Exchange {
                     status,
                 ]
             }
+            Page::Decisions(p) => {
+                let detail = focus.checked_sub(1).and_then(|i| p.deletions().nth(i));
+                let (label, location) = match detail {
+                    Some(d) => {
+                        let side = if d.deleted_on_desktop {
+                            "Desktop"
+                        } else {
+                            name
+                        };
+                        let mark = d.mark;
+                        let chapter = mark
+                            .start
+                            .chapter
+                            .map_or(String::new(), |n| format!("Ch. {} · ", u64::from(n) + 1));
+                        let end = mark.end.map_or(String::new(), |n| format!("–{n}"));
+                        (
+                            format!("Removed on {side}"),
+                            format!("{chapter}Offset {}{end}", mark.start.byte_offset),
+                        )
+                    }
+                    None => ("Review shared passages".into(), title.into()),
+                };
+                [
+                    label,
+                    location,
+                    "Checked = restore on both".into(),
+                    "Unchecked = remove from both".into(),
+                ]
+            }
+            Page::Reviewed(p) => {
+                let restore = p.deletions().filter(|d| d.restore).count();
+                let remove = p.deletions().count() - restore;
+                [
+                    format!("{name} · Shared passages"),
+                    format!("Restore {restore} · Remove {remove}"),
+                    format!("Also merge {} new passages", p.to_desktop + p.to_reader),
+                    if p.can_apply(Choice::Custom) {
+                        "Personal notes stay on Desktop."
+                    } else {
+                        "Over 32 slots · restore fewer."
+                    }
+                    .into(),
+                ]
+            }
             Page::History(p) => history(p, false),
             Page::Done(lines) => lines.clone(),
             _ => Default::default(),
@@ -259,6 +340,7 @@ impl Exchange {
         x: i32,
         y: i32,
         w: i32,
+        focus: usize,
     ) -> i32 {
         let message = self.pending.as_ref().map(|j| j.message).or(self.error);
         let comparison = match &self.page {
@@ -348,7 +430,7 @@ impl Exchange {
             c.label(Rect(x, top, w, 20), message.unwrap_or(status), 13, c.accent);
             return top - y + 30;
         }
-        let [info, title, description, status] = self.lines(cat);
+        let [info, title, description, status] = self.lines(cat, focus);
         c.label(Rect(x, y, w, 21), &info, 14, c.muted);
         c.text(
             Rect(x, y + 22, w, 23),
