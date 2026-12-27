@@ -1,5 +1,5 @@
 //! One automatic progress session per desktop window. The protocol worker
-//! never holds a view. Only the event loop may accept an opening result.
+//! never holds a view. Only the event loop may accept a restore.
 use crate::{
     services::{
         ServicesPanel,
@@ -15,13 +15,19 @@ use sinopia::networking::Cancellation;
 use sinopia_core::{BookId, ReadingPosition};
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
+    },
     thread,
+    time::Duration,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Checking,
+    Retrying,
     Ready,
     Restored,
     Pending,
@@ -38,6 +44,7 @@ impl Status {
     pub fn label(self) -> &'static str {
         match self {
             Self::Checking => "Checking progress…",
+            Self::Retrying => "Retrying sync…",
             Self::Ready => "Sync ready",
             Self::Restored => "Resumed from KOReader",
             Self::Pending => "Will sync on close",
@@ -68,6 +75,7 @@ struct Opening {
     dirs: ProgressDirs,
     book: BookId,
     anchor: ReadingPosition,
+    saved: Option<ReadingPosition>,
 }
 
 struct Active {
@@ -84,27 +92,59 @@ struct Job {
     cancel: Cancellation,
     result: Receiver<Result<Work, Failure>>,
     sending: bool,
+    retrying: Arc<AtomicBool>,
+}
+
+// Retry only transient failures. A send always starts over with a fresh
+// comparison, including when the server might have received the last PUT.
+fn retry<T>(
+    cancel: &Cancellation,
+    retrying: &AtomicBool,
+    mut run: impl FnMut() -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    match run() {
+        Err(Failure::Offline) => {
+            retrying.store(true, Ordering::Relaxed);
+            for _ in 0..10 {
+                cancel.check().map_err(|_| Failure::Conflict)?;
+                thread::sleep(Duration::from_millis(25));
+            }
+            cancel.check().map_err(|_| Failure::Conflict)?;
+            run()
+        }
+        result => result,
+    }
 }
 
 impl Job {
     fn start(
         sending: bool,
-        run: impl FnOnce(&Cancellation) -> Result<Work, Failure> + Send + 'static,
+        run: impl FnOnce(&Cancellation, &AtomicBool) -> Result<Work, Failure> + Send + 'static,
     ) -> Self {
-        let cancel = Cancellation::default();
+        Self::spawn(sending, Cancellation::default(), Arc::default(), run)
+    }
+
+    fn spawn(
+        sending: bool,
+        cancel: Cancellation,
+        retrying: Arc<AtomicBool>,
+        run: impl FnOnce(&Cancellation, &AtomicBool) -> Result<Work, Failure> + Send + 'static,
+    ) -> Self {
         let token = cancel.clone();
+        let flag = retrying.clone();
         let (tx, result) = mpsc::channel();
         // A failed spawn disconnects the receiver, just like a worker that
         // exited without a result. The local book remains usable either way.
         let _ = thread::Builder::new()
             .name("sinopia-progress".into())
             .spawn(move || {
-                let _ = tx.send(run(&token));
+                let _ = tx.send(run(&token, &flag));
             });
         Self {
             cancel,
             result,
             sending,
+            retrying,
         }
     }
 }
@@ -133,8 +173,8 @@ impl Handoff {
         self.status = None;
     }
 
-    // A close can only finish an already activated session. Never accept
-    // a late open during shutdown, including after a forced window close.
+    // A closing worker may finish a pending comparison for a saved turn.
+    // No worker may apply a late restore, including during shutdown.
     pub fn drain(&mut self, timeout: std::time::Duration) -> bool {
         if !self.sending() {
             self.cancel();
@@ -154,6 +194,13 @@ impl Handoff {
     }
 
     pub fn status(&self, view: Option<&dyn WindowView>) -> Option<Status> {
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|job| job.cancel.check().is_ok() && job.retrying.load(Ordering::Relaxed))
+        {
+            return Some(Status::Retrying);
+        }
         if let Some(active) = &self.active {
             return match view.and_then(WindowView::sync_anchor) {
                 None => Some(Status::Unavailable),
@@ -228,18 +275,26 @@ impl Handoff {
             self.status = Some(Status::Unavailable);
             return;
         };
+        let saved = match automatic::opening_save(dirs, book) {
+            Ok(saved) => saved,
+            Err(error) => {
+                self.status = Some(Status::from(error));
+                return;
+            }
+        };
         self.opening = Some(Opening {
             path: path.to_owned(),
             dirs: dirs.clone(),
             book,
             anchor,
+            saved,
         });
         self.start(config);
     }
 
     fn start(&mut self, config: &SessionConfig) {
         // Serialize a previous send, even when reopening the same EPUB.
-        // Rapid switches retain at most one worker and the latest open.
+        // Rapid switches retain one network operation and the latest open.
         if self.job.is_some() {
             return;
         }
@@ -251,21 +306,54 @@ impl Handoff {
             self.status = Some(Status::SignIn);
             return;
         };
-        let (path, dirs, book) = (open.path.clone(), open.dirs.clone(), open.book);
+        let (path, dirs, book, saved) =
+            (open.path.clone(), open.dirs.clone(), open.book, open.saved);
         self.status = Some(Status::Checking);
-        self.job = Some(Job::start(false, move |cancel| {
-            automatic::prepare(&account, &path, &dirs, book, cancel)
-                .map(Box::new)
-                .map(Work::Open)
+        self.job = Some(Job::start(false, move |cancel, flag| {
+            retry(cancel, flag, || {
+                automatic::prepare(&account, &path, &dirs, book, saved, cancel)
+            })
+            .map(Box::new)
+            .map(Work::Open)
         }));
     }
 
     pub fn close(&mut self, config: &SessionConfig, view: &dyn WindowView) {
-        self.opening = None;
-        if let Some(job) = &self.job {
-            if !job.sending && job.cancel.check().is_ok() {
+        let opening = self.opening.take();
+        if let Some(job) = self.job.take() {
+            if job.sending || job.cancel.check().is_err() {
+                self.job = Some(job);
+                return;
+            }
+            // A rapid close can precede the first comparison. Continue that
+            // same cancellable job with the final saved anchor, never the view.
+            if let (Some(open), Some(at), Some(account)) =
+                (opening, view.sync_anchor(), Self::account(config))
+                && at != open.anchor
+            {
+                self.status = Some(Status::Sending);
+                self.job = Some(Job::spawn(
+                    true,
+                    job.cancel,
+                    job.retrying,
+                    move |cancel, flag| {
+                        let Work::Open(mut session) =
+                            job.result.recv().map_err(|_| Failure::Unavailable)??
+                        else {
+                            return Err(Failure::Conflict);
+                        };
+                        cancel.check().map_err(|_| Failure::Conflict)?;
+                        session.check_account(&account)?;
+                        session.moved(open.anchor, at)?;
+                        session.expect_close(at);
+                        retry(cancel, flag, || session.finish(&account, cancel))
+                            .map(|()| Work::Sent)
+                    },
+                ));
+            } else {
                 job.cancel.cancel();
                 self.status = Some(Status::Local);
+                self.job = Some(job);
             }
             return;
         }
@@ -289,8 +377,8 @@ impl Handoff {
         };
         session.expect_close(at);
         self.status = Some(Status::Sending);
-        self.job = Some(Job::start(true, move |cancel| {
-            session.finish(&account, cancel).map(|()| Work::Sent)
+        self.job = Some(Job::start(true, move |cancel, flag| {
+            retry(cancel, flag, || session.finish(&account, cancel)).map(|()| Work::Sent)
         }));
     }
 
@@ -306,7 +394,16 @@ impl Handoff {
             return false;
         }
         let result = match job.result.try_recv() {
-            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Empty) => {
+                if job.cancel.check().is_ok()
+                    && job.retrying.load(Ordering::Relaxed)
+                    && self.status != Some(Status::Retrying)
+                {
+                    self.status = Some(Status::Retrying);
+                    return true;
+                }
+                return false;
+            }
             Err(TryRecvError::Disconnected) => Err(Failure::Unavailable),
             Ok(result) => result,
         };
@@ -322,7 +419,7 @@ impl Handoff {
                 Ok(Work::Open(session)) => {
                     if let (Some(open), Some(view)) = (self.opening.take(), view) {
                         self.status = Some(
-                            self.accept(open, *session, view)
+                            self.accept(config, open, *session, view)
                                 .unwrap_or_else(Status::from),
                         );
                     }
@@ -341,12 +438,25 @@ impl Handoff {
 
     fn accept(
         &mut self,
+        config: &SessionConfig,
         open: Opening,
         mut session: Session,
         view: &mut dyn WindowView,
     ) -> Result<Status, Failure> {
+        session.check_account(&Self::account(config).ok_or(Failure::Credentials)?)?;
         // Never move a reader who has already started navigating. A changed
         // save on disk is checked again by activate, immediately before commit.
+        if let Some(at) = view.sync_anchor()
+            && at != open.anchor
+        {
+            session.moved(open.anchor, at)?;
+            self.active = Some(Active {
+                session,
+                initial: open.anchor,
+            });
+            // status() derives Pending only while a saved turn remains.
+            return Ok(Status::Ready);
+        }
         let target = session.restore_target();
         if view.sync_anchor() != Some(open.anchor)
             || session.opening_position().is_some_and(|p| p != open.anchor)
@@ -377,5 +487,40 @@ impl Handoff {
         };
         self.active = Some(Active { session, initial });
         Ok(status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_is_bounded_cancellable_and_excludes_permanent_errors() {
+        for failure in [
+            Failure::Conflict,
+            Failure::Credentials,
+            Failure::Unavailable,
+            Failure::Offline,
+        ] {
+            let flag = AtomicBool::new(false);
+            let cancel = Cancellation::default();
+            let mut attempts = 0;
+            let result: Result<(), _> = retry(&cancel, &flag, || {
+                attempts += 1;
+                Err(failure)
+            });
+            assert_eq!(result, Err(failure));
+            assert_eq!(flag.load(Ordering::Relaxed), failure == Failure::Offline);
+            assert_eq!(attempts, if failure == Failure::Offline { 2 } else { 1 });
+        }
+        let cancel = Cancellation::default();
+        let mut attempts = 0;
+        let result: Result<(), _> = retry(&cancel, &AtomicBool::new(false), || {
+            attempts += 1;
+            cancel.cancel();
+            Err(Failure::Offline)
+        });
+        assert_eq!(result, Err(Failure::Conflict));
+        assert_eq!(attempts, 1);
     }
 }

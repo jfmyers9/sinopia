@@ -30,6 +30,7 @@ struct Peer {
     gets: usize,
     puts: usize,
     verify: bool,
+    lose_ack: bool,
     service: Service,
 }
 impl Sender for &mut Peer {
@@ -52,6 +53,9 @@ impl Sender for &mut Peer {
             );
             if self.verify {
                 self.record = update;
+            }
+            if self.lose_ack {
+                return Err(TransportError::Timeout);
             }
             format!(r#"{{"document":"{DOC}","timestamp":77}}"#)
         } else {
@@ -106,6 +110,7 @@ impl Fixture {
             gets: 0,
             puts: 0,
             verify: true,
+            lose_ack: false,
             service,
         };
         Self {
@@ -124,11 +129,12 @@ impl Fixture {
             &self.path,
             &self.dirs,
             self.id,
+            opening_save(&self.dirs, self.id)?,
             &self.cancel,
             &mut self.peer,
         )
     }
-    fn finish(&mut self, session: Session) -> Result<(), Failure> {
+    fn finish(&mut self, mut session: Session) -> Result<(), Failure> {
         session.finish_with(&self.account, &self.cancel, &mut self.peer)
     }
     fn save(&self, p: ReadingPosition) {
@@ -222,6 +228,10 @@ fn stale_remote_confirmations_block_both_directions_and_missed_ack_is_rechecked(
     assert_eq!(f.prepare().err(), Some(Conflict));
     assert_eq!(f.load(), None);
     let mut session = f.prepare().unwrap();
+    let mut replacement = f.account.clone();
+    replacement.user = "different-reader".into();
+    assert_eq!(session.check_account(&replacement), Err(Conflict));
+    assert_eq!(session.check_account(&f.account), Ok(()));
     session.activate().unwrap();
     f.save(NEXT);
     f.peer.change_on_get = Some((6, remote(POINTER, 12)));
@@ -326,7 +336,7 @@ fn manual_agreement_allows_an_exact_move_on_the_other_reader_but_not_another_acc
     f.cancel.cancel();
     assert_eq!(session.finish(&f.account, &f.cancel), Err(Conflict));
     assert_eq!(
-        prepare(&f.account, &f.path, &f.dirs, f.id, &f.cancel).err(),
+        prepare(&f.account, &f.path, &f.dirs, f.id, Some(NEXT), &f.cancel).err(),
         Some(Unavailable)
     );
 }
@@ -347,4 +357,52 @@ fn simultaneous_sessions_and_replaced_markers_do_not_write() {
     assert_eq!(f.finish(first), Err(Conflict));
     assert_eq!(f.peer.puts, 0);
     assert_eq!(f.load(), Some(NEXT));
+}
+
+#[test]
+fn lost_ack_requires_exact_readback_from_the_same_device_and_no_second_put() {
+    for change in 0..4 {
+        let mut f = Fixture::new(Service::BookOrbit);
+        f.save(FIRST);
+        let mut session = f.prepare().unwrap();
+        f.save(NEXT);
+        session.moved(FIRST, NEXT).unwrap();
+        session.expect_close(NEXT);
+        f.peer.lose_ack = true;
+        assert_eq!(
+            session.finish_with(&f.account, &f.cancel, &mut f.peer),
+            Err(Failure::Offline)
+        );
+        assert_eq!(f.peer.puts, 1);
+        match change {
+            0 => (),
+            1 => f.peer.record = f.peer.record.replace("desktop-fixture", "other-device"),
+            2 => f.peer.record = remote(POINTER, 88),
+            _ => f.save(FIRST),
+        }
+        assert_eq!(
+            f.finish(session),
+            if change == 0 { Ok(()) } else { Err(Conflict) }
+        );
+        assert_eq!(f.peer.puts, 1);
+    }
+}
+
+#[test]
+fn moved_activation_refuses_a_late_restore_an_unpersisted_turn_and_a_changed_remote() {
+    let mut f = Fixture::new(Service::KoSync);
+    let mut session = f.prepare().unwrap();
+    f.save(NEXT);
+    assert_eq!(session.moved(FIRST, NEXT), Err(Conflict));
+    assert_eq!(f.load(), Some(NEXT));
+    drop(session);
+    f.save(FIRST);
+    let mut session = f.prepare().unwrap();
+    assert_eq!(session.moved(FIRST, NEXT), Err(Conflict));
+    f.save(NEXT);
+    session.moved(FIRST, NEXT).unwrap();
+    session.expect_close(NEXT);
+    f.peer.record = remote(POINTER, 99);
+    assert_eq!(f.finish(session), Err(Conflict));
+    assert_eq!(f.peer.puts, 0);
 }
