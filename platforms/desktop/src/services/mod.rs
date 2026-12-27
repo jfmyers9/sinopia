@@ -266,6 +266,20 @@ enum Screen {
     },
 }
 
+// The catalog keeps all paths of one title adjacent. Check just the two
+// neighbors so a page boundary never hides that another copy exists.
+fn grouped_copy(books: &[SyncCandidate], i: usize) -> Option<&SyncCandidate> {
+    let current = books.get(i)?;
+    let id = current.expected_id?;
+    let next = books.get(i + 1);
+    let previous = i.checked_sub(1).and_then(|index| books.get(index));
+    [previous, next]
+        .into_iter()
+        .flatten()
+        .any(|b| b.expected_id == Some(id))
+        .then_some(current)
+}
+
 struct RenderedList {
     title: String,
     info: Vec<String>,
@@ -474,9 +488,10 @@ impl ServicesPanel {
             Screen::DownloadPrompt { title, .. } => {
                 format!("Download “{title}”  •  Enter select  •  Esc cancel")
             }
-            Screen::SyncPickBook { .. } => {
-                "KOReader sync  •  Choose an EPUB  •  Enter check  •  Esc back".into()
-            }
+            Screen::SyncPickBook { books, focus } => match grouped_copy(books, *focus) {
+                Some(copy) => format!("KOReader sync  •  Choose a copy  •  {}", copy.title),
+                None => "KOReader sync  •  Choose an EPUB  •  Enter check  •  Esc back".into(),
+            },
             Screen::SyncReview { summary, .. } => format!(
                 "KOReader sync  •  {}  •  ↑ ↓ select  •  Enter choose  •  Esc keep",
                 summary.book_title
@@ -2638,7 +2653,12 @@ impl ServicesPanel {
                     .map(|index| {
                         if let Some(book) = books.get(index) {
                             let tag = if book.has_save { "Saved" } else { "New" };
-                            truncate_line(&format!("[{tag}] {}", book.title), 44)
+                            if grouped_copy(books, index).is_some() {
+                                // Put the copy number and path first on narrow displays.
+                                truncate_line(&format!("{} · {tag}", book.title), 44)
+                            } else {
+                                truncate_line(&format!("[{tag}] {}", book.title), 44)
+                            }
                         } else if index == books.len() {
                             "Sync settings…".into()
                         } else {
@@ -2647,10 +2667,15 @@ impl ServicesPanel {
                     })
                     .collect();
                 let pages = count.div_ceil(PAGE_SIZE);
-                let title = if pages > 1 {
-                    format!("KOReader sync ({}/{})", sel / PAGE_SIZE + 1, pages)
+                let heading = if grouped_copy(books, sel).is_some() {
+                    "Choose EPUB copy"
                 } else {
-                    "KOReader sync".into()
+                    "KOReader sync"
+                };
+                let title = if pages > 1 {
+                    format!("{heading} ({}/{})", sel / PAGE_SIZE + 1, pages)
+                } else {
+                    heading.into()
                 };
                 RenderedList {
                     title,

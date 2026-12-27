@@ -1721,3 +1721,5 @@ fn separate_opds_and_koreader_sign_in_sign_out_and_single_book_k_shortcut() {
 }
 
 mod handoff;
+
+mod copies;

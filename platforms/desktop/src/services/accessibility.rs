@@ -62,7 +62,12 @@ impl ServicesPanel {
         }
         for (offset, action) in view.actions.iter().enumerate() {
             let index = view.page_start + offset;
-            if input && index == 0 && focus == 0 {
+            if let Screen::SyncPickBook { books, .. } = &self.screen
+                && let Some(copy) = super::grouped_copy(books, index)
+            {
+                let status = if copy.has_save { "Saved" } else { "New" };
+                page.choice(format!("{}, {status}", label(&copy.title)), index, focus);
+            } else if input && index == 0 && focus == 0 {
                 page.command(action, Command::Select);
             } else {
                 page.choice(label(action), index, focus);

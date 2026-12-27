@@ -128,3 +128,25 @@ fn older_saves_without_history_are_recovered_only_by_key_and_lookups_cancel() {
     assert_eq!(shelf.len(), 1);
     assert_eq!(shelf.selected().unwrap().id, Some(epub));
 }
+
+#[test]
+fn epub_copies_show_the_folder_that_differs_even_when_names_match() {
+    let mut book = Book {
+        id: Some(BookId::for_text("One local edition")),
+        title: "A title long enough to fill many rows ".repeat(12),
+        author: String::new(),
+        locations: vec![
+            PathBuf::from("/lib/first/shared/story.epub"),
+            PathBuf::from("/lib/second/shared/story.epub"),
+            PathBuf::from("/lib/notes.txt"),
+        ],
+        availability: Availability::Available,
+    };
+    let copies: Vec<_> = epub_copies(&book).collect();
+    assert_eq!(copies.len(), 2);
+    assert!(copies[0].1.starts_with("1/2 · first/shared/story.epub"));
+    assert!(copies[1].1.starts_with("2/2 · second/shared/story.epub"));
+    assert!(copies.iter().all(|(_, title)| title.chars().count() <= 128));
+    book.locations.remove(0);
+    assert_eq!(epub_copies(&book).next().unwrap().1, book.title);
+}
