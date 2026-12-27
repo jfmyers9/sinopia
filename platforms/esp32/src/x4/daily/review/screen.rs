@@ -28,9 +28,20 @@ impl Target {
     }
 
     pub fn contains(self, x: u16, y: u16) -> bool {
+        if let Some((left, right)) = self.choice() {
+            return (left..right).contains(&usize::from(x)) && (276..452).contains(&y);
+        }
         let (left, cy, half) = self.bounds();
         (left..480 - left).contains(&usize::from(x))
             && (cy - half..cy + half).contains(&usize::from(y))
+    }
+
+    pub fn choice(self) -> Option<(usize, usize)> {
+        match self {
+            Self::Reader => Some((24, 230)),
+            Self::Server => Some((250, 456)),
+            _ => None,
+        }
     }
 }
 

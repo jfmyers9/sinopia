@@ -81,6 +81,12 @@ pub struct Pending {
 }
 
 impl Pending {
+    /// Only a pointer resolved against the reviewed EPUB has a position.
+    /// Display metadata cannot authorize a transfer.
+    pub fn server_position(&self) -> Option<ReadingPosition> {
+        self.snapshot.incoming.as_deref().map(|p| p.position)
+    }
+
     /// Reader and server excerpts from the exact EPUB used for this review.
     /// A missing server save has no excerpt. Borrow only the display text,
     /// keeping the pointer, account and single-use decision private.
