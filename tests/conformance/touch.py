@@ -172,7 +172,7 @@ class Touch(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "platforms/desktop/tests"))
         from native_resume import launch
 
-        env = {**os.environ, "WINIT_X11_SCALE_FACTOR": "1"}
+        env = {**os.environ, "WINIT_X11_SCALE_FACTOR": "1", "SINOPIA_SIMULATOR_TRACE_INPUT": "1"}
         for name in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
             env.pop(name, None)
         with TemporaryDirectory() as directory:
@@ -183,7 +183,8 @@ class Touch(unittest.TestCase):
             frames = replay(folder / "script", "x4-pro", steps, frames=folder / "frames")
             self.assertEqual(len(frames), len(steps) + 1)
             card = folder / "card"
-            with launch([SIM, "--root", card], env, folder / "window.log") as w:
+            log = folder / "window.log"
+            with launch([SIM, "--root", card], env, log) as w:
                 subprocess.run(["xdotool", "windowsize", w.id, "480", "856"], check=True, timeout=5)
 
                 def capture():
@@ -191,13 +192,21 @@ class Touch(unittest.TestCase):
                         ["import", "-window", w.id, "-depth", "8", "gray:-"], timeout=5)
                     return image[:480 * 800] if len(image) == 480 * 856 else b""
 
-                for i, step in enumerate([None, *steps]):
-                    if step:
-                        x, y = ("432", "830") if step == "connect" else step[4:].split(",")
-                        subprocess.run(["xdotool", "mousemove", "--window", w.id, x, y,
-                                        "click", "1"], check=True, timeout=5)
+                def expect_frame(i):
                     expected = frames[i].read_bytes().split(b"\n", 3)[3]
                     w.wait(f"pointer frame {i}", capture, lambda pixels: pixels == expected)
+
+                expect_frame(0)
+                requests = 0
+                for i, step in enumerate(steps, start=1):
+                    # Presentation can finish before the worker is waiting for input.
+                    requests = w.wait(f"input request before click {i}",
+                                      lambda: log.read_bytes().splitlines().count(b"Simulator input ready"),
+                                      lambda count: count > requests)
+                    x, y = ("432", "830") if step == "connect" else step[4:].split(",")
+                    subprocess.run(["xdotool", "mousemove", "--window", w.id, x, y,
+                                    "click", "1"], check=True, timeout=5)
+                    expect_frame(i)
                 self.assertEqual((card / "Sinopia/bookorbit.origin").read_text().splitlines()[1], origin)
                 w.key("q")
                 self.assertEqual(w.process.wait(timeout=10), 0)
