@@ -124,12 +124,12 @@ fn repeated_large_lookup_cancels_sleeps_and_recovers_at_the_same_passage() {
                 assert!(!reader.loading());
                 let text = reader.app().session().reader();
                 let mut expected = DictionaryOverlay::default();
+                expected.open_at(text, 110, 50);
                 if visit == Damaged {
-                    expected.message(
+                    expected.message_at_selection(
                         "Invalid dictionary. Replace the three files with a matching StarDict set.",
                     );
                 } else {
-                    expected.open_at(text, 110, 50);
                     expected.lookup_selected(text, |word| {
                         assert_eq!(word, "Green");
                         Ok(Some(DEFINITION.into()))

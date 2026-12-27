@@ -545,6 +545,10 @@ fn repeated_file_lookups_recover_in_place_under_a_heap_budget() {
                         if let Ok(Some(body)) = expected
                             && body.len() < large.len()
                         {
+                            if (width, height) == (480, 800) {
+                                pair.press(&reader, Command::Down, |_| unreachable!());
+                                pair.compare_frames(&reader, true);
+                            }
                             assert_eq!(body_ink(&pair.device).0, body.lines().count(), "{word}");
                         }
                     }
@@ -681,6 +685,9 @@ fn page_definition(reader: &TextReader<'_>, frame: &mut Frame, ui: &[u8]) -> (us
     assert_eq!(overlay.selected_word(reader), Some(WORD));
     assert_eq!(send(&mut overlay, frame, Command::Select), Change::Redraw);
     assert_eq!(send(&mut overlay, frame, Command::Up), Change::None);
+    if (frame.width(), frame.height()) == (480, 800) {
+        assert_eq!(send(&mut overlay, frame, Command::Down), Change::Redraw);
+    }
     assert!(overlay.draw(reader, frame, ui).unwrap());
     let (rows, height) = body_ink(frame);
     assert!((3..LINES).contains(&rows));
