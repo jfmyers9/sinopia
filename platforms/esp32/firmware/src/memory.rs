@@ -28,17 +28,29 @@ pub fn cover_memory_available() -> bool {
 }
 
 pub fn checkpoint(stage: &str) {
+    checkpoint_sample(stage);
+}
+
+// Reuse the serial probe. No second heap walk for diagnostic recording.
+pub fn checkpoint_sample(stage: &str) -> [u32; 4] {
     let internal = heap(sys::MALLOC_CAP_INTERNAL);
     let external = heap(sys::MALLOC_CAP_SPIRAM);
     // SAFETY: Called from app_main after the scheduler starts. NULL selects
     // the current task. ESP-IDF reports unused stack in bytes.
     let stack = unsafe { sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) };
+    let sample = [
+        internal.total_free_bytes as u32,
+        internal.largest_free_block as u32,
+        external.total_free_bytes as u32,
+        stack,
+    ];
     for (pool, info) in [("internal", internal), ("psram", external)] {
         println!(
             "MEM stage={stage} pool={pool} free={} min_free={} largest={} stack_min_free={stack}",
             info.total_free_bytes, info.minimum_free_bytes, info.largest_free_block
         );
     }
+    sample
 }
 
 // Connected firmware scopes the global IDF monitor to the exclusive

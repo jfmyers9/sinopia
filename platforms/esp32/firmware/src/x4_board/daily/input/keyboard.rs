@@ -76,7 +76,13 @@ impl Keyboard {
         if !reader.can_buffer_key(action) {
             *self = Self::default();
             timed.step.turn = reader.is_page_turn(action);
+            // Boundary presses and rejected presentations are not turns.
+            // Compare only in RAM and never send a book position to diagnostics.
+            let prior = (timed.step.turn && reader.diagnostics_enabled())
+                .then(|| reader.app().session().displayed());
             timed.step.sleep = reader.step(&mut timed, action, board)?;
+            step.advanced =
+                prior.is_some_and(|p| reader.reading() && p != reader.app().session().displayed());
             return Ok(step);
         }
 
@@ -169,8 +175,25 @@ impl Drop for Stage {
 pub(crate) struct Step {
     pub presented: Option<(u64, u64)>,
     pub turn: bool,
+    partial: bool,
+    advanced: bool,
     pub edit: bool,
     pub sleep: bool,
+}
+
+impl Step {
+    pub(crate) fn turn_sample(&self, elapsed: u64) -> Option<[u32; 4]> {
+        let (start, end) = self.presented?;
+        let ms = |value: u64| value.min(u32::MAX.into()) as u32;
+        self.advanced.then(|| {
+            [
+                ms(elapsed),
+                ms(end.saturating_sub(start)),
+                self.partial.into(),
+                0,
+            ]
+        })
+    }
 }
 
 struct Timed<'a, B> {
@@ -187,6 +210,7 @@ impl<B: Bus> Display for Timed<'_, B> {
         if let Some(poll) = self.poll.as_mut() {
             self.panel.present_key(frame, self.partial, poll)?;
         } else if self.step.turn {
+            self.step.partial = self.panel.partial_turn();
             self.panel.present_turn(frame)?;
         } else {
             self.panel.present(frame)?;

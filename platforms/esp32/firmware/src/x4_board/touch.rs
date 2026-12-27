@@ -23,6 +23,12 @@ pub(super) struct Touch {
     contact: Contact,
     failures: u8,
     retry_at: u64,
+    // Never perform I/O inside the polling or keyboard refresh loops.
+    // Coalesce repeated faults until the main task drains both edges.
+    #[cfg(feature = "x4-daily")]
+    retry_started: bool,
+    #[cfg(feature = "x4-daily")]
+    recovered: u8,
 }
 
 /// Call once after a synchronous presentation, including boot and wake.
@@ -54,6 +60,10 @@ pub(super) fn sample(touch: &mut Option<Touch>, suppress: bool) -> Option<Event>
         Ok(event) => {
             if recovering {
                 println!("X4 touch recovered after {} failures", device.failures);
+                #[cfg(feature = "x4-daily")]
+                {
+                    device.recovered = device.failures;
+                }
                 device.failures = 0;
             }
             event
@@ -62,6 +72,10 @@ pub(super) fn sample(touch: &mut Option<Touch>, suppress: bool) -> Option<Event>
             // Only the first error is logged. A persistently disconnected
             // controller eventually costs one ID read every two seconds.
             if !recovering {
+                #[cfg(feature = "x4-daily")]
+                {
+                    device.retry_started = true;
+                }
                 println!("X4 touch retry, using keys: {error}");
             }
             let delay_ms = (20_u64 << device.failures.min(7)).min(2000);
@@ -73,6 +87,14 @@ pub(super) fn sample(touch: &mut Option<Touch>, suppress: bool) -> Option<Event>
 }
 
 impl Touch {
+    #[cfg(feature = "x4-daily")]
+    pub(super) fn take_retry(&mut self) -> (bool, u8) {
+        (
+            std::mem::take(&mut self.retry_started),
+            std::mem::take(&mut self.recovered),
+        )
+    }
+
     #[cfg(all(feature = "x4-connected", not(test)))]
     pub(super) fn calendar(&mut self) -> &mut impl super::clock::Calendar {
         &mut self.bus
@@ -124,6 +146,10 @@ impl Touch {
                         bus,
                         contact: Contact::Idle,
                         failures: 0,
+                        #[cfg(feature = "x4-daily")]
+                        retry_started: false,
+                        #[cfg(feature = "x4-daily")]
+                        recovered: 0,
                         retry_at: 0,
                     });
                 }

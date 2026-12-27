@@ -318,8 +318,11 @@ fn mounted() -> crate::Result<()> {
 
 #[cfg(all(not(test), feature = "x4-daily"))]
 fn mounted() -> crate::Result<()> {
+    let mut boot = true;
     loop {
-        daily::run()?;
+        daily::run(boot)?;
+        // A rejected sleep reopens the card without another CPU reset.
+        boot = false;
         // A press during shutdown cancels sleep. Reopen the card from
         // scratch, just as on wake, after all handles have been released.
         if let Err(error) = power::deep_sleep() {

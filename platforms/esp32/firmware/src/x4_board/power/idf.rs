@@ -150,13 +150,17 @@ fn drive_high(pin: i32) -> io::Result<()> {
     }
 }
 
+pub(crate) fn boot_cause() -> (u32, u32) {
+    // SAFETY: Read-only IDF reset and wake reason codes. No pins change.
+    unsafe { (sys::esp_reset_reason(), sys::esp_sleep_get_wakeup_cause()) }
+}
+
 pub(crate) fn start_board() -> io::Result<()> {
     drive_high(LATCH)?;
     // SAFETY: Only read the last reset and RTC wake records. External
     // power can cold boot the device without a Power key wake.
     unsafe {
-        let reset = sys::esp_reset_reason();
-        let cause = sys::esp_sleep_get_wakeup_cause();
+        let (reset, cause) = boot_cause();
         let mask = sys::esp_sleep_get_ext1_wakeup_status();
         let power = power_wake(
             reset == sys::esp_reset_reason_t_ESP_RST_DEEPSLEEP,
