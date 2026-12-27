@@ -194,7 +194,9 @@ MD5 dependency implements the KOReader wire format. It stays out of
 the portable crates. Neither the device adapters nor firmware gain HTTP.
 
 The desktop [window coordinator](../platforms/desktop/src/handoff.rs)
-keeps one worker and at most one queued open. The [automatic worker](../platforms/desktop/src/services/sync/automatic.rs)
+serializes network work. It retains one live opening and up to 32
+deferred closes with EPUB paths of at most 8 KiB each. A later queued
+save for the same book replaces the earlier one. The [automatic worker](../platforms/desktop/src/services/sync/automatic.rs)
 shares the manual review adapter for both protocols. A pull returns an
 uncommitted comparison. At the original anchor the active window checks
 that it can display the target and verifies the save before committing it.
@@ -204,6 +206,15 @@ the passage. The cooperative lock is per book. A small `.kosync` record
 under the progress directory scopes an agreement to protocol, origin,
 account, BookId and KOReader fingerprint. A retry requires a fresh check
 of the previous server revision. See the [shared policy](../crates/sinopia-reader/src/sync.rs).
+
+An account-specific [pending file](../platforms/desktop/src/services/sync/automatic/pending.rs)
+stores up to 256 book IDs, anchors and file stamps within 20 KiB. It has
+no paths, credentials or text. An edit beyond the live queue limit can
+still be retried by reopening the book. A fresh opening checks the file
+and save before comparison. An interrupted first upload requires a second
+check that the server position is absent. Acknowledging a send clears
+only the matching edit. The pending list resolves up to 256 titles of 128
+characters each in one pass over shelf metadata when requested.
 
 The windowed reader scans regular EPUBs up to 64 MiB via a seekable file
 with cancellation checks between 512-byte reads. The CLI wrapper can
@@ -1114,12 +1125,22 @@ Only explicit confirmation can change a reader file. The active review
 is discarded on a folder change. File publication is atomic per item.
 
 The reader exchange worker handles one review at a time. A book scan
-checks up to 4,096 direct entries and 512 EPUBs per side, with 2 GiB
+checks up to 4,096 direct entries on the reader. On Desktop it follows
+the shelf's watched folders and recursion preference, with limits of
+16,384 entries, 4,096 directories and 16 MiB of directory paths. The
+worker opens one directory iterator at a time and checks cancellation
+between directories. Each side allows 512 EPUBs, with 2 GiB
 of reads per pass and 64 MiB per archive. It checks cancellation at
 entries, pages, decoder reads, 32 KiB copy chunks and publication.
 The worker retains bounded title and identity lists and verifies one
 book at a time. Position review uses the shelf’s bounded text scan per
 saved anchor. Passage exchange holds three snapshots of up to 32 marks.
+The local passage history includes the reader type, canonical path, Unix
+filesystem and inode where available, and folder creation time where
+supported. The reader files contain no hardware identifier. Earlier
+path-only records cannot authorize deletions. A confirmed change settles
+any recoverable pending notebook transaction under the notebook lock
+before updating the shared marks.
 Statistics review scans at most 16,384 entries, retains up to 4,096
 changes and repeats the scan before applying them. History cancellation
 takes effect between entries or individual book writes. A filesystem

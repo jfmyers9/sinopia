@@ -90,6 +90,13 @@ after a separately approved flash.
     its identity. Native tests cover the accessibility interface and
     Finder launch order. Spoken VoiceOver output still needs a listening test.
 
+12. **[Reliable device switching](sync.md#sync-in-the-desktop-app)** ·
+    Queue saved progress through rapid book changes and normal quit.
+    Show pending books after restart and recheck the edition, account
+    and server before retrying. [Reader exchange](../README.md#reader-exchange)
+    includes watched folders and optional subfolders. Review individual
+    passage deletions against the last exchange with that reader folder.
+
 ## X4 Pro sync priorities
 
 **MVP · Manual sync.** Open, read, save and close a book from the shelf

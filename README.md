@@ -415,8 +415,12 @@ before exchanging positions.
 **Books.** On X4 Pro the transfer checks `Books` beside `Sinopia` and
 `Sinopia/Books`. It uses the first existing folder in that order or
 creates `Sinopia/Books` on confirmation. Kindle requires the extension’s
-`books` directory beside `state`. The scan covers EPUBs directly in
-these folders and the current Desktop library. New copies retain the
+`books` directory beside `state`. Reader folders are scanned one level
+deep. Desktop checks the main folder and all watched folders, including
+nested books when **Include Subfolders** is on. Each edition is offered
+once. Sends report any watched folders skipped because they were offline.
+Reconnect those folders before receiving books so Desktop can check for
+duplicates. Received books go into the main folder. New copies retain the
 original bytes under a portable book-ID filename. Existing files are
 never replaced. Matching content is counted as unchanged. Different
 archives with the same book ID, damaged books and books that exceed
@@ -427,8 +431,14 @@ files remain available and can be skipped by the next review.
 A bookmark and highlight at the same start count separately. Matching
 ranges keep their captions. Desktop remembers which passages were shared
 with this folder after a confirmed exchange. If one later disappears,
-choose to restore it, apply the deletions to both copies or leave both
-unchanged. A new folder starts without that history. The exchange list
+use **Review individual deletions…** to restore checked passages and
+remove unchecked ones from both copies. Check the totals in **Review
+choices…** before applying. You can also restore or delete the whole
+group, or leave both copies unchanged. Personal notes stay on Desktop.
+
+Confirm the shared passages again after upgrading from path-only history
+or if the folder identity changes. In that first review a passage found
+on only one side is treated as an addition. The exchange list
 holds up to 32 marks per book. Choose which ones to include in the
 [Desktop notebook](#desktop-notebook). On the Kindle extension, hold a saved passage or press Right
 on it to review removal.
