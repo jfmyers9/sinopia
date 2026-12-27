@@ -122,6 +122,7 @@ impl Session<'_> {
             // A suspended Book actions panel owns a row in the old window.
             // Close it without activating the stale selection.
             browser.views.close();
+            browser.details = None;
             if let Some(shelf) = &mut browser.shelf {
                 browser
                     .actions
