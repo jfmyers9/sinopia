@@ -244,6 +244,13 @@ impl<'a> TextReader<'a> {
         self.metrics.font_size
     }
 
+    /// Actual scaled face height and extra space between body lines. Font
+    /// size is in em pixels, whereas the label painter takes face height.
+    #[cfg(feature = "references")]
+    pub fn body_line_metrics(&self) -> (f32, usize) {
+        (self.metrics.font.height(), self.metrics.gap)
+    }
+
     /// The active regular face, including user-installed typefaces.
     #[cfg(feature = "references")]
     pub fn body_font(&self) -> &[u8] {

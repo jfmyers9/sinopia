@@ -67,7 +67,7 @@ impl Session<'_> {
     {
         self.render_page(frame)?;
         let reader = self.reader();
-        note.draw(frame, reader.body_font(), reader.font_size());
+        note.draw(frame, reader);
         display.present(frame)?;
         self.note = Some(note);
         let effects = self.policy.changed(change);

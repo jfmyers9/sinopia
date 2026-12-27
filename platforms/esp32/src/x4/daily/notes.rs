@@ -21,7 +21,7 @@ pub(super) fn draw(note: &mut Panel, frame: &mut Frame, app: &App<'_>) {
         row.copy_from_slice(source);
     }
     let reader = app.session().reader();
-    note.draw(frame, reader.body_font(), reader.font_size());
+    note.draw(frame, reader);
 }
 
 impl Reader<'_> {
