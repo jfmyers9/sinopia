@@ -1,6 +1,6 @@
 //! Draw over an already rendered page. Reuse the caller's single frame.
 use super::*;
-use sinopia_core::controls::labels::{draw, measure};
+use sinopia_core::controls::{bookshelf::Labels, labels::draw};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Geometry {
@@ -10,6 +10,7 @@ pub(super) struct Geometry {
     row: usize,
     first: usize,
     count: usize,
+    per: usize,
     pub(super) next: Option<usize>,
 }
 
@@ -25,6 +26,9 @@ impl Panel {
         if w < 96 || h < 120 {
             return;
         }
+        let Ok(labels) = Labels::new(font) else {
+            return;
+        };
         let size = (usize::from(size) * 9 / 10).clamp(14, (w / 10).min(h / 8).max(14));
         let row = (size * 2 + 8).min(h / 4);
         let pad = (w / 24).max(5);
@@ -36,17 +40,18 @@ impl Panel {
             ..Default::default()
         };
         if self.active.listing {
-            let per = (h / row - 1).min(9);
-            g.first = self.selected() / per * per;
-            g.count = (self.active.links().len() - g.first).min(per);
-            g.top = h - (g.count + 1) * row;
+            g.per = (h / row - 2).min(9);
+            g.first = self.selected() / g.per * g.per;
+            g.count = (self.active.links().len() - g.first).min(g.per);
+            let controls = usize::from(self.active.links().len() > g.per);
+            g.top = h - (g.count + 1 + controls) * row;
         } else {
             // Short notes leave the source visible. Longer notes use the
             // full viewport, with one forward scan per displayed page.
             let mut chars = self.text();
             let mut lines = 0;
             while !chars.is_empty() && lines * line < h / 2 {
-                let n = measure(font, chars, size, w - 2 * pad);
+                let n = labels.fit(size as f32, chars, w - 2 * pad);
                 if n == 0 {
                     break;
                 }
@@ -60,33 +65,59 @@ impl Panel {
                 g.top = h - (lines * line + 2 * row + 2 * pad);
             }
         }
-        for pixels in frame.rows_mut().skip(g.top) {
+        // Avoid leaving the upper half of a line at the panel boundary.
+        let edge = g.top.saturating_sub(6);
+        let cut = (edge.saturating_sub(line * 2)..edge)
+            .rev()
+            .find(|&y| {
+                frame.pixels()[y * frame.stride()..(y + 1) * frame.stride()]
+                    .iter()
+                    .all(|b| *b == 255)
+            })
+            .unwrap_or(edge);
+        for pixels in frame.rows_mut().skip(cut) {
             pixels.fill(255);
         }
         rule(frame, g.top, w);
         let small = size.min(w / 16).min(row / 2);
-        let label_y = g.top + (row - small) / 2;
-        let back = if self.trail.is_empty()
-            && !(self.active.listing
-                && self.target().is_none()
-                && !matches!(*self.active.content, Content::List(_)))
-        {
+        let button = |frame: &mut Frame, label: &str, left: usize, right: usize, top: usize| {
+            let inset = (row / 8).min((right - left) / 8);
+            let (a, b) = (left + inset, right - inset);
+            for x in a..b {
+                frame.set_gray(x, top + inset, 0);
+                frame.set_gray(x, top + row - inset - 1, 0);
+            }
+            for y in top + inset..top + row - inset {
+                frame.set_gray(a, y, 0);
+                frame.set_gray(b - 1, y, 0);
+            }
+            labels.line(
+                frame,
+                small as f32,
+                label,
+                a + 2..b - 2,
+                top + row / 2,
+                true,
+            );
+        };
+        let nested_list =
+            self.active.listing && matches!(*self.active.content, Content::Preview(_));
+        let back = if self.trail.is_empty() && !nested_list {
             "Close"
         } else {
             "Back"
         };
-        draw(frame, font, back, pad, label_y, small, w / 4);
-        draw(frame, font, self.title(), w / 4, label_y, small, w * 3 / 4);
+        button(frame, back, 0, w / 4, g.top);
+        labels.line(
+            frame,
+            small as f32,
+            self.title(),
+            w / 4..w * 3 / 4,
+            g.top + row / 2,
+            true,
+        );
         if self.target().is_some() {
-            draw(
-                frame,
-                font,
-                "Go to",
-                w * 3 / 4 + pad / 2,
-                label_y,
-                small,
-                w - pad / 2,
-            );
+            button(frame, "Go to", w * 3 / 4, w, g.top);
         }
         rule(frame, g.top + row - 1, w);
         if self.active.listing {
@@ -110,6 +141,12 @@ impl Panel {
                 );
                 rule(frame, top + row - 1, w);
             }
+            if g.first > 0 {
+                button(frame, "Previous", 0, w / 3, h - row);
+            }
+            if g.first + g.count < self.active.links().len() {
+                button(frame, "Next", w * 2 / 3, w, h - row);
+            }
         } else {
             let mut at = self.active.offset;
             let mut y = g.top + row + pad;
@@ -127,13 +164,13 @@ impl Panel {
             rule(frame, h - row, w);
             let y = h - row + (row - small) / 2;
             if self.active.offset > 0 {
-                draw(frame, font, "Previous", pad, y, small, w / 3);
+                button(frame, "Previous", 0, w / 3, h - row);
             }
             if !self.active.links().is_empty() {
-                draw(frame, font, "Links", w * 5 / 12, y, small, w * 2 / 3);
+                button(frame, "Links", w / 3, w * 2 / 3, h - row);
             }
             if g.next.is_some() {
-                draw(frame, font, "Next", w * 3 / 4, y, small, w - pad);
+                button(frame, "Next", w * 2 / 3, w, h - row);
             } else if self.truncated() {
                 draw(frame, font, "Excerpt", w * 2 / 3, y, small, w);
             }
@@ -162,6 +199,12 @@ impl Panel {
             let index = (y - g.top) / g.row - 1;
             if index < g.count {
                 return self.choose(reader, g.first + index);
+            }
+            if x < g.width / 3 && g.first > 0 {
+                self.active.choice = g.first - g.per;
+            }
+            if x >= g.width * 2 / 3 && g.first + g.count < self.active.links().len() {
+                self.active.choice = g.first + g.count;
             }
         } else if y >= g.height - g.row {
             return if x < g.width / 3 {

@@ -232,7 +232,12 @@ impl Publication<'_> {
         mut visit: impl FnMut(Option<Tag<'_, '_>>, Option<&str>, usize, &str) -> Result<()>,
     ) -> Result<()> {
         let mut input = EntryReader::new(resource, self.limits.chapter_bytes)?;
-        let mut block = [0; BLOCK];
+        // Avoid adding a full inflate buffer to the device UI task's stack.
+        let mut block = Vec::new();
+        block
+            .try_reserve_exact(BLOCK)
+            .map_err(|_| EpubError::Limit)?;
+        block.resize(BLOCK, 0);
         let mut xml = Fragments::default();
         let mut flow = Flow::default();
         let mut output = Output::default();

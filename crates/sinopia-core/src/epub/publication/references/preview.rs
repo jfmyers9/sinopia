@@ -177,8 +177,14 @@ impl Publication<'_> {
                     preview.text.push_str(&text[..len]);
                     remaining -= len;
                     preview.truncated = len < text.len();
-                    if let Some(i) = active {
-                        preview.links[i].extend(byte, &text[..len], &mut link_budget)?;
+                    if let Some(i) = active
+                        && preview.links[i]
+                            .extend(byte, &text[..len], &mut link_budget)
+                            .is_err()
+                    {
+                        // An oversized nested link must not hide the note itself.
+                        preview.links.pop();
+                        active = None;
                     }
                 }
             }
@@ -187,7 +193,7 @@ impl Publication<'_> {
                     active = None;
                 }
                 if stop == Some(depth) {
-                    finished = start.is_some();
+                    finished = start.is_some() || !id.is_empty();
                     stop = None;
                 }
                 depth = depth.saturating_sub(1);

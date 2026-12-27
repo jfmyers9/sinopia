@@ -248,14 +248,37 @@ impl<'a> TextReader<'a> {
         self.metrics.font.font().font_data()
     }
 
+    /// Cheap hint only. Follow a reference through the publication to
+    /// validate its target before allowing navigation.
     #[cfg(feature = "references")]
     pub fn page_may_have_links(&self) -> bool {
-        matches!(&self.source,Source::Stream(_,pages) if !pages.visible.link_hint.is_empty())
+        matches!(&self.source, Source::Stream(_,p) if p.visible.links.as_ref().is_none_or(|v|!v.is_empty()))
     }
 
+    /// The byte is chapter-relative, like Reference::start.
     #[cfg(feature = "references")]
     pub fn may_link_at(&self, byte: usize) -> bool {
-        matches!(&self.source,Source::Stream(_,pages) if pages.visible.link_hint.contains(&byte))
+        matches!(&self.source,Source::Stream(_,p) if p.visible.range.contains(&byte)
+            && p.visible.links.as_ref().is_none_or(|links|links.iter().any(|l|l.contains(&(byte-p.visible.range.start)))))
+    }
+
+    /// Card readers can mark potential local links on the rendered page
+    /// without re-opening the archive, painting a second page or reflowing.
+    #[cfg(feature = "references")]
+    pub fn underline_links(&self, frame: &mut Frame) {
+        if let Source::Stream(_, p) = &self.source
+            && let Some(links) = &p.visible.links
+        {
+            for range in links {
+                self.highlight_rects(range.clone(), |xs, ys| {
+                    if ys.end < frame.height() {
+                        for x in xs.start..xs.end.min(frame.width()) {
+                            frame.set_gray(x, ys.end, 0);
+                        }
+                    }
+                });
+            }
+        }
     }
 
     /// Stretch word spaces on wrapped body lines. This is a paint setting,

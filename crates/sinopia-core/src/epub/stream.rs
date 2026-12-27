@@ -75,20 +75,24 @@ impl Window {
         self.decoder.is_none() && !self.more_cached
     }
 
-    /// A conservative window over the visible anchors. Ordinary taps
-    /// outside it require no ZIP access. A cache miss must never hide a link.
+    /// Clip candidate anchors to this page during the normal layout pass.
+    /// Cached text without hints can still resolve a deliberate tap.
     #[cfg(feature = "references")]
-    pub fn link_hint(&self, page: core::ops::Range<usize>) -> core::ops::Range<usize> {
-        let Some(links) = self.section.links.as_ref() else {
-            return page;
-        };
-        let mut hits = links
-            .iter()
-            .filter(|r| r.end > page.start && r.start < page.end);
-        let Some(first) = hits.next() else {
-            return 0..0;
-        };
-        first.start..hits.next_back().unwrap_or(first).end
+    pub fn links(
+        &self,
+        page: core::ops::Range<usize>,
+    ) -> Option<alloc::vec::Vec<core::ops::Range<usize>>> {
+        let links = self.section.links.as_ref()?;
+        let mut visible = alloc::vec::Vec::new();
+        for range in links {
+            let start = range.start.max(page.start);
+            let end = range.end.min(page.end);
+            if start < end {
+                visible.try_reserve(1).ok()?;
+                visible.push(start - page.start..end - page.start);
+            }
+        }
+        Some(visible)
     }
 
     pub fn spans(&self) -> &[super::xhtml::StyleSpan] {
@@ -130,9 +134,8 @@ impl Window {
     }
 
     fn discard(&mut self, keep: usize) {
-        let out = &mut Rc::get_mut(&mut self.section)
-            .expect("live windows are private")
-            .output;
+        let section = Rc::get_mut(&mut self.section).expect("live windows are private");
+        let out = &mut section.output;
         let n = out
             .text
             .ceil_char_boundary(keep.saturating_sub(self.base).min(out.text.len()));
@@ -141,10 +144,9 @@ impl Window {
         }
         out.text.drain(..n);
         #[cfg(feature = "references")]
-        if let Some(links) = &mut Rc::get_mut(&mut self.section).unwrap().links {
+        if let Some(links) = &mut section.links {
             links.retain(|range| range.end > self.base + n);
         }
-        let out = &mut Rc::get_mut(&mut self.section).unwrap().output;
         out.spans.retain_mut(|span| {
             if span.range.end <= n {
                 return false;
@@ -180,7 +182,16 @@ impl Window {
                 #[cfg(feature = "references")]
                 match &event {
                     super::xml::Event::Open(t) if t.name == "a" && d.flow.visible() => {
-                        d.link = t.attr("href").is_some()
+                        d.link = t.attr("hidden").is_none()
+                            && t.attr("aria-hidden") != Some("true")
+                            && t.attr("href").map(str::trim).is_some_and(|href| {
+                                let path = href.split('#').next().unwrap_or("");
+                                !href.is_empty()
+                                    && href.len() <= 2048
+                                    && !path.starts_with('/')
+                                    && !path.contains([':', '?', '\\'])
+                                    && !href.chars().any(char::is_control)
+                            })
                     }
                     super::xml::Event::Close("a") if d.flow.visible() => d.link = false,
                     _ => {}
@@ -195,7 +206,10 @@ impl Window {
                         if let Some(last) = links.last_mut().filter(|l| l.end == start) {
                             last.end = end;
                         } else if links.len() < 512 && links.try_reserve(1).is_ok() {
-                            links.push(start..end);
+                            let first = out.text[start - self.base..].trim_start();
+                            if !first.is_empty() {
+                                links.push(end - first.len()..end);
+                            }
                         } else {
                             section.links = None;
                         }

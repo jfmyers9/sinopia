@@ -13,6 +13,13 @@ fn a_tap_and_button_selection_preview_the_same_note_without_a_turn() {
             TextReader::from_publication(book.into(), 0, FONT, &frame, TextStyle::new(24)).unwrap();
         let before = reader.position();
         let byte = reader.page_text().find("tide table").unwrap();
+        assert!(reader.may_link_at(byte));
+        assert!(!reader.may_link_at(byte - 1));
+        assert!(!reader.may_link_at(byte + "tide table".len()));
+        reader.render_highlights(&mut frame, &[]);
+        let plain = frame.pixels().to_vec();
+        reader.underline_links(&mut frame);
+        assert!(plain != frame.pixels());
         let (x, y) = (0..800)
             .step_by(8)
             .flat_map(|y| (0..480).step_by(4).map(move |x| (x, y)))

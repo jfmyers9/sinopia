@@ -193,6 +193,18 @@ fn generated_list_markers_are_outside_the_link_range() {
 }
 
 #[test]
+fn empty_note_does_not_borrow_the_next_paragraph() {
+    let data = fixture(
+        "<p><a epub:type='noteref' href='#empty'>1</a></p><aside id='empty'></aside><p>Unrelated</p>",
+        PNG,
+        false,
+    );
+    let book = Publication::open(&data[..]).unwrap();
+    let refs = book.references(0).unwrap();
+    assert!(book.preview_reference(&refs[0], 512).is_err());
+}
+
+#[test]
 fn preview_stops_at_note_boundary_and_validates_the_whole_document() {
     let data=fixture("<p>before<a role='doc-noteref' href='#n'>1</a>
         <a href='#nested'>ordinary</a><a href='#bad'>broken</a></p>

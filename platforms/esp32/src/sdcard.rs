@@ -980,12 +980,15 @@ pub(super) fn render_screen_with_footer(
 ) -> core::result::Result<(), sinopia_core::TextError> {
     if reading_footer && !screen.menu_open() {
         let _ = screen.index_chapter(crate::x4::daily::footer::CHAPTER_PAGE_LIMIT);
-        render_screen(screen, frame)?;
-        crate::x4::daily::footer::draw(frame, screen.reader().progress(), battery)?;
-        Ok(())
-    } else {
-        render_screen(screen, frame)
     }
+    render_screen(screen, frame)?;
+    if !screen.menu_open() {
+        screen.reader().underline_links(frame);
+        if reading_footer {
+            crate::x4::daily::footer::draw(frame, screen.reader().progress(), battery)?;
+        }
+    }
+    Ok(())
 }
 
 fn open_chapter(

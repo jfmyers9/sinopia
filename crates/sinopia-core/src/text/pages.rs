@@ -134,7 +134,7 @@ pub(super) struct Page {
     pub lines: Vec<Line>,
     pub spans: Vec<StyleSpan>,
     #[cfg(feature = "references")]
-    pub link_hint: Range<usize>,
+    pub links: Option<Vec<Range<usize>>>,
 }
 
 pub(super) struct Pages {
@@ -281,7 +281,7 @@ impl Pages {
                 number: page,
                 range: start..end,
                 #[cfg(feature = "references")]
-                link_hint: w.link_hint(start..end),
+                links: w.links(start..end),
                 text: text.into(),
                 lines,
                 spans,

@@ -173,7 +173,12 @@ impl<H: Host> Context<'_, H> {
         {
             return Ok(());
         }
-        screen.render(frame, font)
+        screen.render(frame, font)?;
+        #[cfg(feature = "filesystem")]
+        if self.library.is_some() && !screen.menu_open() {
+            screen.reader().underline_links(frame);
+        }
+        Ok(())
     }
 }
 
