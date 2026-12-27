@@ -76,6 +76,16 @@ int main(void) {
         CHECK(review.choices.hidden && review.columns[1].hidden && review.actions[4].enabled);
         [review cancelOperation:nil];
         CHECK([value isEqual:@"0"]);
+        sinopia_update("book-epub", "Paper Medium true true true true true false true  false",
+                       "Text selected", 500, 0xffffff, 0);
+        NSButton *lookup = (NSButton *)app.selectionActions.arrangedSubviews.lastObject;
+        CHECK(!app.selectionActions.hidden && [lookup.title isEqual:@"Look Up"]);
+        [lookup sendAction:lookup.action to:lookup.target];
+        CHECK([action isEqual:@"lookup"]);
+        [app jumpFromFooter:nil];
+        CHECK([action isEqual:@"goto"]);
+        sinopia_update("shelf", "Paper Medium true true false false false false false  false",
+                       "", -1, 0xffffff, 0);
         SinopiaAXItem books[] = {
             ITEM("First book", .1, .15, .8, .1), ITEM("Second — author", .1, .25, .8, .1)
         };

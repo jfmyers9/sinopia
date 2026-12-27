@@ -5,6 +5,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/Accessibility.h");
         println!("cargo:rerun-if-changed=src/ReadingSettings.h");
         println!("cargo:rerun-if-changed=src/Review.h");
+        println!("cargo:rerun-if-changed=src/Destination.h");
         println!("cargo:rerun-if-changed=src/Keychain.m");
         cc::Build::new()
             .file("src/AppKit.m")

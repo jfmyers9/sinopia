@@ -79,6 +79,7 @@ static void checkReaderControls(void) {
     const char *idle = "Paper Medium true true false false false false false  false";
     const char *selected = "Paper Medium true true true true true false true Will_sync_on_close false";
     sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
+    choose(control(@"goto", YES), @"goto", @"");
     control(@"add-book", YES);
     control(@"recover-notes", NO);
     control(@"backup", NO);
@@ -87,6 +88,7 @@ static void checkReaderControls(void) {
     choose(control(@"annotate", YES), @"annotate", @"");
     control(@"export-notebook", NO);
     sinopia_update("shelf", idle, "", -1, 0xffffff, 0);
+    control(@"goto", NO);
     choose(control(@"notebook", YES), @"notebook", @"");
     control(@"annotate", NO);
     sinopia_update("notebook-edit", idle, "", -1, 0xffffff, 0);
@@ -138,6 +140,7 @@ static void checkReaderControls(void) {
     control(@"goback", NO);
     control(@"advanced", YES);
     sinopia_update("book-epub", selected, "Text selected", 500, 0xffffff, 0);
+    if (![control(@"lookup", YES).title isEqual:@"Look Up Selection"]) abort();
     if (![control(@"bookmark", YES).title isEqual:@"Remove Bookmark"]) abort();
     if (@available(macOS 11, *)) {
         if (![window.subtitle isEqual:@"Will sync on close"]) abort();
@@ -260,6 +263,35 @@ static void checkReaderControls(void) {
     for (int i=0; i<50 && ![lastAction isEqual:@"resume"]; ++i)
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
     if (window.attachedSheet || ![lastAction isEqual:@"resume"]) abort();
+
+    sinopia_update("jump", idle, "Enter a page or percentage", -1, 0xffffff, 0);
+    NSWindow *jump = window.attachedSheet;
+    NSSegmentedControl *unit = nil;
+    NSTextField *input = nil;
+    NSButton *go = nil;
+    for (NSView *v in jump.contentView.subviews) {
+        if ([v isKindOfClass:NSSegmentedControl.class]) unit = (NSSegmentedControl *)v;
+        if ([v isKindOfClass:NSTextField.class] && [(NSTextField *)v isEditable]) input = (NSTextField *)v;
+        if ([v isKindOfClass:NSButton.class] && [[(NSButton *)v title] isEqual:@"Go"]) go = (NSButton *)v;
+    }
+    if (!unit || !input || !go || unit.selectedSegment != 0) abort();
+    input.stringValue = @"12";
+    [go performClick:nil];
+    if (![lastAction isEqual:@"jump-submit"] || ![lastValue isEqual:@"12"] || go.enabled) abort();
+    sinopia_update("jump-busy", idle, "Finding location…", -1, 0xffffff, 0);
+    if (input.enabled || unit.enabled || go.enabled) abort();
+    sinopia_update("jump", idle, "Page outside this book", -1, 0xffffff, 0);
+    if (!input.enabled || !unit.enabled || !go.enabled || jump != window.attachedSheet) abort();
+    unit.selectedSegment = 1;
+    input.stringValue = @"72";
+    [go performClick:nil];
+    if (![lastAction isEqual:@"jump-submit"] || ![lastValue isEqual:@"72%"]) abort();
+    [jump cancelOperation:nil];
+    if (![lastAction isEqual:@"jump-cancel"]) abort();
+    sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
+    for (int i=0; i<50 && window.attachedSheet; ++i)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+    if (window.attachedSheet) abort();
 
 }
 

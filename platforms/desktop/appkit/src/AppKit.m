@@ -34,6 +34,7 @@ static NSColor *rgb(uint32_t color) {
 
 #import "ReadingSettings.h"
 #import "Review.h"
+#import "Destination.h"
 
 @implementation Sinopia
 
@@ -106,6 +107,8 @@ static NSColor *rgb(uint32_t color) {
     else [self emit:key value:@""];
 }
 
+- (void)jumpFromFooter:(id)sender { if ([self enabled:@"goto"]) [self emit:@"goto" value:@""]; }
+- (void)lookupPassage:(id)sender { [self emit:@"lookup" value:@""]; }
 - (void)copyPassage:(id)sender { [self emit:@"copy" value:@""]; }
 - (void)annotatePassage:(id)sender { [self emit:@"annotate" value:@""]; }
 - (void)highlightPassage:(id)sender { [self emit:@"highlight" value:@""]; }
@@ -144,7 +147,7 @@ static NSColor *rgb(uint32_t color) {
     if ([@[@"bookmark", @"marks", @"selecttext", @"advanced"] containsObject:key]) return reading;
     if ([key isEqual:@"contents"] || [key isEqual:@"references"]) return [self.context hasPrefix:@"book-epub"];
     if ([self.context isEqual:@"illustration"] && [@[@"larger", @"smaller", @"reset"] containsObject:key]) return YES;
-    if ([@[@"previous", @"next", @"type", @"lookup", @"larger", @"smaller", @"reset"] containsObject:key])
+    if ([@[@"goto", @"previous", @"next", @"type", @"lookup", @"larger", @"smaller", @"reset"] containsObject:key])
         return reading;
     return YES;
 }
@@ -160,6 +163,7 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"footer"]) item.title = [self.options[3] boolValue] ? @"Hide Reading Progress" : @"Show Reading Progress";
     if ([key isEqual:@"fullscreen"]) item.title = (self.window.styleMask & NSWindowStyleMaskFullScreen)
         ? @"Exit Full Screen" : @"Enter Full Screen";
+    if ([key isEqual:@"lookup"]) item.title = [self.options[4] boolValue] ? @"Look Up Selection" : @"Dictionary";
     if ([key isEqual:@"bookmark"]) item.title = [self.options[5] boolValue] ? @"Remove Bookmark" : @"Add Bookmark";
     if ([key isEqual:@"search"]) item.title = [self.context hasPrefix:@"notebook"] ? @"Search Notebook" : [self.context isEqual:@"shelf"] ? @"Search Library" : @"Find in Book";
     BOOL image = [self.context isEqual:@"illustration"];
@@ -308,6 +312,7 @@ static NSColor *rgb(uint32_t color) {
     [self add:read title:@"Bookmarks & Highlights" key:@"B" action:@"marks"];
     [self add:read title:@"Table of Contents" key:@"t" action:@"contents"];
     [self add:read title:@"Illustrations & Links" key:@"p" action:@"references"];
+    [self add:read title:@"Go to Page or Percentage…" key:@"J" action:@"goto"];
     [self add:read title:@"Previous Page" key:@"" action:@"previous"];
     [self add:read title:@"Next Page" key:@"" action:@"next"];
     [read addItem:NSMenuItem.separatorItem];
@@ -453,13 +458,23 @@ static NSColor *rgb(uint32_t color) {
     self.progress.controlSize = NSControlSizeSmall;
     self.progress.maxValue = 1000;
     self.progress.accessibilityLabel = @"Estimated book progress";
+    self.progress.toolTip = @"Go to Page or Percentage…";
+    for (NSView *view in @[self.progress, self.percent]) {
+        [view addGestureRecognizer:[[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(jumpFromFooter:)]];
+    }
     NSView *page = window.contentView;
     [page addSubview:bar];
     bar.translatesAutoresizingMaskIntoConstraints = NO;
     NSButton *copyButton = [NSButton buttonWithTitle:@"Copy" target:self action:@selector(copyPassage:)];
     NSButton *highlightButton = [NSButton buttonWithTitle:@"Highlight" target:self action:@selector(highlightPassage:)];
     NSButton *noteButton = [NSButton buttonWithTitle:@"Note" target:self action:@selector(annotatePassage:)];
-    self.selectionActions = [NSStackView stackViewWithViews:@[copyButton, highlightButton, noteButton]];
+    NSButton *lookupButton = [NSButton buttonWithTitle:@"Look Up" target:self action:@selector(lookupPassage:)];
+    self.selectionActions = [NSStackView stackViewWithViews:@[copyButton, highlightButton, noteButton, lookupButton]];
+    self.selectionActions.spacing = 3;
+    for (NSButton *button in self.selectionActions.arrangedSubviews) {
+        button.controlSize = NSControlSizeSmall;
+        button.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    }
     self.selectionActions.hidden = YES;
     for (NSView *child in @[self.detail, self.progress, self.percent, self.selectionActions]) {
         child.translatesAutoresizingMaskIntoConstraints = NO;
@@ -569,6 +584,7 @@ void sinopia_update(const char *context, const char *options, const char *detail
         [app attach:window];
     }
     app.context = @(context);
+    updateDestination(app.context, @(detail));
     if ([app.context isEqual:@"shelf"] || [app.context isEqual:@"shelf-edit"] || [app.context hasPrefix:@"notebook"]) {
         [app useToolbar:@"SinopiaLibrary"];
     } else if (!app.toolbar || ![app.context isEqual:@"overlay"]) {
@@ -627,7 +643,7 @@ void sinopia_update(const char *context, const char *options, const char *detail
     app.detail.toolTip = app.detail.stringValue;
     app.progress.doubleValue = progress > 1000 ? 0 : progress;
     app.percent.stringValue = progress > 1000 ? @"—" : [NSString stringWithFormat:@"%d%%", progress / 10];
-    app.percent.toolTip = @"Estimated book progress";
+    app.percent.toolTip = @"Go to Page or Percentage…";
     app.footer.layer.backgroundColor = rgb(paper).CGColor;
     app.detail.textColor = [rgb(ink) colorWithAlphaComponent:0.75];
     app.percent.textColor = rgb(ink);

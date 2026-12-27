@@ -54,6 +54,11 @@ fn string(text: &str) -> CString {
     CString::new(text).unwrap_or_default()
 }
 
+/// Fluid windows use the native Go To sheet. Fixed profiles draw their own controls.
+pub fn installed() -> bool {
+    HANDLER.get().is_some()
+}
+
 /// Request a sheet only when AppKit has a main window. The result is
 /// delivered through the normal event loop, separately from book opens.
 pub fn choose_reader_folder() -> bool {
