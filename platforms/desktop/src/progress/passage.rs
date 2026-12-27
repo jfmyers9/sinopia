@@ -131,6 +131,18 @@ impl Passage {
         self.visible(reader).then(|| &self.text[self.words.range()])
     }
 
+    /// For an extended or reversed selection, look up the word under
+    /// the moving cursor, even when the fixed end is on another page.
+    pub fn cursor_word(&self, reader: &TextReader<'_>) -> Option<(ReadingPosition, &str)> {
+        if !self.visible(reader) {
+            return None;
+        }
+        let cursor = self.words.endpoints().1;
+        let mut start = self.base;
+        start.byte_offset += cursor.start as u64;
+        Some((start, &self.text[cursor]))
+    }
+
     pub fn span(&self, reader: &TextReader<'_>) -> Option<(ReadingPosition, u64)> {
         if !self.visible(reader) {
             return None;
@@ -300,6 +312,16 @@ mod tests {
         assert_eq!(start, first);
         assert!(quote.contains("Ridge Road") && quote.ends_with("the harbour"));
         assert_eq!(passage.selected(screen.reader()), Some(quote.as_str()));
+        let (at, word) = passage.cursor_word(screen.reader()).unwrap();
+        assert_eq!(word, "harbour");
+        assert_eq!(at.byte_offset + word.len() as u64, end);
+        let mut overlay = sinopia_core::dictionary::DictionaryOverlay::default();
+        assert_eq!(
+            overlay.open_word(screen.reader(), at, word),
+            sinopia_core::controls::Change::Opened
+        );
+        assert_eq!(overlay.selected_word(screen.reader()), Some("harbour"));
+        assert_eq!(screen.anchor(), last);
         assert!(passage.step(&mut screen, Input::Previous, true).unwrap());
         assert!(passage.selected(screen.reader()).unwrap().ends_with("the"));
     }

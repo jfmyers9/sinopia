@@ -550,24 +550,38 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
                 env::var_os("SINOPIA_DICTIONARY").as_deref(),
             );
         }
-        let change = if self.dictionary.is_none() {
-            self.overlay.message(
+        self.show_dictionary(selection, frame)
+    }
+
+    fn show_dictionary(&mut self, selection: Option<DictionaryOverlay>, frame: &Frame) -> Change {
+        if self.dictionary.is_none() {
+            let setup = self.overlay.message(
                 #[cfg(target_os = "macos")]
                 "Install a StarDict .ifo in Settings or set SINOPIA_DICTIONARIES before launch.",
                 #[cfg(not(target_os = "macos"))]
                 "Set SINOPIA_DICTIONARIES to a path list or SINOPIA_DICTIONARY to one StarDict .ifo file, then restart Sinopia.",
-            )
-        } else if let Some(selection) = selection {
-            // A hold already picked the word. Pause before reading dictionary
-            // files and present the result as one opening, without a cursor step.
+            );
+            return self.overlay_changed(setup);
+        }
+        let reader = self.screen.reader();
+        if let Some(selection) = selection {
             self.overlay = selection;
-            self.overlay_changed(Change::Opened);
-            self.command(Command::Select, frame);
-            return Change::Opened;
+        } else if let Some((start, word)) = self.tools.marks.cursor_word(reader) {
+            if self.overlay.open_word(reader, start, word) != Change::Opened {
+                let notice = self
+                    .overlay
+                    .message("Select a whole word visible on this page.");
+                return self.overlay_changed(notice);
+            }
         } else {
-            self.overlay.open(self.screen.reader())
-        };
-        self.overlay_changed(change)
+            let picker = self.overlay.open(reader);
+            return self.overlay_changed(picker);
+        }
+        // A hold or an active selection already picked the word. Pause
+        // before reading dictionary files, exactly once for this visit.
+        self.overlay_changed(Change::Opened);
+        self.command(Command::Select, frame);
+        Change::Opened
     }
 
     fn emit(&mut self, cause: Cause) {
@@ -2134,6 +2148,77 @@ mod tests {
         chain.cycle();
         assert_eq!(chain.lookup("sea"), Ok(Some("Ocean".into())));
         assert!(chain.title().contains("Automatic → 1/3 Primary"));
+    }
+
+    #[test]
+    fn dictionary_follows_the_moving_word_and_preserves_the_selected_passage() {
+        use crate::window::handle_key;
+        use winit::keyboard::{Key, NamedKey};
+        let frame = sinopia_reader::Limits::embedded().frame(800, 480).unwrap();
+        let fixture = DictionaryFixture::new();
+        let path = fixture.write(
+            "Test",
+            &[("clock", b"Timepiece"), ("tide", b"Rise and fall.")],
+        );
+        let mut view = trace_view(&frame, false);
+        view.dictionary = Some(open_dictionary(&path).unwrap());
+        let anchor = view.screen.anchor();
+        view.lifecycle(Cause::Open);
+        handle_key(&mut view, &Key::Character("v".into()), &frame);
+        handle_key(&mut view, &Key::Named(NamedKey::ArrowRight), &frame);
+        for (action, passage, word) in [
+            (None, "Tide", "Tide"),
+            (
+                Some(ReaderAction::Extend(Input::Next)),
+                "Tide Clock",
+                "Clock",
+            ),
+            (
+                Some(ReaderAction::Drag((137, 44), (90, 44))),
+                "Tide Clock",
+                "Tide",
+            ),
+        ] {
+            if let Some(action) = action {
+                view.shortcut(Shortcut::Reader(action), &frame);
+            }
+            assert_eq!(
+                view.tools.marks.selected(view.screen.reader()),
+                Some(passage)
+            );
+            assert_eq!(
+                handle_key(&mut view, &Key::Character("d".into()), &frame),
+                Change::Opened
+            );
+            assert_eq!(view.overlay.selected_word(view.screen.reader()), Some(word));
+            assert!(view.dictionary_title().unwrap().contains("1/1 Test"));
+            assert!(matches!(
+                view.dictionary.as_ref().unwrap().status,
+                LookupStatus::Definition(Some(0))
+            ));
+            assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+            assert_eq!(
+                view.tools.marks.selected(view.screen.reader()),
+                Some(passage)
+            );
+        }
+        view.dictionary = None;
+        assert_eq!(view.show_dictionary(None, &frame), Change::Opened);
+        assert_eq!(view.overlay.selected_word(view.screen.reader()), None);
+        assert_eq!(view.command(Command::Back, &frame), Change::Closed);
+        assert_eq!(
+            view.tools.marks.selected(view.screen.reader()),
+            Some("Tide Clock")
+        );
+        assert_eq!(view.screen.anchor(), anchor);
+        assert!(view.store.as_ref().unwrap().0.is_empty());
+        use Cause::{Hidden, Open, Shown};
+        assert_eq!(
+            view.events.log.iter().map(|e| e.cause).collect::<Vec<_>>(),
+            [
+                Open, Hidden, Shown, Hidden, Shown, Hidden, Shown, Hidden, Shown
+            ]
+        );
     }
 
     #[test]

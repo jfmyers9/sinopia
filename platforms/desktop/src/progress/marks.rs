@@ -209,6 +209,10 @@ impl Annotations {
         self.selection.as_ref()?.selected(reader)
     }
 
+    pub fn cursor_word(&self, reader: &TextReader<'_>) -> Option<(ReadingPosition, &str)> {
+        self.selection.as_ref()?.cursor_word(reader)
+    }
+
     pub fn clear(&mut self) -> bool {
         self.selection.take().is_some()
     }

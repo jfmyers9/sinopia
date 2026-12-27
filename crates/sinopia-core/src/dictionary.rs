@@ -127,8 +127,41 @@ impl DictionaryOverlay {
         Change::Opened
     }
 
+    /// Open the exact word at a normalized chapter position. Validate both
+    /// the word boundaries and the spelling against the visible page. A
+    /// stale, clipped or partial selection must not pick a neighboring word.
+    pub fn open_word(
+        &mut self,
+        reader: &TextReader<'_>,
+        start: crate::ReadingPosition,
+        expected: &str,
+    ) -> Change {
+        let page = reader.position();
+        if self.is_open() || page.chapter != start.chapter {
+            return Change::None;
+        }
+        let Some(offset) = start
+            .byte_offset
+            .checked_sub(page.byte_offset)
+            .and_then(|n| usize::try_from(n).ok())
+        else {
+            return Change::None;
+        };
+        let Some(word) = Self::word_containing(reader, offset) else {
+            return Change::None;
+        };
+        if word.start != offset || reader.page_text().get(word.clone()) != Some(expected) {
+            return Change::None;
+        }
+        self.state = Some(State::Select(word));
+        Change::Opened
+    }
+
     fn word_at(reader: &TextReader<'_>, x: u16, y: u16) -> Option<Range<usize>> {
-        let byte = reader.page_byte_at(x, y)?;
+        Self::word_containing(reader, reader.page_byte_at(x, y)?)
+    }
+
+    fn word_containing(reader: &TextReader<'_>, byte: usize) -> Option<Range<usize>> {
         // Segment the page, not the visual line. A wrapped word remains
         // one selection just as it does for directional navigation.
         reader
