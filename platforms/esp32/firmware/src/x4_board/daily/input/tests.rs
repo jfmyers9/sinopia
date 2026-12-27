@@ -272,7 +272,7 @@ fn capacitive_home_is_distinct_from_held_previous() {
 }
 
 #[test]
-fn two_clean_home_taps_enable_the_frontlight_without_navigating_home() {
+fn two_clean_home_taps_toggle_the_frontlight_without_navigating_home() {
     use sinopia_esp32::x4::input::Contact;
     let mut pad = Contact::default();
     let mut home = HomeTap::default();
@@ -284,7 +284,11 @@ fn two_clean_home_taps_enable_the_frontlight_without_navigating_home() {
     for (ms, status) in [(0, 0x90), (60, 0x80), (70, 0x80), (250, 0x90)] {
         assert_eq!(report(ms, status), None);
     }
-    assert_eq!(report(300, 0x80), Some(Input::FrontlightOn));
+    assert_eq!(report(300, 0x80), Some(Input::ToggleFrontlight));
+    for (ms, status) in [(380, 0x90), (430, 0x80), (650, 0x90)] {
+        assert_eq!(report(ms, status), None);
+    }
+    assert_eq!(report(710, 0x80), Some(Input::ToggleFrontlight));
     assert_eq!(report(800, 0x80), None);
 
     assert_eq!(report(900, 0x90), None);

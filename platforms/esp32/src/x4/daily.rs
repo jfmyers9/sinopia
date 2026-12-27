@@ -138,9 +138,8 @@ pub struct Reader<'a> {
     options: device::Options,
     lookup: bool,
     overlay: Option<Overlay>,
-    levels: (u8, u8),
-    last_brightness: u8,
-    saved: (u8, u8),
+    light: light::Setting,
+    saved: light::Setting,
     battery: Option<(u8, bool)>,
     battery_turns: u8,
     in_settings: bool,
@@ -152,7 +151,7 @@ pub struct Reader<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
     Home,
-    FrontlightOn,
+    ToggleFrontlight,
     Settings,
     Sleep,
     Reader(Event),
@@ -180,7 +179,8 @@ impl<'a> Reader<'a> {
                 cancel: "Cancel",
             }
         })?;
-        let levels = light::load(root).unwrap_or(light::DEFAULT);
+        let light = light::Setting::load(root).unwrap_or_default();
+        let levels = light.levels();
         if levels != light::DEFAULT && host.light(levels.0, levels.1).is_err() {
             std::println!("X4 frontlight restore failed");
         }
@@ -207,9 +207,8 @@ impl<'a> Reader<'a> {
             zones: device::load_zones(root),
             options: device::Options::load(root),
             lookup: device::load_lookup(root),
-            levels,
-            last_brightness: if levels.0 == 0 { 35 } else { levels.0 },
-            saved: levels,
+            light,
+            saved: light,
             battery,
             battery_turns: 0,
             in_settings: false,
@@ -288,7 +287,7 @@ impl<'a> Reader<'a> {
         &self.app
     }
     pub fn levels(&self) -> (u8, u8) {
-        self.levels
+        self.light.levels()
     }
 
     /// Allows the board to poll serial more often than ordinary input.
@@ -355,9 +354,9 @@ impl<'a> Reader<'a> {
     }
 
     fn save_light(&mut self) -> io::Result<()> {
-        if self.levels != self.saved {
-            light::save(self.root, self.levels)?;
-            self.saved = self.levels;
+        if self.light != self.saved {
+            self.light.save(self.root)?;
+            self.saved = self.light;
         }
         Ok(())
     }
@@ -370,17 +369,15 @@ impl<'a> Reader<'a> {
     ) -> Result<bool> {
         let applied = host.light(brightness, warmth).is_ok();
         if applied {
-            self.levels = (brightness, warmth);
-            if brightness > 0 {
-                self.last_brightness = brightness;
-            }
+            self.light = self.light.applied(brightness, warmth);
         }
         match self.overlay.as_mut().map(|o| &mut o.view) {
             Some(View::Light(settings, _)) => {
                 if applied {
                     settings.set_levels(brightness, warmth);
                 } else {
-                    *settings = settings::Settings::new(self.levels.0, self.levels.1);
+                    let (level, warmth) = self.light.levels();
+                    *settings = settings::Settings::new(level, warmth);
                 }
             }
             Some(View::Device(menu)) if applied => {
@@ -588,10 +585,8 @@ impl<'a> Reader<'a> {
     ) -> Result<bool> {
         let battery = host.battery();
         self.battery = battery;
-        let view = View::Light(
-            settings::Settings::new(self.levels.0, self.levels.1),
-            battery,
-        );
+        let (level, warmth) = self.light.levels();
+        let view = View::Light(settings::Settings::new(level, warmth), battery);
         self.show(panel, host, view)
     }
 
@@ -840,12 +835,8 @@ impl<'a> Reader<'a> {
         use home::Action as H;
         use menu::Action as M;
         use settings::Action as L;
-        if input == Input::FrontlightOn {
-            return if self.levels.0 == 0 {
-                self.change_light(panel, host, (self.last_brightness, self.levels.1))
-            } else {
-                Ok(false)
-            };
+        if input == Input::ToggleFrontlight {
+            return self.change_light(panel, host, self.light.toggled());
         }
         if matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Usb(_))) {
             match input {
@@ -982,7 +973,7 @@ impl<'a> Reader<'a> {
                     self.light_panel(panel, host)
                 };
             }
-            Input::FrontlightOn => unreachable!("handled before navigation"),
+            Input::ToggleFrontlight => unreachable!("handled before navigation"),
             Input::Reader(event) => event,
         };
         let event = match self.overlay.as_mut().map(|o| (&mut o.view, &o.frame)) {
@@ -1165,14 +1156,7 @@ impl<'a> Reader<'a> {
                     L::Light(level, warmth) => {
                         return self.change_light(panel, host, (level, warmth));
                     }
-                    L::Toggle => {
-                        let level = if self.levels.0 == 0 {
-                            self.last_brightness
-                        } else {
-                            0
-                        };
-                        return self.change_light(panel, host, (level, self.levels.1));
-                    }
+                    L::Toggle => return self.change_light(panel, host, self.light.toggled()),
                     L::Redraw => {}
                 }
                 return self.redraw(panel);

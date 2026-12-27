@@ -228,7 +228,7 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
                     Input::Reader(Event::Touch(_)) => "touch",
                     Input::Reader(_) => "poll",
                     Input::Home => "home",
-                    Input::FrontlightOn => "frontlight",
+                    Input::ToggleFrontlight => "frontlight",
                     Input::Settings => "settings",
                     Input::Sleep => "sleep-blocked",
                 },
@@ -236,7 +236,7 @@ fn read(panel: &mut Panel<Pins>, card: &Card, board: &mut Board) -> crate::Resul
             if !reader.usb_active() {
                 crate::memory::checkpoint("daily-input");
             }
-        } else if action == Input::FrontlightOn && reader.levels() != light_before {
+        } else if action == Input::ToggleFrontlight && reader.levels() != light_before {
             report(&reader, "frontlight");
         }
     }

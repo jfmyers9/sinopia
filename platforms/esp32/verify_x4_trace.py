@@ -175,7 +175,8 @@ class Run:
         previous = self.page
         if action == "frontlight":
             require(previous is not None and not self.asleep and self.checkpoint_light is None
-                    and previous.light == ("0", warmth) and 0 < int(brightness) <= 100
+                    and previous.light[1] == warmth and 0 <= int(brightness) <= 100
+                    and (int(previous.light[0]) == 0) != (int(brightness) == 0)
                     and replace(previous, light=current.light) == current,
                     "frontlight shortcut changed reading state or reported an invalid level")
             if self.refresh is None:
