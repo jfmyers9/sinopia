@@ -92,19 +92,7 @@ impl Tools {
                     .to_owned()
             };
             label(frame, &query, u + u / 2, 3 * u + u / 3, 4 * u / 3, edge);
-            let status = if let Some(error) = &find.error {
-                error.to_string()
-            } else if find.running {
-                format!("Searching…    {n} matches")
-            } else if find.scan.as_ref().is_some_and(|s| s.truncated()) {
-                format!("First {n} matches   ·   Refine your search")
-            } else if n == 0 && find.scan.is_some() {
-                "No matches".to_owned()
-            } else if n == 0 {
-                String::new()
-            } else {
-                format!("Match {} of {n}", index + 1)
-            };
+            let status = find.status();
             label(frame, &status, u, 5 * u + u / 2, u, edge);
         } else {
             let text = if panel == Panel::Remove {
@@ -164,7 +152,12 @@ impl Tools {
                     mark.excerpt.as_str(),
                 )
             };
-            let mut title = format!("{kind} {}", i + 1);
+            let ordinal = if self.editing() {
+                self.find.base + i + 1
+            } else {
+                i + 1
+            };
+            let mut title = format!("{kind} {ordinal}");
             if let Some(chapter) = start.chapter {
                 title.push_str(&format!("   ·   Chapter {}", u64::from(chapter) + 1));
             }
