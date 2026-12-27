@@ -212,8 +212,10 @@ impl Shelf {
         bottom: i32,
     ) {
         let Some(b) = cat.selected() else { return };
-        let path = &b.locations[0];
-        let preview = self.cache.get(path);
+        let preview = self.cache.get(&b.locations[0]);
+        let path = preview
+            .and_then(|p| p.source.as_ref())
+            .unwrap_or(&b.locations[0]);
         let reading = preview.map(|p| &p.reading);
         let available = bottom - top;
         let height = (available - 12).min(width * 3 / 5).min(285);

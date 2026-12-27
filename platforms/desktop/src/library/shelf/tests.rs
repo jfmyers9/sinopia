@@ -409,3 +409,47 @@ fn accessibility_tracks_painted_rows_and_rejects_stale_actions() {
     );
     assert_eq!(app.current_book().unwrap().0, second.books[1].0);
 }
+
+#[test]
+fn stale_first_copy_keeps_the_second_preview_position_and_reader() {
+    let temp = LibraryDir::new();
+    let first = temp.books().join("a.epub");
+    let second = temp.books().join("b.epub");
+    fs::write(&first, EPUB).unwrap();
+    fs::write(&second, EPUB).unwrap();
+    let frame = Frame::new(640, 800, 512000).unwrap();
+    let mut app = temp.browser();
+    while app.catalog.advance() {}
+    assert_eq!(app.catalog.len(), 1);
+    assert_eq!(app.catalog.selected().unwrap().locations[0], first);
+    let id = app.catalog.selected().unwrap().id.unwrap();
+    app.command(Select, &frame);
+    assert_eq!(app.command(Right, &frame), Change::Turned);
+    let mut rendered = Frame::new(640, 800, 512000).unwrap();
+    app.draw(&mut rendered);
+    let passage = rendered.pixels().to_vec();
+    app.command(Back, &frame);
+    fs::remove_file(&first).unwrap();
+    app.layout_shelf(&frame, 100);
+    for replaced in [false, true] {
+        if replaced {
+            fs::write(
+                &first,
+                include_bytes!("../../../tests/fixtures/navigation.epub"),
+            )
+            .unwrap();
+            app.shelf.cache.clear();
+        }
+        settle(&mut app, &frame);
+        let preview = app.shelf.cache.get(&first).unwrap();
+        assert_eq!(preview.source.as_ref(), Some(&second));
+        assert_eq!(preview.reading.id, Some(id));
+        assert!(preview.reading.percent.unwrap() > 0);
+        app.command(Select, &frame);
+        let active = app.active_book.as_ref().unwrap();
+        assert_eq!((&active.0, active.2), (&second, id));
+        app.draw(&mut rendered);
+        assert!(rendered.pixels() == passage);
+        app.command(Back, &frame);
+    }
+}

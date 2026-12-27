@@ -58,7 +58,9 @@ fn open_copy<'a>(
     frame: &Frame,
     scale: u16,
 ) -> Option<(PathBuf, Box<dyn WindowView + 'a>)> {
-    let others = catalog.books().iter()
+    let others = catalog
+        .books()
+        .iter()
         .filter(|b| b.id == Some(expected) && b.availability == Availability::Available)
         .flat_map(|b| &b.locations)
         .map(PathBuf::as_path)
@@ -904,7 +906,20 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             }
         }
         let _ = frame;
-        self.advance()
+        // Amortize a window redraw across short folder batches. Stop at a
+        // batch boundary so input and cancellation run between frames.
+        let start = std::time::Instant::now();
+        let changed = self.advance();
+        if changed && self.reader.is_none() && !self.menu_open() && !self.shelf.exchange.busy() {
+            for _ in 1..16 {
+                if !self.catalog.scanning || start.elapsed() >= std::time::Duration::from_millis(4)
+                {
+                    break;
+                }
+                self.catalog.advance();
+            }
+        }
+        changed
     }
 
     fn toggle_statistics(&mut self) -> Change {

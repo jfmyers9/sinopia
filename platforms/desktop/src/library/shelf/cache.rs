@@ -18,10 +18,12 @@ pub(super) struct Preview {
     pub reading: reading::Reading,
     pub cover: Option<artwork::Thumbnail>,
     pub bytes: Option<u64>,
+    pub source: Option<PathBuf>,
 }
 
 struct Pending {
     path: PathBuf,
+    copy: usize,
     result: mpsc::Receiver<Preview>,
     cancelled: Arc<AtomicBool>,
 }
@@ -93,6 +95,16 @@ impl Cache {
             };
             let job = self.pending.take().unwrap();
             if !job.cancelled.load(Ordering::Relaxed) {
+                // Keep one location in flight, even for a shelf full of
+                // copies. Recheck visibility before trying another path.
+                if preview.reading.id.is_none()
+                    && let Some(book) = catalog.page().find(|b| b.locations[0] == job.path)
+                    && book.id.is_some()
+                    && book.locations.len() > job.copy + 1
+                {
+                    self.start(book, job.copy + 1);
+                    return false;
+                }
                 self.insert(job.path.clone(), preview, catalog);
                 changed = true;
             }
@@ -111,8 +123,13 @@ impl Cache {
         else {
             return changed;
         };
+        self.start(book, 0);
+        changed
+    }
+
+    fn start(&mut self, book: &Book<PathBuf>, copy: usize) {
         let path = book.locations[0].clone();
-        let source = path.clone();
+        let source = book.locations[copy].clone();
         let id = book.id;
         let (tx, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -122,7 +139,6 @@ impl Cache {
         let _ = std::thread::Builder::new()
             .name("sinopia-shelf".into())
             .spawn(move || {
-                let bytes = source.metadata().ok().map(|m| m.len());
                 #[cfg(not(test))]
                 let store = crate::progress::local_store();
                 #[cfg(test)]
@@ -134,17 +150,23 @@ impl Cache {
                     artwork::thumbnail,
                     store.as_ref(),
                 );
+                let source = reading.id.map(|_| source);
+                let bytes = source
+                    .as_ref()
+                    .and_then(|p| p.symlink_metadata().ok())
+                    .map(|m| m.len());
                 let _ = tx.send(Preview {
                     reading,
                     cover,
                     bytes,
+                    source,
                 });
             });
         self.pending = Some(Pending {
             path,
+            copy,
             result,
             cancelled,
         });
-        changed
     }
 }
