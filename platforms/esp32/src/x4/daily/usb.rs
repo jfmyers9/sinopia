@@ -1,4 +1,4 @@
-//! Only the explicit install screen owns a serial session. Keep the draft
+//! Only an explicit upload or export screen owns a serial session. Keep the draft
 //! and the suspended reading frame, and release the buffer before refresh.
 mod receive;
 use super::{
@@ -15,6 +15,7 @@ pub(super) struct Panel {
     apply: bool,
     preview: Option<usize>,
     from_fonts: bool,
+    exporting: bool,
     milestone: usize,
 }
 
@@ -33,7 +34,9 @@ impl Panel {
     pub(super) fn draw(&self, frame: &mut Frame, root: &std::path::Path) -> Result<()> {
         let mut screen = Screen::new(
             frame,
-            if self.from_fonts {
+            if self.exporting {
+                "Export diagnostics"
+            } else if self.from_fonts {
                 "Installed fonts"
             } else {
                 "USB transfer"
@@ -76,20 +79,24 @@ impl Panel {
             screen.center(
                 212,
                 34,
-                if image {
+                if self.exporting {
+                    "Sending to computer"
+                } else if image {
                     "Receiving image"
                 } else {
                     "Receiving font"
                 },
             )?;
-            sinopia_core::controls::bookshelf::Labels::new(sinopia_fonts::SANS)?.line(
-                screen.frame,
-                25.,
-                if image { "Sleep screen" } else { name },
-                24..456,
-                285,
-                true,
-            );
+            if !self.exporting {
+                sinopia_core::controls::bookshelf::Labels::new(sinopia_fonts::SANS)?.line(
+                    screen.frame,
+                    25.,
+                    if image { "Sleep screen" } else { name },
+                    24..456,
+                    285,
+                    true,
+                );
+            }
             screen.bar(24, 390, 432, 2);
             screen.bar(24, 385, 432 * done / total, 12);
             screen.center(
@@ -105,6 +112,8 @@ impl Panel {
             return screen.button(Target::Cancel, "Stop transfer", true);
         }
         let label = match &self.transfer {
+            Ok(_) if self.exporting => "Waiting for computer",
+            Err(End::Exported) => "Diagnostics sent",
             Ok(rx) if rx.allow_image => "Waiting for file",
             Ok(_) => "Waiting for font",
             Err(End::Image) => "Sleep image installed",
@@ -176,6 +185,7 @@ impl Reader<'_> {
             apply: false,
             preview: Some(index),
             from_fonts: true,
+            exporting: false,
             milestone: 0,
         }));
         self.redraw(panel)
@@ -222,15 +232,39 @@ impl Reader<'_> {
         self.start_usb(panel, host, None)
     }
 
+    pub(super) fn export_diagnostics(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+    ) -> Result<bool> {
+        let session = self
+            .diagnostics
+            .export(self.root)
+            .map_err(|_| End::Rejected(InstallError::Storage))
+            .and_then(Receiver::export);
+        self.start_transfer(panel, host, None, session, true)
+    }
+
     fn start_usb(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
         host: &mut impl Host,
         draft: Option<appearance::Editor>,
     ) -> Result<bool> {
+        self.start_transfer(panel, host, draft, Receiver::new(), false)
+    }
+
+    fn start_transfer(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &mut impl Host,
+        draft: Option<appearance::Editor>,
+        session: core::result::Result<Receiver, End>,
+        exporting: bool,
+    ) -> Result<bool> {
         let overlay = self.overlay.as_mut().ok_or("Missing USB destination")?;
-        let transfer = Receiver::new().and_then(|mut receiver| {
-            receiver.allow_image = draft.is_none();
+        let transfer = session.and_then(|mut receiver| {
+            receiver.allow_image = !exporting && draft.is_none();
             let port = host.usb().ok_or(End::Disconnected)?;
             if port.open().is_err() {
                 port.close();
@@ -244,6 +278,7 @@ impl Reader<'_> {
             apply: false,
             preview: None,
             from_fonts: false,
+            exporting,
             milestone: 0,
         }));
         self.redraw(panel)
@@ -293,6 +328,10 @@ impl Reader<'_> {
                         // Full e-ink updates block the serial loop. Only show
                         // the filename and the halfway mark, never each ACK.
                         if let Some((_, done, total)) = rx.progress() {
+                            // Small snapshots complete faster than a single e-ink refresh.
+                            if usb.exporting && total <= 1024 {
+                                return Ok(false);
+                            }
                             let milestone = 1 + usize::from(done >= total / 2);
                             if usb.milestone != milestone {
                                 usb.milestone = milestone;
