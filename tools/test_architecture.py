@@ -22,6 +22,14 @@ class ArchitectureTests(unittest.TestCase):
         for kind in (None, "build"):
             self.assertTrue(self.check("sinopia", "sinopia-kindle", kind))
 
+    def test_kindle_input_is_arm_linux_example_only(self):
+        arm = 'cfg(all(target_os = "linux", target_arch = "arm"))'
+        for kind, target, defaults in [("dev", arm, False), ("dev", None, False),
+                                       ("dev", arm, True), (None, arm, False), ("build", arm, False)]:
+            errors = self.check("sinopia-kindle", "evdev", kind, target=target,
+                                uses_default_features=defaults)
+            self.assertEqual(bool(errors), kind != "dev" or target != arm or defaults)
+
     def test_x4_heap_probe_is_host_test_only(self):
         host = 'cfg(not(target_os = "espidf"))'
         self.assertFalse(self.check("sinopia-esp32", "allocation-counter", "dev", target=host))

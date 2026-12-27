@@ -15,6 +15,10 @@ sinopia-storage = { workspace = true, features = ["filesystem"], optional = true
 [dev-dependencies]
 sinopia-fonts.workspace = true
 
+# Only the standalone ARM device example discovers and grabs Linux input.
+[target.'cfg(all(target_os = "linux", target_arch = "arm"))'.dev-dependencies]
+evdev = { version = "0.13.2", default-features = false }
+
 [features]
 filesystem = ["sinopia-reader/references", "dep:sinopia-storage", "dep:sinopia-device"]
 

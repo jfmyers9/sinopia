@@ -8,7 +8,6 @@ use std::{
     cell::Cell,
     fs::File,
     io::{self, Error, Read},
-    path::Path,
     sync::mpsc::{self, Receiver, RecvTimeoutError},
     thread,
     time::{Duration, Instant},
@@ -25,11 +24,10 @@ pub(super) struct Input<'a> {
 
 impl<'a> Input<'a> {
     pub(super) fn open(
-        path: &Path,
+        mut input: File,
         profile: Profile,
         refreshed: &'a Cell<Duration>,
     ) -> io::Result<Self> {
-        let mut input = File::open(path)?;
         let (tx, queue) = mpsc::sync_channel(32);
         // A blocked kernel read must not prevent an idle exit. This single
         // reader belongs to the process and ends with the foreground command.

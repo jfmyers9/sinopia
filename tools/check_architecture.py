@@ -115,6 +115,10 @@ def check_package(package, paths):
                 yield f"{edge}: forbidden dependency"
         elif target in LOCAL or target.startswith("sinopia-"):
             yield f"{edge}: use a reviewed local path dependency"
+        elif name == "sinopia-kindle" and target == "evdev":
+            if (kind != "dev" or dep.get("uses_default_features", True)
+                    or dep.get("target") != 'cfg(all(target_os = "linux", target_arch = "arm"))'):
+                yield f"{edge}: evdev belongs only in the ARM Linux device example"
         elif name == "sinopia-esp32" and target == "allocation-counter":
             if kind != "dev" or dep.get("target") != 'cfg(not(target_os = "espidf"))':
                 yield f"{edge}: allocation counting belongs only in host tests"

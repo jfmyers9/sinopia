@@ -1369,11 +1369,14 @@ book ID after successful presentation. The portable adapter still builds
 without filesystem support. See the [simulator guide](../platforms/kindle/README.md)
 for controls and on-device prerequisites.
 
-The [optional foreground executable](../platforms/kindle/device/README.md)
-maps ARM32 evdev contacts to the same input interface. It streams a Gray8
-frame to an installed FBInk CLI and waits for success before acknowledging
-presentation. The launcher must provide exclusive foreground access and
-restore the system UI. The host tests use a simulated helper and touch stream.
+The [foreground executable](../platforms/kindle/device/README.md)
+maps ARM32 evdev contacts to the same input interface. The external
+launcher path streams Gray8 to FBInk. The PW5 KMC path uses the installed
+KOReader FBInk for detection and refresh and writes visible rows to
+`/dev/fb0`. Both wait for helper success before acknowledging presentation.
+Only the ARM Linux example needs the `evdev` dev dependency for touchscreen
+capability queries and exclusive access. The KMC script handles GUI stop
+and recovery. Host tests simulate the services, display and input stream.
 
 ## ESP32-S3 adapter
 
