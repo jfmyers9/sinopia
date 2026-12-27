@@ -631,7 +631,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
 
     fn advance(&mut self) -> bool {
         if self.shelf.exchange.busy() {
-            return self.shelf.exchange.advance();
+            return self.advance_exchange();
         }
         #[cfg(feature = "networking")]
         if let Some(panel) = &mut self.services {

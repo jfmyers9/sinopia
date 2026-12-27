@@ -17,25 +17,28 @@ pub(crate) struct Passages {
     saved: Option<Marks>,
     focus: Option<usize>,
     page: usize,
+    removing: Option<usize>,
     message: Option<&'static str>,
 }
 
 impl Passages {
     pub fn load(root: &Path, screen: &mut ReaderScreen<'_>) -> Self {
         let saved = Marks::load(root, screen.reader().book_id()).ok();
-        if let Some(store) = &saved {
-            screen.set_highlights(
-                store
-                    .entries()
-                    .iter()
-                    .filter_map(|m| Some((m.start, m.end?)))
-                    .collect(),
-            );
-        }
-        Self {
+        let panel = Self {
             saved,
             ..Self::default()
-        }
+        };
+        panel.refresh(screen);
+        panel
+    }
+
+    fn refresh(&self, screen: &mut ReaderScreen<'_>) {
+        screen.set_highlights(
+            self.entries()
+                .iter()
+                .filter_map(|m| Some((m.start, m.end?)))
+                .collect(),
+        );
     }
 
     fn entries(&self) -> &[Mark] {
@@ -49,6 +52,9 @@ impl Passages {
     }
 
     fn count(&self) -> usize {
+        if self.removing.is_some() {
+            return 2;
+        }
         if self.saved.is_none() {
             return 1;
         }
@@ -68,6 +74,21 @@ impl Passages {
         screen.render(frame, font)?;
         if self.saved.is_none() {
             draw_list(frame, font, "Cannot read marks", &["Back"], 0)?;
+            return Ok(true);
+        }
+        if let Some(index) = self.removing {
+            let mark = &self.entries()[index];
+            let action = if mark.end.is_some() {
+                "Remove highlight"
+            } else {
+                "Remove bookmark"
+            };
+            let label = format!(
+                "Chapter {} · {}",
+                mark.start.chapter.unwrap_or_default() + 1,
+                mark.excerpt
+            );
+            draw_list(frame, font, &label, &["Cancel", action], focus)?;
             return Ok(true);
         }
         let mut rows = Vec::with_capacity(self.count());
@@ -97,7 +118,11 @@ impl Passages {
         draw_list(
             frame,
             font,
-            self.message.unwrap_or("Saved passages"),
+            self.message.unwrap_or(if self.entries().is_empty() {
+                "Saved passages"
+            } else {
+                "Hold or → to remove"
+            }),
             &labels,
             focus,
         )?;
@@ -153,6 +178,13 @@ impl Passages {
             Event::Touch(Gesture::Swipe(Direction::Right)) => Back,
             Event::Touch(Gesture::Swipe(Direction::Up)) => Down,
             Event::Touch(Gesture::Swipe(Direction::Down)) => Up,
+            Event::Touch(Gesture::Hold(x, y)) if self.removing.is_none() => {
+                let Some(row) = touch::list_row(frame, n, x, y) else {
+                    return Some(Change::None);
+                };
+                i = row;
+                Right
+            }
             Event::Touch(Gesture::Tap(x, y)) => {
                 let Some(row) = touch::list_row(frame, n, x, y) else {
                     return Some(Change::None);
@@ -163,7 +195,34 @@ impl Passages {
             _ => return Some(Change::None),
         };
         self.message = None;
+        if let Some(index) = self.removing
+            && matches!(key, Back | Select)
+        {
+            self.removing = None;
+            if key == Select && i == 1 {
+                if self
+                    .saved
+                    .as_mut()
+                    .is_some_and(|marks| marks.remove(index).is_ok())
+                {
+                    self.refresh(screen);
+                    self.focus = None;
+                    return Some(Change::Closed);
+                }
+                self.message = Some("Cannot remove mark");
+            }
+            self.focus = Some(1 + index % PAGE);
+            return Some(Change::Redraw);
+        }
         match key {
+            Right if self.removing.is_none() && i > 0 && i <= PAGE => {
+                let index = self.page * PAGE + i - 1;
+                if index >= self.entries().len() {
+                    return Some(Change::None);
+                }
+                self.removing = Some(index);
+                i = 0;
+            }
             Up => i = i.saturating_sub(1),
             Down => i = (i + 1).min(n - 1),
             Back | Select if key == Back || i == n - 1 => self.focus = None,

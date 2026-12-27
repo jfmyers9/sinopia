@@ -75,6 +75,9 @@ confirm that the reader has stopped before removing that lock.
 * Tap the right or left third to turn. Tap the center for Aa and the top
   center for Tools. Swipe up on a page for saved passages. From there you
   can toggle a bookmark or visit a bookmark or imported highlight.
+  Hold a saved passage and confirm **Remove highlight** or **Remove
+  bookmark** to delete it on this reader. In the button simulator,
+  highlight the row and press Right to open the same confirmation.
 * **Swipe down from the top edge** to go back. Start in the top tenth and
   travel at least a quarter of the screen. Repeat to dismiss panels, return
   to the shelf and exit. The reader also exits after three minutes without

@@ -111,6 +111,32 @@ fn read(path: &Path, scope: &str) -> Result<Option<String>, Failure> {
     Ok(Some(content.to_owned()))
 }
 
+/// Read a verified prior agreement without acquiring a session lock,
+/// creating files, or contacting the service. An empty server has no passage.
+pub(crate) fn confirmed(
+    root: &Path,
+    path: &Path,
+    book: BookId,
+    origin: &str,
+    service: Service,
+    user: &str,
+) -> Result<Option<ReadingPosition>, Failure> {
+    let file = File::open(path).map_err(|_| Unavailable)?;
+    let document = Document::fingerprint(file).map_err(|_| Unavailable)?;
+    let scope = scope(origin, service, user, book, &document)?;
+    let Some(value) = read(&root.join(format!("{scope}.kosync")), &scope)? else {
+        return Ok(None);
+    };
+    let (position, revision) = value.split_once(' ').ok_or(Conflict)?;
+    if revision == "-" {
+        return Ok(None);
+    }
+    let saved = record::decode(position)
+        .filter(|p| p.chapter.is_some() && record::encode(*p) == position)
+        .ok_or(Conflict)?;
+    Ok(Some(saved))
+}
+
 fn local(saved: Option<ReadingPosition>) -> String {
     saved.map(record::encode).unwrap_or_else(|| "-".to_owned())
 }

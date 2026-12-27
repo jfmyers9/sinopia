@@ -33,6 +33,12 @@ and byte ranges live in core. The reader keeps a fixed trail of 32 jumps.
 Desktop emits a Jump and saves only after a successful change of passage.
 Closing the panel then resumes the reading clock.
 
+The Desktop window also enables the existing optional `tempfile`
+dependency for offline EPUB delivery. It stages one file beside its
+destination, verifies the copy and publishes without replacing an
+existing name. The headless and firmware feature sets are unchanged.
+See [offline reader exchange](#offline-reader-exchange) for worker budgets.
+
 Run `python3 tools/check_architecture.py` and
 `python3 -B tools/test_architecture.py` from a Git checkout. The
 [policy](../tools/check_architecture.py) checks direct dependencies in
@@ -932,18 +938,37 @@ provides transport. This test cannot exercise the board radio or TLS.
 
 ## Offline reader exchange
 
-The Desktop shelf opens a reader state directory on explicit selection.
-A single worker holds two snapshots for one selected book, each limited
-to 32 marks with at most 96 bytes of excerpt per mark. Applying a direction
-rechecks both snapshots and commits a sorted union with one FAT rotation.
-The host keeps the chosen root stable and closes the other reader for
-the duration. This transfer is separate from progress and network sync.
+The Desktop shelf remembers one selected state folder for each reader.
+On Unix a reconnect must match the canonical path, filesystem and inode.
+The user must keep the reader closed and its volume mounted while copying.
+Only explicit confirmation can change a reader file. The active review
+is discarded on a folder change. File publication is atomic per item.
 
-The same worker can import saved lifetime history, checking cancellation
-between directory entries. One entry can read two 65-byte reader records
-and a bounded Desktop checkpoint, then publish a replacement for that
-book. Each slot is cumulative. Local sessions keep their dates and IDs.
-See [statistics storage](../crates/sinopia-statistics/HANDOFF.md).
+The reader exchange worker handles one review at a time. A book scan
+checks up to 4,096 direct entries and 512 EPUBs per side, with 2 GiB
+of reads per pass and 64 MiB per archive. It checks cancellation at
+entries, pages, decoder reads, 32 KiB copy chunks and publication.
+The worker retains bounded title and identity lists and verifies one
+book at a time. Position review uses the shelf’s bounded text scan per
+saved anchor. Passage exchange holds three snapshots of up to 32 marks.
+Statistics review scans at most 16,384 entries, retains up to 4,096
+changes and repeats the scan before applying them. History cancellation
+takes effect between entries or individual book writes. A filesystem
+call already in progress may still finish.
+
+The selected EPUB is authoritative for position validation. Desktop
+rechecks the book stamp and both positions before publishing a reviewed
+anchor. X4 uses the FAT backup rotation. Kindle and Desktop use guarded
+replacement. A Desktop recovery record blocks position exchange until
+resolved. KOReader agreements stay scoped to their own account, server,
+protocol and file fingerprint.
+
+Passage reviews compare two stores with the last shared coordinates
+for this book, reader choice and canonical folder. Captions stay local.
+The shared record advances after both sides succeed. History snapshots
+are cumulative. Desktop records each imported folder's slot locally.
+Local sessions keep their dates and IDs. See
+[statistics storage](../crates/sinopia-statistics/HANDOFF.md).
 
 Inline EPUB formatting uses a fixed stack of 128 inherited style values.
 At most 4,096 bytes of simple inline declarations are interpreted per

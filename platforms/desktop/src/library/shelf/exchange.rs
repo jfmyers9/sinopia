@@ -1,9 +1,19 @@
-//! A folder is selected for this panel only. A review holds two bounded
-//! snapshots of one book. Only statistics scans the reader's history.
+//! One foreground review and one cancellable worker. A folder selection
+//! authorizes inspection only. Apply always consumes a specific preview.
+mod books;
+#[cfg(test)]
+mod devices;
+mod menu;
+mod passages;
+mod position;
+mod profile;
+#[cfg(test)]
+mod tests;
+
 use super::*;
-use crate::progress::statistics::Statistics;
-use sinopia_core::BookId;
-use sinopia_device::annotations::Marks;
+use crate::progress::statistics::{HistoryPreview, Statistics as ReaderStats};
+use position::Book;
+use profile::Profile;
 use std::{
     io,
     path::PathBuf,
@@ -14,172 +24,167 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Action {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
     X4,
     Kindle,
-    Import,
-    Export,
+}
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::X4 => "X4 Pro",
+            Self::Kindle => "Kindle",
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            Self::X4 => "x4-pro",
+            Self::Kindle => "kindle",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Pick(Kind),
+    Reconnect(Kind),
+    Manage(Kind),
+    Forget(Kind),
+    Position,
+    UseReader,
+    UseDesktop,
+    Marks,
+    ApplyMarks(passages::Choice),
+    Books,
+    Send,
+    SendAll,
+    Receive,
+    ApplyBooks,
+    Titles,
+    Toggle(usize),
+    #[cfg(feature = "networking")]
+    ReviewSync,
     Statistics,
-    Disconnect,
+    ApplyStatistics,
+    Back,
+    #[cfg(feature = "networking")]
+    Sync,
 }
 
+#[derive(Clone)]
 struct Folder {
-    root: PathBuf,
-    local: Option<PathBuf>,
+    kind: Kind,
+    device: Profile,
+    library: PathBuf,
     stats: Option<PathBuf>,
-    id: Option<BookId>,
-    #[cfg(unix)]
-    identity: (u64, u64),
+    book: Option<Book>,
 }
-
 impl Folder {
     fn check(&self) -> io::Result<()> {
-        let meta = self.root.symlink_metadata()?;
-        if !meta.is_dir() {
-            return Err(io::ErrorKind::NotADirectory.into());
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if (meta.dev(), meta.ino()) != self.identity {
-                return Err(io::ErrorKind::NotFound.into());
-            }
+        self.device.check()?;
+        let root = &self.device.path;
+        for path in self.stats.iter().chain(
+            self.book
+                .iter()
+                .flat_map(|b| std::iter::once(&b.local).chain(b.previous.iter())),
+        ) {
+            profile::separate(root, path)?;
         }
         Ok(())
     }
-
-    fn passages(&self) -> io::Result<Option<(Marks, Marks)>> {
-        let (Some(local), Some(id)) = (&self.local, self.id) else {
-            return Ok(None);
+    fn validate(&self) -> io::Result<()> {
+        self.check()?;
+        let path = &self.device.path;
+        let named = |name: &str| {
+            path.file_name()
+                .is_some_and(|s| s.eq_ignore_ascii_case(name))
         };
-        let local = Marks::load(local, id)?;
-        let reader = Marks::load(&self.root, id)?;
-        Ok(Some((local, reader)))
-    }
-}
-
-struct Review {
-    folder: Folder,
-    marks: io::Result<Option<(Marks, Marks)>>,
-    status: String,
-}
-
-impl Review {
-    fn open(
-        root: PathBuf,
-        local: Option<PathBuf>,
-        stats: Option<PathBuf>,
-        id: Option<BookId>,
-    ) -> io::Result<Self> {
-        let meta = root.symlink_metadata()?;
-        if !meta.is_dir() {
-            return Err(io::ErrorKind::NotADirectory.into());
-        }
-        let root = root.canonicalize()?;
-        // A fresh X4 or Kindle can have an empty state directory. Arbitrary
-        // offline copies must contain an actual Sinopia data directory.
-        let known_name = root.file_name().is_some_and(|name| {
-            name.eq_ignore_ascii_case("Sinopia") || name.eq_ignore_ascii_case("state")
-        });
-        if !known_name
-            && !["annotations", "statistics"].iter().any(|name| {
-                root.join(name)
-                    .symlink_metadata()
-                    .is_ok_and(|meta| meta.is_dir())
-            })
+        let recognized = match self.kind {
+            Kind::X4 => named("Sinopia"),
+            Kind::Kindle => named("state"),
+        };
+        if !recognized
+            && (named("Sinopia")
+                || named("state")
+                || !["annotations", "statistics"]
+                    .iter()
+                    .any(|s| path.join(s).symlink_metadata().is_ok_and(|m| m.is_dir())))
         {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        if let Some(dir) = &local
-            && let Ok(path) = dir.canonicalize()
-            && (path.starts_with(&root) || root.starts_with(path))
-        {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-        let folder = Folder {
-            root,
-            local,
-            stats,
-            id,
-            #[cfg(unix)]
-            identity: (meta.dev(), meta.ino()),
-        };
-        folder.check()?;
-        let marks = folder.passages();
-        let status = match &marks {
-            Err(_) => "Cannot read saved passages.",
-            Ok(None) if id.is_none() => "Select an EPUB to copy passages.",
-            Ok(None) => "Desktop passage storage is off.",
-            Ok(Some((local, reader))) => {
-                match (local.additions_from(reader), reader.additions_from(local)) {
-                    (Ok(0), Ok(0)) => "No missing passages.",
-                    (Ok(_), Ok(_)) => "Deleted passages may return.",
-                    _ => "Over 32 passages. Remove some first.",
-                }
-            }
-        };
-        Ok(Self {
-            folder,
-            marks,
-            status: status.into(),
-        })
+        Ok(())
     }
-
-    fn copy(&mut self, import: bool) -> io::Result<usize> {
-        // A changed source needs a new review. The destination is checked
-        // again inside the store immediately before rotating its file.
-        let Some((current_local, current_reader)) = self.folder.passages()? else {
-            return Err(io::ErrorKind::InvalidInput.into());
-        };
-        let Ok(Some((local, reader))) = &mut self.marks else {
-            return Err(io::ErrorKind::InvalidData.into());
-        };
-        if current_local.entries() != local.entries()
-            || current_reader.entries() != reader.entries()
-        {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        if import {
-            local.import_from(reader)
-        } else {
-            reader.import_from(local)
-        }
-    }
-}
-
-struct Job {
-    handle: JoinHandle<io::Result<Review>>,
-    cancel: Arc<AtomicBool>,
-    message: &'static str,
-}
-impl Drop for Exchange {
-    fn drop(&mut self) {
-        if let Some(job) = &self.pending {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
+    fn passages(&self) -> io::Result<passages::Plan> {
+        let b = self.book.as_ref().ok_or(io::ErrorKind::InvalidInput)?;
+        // Unrelated state folders must not inherit one another's deletions.
+        let id = sinopia_core::BookId::for_text(
+            self.device
+                .path
+                .to_str()
+                .ok_or(io::ErrorKind::InvalidInput)?,
+        );
+        let baseline = b
+            .local
+            .join("reader-exchange-v1")
+            .join(self.kind.key())
+            .join(id.to_string());
+        passages::Plan::preview(&b.local, &self.device.path, &baseline, b.id)
     }
 }
 
 #[derive(Default)]
+enum Page {
+    #[default]
+    Picker,
+    Manage(Kind),
+    Home,
+    Positions(position::Plan),
+    Marks(Box<passages::Plan>),
+    Books,
+    Delivery(Box<books::Plan>, bool),
+    History(Box<HistoryPreview>),
+    #[cfg(feature = "networking")]
+    Sync(position::Passage, position::Passage, &'static str),
+    Done([String; 4]),
+}
+
+enum Update {
+    Connect(Folder, bool),
+    Show(Page),
+    ImportedPosition,
+    Copied(books::Counts, bool),
+}
+struct Job {
+    handle: JoinHandle<io::Result<Update>>,
+    cancel: Arc<AtomicBool>,
+    message: &'static str,
+}
+#[derive(Default)]
 pub(in crate::library) struct Exchange {
-    slot: Option<Action>,
-    review: Option<Review>,
+    remembered: [Option<Profile>; 2],
+    picking: Option<Kind>,
+    pub(super) titles: bool,
+    folder: Option<Folder>,
+    page: Page,
     pending: Option<Job>,
     error: Option<&'static str>,
+}
+impl Drop for Exchange {
+    fn drop(&mut self) {
+        if let Some(job) = &self.pending {
+            job.cancel.store(true, Ordering::Relaxed)
+        }
+    }
 }
 
 impl Exchange {
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
-
     fn start(
         &mut self,
         message: &'static str,
-        work: impl FnOnce(&AtomicBool) -> io::Result<Review> + Send + 'static,
+        work: impl FnOnce(&AtomicBool) -> io::Result<Update> + Send + 'static,
     ) {
         let cancel = Arc::new(AtomicBool::new(false));
         let token = cancel.clone();
@@ -198,315 +203,351 @@ impl Exchange {
             Err(_) => self.error = Some("Cannot start reader exchange."),
         }
     }
-
-    pub fn advance(&mut self) -> bool {
-        if !self
-            .pending
-            .as_ref()
-            .is_some_and(|j| j.handle.is_finished())
-        {
-            return false;
-        }
-        match self.pending.take().unwrap().handle.join() {
-            Ok(Ok(review)) => self.review = Some(review),
-            Ok(Err(e)) if e.kind() == io::ErrorKind::InvalidInput => {
-                self.error = Some("Choose Sinopia (X4) or state (Kindle).");
-            }
-            _ => self.error = Some("Check the folder and reconnect."),
-        }
-        true
-    }
-
     pub(super) fn back(&mut self) -> bool {
         if let Some(job) = &mut self.pending {
             job.cancel.store(true, Ordering::Relaxed);
             job.message = "Finishing current file…";
             return true;
         }
-        false
-    }
-
-    pub(super) fn rows(&self) -> Vec<(String, Action)> {
-        use Action::*;
-        if self.busy() {
-            return vec![];
+        self.error = None;
+        self.picking = None;
+        if self.titles {
+            self.titles = false;
+            return true;
         }
-        let Some(review) = &self.review else {
-            return vec![
-                ("Choose X4 Pro folder…".into(), X4),
-                ("Choose Kindle folder…".into(), Kindle),
-            ];
+        self.page = match self.page {
+            Page::Picker => return false,
+            Page::Home => {
+                self.folder = None;
+                Page::Picker
+            }
+            Page::Manage(_) => Page::Picker,
+            #[cfg(feature = "networking")]
+            Page::Sync(..) => Page::Picker,
+            Page::Delivery(..) => Page::Books,
+            _ => Page::Home,
         };
-        let mut rows = vec![];
-        if let Ok(Some((local, reader))) = &review.marks {
-            if let Ok(n @ 1..) = local.additions_from(reader) {
-                rows.push((format!("Copy to Desktop · {n}"), Import));
-            }
-            if let Ok(n @ 1..) = reader.additions_from(local) {
-                rows.push((format!("Copy to reader · {n}"), Export));
-            }
-        }
-        rows.push(("Import all reading statistics".into(), Statistics));
-        rows.push(("Choose another folder…".into(), Disconnect));
-        rows
+        true
     }
 
-    pub(super) fn draw(&self, cat: &Catalog, c: &mut Canvas<'_>, x: i32, y: i32, w: i32) {
-        let title = cat
-            .selected()
-            .map_or("No book selected", |b| b.title.as_str());
-        let mut info = "Choose the reader’s state folder.".into();
-        let mut description = "Close Sinopia on the reader first.";
-        let mut status = "X4 Pro uses Sinopia. Kindle uses state.";
-        if let Some(review) = &self.review {
-            let label = if self.slot == Some(Action::X4) {
-                "X4 Pro"
-            } else {
-                "Kindle"
-            };
-            info = format!("{label}  ·  {}", review.folder.root.display());
-            description = "Bookmarks and highlights for this book";
-            status = &review.status;
+    fn run(&mut self, action: Action) {
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        if action == Action::Books {
+            self.page = Page::Books;
+            return;
         }
-        c.label(Rect(x, y, w, 21), &info, 14, c.muted);
-        c.text(
-            Rect(x, y + 22, w, 23),
-            title,
-            17,
-            Face::Strong,
-            c.ink,
-            false,
-        );
-        c.label(Rect(x, y + 47, w, 20), description, 13, c.muted);
-        let message = self
-            .pending
-            .as_ref()
-            .map(|j| j.message)
-            .or(self.error)
-            .unwrap_or(status);
-        c.label(Rect(x, y + 69, w, 20), message, 13, c.accent);
+        let page = std::mem::replace(&mut self.page, Page::Home);
+        let message = match action {
+            Action::Send | Action::SendAll | Action::Receive => "Checking EPUBs… Back to stop",
+            Action::ApplyBooks => "Copying books… Back to stop",
+            Action::Statistics | Action::ApplyStatistics => "Checking history… Back to stop",
+            Action::UseReader | Action::UseDesktop => "Saving position…",
+            Action::ApplyMarks(_) => "Updating saved passages…",
+            _ => "Comparing passages…",
+        };
+        self.start(message, move |cancel| {
+            folder.check()?;
+            if cancel.load(Ordering::Relaxed) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let root = &folder.device.path;
+            let stats = ReaderStats::new(folder.stats.clone());
+            use Action::*;
+            let next = match (action, page) {
+                (Position, Page::Home) => {
+                    Page::Positions(position::Plan::preview(&folder, cancel)?)
+                }
+                (UseReader | UseDesktop, Page::Positions(p)) => {
+                    p.apply(&folder, action == UseReader, cancel)?;
+                    if action == UseReader {
+                        return Ok(Update::ImportedPosition);
+                    }
+                    Page::done("Reader position saved", "Open this EPUB on the reader.")
+                }
+                (Marks, Page::Home) => Page::Marks(Box::new(folder.passages()?)),
+                (ApplyMarks(choice), Page::Marks(p)) => {
+                    p.apply(choice)?;
+                    Page::done("Passages updated", "Review again to compare copies.")
+                }
+                (Statistics, Page::Home) => {
+                    match stats.preview_device(folder.kind.key(), root, cancel) {
+                        Ok(preview) => Page::History(Box::new(preview)),
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound
+                            ) =>
+                        {
+                            folder.check()?;
+                            let detail = if e.kind() == io::ErrorKind::AlreadyExists {
+                                "History linked to another reader"
+                            } else {
+                                "No reading history found"
+                            };
+                            Page::Done([
+                                "Reading statistics".into(),
+                                detail.into(),
+                                "Nothing imported.".into(),
+                                String::new(),
+                            ])
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                (ApplyStatistics, Page::History(p)) => {
+                    stats.apply_device(&p, cancel)?;
+                    Page::Done(menu::history(&p, true))
+                }
+                (Send | SendAll | Receive, Page::Books) => {
+                    let selected = if action == Send {
+                        let b = folder.book.as_ref().ok_or(io::ErrorKind::InvalidInput)?;
+                        Some((b.path.as_path(), b.id))
+                    } else {
+                        None
+                    };
+                    let import = action == Receive;
+                    let plan = books::Plan::preview(
+                        &folder.library,
+                        root,
+                        folder.kind == Kind::Kindle,
+                        import,
+                        selected,
+                        cancel,
+                    )?;
+                    Page::Delivery(Box::new(plan), import)
+                }
+                (ApplyBooks, Page::Delivery(plan, import)) => {
+                    return Ok(Update::Copied(plan.apply(cancel)?, import));
+                }
+                _ => return Err(io::ErrorKind::InvalidInput.into()),
+            };
+            Ok(Update::Show(next))
+        })
     }
 }
 
 impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
-    pub(in crate::library) fn review_reader(&mut self, path: &Path) -> Change {
-        let exchange = &mut self.shelf.exchange;
-        if self.shelf.panel != Some(Panel::Devices)
-            || exchange.slot.is_none()
-            || exchange.busy()
-            || exchange.review.is_some()
-        {
-            return Change::None;
+    pub(super) fn show_exchange(&mut self) -> Change {
+        self.shelf.show(Some(Panel::Devices));
+        if let Some(state) = &self.state {
+            self.shelf.exchange.remembered =
+                [Kind::X4, Kind::Kindle].map(|kind| Profile::load(state, kind));
         }
-        let path = path.to_owned();
-        let id = self.catalog.selected().and_then(|b| b.id);
-        let stats = self.statistics.directory();
-        #[cfg(test)]
-        let local = self.shelf.cache.progress.clone();
-        #[cfg(not(test))]
-        let local = crate::progress::progress_dirs().map(|(d, _)| d);
-        self.shelf.focus = 0;
-        exchange.start("Checking saved passages…", move |_| {
-            Review::open(path, local, stats, id)
-        });
         Change::Redraw
     }
 
-    pub(super) fn exchange_action(&mut self, action: Action) -> Change {
-        let exchange = &mut self.shelf.exchange;
-        if exchange.busy() {
+    fn exchange_book(&self) -> Option<Book> {
+        let b = self.catalog.selected()?;
+        let path = b.locations.iter().find(|p| {
+            p.extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("epub"))
+        })?;
+        #[cfg(test)]
+        let (local, previous) = (self.shelf.cache.progress.clone()?, None);
+        #[cfg(not(test))]
+        let (local, previous) = crate::progress::progress_dirs()?;
+        Some(Book {
+            id: b.id?,
+            path: path.clone(),
+            local,
+            previous,
+        })
+    }
+
+    pub(in crate::library) fn review_reader(&mut self, path: &Path) -> Change {
+        let Some(kind) = self.shelf.exchange.picking.take() else {
+            return Change::None;
+        };
+        self.connect(kind, path.to_owned(), None)
+    }
+
+    fn connect(&mut self, kind: Kind, path: PathBuf, expected: Option<Profile>) -> Change {
+        if self.shelf.panel != Some(Panel::Devices) || self.shelf.exchange.busy() {
             return Change::None;
         }
+        let book = self.exchange_book();
+        let stats = self.statistics.directory();
+        let library = self.catalog.root().to_path_buf();
+        let state = self.state.clone();
         self.shelf.focus = 0;
+        self.shelf
+            .exchange
+            .start("Checking reader folder…", move |cancel| {
+                let device = Profile::inspect(&path)?;
+                if expected.as_ref().is_some_and(|p| *p != device) {
+                    return Err(io::ErrorKind::NotFound.into());
+                }
+                let folder = Folder {
+                    kind,
+                    device,
+                    library,
+                    stats,
+                    book,
+                };
+                folder.validate()?;
+                let mut remembered = false;
+                if let Some(dir) = state {
+                    profile::separate(&folder.device.path, &dir)?;
+                    if let Some(other) = Profile::load(
+                        &dir,
+                        if kind == Kind::X4 {
+                            Kind::Kindle
+                        } else {
+                            Kind::X4
+                        },
+                    ) && other.path == folder.device.path
+                    {
+                        return Err(io::ErrorKind::AlreadyExists.into());
+                    }
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    remembered = expected.is_some() || folder.device.remember(&dir, kind).is_ok();
+                }
+                Ok(Update::Connect(folder, remembered))
+            });
+        Change::Redraw
+    }
+
+    pub(in crate::library) fn advance_exchange(&mut self) -> bool {
+        let ex = &mut self.shelf.exchange;
+        if !ex.pending.as_ref().is_some_and(|j| j.handle.is_finished()) {
+            return false;
+        }
+        let job = ex.pending.take().unwrap();
+        let outcome = job
+            .handle
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("worker stopped")));
+        self.shelf.focus = 0;
+        match outcome {
+            Ok(Update::Connect(folder, remembered)) => {
+                if remembered {
+                    ex.remembered[folder.kind as usize] = Some(folder.device.clone())
+                } else {
+                    ex.error = Some("Connected once · path not saved")
+                }
+                ex.folder = Some(folder);
+                ex.page = Page::Home;
+            }
+            Ok(Update::Show(page)) => ex.page = page,
+            Ok(Update::Copied(counts, import)) => {
+                ex.page = Page::Done(menu::books(counts, import, true));
+                if import {
+                    self.shelf.cache.clear();
+                    self.catalog.rescan()
+                }
+            }
+            Ok(Update::ImportedPosition) => {
+                if let Some(b) = ex.folder.as_ref().and_then(|f| f.book.as_ref()) {
+                    self.shelf.cache.forget(&b.path, b.id);
+                    self.catalog.opened(&b.path, b.id);
+                }
+                ex.page = Page::done("Desktop position saved", "Open the book to resume here.");
+            }
+            Err(e) => {
+                use io::ErrorKind::*;
+                ex.error = Some(match e.kind() {
+                    Interrupted => "Stopped · review again to finish",
+                    WouldBlock => "Busy or pending save · reopen book",
+                    AlreadyExists if ex.folder.is_none() => "Already linked to another reader",
+                    AlreadyExists => "Save changed · review again",
+                    FileTooLarge => "Too many files · use a smaller folder",
+                    InvalidData => "Data changed or invalid · review again",
+                    Unsupported => "This transfer is unavailable",
+                    NotFound | NotADirectory => "Folder missing or changed · reselect",
+                    InvalidInput => "Check the reader and library folders",
+                    PermissionDenied => "Check folder permissions",
+                    _ => "Transfer incomplete · review again",
+                });
+                if ex.folder.is_some() {
+                    ex.page = Page::Home;
+                    self.shelf.cache.clear();
+                    self.catalog.rescan();
+                }
+            }
+        }
+        true
+    }
+
+    pub(super) fn exchange_action(&mut self, action: Action) -> Change {
+        if self.shelf.exchange.busy() {
+            return Change::None;
+        }
+        if let Action::Toggle(i) = action
+            && let Page::Delivery(plan, ..) = &mut self.shelf.exchange.page
+        {
+            plan.toggle(i);
+            self.shelf.focus = i;
+            return Change::Redraw;
+        }
+        self.shelf.focus = 0;
+        let ex = &mut self.shelf.exchange;
+        ex.error = None;
+        ex.picking = None;
         match action {
-            Action::Disconnect => self.shelf.show(Some(Panel::Devices)),
-            Action::X4 | Action::Kindle => {
-                exchange.slot = Some(action);
-                self.shelf.focus = usize::from(action == Action::Kindle);
+            Action::Back => return self.panel_back(),
+            Action::Titles => ex.titles = true,
+            Action::Manage(kind) => ex.page = Page::Manage(kind),
+            Action::Forget(kind) => {
+                if self
+                    .state
+                    .as_ref()
+                    .is_some_and(|dir| Profile::forget(dir, kind).is_ok())
+                {
+                    ex.remembered[kind as usize] = None;
+                    ex.page = Page::Picker;
+                } else {
+                    ex.error = Some("Cannot forget reader folder.")
+                }
+            }
+            Action::Reconnect(kind) => {
+                let Some(profile) = ex.remembered[kind as usize].clone() else {
+                    return Change::None;
+                };
+                return self.connect(kind, profile.path.clone(), Some(profile));
+            }
+            Action::Pick(kind) => {
+                ex.picking = Some(kind);
                 #[cfg(target_os = "macos")]
                 if !sinopia_appkit::choose_reader_folder() {
-                    exchange.error = Some("Cannot open folder picker.");
+                    ex.error = Some("Cannot open folder picker.")
                 }
                 #[cfg(not(target_os = "macos"))]
                 match (self.pick_folder)() {
                     crate::launcher::Picked::Path(path) => return self.review_reader(&path),
                     crate::launcher::Picked::Cancelled => (),
-                    _ => exchange.error = Some("Cannot open folder picker."),
+                    _ => ex.error = Some("Cannot open folder picker."),
                 }
             }
-            _ => {
-                let Some(mut review) = exchange.review.take() else {
-                    return Change::None;
+            #[cfg(feature = "networking")]
+            Action::Sync => {
+                let Some(book) = self.exchange_book() else {
+                    self.shelf.exchange.error = Some("Select an EPUB to see sync status.");
+                    return Change::Redraw;
                 };
-                let slot = if exchange.slot == Some(Action::X4) {
-                    "x4-pro"
-                } else {
-                    "kindle"
-                };
-                let stats = action == Action::Statistics;
-                exchange.start(
-                    if stats {
-                        "Reading statistics… Back to stop"
-                    } else {
-                        "Copying saved passages…"
-                    },
-                    move |cancel| {
-                        review.folder.check()?;
-                        if stats {
-                            let reader = Statistics::new(review.folder.stats.clone());
-                            review.status =
-                                match reader.import_device(slot, &review.folder.root, cancel) {
-                                    Ok(n) => format!("Statistics updated · {n} books"),
-                                    Err(e) => match e.kind() {
-                                        io::ErrorKind::NotFound => "No reader statistics found.",
-                                        io::ErrorKind::Interrupted => "Stopped. Retry to finish.",
-                                        io::ErrorKind::Unsupported => {
-                                            "Desktop statistics are disabled."
-                                        }
-                                        _ => "Incomplete import. Check folder.",
-                                    }
-                                    .into(),
-                                };
-                        } else {
-                            review.status = match review.copy(action == Action::Import) {
-                                Ok(n) => format!("Copied {n} saved passages."),
-                                Err(_) => {
-                                    review.marks = Err(io::ErrorKind::InvalidData.into());
-                                    "Copy failed. Reconnect to retry.".into()
-                                }
-                            };
-                        }
-                        Ok(review)
-                    },
-                );
+                let config = &self.services_config;
+                let account = config
+                    .sync_origin
+                    .as_ref()
+                    .zip(config.sync_auth.as_ref())
+                    .map(|(origin, (user, _))| position::Account {
+                        origin: origin.clone(),
+                        service: config.sync_service,
+                        user: user.clone(),
+                        automatic: config.automatic_sync(),
+                    });
+                self.shelf
+                    .exchange
+                    .start("Checking saved positions…", move |cancel| {
+                        let (a, b, msg) = position::sync(&book, account, cancel)?;
+                        Ok(Update::Show(Page::Sync(a, b, msg)))
+                    })
             }
+            _ => ex.run(action),
         }
         Change::Redraw
-    }
-}
-
-#[cfg(test)]
-mod devices;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::library::tests::{EPUB, LibraryDir};
-    use sinopia_core::{ReadingPosition, controls::Cause};
-    use sinopia_device::{Tools, annotations::Mark};
-    use std::{
-        fs,
-        time::{Duration, Instant},
-    };
-
-    fn settle(view: &mut impl WindowView) {
-        let start = Instant::now();
-        while view.advance() || view.pending_work() {
-            assert!(start.elapsed() < Duration::from_secs(5));
-            thread::sleep(Duration::from_millis(1));
-        }
-    }
-    fn bookmark(offset: u64) -> Mark {
-        Mark {
-            start: ReadingPosition {
-                chapter: Some(0),
-                byte_offset: offset,
-            },
-            end: None,
-            excerpt: "Tide".into(),
-        }
-    }
-
-    #[test]
-    fn shelf_reviews_one_title_then_separately_copies_and_imports_activity() {
-        let temp = LibraryDir::new();
-        let card = tempfile::tempdir().unwrap();
-        fs::write(temp.books().join("a.epub"), EPUB).unwrap();
-        let frame = Frame::new(320, 400, 128000).unwrap();
-        let mut app = temp.browser();
-        app.layout_shelf(&frame, 100);
-        settle(&mut app);
-        let id = app.catalog.selected().unwrap().id.unwrap();
-        let local = app.shelf.cache.progress.clone().unwrap();
-        Marks::load(&local, id).unwrap().add(bookmark(0)).unwrap();
-        let mut mark = bookmark(8);
-        mark.end = Some(12);
-        Marks::load(card.path(), id)
-            .unwrap()
-            .add(mark.clone())
-            .unwrap();
-        let mut tools = Tools::new(Some(card.path()));
-        tools.event(id, bookmark(0).start, Cause::Open);
-        tools.event(id, mark.start, Cause::Turn);
-        tools.event(id, mark.start, Cause::Close);
-        assert_eq!(app.shortcut(Shortcut::Devices, &frame), Change::Redraw);
-        app.shelf.exchange.slot = Some(Action::X4);
-        app.review_reader(card.path());
-        settle(&mut app);
-        let mut pixels = vec![0; 128000];
-        app.paint_shelf(&mut pixels, 320, 0xffffff, 0);
-        let hits = app.shelf.hits.borrow();
-        assert_eq!(hits.len(), 5);
-        assert!(hits.iter().all(|(r, _)| r.1 + r.3 <= 400));
-        drop(hits);
-        assert_eq!(Marks::load(&local, id).unwrap().entries(), [bookmark(0)]);
-        assert_eq!(
-            Marks::load(card.path(), id).unwrap().entries(),
-            [mark.clone()]
-        );
-        for action in [
-            Action::Import,
-            Action::Export,
-            Action::Statistics,
-            Action::Statistics,
-        ] {
-            assert!(app.shelf.exchange.rows()[0].1 == action);
-            app.command(Command::Select, &frame);
-            settle(&mut app);
-        }
-        let mut scan = app.statistics.overview().unwrap().unwrap();
-        while !scan.advance(1).unwrap() {}
-        assert_eq!(scan.overview().totals.turns, 1);
-        assert_eq!(scan.overview().books, 1);
-        for dir in [card.path(), &local] {
-            assert_eq!(
-                Marks::load(dir, id).unwrap().entries(),
-                [bookmark(0), mark.clone()]
-            );
-        }
-        assert_eq!(app.command(Command::Back, &frame), Change::Closed);
-        assert!(!app.menu_open());
-        assert_eq!(app.catalog.selected().unwrap().id, Some(id));
-    }
-
-    #[test]
-    fn changed_source_rejects_previously_reviewed_copy() {
-        let local = tempfile::tempdir().unwrap();
-        let card = tempfile::tempdir().unwrap();
-        let id = BookId::for_text("a");
-        assert!(
-            Review::open(
-                card.path().into(),
-                Some(local.path().into()),
-                None,
-                Some(id)
-            )
-            .is_err()
-        );
-        let mut saved = Marks::load(card.path(), id).unwrap();
-        saved.add(bookmark(0)).unwrap();
-        let mut preview = Review::open(
-            card.path().into(),
-            Some(local.path().into()),
-            None,
-            Some(id),
-        )
-        .unwrap();
-        saved.add(bookmark(2)).unwrap();
-        assert!(preview.copy(true).is_err());
-        assert!(!local.path().join("annotations").exists());
-        assert!(
-            Review::open(card.path().into(), Some(card.path().into()), None, Some(id)).is_err()
-        );
     }
 }

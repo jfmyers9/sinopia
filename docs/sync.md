@@ -82,6 +82,15 @@ If both readers advanced, or a pointer is ambiguous, review the book.
 Background sync runs only around book openings and closings. An open
 book does not poll another device for changes.
 
+On the shelf, select an EPUB and press **⌘E → Local and KOReader
+positions** to compare the Desktop passage with the last confirmed
+agreement for the current account, server, protocol and EPUB fingerprint.
+This reads a local record. It does not poll the server. Choose **Open
+KOReader review** for a current comparison. A later local edit, including
+a position copied from a mounted reader, does not replace that agreement.
+The [offline exchange](../README.md#reader-exchange) also works without
+a KOReader account.
+
 Turn **Automatic sync** off to end automatic checks. **Forget Keychain
 login** keeps the current session signed in for manual use. Signing out
 disconnects the saved login. If removal fails, check **Sinopia KOReader

@@ -225,6 +225,12 @@ pub fn progress_dirs() -> Option<(PathBuf, Option<PathBuf>)> {
     Some((current.join("progress"), Some(previous.join("progress"))))
 }
 
+pub(crate) fn recovery_pending(directory: &Path, book: BookId) -> bool {
+    journal::root(directory)
+        .and_then(|root| journal::read(&root, book))
+        .is_some()
+}
+
 pub fn local_store() -> Option<LocalProgress> {
     let (current, previous) = progress_dirs()?;
     let mut store = LocalProgress::from_dirs(current.clone(), previous);

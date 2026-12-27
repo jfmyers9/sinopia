@@ -268,7 +268,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             Hit::Details => self.shelf.show(Some(Panel::Details)),
             Hit::Collections => self.shelf.show(Some(Panel::Collections { assign: false })),
             Hit::Options => self.shelf.show(Some(Panel::Options)),
-            Hit::Devices => self.shelf.show(Some(Panel::Devices)),
+            Hit::Devices => return self.show_exchange(),
         }
         Change::Redraw
     }

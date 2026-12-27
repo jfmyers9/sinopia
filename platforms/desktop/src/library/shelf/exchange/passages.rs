@@ -1,0 +1,209 @@
+//! Three-way exchange for the selected book. Each snapshot holds at most
+//! 32 marks. Membership examines sorted ranges, never the host-specific
+//! captions. Only shared coordinates are recorded in desktop state.
+use sinopia_core::BookId;
+use sinopia_device::annotations::{MAX_MARKS, Mark, Marks};
+use std::{
+    io::{self, ErrorKind},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Choice {
+    Import,
+    Export,
+    Merge,
+    Keep,
+    Delete,
+}
+
+pub(super) struct Plan {
+    paths: [PathBuf; 3],
+    id: BookId,
+    desktop: Marks,
+    reader: Marks,
+    shared: Marks,
+    pub to_desktop: usize,
+    pub to_reader: usize,
+    pub deleted_on_desktop: usize,
+    pub deleted_on_reader: usize,
+}
+
+fn contains(store: &Marks, mark: &Mark) -> bool {
+    let key = |m: &Mark| (m.start.chapter, m.start.byte_offset, m.end);
+    store
+        .entries()
+        .binary_search_by_key(&key(mark), key)
+        .is_ok()
+}
+
+// A missing one-sided mark is only a deletion when it was previously
+// acknowledged on both sides. Otherwise it is an addition.
+fn differences(from: &Marks, to: &Marks, shared: &Marks) -> (usize, usize) {
+    let (mut added, mut removed) = (0, 0);
+    for mark in from.entries().iter().filter(|m| !contains(to, m)) {
+        if contains(shared, mark) {
+            removed += 1;
+        } else {
+            added += 1;
+        }
+    }
+    (added, removed)
+}
+
+// Project missing Desktop paths without creating them on preview. Resolve
+// existing ancestors so an alias cannot place the baseline on the card.
+fn projected(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    if path
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    for ancestor in path.ancestors() {
+        match ancestor.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Ok(m) if !m.is_dir() => return Err(ErrorKind::InvalidInput.into()),
+            Err(e) => return Err(e),
+            Ok(_) => {
+                let mut resolved = ancestor.canonicalize()?;
+                if let Ok(rest) = path.strip_prefix(ancestor) {
+                    resolved.push(rest);
+                }
+                return Ok(resolved);
+            }
+        }
+    }
+    Err(ErrorKind::NotFound.into())
+}
+
+impl Plan {
+    pub fn preview(
+        local: &Path,
+        reader_root: &Path,
+        baseline: &Path,
+        id: BookId,
+    ) -> io::Result<Self> {
+        if !reader_root.symlink_metadata()?.is_dir() {
+            return Err(ErrorKind::NotADirectory.into());
+        }
+        let paths = [
+            projected(local)?,
+            projected(reader_root)?,
+            projected(baseline)?,
+        ];
+        let [local, reader_root, baseline] = &paths;
+        if local.starts_with(baseline)
+            || [local, baseline]
+                .iter()
+                .any(|root| root.starts_with(reader_root) || reader_root.starts_with(root))
+        {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let desktop = Marks::load(local, id)?;
+        let reader = Marks::load(reader_root, id)?;
+        let shared = Marks::load(baseline, id)?;
+        let (to_desktop, deleted_on_desktop) = differences(&reader, &desktop, &shared);
+        let (to_reader, deleted_on_reader) = differences(&desktop, &reader, &shared);
+        Ok(Self {
+            paths,
+            id,
+            desktop,
+            reader,
+            shared,
+            to_desktop,
+            to_reader,
+            deleted_on_desktop,
+            deleted_on_reader,
+        })
+    }
+
+    pub fn changed(&self) -> bool {
+        self.to_desktop + self.to_reader + self.deleted_on_desktop + self.deleted_on_reader != 0
+            || self.desktop.entries().len() != self.shared.entries().len()
+            || self
+                .desktop
+                .entries()
+                .iter()
+                .any(|m| !contains(&self.shared, m))
+    }
+
+    pub fn can_apply(&self, choice: Choice) -> bool {
+        let conflicts = self.deleted_on_reader + self.deleted_on_desktop;
+        let union = self.desktop.entries().len() + self.to_desktop + self.deleted_on_desktop;
+        match choice {
+            Choice::Import => conflicts == 0 && self.to_desktop != 0 && union <= MAX_MARKS,
+            Choice::Export => conflicts == 0 && self.to_reader != 0 && union <= MAX_MARKS,
+            Choice::Merge => conflicts == 0 && self.changed() && union <= MAX_MARKS,
+            Choice::Keep => conflicts != 0 && union <= MAX_MARKS,
+            Choice::Delete => conflicts != 0 && union - conflicts <= MAX_MARKS,
+        }
+    }
+
+    // Copy the local caption for every retained range. Never merge by
+    // excerpt: two passages can have the same opening words.
+    fn merged<'a>(
+        &'a self,
+        here: &'a Marks,
+        other: &'a Marks,
+        choice: Choice,
+    ) -> impl Iterator<Item = &'a Mark> {
+        let existing = here.entries().iter().filter(move |m| {
+            choice != Choice::Delete || !contains(&self.shared, m) || contains(other, m)
+        });
+        let missing = other.entries().iter().filter(move |m| {
+            !contains(here, m) && (choice != Choice::Delete || !contains(&self.shared, m))
+        });
+        existing.chain(missing)
+    }
+
+    /// The UI checks the mounted folder identity before applying. Recheck
+    /// both stores and the agreement before the first write. Each store
+    /// rechecks its own revision during publication. The agreement advances
+    /// last, so an interrupted copy can be reviewed and retried.
+    pub fn apply(&self, choice: Choice) -> io::Result<()> {
+        if !self.can_apply(choice) {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let [local, reader, baseline] = &self.paths;
+        let mut current = Self::preview(local, reader, baseline, self.id)?;
+        if self.paths != current.paths
+            || current.desktop.entries() != self.desktop.entries()
+            || current.reader.entries() != self.reader.entries()
+            || current.shared.entries() != self.shared.entries()
+        {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let mut common = Vec::new();
+        common
+            .try_reserve_exact(MAX_MARKS)
+            .map_err(|_| ErrorKind::OutOfMemory)?;
+        if choice != Choice::Import {
+            current
+                .reader
+                .replace_with(self.merged(&self.reader, &self.desktop, choice))?;
+        }
+        if choice != Choice::Export {
+            current
+                .desktop
+                .replace_with(self.merged(&self.desktop, &self.reader, choice))?;
+        }
+        for m in current
+            .desktop
+            .entries()
+            .iter()
+            .filter(|m| contains(&current.reader, m))
+        {
+            common.push(Mark {
+                start: m.start,
+                end: m.end,
+                excerpt: String::new(),
+            });
+        }
+        current.shared.replace_with(&common)
+    }
+}
+
+#[cfg(test)]
+mod tests;
