@@ -70,6 +70,7 @@ fn inspect(
             return Err(InvalidData.into());
         }
         previous = name;
+        summary.contents.include(Path::new(&previous));
         let target = match roots.path(&previous) {
             Err(e) if e.kind() == Unsupported => {
                 summary.conflicts += 1;

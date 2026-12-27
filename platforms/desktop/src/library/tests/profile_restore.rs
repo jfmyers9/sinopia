@@ -105,6 +105,17 @@ fn restore_real_reader_state_and_reopen_without_service_credentials() {
     let archive = dir.path().join("Reader.sinopia-backup");
     let report = backup::create(&src, &archive, &run).unwrap();
     assert!(report.skipped >= 3);
+    let counts = report.contents;
+    assert_eq!(
+        (
+            counts.positions,
+            counts.notebooks,
+            counts.marks,
+            counts.history
+        ),
+        (1, 1, 1, 1)
+    );
+    assert!(counts.library >= 5 && counts.preferences >= 1);
     assert!(
         !fs::read(&archive)
             .unwrap()

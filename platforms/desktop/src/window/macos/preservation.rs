@@ -29,9 +29,20 @@ fn roots() -> Option<Roots> {
 }
 
 fn report(s: Summary) -> String {
+    let c = s.contents;
     format!(
-        "{} files · {} bytes\n{} skipped during backup ({} excluded files or folders, {} links or unsafe entries).\n\nIncludes positions, notebooks, sharing choices, library organization, reading history and preferences when present.\n\nExcludes books, accounts, sync records, fonts, dictionaries, caches and local rollback folders. Keep the backup private.",
-        s.files, s.bytes, s.skipped, s.excluded, s.unsafe_paths
+        "{} files · {} bytes\n\nPositions and recovery    {}\nNotebook files    {}\nShared marks    {}\nHistory    {}\nLibrary    {}\nSettings    {}\n\n{} skipped during backup ({} excluded files or folders, {} links or unsafe entries).\n\nExcludes books, accounts, sync records, fonts, dictionaries, caches and local rollback folders. Keep the backup private.",
+        s.files,
+        s.bytes,
+        c.positions,
+        c.notebooks,
+        c.marks,
+        c.history,
+        c.library,
+        c.preferences,
+        s.skipped,
+        s.excluded,
+        s.unsafe_paths
     )
 }
 

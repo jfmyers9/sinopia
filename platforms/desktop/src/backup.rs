@@ -43,6 +43,37 @@ pub struct Summary {
     pub unsafe_paths: usize,
     pub conflicts: usize,
     pub identical: usize,
+    pub contents: Contents,
+}
+
+/// Derived independently on write and read. The summary never exposes paths.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Contents {
+    pub positions: usize,
+    pub notebooks: usize,
+    pub marks: usize,
+    pub history: usize,
+    pub library: usize,
+    pub preferences: usize,
+}
+
+impl Contents {
+    fn include(&mut self, path: &Path) {
+        let count = if path.starts_with("state/progress/notebook-v1") {
+            &mut self.notebooks
+        } else if path.starts_with("state/progress/annotations") {
+            &mut self.marks
+        } else if path.starts_with("state/progress") || path.starts_with("state/recovery-v1") {
+            &mut self.positions
+        } else if path.starts_with("state/statistics") {
+            &mut self.history
+        } else if path.starts_with("state") || path == Path::new("settings/library-v1") {
+            &mut self.library
+        } else {
+            &mut self.preferences
+        };
+        *count += 1;
+    }
 }
 
 fn check(cancel: &AtomicBool) -> io::Result<()> {
@@ -241,6 +272,7 @@ impl Inventory {
                     return Err(FileTooLarge.into());
                 }
                 self.summary.files += 1;
+                self.summary.contents.include(&name);
                 self.summary.bytes += meta.len();
                 self.files.try_reserve(1).map_err(|_| OutOfMemory)?;
                 self.files.push(Record {

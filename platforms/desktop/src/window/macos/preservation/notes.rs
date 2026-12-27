@@ -13,6 +13,7 @@ pub(super) struct Scan {
     root: PathBuf,
     ids: std::vec::IntoIter<BookId>,
     skipped: usize,
+    unreadable: String,
     deferred: usize,
 }
 
@@ -38,6 +39,7 @@ impl Scan {
             root,
             ids,
             skipped: 0,
+            unreadable: String::new(),
             deferred: 0,
         }
         .next(cancel)
@@ -50,7 +52,13 @@ impl Scan {
             }
             match Recovery::review(&self.root, id) {
                 Ok(None) => continue,
-                Err(_) => self.skipped += 1,
+                Err(e) => {
+                    self.skipped += 1;
+                    // Limit diagnostics independently of the ID scan.
+                    if self.skipped <= 32 {
+                        self.unreadable.push_str(&format!("\n{id} · {}", e.kind()));
+                    }
+                }
                 Ok(Some(book)) => {
                     return Ok(Page::Notes(Box::new(Notes {
                         scan: self,
@@ -67,6 +75,11 @@ impl Scan {
             self.deferred, self.skipped
         );
         if self.skipped > 0 {
+            body.push_str("\n\nUnreadable book IDs");
+            body.push_str(&self.unreadable);
+            if self.skipped > 32 {
+                body.push_str(&format!("\n…and {} others.", self.skipped - 32));
+            }
             body.push_str("\n\nThe unreadable records are unchanged. Check file permissions or restore a known good backup to a clean profile.");
         }
         Ok(Page::done("No more notes to review", body))
@@ -215,6 +228,22 @@ impl Choice {
             Self::Remove => 3,
         }
     }
+}
+
+#[test]
+fn unreadable_record_is_identified_and_left_untouched() {
+    let t = tempfile::tempdir().unwrap();
+    let id = BookId::for_text("damaged notebook");
+    let folder = t.path().join("notebook-v1");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join(format!("{id}.notes"));
+    std::fs::write(&path, b"damaged").unwrap();
+    let Page::Done(_, summary) = Scan::start(t.path().into(), &AtomicBool::new(false)).unwrap()
+    else {
+        panic!()
+    };
+    assert!(summary.contains(&id.to_string()));
+    assert_eq!(std::fs::read(&path).unwrap(), b"damaged");
 }
 
 #[test]

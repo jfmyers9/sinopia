@@ -77,6 +77,9 @@ static void checkReaderControls(void) {
     const char *selected = "Paper Medium true true true true true false true Will_sync_on_close false";
     sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
     control(@"add-book", YES);
+    control(@"recover-notes", NO);
+    control(@"backup", NO);
+    control(@"restore", NO);
     choose(control(@"references", YES), @"references", @"");
     choose(control(@"annotate", YES), @"annotate", @"");
     control(@"export-notebook", NO);
@@ -170,6 +173,9 @@ static void checkReaderControls(void) {
     control(@"list", YES);
     control(@"collections", YES);
     control(@"devices", YES);
+    choose(control(@"recover-notes", YES), @"recover-notes", @"");
+    control(@"backup", YES);
+    control(@"restore", YES);
     control(@"continue", YES);
     control(@"details", YES);
     if (![window.toolbar.identifier isEqual:@"SinopiaLibrary"]) abort();
