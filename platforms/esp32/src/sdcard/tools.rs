@@ -24,6 +24,9 @@ impl Session<'_> {
         // A host can also start directly with press(). Keep the pre-turn
         // anchor so the first acknowledged turn counts in that case.
         if let Some(open) = self.policy.lifecycle(Cause::Open) {
+            if self.card.as_ref().is_some_and(|c| c.mounted_shelf) {
+                self.tools.enable_calendar();
+            }
             self.tools.event(book, previous, open);
         }
         let anchor = self.screen.anchor();
