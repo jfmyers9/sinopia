@@ -45,8 +45,7 @@ fn actions_require_select_and_home_backs_out() {
     assert_eq!(panel.input(NEXT), Action::None);
     assert_eq!(panel.input(SELECT), Action::Close);
     assert_eq!(panel.input(PREV), Action::Redraw);
-    assert_eq!(panel.input(SELECT), Action::Light(35, 0));
-    assert_eq!(panel.input(SELECT), Action::Light(0, 0));
+    assert_eq!(panel.input(SELECT), Action::Toggle);
 
     let mut contact = crate::x4::input::Contact::default();
     assert_eq!(contact.report(&[0x90], 100), None);
@@ -79,8 +78,8 @@ fn touch_targets_cover_both_tracks_and_buttons_without_selecting_on_a_miss() {
         (tap(240, 442), Action::Redraw),
         (tap(232, 738), Action::None),
         (tap(247, 738), Action::None),
-        (tap(231, 740), Action::Light(0, 0)),
-        (tap(120, 740), Action::Light(5, 0)),
+        (tap(231, 740), Action::Toggle),
+        (tap(120, 740), Action::Toggle),
         (tap(248, 740), Action::Close),
     ] {
         assert_eq!(panel.input(event), action, "{event:?}");

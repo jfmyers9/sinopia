@@ -14,7 +14,7 @@ and book locations.
 """
 import argparse
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import re
@@ -38,7 +38,7 @@ SAVE_FAILURES = (
     "SD size load failed",
 )
 REPORT = re.compile(
-    r"(start|button|touch|home|settings|poll|sleep-blocked) shelf=(true|false) "
+    r"(start|button|touch|home|frontlight|settings|poll|sleep-blocked) shelf=(true|false) "
     r"overlay=(true|false) turns=(\d+) size=(\d+) light=\((\d+), (\d+)\) "
     r"anchor=(None|Some\(ReadingPosition \{ chapter: (?:None|Some\(\d+\)), byte_offset: \d+ \}\))"
 )
@@ -170,10 +170,18 @@ class Run:
         require(lamp == "true" or int(brightness) == 0, "requested light unavailable")
 
     def record(self, action, shelf, overlay, turns, size, brightness, warmth, anchor):
-        require(self.refresh is not None, "missing refresh before state report")
         reading = shelf == overlay == "false" and anchor != "None"
         current = Page(reading, int(turns), size, (brightness, warmth), anchor)
         previous = self.page
+        if action == "frontlight":
+            require(previous is not None and not self.asleep and self.checkpoint_light is None
+                    and previous.light == ("0", warmth) and 0 < int(brightness) <= 100
+                    and replace(previous, light=current.light) == current,
+                    "frontlight shortcut changed reading state or reported an invalid level")
+            if self.refresh is None:
+                self.page = current
+                return
+        require(self.refresh is not None, "missing refresh before state report")
         if action == "start":
             require(not self.partial and self.step is None, "startup needs a full refresh")
             sampled = self.start_light is not None
@@ -284,7 +292,8 @@ class Run:
                     "missing successful checkpoint before sleep")
             self.asleep, self.refresh = True, None
         elif text.startswith(("sample ", "refresh ", "step ", "power_wake=", "sleep ", "start ",
-                              "button ", "touch ", "settings ", "poll ", "home ", "sleep-blocked ")):
+                              "button ", "touch ", "settings ", "poll ", "home ", "frontlight ",
+                              "sleep-blocked ")):
             raise TraceError("malformed firmware record")
 
     def summary(self, presses, wakes, min_streak, max_p95_ms, require_battery):
