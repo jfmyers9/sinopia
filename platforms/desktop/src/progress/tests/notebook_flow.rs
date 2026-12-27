@@ -135,3 +135,113 @@ fn cancelling_and_rejected_saves_retain_selection_and_existing_export() {
     assert_eq!(std::fs::read(&target).unwrap(), b"old");
     assert!(view.store.as_ref().unwrap().0.is_empty());
 }
+
+#[test]
+fn note_selection_replacement_undo_and_redo_stay_in_the_draft() {
+    let root = tempfile::tempdir().unwrap();
+    let mut frame = Frame::new(480, 800, 384_000).unwrap();
+    let mut view = trace_view(&frame, false);
+    view.tools = tools::Tools::new(Some(root.path()), &view.screen);
+    view.lifecycle(Cause::Open);
+    let anchor = view.screen.anchor();
+    view.shortcut(Shortcut::Notebook, &frame);
+    let note = "Cafe\u{301}👩🏽‍🚀";
+    view.paste_text(note, &frame);
+    let cmd = ModifiersState::SUPER;
+    let shift = ModifiersState::SHIFT;
+    let key = |s: &str| Key::Character(s.into());
+    for _ in 0..2 {
+        handle_key_with_modifiers(&mut view, &Key::Named(NamedKey::ArrowLeft), shift, &frame);
+    }
+    assert_eq!(view.tools.note_draft().unwrap().1, 3..note.len());
+    view.draw(&mut frame);
+    assert!(frame.pixels().contains(&166));
+    view.paste_text("é", &frame);
+    assert_eq!(view.tools.note_draft().unwrap().0.note, "Café");
+    handle_key_with_modifiers(&mut view, &key("z"), cmd, &frame);
+    let (row, selection) = view.tools.note_draft().unwrap();
+    assert_eq!(row.note, note);
+    assert_eq!(selection, 3..note.len());
+    handle_key_with_modifiers(&mut view, &key("Z"), cmd | shift, &frame);
+    assert_eq!(view.tools.note_draft().unwrap().0.note, "Café");
+    handle_key_with_modifiers(&mut view, &key("a"), cmd, &frame);
+    view.paste_text(&"x".repeat(4097), &frame);
+    let (row, selection) = view.tools.note_draft().unwrap();
+    assert_eq!(row.note, "Café");
+    assert_eq!(selection, 0.."Café".len());
+    view.paste_text(&"x".repeat(4096), &frame);
+    assert_eq!(view.tools.note_draft().unwrap().0.note.len(), 4096);
+    handle_key_with_modifiers(&mut view, &key("z"), cmd, &frame);
+    let before = view.tools.note_draft().unwrap().0.clone();
+    for key in [NamedKey::Tab, NamedKey::ArrowDown] {
+        handle_key(&mut view, &Key::Named(key), &frame);
+    }
+    let (row, _) = view.tools.note_draft().unwrap();
+    assert_ne!(row.color, before.color);
+    assert_ne!(row.shared, before.shared);
+    for _ in 0..2 {
+        handle_key_with_modifiers(&mut view, &key("z"), cmd, &frame);
+    }
+    assert_eq!(view.tools.note_draft().unwrap().0, &before);
+    assert_eq!(view.screen.anchor(), anchor);
+    assert!(view.store.as_ref().unwrap().0.is_empty());
+    assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn clicking_and_dragging_share_wrapped_note_geometry_on_long_drafts() {
+    let root = tempfile::tempdir().unwrap();
+    let mut frame = Frame::new(480, 800, 384_000).unwrap();
+    let mut view = trace_view(&frame, false);
+    view.tools = tools::Tools::new(Some(root.path()), &view.screen);
+    view.lifecycle(Cause::Open);
+    view.shortcut(Shortcut::Notebook, &frame);
+    let note = "abc\r\n".repeat(40);
+    view.paste_text(&note, &frame);
+    view.draw(&mut frame);
+    // 19 visible rows at 24 px each, including the final blank line.
+    let first = 22 * 5;
+    for row in 0..3 {
+        view.shortcut(
+            Shortcut::Reader(ReaderAction::Drag((16, 178), (450, 178 + row * 24))),
+            &frame,
+        );
+        let (_, range) = view.tools.note_draft().unwrap();
+        assert_eq!(range, first..first + usize::from(row) * 5 + 3);
+        view.draw(&mut frame);
+    }
+    view.touch(sinopia_core::touch::Gesture::Tap(16, 178), &frame);
+    assert_eq!(view.tools.note_draft().unwrap().1, first..first);
+    handle_key_with_modifiers(
+        &mut view,
+        &Key::Named(NamedKey::ArrowLeft),
+        ModifiersState::SUPER,
+        &frame,
+    );
+    view.draw(&mut frame);
+    view.touch(sinopia_core::touch::Gesture::Tap(450, 178), &frame);
+    assert_eq!(view.tools.note_draft().unwrap().1, 3..3);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn accessibility_selection_checks_clusters_and_deletes_only_selected_text() {
+    use crate::window::NoteEdit;
+    let root = tempfile::tempdir().unwrap();
+    let frame = Frame::new(480, 800, 384_000).unwrap();
+    let mut view = trace_view(&frame, false);
+    view.tools = tools::Tools::new(Some(root.path()), &view.screen);
+    view.lifecycle(Cause::Open);
+    view.shortcut(Shortcut::Notebook, &frame);
+    view.paste_text("ae\u{301}b", &frame);
+    let edit = |op| Shortcut::Reader(ReaderAction::EditNote(op));
+    for end in [2, 3, usize::MAX] {
+        view.shortcut(edit(NoteEdit::SelectRange(1, end)), &frame);
+        assert_eq!(view.tools.note_draft().unwrap().1, 5..5);
+    }
+    view.shortcut(edit(NoteEdit::SelectRange(1, 4)), &frame);
+    for _ in 0..2 {
+        view.shortcut(edit(NoteEdit::DeleteSelection), &frame);
+        assert_eq!(view.tools.note_draft().unwrap().0.note, "ab");
+    }
+}

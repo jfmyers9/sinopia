@@ -17,6 +17,7 @@ pub(super) struct Draft {
     index: Option<usize>,
     row: Entry,
     editor: edit::Editor,
+    first_line: std::cell::Cell<usize>,
 }
 
 impl Tools {

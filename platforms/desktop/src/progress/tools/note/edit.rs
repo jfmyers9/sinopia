@@ -50,7 +50,12 @@ impl Draft {
             selection: Selection::caret(row.note.len()),
             ..Editor::default()
         };
-        Self { index, row, editor }
+        Self {
+            index,
+            row,
+            editor,
+            first_line: Default::default(),
+        }
     }
 
     pub(super) fn range(&self) -> Range<usize> {
@@ -268,5 +273,99 @@ impl Draft {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sinopia_core::ReadingPosition;
+    use sinopia_device::annotations::Mark;
+
+    fn draft(note: &str) -> Draft {
+        Draft::new(
+            None,
+            Entry {
+                mark: Mark {
+                    start: ReadingPosition {
+                        chapter: None,
+                        byte_offset: 0,
+                    },
+                    end: None,
+                    excerpt: String::new(),
+                },
+                note: note.into(),
+                quote: String::new(),
+                color: Color::Blue,
+                shared: false,
+            },
+        )
+    }
+
+    #[test]
+    fn cut_requires_successful_copy_and_restores_the_exact_selection_on_undo() {
+        let mut draft = draft("a🇳🇴bc");
+        draft.select("a🇳🇴".len(), 1);
+        let fail = draft.apply(NoteEdit::Cut, |_| Err("denied"));
+        assert_eq!(fail, Err("denied"));
+        assert!(draft.editor.undo.is_empty());
+        for edit in [NoteEdit::Copy, NoteEdit::Cut] {
+            let mut clipboard = String::new();
+            draft
+                .apply(edit, |text| {
+                    clipboard.push_str(text);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(clipboard, "🇳🇴");
+        }
+        assert_eq!(draft.row.note, "abc");
+        assert_eq!(draft.range(), 1..1);
+        draft.restore(false).unwrap();
+        assert_eq!(draft.row.note, "a🇳🇴bc");
+        assert_eq!(draft.head(), 1);
+        assert_eq!(draft.range(), 1.."a🇳🇴".len());
+        draft.insert("x").unwrap();
+        assert_eq!(draft.row.note, "axbc");
+        assert!(draft.restore(true).is_err());
+    }
+
+    #[test]
+    fn edits_that_join_graphemes_keep_a_valid_caret_and_typing_groups() {
+        let mut draft = draft("🇳x🇴");
+        draft.select(4, 4);
+        draft.delete(false, false).unwrap();
+        assert_eq!(draft.row.note, "🇳🇴");
+        assert_eq!(draft.head(), "🇳🇴".len());
+        for key in ["c", "a", "f", "e", "\u{301}"] {
+            draft.insert(key).unwrap();
+        }
+        draft.restore(false).unwrap();
+        assert_eq!(draft.row.note, "🇳🇴");
+        draft.restore(true).unwrap();
+        draft.delete(true, false).unwrap();
+        assert_eq!(draft.row.note, "🇳🇴caf");
+        draft.delete(true, true).unwrap();
+        assert_eq!(draft.row.note, "🇳🇴");
+    }
+
+    #[test]
+    fn history_retains_only_bounded_editable_state() {
+        let mut draft = draft(&"a".repeat(MAX_NOTE_BYTES));
+        draft.row.quote = "b".repeat(crate::notebook::MAX_QUOTE_BYTES);
+        let usage = allocation_counter::measure(|| {
+            for _ in 0..100 {
+                draft.toggle_share().unwrap();
+            }
+            for _ in 0..LIMIT {
+                draft.restore(false).unwrap();
+            }
+            assert!(draft.restore(false).is_err());
+            for _ in 0..LIMIT {
+                draft.restore(true).unwrap();
+            }
+            assert!(draft.restore(true).is_err());
+        });
+        assert!(usage.bytes_max < 160 * 1024, "{usage:?}");
     }
 }
