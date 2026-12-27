@@ -7,10 +7,76 @@ has installed Bookerly Regular and Literata Regular on a physical X4 Pro.
 An intermittent loss of touch after transfer was reported on that build.
 The automatic touch recovery fix awaits a physical retest.
 
+## Export diagnostics
+
+Round 43 and later can keep a small local history for troubleshooting.
+Recording starts **off**. It does not start Wi-Fi, change reading statistics
+or send anything automatically. On the X4 Pro, open **Home → Settings →
+Device & USB → Diagnostics**. Turn recording on and use the reader normally.
+For a battery comparison, sleep and wake once after enabling, then keep USB
+unplugged until after the next wake.
+
+1. On macOS or Linux, build with `cargo build --locked -p sinopia --bin sinopia`.
+   Close any serial monitor and connect a trusted computer.
+2. Choose **Export via USB** in Diagnostics. At **Waiting for computer**,
+   run the following with a new filename on a local filesystem that supports
+   hard links. Use `--port DEVICE` to select a specific port if necessary.
+
+   ```sh
+   target/debug/sinopia export-diagnostics "$HOME/x4-diagnostics.csv"
+   ```
+
+3. Wait for **Diagnostics saved** on the computer. The command checks the
+   schema and transfer checksum before publishing an owner-only file. It
+   refuses to overwrite an existing destination. Cancel on the reader to
+   close the port. Export leaves the history intact.
+4. Turn recording off to stop collecting samples. **Clear history** asks for
+   confirmation and removes the saved and buffered history. It leaves the
+   recording preference unchanged. Keep the CSV private and outside Git.
+
+The latest 256 events include numeric measurements and fixed event names.
+The files are unencrypted. Times can reveal reading habits. There are no
+titles, page positions, text, device identifiers, account details, input
+coordinates or raw console lines. An empty history exports only the header.
+An unexpected reset can lose the current batch of up to 31 pending samples.
+A failed history write can drop a batch. The reader still tries to save the
+book and sleep. Export soon after a problem to avoid rolling it out.
+
+### Reading the CSV
+
+`elapsed_ms` counts from the start of the current reader instance and
+restarts on a cold wake or remount. Rows are in recording order. UTC
+values are Unix seconds, with 0 for unavailable time. Unused fields are 0.
+
+| Event | a | b | c | d |
+| --- | --- | --- | --- | --- |
+| Recording | 1 on, 0 off | | | |
+| Boot | ESP-IDF reset reason | Wake cause | UTC | |
+| Battery | 0 startup, 1 saved for sleep | Percent or 255 unknown | 1 charging | UTC |
+| Turn | Whole step ms | Display ms | 1 partial, 0 full | |
+| Memory | Free internal bytes | Largest free internal block | Free PSRAM bytes | Minimum free task stack bytes |
+| Touch | 0 unavailable or retry, 1 recovered | 0 unavailable at start, 1 first retry, or retries before recovery (max 255) | | |
+| SaveFailed | 1 position, 2 typography, 3 checkpoint, 4 light, 5 bookmark or highlight | | | |
+| Cover | 1 Home, 2 sleep, 3 Library | Failure code | | |
+
+A Boot row after a completed startup distinguishes power-on (1), panic (4),
+watchdog (5–7), deep sleep (8) and brownout (9). Wake cause 3 means EXT1.
+A pre-sleep battery sample alone cannot prove the board entered sleep.
+Compare it with the next deep-sleep boot and startup reading. Discard
+intervals with USB, charging or unknown levels. Turn timing excludes the
+wait for physical input and subsequent diagnostic writes. Memory samples
+come from startup and every eighth accepted page turn.
+
+Cover codes distinguish absent art or no current book (1), memory pressure
+(2), EPUB source limits including the encoded size (3), decoder limits
+including dimensions (4), unsupported encoding (5), metadata or wrapper
+problems (6), read failure (7) and invalid or other artwork (8). A shelf
+update groups failures of the same kind.
+
 ## Install a sleep image
 
-Use a build with **Device & USB → Sleep screen**. The installed interface
-build at `95f636d` predates this feature. A Mac or Linux computer converts
+Use **Device & USB → Sleep screen** on a build with sleep image support.
+A Mac or Linux computer converts
 a still PNG or JPEG to a centered, one-bit image before transfer. A portrait
 image with a 3:5 aspect ratio fills the panel without cropping. The source
 can be up to 4 MiB, 4096 pixels per side and 8,388,608 pixels in total.
@@ -75,7 +141,7 @@ an interactive terminal. The reader redraws at the start, halfway point and resu
   cancellation, error or timeout. An idle session expires after 30 seconds
   once the handshake completes. The reader caps a session at ten minutes.
   Use only trusted files and computers. The cable carries plain data and
-  the protocol has no account, directory listing or file download command.
+  the protocol has no account, directory listing or arbitrary file access.
 
 ## Reproduce the host check
 
@@ -117,3 +183,22 @@ Terminal failures use `SNP1 id ERR code`. Codes are NAME, SIZE, INVALID,
 FULL, EXISTS, STORAGE, MEMORY, PROTOCOL, CHECKSUM, TIMEOUT, CANCELLED.
 No automatic resends. After losing the final acknowledgement the host
 must report an uncertain result. Check the reader before retrying.
+
+### Diagnostic transfer
+
+Only the dedicated export screen accepts `EXPORT`. It snapshots the
+validated history before opening the port. It rejects uploads. Ordinary
+upload sessions cannot export diagnostics. Each line uses the same
+`SNP1 id` prefix and LF terminator as uploads.
+
+| Host | Reader |
+| --- | --- |
+| `EXPORT` | `CSV size crc` |
+| `READ offset` | `D offset hex` |
+| `END crc` | `OK` |
+| `CANCEL` | `ERR CANCELLED` |
+
+Request each next offset in order, starting at zero. Data replies carry
+16 bytes except for the last chunk. Each reply fits in 64 bytes. The
+host checks the entire snapshot before acknowledging its CRC. A reader
+receipt only confirms transmission. The computer must still save the file.

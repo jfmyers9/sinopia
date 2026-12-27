@@ -455,6 +455,11 @@ the same control in the reading menu. Tap halfway along Brightness for
 50%. Warmth shifts the light from cool white to amber. **Done**, Home and
 sleep save changes. Battery appears only after a valid gauge reading.
 
+**Diagnostics.** Under **Home → Settings → Device & USB → Diagnostics**,
+turn recording on for a reading trial. It starts off. The reader offers
+the latest 256 events for [private CSV export over USB](../../docs/usb.md#export-diagnostics).
+Turning it off retains saved events. **Clear history** removes them.
+
 **Sleep screen.** Select **Home → Settings → Device & USB → Sleep screen**.
 The default **Book cover** centers the current jacket with no overlays.
 **Custom image** displays a [PNG or JPEG installed by USB](../../docs/usb.md#install-a-sleep-image).
