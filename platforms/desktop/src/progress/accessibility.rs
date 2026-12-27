@@ -45,7 +45,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
             if !panel.busy() {
                 let at = panel.input.len();
                 page.field(
-                    "Page or percentage",
+                    "Book page, chapter page or percentage",
                     Role::Input {
                         value: panel.input.clone(),
                         selection: at..at,
