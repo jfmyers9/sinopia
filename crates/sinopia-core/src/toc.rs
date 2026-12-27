@@ -405,7 +405,7 @@ mod tests {
 
     #[test]
     fn chapter_accessors_and_jump_to_chapter_work_for_streamed_and_eager_epubs() {
-        let frame = Frame::new(480, 800, 384_000).unwrap();
+        let frame = Frame::new(480, 550, 384_000).unwrap();
         let plain = TextReader::new("Plain text book", FONT, &frame, TextStyle::new(24)).unwrap();
         assert_eq!(plain.chapter_count(), 0);
         assert_eq!(plain.chapter_label(0), None);

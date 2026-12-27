@@ -17,6 +17,7 @@ pub(super) struct Geometry {
     pages: Vec<u16>,
     scale: f32,
     step: usize,
+    paragraph_gap: usize,
 }
 
 impl Geometry {
@@ -38,34 +39,42 @@ impl Geometry {
         (self.width / 18).min(self.height / 16)
     }
 
+    // Measurement and drawing must advance by exactly the same bytes
+    // and pixels. A paragraph gap is only paid if another line follows.
+    fn line(&self, labels: &Labels<'_>, text: &str) -> (usize, usize) {
+        let (n, paragraph) = labels.fit_epub(self.scale, text, self.width - 2 * self.pad());
+        (
+            n,
+            self.step + if paragraph { self.paragraph_gap } else { 0 },
+        )
+    }
+
     // Measure once per note or reflow. Turning a page only wraps the visible
     // lines. At most NOTE_BYTES starts fit, even with one grapheme per page.
     fn paginate(&mut self, labels: &Labels<'_>, text: &str, needs_footer: bool) -> Result<(), ()> {
         let pad = self.pad();
         let available = self.height - 2 * (self.row + pad);
-        let per = 1 + available.saturating_sub(self.scale as usize) / self.step;
         let mut at = 0;
-        let mut lines = 0usize;
+        let mut y = 0;
+        let mut body = 0;
         while at < text.len() {
-            if lines.is_multiple_of(per) {
-                // A paragraph separator belongs between paragraphs, never
-                // at the top of a new page or on an empty final page.
+            if at == 0 || y + self.scale as usize > available {
                 at = text.len() - text[at..].trim_start().len();
                 if at == text.len() {
                     break;
                 }
                 self.pages.try_reserve(1).map_err(|_| ())?;
                 self.pages.push(u16::try_from(at).map_err(|_| ())?);
+                y = 0;
             }
-            let n = labels.fit(self.scale, &text[at..], self.width - pad * 2);
+            let (n, advance) = self.line(labels, &text[at..]);
             if n == 0 {
                 return Err(());
             }
+            body = y + self.scale as usize;
             at += n;
-            lines += 1;
+            y += advance;
         }
-        // A single page with no links or excerpt needs no control strip.
-        let body = lines.saturating_sub(1) * self.step + self.scale as usize;
         if !needs_footer && self.pages.len() <= 1 {
             self.footer_height = 0;
         }
@@ -179,6 +188,7 @@ impl Panel {
             ui,
             scale,
             step,
+            paragraph_gap: usize::from(reader.layout_options().paragraph_gap),
             ..Default::default()
         };
         let pad = g.pad();
@@ -190,6 +200,7 @@ impl Panel {
             g.top = h - (g.count + 1 + controls) * row;
         } else if self.view.width == w
             && self.view.height == h
+            && self.view.paragraph_gap == g.paragraph_gap
             && self.view.step == step
             && self.view.scale == scale
             && !self.view.pages.is_empty()
@@ -277,7 +288,7 @@ impl Panel {
                 .map_or(self.text().len(), |&n| usize::from(n));
             let mut y = g.top + row + pad;
             while at < end && y + scale as usize <= h - g.footer_height - pad {
-                let n = labels.fit(scale, &self.text()[at..], w - 2 * pad);
+                let (n, advance) = g.line(&labels, &self.text()[at..]);
                 if n == 0 {
                     break;
                 }
@@ -290,7 +301,7 @@ impl Panel {
                     false,
                 );
                 at += n;
-                y += step;
+                y += advance;
             }
             if g.footer_height == 0 {
                 self.view = g;
@@ -384,6 +395,41 @@ mod tests {
             footnote: true,
             truncated: false,
         }))
+    }
+
+    #[test]
+    fn changing_only_the_paragraph_gap_remeasures_notes_and_page_breaks() {
+        let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+        let reader = TextReader::new(
+            "Source",
+            super::super::tests::FONT,
+            &frame,
+            TextStyle::new(24),
+        )
+        .unwrap();
+        let mut short = preview("One\nTwo\n\nThree");
+        let mut long = preview(&"One\nTwo\n\n".repeat(60));
+        short.draw(&mut frame, &reader);
+        long.draw(&mut frame, &reader);
+        let top = short.view.top;
+        let pages = long.view.pages.len();
+        long.command(&reader, Command::Down);
+        let at = long.active.offset;
+
+        let spaced = reader
+            .with_layout(sinopia_core::LayoutOptions {
+                paragraph_gap: 16,
+                ..Default::default()
+            })
+            .unwrap();
+        short.draw(&mut frame, &spaced);
+        long.draw(&mut frame, &spaced);
+        assert_eq!(short.view.top + 16, top);
+        assert!(long.view.pages.len() > pages);
+        assert_eq!(long.active.offset, at);
+        for &start in &long.view.pages {
+            assert!(!long.text()[usize::from(start)..].starts_with('\n'));
+        }
     }
 
     #[test]

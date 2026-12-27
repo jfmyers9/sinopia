@@ -20,6 +20,18 @@ async function open(page) {
   };
 }
 
+test('note paragraphs use the book gap in CSS pixels', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('sinopia:preferences:v1:global',
+    JSON.stringify({ size: 19, theme: 'paper', spacing: '0.39', paragraphGap: 24 })));
+  const { button } = await open(page);
+  await page.keyboard.press('p');
+  await button('tide table').press('Enter');
+  const paragraphs = page.locator('#note-text > span');
+  await expect(paragraphs).toHaveCount(2);
+  expect(await paragraphs.evaluateAll(([a, b]) =>
+    b.getBoundingClientRect().top - a.getBoundingClientRect().bottom)).toBe(12);
+});
+
 test('keyboard note browsing stays offline and explicit jumps remember the precise passage', async ({ page }) => {
   const { saved, button, dialog } = await open(page);
   const content = page.locator('#content');
@@ -31,6 +43,7 @@ test('keyboard note browsing stays offline and explicit jumps remember the preci
   await button('tide table').press('Enter');
   await expect(dialog).toHaveAccessibleName('Footnote');
   await expect(dialog).toContainText('High water was marked in blue ink.');
+  await expect(page.locator('#note-text > span').last()).toHaveCSS('margin-top', '0px');
   await expect(dialog.getByRole('heading')).toBeFocused();
   await button('Return to the bell').press('Enter');
   await expect(dialog).toHaveAccessibleName('Link');

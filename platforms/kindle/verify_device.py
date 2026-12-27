@@ -124,7 +124,7 @@ def verify(binary, profile, width, height, size):
         # then use the top-edge gesture to dismiss, return and exit.
         shutil.copyfile(ROOT / "examples/northern-reach.epub",
                         package / "books/story.epub")
-        marker = gesture(*{"pw5": (993, 319), "pw6": (1040, 336)}[profile])
+        marker = gesture(*{"pw5": (993, 205), "pw6": (1040, 216)}[profile])
         preview = run("note", open_book + marker + back * 3)
         assert len(preview) == 5 and preview[1] == preview[3] != preview[2]
         assert list(state.glob("*.position")) == [position]

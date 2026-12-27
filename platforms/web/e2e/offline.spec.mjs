@@ -95,9 +95,7 @@ sys.stdout.buffer.write(book.getvalue())
       await expect(content).not.toContainText('The Harbour Bell');
       await reading.locator('#chapters').selectOption({ label: 'The Green Buoy' });
       await expect(content).toContainText('The Green Buoy');
-      const [record, words] = viewport.width === 390
-        ? ['2:1:225', 'her father putting down his cup.']
-        : ['2:1:181', 'There was a pause, followed by'];
+      const [record, words] = ['2:1:406', '“I see,” he said.'];
       await button(reading, 'Next page').click();
       expect((await saved(reading))[0]).toBe(record);
       expect((await content.textContent()).startsWith(words)).toBe(true);
@@ -188,7 +186,7 @@ test('overnight suspension excludes hidden time, retries failed saves and resume
       await page.locator('#chapters').selectOption({ label: 'The Green Buoy' });
       const before = await saved(page);
       expect(before[0]).toBe('2:1:0');
-      const firstPage = await page.locator('#content').textContent();
+      await expect(page.locator('#content')).toContainText('The Green Buoy');
 
       // Reject the turn's position and the following Hidden checkpoint once.
       await page.evaluate(([position, history]) => {
@@ -232,7 +230,8 @@ test('overnight suspension excludes hidden time, retries failed saves and resume
       await page.evaluate(() => window.tick += 4000);
       await button(page, 'Next page').click();
       const retried = (await saved(page))[0];
-      expect(retried).toBe('2:1:' + Buffer.byteLength(firstPage + awake));
+      expect(retried).toBe('2:2:0');
+      await expect(page.locator('#content')).toContainText('The Other Key');
       expect(await page.evaluate(key => localStorage.getItem(key), history)).not.toBe(checkpoint);
       const size = Number(await page.locator('#size').textContent());
       await button(page, 'Reading settings').click();

@@ -81,7 +81,7 @@ fn staged_tide_clock() {
     assert_ne!(checksum(&sim.frame), opening);
     assert_eq!(sim.press(UP), Change::Turned);
     assert_eq!(checksum(&sim.frame), opening);
-    for _ in 0..3 {
+    for _ in 0..2 {
         assert_eq!(sim.press(DOWN), Change::Turned);
     }
     let anchor = sim.session.screen().anchor();
@@ -97,7 +97,7 @@ fn staged_tide_clock() {
     assert_eq!(resumed.session.reader().book_id(), id);
     assert_eq!(resumed.session.screen().anchor(), anchor);
     assert_eq!(checksum(&resumed.frame), page);
-    assert_eq!(resumed.session.tools().totals().turns, 5);
+    assert_eq!(resumed.session.tools().totals().turns, 4);
     assert_eq!(resumed.press(DOWN), Change::Turned);
     let next = resumed.session.screen().anchor();
     assert_ne!(next, anchor);

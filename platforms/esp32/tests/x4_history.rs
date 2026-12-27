@@ -96,6 +96,9 @@ fn x4_history_across_cold_boots() {
 
     let card = card::Card::new();
     fs::write(card.0.join("clock.epub"), card::EPUB).unwrap();
+    // At 25 px the second chapter spans two portrait pages.
+    fs::create_dir_all(card.0.join("Sinopia/sizes")).unwrap();
+    fs::write(card.0.join("Sinopia/sizes/9ad7e5a436520384.txt"), "25").unwrap();
     let run = |mode| {
         let output = process::Command::new(env::current_exe().unwrap())
             .args(["--exact", "x4_history_across_cold_boots", "--nocapture"])

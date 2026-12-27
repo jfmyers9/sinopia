@@ -7,7 +7,7 @@ use sinopia_core::touch::{
 // Centers of the two panels, and the first turn of The Tide Clock.
 const PROFILES: [(Device, u16, u16, &str); 2] = [
     (Device::X4Pro, 240, 400, "2:1:0"),
-    (Device::Waveshare, 400, 240, "2:0:519"),
+    (Device::Waveshare, 400, 240, "2:1:0"),
 ];
 
 #[test]
@@ -22,10 +22,9 @@ fn held_word_lookup_and_dismissal_preserve_progress_and_turns() {
             panel.frames
         };
 
-        // Reach "The Green Buoy" through real turns, including a FAT
-        // backup of the previous page on the shorter landscape display.
-        let count = if device == Device::X4Pro { 1 } else { 2 };
-        let pages = replay(&vec![Touch(Swipe(Left)); count]);
+        // Return to "The Green Buoy" with a prior FAT backup on both panels.
+        let count = 3;
+        let pages = replay(&[Touch(Swipe(Left)), Touch(Swipe(Left)), Touch(Swipe(Right))]);
         let page = *pages.last().unwrap();
         assert_eq!(fs::read_to_string(&position).unwrap(), "2:1:0");
         assert_eq!(turns(&state), count as u64);

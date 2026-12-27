@@ -129,7 +129,7 @@ test('on-demand EPUB chapters match global desktop exports in both directions', 
   assert.equal(book.title, 'The Tide Clock');
   assert.equal(book.author, 'Sinopia');
   assert.deepEqual(book.chapters, ['The Harbour Bell', 'The Green Buoy', 'The Other Key']);
-  const reader = book.layout(480, 800, 24, 30, 6);
+  const reader = book.layout(480, 800, 25, 31, 6);
   const pages = [];
   let text = '';
   for (let i = 0; i < book.chapters.length; i++) {
@@ -139,7 +139,7 @@ test('on-demand EPUB chapters match global desktop exports in both directions', 
     for (let page = 1; page <= count; page++) {
       const pgm = execFileSync('cargo', [
         'run', '--quiet', '--locked', '-p', 'sinopia', '--no-default-features',
-        '--', path, '--page', String(pages.length + 1), '--output', '-',
+        '--', path, '--font-size', '25', '--page', String(pages.length + 1), '--output', '-',
       ]);
       assert.equal(reader.page, page);
       assert.equal(reader.start, Buffer.byteLength(chapter));
@@ -159,7 +159,7 @@ test('on-demand EPUB chapters match global desktop exports in both directions', 
   }
   assert.ok(reader.first);
   assert.ok(!reader.turn(false));
-  const larger = book.layout(480, 800, 32, 40, 8, 1);
+  const larger = book.layout(480, 800, 36, 45, 9, 1);
   assert.equal(larger.chapter, 1);
   assert.equal(larger.start, 0);
   reader.go_to_chapter(1);
@@ -249,12 +249,12 @@ test('local Web Storage resumes each format by content and survives reflow', () 
 });
 
 test('WASM exports only visible EPUB anchors as exact device record bytes', () => {
-  const text = new Reader('Plain text', 480, 800, 24, 30, 6, 0);
+  const text = new Reader('Plain text', 480, 800, 25, 31, 6, 0);
   assert.equal(text.export_position(0), undefined);
   text.free();
 
   const book = new EpubBook(readFileSync('examples/the-tide-clock.epub'));
-  const reader = book.layout(480, 800, 24, 30, 6, 1);
+  const reader = book.layout(480, 800, 25, 31, 6, 1);
   assert.equal(reader.book_id, '9ad7e5a436520384');
   const before = reader.content;
   const byte = Buffer.byteLength(before.slice(0, before.indexOf('“')));
@@ -610,9 +610,9 @@ test('shared page turn trace', () => {
 
 // In OPS/text/part 2.xhtml, join the heading and paragraphs with blank
 // lines. Count UTF-8 bytes, including the curly quotes before this phrase.
-function checkSwiftsAnchor(reader, expected) {
+function checkStreetAnchor(reader, expected) {
   assert.equal(reader.chapter, 1);
-  const offset = Buffer.from(reader.content).indexOf('which the swifts came in each April.');
+  const offset = Buffer.from(reader.content).indexOf('seventy feet above the street.');
   assert.notEqual(offset, -1);
   assert.equal(reader.start + offset, expected);
 }
@@ -620,7 +620,7 @@ function checkSwiftsAnchor(reader, expected) {
 test('portrait EPUB saves fixed source locations and resumes silently after reflow', () => {
   const bytes = readFileSync('examples/the-tide-clock.epub');
   const book = new EpubBook(bytes);
-  const reader = book.layout(480, 800, 24, 30, 6, 0, 'serif');
+  const reader = book.layout(480, 800, 25, 31, 6, 0, 'serif');
   const key = 'sinopia:progress:9ad7e5a436520384';
   const writes = [];
   const storage = {
@@ -640,42 +640,42 @@ test('portrait EPUB saves fixed source locations and resumes silently after refl
   assert.deepEqual(writes, ['2:1:0']);
   assert.equal(reader.index_more(1), 2);
   assert.ok(reader.go_to_page(2));
-  assert.equal(reader.start, 628);
-  checkSwiftsAnchor(reader, 628);
+  assert.equal(reader.start, 774);
+  checkStreetAnchor(reader, 774);
   assert.deepEqual(effects(reader), ['Jump', true, true]);
   reader.save_progress(storage);
-  assert.deepEqual(writes, ['2:1:0', '2:1:628']);
+  assert.deepEqual(writes, ['2:1:0', '2:1:774']);
   assert.equal(reader.go_to_page(2), false);
   assert.deepEqual(effects(reader), none);
   reader.free();
 
-  const larger = book.layout(480, 800, 26, 30, 6, 1, 'serif');
-  assert.equal(larger.restore_anchor(628), undefined);
+  const larger = book.layout(480, 800, 27, 33, 6, 1, 'serif');
+  assert.equal(larger.restore_anchor(774), undefined);
   assert.equal(larger.index_more(0), undefined);
-  assert.equal(larger.page_at(628), undefined);
+  assert.equal(larger.page_at(774), undefined);
   assert.equal(larger.index_more(1), 2);
-  assert.equal(larger.restore_anchor(628), true);
+  assert.equal(larger.restore_anchor(774), true);
   assert.deepEqual(effects(larger), none);
   larger.reflowed();
   assert.deepEqual(effects(larger), ['Reflow', true, false]);
-  assert.equal(larger.start, 504);
-  checkSwiftsAnchor(larger, 628);
+  assert.equal(larger.start, 650);
+  checkStreetAnchor(larger, 774);
   // Negative control: a valid byte on the very same page is still wrong.
-  assert.ok(larger.valid_start(629));
-  assert.throws(() => checkSwiftsAnchor(larger, 629),
-    { code: 'ERR_ASSERTION', actual: 628, expected: 629 });
+  assert.ok(larger.valid_start(775));
+  assert.throws(() => checkStreetAnchor(larger, 775),
+    { code: 'ERR_ASSERTION', actual: 774, expected: 775 });
   larger.free();
   book.free();
 
   const reopened = new EpubBook(bytes);
   const [chapter, anchor] = reopened.saved_position(storage);
-  assert.deepEqual([chapter, anchor], [1, 628]);
-  const resumed = reopened.layout(480, 800, 26, 30, 6, chapter, 'serif');
+  assert.deepEqual([chapter, anchor], [1, 774]);
+  const resumed = reopened.layout(480, 800, 27, 33, 6, chapter, 'serif');
   resumed.index_more(1);
   assert.ok(resumed.restore_anchor(anchor));
-  checkSwiftsAnchor(resumed, anchor);
+  checkStreetAnchor(resumed, anchor);
   assert.deepEqual(effects(resumed), none);
-  assert.deepEqual(writes, ['2:1:0', '2:1:628']);
+  assert.deepEqual(writes, ['2:1:0', '2:1:774']);
   assert.equal(resumed.restore_anchor(999999), false);
   assert.deepEqual(effects(resumed), none);
   assert.ok(resumed.go_to_chapter(2));
@@ -878,9 +878,9 @@ test('WASM word hit testing follows the rendered EPUB layout and text heading in
   const serif = book.layout(480, 800, 24, 30, 6);
   const sans = book.layout(480, 800, 30, 48, 7, 0, 'sans');
   assert.equal(serif.word_at(130, 55), 'Harbour');
-  assert.equal(serif.word_at(270, 115), 'morning');
-  assert.equal(sans.word_at(270, 115), undefined);
-  assert.equal(sans.word_at(270, 145), 'on');
+  assert.equal(serif.word_at(270, 82), 'morning');
+  assert.equal(sans.word_at(270, 98), undefined);
+  assert.equal(sans.word_at(270, 115), 'on');
   assert.equal(sans.event, undefined);
   const plain = new Reader('A café on the shore', 480, 800, 24, 30, 6, 40);
   assert.equal(plain.word_at(80, 45), undefined);

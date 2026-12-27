@@ -1381,7 +1381,7 @@ mod tests {
         fs::create_dir(dir.join("previous")).unwrap();
         fs::write(&old, "1:1:0").unwrap();
         let saved = {
-            let mut first = open(24);
+            let mut first = open(25);
             assert_eq!(first.content().chapter_title(), Some("The Green Buoy"));
             assert_eq!(first.command(Command::Left, &frame), Change::Turned);
             assert_eq!(first.content().page_number(), Some(1));
@@ -1405,7 +1405,7 @@ mod tests {
             assert_eq!(next.screen.reader().chapter_index(), Some(1));
             assert!(next.screen.reader().page_range().contains(&saved));
         }
-        assert_eq!(open(24).content().page_number(), Some(2));
+        assert_eq!(open(25).content().page_number(), Some(2));
         let before = next.screen.reader().page_range();
         assert_eq!(next.command(Command::Right, &frame), Change::Turned);
         assert_eq!(next.command(Command::Left, &frame), Change::Turned);

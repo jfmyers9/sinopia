@@ -2,7 +2,7 @@ import { seekPassage } from './position.mjs';
 
 // The native dialog keeps long notes scrollable and traps focus. Its only
 // input from a publication is text, never markup, attributes or URLs.
-export function createNotes({ get, current, layout, apply }) {
+export function createNotes({ get, current, layout, paragraphGap, apply }) {
   const dialog = get('tools');
   const title = get('tool-title');
   const body = get('note-text');
@@ -25,7 +25,13 @@ export function createNotes({ get, current, layout, apply }) {
   function paint() {
     title.textContent = panel.truncated ? panel.title + ' · Excerpt' : panel.title;
     title.tabIndex = -1;
-    body.textContent = panel.text;
+    const parts = panel.text ? panel.text.split(/\n{2,}|\u2029/u) : [];
+    body.replaceChildren(...parts.map(text => {
+      const span = document.createElement('span');
+      span.textContent = text;
+      return span;
+    }));
+    body.style.setProperty('--note-gap', paragraphGap() + 'px');
     body.style.setProperty('--note-size', Math.max(16, Number(get('size').value) - 2) + 'px');
     links.replaceChildren();
     panel.items.forEach((label, index) => {

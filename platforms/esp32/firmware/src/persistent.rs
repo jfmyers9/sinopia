@@ -182,15 +182,15 @@ fn exercise(app: &mut App<'_>, root: &Path, fresh: bool) -> Result<u32> {
         );
         let next = press((true, false, true), 10, false)?;
         let middle = press((true, false, true), 90, false)?;
-        // Open the second EPUB, turn by key and touch, then enlarge type.
+        // Open the second EPUB, enlarge type, then turn by key and touch.
         for event in [
+            next,
+            middle,
+            middle,
             next,
             middle,
             next,
             Event::Touch(Gesture::Tap(450, 300)),
-            middle,
-            next,
-            middle,
         ] {
             app.step(&mut panel, event, labels)?;
         }
@@ -225,13 +225,13 @@ fn exercise(app: &mut App<'_>, root: &Path, fresh: bool) -> Result<u32> {
     if session.path().is_none()
         || id.to_string() != "9ad7e5a436520384"
         || pos.chapter != Some(1)
-        || pos.byte_offset != 628
+        || pos.byte_offset != 774
         || size != 25
         || turns != 2
         || !(pos.byte_offset as usize)
             .checked_sub(reader.page_range().start)
             .and_then(|offset| reader.page_text().get(offset..))
-            .is_some_and(|text| text.starts_with("which the swifts"))
+            .is_some_and(|text| text.starts_with("seventy feet"))
     {
         return Err("unexpected card passage or history".into());
     }

@@ -262,15 +262,15 @@ fn marked_card_two_key_reading_restores_the_acknowledged_wire_image() {
     let next = (true, false, true);
     let prev = (false, true, true);
     let power = (true, true, false);
-    // Select B, turn twice, enlarge type, visit the shelf and suspend.
+    // Select B, enlarge type, turn twice, visit the shelf and suspend.
     for (pins, samples) in [
         (next, 8),
         (next, 90),
-        (next, 8),
-        (next, 8),
         (next, 90),
         (next, 8),
         (next, 90),
+        (next, 8),
+        (next, 8),
         (prev, 90),
         (prev, 90),
         (power, 8),
@@ -289,7 +289,7 @@ fn marked_card_two_key_reading_restores_the_acknowledged_wire_image() {
     }
     assert_eq!(app.session().screen().size(), 25);
     assert_eq!(app.session().tools().totals().turns, 2);
-    assert_eq!(panel_crc(app.frame()), 0x4cd460d0);
+    assert_eq!(panel_crc(app.frame()), 0x06d9bfc1);
     let visible = app.session().displayed().unwrap();
     let plane = |b: &Mock| {
         b.writes

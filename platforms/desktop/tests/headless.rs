@@ -286,7 +286,7 @@ fn chapter_limit_is_enforced_only_for_requested_chapters() {
     assert!(String::from_utf8_lossy(&too_large.stderr).contains("limits"));
     let third = export(&[path, "--chapter-limit", "900", "--chapter", "3"]);
     assert!(third.status.success());
-    assert!(third.stdout == export(&[path, "--page", "4"]).stdout);
+    assert!(third.stdout == export(&[path, "--page", "3"]).stdout);
 }
 
 #[test]

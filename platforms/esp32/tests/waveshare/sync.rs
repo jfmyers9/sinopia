@@ -27,12 +27,12 @@ fn offline_position_transfer_restores_the_exact_passage_without_a_turn() {
     assert_eq!(sim.press(Middle), Change::Reflow);
     let settings = sim.session.screen().settings();
     let first_page = checksum(&sim.frame);
-    for _ in 0..3 {
+    for _ in 0..2 {
         assert_eq!(sim.press(DOWN), Change::Turned);
     }
     let local = sim.session.screen().anchor();
     assert_eq!(local.chapter, Some(1));
-    assert_eq!(sim.session.tools().totals().turns, 3);
+    assert_eq!(sim.session.tools().totals().turns, 2);
     drop(sim);
 
     // Model only the host's local commit after review. The device is off
@@ -63,7 +63,7 @@ fn offline_position_transfer_restores_the_exact_passage_without_a_turn() {
     let offset = target.byte_offset as usize - reader.page_range().start;
     assert!(reader.page_text()[offset..].starts_with("sea went missing"));
     assert_eq!(checksum(&sim.frame), first_page);
-    assert_eq!(sim.session.tools().totals().turns, 3);
+    assert_eq!(sim.session.tools().totals().turns, 2);
     assert_eq!(fs::read(&history).unwrap(), saved_history);
     assert_eq!(
         fs::read_to_string(&position).unwrap(),
@@ -72,7 +72,7 @@ fn offline_position_transfer_restores_the_exact_passage_without_a_turn() {
     assert_eq!(fs::read_to_string(&backup).unwrap(), record::encode(local));
 
     assert_eq!(sim.press(DOWN), Change::Turned);
-    assert_eq!(sim.session.tools().totals().turns, 4);
+    assert_eq!(sim.session.tools().totals().turns, 3);
     let next = sim.session.screen().anchor();
     assert_ne!(next, target);
     assert_eq!(fs::read_to_string(&position).unwrap(), record::encode(next));

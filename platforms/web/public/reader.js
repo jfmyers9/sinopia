@@ -82,7 +82,7 @@ const sync = createSync({ ...passage, apply(next, byte) {
   passage.apply(next, byte);
 } });
 
-const notes = createNotes({ ...passage, apply(next, byte) {
+const notes = createNotes({ ...passage, paragraphGap: () => (typeSettings().paragraphGap ?? 0) / scale, apply(next, byte) {
   // Publish the jump exactly once, before presenting resets the candidate's
   // transient effects. A preview never enters this path.
   const save = next.should_save_position;

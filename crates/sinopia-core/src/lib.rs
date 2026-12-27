@@ -16,13 +16,14 @@ pub mod location;
 mod position;
 pub mod selection;
 /// Optional refinements to the base text style, in panel pixels. Unset
-/// margins inherit the style. All defaults preserve the original layout.
+/// margins inherit the style.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LayoutOptions {
     pub left: Option<u16>,
     pub right: Option<u16>,
     pub top: Option<u16>,
     pub bottom: Option<u16>,
+    /// Extra pixels between paragraphs, beyond normal line spacing.
     pub paragraph_gap: u16,
     pub indent: u16,
     pub bold: bool,

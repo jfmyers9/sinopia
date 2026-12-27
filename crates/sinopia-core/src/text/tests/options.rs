@@ -291,24 +291,30 @@ fn configure_and_repaint_keep_the_first_stream_window_bounded() {
 fn paragraph_spacing_keeps_hard_breaks_and_does_not_indent_a_continuation() {
     let file = epub_bytes("<p>Sun<br/>Moon</p><p>Clouds</p>");
     let panel = frame(280, 240);
-    let reader = TextReader::from_publication(
-        Rc::new(Publication::open(file.as_slice()).unwrap()),
-        0,
-        FONT,
-        &panel,
-        TextStyle::new(20),
-    )
-    .unwrap()
-    .with_layout(LayoutOptions {
-        right: None,
-        ..options()
-    })
-    .unwrap();
-    assert_eq!(reader.metrics.width, 238.);
-    assert_eq!(reader.page_text(), "Sun\nMoon\n\nClouds\n");
-    let [sun, moon, clouds] = reader.visible_lines().1 else {
-        panic!("expected three lines")
-    };
-    assert_eq!((sun.indent, moon.indent, clouds.indent), (26, 0, 26));
-    assert_eq!(clouds.top - moon.top, moon.top - sun.top + 8);
+    for paragraph_gap in [0, 1, 8] {
+        let reader = TextReader::from_publication(
+            Rc::new(Publication::open(file.as_slice()).unwrap()),
+            0,
+            FONT,
+            &panel,
+            TextStyle::new(20),
+        )
+        .unwrap()
+        .with_layout(LayoutOptions {
+            paragraph_gap,
+            right: None,
+            ..options()
+        })
+        .unwrap();
+        assert_eq!(reader.metrics.width, 238.);
+        assert_eq!(reader.page_text(), "Sun\nMoon\n\nClouds\n");
+        let [sun, moon, clouds] = reader.visible_lines().1 else {
+            panic!("expected three lines")
+        };
+        assert_eq!((sun.indent, moon.indent, clouds.indent), (26, 0, 26));
+        assert_eq!(
+            clouds.top - moon.top,
+            moon.top - sun.top + usize::from(paragraph_gap)
+        );
+    }
 }

@@ -22,9 +22,9 @@ use std::{
 
 const SAVED: ReadingPosition = ReadingPosition {
     chapter: Some(1),
-    byte_offset: 628,
+    byte_offset: 774,
 };
-const EXCERPT: &str = "which the swifts came in each April.";
+const EXCERPT: &str = "seventy feet above the street.";
 const TARGET: ReadingPosition = ReadingPosition {
     chapter: Some(0),
     byte_offset: 54,
@@ -106,14 +106,15 @@ fn save_second_book(root: &Path) {
             .unwrap();
     };
     assert_eq!(app.session().shelf().unwrap().books().len(), 2);
-    for button in [next, select, next, next] {
+    // At 25 px the second turn lands inside the second chapter.
+    for button in [next, select, select, next, select, next, next] {
         step(&mut app, button);
     }
     assert_eq!(app.session().displayed(), Some(SAVED));
     for button in [select, next, select] {
         step(&mut app, button);
     }
-    assert_eq!(app.session().screen().size(), 25);
+    assert_eq!(app.session().screen().size(), 26);
     assert_eq!(app.session().displayed(), Some(SAVED));
     step(&mut app, Button::HoldMiddle);
     assert!(app.session().library_open());
@@ -123,7 +124,7 @@ fn check_restart(root: &Path, id: BookId) {
     let app = boot(root);
     let session = app.session();
     assert_eq!(session.reader().book_id(), id);
-    assert_eq!(session.screen().size(), 25);
+    assert_eq!(session.screen().size(), 26);
     assert_eq!(session.displayed(), Some(SAVED));
     // The larger type moved the page boundary. Review must use the saved
     // passage inside the new page, even after a fresh boot.
@@ -145,7 +146,7 @@ fn snapshot(card: &Card, store: &FileProgressStore) -> (BookId, Local) {
         whole_book_fraction: location::fraction(&book, position).unwrap(),
         modified: 0, // The FAT position record carries no event time.
     };
-    assert_eq!(local.whole_book_fraction, 1242.0 / 1880.0);
+    assert_eq!(local.whole_book_fraction, 1388.0 / 1880.0);
     (id, local)
 }
 
@@ -160,7 +161,7 @@ fn confirm(
     assert_eq!(outgoing.evidence, Evidence::EpubDerived);
     assert_eq!(
         outgoing.pointer,
-        "/body[1]/DocFragment[3]/body[1]/p[6]/text()[1].165"
+        "/body[1]/DocFragment[3]/body[1]/p[6]/text()[1].311"
     );
     assert!(outgoing.text.starts_with(EXCERPT));
     let incoming = preview.incoming().unwrap();

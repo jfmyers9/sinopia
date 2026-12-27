@@ -47,11 +47,11 @@ impl Fixture {
             chapter,
             DEFAULT_FONT,
             &self.frame,
-            TextStyle::new(24),
+            TextStyle::new(25),
         )
         .unwrap();
         let mut view = ReadingView::new(
-            ReaderScreen::new(reader, DEFAULT_FONT, 24),
+            ReaderScreen::new(reader, DEFAULT_FONT, 25),
             Some(store),
             explicit,
             saved,
@@ -78,7 +78,7 @@ impl Fixture {
             view.screen.anchor(),
             ReadingPosition {
                 chapter: Some(1),
-                byte_offset: 628
+                byte_offset: 774
             }
         );
         assert_eq!(view.reader_tools().notice, Some(FAILED));

@@ -26,7 +26,7 @@ static FONT: &[u8] = sinopia_fonts::SERIF;
 
 /// CRC-32 of the packed desktop reference. Review the rendered page before
 /// updating it when changing fonts, sample content, or rasterization.
-pub const DESKTOP_CRC32: u32 = 0x040b_165d;
+pub const DESKTOP_CRC32: u32 = 0x1bdb_4c1b;
 
 pub fn render_sample(
     mut checkpoint: impl FnMut(&str),

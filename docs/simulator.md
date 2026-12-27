@@ -50,7 +50,9 @@ the footer while keeping the same lines on the page. To reverse the
 left and right edge taps, use **Home → Settings → Device & USB → Tap zones**.
 
 Try **Home → Settings → Reading defaults → Advanced layout**. Change
-paragraph spacing or an individual margin and apply. Open **Text & layout** in the book for an override, then
+**Para gap** and apply. At 0 px, paragraphs follow the normal line spacing.
+At 8 px, both the book and its footnotes add eight pixels between paragraphs.
+Open **Text & layout** in the book for an override, then
 **Use reading defaults** to reset it. To try a custom font, put a
 standalone TTF in the virtual card’s `Sinopia/Fonts/` and restart the simulator.
 

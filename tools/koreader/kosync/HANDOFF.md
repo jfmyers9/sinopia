@@ -637,8 +637,8 @@ test runtime allocations.
 
 Run `cargo test --locked --offline --test protocol seekable::x4` in this
 directory. The [X4 tests](tests/protocol/seekable/x4.rs) create the first
-save through the mounted app. After two turns and a size increase, the
-saved word “which” remains at chapter 1, byte 628 inside the reflowed page.
+save through the mounted app. After two turns at 25 px and a change to 26 px,
+the saved word “seventy” remains at chapter 1, byte 774 inside the reflowed page.
 Both service profiles use scripted replies and 512-byte maximum EPUB reads.
 
 The [recovery cases](tests/protocol/seekable/x4/recovery.rs) exercise the

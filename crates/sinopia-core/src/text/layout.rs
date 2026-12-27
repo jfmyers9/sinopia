@@ -67,7 +67,7 @@ impl Metrics<'_> {
         self.options.top.map_or(self.margin, usize::from)
     }
 
-    // Preserve old default indexes. Weight and justification affect ink only.
+    // Use the base key for default layout. Weight and justification affect ink only.
     pub(super) fn index_key(&self) -> u64 {
         let mut options = self.options;
         options.bold = false;

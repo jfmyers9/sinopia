@@ -25,7 +25,7 @@ disabled. It repacks the black and white PGM samples independently, then
 compares every byte with the native adapter output for both profiles.
 The default portrait frame
 has 800 rows of 60 bytes, most significant bit first, white set to 1.
-The pinned CRC-32 is `040b165d`. Review the image and rerun the comparison
+The pinned CRC-32 is `1bdb4c1b`. Review the image and rerun the comparison
 before changing `DESKTOP_CRC32` after an intentional rendering change.
 
 The host reference now shows *sea* in italics on the opening page.
@@ -192,13 +192,13 @@ The last step rejects acknowledgement after transfer.
 
 | Stage | Attempts | Chapter, byte | Portrait CRC | Panel CRC |
 | --- | ---: | --- | --- | --- |
-| Start | 1 | 0, 0 | `040b165d` | `a8d765b0` |
-| Swipe left | 2 | 1, 0 | `ac84b6ba` | `7349defa` |
-| Sleep | 2 | 1, 0 | `ac84b6ba` | `7349defa` |
-| Next asleep | 2 | 1, 0 | `ac84b6ba` | `7349defa` |
-| Wake | 3 | 1, 0 | `ac84b6ba` | `7349defa` |
-| Previous | 4 | 0, 0 | `040b165d` | `a8d765b0` |
-| Reject Next | 5 | 0, 0 | `ac84b6ba` | `7349defa` |
+| Start | 1 | 0, 0 | `1bdb4c1b` | `45fc47b3` |
+| Swipe left | 2 | 1, 0 | `5d3cee79` | `75f91185` |
+| Sleep | 2 | 1, 0 | `5d3cee79` | `75f91185` |
+| Next asleep | 2 | 1, 0 | `5d3cee79` | `75f91185` |
+| Wake | 3 | 1, 0 | `5d3cee79` | `75f91185` |
+| Previous | 4 | 0, 0 | `1bdb4c1b` | `45fc47b3` |
+| Reject Next | 5 | 0, 0 | `5d3cee79` | `75f91185` |
 
 The earlier release run, before publisher emphasis, used one 48,000-byte
 PSRAM frame. Peak heap deltas from the post-boot baseline were 14,728
@@ -236,13 +236,13 @@ The guard check corrupts the fixture marker and requires the entire FAT
 partition to remain unchanged. On a fresh boot, the inspection used by
 the board build finds two books without creating reader state. The shelf
 starts with zero sessions. Simulated key levels select the second book.
-The reader turns by key and tap, enlarges the type, visits the shelf,
+The reader enlarges the type, turns by key and tap, visits the shelf,
 suspends, wakes and suspends again. A fresh process opens the same
 volume without reformatting. Its first page must match the one saved.
 The last command independently repacks the desktop simulator's pixels
 and compares both boot records with the host. For *The Tide Clock* the
-saved chapter index is 1, byte 628, size 25, turns 2 and panel CRC
-`4cd460d0`.
+saved chapter index is 1, byte 774, size 25, turns 2 and panel CRC
+`06d9bfc1`.
 
 For this sample, peak increases from the post-boot baseline were 66,176
 bytes of internal heap and 126,640 bytes of PSRAM. The dedicated 48 KiB
@@ -430,7 +430,9 @@ The sample changes as you edit. Choose **Preview** for a full page.
 extends your usual tap zones to the bottom edge. Both modes keep the
 same line breaks and reserve room for the highlight controls. In Quiet page, tap the center to see the current chapter and percentage.
 **Advanced layout** sets each edge separately, paragraph spacing, first-line
-indent, heavier strokes and optional hyphenation. Automatic word breaks use a conservative
+indent, heavier strokes and optional hyphenation. At 0 px, paragraphs in
+the book and footnotes use ordinary line spacing. A positive gap adds that
+many pixels between paragraphs. Automatic word breaks use a conservative
 rule for lowercase ASCII words and can miss language-specific breaks.
 **Text & layout** in a book changes only that book. **Apply** keeps
 the passage. **Use reading defaults** clears the override, including
@@ -1044,13 +1046,13 @@ five seconds after refresh. A full serial dump adds time before each update.
 | --- | --- | --- |
 | Resolution | `8e7eed4b` | Complete perimeter, black-to-white ramp, vertical lines, horizontal lines and checkerboards at 1, 2, 4 and 8 px |
 | Cover | `d4817a03` | Upright artwork and legible wordmark without mirroring |
-| Page | `5ccc95f2` | “The Harbour Bell” at upper left, dark text on white, no residual pattern or clipping |
+| Page | `7bd33bc4` | “The Harbour Bell” at upper left, dark text on white, no residual pattern or clipping |
 
 `DISPLAY` records separate rendering and presentation times. Presentation
 includes power, reset, both plane writes, the waveform and shutdown. A
 missing BUSY assertion within 100 ms or a high signal lasting 10 seconds
 fails the run. Check the rail, wiring and board version before retrying.
-The startup capture ends with `SINOPIA PASS crc32=5ccc95f2`, then button
+The startup capture ends with `SINOPIA PASS crc32=7bd33bc4`, then button
 navigation begins. Later turns print checksums only. Check a raw
 single-boot dump from the repository root with
 `python3 platforms/esp32/verify.py --log waveshare-uart.log`.

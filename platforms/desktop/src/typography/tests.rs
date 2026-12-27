@@ -69,12 +69,18 @@ fn aa_survives_restart_reordered_fonts_cache_loss_and_a_missing_font() {
         let custom = fonts.join("Reader Serif.TTF");
         fs::write(&custom, DEFAULT_FONT).unwrap();
         let style = TextStyle {
-            font_size: 25,
-            margin: 29,
+            font_size: 26,
+            margin: 30,
             line_gap: 7,
         };
         let anchor = {
-            let typography = fixture.load(&frame, Overrides::default());
+            let typography = fixture.load(
+                &frame,
+                Overrides {
+                    size: Some(25),
+                    ..Default::default()
+                },
+            );
             assert_eq!(typography.font_count(), 3);
             assert_eq!(typography.font_name(2), "Reader Serif");
             let mut screen = fixture.epub(&typography, &frame);

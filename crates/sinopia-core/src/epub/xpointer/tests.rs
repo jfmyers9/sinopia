@@ -185,7 +185,7 @@ fn real_turns_across_chapters_keep_their_source() {
     for (width, height) in [(480, 800), (800, 480)] {
         let frame = Frame::new(width, height, 384000).unwrap();
         let mut reader =
-            TextReader::from_publication(book.clone(), 0, FONT, &frame, TextStyle::new(24))
+            TextReader::from_publication(book.clone(), 0, FONT, &frame, TextStyle::new(30))
                 .unwrap();
         let mut pages = 0;
         loop {

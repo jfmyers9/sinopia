@@ -55,7 +55,9 @@ test('X4 Pro and Web match through tap, swipe, reflow and an interior-anchor res
   };
   const book = new EpubBook(bytes);
   t.after(() => book.free());
-  const reader = book.layout(480, 800, 24, 30, 6, 0, 'serif');
+  // At 25 px the second chapter has an interior page boundary.
+  replay('prepare', 'select down select');
+  const reader = book.layout(480, 800, 25, 31, 6, 0, 'serif');
   t.after(() => reader.free());
   const frames = replay('read',
     'tap:468,400 swipe:left tap:240,400 tap:336,304 tap:336,304 tap:240,496');
@@ -71,8 +73,8 @@ test('X4 Pro and Web match through tap, swipe, reflow and an interior-anchor res
     reader.save_progress(storage);
   }
   turn([468, 400, 468, 400, 468, 400], frames[1], 0);
-  turn([400, 400, 80, 400, 80, 400], frames[2], 628);
-  assert.equal(saved, '2:1:628');
+  turn([400, 400, 80, 400, 80, 400], frames[2], 774);
+  assert.equal(saved, '2:1:774');
   assert.equal(readFileSync(position, 'utf8'), saved);
 
   // The X4 Pro size control grows the default margin with the type size.
@@ -85,18 +87,18 @@ test('X4 Pro and Web match through tap, swipe, reflow and an interior-anchor res
     assert.equal(page.event, undefined);
     assert.equal(page.should_save_position, false);
     assert.equal(page.start, start);
-    assert.ok(page.position_excerpt(anchor).startsWith('which the swifts came in each April.'));
+    assert.ok(page.position_excerpt(anchor).startsWith('seventy feet above the street.'));
     assert.equal(Buffer.from(page.export_position(anchor)).toString(), saved);
     comparePage(frame, page);
   }
-  restore(book, 26, 32, frames.at(-1), 463);
+  restore(book, 27, 33, frames.at(-1), 650);
 
-  // Reopen both books from their own saves. Shrinking back puts bytes 463
-  // and 628 on different pages, exposing a restore that snapped to page start.
+  // Reopen both books from their own saves. Shrinking back puts bytes 650
+  // and 774 on different pages, exposing a restore that snapped to page start.
   const restart = replay('restart', 'tap:240,400 tap:144,304 tap:144,304 tap:240,496');
   const reopened = new EpubBook(bytes);
   t.after(() => reopened.free());
-  restore(reopened, 26, 32, restart[0], 463);
-  restore(reopened, 24, 30, restart.at(-1), 628);
+  restore(reopened, 27, 33, restart[0], 650);
+  restore(reopened, 25, 31, restart.at(-1), 774);
   assert.equal(readFileSync(position, 'utf8'), saved);
 });

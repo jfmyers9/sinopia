@@ -140,9 +140,7 @@ fn dictionary_chooser_uses_the_second_sd_set_and_returns_to_the_selected_word() 
         [("green", "Second colour"), ("the", "Second article")],
     );
     let mut sim = Simulator::boot(&card);
-    for _ in 0..2 {
-        assert_eq!(sim.press(DOWN), Change::Turned);
-    }
+    assert_eq!(sim.press(DOWN), Change::Turned);
     let choose_second = |sim: &mut Simulator<'_>| {
         assert!(!sim.session.tools().loading());
         let chooser = checksum(&sim.frame);
@@ -202,9 +200,7 @@ fn dictionary_matches_unicode_case_and_curly_apostrophe_in_an_sd_epub() {
     let possessive = words.lookup("reader's").unwrap().unwrap();
     drop(words);
     let mut sim = Simulator::boot(&card);
-    for _ in 0..2 {
-        assert_eq!(sim.press(DOWN), Change::Turned);
-    }
+    assert_eq!(sim.press(DOWN), Change::Turned);
     visit(&mut sim, &state, |sim| {
         assert_eq!(sim.press(Middle), Change::Redraw);
         assert!(sim.session.tools().loading());

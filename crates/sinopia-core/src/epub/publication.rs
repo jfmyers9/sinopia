@@ -586,7 +586,7 @@ mod tests {
             assert!(!trace.borrow().contains(&range(n)));
         }
         trace.borrow_mut().clear();
-        let frame = Frame::new(480, 800, 384000).unwrap();
+        let frame = Frame::new(480, 550, 384000).unwrap();
         let mut reader =
             TextReader::from_publication(book.clone(), 1, FONT, &frame, TextStyle::new(24))
                 .unwrap();

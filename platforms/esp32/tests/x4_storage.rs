@@ -71,6 +71,9 @@ fn slots(card: &Card) -> [Option<Vec<u8>>; 3] {
 fn interrupted_publication_restores_only_the_last_committed_portrait_page() {
     let (card, mut frame) = fixture();
     let mut panel = Panel::default();
+    // At 25 px the second chapter spans two portrait pages.
+    fs::create_dir_all(card.0.join("Sinopia/sizes")).unwrap();
+    fs::write(card.0.join("Sinopia/sizes/9ad7e5a436520384.txt"), "25").unwrap();
     let save = card.0.join(SAVE);
     let backup = save.with_extension("bak");
     let staged = save.with_extension("new");
@@ -89,7 +92,7 @@ fn interrupted_publication_restores_only_the_last_committed_portrait_page() {
         Change::Turned
     );
     let current = (session.screen().anchor(), panel.0);
-    assert!(session.reader().page_text().starts_with("which the swifts"));
+    assert!(session.reader().page_text().starts_with("seventy feet"));
     assert_eq!(
         fs::read_to_string(&save).unwrap(),
         record::encode(current.0)

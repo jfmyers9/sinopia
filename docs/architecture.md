@@ -370,7 +370,11 @@ caches while preserving the reading identity and normalized text.
 
 Opening a book lays out only the first page. `page_range()` returns its
 half-open byte range in the plain text or the current normalized EPUB
-chapter, including consumed separators.
+chapter, including consumed separators. EPUB paragraphs and footnote
+previews consume the normalized double newline as one break, then add the
+active paragraph gap in panel pixels. At zero the next paragraph starts
+one normal line below the previous one. A single line break inside a
+paragraph never adds the gap. Reflow preserves the source byte offsets.
 A forward turn extends the index on demand. Plain text and eager EPUB
 layouts retain one end offset per indexed page. Streamed EPUB layouts
 use a sparse index. Hosts can call `try_index_more` to look ahead without

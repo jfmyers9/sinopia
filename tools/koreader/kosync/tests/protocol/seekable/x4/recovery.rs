@@ -97,7 +97,7 @@ fn recovered_save_and_turn_during_confirmation() {
             .unwrap();
         confirm(&preview, &recovered, id, &store);
         assert!(!primary.try_exists().unwrap());
-        assert_eq!(fs::read(&backup).unwrap(), b"2:1:628");
+        assert_eq!(fs::read(&backup).unwrap(), b"2:1:774");
         assert_eq!(fs::read(&staged).unwrap(), b"2:2:0");
         let undo = preview
             .apply_remote_at(&recovered, id, &card, limits(), || false, &mut store)
@@ -105,7 +105,7 @@ fn recovered_save_and_turn_during_confirmation() {
             .unwrap();
         assert_eq!(fake.methods(), ["GET", "GET"]);
         assert!(!staged.try_exists().unwrap());
-        assert_eq!(fs::read(&backup).unwrap(), b"2:1:628");
+        assert_eq!(fs::read(&backup).unwrap(), b"2:1:774");
         assert_eq!(boot(root).session().displayed(), Some(TARGET));
         undo.undo_at(TARGET, &card, limits(), || false, &mut store)
             .unwrap();
@@ -143,11 +143,11 @@ fn recovered_save_and_turn_during_confirmation() {
             Err(RestoreError::Review(Error::Changed))
         ));
         assert_eq!(fs::read(&primary).unwrap(), b"2:2:0");
-        assert_eq!(fs::read(&backup).unwrap(), b"2:1:628");
+        assert_eq!(fs::read(&backup).unwrap(), b"2:1:774");
         assert!(!staged.try_exists().unwrap());
         let app = boot(root);
         assert_eq!(app.session().reader().book_id(), id);
-        assert_eq!(app.session().screen().size(), 25);
+        assert_eq!(app.session().screen().size(), 26);
         assert_eq!(app.session().displayed(), store.load(id).unwrap());
         assert!(
             app.session()
@@ -200,7 +200,7 @@ fn staged_match_without_a_committed_save_cannot_authorize_restore() {
         );
         drop(app);
         assert!(!primary.try_exists().unwrap());
-        assert_eq!(fs::read(&staged).unwrap(), b"2:1:628");
+        assert_eq!(fs::read(&staged).unwrap(), b"2:1:774");
         assert_eq!(fs::read(&backup).unwrap(), b"2:1:");
         assert_eq!(outside_state(root), before);
     }
@@ -266,7 +266,7 @@ fn bookorbit_restore_survives_hidden_sleep_and_rejected_turn() {
         let app = boot(root);
         let session = app.session();
         assert_eq!(session.reader().book_id(), id);
-        assert_eq!(session.screen().size(), 25);
+        assert_eq!(session.screen().size(), 26);
         assert!(!session.screen().menu_open());
         assert_eq!(session.displayed(), Some(anchor));
         let reader = session.reader();
@@ -289,7 +289,7 @@ fn bookorbit_restore_survives_hidden_sleep_and_rejected_turn() {
         app.step(&mut Panel, event, &SHELF_LABELS).unwrap();
     }
     assert!(app.sleeping());
-    assert_eq!(app.session().screen().menu_size(), Some(26));
+    assert_eq!(app.session().screen().menu_size(), Some(27));
     assert_eq!(app.session().tools().totals(), hidden);
     assert_eq!(app.session().displayed(), Some(TARGET));
     drop(app);

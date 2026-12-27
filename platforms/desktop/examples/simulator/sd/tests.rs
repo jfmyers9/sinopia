@@ -100,11 +100,10 @@ fn x4_sleep_blocks_turns_and_repaints_the_retained_menu_before_accepting_input()
 
 #[test]
 fn turn_reflow_and_restart() {
-    // At 24 px the portrait turn opens "The Green Buoy". In landscape
-    // the next page starts at "been, a narrow road" in the opening chapter.
+    // At 24 px both orientations open "The Green Buoy" on the first turn.
     for (device, expected, opening) in [
-        (Device::X4Pro, "2:1:0", 0x040b_165d),
-        (Device::Waveshare, "2:0:519", 0x5ccc_95f2),
+        (Device::X4Pro, "2:1:0", 0x1bdb_4c1b),
+        (Device::Waveshare, "2:1:0", 0x7bd3_3bc4),
     ] {
         let root = card();
         let state = root.path().join("Sinopia");

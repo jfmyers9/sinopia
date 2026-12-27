@@ -14,10 +14,10 @@ SIM = TARGET / "examples/simulator"
 BOOK = ROOT / "examples/the-tide-clock.epub"
 ID = "9ad7e5a436520384"
 # Hand-checked positions in the sample's XHTML, independent of the Rust pager.
-# The landscape first turn is within a paragraph. The others cross a chapter.
+# All four profiles reach the next chapter on the first turn.
 PROFILES = {
     "x4-pro": (480, 800, 24, 1, 0, "The Green Buoy"),
-    "waveshare": (800, 480, 24, 0, 519, "been, a narrow road"),
+    "waveshare": (800, 480, 24, 1, 0, "The Green Buoy"),
     "pw5": (1236, 1648, 42, 1, 0, "The Green Buoy"),
     "pw6": (1264, 1680, 44, 1, 0, "The Green Buoy"),
 }

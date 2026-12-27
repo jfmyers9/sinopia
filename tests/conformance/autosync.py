@@ -16,20 +16,18 @@ START = "2:1:58"
 INCOMING = "/body/DocFragment[3]/body/p[1]/text().36"
 REVISION = dict(document=DIGEST, progress=REMOTE, percentage=54 / 1880, timestamp=300)
 
-# Hand-checked against the XHTML. The two SD panels turn within chapter 1.
-# Both Paperwhites cross to chapter 2. Accept explicit and compact DOM paths.
+# Hand-checked against the XHTML. Only Waveshare turns within chapter 1.
+# The portrait profiles cross to chapter 2. Accept explicit and compact DOM paths.
 HEADING = ("2:2:0", "The Other Key", 1419,
            "/body[1]/DocFragment[4]/body[1]/h1[1]/text()[1].0",
            "/body/DocFragment[4]/body/h1/text().0")
 TURN = {
     "pw5": HEADING,
     "pw6": HEADING,
-    "x4-pro": ("2:1:628", "which the swifts", 1242,
-               "/body[1]/DocFragment[3]/body[1]/p[6]/text()[1].165",
-               "/body/DocFragment[3]/body/p[6]/text().165"),
-    "waveshare": ("2:1:406", "“I see,”", 1030,
-                  "/body[1]/DocFragment[3]/body[1]/p[5]/text()[1].0",
-                  "/body/DocFragment[3]/body/p[5]/text().0"),
+    "x4-pro": HEADING,
+    "waveshare": ("2:1:686", "lock for which", 1300,
+                  "/body[1]/DocFragment[3]/body[1]/p[6]/text()[1].223",
+                  "/body/DocFragment[3]/body/p[6]/text().223"),
 }
 SIGN_IN = "down " + setup.LOGIN + "back "
 READ = "down " * 3 + "select select select "

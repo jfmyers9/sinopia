@@ -477,10 +477,10 @@ fn x4_seekable_review_survives_sleep_and_a_rejected_turn() {
 
 #[test]
 fn sd_review_and_reopen() {
-    // After "need the other key", portrait reaches "which the swifts came
-    // in each April". Landscape and both Paperwhites reach "The Other Key".
-    exercise(Host::Sd(480, 800), at(1, 0), at(1, 628));
-    exercise(Host::Sd(800, 480), at(0, 519), at(2, 0));
+    // After "need the other key", portrait reaches "The Other Key".
+    // Landscape reaches "lock for which they had no key".
+    exercise(Host::Sd(480, 800), at(1, 0), at(2, 0));
+    exercise(Host::Sd(800, 480), at(1, 0), at(1, 686));
 }
 
 #[test]

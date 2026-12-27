@@ -83,11 +83,7 @@ fn pending(root: &Path, device: Device, closed: Rc<Cell<bool>>) -> Reading {
         close: Some(Box::new(move |cancel| {
             assert!(cancel.check().is_ok());
             assert!(!closed.replace(true));
-            let expected = if device == Device::Waveshare {
-                "2:0:519"
-            } else {
-                "2:1:0"
-            };
+            let expected = "2:1:0";
             assert_eq!(fs::read_to_string(save).unwrap(), expected, "{device:?}");
             Err("Remote progress changed.".into())
         })),
@@ -122,8 +118,7 @@ fn shelf_ends_sync_after_save_before_further_input_even_when_a_conflict_is_repor
             assert!(closed.get());
             assert_eq!(keys.next(), None);
             let expected = match device {
-                Device::X4Pro => "2:1:628",
-                Device::Waveshare => "2:1:0",
+                Device::Waveshare => "2:1:686",
                 _ => "2:2:0",
             };
             assert_eq!(

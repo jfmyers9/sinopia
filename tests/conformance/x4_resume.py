@@ -46,7 +46,7 @@ class Resume(unittest.TestCase):
         self.assertTrue(passage(PARAGRAPH).startswith("“I see,” he said. “We’ll need"))
         # At these sizes the word lies on whole-book page 3. One pixel
         # larger moves the entire paragraph to the start of page 4.
-        for device, size in (("x4-pro", 27), ("pw6", 65)):
+        for device, size in (("x4-pro", 31), ("pw6", 77)):
             with self.subTest(device=device), TemporaryDirectory() as directory:
                 self.exercise(Path(directory), device, size)
 

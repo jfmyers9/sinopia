@@ -471,7 +471,7 @@ fn resumes_renamed_book_after_waveshare_power_cycle() {
     let book = first.session.reader().book_id();
     assert!(first.session.reader().is_first());
     assert_eq!(first.session.screen().size(), 24);
-    for _ in 0..3 {
+    for _ in 0..2 {
         assert_eq!(first.press(DOWN), Change::Turned);
     }
     let anchor = first.session.screen().anchor();
@@ -488,7 +488,7 @@ fn resumes_renamed_book_after_waveshare_power_cycle() {
     assert_eq!(first.session.screen().anchor(), anchor);
     assert_ne!(first.session.reader().position(), anchor);
     // Independent desktop Mono1 export at 28 px, whole-book page 4.
-    assert_eq!(checksum(&first.frame), 0x3448_703c);
+    assert_eq!(checksum(&first.frame), 0x47fe_1c2b);
     let page = first.frame.pixels().to_vec();
 
     assert_eq!(first.press(HoldMiddle), Change::Opened);

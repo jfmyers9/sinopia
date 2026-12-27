@@ -587,7 +587,7 @@ fn progress_follows_the_book_across_reboots_and_renames() {
     );
     assert_eq!(display.updates, 0);
     assert!(!path.exists());
-    for _ in 0..3 {
+    for _ in 0..2 {
         assert_eq!(
             session.press(&mut frame, &mut display, DOWN).unwrap(),
             Change::Turned
@@ -595,13 +595,13 @@ fn progress_follows_the_book_across_reboots_and_renames() {
     }
     let saved = session.reader().position();
     assert_eq!(saved.chapter, Some(1));
-    assert_eq!(checksum(&frame), 0xa10f_631e);
+    assert_eq!(checksum(&frame), 0x799e_a2b8);
     drop(session);
     fs::rename(file, card.0.join("renamed.epub")).unwrap();
     let mut session = card.open(&frame);
     assert_eq!(session.reader().position(), saved);
     render_screen(session.screen(), &mut frame).unwrap();
-    assert_eq!(checksum(&frame), 0xa10f_631e);
+    assert_eq!(checksum(&frame), 0x799e_a2b8);
     display.fail = true;
     assert!(session.press(&mut frame, &mut display, DOWN).is_err());
     drop(session);
@@ -929,7 +929,7 @@ fn reflow_and_restart_keep_the_exact_anchor_until_the_next_turn() {
     let pixels = frame.pixels().as_ptr();
     let mut panel = Panel::default();
     let mut session = card.open(&frame);
-    for _ in 0..3 {
+    for _ in 0..2 {
         session.press(&mut frame, &mut panel, DOWN).unwrap();
     }
     let anchor = session.screen().anchor();
@@ -975,7 +975,7 @@ fn reflow_and_restart_keep_the_exact_anchor_until_the_next_turn() {
         session.press(&mut frame, &mut panel, Middle).unwrap(),
         Change::Reflow
     );
-    assert_eq!(panel.updates, 12);
+    assert_eq!(panel.updates, 11);
     assert_eq!(frame.pixels().as_ptr(), pixels);
     assert_eq!(fs::read(&path).unwrap(), saved);
     assert_eq!(fs::read(&backup).unwrap(), saved_backup);
@@ -984,7 +984,7 @@ fn reflow_and_restart_keep_the_exact_anchor_until_the_next_turn() {
     assert_ne!(session.reader().position(), anchor);
     let reflowed = checksum(&frame);
     // Desktop export of The Tide Clock at 28 px, whole-book page 4.
-    assert_eq!(reflowed, 0x3448_703c);
+    assert_eq!(reflowed, 0x47fe_1c2b);
     drop(session);
 
     let renamed = card.0.join("renamed.epub");

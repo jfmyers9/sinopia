@@ -238,6 +238,8 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
 #jump-forward { width: 100%; margin-bottom: 10px }
 #jump-forward, #notes-panel button { border: 1px solid var(--line) }
 #jump-back { color: var(--accent); min-width: 44px; min-height: 44px }
+#note-text > span { display: block }
+#note-text > span + span { margin-block-start: var(--note-gap) }
 #note-text { font: var(--note-size, 19px)/1.5 Georgia, serif; white-space: pre-line; margin-block: 0 16px }
 #notes-panel :empty { display: none }
 #note-links button { display: block; width: 100%; text-align: start; padding-block: 8px; margin-block: 6px; background: var(--paper) }

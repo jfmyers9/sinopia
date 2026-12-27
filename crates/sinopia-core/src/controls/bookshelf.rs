@@ -22,6 +22,13 @@ impl<'a> Labels<'a> {
         crate::text::line_len(&self.0.clone().into_scaled(size), text, width as f32)
     }
 
+    /// Fit a line of normalized EPUB text, consuming paragraph separators
+    /// just like the book. The caller adds its paragraph gap only when true.
+    #[cfg(feature = "references")]
+    pub fn fit_epub(&self, size: f32, text: &str, width: usize) -> (usize, bool) {
+        crate::text::epub_line_end(text, self.fit(size, text, width), false)
+    }
+
     /// Single line clipped to a horizontal range. Ellipsize only when needed.
     pub fn line(
         &self,

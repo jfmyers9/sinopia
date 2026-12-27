@@ -48,7 +48,7 @@ impl Display for RunPanel {
 #[test]
 fn consecutive_buttons_and_gestures_resume_before_the_rejected_turn() {
     use Cause::{Close, Open, Resume, Suspend, Turn};
-    let source = lighthouse_log(1_200);
+    let source = lighthouse_log(2_000);
     for profile in [PW5, PW6] {
         let dir = Directory::new();
         fs::write(dir.0.join("log.epub"), &source).unwrap();

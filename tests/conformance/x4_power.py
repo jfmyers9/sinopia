@@ -43,21 +43,21 @@ class Power(unittest.TestCase):
         with TemporaryDirectory() as directory:
             folder = Path(directory)
             card = folder / "card"
-            keys = ["right", "tap:450,300", "select", "down", "select"]
+            keys = ["select", "down", "select", "right", "tap:450,300"]
             frames = replay(card, "x4-pro", keys, frames=folder / "frames")
             saved = frames[-1].read_bytes()
             resumed, = replay(card, "x4-pro", [], frames=folder / "restart")
             self.assertTrue(saved == resumed.read_bytes())
             state = card / "Sinopia"
             self.assertEqual((state / "last.id").read_text(), ID)
-            self.assertEqual((state / f"{ID}.position").read_text(), "2:1:628")
+            self.assertEqual((state / f"{ID}.position").read_text(), "2:1:774")
             self.assertEqual((state / f"sizes/{ID}.txt").read_text(), "25")
             self.assertEqual((state / f"statistics/{ID}.txt").read_text().split()[3], "2")
             _, panel = checksums(saved)
             if PERSISTENT_LOG is not None:
                 lines = PERSISTENT_LOG.read_text().splitlines()
                 self.assertEqual([line for line in lines if line.startswith("PERSIST ")], [
-                    f"PERSIST boot={boot} id={ID} chapter=1 byte=628 size=25 turns=2 crc32={panel}"
+                    f"PERSIST boot={boot} id={ID} chapter=1 byte=774 size=25 turns=2 crc32={panel}"
                     for boot in (1, 2)
                 ])
                 self.assertIn(f"X4 persistence PASS across two QEMU boots, panel crc32={panel}", lines)
@@ -73,7 +73,7 @@ class Power(unittest.TestCase):
         else:
             log = UART.read_text()
             self.assertEqual([line for line in log.splitlines() if line.startswith("SINOPIA ")],
-                             ["SINOPIA esp32s3 psram_bytes=8388608", "SINOPIA PASS crc32=040b165d"])
+                             ["SINOPIA esp32s3 psram_bytes=8388608", "SINOPIA PASS crc32=1bdb4c1b"])
         rows = [dict(field.split("=", 1) for field in line.split()[1:])
                 for line in log.splitlines() if line.startswith("X4 ")]
         # The final rejected transfer attempted page two. Only the first
@@ -103,7 +103,7 @@ class Power(unittest.TestCase):
             self.assertNotEqual(first, second)
             self.assertTrue(second == woke and first == previous)
             pages = [checksums(first), checksums(second)]
-            self.assertEqual(pages[0][0], "040b165d")
+            self.assertEqual(pages[0][0], "1bdb4c1b")
             self.compare_trace(pages)
             resumed, = replay(card, "x4-pro", [], frames=folder / "restart")
             self.assertTrue(resumed.read_bytes() == first)

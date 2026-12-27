@@ -129,7 +129,7 @@ def boot(work, number):
         raise SystemExit(f"Unexpected initial shelf on boot {number}\n" + "\n".join(lines[-50:]))
     traces = [line for line in lines if line.startswith("PERSIST ")]
     expected = (f"PERSIST boot={number} id=9ad7e5a436520384 chapter=1 "
-                r"byte=628 size=25 turns=2 crc32=([a-f0-9]{8})")
+                r"byte=774 size=25 turns=2 crc32=([a-f0-9]{8})")
     match = re.fullmatch(expected, traces[0]) if len(traces) == 1 else None
     results = [line for line in lines if line.startswith("SINOPIA ")]
     if not match or results != [
@@ -162,7 +162,7 @@ def main():
         first = boot(work, 1)
         with (work / "flash.bin").open("rb") as flash:
             flash.seek(OFFSET)
-            if b"2:1:628" not in flash.read(SIZE):
+            if b"2:1:774" not in flash.read(SIZE):
                 raise SystemExit("Missing saved position in virtual FAT after boot 1")
         if boot(work, 2) != first:
             raise SystemExit("Restored panel pixels differ from the saved page")

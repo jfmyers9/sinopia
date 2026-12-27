@@ -149,7 +149,7 @@ fn delayed_approval_and_explicit_retry_preserve_the_reflowed_fat_passage() {
     let position = FileProgressStore::on_fat(&state).load(id).unwrap().unwrap();
     assert_eq!(position, SAVED);
     let mut file = File::open(root.join("Books/B.epub")).unwrap();
-    let exact = reply(DIGEST, 165);
+    let exact = reply(DIGEST, 311);
     let cancelled = || Err(Error::Transport(TransportError::Cancelled));
     for (wait, status, body, expected) in [
         (Wait::Cancel, 200, exact.as_str(), cancelled()),
@@ -173,19 +173,19 @@ fn delayed_approval_and_explicit_retry_preserve_the_reflowed_fat_passage() {
         (
             Wait::Approve,
             200,
-            &reply("other", 165),
+            &reply("other", 311),
             Err(Error::WrongDocument),
         ),
         (
             Wait::Approve,
             200,
-            &reply(DIGEST, 163),
+            &reply(DIGEST, 309),
             Ok(Comparison::Behind),
         ),
         (
             Wait::Approve,
             200,
-            &reply(DIGEST, 166),
+            &reply(DIGEST, 312),
             Ok(Comparison::Ahead),
         ),
         (Wait::Approve, 200, &exact, Ok(Comparison::Same)),
@@ -240,7 +240,7 @@ fn reply_for_book_before_approval_cannot_describe_a_changed_file() {
         original
     );
     for changed in [edited, damaged] {
-        for body in [reply(DIGEST, 165), "{}".to_owned()] {
+        for body in [reply(DIGEST, 311), "{}".to_owned()] {
             fs::write(&path, BOOK).unwrap();
             let mut file = File::open(&path).unwrap();
             let edit = || fs::write(&path, &changed).unwrap();

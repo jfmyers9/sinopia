@@ -242,15 +242,8 @@ fn buttons_walk_the_entire_epub_in_both_directions_without_refreshing_at_edges()
         waveshare::{Buttons, handle_command, render_screen},
     };
 
-    // Independent 800 × 480 desktop exports of the six pages of The Tide Clock.
-    let pages = [
-        0x5ccc_95f2,
-        0x4a40_6388,
-        0x2a73_5e3d,
-        0xa10f_631e,
-        0xd209_0b93,
-        0x2e4d_8516,
-    ];
+    // Independent 800 × 480 desktop exports of the four pages of The Tide Clock.
+    let pages = [0x7bd3_3bc4, 0xc857_8092, 0x799e_a2b8, 0x3101_f8b9];
     let mut frame = framebuffer().unwrap();
     let pixels = frame.pixels().as_ptr();
     let mut screen = sample_screen(&frame, |_| {}).unwrap();

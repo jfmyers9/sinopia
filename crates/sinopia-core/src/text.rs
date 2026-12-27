@@ -438,7 +438,8 @@ impl<'a> TextReader<'a> {
         if book.cache.is_some() {
             // Page breaks depend on the actual fonts, even at identical em sizes.
             let mut id = BookId(u64::from(crc32fast::hash(fonts.regular)));
-            id.feed(b"layout-v2");
+            // Zero-gap EPUB paragraphs no longer occupy a blank line.
+            id.feed(b"layout-v3");
             for extra in [fonts.italic, fonts.bold, fonts.bold_italic] {
                 match extra {
                     Some(bytes) => {
@@ -1773,18 +1774,14 @@ impl<'a> Metrics<'a> {
                 (line_len(font, &text[at..], width), false)
             };
             at += len;
-            // A nonzero explicit gap replaces the blank line encoded by
-            // the normalizer. Still consume both original separator bytes.
-            let custom = self.options.paragraph_gap != 0;
-            if epub
-                && ((custom && text[..at].ends_with('\n'))
-                    || (self.height.saturating_sub(top) as f32) < self.font.height())
-            {
-                while at < chapter_end && text.as_bytes()[at] == b'\n' {
-                    at += 1;
-                }
+            if epub {
+                // Never start a new page on a separator after the last
+                // fitting line, even if it wrapped just before the LF.
+                let bottom = (self.height.saturating_sub(top) as f32) < self.font.height();
+                (at, paragraph) = epub_line_end(text, at, bottom);
+            } else {
+                paragraph = breaks::paragraph(&text[..at], false);
             }
-            paragraph = breaks::paragraph(&text[..at], epub);
             if paragraph {
                 top += usize::from(self.options.paragraph_gap);
             }
@@ -1802,6 +1799,17 @@ impl<'a> Metrics<'a> {
             })
         })
     }
+}
+
+/// A normalized paragraph separator occupies source bytes, never its own
+/// line box. A single LF (e.g. br) advances one line without a paragraph gap.
+pub(crate) fn epub_line_end(text: &str, mut end: usize, bottom: bool) -> (usize, bool) {
+    if bottom || text[..end].ends_with('\n') {
+        while text.as_bytes().get(end) == Some(&b'\n') {
+            end += 1;
+        }
+    }
+    (end, breaks::paragraph(&text[..end], true))
 }
 
 impl View for TextReader<'_> {
@@ -2237,7 +2245,7 @@ Café, ÄÖÜ. To AV fi — 123";
         let gray = frame(480, 800);
         let mut mono = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
         let open = |frame: &Frame| {
-            TextReader::from_publication(book.clone(), 0, FONT, frame, TextStyle::new(24)).unwrap()
+            TextReader::from_publication(book.clone(), 0, FONT, frame, TextStyle::new(30)).unwrap()
         };
         let mut reference = open(&gray);
         let mut reader = open(&mono);
@@ -2458,8 +2466,8 @@ Café, ÄÖÜ. To AV fi — 123";
                 PixelFormat::Mono1 => 0,
             };
             assert_eq!(panel.gray_at(bar_x, bar_y), expected_gray, "{format:?}");
-            // No vertical rule on the blank line above the blockquote.
-            let before_y = usize::from(style.margin) + reader.visible[1].top + 4;
+            // No vertical rule in the gap above the blockquote.
+            let before_y = usize::from(style.margin) + quoted_line.top - 1;
             assert_eq!(panel.gray_at(bar_x, before_y), 255, "{format:?}");
 
             // Tapping the vertical bar must not hit text; tapping the indented word hits "Quoted".

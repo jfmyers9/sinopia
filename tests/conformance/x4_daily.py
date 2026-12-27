@@ -35,9 +35,47 @@ class Daily(unittest.TestCase):
         return [path.read_bytes() for path in replay(
             self.card, "x4-daily", keys, frames=self.root / name)]
 
+    def test_paragraph_gap_in_book_and_footnote(self):
+        # Identical ink makes the baseline deltas directly measurable. Only
+        # the second break is a paragraph break, the first is a single br.
+        sample = b"<p>Tide<br/>Tide</p><p>Tide</p>"
+        book = self.root / "spacing.epub"
+        with zipfile.ZipFile(BOOK.with_name("northern-reach.epub")) as src, zipfile.ZipFile(book, "w") as dst:
+            for entry in src.infolist():
+                data = src.read(entry)
+                if entry.filename.endswith("/coast.xhtml"):
+                    data = (data[:data.index(b"<h1")] + sample +
+                            b'<p><a epub:type="noteref" href="notes.xhtml#tide">Open note</a></p></body></html>')
+                elif entry.filename.endswith("/notes.xhtml"):
+                    data = data[:data.index(b"<p>")] + sample + data[data.index(b"</aside>"):]
+                dst.writestr(entry, data)
+
+        def spacing(frame, start):
+            pixels = frame.read_bytes().split(b"\n", 3)[3]
+            rows = [y for y in range(start, start + 120)
+                    if 0 in pixels[y * 480 + 25:y * 480 + 100]]
+            tops = [y for i, y in enumerate(rows) if not i or y > rows[i - 1] + 1]
+            a, b, c = tops[:3]
+            return b - a, c - b
+
+        for gap in (0, 8):
+            keys = [LIBRARY, OPEN]
+            if gap:
+                keys.extend([MENU, TYPE, tap(240, 608), *([tap(424, 384)] * gap),
+                             tap(354, 744), tap(354, 744)])
+            keys.extend([tap(60, 142 + gap * 2), tap(30, 30)])
+            folder = self.root / str(gap)
+            page, note, closed = replay(folder / "card", "x4-daily", keys, book=book,
+                                        frames=folder / "frames")[-3:]
+            self.assertEqual(page.read_bytes(), closed.read_bytes())
+            normal, paragraph = spacing(page, 30)
+            self.assertGreater(normal, 20)
+            self.assertEqual(paragraph, normal + gap)
+            self.assertEqual(spacing(note, 660), (normal, paragraph))
+
     def test_adaptive_notes_page_and_close_at_the_same_passage(self):
         sample = BOOK.with_name("northern-reach.epub")
-        marker = tap(190, 218)
+        marker = tap(190, 152)
 
         def note_frames(book, keys):
             return [path.read_bytes() for path in replay(
