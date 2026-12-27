@@ -283,10 +283,13 @@ fn late_references_remain_addressable_with_a_single_window_and_small_retained_bu
     let late = &window[1];
     assert_eq!(late.label, "late");
     let at = late.start + 1;
-    assert_eq!(book.page_links(0, at..at + 1, 1).unwrap(), [late.clone()]);
+    assert_eq!(
+        book.page_links(0, at..at + 1, 1).unwrap(),
+        core::slice::from_ref(late)
+    );
     let (base, count, visible) = book.reference_window(0, 0, at, 8).unwrap();
     assert_eq!((base, count), (9000, 9001));
-    assert_eq!(visible, [late.clone()]);
+    assert_eq!(visible, core::slice::from_ref(late));
     let preview = book.preview_reference(late, 128).unwrap();
     assert!(preview.footnote && preview.text.starts_with("Footnote"));
     assert_eq!(
