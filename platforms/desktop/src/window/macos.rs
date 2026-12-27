@@ -1,7 +1,8 @@
 //! AppKit presents controls and reports actions. The existing window view owns
 //! all navigation, service state, reading sessions and durable passage changes.
 use super::{
-    App, Change, Command, Input, ReaderAction, ReadingStatus, Shortcut, Viewport, WindowView,
+    App, Change, Command, Input, NoteEdit, ReaderAction, ReadingStatus, Shortcut, Viewport,
+    WindowView,
     appearance::{Preferences, Theme, Width},
 };
 use crate::library::sources::{Edit, Sources};
@@ -182,7 +183,7 @@ impl Mac {
                 "jump"
             }
         } else if tools.title == Some("Edit Note") {
-            "field-edit"
+            "note-edit"
         } else if tools.title.is_some() && view.search_focused() {
             "find"
         } else if library && view.library_title().is_some() && view.search_focused() {
@@ -455,6 +456,19 @@ impl App<'_> {
                 mac.native.error(message);
             }
             Change::Redraw
+        } else if searching
+            && self.view.reader_tools().title == Some("Edit Note")
+            && let Some(edit) = match action {
+                "copy" => Some(NoteEdit::Copy),
+                "cut" => Some(NoteEdit::Cut),
+                "selectquery" => Some(NoteEdit::SelectAll),
+                "undo" => Some(NoteEdit::Undo),
+                "redo" => Some(NoteEdit::Redo),
+                _ => None,
+            }
+        {
+            self.view
+                .shortcut(Shortcut::Reader(ReaderAction::EditNote(edit)), &self.frame)
         } else if action == "paste" {
             super::handle_key(
                 self.view,

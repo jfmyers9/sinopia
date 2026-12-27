@@ -265,8 +265,14 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
         if !self.session.accepts_input() || self.session.occluded() {
             return Change::None;
         }
+        if let Action::EditNote(edit) = action {
+            return self.note_edit(edit);
+        }
         if self.tools.note_open() {
-            return Change::None;
+            return match action {
+                Action::Drag(from, to) => self.note_drag(from, to, frame),
+                _ => Change::None,
+            };
         }
         if self.tools.open() {
             return match (self.tools.panel, action) {
@@ -378,7 +384,7 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
                         .unwrap_or("Highlight saved"),
                 );
             }
-            Action::Remove => return Change::None,
+            Action::Remove | Action::EditNote(_) => return Change::None,
         }
         self.tools.refresh(&mut self.screen);
         Change::Redraw
