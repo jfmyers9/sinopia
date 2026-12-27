@@ -197,7 +197,8 @@ type Opener<'a> =
 type FolderPicker<'a> = Rc<RefCell<dyn FnMut() -> Picked + 'a>>;
 type BookPicker<'a> = Box<dyn FnMut() -> Picked + 'a>;
 type StatsFactory<'a> = Box<dyn FnMut() -> Statistics + 'a>;
-type BoxedOpener<'a> = Box<dyn FnMut(&Path, &Frame, u16) -> Result<Opened<'a>> + 'a>;
+type BoxedOpener<'a> =
+    Box<dyn FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>> + 'a>;
 
 enum Mode<'a> {
     Welcome {
@@ -285,10 +286,10 @@ impl<'a> Launcher<'a> {
         path: Option<PathBuf>,
         book_id: Option<BookId>,
         settings: Option<PathBuf>,
-        mut open: F,
+        open: F,
     ) -> Self
     where
-        F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>> + 'a,
+        F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>> + 'a,
     {
         #[cfg(feature = "networking")]
         let services_config = SessionConfig::load(settings.clone());
@@ -303,9 +304,7 @@ impl<'a> Launcher<'a> {
                 book_id,
                 return_to_welcome: return_library.is_some(),
             },
-            open: Rc::new(RefCell::new(move |path: &Path, frame: &Frame, scale, _| {
-                open(path, frame, scale)
-            })),
+            open: Rc::new(RefCell::new(open)),
             scale_percent: 100,
             state: state::directory(),
             settings,
@@ -398,8 +397,9 @@ impl<'a> Launcher<'a> {
     fn make_browser(&mut self, dir: PathBuf) -> Box<Browser<'a, BoxedOpener<'a>>> {
         let open = Rc::clone(&self.open);
         let picker = Rc::clone(&self.pick_folder);
-        let opener: BoxedOpener<'a> =
-            Box::new(move |path, frame, scale| (open.borrow_mut())(path, frame, scale, None));
+        let opener: BoxedOpener<'a> = Box::new(move |path, frame, scale, expected| {
+            (open.borrow_mut())(path, frame, scale, expected)
+        });
         let mut browser =
             Browser::with_state(dir, self.state.clone(), (self.make_statistics)(), opener);
         #[cfg(feature = "networking")]

@@ -97,9 +97,9 @@ fn automatic_switching_is_opt_in_guarded_and_recovers_offline_turns() {
                     books,
                     None,
                     Statistics::new(None),
-                    |path: &Path, panel: &Frame, scale| {
-                        open.open_scaled(
-                            path,
+                    |path: &Path, panel: &Frame, scale, expected| {
+                        open.open_edition(
+                            (path, expected),
                             panel,
                             scale,
                             Some(FileProgressStore::new(&progress)),
@@ -309,9 +309,9 @@ fn late_checks_only_send_a_saved_turn_when_the_opening_agrees() {
                     typography: &types,
                     limits: EpubLimits::default(),
                 };
-                let open = |path: &Path, panel: &Frame, scale| {
-                    options.open_scaled(
-                        path,
+                let open = |path: &Path, panel: &Frame, scale, expected| {
+                    options.open_edition(
+                        (path, expected),
                         panel,
                         scale,
                         Some(FileProgressStore::new(&dir)),
@@ -319,7 +319,7 @@ fn late_checks_only_send_a_saved_turn_when_the_opening_agrees() {
                         Statistics::new(None),
                     )
                 };
-                let (id, view) = open(&epub, &frame, 100).unwrap();
+                let (id, view) = open(&epub, &frame, 100, None).unwrap();
                 let mut app = Launcher::single_book(
                     view,
                     Some(epub.clone()),
@@ -430,9 +430,9 @@ fn a_slow_upload_does_not_hide_or_drop_the_next_book_on_quit() {
                 books,
                 None,
                 Statistics::new(None),
-                |path: &Path, panel: &Frame, scale| {
-                    open.open_scaled(
-                        path,
+                |path: &Path, panel: &Frame, scale, expected| {
+                    open.open_edition(
+                        (path, expected),
                         panel,
                         scale,
                         Some(FileProgressStore::new(&progress)),

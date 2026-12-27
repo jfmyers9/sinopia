@@ -97,7 +97,7 @@ fn explicit_opens_take_precedence_even_if_the_open_fails() {
         Some(explicit.clone()),
         Some(explicit_id),
         Some(settings.clone()),
-        |_, _, _| panic!("a CLI book must never open the remembered document"),
+        |_, _, _, _| panic!("a CLI book must never open the remembered document"),
     );
     assert_eq!(cli.reopen_last(&frame), Change::None);
     assert_eq!(cli.current_book(), Some((explicit.as_path(), explicit_id)));

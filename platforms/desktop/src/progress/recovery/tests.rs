@@ -234,7 +234,7 @@ fn a_failed_finder_replacement_keeps_the_original_reader_recoverable() {
     let view = f.interrupt();
     let target = view.screen.anchor();
     let mut app =
-        crate::launcher::Launcher::single_book(Box::new(view), None, None, None, |_, _, _| {
+        crate::launcher::Launcher::single_book(Box::new(view), None, None, None, |_, _, _, _| {
             Err("bad file".into())
         });
     assert_eq!(

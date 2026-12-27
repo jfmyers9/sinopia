@@ -258,3 +258,35 @@ fn stale_first_location_does_not_hide_a_duplicate_or_its_full_quote() {
     app.command(Command::Select, &frame);
     assert!(app.reader.is_some());
 }
+
+#[test]
+fn notebook_jump_rechecks_copies_when_the_file_changes_after_search() {
+    let dir = LibraryDir::new();
+    let progress = dir.books().parent().unwrap().join("progress");
+    let paths = ["a.epub", "b.epub", "c.epub"].map(|name| dir.books().join(name));
+    for path in &paths {
+        fs::write(path, EPUB).unwrap();
+    }
+    let id = Publication::open(EPUB).unwrap().book_id();
+    let mark = highlight(Some(0), 8, 16);
+    Marks::load(&progress, id)
+        .unwrap()
+        .add(mark.clone())
+        .unwrap();
+    let mut app = dir.browser();
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    app.shortcut(Shortcut::Notebook, &frame);
+    settle(&mut app);
+    let (book, _) = app.notebook.as_ref().unwrap().row(0).unwrap();
+    assert_eq!(book.path.as_ref(), Some(&paths[0]));
+    fs::remove_file(&paths[0]).unwrap();
+    let replacement = include_bytes!("../../../../tests/fixtures/navigation.epub");
+    fs::write(&paths[1], replacement).unwrap();
+    app.command(Command::Select, &frame);
+    let (path, _, actual) = app.active_book.as_ref().unwrap();
+    assert_eq!((path, *actual), (&paths[2], id));
+    let store = FileProgressStore::new(progress);
+    assert_eq!(store.load(id).unwrap(), Some(mark.start));
+    let other = Publication::open(&replacement[..]).unwrap().book_id();
+    assert_eq!(store.load(other).unwrap(), None);
+}

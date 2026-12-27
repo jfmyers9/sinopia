@@ -51,7 +51,7 @@ pub type Opened<'a> = (BookId, Box<dyn WindowView + 'a>);
 // A notebook snapshot can outlive its preferred path. Only accept a
 // replacement from the same indexed edition, verified by the reader.
 fn open_copy<'a>(
-    open: &mut impl FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>,
+    open: &mut impl FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>,
     catalog: &Catalog,
     preferred: &Path,
     expected: BookId,
@@ -66,7 +66,7 @@ fn open_copy<'a>(
         .map(PathBuf::as_path)
         .filter(|path| *path != preferred);
     std::iter::once(preferred).chain(others).find_map(|path| {
-        let (actual, view) = open(path, frame, scale).ok()?;
+        let (actual, view) = open(path, frame, scale, Some(expected)).ok()?;
         (actual == expected).then(|| (path.to_owned(), view))
     })
 }
@@ -114,7 +114,7 @@ pub struct Browser<'a, F> {
     pick_folder: Box<dyn FnMut() -> Picked + 'a>,
 }
 
-impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
+impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Browser<'a, F> {
     pub fn new(root: PathBuf, open: F) -> Self {
         let mut browser = Self::with_state(root, state::directory(), Statistics::local(), open);
         browser.set_settings(typography::settings_dir());
@@ -364,7 +364,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
 
     #[cfg(feature = "networking")]
     fn open_downloaded(&mut self, path: &Path, frame: &Frame) -> Change {
-        match (self.open)(path, frame, self.scale_percent) {
+        match (self.open)(path, frame, self.scale_percent, None) {
             Ok((id, view)) => {
                 let title = path
                     .file_stem()
@@ -474,7 +474,13 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         // A stale path or damaged chapter in one copy needn't prevent
         // reading another. Re-check the key before accepting a replacement.
         for path in &book.locations {
-            match (self.open)(path, frame, self.scale_percent) {
+            // Reject a replaced EPUB before opening its progress or cache.
+            // Explicit TXT opens retain the ordinary user-selected file policy.
+            let expected = book.id.filter(|_| {
+                path.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
+            });
+            match (self.open)(path, frame, self.scale_percent, expected) {
                 Ok((id, view)) if book.id.is_none_or(|expected| expected == id) => {
                     let path = path.clone();
                     self.catalog.opened(&path, id);
@@ -539,7 +545,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
     }
 }
 
-impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Browser<'a, F> {
+impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> WindowView
+    for Browser<'a, F>
+{
     #[cfg(target_os = "macos")]
     fn accessible_page(&self, frame: &Frame) -> crate::window::accessibility::Page {
         use crate::window::accessibility::{Page, label};
@@ -1416,7 +1424,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             }
             return Change::None;
         }
-        match (self.open)(&path, frame, self.scale_percent) {
+        match (self.open)(&path, frame, self.scale_percent, None) {
             Ok((id, view)) => {
                 self.adopt_book(path, id, view);
                 Change::Redraw

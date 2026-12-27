@@ -198,7 +198,9 @@ impl Panel {
     }
 }
 
-impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
+impl<'a, F: FnMut(&Path, &Frame, u16, Option<sinopia_core::BookId>) -> Result<Opened<'a>>>
+    Browser<'a, F>
+{
     pub(in crate::library) fn show_notebook(&mut self) -> Change {
         self.shelf.cache.stop();
         self.catalog.search.finish();

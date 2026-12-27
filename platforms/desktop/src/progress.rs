@@ -2459,7 +2459,7 @@ mod tests {
             fixture.root().to_owned(),
             None,
             statistics::Statistics::new(None),
-            move |_, _, _| Ok((book, Box::new(pending.take().unwrap()))),
+            move |_, _, _, _| Ok((book, Box::new(pending.take().unwrap()))),
         );
         let d = Key::Character("d".into());
         let enter = Key::Named(NamedKey::Enter);
@@ -2768,7 +2768,7 @@ mod tests {
             temp.path().to_owned(),
             None,
             statistics::Statistics::new(None),
-            move |_, _, _| Ok((book_id, Box::new(pending.take().unwrap()))),
+            move |_, _, _, _| Ok((book_id, Box::new(pending.take().unwrap()))),
         );
 
         let t = Key::Character("t".into());

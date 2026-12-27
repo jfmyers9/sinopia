@@ -89,7 +89,7 @@ fn poll_panel_until_idle(panel: &mut ServicesPanel, config: &mut SessionConfig) 
 
 fn poll_browser_until_ready<'a, F>(browser: &mut Browser<'a, F>, frame: &Frame)
 where
-    F: FnMut(&Path, &Frame, u16) -> crate::Result<Opened<'a>>,
+    F: FnMut(&Path, &Frame, u16, Option<sinopia_core::BookId>) -> crate::Result<Opened<'a>>,
 {
     let deadline = Instant::now() + Duration::from_secs(10);
     while browser.pending_work() {
@@ -564,13 +564,13 @@ fn shortcuts_modifier_guards_password_masking_and_fluid_hidpi_resize_work_offlin
         books.clone(),
         Some(state),
         Statistics::new(Some(stats.clone())),
-        move |path: &Path, frame: &Frame, scale: u16| {
+        move |path: &Path, frame: &Frame, scale: u16, expected| {
             Options {
                 typography: types_ref,
                 limits: EpubLimits::default(),
             }
-            .open_scaled(
-                path,
+            .open_edition(
+                (path, expected),
                 frame,
                 scale,
                 Some(FileProgressStore::new(&progress_for_open)),
@@ -825,13 +825,13 @@ fn generic_opds_feed_path_supports_anonymous_and_basic_auth_browse_search_and_do
                 books.clone(),
                 Some(state.clone()),
                 Statistics::new(Some(stats.clone())),
-                move |path: &Path, frame: &Frame, scale: u16| {
+                move |path: &Path, frame: &Frame, scale: u16, expected| {
                     Options {
                         typography: types_ref,
                         limits: EpubLimits::default(),
                     }
-                    .open_scaled(
-                        path,
+                    .open_edition(
+                        (path, expected),
                         frame,
                         scale,
                         Some(FileProgressStore::new(&progress_for_open)),
@@ -1266,13 +1266,13 @@ fn koreader_sync_works_end_to_end_for_both_standard_kosync_and_bookorbit() {
                     books.clone(),
                     Some(state.clone()),
                     Statistics::new(Some(stats.clone())),
-                    move |path: &Path, frame: &Frame, scale: u16| {
+                    move |path: &Path, frame: &Frame, scale: u16, expected| {
                         Options {
                             typography: types_ref,
                             limits: EpubLimits::default(),
                         }
-                        .open_scaled(
-                            path,
+                        .open_edition(
+                            (path, expected),
                             frame,
                             scale,
                             Some(FileProgressStore::new(&progress_for_open)),
@@ -1455,7 +1455,7 @@ fn opening_opds_and_sync_while_reading_pauses_time_preserves_passage_and_book_ac
         books.clone(),
         Some(state),
         Statistics::new(None),
-        move |path: &Path, frame: &Frame, _scale: u16| {
+        move |path: &Path, frame: &Frame, _scale: u16, _| {
             let pub_book = Publication::open(FileReader::from(fs::File::open(path)?))?;
             let id = pub_book.book_id();
             let reader = TextReader::from_publication(
@@ -1695,7 +1695,7 @@ fn separate_opds_and_koreader_sign_in_sign_out_and_single_book_k_shortcut() {
         Some(epub_path),
         Some(book_id),
         Some(settings),
-        |_, _, _| Err("unused".into()),
+        |_, _, _, _| Err("unused".into()),
     );
     assert_eq!(launcher.shortcut(Shortcut::Sync, &frame), Change::Opened);
     assert!(

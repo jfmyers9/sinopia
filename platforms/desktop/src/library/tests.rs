@@ -40,19 +40,19 @@ impl LibraryDir {
 
     pub(super) fn browser<'a>(
         &'a self,
-    ) -> Browser<'a, impl FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> {
+    ) -> Browser<'a, impl FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> {
         let progress = self.0.join("progress");
         let mut browser = Browser::with_state(
             self.books(),
             Some(self.0.join("state")),
             Statistics::new(Some(self.0.join("statistics"))),
-            move |path: &Path, frame: &Frame, scale: u16| {
+            move |path: &Path, frame: &Frame, scale: u16, expected| {
                 reader::Options {
                     typography: &self.1,
                     limits: EpubLimits::default(),
                 }
-                .open_scaled(
-                    path,
+                .open_edition(
+                    (path, expected),
                     frame,
                     scale,
                     Some(FileProgressStore::new(&progress)),

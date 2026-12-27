@@ -191,7 +191,9 @@ impl Shelf {
     }
 }
 
-impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
+impl<'a, F: FnMut(&Path, &Frame, u16, Option<sinopia_core::BookId>) -> Result<Opened<'a>>>
+    Browser<'a, F>
+{
     pub(super) fn shelf_touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
         let (x, y) = match gesture {
             Gesture::Swipe(dir) => {

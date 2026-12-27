@@ -438,8 +438,7 @@ fn run() -> Result<()> {
                 .as_deref()
                 .and_then(library::state::load_library_dir)
             {
-                let mut browser =
-                    library::Browser::new(dir, |file, frame, scale| open(file, frame, scale, None));
+                let mut browser = library::Browser::new(dir, open);
                 return window::run(_profile_label, mode, &mut browser, frame);
             }
             let mut launcher = launcher::Launcher::welcome(settings, open);
@@ -461,9 +460,9 @@ fn run() -> Result<()> {
                 typography: &typography,
                 limits,
             };
-            let mut browser = library::Browser::new(path, |file, panel, scale| {
-                options.open_scaled(
-                    file,
+            let mut browser = library::Browser::new(path, |file, panel, scale, expected| {
+                options.open_edition(
+                    (file, expected),
                     panel,
                     scale,
                     progress::local_store(),
@@ -557,9 +556,9 @@ fn run() -> Result<()> {
             Some(path),
             Some(book_id),
             settings,
-            move |file, panel, scale| {
-                options.open_scaled(
-                    file,
+            move |file, panel, scale, expected| {
+                options.open_edition(
+                    (file, expected),
                     panel,
                     scale,
                     progress::local_store(),

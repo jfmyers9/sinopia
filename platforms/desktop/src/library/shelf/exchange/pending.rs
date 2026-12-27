@@ -42,7 +42,7 @@ fn entries(ids: &[BookId], catalog: &Catalog) -> io::Result<Vec<Item>> {
     Ok(rows)
 }
 
-impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
+impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Browser<'a, F> {
     pub(super) fn show_pending(&mut self) -> Change {
         self.shelf.exchange.pending_count = self.pending_books().len();
         match entries(self.pending_books(), &self.catalog) {
@@ -74,7 +74,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             return Change::Redraw;
         };
         for path in &book.locations {
-            if let Ok((id, view)) = (self.open)(path, frame, self.scale_percent)
+            if let Ok((id, view)) = (self.open)(path, frame, self.scale_percent, Some(expected))
                 && id == expected
             {
                 self.adopt_book(path.clone(), id, view);

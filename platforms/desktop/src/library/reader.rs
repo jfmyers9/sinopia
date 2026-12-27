@@ -24,19 +24,7 @@ impl<'a> Options<'a> {
         cache: impl FnOnce() -> Option<FileCache>,
         statistics: progress::statistics::Statistics,
     ) -> Result<Opened<'a>> {
-        self.open_scaled(path, frame, 100, store, cache, statistics)
-    }
-
-    pub fn open_scaled<S: progress::DesktopStore<Error: Display> + 'a>(
-        &self,
-        path: &Path,
-        frame: &Frame,
-        scale_percent: u16,
-        store: Option<S>,
-        cache: impl FnOnce() -> Option<FileCache>,
-        statistics: progress::statistics::Statistics,
-    ) -> Result<Opened<'a>> {
-        self.open_edition((path, None), frame, scale_percent, store, cache, statistics)
+        self.open_edition((path, None), frame, 100, store, cache, statistics)
     }
 
     /// A saved path may now refer to a different book. Verify the edition on
