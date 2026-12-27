@@ -6,6 +6,7 @@ use sinopia_core::{Input, PixelFormat, TextReader, TextStyle, View};
 pub enum Target {
     Server,
     Reader,
+    First,
     Cancel,
     Confirm,
     Dismiss,
@@ -17,8 +18,8 @@ impl Target {
     // overlap a choice or Cancel, even at the edge of a repeated tap.
     fn bounds(self) -> (usize, usize, usize) {
         match self {
-            Self::Server => (24, 320, 32),
-            Self::Reader => (24, 624, 32),
+            Self::Server | Self::Reader => unreachable!("side-by-side choices"),
+            Self::First => (24, 364, 32),
             Self::Cancel => (24, 724, 32),
             Self::Confirm => (24, 544, 32),
             // Also used by connect::draw_login.

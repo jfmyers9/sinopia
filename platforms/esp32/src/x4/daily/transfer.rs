@@ -90,7 +90,7 @@ impl Menu {
                 (Outcome::Ahead | Outcome::Behind, Transfer::Publish | Transfer::SetNow) => {
                     &[Cancel, Server, Reader]
                 }
-                (Outcome::Missing, Transfer::Publish | Transfer::SetNow) => &[Cancel, Reader],
+                (Outcome::Missing, Transfer::Publish | Transfer::SetNow) => &[Cancel, First],
                 _ => &[Cancel],
             },
         }
@@ -100,16 +100,68 @@ impl Menu {
         let font = Labels::new(sinopia_fonts::SANS)?;
         let numbers = Labels::new(crate::x4::UI_FONT)?;
         let tied = matches!((self.reader,self.server), (Some(a),Some(b)) if a.percent==b.percent);
-        for (target, label, position) in [
-            (Target::Reader, "Reader", self.reader),
-            (Target::Server, "Server", self.server),
-        ] {
+        let confirming = selected.is_none();
+        let restore = matches!(self.stage, Stage::Confirm(Transfer::Restore));
+        let forward = (self.result == Outcome::Ahead) == restore;
+        for (target, position) in [(Target::Reader, self.reader), (Target::Server, self.server)] {
             let (l, r) = target.choice().unwrap();
-            let empty = self.result == Outcome::Missing && target == Target::Server;
-            font.line(page.frame, 30., label, l..r, 147, true);
-            let value = position.map_or_else(|| format!("—"), |p| format!("{}%", p.percent));
-            numbers.line(page.frame, 68., &value, l..r, 210, true);
-            if let Some(p) = position
+            let first = target == Target::Reader;
+            if self.result == Outcome::Missing {
+                if !first {
+                    continue;
+                }
+                let value = position.map(|p| format!("{}%", p.percent));
+                numbers.line(
+                    page.frame,
+                    68.,
+                    value.as_deref().unwrap_or("—"),
+                    24..456,
+                    202,
+                    true,
+                );
+                if confirming {
+                    continue;
+                }
+                // The first upload is a single choice centered over both columns.
+                page.button(
+                    Target::First,
+                    "Save to server",
+                    selected == Some(Target::First),
+                )?;
+                continue;
+            }
+            if confirming {
+                let label = if !tied {
+                    if first { "From" } else { "To" }
+                } else if first == forward {
+                    "Earlier"
+                } else {
+                    "Later"
+                };
+                font.line(page.frame, 30., label, l..r, 147, true);
+            }
+            let p = if confirming && !restore {
+                if first { self.server } else { self.reader }
+            } else {
+                position
+            };
+            let value = p.map(|p| format!("{}%", p.percent));
+            let y = if confirming {
+                210
+            } else if tied {
+                323
+            } else {
+                337
+            };
+            numbers.line(
+                page.frame,
+                68.,
+                value.as_deref().unwrap_or("—"),
+                l..r,
+                y,
+                true,
+            );
+            if let Some(p) = p
                 && tied
             {
                 font.line(
@@ -117,11 +169,11 @@ impl Menu {
                     23.,
                     &format!("Ch. {}", p.chapter),
                     l..r,
-                    251,
+                    y + 47,
                     true,
                 );
             }
-            if selected.is_none() || empty {
+            if confirming {
                 continue;
             }
             for x in [l, r - 2] {
@@ -130,18 +182,27 @@ impl Menu {
             for y in [276, 450] {
                 page.bar(l, y, r - l, 2);
             }
-            let action = match (target, self.result) {
-                (Target::Reader, Outcome::Missing) => "Save to server",
-                (Target::Reader, _) => "Use reader",
-                _ => "Use server",
-            };
-            font.line(page.frame, 32., action, l + 4..r - 4, 364, true);
+            font.line(
+                page.frame,
+                32.,
+                if first { "Use reader" } else { "Use server" },
+                l + 4..r - 4,
+                411,
+                true,
+            );
             if selected == Some(target) {
                 for row in page.frame.rows_mut().skip(276).take(176) {
                     for x in l..r {
                         row[x / 8] ^= 0x80 >> (x % 8);
                     }
                 }
+            }
+        }
+        if confirming && self.result != Outcome::Missing {
+            page.bar(225, 209, 30, 3);
+            for i in 0..12 {
+                page.bar(253 - i, 209 + i, 3, 3);
+                page.bar(253 - i, 209 - i, 3, 3);
             }
         }
         Ok(())
@@ -246,8 +307,8 @@ impl Menu {
                 self.stage = Stage::Done;
                 Action::Confirm(action)
             }
-            (Stage::Compare, Target::Reader | Target::Server) => {
-                self.stage = Stage::Confirm(if target == Target::Reader {
+            (Stage::Compare, Target::Reader | Target::Server | Target::First) => {
+                self.stage = Stage::Confirm(if target != Target::Server {
                     self.upload
                 } else {
                     Transfer::Restore

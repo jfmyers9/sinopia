@@ -59,12 +59,12 @@ const CATALOG: Input = tap(240, 766);
 const SETTINGS: Input = tap(346, 650);
 const NETWORKS: Input = tap(240, 506);
 const FIRST_ROW: Input = tap(240, 143);
-const BACK_TO_MENU: Input = tap(240, 724);
+const BACK_TO_MENU: Input = tap(76, 42);
 const TEST_WIFI: Input = tap(184, 710);
 const SAVE: Input = tap(364, 708);
 const STANDARD: Input = tap(350, 415);
-const REMEMBER: Input = tap(70, 580);
-const SYNC: [Input; 2] = [tap(240, 400), tap(360, 720)];
+const REMEMBER: Input = tap(70, 498);
+const SYNC: [Input; 2] = [tap(240, 400), tap(240, 595)];
 
 fn enter(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, index: u16, text: &str) {
     let mut press = |input| assert!(!reader.step(panel, input, board).unwrap());
@@ -291,7 +291,7 @@ fn check_epub(standard: bool, finish: Finish, server: &str) {
         Input::Home,
         SETTINGS,
         tap(240, sync_row),
-        tap(240, 580),
+        tap(112, 704),
     ] {
         reader.step(&mut panel, input, &mut board).unwrap();
     }
