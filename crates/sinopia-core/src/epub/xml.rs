@@ -19,7 +19,7 @@ pub(super) struct Tag<'a, 'b> {
 // conflate namespaced attributes with id/type or use any of the 128 slots
 // available to the normalizer.
 #[cfg(feature = "references")]
-const QUALIFIED: [&str; 3] = ["epub:type", "xml:id", "xml:base"];
+const QUALIFIED: [&str; 4] = ["epub:type", "xml:id", "xml:base", "xlink:href"];
 
 impl Tag<'_, '_> {
     pub fn attr(&self, name: &str) -> Option<&str> {
