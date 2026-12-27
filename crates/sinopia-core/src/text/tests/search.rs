@@ -209,3 +209,94 @@ fn hidden_xhtml_yields_each_block_and_never_collects_the_section_or_writes_cache
     assert_eq!(before, (book.position(), book.indexed_pages()));
     assert_eq!(cache.get(), 0);
 }
+
+#[test]
+fn paged_search_resumes_inside_a_block_and_replays_the_same_overlapping_hits() {
+    // 257 matches ends exactly on the first overflow. Last batches of one
+    // and full batches must both terminate without an empty page.
+    let panel = frame(240, 320);
+    for count in [256, 257, 512, 513, 8120] {
+        let text = "a".repeat(count + 1);
+        let plain = reader(&text, &panel);
+        let mut scan = Search::paged("aa", 0).unwrap();
+        let mut seen = 0;
+        loop {
+            while !scan.advance(&plain).unwrap() {}
+            for hit in scan.results() {
+                assert_eq!(hit.start.byte_offset, seen as u64);
+                assert_eq!(hit.end, seen as u64 + 2);
+                seen += 1;
+            }
+            assert_eq!(scan.truncated(), seen < count);
+            if !scan.next_batch() {
+                break;
+            }
+        }
+        assert_eq!(seen, count);
+    }
+}
+
+#[test]
+fn three_hundredth_casefolded_match_agrees_in_streamed_and_eager_epub_without_redecoding() {
+    let panel = frame(320, 480);
+    let text = "Straße blue ".repeat(800);
+    let bytes = epub_bytes(&text);
+    let (read, fail) = (Cell::new(0), Cell::new(false));
+    let eager = TextReader::from_epub(
+        Rc::new(Epub::load(bytes.as_slice()).unwrap()),
+        FONT,
+        &panel,
+        TextStyle::new(24),
+    )
+    .unwrap();
+    let streamed = TextReader::from_publication(
+        Rc::new(
+            Publication::open(Counted {
+                bytes: &bytes,
+                read: &read,
+                fail: &fail,
+            })
+            .unwrap(),
+        ),
+        0,
+        FONT,
+        &panel,
+        TextStyle::new(24),
+    )
+    .unwrap();
+    for book in [&eager, &streamed] {
+        let before = (book.position(), book.indexed_pages());
+        let mut scan = Search::paged("STRASSE", 0).unwrap();
+        let mut seen = 0;
+        loop {
+            loop {
+                read.set(0);
+                let done = scan.advance(book).unwrap();
+                assert!(read.get() <= 4096);
+                if done {
+                    break;
+                }
+            }
+            assert!(scan.results().len() <= Search::MAX_RESULTS);
+            for hit in scan.results() {
+                assert_eq!(hit.start.chapter, Some(0));
+                assert_eq!(hit.start.byte_offset, seen * "Straße blue ".len() as u64);
+                seen += 1;
+            }
+            if seen == 512 {
+                let mut replay = Search::paged("STRASSE", 256).unwrap();
+                while !replay.advance(book).unwrap() {}
+                assert_eq!(scan.results(), replay.results());
+                assert_eq!(
+                    scan.results()[43].start.byte_offset,
+                    299 * "Straße blue ".len() as u64
+                );
+            }
+            if !scan.next_batch() {
+                break;
+            }
+        }
+        assert_eq!(seen, 800);
+        assert_eq!(before, (book.position(), book.indexed_pages()));
+    }
+}
