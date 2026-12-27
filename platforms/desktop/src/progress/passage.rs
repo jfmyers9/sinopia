@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn streamed_epub_selection_stops_at_chapter_and_retains_normalized_bytes() {
-        let bytes = include_bytes!("../../tests/fixtures/northern-reach.epub");
+        let bytes = include_bytes!("../../../../examples/northern-reach.epub");
         let limits = EpubLimits {
             collected_chapter_bytes: 1,
             ..EpubLimits::embedded()

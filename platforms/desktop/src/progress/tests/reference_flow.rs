@@ -2,7 +2,7 @@ use super::*;
 
 const SAMPLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/northern-reach.epub"
+    "/../../examples/northern-reach.epub"
 );
 
 fn tap(reader: &TextReader<'_>, label: &str) -> Gesture {

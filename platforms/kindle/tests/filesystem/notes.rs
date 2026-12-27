@@ -6,7 +6,7 @@ use sinopia_kindle::{
     PW5, PW6,
 };
 
-const BOOK: &[u8] = include_bytes!("../../../desktop/tests/fixtures/northern-reach.epub");
+const BOOK: &[u8] = include_bytes!("../../../../examples/northern-reach.epub");
 
 struct Trial {
     dir: Directory,

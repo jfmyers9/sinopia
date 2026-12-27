@@ -242,7 +242,7 @@ Return to passage** to retrace the jump, including after a font change.
 Jump history lasts until the book closes. Neither action counts as a turn.
 
 The PW5 and PW6 [filesystem tests](tests/filesystem/notes.rs) use
-[Northern Reach](../desktop/tests/fixtures/northern-reach.epub). They cover
+[Northern Reach](../../examples/northern-reach.epub). They cover
 direct touch on “tide table”, keyboard selection, simulated sleep with the
 preview visible, and display rejection before a jump or return is saved.
 

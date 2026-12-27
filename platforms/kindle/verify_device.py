@@ -122,7 +122,7 @@ def verify(binary, profile, width, height, size):
         # The first word of the "tide table" link falls within the right
         # page-turn zone. Send its contact through the real evdev reader,
         # then use the top-edge gesture to dismiss, return and exit.
-        shutil.copyfile(ROOT / "platforms/desktop/tests/fixtures/northern-reach.epub",
+        shutil.copyfile(ROOT / "examples/northern-reach.epub",
                         package / "books/story.epub")
         marker = gesture(*{"pw5": (993, 319), "pw6": (1040, 336)}[profile])
         preview = run("note", open_book + marker + back * 3)
