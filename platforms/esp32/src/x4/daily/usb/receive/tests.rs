@@ -178,6 +178,10 @@ fn lost_final_reply_keeps_exactly_one_complete_file() {
         send(&mut rx, &mut link, &card, "END"),
         Some(End::LostReceipt)
     );
+    let index = rx.index.unwrap();
+    let live = typography::installed(&card.join("Sinopia"), crate::FONT);
+    assert_eq!(live.font_bytes(index), Some(bytes.as_slice()));
+    assert_eq!(live.font_name(index), "Test");
     let dir = card.join("Sinopia/Fonts");
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     assert_eq!(fs::read(dir.join("Test.ttf")).unwrap(), bytes);

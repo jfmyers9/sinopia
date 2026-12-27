@@ -10,15 +10,17 @@ use sinopia_core::{Input as Direction, touch::TapZones};
 use sinopia_storage::fat;
 use std::{fs, path::Path};
 
+mod hardware;
 mod list;
 mod zones;
+pub(super) use hardware::Options;
 
 pub(super) fn load_zones(root: &Path) -> TapZones {
     zones::load(root).unwrap_or_default()
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Item {
+pub(super) enum Item {
     Reading,
     Library,
     Layout(&'static str),
@@ -26,6 +28,14 @@ enum Item {
     Lookup(bool),
     Device,
     Install,
+    Start,
+    Timer,
+    Refresh,
+    Keys,
+    Fonts,
+    Font(usize),
+    Storage,
+    Choose(Options),
     Zones,
     Zone(TapZones),
     Light,
@@ -44,6 +54,12 @@ enum Page {
     Library,
     Dictionary,
     Device,
+    Usb,
+    Timer,
+    Refresh,
+    Keys,
+    Fonts,
+    Storage(Option<(u64, u64)>),
     Zones,
     Wifi,
     Tailnet,
@@ -62,7 +78,7 @@ pub(super) struct Panel {
 impl Panel {
     fn new(page: Page) -> Result<Self> {
         let mut rows = Vec::new();
-        rows.try_reserve_exact(if matches!(page, Page::Main) { 9 } else { 6 })?;
+        rows.try_reserve_exact(9)?;
         Ok(Self {
             page,
             rows,
@@ -90,6 +106,9 @@ impl Panel {
         self.rows.get(self.focus).map_or(Item::Back, |row| row.0)
     }
     pub(super) fn draw(&self, frame: &mut Frame) -> Result<()> {
+        if self.hardware() {
+            return self.draw_hardware(frame);
+        }
         if matches!(self.page, Page::Main) {
             return self.draw_list(frame);
         }
@@ -98,7 +117,13 @@ impl Panel {
             match self.page {
                 Page::Main => unreachable!(),
                 Page::Library => "Library layout",
-                Page::Device => "Device & USB",
+                Page::Device
+                | Page::Usb
+                | Page::Storage(_)
+                | Page::Keys
+                | Page::Timer
+                | Page::Refresh
+                | Page::Fonts => unreachable!(),
                 Page::Dictionary => "Dictionaries",
                 Page::Zones => "Tap zones",
                 Page::Wifi => "Wi-Fi",
@@ -142,6 +167,7 @@ impl Panel {
                 return None;
             }
             Event::Button(Button::Middle) => return Some(self.focused()),
+            Event::Touch(Gesture::Tap(x, y)) if self.hardware() => return self.hardware_tap(x, y),
             Event::Touch(Gesture::Tap(x, y)) if matches!(self.page, Page::Main) => {
                 return self.list_tap(x, y);
             }
@@ -286,8 +312,7 @@ impl Reader<'_> {
         host: &impl Host,
     ) -> Result<bool> {
         let mut menu = Panel::new(Page::Device)?;
-        menu.add(Item::Zones, "Tap zones")?;
-        menu.add(Item::Install, "Install font via USB")?;
+        menu.populate(self)?;
         self.show(panel, host, View::Device(menu))
     }
 
@@ -407,7 +432,22 @@ impl Reader<'_> {
                 self.preferences(panel, host, None)
             }
             Item::Device => self.device_menu(panel, host),
-            Item::Install => self.install_font(panel, host),
+            Item::Start => self.install_font(panel, host),
+            Item::Install
+            | Item::Timer
+            | Item::Refresh
+            | Item::Keys
+            | Item::Storage
+            | Item::Fonts => self.hardware_menu(panel, host, item),
+            Item::Font(index) => self.preview_font(panel, index),
+            Item::Choose(value) => {
+                if value.save(self.root).is_err() {
+                    menu.note = Some("Cannot save. Check SD card.");
+                    return self.redraw(panel);
+                }
+                self.options = value;
+                self.device_menu(panel, host)
+            }
             Item::Zones => self.show(panel, host, View::Device(zones::menu(self.zones)?)),
             Item::Zone(choice) => {
                 if choice == self.zones && menu.note.is_none() && menu.focused() == item {
@@ -497,6 +537,12 @@ impl Reader<'_> {
             }
             Item::Back => match core::mem::replace(&mut menu.page, Page::Main) {
                 Page::Main => self.home(panel, host),
+                Page::Usb
+                | Page::Timer
+                | Page::Refresh
+                | Page::Keys
+                | Page::Fonts
+                | Page::Storage(_) => self.device_menu(panel, host),
                 Page::Zones if host.usb().is_some() => self.device_menu(panel, host),
                 Page::SignOut => self.private(panel, host, None),
                 Page::Forget(form) => self.show(panel, host, View::Setup(form)),

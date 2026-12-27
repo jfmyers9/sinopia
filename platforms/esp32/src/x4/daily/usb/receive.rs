@@ -108,6 +108,7 @@ impl Upload {
 }
 
 pub(super) struct Receiver {
+    pub(super) index: Option<usize>,
     line: Vec<u8>,
     id: Option<u64>,
     upload: Option<Upload>,
@@ -130,12 +131,18 @@ impl Receiver {
             .map_err(|_| End::Rejected(InstallError::Memory))?;
         let opened = Instant::now();
         Ok(Self {
+            index: None,
             line,
             id: None,
             upload: None,
             opened,
             last: opened,
         })
+    }
+
+    pub(super) fn progress(&self) -> Option<(&str, usize, usize)> {
+        let u = self.upload.as_ref()?;
+        Some((&u.name, u.data.len(), u.length))
     }
 
     pub(super) fn cancel(&self, port: &mut dyn UsbSerial) {
@@ -253,8 +260,13 @@ impl Receiver {
                     let _ = reply(port, id, format_args!("ERR CHECKSUM"));
                     return Ok(Some(End::BadData));
                 }
-                typography::install(&root.join("Sinopia"), &upload.name, &upload.data)
-                    .map_err(End::Rejected)?;
+                self.index = typography::install_live(
+                    &root.join("Sinopia"),
+                    crate::FONT,
+                    upload.name,
+                    upload.data,
+                )
+                .map_err(End::Rejected)?;
                 return Ok(Some(if reply(port, id, format_args!("OK")).is_ok() {
                     End::Installed
                 } else {

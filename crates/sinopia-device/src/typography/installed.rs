@@ -37,6 +37,9 @@ struct Catalog {
     builtins: Fonts<'static>,
     primary_id: OnceLock<u64>,
     faces: Vec<Face>,
+    // Publish new slots once. A live page may borrow earlier font bytes for
+    // the entire boot, so no installation can replace or reorder them.
+    added: [OnceLock<Face>; MAX_FACES],
 }
 
 /// Scan the trusted Sinopia state root's Fonts directory once. Reboot to
@@ -58,6 +61,38 @@ pub fn installed(root: &Path, primary: &'static [u8]) -> &'static dyn TypeCatalo
         }
     }
     fallback
+}
+
+/// The exclusive USB writer moves its validated upload into the current
+/// boot catalog. None means installation succeeded but this boot cannot
+/// admit the face (e.g. the card changed underneath a cached catalog).
+pub fn install_live(
+    root: &Path,
+    primary: &'static [u8],
+    mut name: String,
+    bytes: Vec<u8>,
+) -> Result<Option<usize>, InstallError> {
+    static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = WRITER.lock().map_err(|_| InstallError::Storage)?;
+    let _ = installed(root, primary);
+    install(root, &name, &bytes)?;
+    let Some(boot) = BOOTS
+        .iter()
+        .filter_map(OnceLock::get)
+        .find(|b| b.root == root && ptr::eq(b.builtins.0, primary))
+    else {
+        return Ok(None);
+    };
+    let used = boot.all().map(|f| f.bytes.len()).sum::<usize>();
+    let count = boot.all().count();
+    if count >= MAX_FACES || used + bytes.len() > MAX_TOTAL {
+        return Ok(None);
+    }
+    let id = identity(&bytes);
+    name.truncate(name.len() - 4);
+    let index = boot.font_count();
+    let slot = &boot.added[count - boot.faces.len()];
+    Ok(slot.set(Face { name, bytes, id }).ok().map(|()| index))
 }
 
 // FNV-1a over the complete file. A local preference key, not an integrity check.
@@ -87,8 +122,7 @@ pub fn face_id(catalog: &dyn TypeCatalog, index: usize) -> Option<u64> {
             return Some(*boot.primary_id.get_or_init(|| identity(bytes)));
         }
         if let Some(face) = boot
-            .faces
-            .iter()
+            .all()
             .find(|face| ptr::eq(bytes, face.bytes.as_slice()))
         {
             return Some(face.id);
@@ -99,19 +133,19 @@ pub fn face_id(catalog: &dyn TypeCatalog, index: usize) -> Option<u64> {
 
 impl TypeCatalog for Catalog {
     fn font_count(&self) -> usize {
-        self.builtins.font_count() + self.faces.len()
+        self.builtins.font_count() + self.all().count()
     }
 
     fn font_name(&self, index: usize) -> &str {
         match index.checked_sub(self.builtins.font_count()) {
-            Some(i) => self.faces.get(i).map_or("", |face| &face.name),
+            Some(i) => self.all().nth(i).map_or("", |face| &face.name),
             None => self.builtins.font_name(index),
         }
     }
 
     fn font_bytes(&self, index: usize) -> Option<&[u8]> {
         match index.checked_sub(self.builtins.font_count()) {
-            Some(i) => Some(&self.faces.get(i)?.bytes),
+            Some(i) => Some(&self.all().nth(i)?.bytes),
             None => self.builtins.font_bytes(index),
         }
     }
@@ -124,12 +158,19 @@ impl TypeCatalog for Catalog {
 }
 
 impl Catalog {
+    fn all(&self) -> impl Iterator<Item = &Face> {
+        self.faces
+            .iter()
+            .chain(self.added.iter().map_while(OnceLock::get))
+    }
+
     fn load(root: &Path, primary: &'static [u8]) -> Self {
         let mut catalog = Self {
             root: root.to_owned(),
             builtins: Fonts(primary),
             primary_id: OnceLock::new(),
             faces: Vec::new(),
+            added: Default::default(),
         };
         let dir = root.join("Fonts");
         let names = candidates(&dir);

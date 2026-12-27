@@ -192,9 +192,48 @@ fn device_settings_start_usb_only_on_explicit_install_and_cancel_returns_there()
     }
     let device_screen = screen.pixels;
     reader.step(&mut screen, tap(240, 230), &mut host).unwrap();
+    assert!(!host.active && !reader.usb_active());
+    reader.step(&mut screen, tap(240, 724), &mut host).unwrap();
     assert!(host.active && reader.usb_active());
     reader.step(&mut screen, BACK, &mut host).unwrap();
     assert_eq!(host.closed, 1);
     assert!(!host.active && !reader.usb_active());
     assert_eq!(screen.pixels, device_screen);
+}
+
+#[test]
+fn device_choices_survive_restart_without_entering_transfer_mode() {
+    let card = card::Card::new();
+    let mut host = HostPort::default();
+    let mut screen = Panel::default();
+    let mut reader = Reader::open(&card.0, &mut host).unwrap();
+    reader.start(&mut screen).unwrap();
+    assert_eq!((reader.sleep_minutes(), reader.refresh_pages()), (15, 6));
+    for event in [
+        MENU[0],
+        tap(240, 424),
+        tap(240, 310),
+        tap(240, 404),
+        tap(240, 390),
+        tap(240, 317),
+        tap(240, 470),
+        tap(240, 230),
+        tap(240, 630),
+        tap(240, 230),
+        BACK,
+        BACK,
+        tap(240, 710),
+        BACK,
+    ] {
+        reader.step(&mut screen, event, &mut host).unwrap();
+        assert!(!host.active);
+    }
+    drop(reader);
+    let reader = Reader::open(&card.0, &mut host).unwrap();
+    assert_eq!((reader.sleep_minutes(), reader.refresh_pages()), (0, 12));
+    assert_eq!(
+        fs::read_to_string(card.0.join("Sinopia/x4device.txt")).unwrap(),
+        "v1 0 12 true\n"
+    );
+    assert_eq!(host.closed, 0);
 }

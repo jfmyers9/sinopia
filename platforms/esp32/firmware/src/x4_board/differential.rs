@@ -13,6 +13,7 @@ const PARTIALS: u8 = 5;
 pub(super) struct History {
     // None is the original full-only profile. Zero requires a clean seed.
     remaining: Option<u8>,
+    cadence: Option<u8>,
     pub(super) partial_pending: bool,
     pub(super) power_pending: bool,
 }
@@ -28,6 +29,15 @@ impl<B: Bus> Panel<B> {
     /// call to present_turn must establish a clean baseline on boot/wake.
     pub(super) fn enable_differential(&mut self) {
         self.1.remaining = Some(0);
+    }
+
+    #[cfg(feature = "x4-daily")]
+    pub(super) fn set_refresh(&mut self, pages: u8) {
+        let limit = pages.saturating_sub(1).min(11);
+        self.1.cadence = Some(limit);
+        if let Some(left) = &mut self.1.remaining {
+            *left = (*left).min(limit);
+        }
     }
 
     /// Ordinary turns use the same conservative cadence as keyboard edits.
@@ -58,7 +68,11 @@ impl<B: Bus> Panel<B> {
         self.1.remaining = Some(0);
         let partial = eligible && remaining > 0;
         self.draw(frame, partial)?;
-        self.1.remaining = Some(if partial { remaining - 1 } else { PARTIALS });
+        self.1.remaining = Some(if partial {
+            remaining - 1
+        } else {
+            self.1.cadence.unwrap_or(PARTIALS)
+        });
         Ok(())
     }
 

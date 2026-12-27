@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 mod installed;
 mod records;
-pub use installed::{InstallError, face_id, install, installed};
+pub use installed::{InstallError, face_id, install, install_live, installed};
 pub use records::{load, save};
 
 pub const SANS: &[u8] = sinopia_fonts::SANS;

@@ -46,6 +46,11 @@ pub trait UsbSerial {
 
 /// Hosts provide peripheral access without sharing device handles with the reader.
 pub trait Host {
+    /// Total and free bytes on the mounted book volume, requested only
+    /// on the storage page because FAT may need to count free clusters.
+    fn storage(&self) -> Option<(u64, u64)> {
+        None
+    }
     fn usb(&mut self) -> Option<&mut dyn UsbSerial> {
         None
     }
@@ -133,6 +138,7 @@ pub struct Reader<'a> {
     app: App<'a>,
     cover: cover::Cache,
     zones: touch::TapZones,
+    options: device::Options,
     lookup: bool,
     overlay: Option<Overlay>,
     levels: (u8, u8),
@@ -200,6 +206,7 @@ impl<'a> Reader<'a> {
             overlay,
             cover: cover::Cache::default(),
             zones: device::load_zones(root),
+            options: device::Options::load(root),
             lookup: device::load_lookup(root),
             levels,
             saved: levels,
@@ -229,7 +236,24 @@ impl<'a> Reader<'a> {
         self.turn_direction(self.map_input(input)).is_some()
     }
 
+    pub fn sleep_minutes(&self) -> u8 {
+        self.options.minutes
+    }
+    pub fn refresh_pages(&self) -> u8 {
+        self.options.refresh
+    }
+
     fn map_input(&self, input: Input) -> Input {
+        if self.options.reverse
+            && let Input::Reader(Event::Button(Button::Page(direction))) = input
+        {
+            use sinopia_core::Input::{Next, Previous};
+            return Input::Reader(Event::Button(Button::Page(if direction == Next {
+                Previous
+            } else {
+                Next
+            })));
+        }
         if self.reading()
             && let Input::Reader(Event::Touch(g)) = input
         {
@@ -381,7 +405,7 @@ impl<'a> Reader<'a> {
                 editor.draw(&mut overlay.frame, appearance::catalog(self.root))?
             }
             View::Marks(marks) => marks.draw(&mut overlay.frame, self.app.session().reader())?,
-            View::Usb(usb) => usb.draw(&mut overlay.frame)?,
+            View::Usb(usb) => usb.draw(&mut overlay.frame, self.root)?,
             View::Device(menu) => menu.draw(&mut overlay.frame)?,
             View::Finding(_) => {
                 let mut page = review::screen::Screen::new(&mut overlay.frame, "Wi-Fi")?;

@@ -1,0 +1,315 @@
+//! Persistent board policy. A damaged or interrupted write keeps safe defaults.
+use super::super::{Display, View, appearance};
+use super::{Frame, Host, Item, Page, Panel, Path, Reader, Result, fat, io, list::*};
+use alloc::format;
+use sinopia_core::controls::bookshelf::Labels;
+
+const SLEEP: [(u8, &str); 4] = [(5, "5 min"), (15, "15 min"), (30, "30 min"), (0, "Never")];
+const REFRESH: [(u8, &str); 3] = [(1, "Every page"), (6, "6 pages"), (12, "12 pages")];
+const FILE: &str = "x4device.txt";
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::x4::daily) struct Options {
+    pub minutes: u8,
+    pub refresh: u8,
+    pub reverse: bool,
+}
+fn label(list: &[(u8, &'static str)], v: u8) -> Option<&'static str> {
+    list.iter().find(|x| x.0 == v).map(|x| x.1)
+}
+fn parse(text: &str) -> Option<Options> {
+    let mut fields = text.strip_prefix("v1 ")?.strip_suffix('\n')?.split(' ');
+    let minutes = fields.next()?.parse().ok()?;
+    let refresh = fields.next()?.parse().ok()?;
+    let reverse = fields.next()?.parse().ok()?;
+    label(&SLEEP, minutes)?;
+    label(&REFRESH, refresh)?;
+    fields.next().is_none().then_some(Options {
+        minutes,
+        refresh,
+        reverse,
+    })
+}
+impl Options {
+    pub(in crate::x4::daily) fn load(root: &Path) -> Self {
+        crate::x4::preference_path(root, FILE, false)
+            .and_then(|p| fat::load(&p, parse))
+            .ok()
+            .flatten()
+            .unwrap_or(Self {
+                minutes: 15,
+                refresh: 6,
+                reverse: false,
+            })
+    }
+    pub(super) fn save(self, root: &Path) -> io::Result<()> {
+        let Self {
+            minutes,
+            refresh,
+            reverse,
+        } = self;
+        fat::save(
+            &crate::x4::preference_path(root, FILE, true)?,
+            &format!("v1 {minutes} {refresh} {reverse}\n"),
+            parse,
+        )
+    }
+}
+
+impl Reader<'_> {
+    pub(in crate::x4::daily) fn hardware_menu(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+        item: Item,
+    ) -> Result<bool> {
+        let mut menu = Panel::new(match item {
+            Item::Install => Page::Usb,
+            Item::Timer => Page::Timer,
+            Item::Refresh => Page::Refresh,
+            Item::Keys => Page::Keys,
+            Item::Storage => Page::Storage(
+                host.storage()
+                    .filter(|(total, free)| *total > 0 && free <= total),
+            ),
+            Item::Fonts => Page::Fonts,
+            _ => return Ok(false),
+        })?;
+        menu.populate(self)?;
+        self.show(panel, host, View::Device(menu))
+    }
+}
+
+fn capacity(bytes: u64) -> alloc::string::String {
+    let tenths = bytes / 100_000_000;
+    format!("{}.{} GB", tenths / 10, tenths % 10)
+}
+
+impl Panel {
+    pub(super) fn hardware(&self) -> bool {
+        matches!(
+            self.page,
+            Page::Device
+                | Page::Usb
+                | Page::Storage(_)
+                | Page::Keys
+                | Page::Timer
+                | Page::Refresh
+                | Page::Fonts
+        )
+    }
+    pub(super) fn populate(&mut self, reader: &Reader<'_>) -> Result<()> {
+        let opt = reader.options;
+        let fonts = appearance::catalog(reader.root);
+        match self.page {
+            Page::Device => {
+                self.battery = reader.battery.map(|b| b.0).filter(|&b| b <= 100);
+                self.add(Item::Install, "USB transfer")?;
+                self.add(Item::Timer, label(&SLEEP, opt.minutes).unwrap_or(""))?;
+                self.add(Item::Refresh, label(&REFRESH, opt.refresh).unwrap_or(""))?;
+                self.add(
+                    Item::Keys,
+                    if opt.reverse { "Reversed" } else { "Standard" },
+                )?;
+                self.add(Item::Zones, super::zones_label(reader.zones))?;
+                self.add(Item::Fonts, &format!("{}", fonts.font_count()))?;
+                self.add(Item::Storage, "microSD")?;
+            }
+            Page::Usb => self.add(Item::Start, "Start transfer")?,
+            Page::Storage(_) => self.add(Item::Install, "USB transfer")?,
+            Page::Timer => {
+                for (minutes, name) in SLEEP {
+                    self.choice(
+                        Item::Choose(Options { minutes, ..opt }),
+                        name,
+                        minutes == opt.minutes,
+                    )?;
+                }
+            }
+            Page::Refresh => {
+                for (refresh, name) in REFRESH {
+                    self.choice(
+                        Item::Choose(Options { refresh, ..opt }),
+                        name,
+                        refresh == opt.refresh,
+                    )?;
+                }
+            }
+            Page::Keys => {
+                for (reverse, name) in [(false, "Standard"), (true, "Reversed")] {
+                    self.choice(
+                        Item::Choose(Options { reverse, ..opt }),
+                        name,
+                        reverse == opt.reverse,
+                    )?;
+                }
+            }
+            Page::Fonts => {
+                let active = appearance::defaults(reader.root).settings.font;
+                for i in 0..fonts.font_count().min(6) {
+                    self.choice(Item::Font(i), fonts.font_name(i), i == active)?;
+                }
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+    fn center(&self, i: usize) -> usize {
+        match self.page {
+            Page::Device => 230 + i * 80,
+            Page::Usb | Page::Storage(_) => 724,
+            _ => 143 + i * 87,
+        }
+    }
+    pub(super) fn hardware_tap(&self, x: u16, y: u16) -> Option<Item> {
+        if (24..=137).contains(&x) && (12..77).contains(&y) {
+            return Some(Item::Back);
+        }
+        if !(24..456).contains(&x) {
+            return None;
+        }
+        self.rows
+            .iter()
+            .enumerate()
+            .find_map(|(i, r)| (self.center(i).abs_diff(y.into()) <= 36).then_some(r.0))
+    }
+    pub(super) fn draw_hardware(&self, frame: &mut Frame) -> Result<()> {
+        let title = Labels::new(crate::x4::UI_FONT)?;
+        let font = Labels::new(sinopia_fonts::SANS)?;
+        frame.clear();
+        let heading = match self.page {
+            Page::Device => "Device & USB",
+            Page::Usb => "USB transfer",
+            Page::Keys => "Page buttons",
+            Page::Storage(_) => "Storage",
+            Page::Timer => "Auto sleep",
+            Page::Refresh => "Full refresh",
+            Page::Fonts => "Installed fonts",
+            _ => unreachable!(),
+        };
+        title.line(frame, 40., heading, 145..454, 44, true);
+        outline(frame, 24, 14, 112, 60);
+        chevron(frame, 42, 44, false);
+        font.line(frame, 26., "Back", 55..130, 44, true);
+        if self.focus == self.rows.len() {
+            invert(frame, 24, 136, 14, 60)
+        }
+        fill(frame, 24, 86, 432, 2);
+        match self.page {
+            Page::Device => {
+                outline(frame, 30, 109, 43, 63);
+                for y in [124, 132, 140, 148] {
+                    fill(frame, 38, y, 26, 2)
+                }
+                fill(frame, 47, 163, 9, 3);
+                title.line(frame, 38., "X4 Pro", 94..296, 142, false);
+                if let Some(level) = self.battery {
+                    font.line(frame, 26., &format!("{level}%"), 335..404, 142, true);
+                    outline(frame, 412, 131, 38, 22);
+                    fill(frame, 450, 137, 4, 10);
+                    fill(frame, 416, 135, 30 * usize::from(level) / 100, 14);
+                }
+            }
+            Page::Usb => {
+                // A cable joining the computer and reader, in one-bit ink.
+                outline(frame, 65, 210, 180, 114);
+                fill(frame, 52, 324, 206, 6);
+                title.line(frame, 54., "Aa", 75..235, 267, true);
+                outline(frame, 323, 182, 90, 148);
+                outline(frame, 329, 190, 78, 124);
+                for y in (226..280).step_by(12) {
+                    fill(frame, 341, y, 54, 2)
+                }
+                fill(frame, 151, 330, 4, 54);
+                fill(frame, 366, 330, 4, 54);
+                fill(frame, 151, 384, 219, 4);
+                title.line(frame, 38., "USB font transfer", 24..456, 477, true);
+                font.line(frame, 26., "Connect a USB data cable", 24..456, 534, true);
+            }
+            Page::Storage(Some((total, free))) => {
+                title.line(
+                    frame,
+                    44.,
+                    &format!("{} free", capacity(free)),
+                    24..456,
+                    201,
+                    true,
+                );
+                fill(frame, 24, 278, 432, 2);
+                fill(
+                    frame,
+                    24,
+                    274,
+                    ((total - free) as u128 * 432 / total as u128) as usize,
+                    10,
+                );
+                for (y, key, n) in [
+                    (370, "Capacity", total),
+                    (450, "Used", total - free),
+                    (530, "Available", free),
+                ] {
+                    font.line(frame, 28., key, 28..260, y, false);
+                    font.line(frame, 28., &capacity(n), 265..456, y, true);
+                }
+            }
+            Page::Storage(None) => {
+                title.line(frame, 32., "Storage unavailable", 24..456, 340, true)
+            }
+            _ => {}
+        }
+        for (i, (item, value)) in self.rows.iter().enumerate() {
+            let y = self.center(i);
+            if matches!(item, Item::Install | Item::Start) {
+                font.line(frame, 30., value, 70..410, y, true);
+                chevron(frame, 433, y, true);
+                invert(frame, 24, 456, y - 36, 72);
+                if self.focus == i {
+                    fill(frame, 12, y - 30, 5, 60)
+                }
+                continue;
+            }
+            if matches!(self.page, Page::Device) {
+                let name = match item {
+                    Item::Timer => "Auto sleep",
+                    Item::Refresh => "Full refresh",
+                    Item::Keys => "Page buttons",
+                    Item::Zones => "Tap zones",
+                    Item::Fonts => "Installed fonts",
+                    Item::Storage => "Storage",
+                    _ => unreachable!(),
+                };
+                let glyph = match item {
+                    Item::Timer => Item::Light,
+                    Item::Refresh => Item::Account(false),
+                    Item::Keys => Item::Device,
+                    Item::Fonts => Item::Reading,
+                    Item::Storage => Item::Library,
+                    _ => *item,
+                };
+                icon(frame, glyph, y, &title);
+                font.line(frame, 28., name, 76..292, y, false);
+                font.line(frame, 24., value, 292..423, y, true);
+                chevron(frame, 444, y, true);
+            } else {
+                font.line(frame, 28., value, 31..381, y, false);
+                if self.active == Some(i) {
+                    for j in 0..23 {
+                        fill(frame, 391 + j, y + 7 - j.abs_diff(7), 3, 3)
+                    }
+                }
+                if matches!(item, Item::Font(_)) {
+                    chevron(frame, 444, y, true)
+                }
+            }
+            if self.focus == i {
+                fill(frame, 12, y - 28, 5, 56)
+            }
+            if i + 1 < self.rows.len() {
+                fill(frame, 24, y + 39, 432, 1)
+            }
+        }
+        if let Some(note) = self.note {
+            font.line(frame, 22., note, 24..456, 770, true)
+        }
+        Ok(())
+    }
+}

@@ -125,6 +125,10 @@ impl Poller {
         state.take(now)
     }
 
+    pub(super) fn set_sleep(&self, minutes: u8) {
+        self.state.lock().unwrap().timer.set_interval(minutes);
+    }
+
     pub(super) fn activity(&self) {
         self.state
             .lock()
