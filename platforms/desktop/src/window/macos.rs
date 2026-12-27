@@ -66,7 +66,9 @@ impl Mac {
             "find"
         } else if library && view.library_title().is_some() && view.search_focused() {
             "shelf-edit"
-        } else if view.menu_open() || view.search_focused() {
+        } else if view.search_focused() {
+            "field-edit"
+        } else if view.menu_open() {
             "overlay"
         } else if let Some(status) = &status {
             match (status.chapter_number.is_some(), library) {
@@ -234,13 +236,12 @@ impl App<'_> {
             result
         } else if mac.sheet {
             return;
-        } else if action == "paste"
-            && searching
-            && (self.view.reader_tools().title.is_some() || self.view.library_title().is_some())
-        {
-            let query = value.split_whitespace().collect::<Vec<_>>().join(" ");
-            self.view
-                .search_key(&winit::keyboard::Key::Character(query.into()), &self.frame)
+        } else if action == "paste" {
+            super::handle_key(
+                self.view,
+                &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Paste),
+                &self.frame,
+            )
         } else {
             match action {
                 "back" => self.view.native_back(&self.frame),

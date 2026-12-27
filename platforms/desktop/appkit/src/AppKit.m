@@ -121,13 +121,6 @@ static NSColor *rgb(uint32_t color) {
     NSString *key = [sender isKindOfClass:NSToolbarItem.class] ? [sender itemIdentifier] : [sender representedObject];
     if ([key isEqual:@"open"] || [key isEqual:@"folder"]) [self openPanel:[key isEqual:@"folder"]];
     else if ([key isEqual:@"settings"]) [self settings];
-    else if ([key isEqual:@"paste"] && ([self.context isEqual:@"find"] || [self.context isEqual:@"shelf-edit"])) {
-        NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
-        if (text.length) {
-            NSRange range = [text rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, MIN(text.length, 256))];
-            [self emit:@"paste" value:[text substringWithRange:range]];
-        }
-    }
     else if ([key isEqual:@"fullscreen"]) [self.window toggleFullScreen:nil];
     else if ([themes() containsObject:key]) [self emit:@"theme" value:key];
     else [self emit:key value:@""];
@@ -142,11 +135,12 @@ static NSColor *rgb(uint32_t color) {
     BOOL reading = [self.context hasPrefix:@"book"];
     BOOL library = [self.context isEqual:@"shelf"];
     BOOL finding = [self.context isEqual:@"find"];
-    if ([key isEqual:@"back"]) return reading || finding || [self.context isEqual:@"shelf-edit"] || [self.context isEqual:@"overlay"];
+    BOOL editing = finding || [self.context isEqual:@"shelf-edit"] || [self.context isEqual:@"field-edit"];
+    if ([key isEqual:@"back"]) return reading || editing || [self.context isEqual:@"overlay"];
     if ([key isEqual:@"stats"]) return reading || library;
     if ([key isEqual:@"opds"]) return library || [self.context hasSuffix:@"-shelf"];
     if ([key isEqual:@"sync"]) return library || [self.context hasPrefix:@"book-epub"];
-    if ([key isEqual:@"paste"]) return finding || [self.context isEqual:@"shelf-edit"];
+    if ([key isEqual:@"paste"]) return editing;
     if ([key isEqual:@"selectquery"]) return finding;
     if ([@[@"rescan", @"grid", @"list", @"details", @"collections", @"devices", @"continue"] containsObject:key]) return library;
     if ([key isEqual:@"search"]) return reading || library || finding;
@@ -174,7 +168,7 @@ static NSColor *rgb(uint32_t color) {
         ? @"Exit Full Screen" : @"Enter Full Screen";
     if ([key isEqual:@"bookmark"]) item.title = [self.options[5] boolValue] ? @"Remove Bookmark" : @"Add Bookmark";
     if ([key isEqual:@"search"]) item.title = [self.context isEqual:@"shelf"] ? @"Search Library" : @"Find in Book";
-    if ([key isEqual:@"back"]) item.title = ([self.context isEqual:@"overlay"] || [self.context isEqual:@"find"] || [self.context isEqual:@"shelf-edit"]) ? @"Close Panel" :
+    if ([key isEqual:@"back"]) item.title = ([@[@"overlay", @"find", @"shelf-edit", @"field-edit"] containsObject:self.context]) ? @"Close Panel" :
         ([self.context hasSuffix:@"-shelf"] ? @"Back to Library" : @"Back to Welcome");
     return [self enabled:key];
 }
