@@ -674,8 +674,8 @@ the screen expands to a full page. Opening or resizing measures the
 bounded preview synchronously and indexes its page starts as 16-bit
 UTF-8 byte offsets. Only the active preview needs this index, at most
 8,192 offsets in the one-byte-per-page limit. Page turns wrap just the
-visible text. Size changes keep the source byte in view, leave book
-typography unchanged and expire when the panel closes.
+visible text. Single-page notes without links or an excerpt indicator
+use the space otherwise reserved for the footer.
 
 An adapter suspends reading while the panel is visible. Dismissal leaves
 the reading anchor and turn count intact. An explicit jump uses the host’s

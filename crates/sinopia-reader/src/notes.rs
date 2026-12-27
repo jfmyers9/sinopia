@@ -72,7 +72,6 @@ pub struct Panel {
     active: Layer,
     trail: Vec<Layer>,
     view: paint::Geometry,
-    extra: u16,
 }
 impl Panel {
     fn new(content: Content) -> Self {
@@ -80,7 +79,6 @@ impl Panel {
             active: Layer::new(content),
             trail: Vec::new(),
             view: Default::default(),
-            extra: 0,
         }
     }
 
