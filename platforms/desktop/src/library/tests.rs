@@ -62,6 +62,7 @@ impl LibraryDir {
             },
         );
         browser.shelf.cache.progress = Some(self.0.join("progress"));
+        browser.catalog.set_progress_dir(self.0.join("progress"));
         browser.set_settings(Some(self.0.join("settings")));
         #[cfg(feature = "networking")]
         browser.set_progress_dir(self.0.join("progress"));
@@ -1030,3 +1031,69 @@ fn switch_library_folder_action_and_dropped_paths_update_catalog_and_remembered_
 
 #[cfg(unix)]
 mod profile_restore;
+
+#[test]
+fn large_shelf_search_yields_restarts_and_keeps_user_focus() {
+    let temp = LibraryDir::new();
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    for index in 0..5000 {
+        fs::write(temp.books().join(format!("story-{index:04}.txt")), b"").unwrap();
+    }
+    let mut app = temp.browser();
+    assert!(app.advance_with_frame(&frame));
+    assert!((1..=128).contains(&app.catalog.len()));
+    while app.advance_with_frame(&frame) {}
+    assert_eq!(app.catalog.len(), 5000);
+    app.shortcut(Shortcut::Search, &frame);
+    app.paste_text("story", &frame);
+    assert!(app.pending_work());
+    assert!((1..=512).contains(&app.catalog.len()));
+    app.paste_text("-4999", &frame);
+    assert_eq!(app.catalog.len(), 0);
+    // Reuse the result vector. No duplicate metadata index, decoder or
+    // source file is needed while typing, even if files move.
+    let last = temp.books().join("story-4999.txt");
+    fs::rename(&last, temp.0.join("moved.txt")).unwrap();
+    let heap = allocation_counter::measure(|| while app.advance_with_frame(&frame) {});
+    assert!(heap.bytes_max < 16 * 1024, "{heap:?}");
+    assert_eq!(app.catalog.len(), 1);
+    assert_eq!(app.catalog.selected().unwrap().locations[0], last);
+    app.search_key(&Key::Named(NamedKey::Clear), &frame);
+    assert_eq!(app.catalog.len(), 5000);
+    app.paste_text("story", &frame);
+    assert!(app.catalog.searching());
+    app.command(Select, &frame);
+    app.command(Down, &frame);
+    while app.advance_with_frame(&frame) {}
+    assert_eq!(app.catalog.navigation().selected(), Some(1));
+    app.shortcut(Shortcut::Search, &frame);
+    app.paste_text("-4", &frame);
+    assert!(app.catalog.searching());
+    app.command(Back, &frame);
+    assert!(!app.catalog.searching());
+    assert_eq!(app.catalog.len(), 5000);
+    assert_eq!(app.catalog.navigation().selected(), Some(1));
+}
+
+#[test]
+fn one_row_with_many_copies_yields_and_matches_the_final_filename() {
+    let temp = LibraryDir::new();
+    let path = temp.books().join("0000.epub");
+    fs::write(&path, EPUB).unwrap();
+    for i in 1..=520 {
+        fs::hard_link(&path, temp.books().join(format!("{i:04}.epub"))).unwrap();
+    }
+    let mut shelf = temp.browser();
+    while shelf.advance() {}
+    shelf.catalog.search.focus();
+    shelf
+        .catalog
+        .search
+        .edit(&Key::Character("0520.epub".into()));
+    shelf.catalog.refilter();
+    assert!(shelf.catalog.searching());
+    assert_eq!(shelf.catalog.len(), 0);
+    while shelf.advance() {}
+    assert_eq!(shelf.catalog.len(), 1);
+    assert_eq!(shelf.catalog.selected().unwrap().locations.len(), 521);
+}

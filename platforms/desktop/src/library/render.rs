@@ -56,7 +56,9 @@ impl View for Catalog {
             _ => "",
         };
         if rows.is_empty() {
-            let (title, detail) = if self.scanning {
+            let (title, detail) = if self.searching() {
+                ("Searching…", "")
+            } else if self.scanning {
                 ("Scanning…", "")
             } else if !self.search.query().is_empty() {
                 ("No matches", "Esc clears the search")

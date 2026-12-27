@@ -814,6 +814,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             || self.reader.is_some()
             || self.menu_open()
             || self.catalog.scanning
+            || self.catalog.searching()
             || self.search_focused()
         {
             return None;
@@ -836,6 +837,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
             return panel.pending_work();
+        }
+        if self.reader.is_none() && !self.menu_open() && self.catalog.pending_work() {
+            return true;
         }
         if self.reader.as_ref().is_some_and(|v| v.pending_work()) || self.shelf.exchange.busy() {
             return true;
@@ -912,7 +916,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         let changed = self.advance();
         if changed && self.reader.is_none() && !self.menu_open() && !self.shelf.exchange.busy() {
             for _ in 1..16 {
-                if !self.catalog.scanning || start.elapsed() >= std::time::Duration::from_millis(4)
+                if !self.catalog.scanning
+                    || self.catalog.searching()
+                    || start.elapsed() >= std::time::Duration::from_millis(4)
                 {
                     break;
                 }

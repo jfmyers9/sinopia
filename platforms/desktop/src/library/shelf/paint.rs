@@ -283,7 +283,9 @@ impl Shelf {
             }
         }
         if cat.len() == 0 {
-            let (message, button, hit) = if cat.scanning {
+            let (message, button, hit) = if cat.searching() {
+                ("Searching library…", "", Hit::All)
+            } else if cat.scanning {
                 ("Scanning library…", "", Hit::All)
             } else if active {
                 ("No matching books", "Clear search", Hit::Clear)
@@ -326,10 +328,13 @@ impl Shelf {
         } else {
             format!("{} pending · E", pending.len())
         };
-        let message =
-            cat.message
-                .as_deref()
-                .unwrap_or(if cat.scanning { "Scanning…" } else { &info });
+        let message = cat.message.as_deref().unwrap_or(if cat.searching() {
+            "Searching…"
+        } else if cat.scanning {
+            "Scanning…"
+        } else {
+            &info
+        });
         c.label(Rect(margin, h - 42, width - 190, 40), message, 13, c.muted);
         if cat.selected().is_some() {
             c.button(

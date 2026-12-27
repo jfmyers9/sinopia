@@ -1,3 +1,4 @@
+mod query;
 mod resume;
 #[cfg(test)]
 mod tests;
@@ -54,6 +55,7 @@ pub struct Catalog {
     pub finished_only: bool,
     pub search: Search,
     return_focus: Option<Selection>,
+    query: Option<query::Query>,
     // The desktop owns the sort/filter index. Navigation only needs its length.
     // Search edits filter this order without sorting or accessing the disk.
     ordered: Vec<usize>,
@@ -132,6 +134,7 @@ impl Catalog {
             search: Search::default(),
             ordered: Vec::new(),
             return_focus: None,
+            query: None,
             rows: Vec::new(),
             order: Order::Continue,
             navigation: PagedSelection::new(0, NonZeroUsize::new(PAGE).unwrap()),
@@ -406,13 +409,17 @@ impl Catalog {
         self.finished.key(book.id, self.hint(book)).is_some()
     }
 
-    fn matches(&self, book: &Book<PathBuf>) -> bool {
+    fn in_filters(&self, book: &Book<PathBuf>) -> bool {
         (!self.favourites_only || self.is_favourite(book))
             && (!self.finished_only || self.is_finished(book))
             && (!self.continue_only || self.can_continue(book))
             && self
                 .active_collection
                 .is_none_or(|i| self.in_collection(i, book))
+    }
+
+    fn matches(&self, book: &Book<PathBuf>) -> bool {
+        self.in_filters(book)
             && (self.search.query().is_empty()
                 || book.locations.iter().any(|path| {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -441,10 +448,12 @@ impl Catalog {
             None
         };
         self.moved = true;
-        let wanted = self.return_focus.take().or_else(|| self.selection());
-        if !self.filter_rows(wanted.as_ref(), 0) {
-            self.return_focus = wanted;
-        }
+        let wanted = self
+            .return_focus
+            .take()
+            .or_else(|| self.query.take().and_then(|query| query.wanted))
+            .or_else(|| self.selection());
+        self.filter_rows(wanted, 0, true);
     }
 
     pub fn toggle_mark(&mut self, mark: Mark, frame: &Frame) {
@@ -495,7 +504,7 @@ impl Catalog {
 
     fn refocus_after_removal(&mut self, id: BookId, path: PathBuf) {
         // Removal selects the successor, or the preceding book at EOF.
-        self.filter_rows(None, self.navigation.selected().unwrap_or(0));
+        self.filter_rows(None, self.navigation.selected().unwrap_or(0), false);
         self.return_focus = self.rows.is_empty().then_some(Selection {
             key: Some(id.to_string()),
             path,
@@ -547,40 +556,7 @@ impl Catalog {
             }),
         }
         self.ordered = rows;
-        self.filter_rows(selection.as_ref(), 0);
-    }
-
-    fn filter_rows(&mut self, selection: Option<&Selection>, fallback: usize) -> bool {
-        let mut rows = std::mem::take(&mut self.rows);
-        let books = self.books();
-        rows.clear();
-        rows.extend(
-            self.ordered
-                .iter()
-                .copied()
-                .filter(|&i| self.matches(&books[i])),
-        );
-        let focus = selection.and_then(|selected| {
-            selected
-                .key
-                .as_deref()
-                .and_then(|key| {
-                    rows.iter().position(|&i| {
-                        books[i].id.map_or_else(
-                            || self.mark_key(&books[i]) == Some(key),
-                            |id| id.to_string() == key,
-                        )
-                    })
-                })
-                .or_else(|| {
-                    rows.iter()
-                        .position(|&i| books[i].locations.contains(&selected.path))
-                })
-        });
-        self.navigation
-            .restore(rows.len(), focus.unwrap_or(fallback));
-        self.rows = rows;
-        focus.is_some()
+        self.filter_rows(selection, 0, false);
     }
 
     #[cfg(test)]
@@ -589,7 +565,7 @@ impl Catalog {
     }
 
     pub fn pending_work(&self) -> bool {
-        self.lookup.as_ref().is_some_and(resume::Lookup::working)
+        self.searching() || self.lookup.as_ref().is_some_and(resume::Lookup::working)
     }
 
     fn check_saved(&mut self) -> bool {
@@ -625,6 +601,10 @@ impl Catalog {
     }
 
     pub fn advance(&mut self) -> bool {
+        if self.searching() {
+            self.filter_more();
+            return true;
+        }
         if !self.scanning {
             return self.check_saved();
         }
@@ -683,6 +663,7 @@ impl Catalog {
 
     pub fn rescan(&mut self) {
         self.lookup = None;
+        self.query = None;
         self.folder.cancel();
         self.recent.cancel_scan();
         self.ordered.truncate(self.folder.library().len());
@@ -716,6 +697,11 @@ impl Catalog {
     fn after_move(&mut self, changed: bool) -> bool {
         self.moved = true;
         if changed {
+            if let Some(query) = &mut self.query {
+                query.wanted = None;
+                query.path_match = None;
+                query.fallback = self.navigation.selected().unwrap_or(0);
+            }
             self.return_focus = None;
         }
         let cleared = self.message.take().is_some();
