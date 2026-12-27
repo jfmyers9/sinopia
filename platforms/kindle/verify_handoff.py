@@ -129,18 +129,21 @@ class Handoff(PaperwhiteCase):
         opening, = replay(x4, X4, [], frames=root / "x4-before")
         self.assertTrue(opening.read_bytes() == desktop(X4, 28, 4))
 
-        # Reflow and restart on the daily profile so both frames use its
-        # reading status bar and reserved bottom margin.
+        # Open the daily reading menu and Typography, decrease Size, then
+        # apply. The first queued turn is frame 6 and must fail before saving.
         daily = "x4-daily"
-        *_, moved = replay(
-            x4, daily, [tap(240, 400), tap(240, 276), tap(130, 304), tap(240, 496), "right", "right"],
+        _, _, _, _, moved = replay(
+            x4, daily, [tap(240, 400), tap(388, 475), tap(240, 224), tap(340, 748), "right", "right"],
             frames=root / "x4-turn-failed", fail=6,
         )
         # A daily override leaves the legacy profile and its settings intact.
         self.check_save(sd, returned, 28, 3)
         override = sd / "appearance" / f"{ID}.txt"
         saved = override.read_bytes()
-        self.assertEqual(saved.decode().split()[3], "27")
+        version, book, settings, _checksum = saved.decode().split()
+        self.assertEqual((version, book), ("2", ID))
+        # The size byte follows the 16 hex digits of the face ID.
+        self.assertEqual(int(settings[16:18], 16), 27)
         reboot, = replay(x4, daily, [], frames=root / "x4-restart")
         self.assertTrue(reboot.read_bytes() == moved.read_bytes(), "Daily restart changed the page")
         self.check_save(sd, returned, 28, 3)
