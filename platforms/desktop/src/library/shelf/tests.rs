@@ -241,3 +241,110 @@ fn unavailable_progress_is_distinct_from_a_verified_empty_store() {
         app.shelf.cache.clear();
     }
 }
+
+#[test]
+fn watched_shelf_defers_refresh_while_reading_then_restores_and_forgets_only_paths() {
+    use crate::library::sources::Edit;
+    let temp = LibraryDir::new();
+    let root = temp.books();
+    let extra = temp.books().with_file_name("External");
+    let nested = extra.join("Fiction");
+    fs::create_dir_all(&nested).unwrap();
+    let extra = extra.canonicalize().unwrap();
+    let novel = nested.join("novel.epub");
+    fs::write(&novel, EPUB).unwrap();
+    fs::write(root.join("one.txt"), TEXT).unwrap();
+    let frame = Frame::new(640, 800, 512000).unwrap();
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    app.edit_sources(Edit::Watch(extra.clone())).unwrap();
+    settle(&mut app, &frame);
+    assert_eq!(app.catalog.len(), 1);
+    app.shelf.show(Some(Panel::Folders));
+    let before = render(&app, &frame);
+    app.command(Down, &frame);
+    app.command(Select, &frame);
+    assert_ne!(before, render(&app, &frame));
+    assert!(app.catalog.sources.recursive);
+    app.command(Back, &frame);
+    app.command(Back, &frame);
+    settle(&mut app, &frame);
+    assert_eq!(app.catalog.len(), 2);
+    app.command(Select, &frame);
+    assert_eq!(app.command(Right, &frame), Change::Turned);
+    let passage = app.reading_status().unwrap().book_permille;
+    let now = Instant::now() + Duration::from_secs(1);
+    fs::write(extra.join("another.txt"), "other book").unwrap();
+    assert!(app.watch_library(now).is_none());
+    assert_eq!(app.reading_status().unwrap().book_permille, passage);
+    app.command(Back, &frame);
+    assert_eq!(app.watch_library(now), Some(now));
+    settle(&mut app, &frame);
+    assert_eq!(app.catalog.len(), 3);
+    assert!(app.catalog.is_recent(app.catalog.selected().unwrap()));
+    drop(app);
+
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app, &frame);
+    assert_eq!(app.catalog.len(), 3);
+    assert!(app.catalog.sources.recursive);
+    let later = now + Duration::from_secs(1);
+    assert!(app.watch_library(later).unwrap() > later);
+    app.edit_sources(Edit::Remove(extra)).unwrap();
+    settle(&mut app, &frame);
+    assert_eq!(app.catalog.len(), 1);
+    assert_eq!(fs::read(&novel).unwrap(), EPUB);
+    let mut reopened = temp.browser();
+    settle(&mut reopened, &frame);
+    assert_eq!(reopened.catalog.len(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn external_recent_reopens_saved_page_and_library_copy_survives_removing_original() {
+    for (name, bytes) in [("outside.epub", EPUB), ("outside.txt", TEXT)] {
+        let temp = LibraryDir::new();
+        let downloads = temp.books().with_file_name("Downloads");
+        fs::create_dir(&downloads).unwrap();
+        let source = downloads.join(name);
+        fs::write(&source, bytes).unwrap();
+        let mut frame = Frame::new(480, 800, 384_000).unwrap();
+        let mut app = temp.browser();
+        settle(&mut app, &frame);
+        assert_eq!(app.open_path(source.clone(), &frame), Change::Redraw);
+        let id = app.current_book().unwrap().1;
+        assert_eq!(app.command(Right, &frame), Change::Turned);
+        app.draw(&mut frame);
+        let passage = frame.pixels().to_vec();
+        app.lifecycle(sinopia_core::controls::Cause::Close);
+        drop(app);
+
+        let mut app = temp.browser();
+        settle(&mut app, &frame);
+        assert_eq!(app.catalog.len(), 0);
+        assert!(app.current_book().is_none());
+        // Open Recent passes the external path through the Finder-open route.
+        app.open_path(source.clone(), &frame);
+        assert_eq!(app.current_book(), Some((source.as_path(), id)));
+        app.draw(&mut frame);
+        assert!(frame.pixels() == passage);
+        let copy = crate::library::import::copy_book(&source, id, &temp.books()).unwrap();
+        app.book_added(&copy, id).unwrap();
+        assert_eq!(app.current_book(), Some((source.as_path(), id)));
+        app.draw(&mut frame);
+        assert!(frame.pixels() == passage);
+        app.command(Back, &frame);
+        settle(&mut app, &frame);
+        drop(app);
+        fs::remove_file(&source).unwrap();
+        let mut app = temp.browser();
+        settle(&mut app, &frame);
+        app.shortcut(Shortcut::Continue, &frame);
+        assert_eq!(app.catalog.len(), 1);
+        app.command(Select, &frame);
+        assert_eq!(app.current_book(), Some((copy.as_path(), id)));
+        app.draw(&mut frame);
+        assert!(frame.pixels() == passage);
+    }
+}

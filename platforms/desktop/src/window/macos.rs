@@ -4,9 +4,16 @@ use super::{
     App, Change, Command, Input, ReaderAction, ReadingStatus, Shortcut, Viewport, WindowView,
     appearance::{Preferences, Theme, Width},
 };
-use sinopia_core::{Frame, controls::Cause};
-use std::path::PathBuf;
+use crate::library::sources::{Edit, Sources};
+use sinopia_core::{BookId, Frame, controls::Cause};
+use std::{path::PathBuf, thread::JoinHandle};
+
 use winit::{dpi::PhysicalSize, event_loop::ActiveEventLoop, window::Window};
+
+struct Addition {
+    book: BookId,
+    task: JoinHandle<Result<PathBuf, String>>,
+}
 
 pub(super) struct Mac {
     pub native: sinopia_appkit::Application,
@@ -14,6 +21,10 @@ pub(super) struct Mac {
     pub prefs: Preferences,
     pub sheet: bool,
     pub occluded: bool,
+    document: Option<(PathBuf, BookId)>,
+    sources: Option<Sources>,
+    addition: Option<Addition>,
+    pub quit_after_copy: bool,
 }
 
 impl Mac {
@@ -29,6 +40,10 @@ impl Mac {
             prefs: Preferences::load(crate::typography::settings_dir().as_deref()),
             sheet: false,
             occluded: false,
+            document: None,
+            sources: None,
+            addition: None,
+            quit_after_copy: false,
         })
     }
 
@@ -50,7 +65,74 @@ impl Mac {
         size
     }
 
-    pub fn refresh(&self, view: &dyn WindowView, window: &Window) -> [u32; 256] {
+    pub fn adding(&self) -> bool {
+        self.addition.is_some()
+    }
+
+    fn add_book(&mut self, view: &dyn WindowView, value: String) -> Result<(), &'static str> {
+        if self.adding() {
+            return Err("A book is already being added.");
+        }
+        let (path, book) = view.current_book().ok_or("Open a book first.")?;
+        let source = path.to_owned();
+        let root = if value.is_empty() {
+            view.library_folder()
+                .ok_or("Choose a library folder first.")?
+                .to_owned()
+        } else {
+            PathBuf::from(value)
+        };
+        let task = std::thread::Builder::new()
+            .name("sinopia-add-book".into())
+            .spawn(move || crate::library::import::copy_book(&source, book, &root))
+            .map_err(|_| "Could not start adding this book.")?;
+        self.addition = Some(Addition { book, task });
+        Ok(())
+    }
+
+    pub fn finish_addition(&mut self, view: &mut dyn WindowView) -> bool {
+        if self.sheet || !self.addition.as_ref().is_some_and(|a| a.task.is_finished()) {
+            return false;
+        }
+        let Addition { book, task } = self.addition.take().unwrap();
+        match task.join() {
+            Ok(Ok(path)) => {
+                if let Err(message) = view.book_added(&path, book) {
+                    self.native.error(message);
+                } else if self.quit_after_copy {
+                    return true;
+                } else {
+                    self.native
+                        .notice(&format!("In your library\n{}", path.display()));
+                }
+            }
+            Ok(Err(message)) => self.native.error(&message),
+            Err(_) => self.native.error("Could not finish adding this book."),
+        }
+        // Keep failures visible even when the user requested quit mid-copy.
+        self.quit_after_copy = false;
+        true
+    }
+
+    pub fn refresh(&mut self, view: &dyn WindowView, window: &Window) -> [u32; 256] {
+        // Register successful transitions only. A redraw after Clear Menu
+        // must not silently put the current title back in Open Recent.
+        let current = view.current_book();
+        if self.document.as_ref().map(|(p, id)| (p.as_path(), *id)) != current {
+            self.document = current.map(|(path, id)| {
+                if let Ok(absolute) = std::path::absolute(path) {
+                    self.native.note_recent(&absolute);
+                }
+                (path.to_owned(), id)
+            });
+        }
+        if self.sources.as_ref() != view.library_sources() {
+            self.sources = view.library_sources().cloned();
+            match &self.sources {
+                Some(s) => self.native.library_sources(s.recursive, &s.folders),
+                None => self.native.library_sources(false, &[]),
+            }
+        }
         let palette = self
             .prefs
             .theme
@@ -111,6 +193,7 @@ impl Mac {
             &tools
                 .notice
                 .map(str::to_owned)
+                .or_else(|| self.adding().then(|| "Adding book to library…".into()))
                 .or_else(|| footer.as_ref().map(detail))
                 .unwrap_or_default(),
             footer.map(|s| s.book_permille),
@@ -236,6 +319,21 @@ impl App<'_> {
             result
         } else if mac.sheet {
             return;
+        } else if action == "add-book" {
+            if let Err(message) = mac.add_book(self.view, value) {
+                mac.native.error(message);
+            }
+            Change::Redraw
+        } else if matches!(action, "watch-folder" | "unwatch-folder" | "recursive") {
+            let edit = match action {
+                "watch-folder" => Edit::Watch(value.into()),
+                "unwatch-folder" => Edit::Remove(value.into()),
+                _ => Edit::ToggleSubfolders,
+            };
+            if let Err(message) = self.view.edit_sources(edit) {
+                mac.native.error(message);
+            }
+            Change::Redraw
         } else if action == "paste" {
             super::handle_key(
                 self.view,

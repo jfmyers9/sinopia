@@ -3,6 +3,7 @@ use super::{
     marks::{self, Mark, Marks},
     recent::Recent,
     search::Search,
+    sources::{Edit, Sources},
 };
 use sinopia_core::{BookId, Frame, Input};
 use sinopia_storage::library::{Availability, Book, Folder, PagedSelection, search};
@@ -35,6 +36,7 @@ impl Order {
 pub struct Catalog {
     root: PathBuf,
     folder: Folder,
+    pub sources: Sources,
     recent: Recent,
     state: Option<PathBuf>,
     favourites: Marks,
@@ -85,9 +87,23 @@ impl Catalog {
                 Collections::default()
             })
         });
+        // An explicitly chosen alias may point to a library. Child
+        // symlinks remain outside the scanner's scope.
+        let root = if root.is_symlink() {
+            root.canonicalize().unwrap_or(root)
+        } else {
+            std::path::absolute(&root).unwrap_or(root)
+        };
+        let sources = Sources::load(state.as_deref(), &root).unwrap_or_else(|_| {
+            message = Some("Cannot load watched folders".into());
+            Sources::default()
+        });
+        let mut folder = Folder::new(root.clone());
+        folder.configure(sources.folders.clone(), sources.recursive);
         Self {
-            root: root.clone(),
-            folder: Folder::new(root),
+            root,
+            folder,
+            sources,
             recent: Recent::load(state.clone()),
             state,
             favourites,
@@ -107,6 +123,20 @@ impl Catalog {
             message,
             moved: false,
         }
+    }
+
+    pub fn edit_sources(&mut self, edit: Edit) -> Result<(), &'static str> {
+        self.sources = self
+            .sources
+            .edited(edit, self.state.as_deref(), &self.root)?;
+        self.rescan();
+        self.folder
+            .configure(self.sources.folders.clone(), self.sources.recursive);
+        Ok(())
+    }
+
+    pub fn changed_on_disk(&mut self) -> bool {
+        !self.scanning && self.folder.poll_changes(NonZeroUsize::new(32).unwrap())
     }
 
     pub fn root(&self) -> &Path {

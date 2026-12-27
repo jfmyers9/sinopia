@@ -492,6 +492,29 @@ pub trait WindowView {
     #[cfg(feature = "networking")]
     fn confirm_restore(&mut self) {}
 
+    fn edit_sources(
+        &mut self,
+        _edit: crate::library::sources::Edit,
+    ) -> std::result::Result<(), &'static str> {
+        Err("Open a library first")
+    }
+    #[cfg(target_os = "macos")]
+    fn library_sources(&self) -> Option<&crate::library::sources::Sources> {
+        None
+    }
+    #[cfg(target_os = "macos")]
+    fn current_book(&self) -> Option<(&std::path::Path, sinopia_core::BookId)> {
+        None
+    }
+    #[cfg(target_os = "macos")]
+    fn book_added(
+        &mut self,
+        _path: &std::path::Path,
+        _id: sinopia_core::BookId,
+    ) -> std::result::Result<(), &'static str> {
+        Ok(())
+    }
+
     fn layout_shelf(&mut self, _frame: &Frame, _scale: u16) {}
     fn paint_shelf(&self, _pixels: &mut [u32], _width: usize, _paper: u32, _ink: u32) {}
 
@@ -570,6 +593,12 @@ pub trait WindowView {
     fn advance_with_frame(&mut self, _frame: &Frame) -> bool {
         self.advance()
     }
+    /// Watch only an idle, visible shelf. Return now to redraw a changed
+    /// library or a future deadline for the next metadata batch.
+    fn watch_library(&mut self, _now: Instant) -> Option<Instant> {
+        None
+    }
+
     /// Whether a background worker is still running and needs periodic polling.
     fn pending_work(&self) -> bool {
         false
@@ -860,6 +889,17 @@ impl App<'_> {
             }
             return events.exit();
         }
+        #[cfg(target_os = "macos")]
+        if let Some(mac) = &mut self.mac
+            && mac.adding()
+            && !mac.quit_after_copy
+        {
+            mac.quit_after_copy = true;
+            if let Some(screen) = &self.screen {
+                screen.window.set_title("Sinopia — Finishing library copy…");
+            }
+            return;
+        }
         let searching = self.view.search_focused();
         if !self.view.prepare_leave(Departure::Quit) {
             return self.changed(events, searching, Change::Opened);
@@ -1037,6 +1077,25 @@ impl ApplicationHandler<(String, String)> for App<'_> {
             }
             return events.exit();
         }
+        #[cfg(target_os = "macos")]
+        let adding = if let Some(mac) = &mut self.mac {
+            if self.pointer.active.is_none() && mac.finish_addition(self.view) {
+                if std::mem::take(&mut mac.quit_after_copy) {
+                    return self.request_exit(events);
+                }
+                if let Some(screen) = &self.screen {
+                    screen
+                        .window
+                        .set_title(&title(&self.profile, &self.frame, self.view));
+                    screen.window.request_redraw();
+                }
+            }
+            mac.adding() && !mac.sheet
+        } else {
+            false
+        };
+        #[cfg(not(target_os = "macos"))]
+        let adding = false;
         if self.more_batches
             && self.pointer.active.is_none()
             && let Some(screen) = &self.screen
@@ -1044,7 +1103,7 @@ impl ApplicationHandler<(String, String)> for App<'_> {
             self.next_poll = None;
             events.set_control_flow(ControlFlow::Wait);
             screen.window.request_redraw();
-        } else if self.view.pending_work()
+        } else if (self.view.pending_work() || adding)
             && self.pointer.active.is_none()
             && let Some(screen) = &self.screen
         {
@@ -1062,7 +1121,19 @@ impl ApplicationHandler<(String, String)> for App<'_> {
             }
         } else {
             self.next_poll = None;
-            events.set_control_flow(ControlFlow::Wait);
+            let now = Instant::now();
+            let mut flow = ControlFlow::Wait;
+            if self.pointer.active.is_none()
+                && let Some(screen) = &self.screen
+                && let Some(next) = self.view.watch_library(now)
+            {
+                if next <= now {
+                    screen.window.request_redraw();
+                } else {
+                    flow = ControlFlow::WaitUntil(next);
+                }
+            }
+            events.set_control_flow(flow);
         }
     }
 
@@ -1180,7 +1251,7 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                     }
                 }
                 #[cfg(target_os = "macos")]
-                if let Some(mac) = &self.mac {
+                if let Some(mac) = &mut self.mac {
                     let window = &screen.window;
                     let palette = mac.refresh(self.view, window);
                     let page = mac.page_size(

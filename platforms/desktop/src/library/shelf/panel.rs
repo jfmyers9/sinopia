@@ -1,5 +1,6 @@
 #[cfg(feature = "networking")]
 use super::super::actions::Action;
+use super::super::sources::Edit;
 use super::{
     paint::{display_title, format_name, jacket, progress},
     *,
@@ -13,6 +14,7 @@ impl Panel {
             Self::Collections { assign: true } => "Add to collections",
             Self::Collections { .. } => "Collections",
             Self::Options => "Library options",
+            Self::Folders => "Watched folders",
             Self::Manage(_) => "Manage collection",
             Self::Edit {
                 rename: Some(_), ..
@@ -34,6 +36,10 @@ enum Choice {
     #[cfg(feature = "networking")]
     Sync,
     Option(usize),
+    Folders,
+    Watch,
+    Subfolders,
+    RemoveFolder(usize),
     New,
     Toggle(usize),
     View(usize),
@@ -115,6 +121,29 @@ impl Panel {
                     .map(|(i, (label, _))| (label.into(), Choice::Option(i)))
                     .collect();
                 rows.insert(rows.len() - 1, ("Reader exchange…".into(), Choice::Devices));
+                rows.insert(rows.len() - 1, ("Watched folders…".into(), Choice::Folders));
+                rows
+            }
+            Panel::Folders => {
+                let mut rows = vec![
+                    ("Watch another folder…".into(), Choice::Watch),
+                    (
+                        if cat.sources.recursive {
+                            "Exclude subfolders"
+                        } else {
+                            "Include subfolders"
+                        }
+                        .into(),
+                        Choice::Subfolders,
+                    ),
+                ];
+                for (index, path) in cat.sources.folders.iter().enumerate() {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    rows.push((
+                        format!("Stop watching   ·   {name}"),
+                        Choice::RemoveFolder(index),
+                    ));
+                }
                 rows
             }
             Panel::Collections { assign } => {
@@ -157,7 +186,9 @@ impl Panel {
 
 impl Shelf {
     fn capacity(&self, p: Panel) -> usize {
-        if p == Panel::Devices && self.exchange.titles {
+        if p == Panel::Folders {
+            self.panel_rows.saturating_sub(2).max(2)
+        } else if p == Panel::Devices && self.exchange.titles {
             self.panel_rows.saturating_sub(2).max(3)
         } else if p == Panel::Devices {
             4
@@ -379,6 +410,31 @@ impl Shelf {
             Panel::Devices => {
                 y += self.exchange.draw(cat, c, x, y, width);
             }
+            Panel::Folders => {
+                let selected = self
+                    .focus
+                    .checked_sub(2)
+                    .and_then(|i| cat.sources.folders.get(i));
+                let (caption, path) =
+                    selected.map_or(("Library", cat.root()), |p| ("Watching", p.as_path()));
+                c.label(
+                    Rect(x, y, width, 22),
+                    &format!("{caption}   ·   {}", path.display()),
+                    14,
+                    c.muted,
+                );
+                c.label(
+                    Rect(x, y + 25, width, 22),
+                    if cat.sources.recursive {
+                        "Includes subfolders. Books stay in place."
+                    } else {
+                        "Top level only. Books stay in place."
+                    },
+                    14,
+                    c.muted,
+                );
+                y += 62;
+            }
             Panel::Options => {}
         }
         let rows = panel.choices(cat, &self.exchange);
@@ -447,6 +503,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             return Change::Redraw;
         }
         let next = match self.shelf.panel {
+            Some(Panel::Folders) => Some(Panel::Options),
             Some(Panel::Collections { assign: true }) => Some(Panel::Details),
             Some(Panel::Manage(_)) => Some(Panel::Collections { assign: false }),
             Some(Panel::Edit {
@@ -508,6 +565,31 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             Choice::Open => {
                 shelf.show(None);
                 return self.select(frame);
+            }
+            Choice::Folders => Some(Panel::Folders),
+            Choice::Watch | Choice::Subfolders | Choice::RemoveFolder(_) => {
+                let edit = match action {
+                    Choice::Subfolders => Edit::ToggleSubfolders,
+                    Choice::RemoveFolder(index) => Edit::Remove(cat.sources.folders[index].clone()),
+                    _ => {
+                        #[cfg(target_os = "macos")]
+                        if sinopia_appkit::choose_watch_folder() {
+                            return Change::None;
+                        }
+                        match (self.pick_folder)() {
+                            crate::launcher::Picked::Path(path) => Edit::Watch(path),
+                            crate::launcher::Picked::Cancelled => return Change::None,
+                            crate::launcher::Picked::Unavailable => {
+                                shelf.error = Some("Folder picker unavailable");
+                                return Change::Redraw;
+                            }
+                        }
+                    }
+                };
+                if let Err(error) = self.edit_sources(edit) {
+                    self.shelf.error = Some(error);
+                }
+                return Change::Redraw;
             }
             Choice::Option(index) => {
                 shelf.show(None);

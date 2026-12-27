@@ -4,6 +4,8 @@ mod actions;
 mod artwork;
 mod catalog;
 mod collections;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod import;
 mod marks;
 mod overview;
 pub mod reader;
@@ -12,6 +14,7 @@ mod recent;
 mod render;
 pub(crate) mod search;
 mod shelf;
+pub(crate) mod sources;
 pub(crate) mod state;
 
 use self::{
@@ -71,6 +74,7 @@ pub struct Browser<'a, F> {
     reader: Option<Box<dyn WindowView + 'a>>,
     active_book: Option<(PathBuf, String, BookId)>,
     window_hidden: bool,
+    next_watch: std::time::Instant,
     #[cfg(feature = "networking")]
     services_config: SessionConfig,
     #[cfg(feature = "networking")]
@@ -113,6 +117,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             reader: None,
             active_book: None,
             window_hidden: false,
+            next_watch: std::time::Instant::now(),
             #[cfg(feature = "networking")]
             services_config: SessionConfig::load(None),
             #[cfg(feature = "networking")]
@@ -500,6 +505,49 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         self.reader.as_ref()?.reading_status()
     }
 
+    fn edit_sources(&mut self, edit: sources::Edit) -> std::result::Result<(), &'static str> {
+        if self.reader.is_some()
+            || self.overview.is_some()
+            || self.actions.is_some()
+            || self.service_title().is_some()
+            || (self.shelf.modal() && !self.shelf.folders_open())
+        {
+            return Err("Return to the library first");
+        }
+        self.catalog.edit_sources(edit)?;
+        self.shelf.cache.clear();
+        self.shelf.folders_changed();
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn library_sources(&self) -> Option<&sources::Sources> {
+        Some(&self.catalog.sources)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn current_book(&self) -> Option<(&Path, BookId)> {
+        self.active_book
+            .as_ref()
+            .map(|(path, _, id)| (path.as_path(), *id))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn book_added(&mut self, path: &Path, id: BookId) -> std::result::Result<(), &'static str> {
+        if path.parent() == Some(self.catalog.root()) {
+            if self
+                .active_book
+                .as_ref()
+                .is_some_and(|(_, _, active)| *active == id)
+            {
+                self.catalog.opened(path, id);
+            }
+            self.shelf.cache.clear();
+            self.catalog.rescan();
+        }
+        Ok(())
+    }
+
     fn layout_shelf(&mut self, frame: &Frame, scale: u16) {
         if self.reader.is_none() {
             self.scale_percent = scale;
@@ -602,6 +650,26 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
     #[cfg(feature = "networking")]
     fn sync_status(&self) -> Option<crate::handoff::Status> {
         self.handoff.status(self.reader.as_deref())
+    }
+
+    fn watch_library(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
+        if self.window_hidden
+            || self.reader.is_some()
+            || self.menu_open()
+            || self.catalog.scanning
+            || self.search_focused()
+        {
+            return None;
+        }
+        if now >= self.next_watch {
+            self.next_watch = now + std::time::Duration::from_millis(500);
+            if self.catalog.changed_on_disk() {
+                self.shelf.cache.clear();
+                self.catalog.rescan();
+                return Some(now);
+            }
+        }
+        Some(self.next_watch)
     }
 
     fn pending_work(&self) -> bool {

@@ -56,6 +56,7 @@ enum Panel {
     Devices,
     Details,
     Options,
+    Folders,
     Collections { assign: bool },
     Manage(usize),
     Edit { rename: Option<usize>, assign: bool },
@@ -113,6 +114,14 @@ impl Shelf {
 
     pub fn modal(&self) -> bool {
         self.panel.is_some()
+    }
+    pub fn folders_open(&self) -> bool {
+        self.panel == Some(Panel::Folders)
+    }
+    pub fn folders_changed(&mut self) {
+        if self.folders_open() {
+            self.show(Some(Panel::Folders));
+        }
     }
     pub fn editing(&self) -> bool {
         self.field.focused()

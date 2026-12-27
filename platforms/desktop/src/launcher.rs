@@ -220,6 +220,7 @@ pub struct Launcher<'a> {
     pick_folder: FolderPicker<'a>,
     pick_book: BookPicker<'a>,
     window_hidden: bool,
+    return_library: Option<PathBuf>,
     #[cfg(feature = "networking")]
     services_config: SessionConfig,
     #[cfg(feature = "networking")]
@@ -254,6 +255,7 @@ impl<'a> Launcher<'a> {
             pick_folder: Rc::new(RefCell::new(pick_folder)),
             pick_book: Box::new(pick_book),
             window_hidden: false,
+            return_library: None,
             #[cfg(feature = "networking")]
             services_config,
             #[cfg(feature = "networking")]
@@ -281,12 +283,13 @@ impl<'a> Launcher<'a> {
         #[cfg(feature = "networking")]
         let progress_dirs = crate::progress::progress_dirs()
             .map(|(current, previous)| ProgressDirs { current, previous });
+        let return_library = settings.as_deref().and_then(state::load_library_dir);
         Self {
             mode: Mode::Book {
                 view,
                 path,
                 book_id,
-                return_to_welcome: false,
+                return_to_welcome: return_library.is_some(),
             },
             open: Rc::new(RefCell::new(open)),
             scale_percent: 100,
@@ -296,6 +299,7 @@ impl<'a> Launcher<'a> {
             pick_folder: Rc::new(RefCell::new(pick_folder)),
             pick_book: Box::new(pick_book),
             window_hidden: false,
+            return_library,
             #[cfg(feature = "networking")]
             services_config,
             #[cfg(feature = "networking")]
@@ -346,6 +350,7 @@ impl<'a> Launcher<'a> {
             pick_folder: Rc::new(RefCell::new(pick_folder)),
             pick_book: Box::new(pick_book),
             window_hidden: false,
+            return_library: None,
             #[cfg(feature = "networking")]
             services_config,
             #[cfg(feature = "networking")]
@@ -531,6 +536,7 @@ impl WindowView for Launcher<'_> {
     fn library_folder(&self) -> Option<&Path> {
         match &self.mode {
             Mode::Library(browser) => browser.library_folder(),
+            Mode::Book { .. } => self.return_library.as_deref(),
             _ => None,
         }
     }
@@ -569,6 +575,65 @@ impl WindowView for Launcher<'_> {
             Mode::Book { view, .. } => view.reading_status(),
             Mode::Welcome { .. } | Mode::Calibration(_) => None,
         }
+    }
+
+    fn edit_sources(
+        &mut self,
+        edit: crate::library::sources::Edit,
+    ) -> std::result::Result<(), &'static str> {
+        match &mut self.mode {
+            Mode::Library(browser) => browser.edit_sources(edit),
+            _ => Err("Open a library first"),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn library_sources(&self) -> Option<&crate::library::sources::Sources> {
+        match &self.mode {
+            Mode::Library(browser) => browser.library_sources(),
+            _ => None,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn current_book(&self) -> Option<(&Path, BookId)> {
+        match &self.mode {
+            Mode::Library(browser) => browser.current_book(),
+            Mode::Book {
+                path: Some(path),
+                book_id: Some(id),
+                ..
+            } => Some((path, *id)),
+            _ => None,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn book_added(&mut self, path: &Path, id: BookId) -> std::result::Result<(), &'static str> {
+        if let Mode::Library(browser) = &mut self.mode {
+            return browser.book_added(path, id);
+        }
+        let root = path.parent().ok_or("Library folder unavailable")?;
+        if let Mode::Book {
+            return_to_welcome,
+            book_id,
+            ..
+        } = &mut self.mode
+        {
+            *return_to_welcome = true;
+            if *book_id == Some(id) {
+                crate::library::remember_open(self.state.as_deref(), path, id);
+            }
+        }
+        self.return_library = Some(root.to_owned());
+        if let Some(dir) = &self.settings {
+            state::save_library_dir(dir, root)
+                .map_err(|_| "Book copied, but the library folder could not be remembered.")?;
+        }
+        if matches!(self.mode, Mode::Welcome { .. }) {
+            self.enter_folder(root.to_owned());
+        }
+        Ok(())
     }
 
     fn layout_shelf(&mut self, frame: &Frame, scale: u16) {
@@ -796,6 +861,13 @@ impl WindowView for Launcher<'_> {
         }
     }
 
+    fn watch_library(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
+        match &mut self.mode {
+            Mode::Library(browser) => browser.watch_library(now),
+            _ => None,
+        }
+    }
+
     fn pending_work(&self) -> bool {
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
@@ -1000,6 +1072,9 @@ impl WindowView for Launcher<'_> {
             } => {
                 let change = view.command(command, frame);
                 if change == Change::Exit && *return_to_welcome {
+                    if let Some(dir) = self.return_library.take().filter(|d| d.is_dir()) {
+                        return self.enter_folder(dir);
+                    }
                     self.close_active_book();
                     self.mode = Mode::Welcome {
                         focus: 1,
@@ -1050,6 +1125,9 @@ impl WindowView for Launcher<'_> {
             } => {
                 let change = view.touch(gesture, frame);
                 if change == Change::Exit && *return_to_welcome {
+                    if let Some(dir) = self.return_library.take().filter(|d| d.is_dir()) {
+                        return self.enter_folder(dir);
+                    }
                     self.close_active_book();
                     self.mode = Mode::Welcome {
                         focus: 1,
@@ -1159,6 +1237,38 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn first_add_from_welcome_returns_to_the_selected_library_and_remembers_it() {
+        let env = TempEnv::new();
+        let frame = Frame::new(480, 800, 384_000).unwrap();
+        let root = env.root.join("Books");
+        fs::create_dir(&root).unwrap();
+        let path = env.root.join("Downloads.epub");
+        fs::write(&path, EPUB).unwrap();
+        let mut launcher = Launcher::with_test_hooks(
+            Some(env.state()),
+            Some(env.settings()),
+            env.opener(),
+            || Picked::Cancelled,
+            || Picked::Cancelled,
+            || Statistics::new(Some(env.stats())),
+        );
+        launcher.open_path(path.clone(), &frame);
+        let (_, id) = launcher.current_book().unwrap();
+        assert!(launcher.library_folder().is_none());
+        let copy = crate::library::import::copy_book(&path, id, &root).unwrap();
+        launcher.book_added(&copy, id).unwrap();
+        assert_eq!(launcher.current_book(), Some((path.as_path(), id)));
+        assert_eq!(state::load_library_dir(&env.settings()), Some(root.clone()));
+        assert_eq!(launcher.native_back(&frame), Change::Redraw);
+        while launcher.advance() {}
+        assert_eq!(launcher.library_folder(), Some(root.as_path()));
+        assert!(launcher.current_book().is_none());
+        launcher.command(Select, &frame);
+        assert_eq!(launcher.current_book(), Some((copy.as_path(), id)));
     }
 
     #[test]
