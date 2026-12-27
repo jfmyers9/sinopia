@@ -1,11 +1,13 @@
-//! A read-only snapshot independent of the shelf filters. Match EPUBs by
-//! publication ID. Plain text must be identified from bytes, never a path.
-use super::super::super::{Catalog, reading};
+//! One cancellable worker per shelf notebook. Each query reads one book
+//! at a time and filters before any aggregate result limit is applied.
+use super::{
+    super::super::{Catalog, reading},
+    results::{Builder, MEMORY, Result, Snapshot, Volume},
+};
 use crate::notebook::{self, Entry, MAX_QUOTE_BYTES, Notebook};
 use sinopia_core::{BookId, Publication, location};
 use sinopia_storage::library::Availability;
 use std::{
-    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     sync::{
@@ -15,25 +17,11 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-const MAX_ROWS: usize = 16384;
-const SNAPSHOT_BYTES: usize = 32 << 20;
 const PATH_BYTES: usize = 8 << 20;
 const BATCH: usize = 64;
+const LEGACY_BYTES: usize = 8 << 20;
 
-pub(super) struct Volume {
-    pub id: BookId,
-    pub title: String,
-    pub path: Option<PathBuf>,
-    pub entries: Vec<Entry>,
-}
-
-#[derive(Default)]
-pub(super) struct Snapshot {
-    pub books: Vec<Volume>,
-    pub skipped: usize,
-}
-
-struct Candidate {
+pub(super) struct Candidate {
     id: Option<BookId>,
     title: String,
     path: PathBuf,
@@ -43,19 +31,16 @@ pub(super) struct Scan {
     root: PathBuf,
     candidates: Vec<Candidate>,
     cursor: usize,
+    location: usize,
     budget: usize,
     stop: Arc<AtomicBool>,
-    worker: Option<JoinHandle<io::Result<Snapshot>>>,
+    worker: Option<JoinHandle<Result<Snapshot>>>,
 }
 
 impl Drop for Scan {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.cancel();
     }
-}
-
-fn limit() -> io::Error {
-    io::Error::other("Notebook scan limit reached")
 }
 
 impl Scan {
@@ -64,6 +49,7 @@ impl Scan {
             root,
             candidates: Vec::new(),
             cursor: 0,
+            location: 0,
             budget: PATH_BYTES,
             stop: Arc::default(),
             worker: None,
@@ -72,175 +58,216 @@ impl Scan {
     pub fn pending(&self) -> bool {
         self.worker.is_some()
     }
-    // Copy at most one batch of metadata per UI tick. The one background
-    // worker owns all source reads. No book or decoder reaches the UI.
-    pub fn advance(&mut self, catalog: &Catalog) -> io::Result<Option<Snapshot>> {
+    pub fn cancel(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+    // At most 64 locations per tick, including duplicates. All filesystem
+    // reads, filtering, temporary writes and initial paging run off-thread.
+    pub fn advance(&mut self, catalog: &Catalog, query: &str) -> Result<Option<Snapshot>> {
         if let Some(worker) = &self.worker {
             if !worker.is_finished() {
                 return Ok(None);
             }
-            return self
-                .worker
-                .take()
-                .unwrap()
-                .join()
-                .map_err(|_| io::Error::other("Notebook worker stopped"))?
-                .map(Some);
+            let data = self.worker.take().unwrap().join();
+            if self.stop.load(Ordering::Relaxed) {
+                // Coalesce every edit made before this worker stopped. Never
+                // publish its results or run multiple scans for one panel.
+                *self = Self::new(self.root.clone());
+                return Ok(None);
+            }
+            return data.map_err(|_| "Notebook worker stopped")?.map(Some);
         }
         let books = catalog.books();
-        let end = (self.cursor + BATCH).min(books.len());
-        for book in &books[self.cursor..end] {
-            if !matches!(
+        for _ in 0..BATCH {
+            let Some(book) = books.get(self.cursor) else {
+                break;
+            };
+            if matches!(
                 book.availability,
                 Availability::Unchecked | Availability::Available
-            ) {
-                continue;
-            }
-            if let Some(path) = book.locations.first() {
+            ) && let Some(path) = book.locations.get(self.location)
+            {
                 self.budget = self
                     .budget
                     .checked_sub(path.as_os_str().len() + book.title.len())
-                    .ok_or_else(limit)?;
-                self.candidates.try_reserve(1).map_err(|_| limit())?;
+                    .ok_or("Book paths and titles exceed 8 MiB")?;
+                self.candidates.try_reserve(1).map_err(|_| MEMORY)?;
                 self.candidates.push(Candidate {
                     id: book.id,
                     title: book.title.clone(),
                     path: path.clone(),
                 });
+                self.location += 1;
+                if self.location < book.locations.len() {
+                    continue;
+                }
             }
+            self.cursor += 1;
+            self.location = 0;
         }
-        self.cursor = end;
-        if end == books.len() {
+        if self.cursor >= books.len() {
             let root = self.root.clone();
             let candidates = std::mem::take(&mut self.candidates);
             let stop = self.stop.clone();
+            let query = query.to_owned();
             self.worker = Some(
                 thread::Builder::new()
                     .name("sinopia-notebook".into())
-                    .spawn(move || load(&root, candidates, || stop.load(Ordering::Relaxed)))?,
+                    .spawn(move || load(&root, candidates, &query, || stop.load(Ordering::Relaxed)))
+                    .map_err(|_| "Cannot start notebook search")?,
             );
         }
         Ok(None)
     }
 }
 
-fn load(
+pub(super) fn load(
     root: &Path,
     candidates: Vec<Candidate>,
+    query: &str,
     cancelled: impl Fn() -> bool,
-) -> io::Result<Snapshot> {
-    let mut result = Snapshot::default();
-    let mut table = BTreeMap::new();
-    let mut bytes = SNAPSHOT_BYTES;
-    let mut rows = MAX_ROWS;
-    for id in notebook::book_ids(root)? {
+) -> Result<Snapshot> {
+    let ids = notebook::book_ids_while(root, &cancelled).map_err(|err| match err.kind() {
+        io::ErrorKind::FileTooLarge => "Over 65,536 files in notebook and annotations folders",
+        io::ErrorKind::OutOfMemory => MEMORY,
+        _ => "Cannot read notebook folders",
+    })?;
+    let mut result = Builder::default();
+    let mut paths = Vec::new();
+    paths
+        .try_reserve_exact(candidates.len())
+        .map_err(|_| MEMORY)?;
+    paths.extend(
+        candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| Some((c.id?, i))),
+    );
+    paths.sort_unstable();
+    let mut text_budget = 256u64 << 20;
+    let mut identified_text = false;
+    for id in ids {
         if cancelled() {
-            return Err(io::ErrorKind::Interrupted.into());
+            return Err("Search cancelled");
         }
         let Ok(data) = Notebook::load(root, id) else {
-            result.skipped += 1;
+            result.data.skipped += 1;
             continue;
         };
-        let entries = data.into_entries();
+        let mut entries = data.into_entries();
         if entries.is_empty() {
             continue;
         }
-        rows = rows.checked_sub(entries.len()).ok_or_else(limit)?;
-        for e in &entries {
-            bytes = bytes
-                .checked_sub(e.quote.len() + e.note.len() + e.mark.excerpt.len())
-                .ok_or_else(limit)?;
-        }
-        table.insert(
-            id,
-            Volume {
-                id,
-                title: format!("Book {id}"),
-                path: None,
-                entries,
-            },
-        );
-    }
-    let mut missing_text = table
-        .values()
-        .filter(|book| book.entries.iter().any(|e| e.mark.start.chapter.is_none()))
-        .count();
-    let mut text_budget = 256u64 << 20;
-    for candidate in candidates {
-        if cancelled() {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        let text = if candidate.id.is_none() && missing_text > 0 {
-            reading::notebook_text(&candidate.path, &mut text_budget, &cancelled)
-        } else {
-            None
-        };
-        let Some(id) = candidate
-            .id
-            .or_else(|| text.as_deref().map(BookId::for_text))
-        else {
-            continue;
-        };
-        let Some(book) = table.get_mut(&id) else {
-            continue;
-        };
-        if book.path.is_some() {
-            continue;
-        }
-        let path = &candidate.path;
-        let plain = path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"));
-        if plain {
-            missing_text = missing_text.saturating_sub(1);
-        }
-        if book.entries.iter().any(needs_quote) {
-            if plain {
-                if let Some(source) =
-                    text.or_else(|| reading::notebook_text(path, &mut text_budget, &cancelled))
-                    && BookId::for_text(&source) == id
-                {
-                    for e in book.entries.iter_mut().filter(|e| needs_quote(e)) {
-                        if let Some(value) = source
-                            .get(e.mark.start.byte_offset as usize..e.mark.end.unwrap() as usize)
-                        {
-                            bytes = bytes.checked_sub(value.len()).ok_or_else(limit)?;
-                            e.quote = value.into();
-                        }
-                    }
+
+        // Only identify loose TXT files if a text notebook needs them. ZIP
+        // editions already have an ID. A filename alone never identifies text.
+        if !identified_text && entries.iter().any(|e| e.mark.start.chapter.is_none()) {
+            identified_text = true;
+            for (i, c) in candidates
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.id.is_none())
+            {
+                if cancelled() {
+                    return Err("Search cancelled");
                 }
-            } else {
-                let (_, quotes) = reading::inspect_in(
-                    path,
-                    Some(id),
-                    &cancelled,
-                    |publication| legacy(publication, &book.entries, bytes, &cancelled),
-                    None::<&sinopia_storage::FileProgressStore>,
-                );
-                if let Some(quotes) = quotes {
-                    for (i, value) in quotes {
-                        bytes -= value.len();
-                        book.entries[i].quote = value;
-                    }
+                if let Some(text) = reading::notebook_text(&c.path, &mut text_budget, &cancelled) {
+                    paths.push((BookId::for_text(&text), i));
                 }
             }
+            paths.sort_unstable();
         }
-        book.title = candidate.title;
-        book.path = Some(candidate.path);
+
+        let start = paths.partition_point(|(key, _)| *key < id);
+        let copies = paths[start..]
+            .iter()
+            .take_while(|(key, _)| *key == id)
+            .map(|&(_, i)| &candidates[i]);
+        let source = resolve(id, copies, &mut entries, &mut text_budget, &cancelled)?;
+        result.data.previews += entries
+            .iter()
+            .filter(|e| e.quote.is_empty() && e.mark.end.is_some())
+            .count();
+        let book = if let Some(c) = source {
+            Volume::new(id, c.title.clone(), Some(c.path.clone()))
+        } else {
+            Volume::new(id, format!("Book {id}"), None)
+        };
+        result.include(book, entries, query, &cancelled)?;
     }
-    result
-        .books
-        .try_reserve_exact(table.len())
-        .map_err(|_| limit())?;
-    result.books.extend(table.into_values());
-    result.books.sort_unstable_by(|a, b| {
-        a.path
-            .is_none()
-            .cmp(&b.path.is_none())
-            .then(a.title.cmp(&b.title))
-            .then(a.id.cmp(&b.id))
-    });
-    Ok(result)
+    result.finish()
+}
+
+fn resolve<'a>(
+    id: BookId,
+    copies: impl Iterator<Item = &'a Candidate>,
+    entries: &mut [Entry],
+    text_budget: &mut u64,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Option<&'a Candidate>> {
+    let mut source = None;
+    let mut remaining = LEGACY_BYTES;
+    let recover = entries.iter().any(needs_quote)
+        && entries.iter().filter(|e| needs_quote(e)).all(|e| {
+            let len = (e.mark.end.unwrap() - e.mark.start.byte_offset) as usize;
+            if len > remaining {
+                return false;
+            }
+            remaining -= len;
+            true
+        });
+    for candidate in copies {
+        if cancelled() {
+            return Err("Search cancelled");
+        }
+        let path = &candidate.path;
+        if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        if !recover {
+            source = Some(candidate);
+            break;
+        }
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+        {
+            let Some(text) = reading::notebook_text(path, text_budget, cancelled)
+                .filter(|text| BookId::for_text(text) == id)
+            else {
+                continue;
+            };
+            for e in entries.iter_mut().filter(|e| needs_quote(e)) {
+                if let Some(value) =
+                    text.get(e.mark.start.byte_offset as usize..e.mark.end.unwrap() as usize)
+                {
+                    e.quote.try_reserve_exact(value.len()).map_err(|_| MEMORY)?;
+                    e.quote.push_str(value);
+                }
+            }
+        } else {
+            let (reading, quotes) = reading::inspect_in(
+                path,
+                Some(id),
+                cancelled,
+                |publication| legacy(publication, entries, LEGACY_BYTES, cancelled),
+                None::<&sinopia_storage::FileProgressStore>,
+            );
+            if reading.id != Some(id) {
+                continue;
+            }
+            source.get_or_insert(candidate);
+            let Some(quotes) = quotes else {
+                continue;
+            };
+            for (index, value) in quotes {
+                entries[index].quote = value;
+            }
+        }
+        source = Some(candidate);
+        break;
+    }
+    Ok(source)
 }
 
 fn needs_quote(e: &Entry) -> bool {
