@@ -20,6 +20,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Keep each CLI child isolated from descriptors belonging to the other
+// pseudo-terminal. The actual reader also has just one transfer at a time.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Station {
     master: File,
     armed: bool,
@@ -119,7 +123,8 @@ fn upload(
     let output = cmd.wait_with_output().unwrap();
     assert!(
         (1..=3).contains(&(screen.0 - before)),
-        "bounded transfer updates"
+        "unexpected redraw count {} for {command}: {output:?}",
+        screen.0 - before
     );
     assert!(!host.armed && !reader.loading());
     assert!(host.replies >= 4);
@@ -129,6 +134,7 @@ fn upload(
 
 #[test]
 fn cli_to_card_preview_apply_and_cold_resume() {
+    let _session = SERIAL.lock().unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let card = tmp.path().join("card");
     fs::create_dir(&card).unwrap();
@@ -234,6 +240,7 @@ fn cli_to_card_preview_apply_and_cold_resume() {
 #[cfg(feature = "window")]
 #[test]
 fn sleep_image_sender_and_reader_agree_on_ink_orientation_and_persistence() {
+    let _session = SERIAL.lock().unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let pty = openpty(None, None).unwrap();

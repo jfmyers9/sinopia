@@ -100,6 +100,20 @@ release to look it up with an installed dictionary.
 
 ## X4 Pro evidence
 
+### Sleep screens
+
+The [daily simulator](../tests/conformance/x4_daily.py) passed 17 scenarios,
+including Book cover as the default for older preferences, Minimal,
+custom artwork, damaged records, cache changes and return to the saved page.
+The [USB test](../platforms/desktop/tests/usb_font.rs) sent a PNG through
+a private serial port, applied it on a virtual card and checked the packed
+image after a restart. Desktop tests also cover JPEG conversion.
+The full firmware at `240fcec` includes the touch retry fix. The 3,567,936-byte
+image passed the checksum, image hash, cover stack checks and offline CrossPoint
+restore rehearsal. Physical image quality, sleep latency, touch recovery and
+wake on this build remain [pending](x4-batch.md).
+
+
 ### X4 interface validation
 
 The second interface pass uses the daily firmware state machine in the
@@ -814,6 +828,7 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import or optional Tailscale in the full app |
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | All four in daily firmware, host tested |
 | User-installed fonts | No | Yes | No | No | Daily firmware and daily simulator · up to four user TTFs in `/Sinopia/Fonts` |
+| [Sleep screen](#sleep-screens) | — | macOS/Linux image sender | — | — | Book cover by default, Custom image and Minimal · simulator verified |
 | [USB font installation](usb.md) | No | macOS/Linux sender | No | No | Device & USB → USB transfer · Bookerly and Literata installed over USB, touch retest pending |
 | Reading defaults and per-book reset | Aa → book override | L → This book or Use reading defaults | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
 | Justified paragraphs | Aa | L → Alignment or `--justify` | — | — | Optional in daily firmware |

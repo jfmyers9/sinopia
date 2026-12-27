@@ -46,6 +46,13 @@ in the reading menu. Try 50% brightness, change Warmth and choose **Done**. Clic
 reopens the saved passage. It stores light settings, but cannot model
 physical light output, battery use or panel timing.
 
+Choose **Home → Settings → Device & USB → Sleep screen** and try Power
+with an EPUB that includes cover art. **Book cover** fits the jacket on
+white without labels. **Minimal** shows the moon. **Custom image** uses
+the installed picture or Minimal when missing. The simulator window has
+no USB driver. The [virtual serial test](../platforms/desktop/tests/usb_font.rs)
+exercises [image installation](usb.md#install-a-sleep-image) separately.
+
 **Home** simulates the pad below the screen. It always goes Home while
 awake. **Esc** simulates holding Previous for Back. **Enter** simulates
 holding Next to select. **P** is Power. The script equivalents are

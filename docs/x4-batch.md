@@ -13,6 +13,10 @@ files. The flash backup excludes the card. Keep writes under `/Sinopia`.
    Try the preview, Done and Home. Confirm the selected font survives sleep.
    Reopen the monitor only after the sender exits. If touch stops, compare
    page keys with Home and check for touch retry and recovery messages.
+   In **Device & USB → Sleep screen**, check a known cover and the Minimal
+   fallback with a coverless book. Install a custom image, choose **Use for
+   sleep**, then confirm the image and passage survive a power sleep and wake.
+   Return to Book cover. Check the monitor for memory and stack warnings.
 2. **Try the layout.** Check the sample and Preview in Reading defaults.
    Choose Advanced layout. Change one margin and the paragraph gap. Try
    indent, bold, justification and hyphens on a paragraph. In the book,

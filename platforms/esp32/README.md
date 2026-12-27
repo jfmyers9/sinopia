@@ -430,8 +430,8 @@ key to adjust, hold Next to apply or hold Previous to cancel.
 **Install fonts.** Choose **Home → Settings → Device & USB → USB transfer
 → Start transfer** and run [`sinopia install-font`](../../docs/usb.md) on
 a Mac or Linux computer. Inspect the preview and choose **Use as default**
-or **Done**. Revisit any face under **Installed fonts**. The transfer has
-passed a virtual serial test. Physical transfer remains pending.
+or **Done**. Revisit any face under **Installed fonts**. Bookerly and
+Literata transferred over USB. Touch recovery awaits a physical retest.
 
 You can also turn off the reader and copy standalone TrueType files
 you have permission to use into `/Sinopia/Fonts/` on the card. Reinsert
@@ -451,10 +451,16 @@ control in the reading menu. Tap halfway along Brightness for 50%. Warmth shifts
 cool white to amber. **Done**, Home and sleep save changes. Battery appears
 only after a valid gauge reading. The frontlight starts off.
 
+**Sleep screen.** Select **Home → Settings → Device & USB → Sleep screen**.
+The default **Book cover** centers the current jacket with no overlays.
+**Custom image** displays a [PNG or JPEG installed by USB](../../docs/usb.md#install-a-sleep-image).
+**Minimal** shows the moon and doubles as the fallback for absent or
+unreadable artwork.
+
 **Sleep.** Use Power or choose Sleep. Inactivity also requests sleep
 after 15 minutes by default. **Device & USB** offers 5, 15 or 30 minutes
 and **Never**. It also sets full refresh to every page, every six pages
-or every twelve pages on supported panels. Wait for the Sleeping refresh to finish, then press
+or every twelve pages on supported panels. Wait for the sleep screen to finish refreshing, then press
 top-right Power with both page keys released. The reader reopens the
 saved passage. A save warning keeps it awake. To check battery operation,
 repeat the sequence with USB disconnected throughout. Reconnecting USB

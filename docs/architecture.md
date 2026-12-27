@@ -911,7 +911,15 @@ text surface. Jumping to another menu avoids a full page repaint in
 between. On a sleep request the shared reader retries outstanding writes
 for the acknowledged passage and type, checks the selected book and
 saves any changed light levels. Failure opens a warning. On success the
-host drops the reader. The board checks unmount, releases the peripherals,
+daily reader reuses its 48,000-byte page surface for the final sleep image.
+Book cover uses the active publication and the Home decoder limits. The
+CRC of up to 192 KiB of encoded artwork identifies one disposable cache
+at `/Sinopia/jacket.bin`. A hit avoids decoding, dithering and rewriting.
+Custom image reads `/Sinopia/sleep.bin` or the last verified backup. Each
+file has a 12-byte header and 48,000 packed pixels. Reads check lengths
+and CRC in 960-byte blocks. A missing or damaged image falls back to
+Minimal. The host drops the reader and retains just the prepared frame.
+The board checks unmount, releases the peripherals,
 displays the sleep screen and arms Power on GPIO3. GPIO1 holds the
 battery latch high from startup through deep sleep. The daily host maps
 the GT911 Home report separately from held Previous before combining
