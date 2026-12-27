@@ -187,7 +187,8 @@ impl Panel {
 impl Shelf {
     fn capacity(&self, p: Panel) -> usize {
         if p == Panel::Folders {
-            self.panel_rows.saturating_sub(2).max(2)
+            // Four controls and the pager fit even at the minimum 360 pt height.
+            self.panel_rows.saturating_sub(1).max(4)
         } else if p == Panel::Devices && self.exchange.titles {
             self.panel_rows.saturating_sub(2).max(3)
         } else if p == Panel::Devices {

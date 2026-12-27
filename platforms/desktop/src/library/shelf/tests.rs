@@ -348,3 +348,31 @@ fn external_recent_reopens_saved_page_and_library_copy_survives_removing_origina
         assert!(frame.pixels() == passage);
     }
 }
+
+#[test]
+fn compact_folder_panel_shows_two_folders_and_keeps_the_pager_clear() {
+    let temp = LibraryDir::new();
+    let mut app = temp.browser();
+    let frame = Frame::new(320, 360, 320 * 360).unwrap();
+    app.layout_shelf(&frame, 100);
+    app.catalog.sources.folders = ["Fiction", "History", "Travel"]
+        .map(|name| temp.books().with_file_name(name))
+        .into();
+    app.shelf.show(Some(Panel::Folders));
+    render(&app, &frame);
+    {
+        let hits = app.shelf.hits.borrow();
+        let rect = |hit| hits.iter().find(|(_, h)| *h == hit).unwrap().0;
+        let last = rect(Hit::Item(3));
+        assert!(last.1 + last.3 < rect(Hit::Page(Input::Next)).1);
+    }
+    app.command(Turn(Input::Next), &frame);
+    render(&app, &frame);
+    assert!(
+        app.shelf
+            .hits
+            .borrow()
+            .iter()
+            .any(|(_, h)| *h == Hit::Item(4))
+    );
+}
