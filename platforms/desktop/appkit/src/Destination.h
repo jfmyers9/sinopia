@@ -20,6 +20,9 @@
         NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (self.unit.selectedSegment == 1 && ![text hasSuffix:@"%"])
         text = [text stringByAppendingString:@"%"];
+    if (self.unit.selectedSegment == 2 && ![text containsString:@":"]
+        && ![text hasSuffix:@"%"] && ![text.lowercaseString hasPrefix:@"c"])
+        text = [@"c" stringByAppendingString:text];
     self.go.enabled = NO;
     [app emit:@"jump-submit" value:text.length > 20 || [text containsString:@"\0"] ? @"" : text];
 }
@@ -34,29 +37,31 @@
     return [super performKeyEquivalent:event];
 }
 
-- (void)build {
+- (void)buildForEPUB:(BOOL)epub {
     self.title = @"Go to Page or Percentage";
     NSTextField *heading = [NSTextField labelWithString:@"Go to"];
     heading.font = [NSFont boldSystemFontOfSize:18];
-    heading.frame = NSMakeRect(22, 184, 355, 25);
-    self.unit = [NSSegmentedControl segmentedControlWithLabels:@[@"Page", @"Percentage"]
+    heading.frame = NSMakeRect(22, 229, 355, 25);
+    NSArray *units = epub ? @[@"Book page", @"Percentage", @"Chapter page"] : @[@"Book page", @"Percentage"];
+    self.unit = [NSSegmentedControl segmentedControlWithLabels:units
         trackingMode:NSSegmentSwitchTrackingSelectOne target:nil action:nil];
     self.unit.accessibilityLabel = @"Destination type";
-    self.unit.selectedSegment = 0;
-    self.unit.frame = NSMakeRect(18, 142, 200, 30);
+    self.unit.selectedSegment = epub ? 2 : 0;
+    self.unit.frame = NSMakeRect(18, 185, 364, 30);
     self.field = [NSTextField textFieldWithString:@""];
-    self.field.accessibilityLabel = @"Page number or percentage";
-    self.field.placeholderString = @"12 or 72%";
-    self.field.frame = NSMakeRect(227, 146, 151, 24);
+    self.field.accessibilityLabel = epub ? @"Book page, chapter page or percentage" : @"Page number or percentage";
+    self.field.placeholderString = epub ? @"12, 5:3 or 72%" : @"12 or 72%";
+    self.field.frame = NSMakeRect(22, 147, 356, 24);
     self.field.target = self;
     self.field.action = @selector(submit:);
     self.field.cell.sendsActionOnEndEditing = NO;
     self.message = [NSTextField wrappingLabelWithString:@""];
-    self.message.frame = NSMakeRect(22, 116, 356, 22);
+    self.message.frame = NSMakeRect(22, 106, 356, 35);
     NSTextField *hint = [NSTextField wrappingLabelWithString:
-        @"Pages count from the start of the book and change with text size. Percentages follow the text."];
+        epub ? @"Chapter page uses the current chapter. Enter 5:3 to go to chapter 5, page 3. Pages change with text size."
+             : @"Pages count from the start of the book and change with text size. Percentages follow the text."];
     hint.textColor = NSColor.secondaryLabelColor;
-    hint.frame = NSMakeRect(22, 66, 356, 47);
+    hint.frame = NSMakeRect(22, 55, 356, 49);
     self.cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelOperation:)];
     self.cancel.frame = NSMakeRect(194, 13, 99, 34);
     self.cancel.keyEquivalent = @"\e";
@@ -73,15 +78,16 @@ static void updateDestination(NSString *context, NSString *message) {
     NSWindow *sheet = app.window.attachedSheet;
     if (sheet && ![sheet isKindOfClass:SinopiaDestination.class]) return;
     BOOL busy = [context isEqual:@"jump-busy"];
-    if (!busy && ![context isEqual:@"jump"]) {
+    BOOL epub = [context isEqual:@"jump-epub"];
+    if (!busy && !epub && ![context isEqual:@"jump"]) {
         if (sheet) [app.window endSheet:sheet];
         return;
     }
     SinopiaDestination *panel = (SinopiaDestination *)sheet;
     if (!panel) {
-        panel = [[SinopiaDestination alloc] initWithContentRect:NSMakeRect(0,0,400,226)
+        panel = [[SinopiaDestination alloc] initWithContentRect:NSMakeRect(0,0,400,271)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-        [panel build];
+        [panel buildForEPUB:epub];
         [app.window beginSheet:panel completionHandler:nil];
     }
     BOOL focus = !panel.go.enabled && !busy;

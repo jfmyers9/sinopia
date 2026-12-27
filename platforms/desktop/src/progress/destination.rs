@@ -15,7 +15,9 @@ use winit::keyboard::{Key, NamedKey};
 
 pub(crate) const TITLE: &str = "Go to Page or Percentage";
 pub(crate) const BUSY: &str = "Finding location…";
-const HELP: &str = "Enter a page number or a percentage such as 72%.";
+const HELP: &str = "Try 12, 5:3 for chapter 5 page 3, or 72%.";
+const CHAPTER: &str = "Choose a valid EPUB chapter and page.";
+const NO_CHAPTER_PAGE: &str = "Page outside this chapter.";
 const RANGE: &str = "Use a percentage from 0% to 100%.";
 const PAGE: &str = "Page numbers start at 1.";
 const NO_PAGE: &str = "Page outside this book. Try a smaller number.";
@@ -27,7 +29,21 @@ pub(super) struct Panel {
     error: Option<&'static str>,
 }
 
-fn parse(value: &str) -> Result<Jump, &'static str> {
+fn parse(value: &str, current: Option<usize>) -> Result<Jump, &'static str> {
+    let positive = |s: &str| {
+        let s = s.trim();
+        if !s.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(CHAPTER);
+        }
+        s.parse::<usize>().ok().filter(|&n| n > 0).ok_or(CHAPTER)
+    };
+    if let Some((chapter, page)) = value.split_once(':') {
+        current.ok_or(CHAPTER)?;
+        return Ok(Jump::chapter_page(positive(chapter)? - 1, positive(page)?));
+    }
+    if let Some(page) = value.strip_prefix(['c', 'C']) {
+        return Ok(Jump::chapter_page(current.ok_or(CHAPTER)?, positive(page)?));
+    }
     let (text, percent) = value
         .strip_suffix('%')
         .map_or((value, false), |s| (s.trim_end(), true));
@@ -61,7 +77,7 @@ impl Panel {
         }
     }
     pub fn resized(&mut self) {
-        if self.busy() && !self.input.ends_with('%') {
+        if self.busy() && !self.input.trim().ends_with('%') {
             self.scan = None;
             self.error = Some("Page layout changed. Confirm the page again.");
         }
@@ -73,7 +89,7 @@ impl Panel {
         if text.len() > 20 - self.input.len()
             || !text
                 .bytes()
-                .all(|b| b.is_ascii_digit() || b == b'%' || b == b' ')
+                .all(|b| b.is_ascii_digit() || matches!(b, b'%' | b' ' | b':' | b'c' | b'C'))
         {
             // Never navigate on a truncated or partially accepted paste.
             self.input.clear();
@@ -83,9 +99,9 @@ impl Panel {
         self.error = None;
         self.input.push_str(text);
     }
-    fn submit(&mut self) {
+    fn submit(&mut self, chapter: Option<usize>) {
         if !self.busy() {
-            match parse(self.input.trim()) {
+            match parse(self.input.trim(), chapter) {
                 Ok(scan) => {
                     self.error = None;
                     self.scan = Some(scan);
@@ -106,7 +122,7 @@ impl Panel {
         draw(
             frame,
             SANS,
-            "Page in whole book, or 0–100%",
+            "Book page, chapter:page or %",
             u,
             4 * u,
             u,
@@ -118,7 +134,7 @@ impl Panel {
             }
         }
         let value = if self.input.is_empty() {
-            "12 or 72%"
+            "12, 5:3 or 72%"
         } else {
             &self.input
         };
@@ -190,7 +206,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
             }
             Command::Select => {
                 if let Some(panel) = &mut self.destination {
-                    panel.submit();
+                    panel.submit(self.screen.reader().chapter_index());
                 }
                 Change::Redraw
             }
@@ -218,9 +234,22 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
                 Ok(false) => break,
                 Ok(true) => {
                     if let Some(position) = scan.position() {
-                        self.finish_destination(position);
+                        // A saved word or search hit can be inside the requested
+                        // page. Re-entering its number must preserve that anchor.
+                        let same_page = !panel.input.trim().ends_with('%')
+                            && self.screen.reader().position() == position;
+                        self.finish_destination(if same_page {
+                            self.screen.anchor()
+                        } else {
+                            position
+                        });
                     } else {
-                        panel.error = Some(NO_PAGE);
+                        let text = panel.input.trim();
+                        panel.error = Some(if text.contains(':') || text.starts_with(['c', 'C']) {
+                            NO_CHAPTER_PAGE
+                        } else {
+                            NO_PAGE
+                        });
                         panel.scan = None;
                     }
                     break;

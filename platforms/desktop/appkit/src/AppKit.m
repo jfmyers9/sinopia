@@ -122,7 +122,9 @@ static NSColor *rgb(uint32_t color) {
     BOOL reading = [self.context hasPrefix:@"book"];
     BOOL library = [self.context isEqual:@"shelf"];
     BOOL finding = [self.context isEqual:@"find"];
-    BOOL notebook = [self.context hasPrefix:@"notebook"];
+    BOOL exporting = [self.context isEqual:@"notebook-export"];
+    if ([key isEqual:@"cancel-notebook-export"]) return exporting;
+    BOOL notebook = [self.context hasPrefix:@"notebook"] && !exporting;
     BOOL passages = [self.context isEqual:@"passages"];
     if ([key isEqual:@"backup"] || [key isEqual:@"restore"] || [key isEqual:@"recover-notes"])
         return library || notebook || [self.context hasPrefix:@"welcome"];
@@ -261,6 +263,7 @@ static NSColor *rgb(uint32_t color) {
         NSEventModifierFlagCommand | NSEventModifierFlagOption;
     [file addItem:NSMenuItem.separatorItem];
     [self add:file title:@"Export Notebook…" key:@"E" action:@"export-notebook"];
+    [self add:file title:@"Cancel Notebook Export" key:@"" action:@"cancel-notebook-export"];
     [self add:file title:@"Recover Notes…" key:@"" action:@"recover-notes"];
     [self add:file title:@"Back Up Reading Data…" key:@"" action:@"backup"];
     [self add:file title:@"Restore Reading Data…" key:@"" action:@"restore"];
