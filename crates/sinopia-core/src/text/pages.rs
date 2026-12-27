@@ -229,6 +229,21 @@ impl Pages {
                     dst.lines.push(line);
                 }
             }
+            // A figure may make the page fill before Metrics reaches its
+            // usual bottom-of-page check. Keep the trailing paragraph
+            // separator on this page, so the next anchor is source text.
+            #[cfg(feature = "illustrations")]
+            if flow.shift > 0 && end > 0 && text.as_bytes()[end - 1] == b'\n' {
+                while end < safe
+                    && text.as_bytes()[end] == b'\n'
+                    && flow.remaining.first().is_none_or(|f| f.at > start + end)
+                {
+                    end += 1;
+                }
+                if let Some(last) = page.as_mut().and_then(|p| p.lines.last_mut()) {
+                    last.end = end;
+                }
+            }
             if end > MAX_PAGE {
                 return Err(EpubError::Limit);
             }

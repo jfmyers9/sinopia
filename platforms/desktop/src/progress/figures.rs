@@ -155,9 +155,15 @@ pub(super) fn open(
         let (left, top, w, h) = f.bounds;
         (left..left + w).contains(&usize::from(x)) && (top..top + h).contains(&usize::from(y))
     })?;
-    Some(
-        bytes(reader, figure)
-            .ok_or(super::references::IMAGE_ERROR)
-            .and_then(|data| Illustration::new(&data, figure.label(), scale)),
-    )
+    Some(zoom(reader, figure, scale))
+}
+
+pub(super) fn zoom(
+    reader: &TextReader<'_>,
+    figure: &Figure,
+    scale: u16,
+) -> Result<Illustration, &'static str> {
+    bytes(reader, figure)
+        .ok_or(super::references::IMAGE_ERROR)
+        .and_then(|data| Illustration::new(&data, figure.label(), scale))
 }

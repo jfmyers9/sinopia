@@ -190,7 +190,7 @@ impl<'a> Publication<'a> {
     #[cfg(feature = "illustrations")]
     pub fn with_illustrations(mut self) -> Self {
         if !self.illustrations {
-            self.cache_id.feed(b"illustrated-layout-v1");
+            self.cache_id.feed(b"illustrated-layout-v2");
             self.illustrations = true;
         }
         self

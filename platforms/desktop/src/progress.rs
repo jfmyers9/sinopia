@@ -559,6 +559,19 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
         self.show_dictionary(selection, frame)
     }
 
+    fn open_figure(&mut self, result: Result<illustration::Illustration, &'static str>) -> Change {
+        match result {
+            Ok(image) => {
+                self.navigation.image = Some(image);
+                self.overlay_changed(Change::Opened)
+            }
+            Err(message) => {
+                self.tools.message = Some(message);
+                Change::Redraw
+            }
+        }
+    }
+
     fn show_dictionary(&mut self, selection: Option<DictionaryOverlay>, frame: &Frame) -> Change {
         if self.dictionary.is_none() {
             let setup = self.overlay.message(
@@ -752,7 +765,12 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             status.title = Some("Illustration");
         }
         if !self.menu_open() && status.notice.is_none() {
-            status.notice = self.navigation.notice(self.screen.reader());
+            let reader = self.screen.reader();
+            status.notice = if reader.figures().len() == 1 && reader.page_text().trim().is_empty() {
+                Some("Illustration   ·   P to zoom")
+            } else {
+                self.navigation.notice(reader)
+            };
         }
         if self.advanced.is_some() {
             status.title = Some("Advanced Typography");
@@ -874,6 +892,16 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             Shortcut::Statistics => self.toggle_statistics(),
             Shortcut::Contents | Shortcut::References if self.toc.is_open() => self.close_list(),
             Shortcut::References if self.session.visible() => {
+                let reader = self.screen.reader();
+                if let [figure] = reader.figures()
+                    && reader.page_text().trim().is_empty()
+                {
+                    return self.open_figure(figures::zoom(
+                        reader,
+                        figure,
+                        self.screen.scale_percent(),
+                    ));
+                }
                 let change = self
                     .navigation
                     .open_links(self.screen.reader(), &mut self.toc);
@@ -984,16 +1012,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             && let Some(result) =
                 figures::open(self.screen.reader(), x, y, self.screen.scale_percent())
         {
-            return match result {
-                Ok(image) => {
-                    self.navigation.image = Some(image);
-                    self.overlay_changed(Change::Opened)
-                }
-                Err(message) => {
-                    self.tools.message = Some(message);
-                    Change::Redraw
-                }
-            };
+            return self.open_figure(result);
         }
         if !self.menu_open()
             && let Gesture::Tap(x, y) = gesture

@@ -534,7 +534,15 @@ impl Index {
             origin,
             target,
         };
-        item.image_label(tag, &mut budget)?;
+        if let Some(alt) = tag
+            .attr("alt")
+            .or_else(|| tag.attr("aria-label"))
+            .filter(|s| !s.trim().is_empty())
+        {
+            item.extend_label(alt, &mut budget)?;
+        } else {
+            item.image_label(tag, &mut budget)?;
+        }
         Ok(Some(item))
     }
 

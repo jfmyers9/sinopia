@@ -70,6 +70,21 @@ impl Page {
             }
             start = end;
         }
+        // A graphic-only chapter has no paragraph to expose. Describe
+        // its visible images without putting labels into the book text.
+        if page.items.is_empty() {
+            for image in reader.figures() {
+                let (x, y, w, h) = image.bounds;
+                page.items.push(label(image.label()));
+                page.frames.push([
+                    x as f64 / width,
+                    y as f64 / height,
+                    w as f64 / width,
+                    h as f64 / height,
+                ]);
+            }
+            page.selected = if page.items.is_empty() { usize::MAX } else { 0 };
+        }
         if !page.items.is_empty() {
             page.selected = page.selected.min(page.items.len() - 1);
         }

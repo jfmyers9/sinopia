@@ -38,16 +38,19 @@ def book(path, chapters, css=CSS):
             add(f"{index}.xhtml", f"""<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
 <head><title>Soundings</title><link href="text.css" rel="stylesheet" type="text/css"/></head>
 <body>{body}</body></html>""")
+        map_item = ""
+        if any("map.png" in body for body in chapters):
+            map_item = '<item id="map" href="map.png" media-type="image/png"/>'
+            add("map.png", (ROOT / "examples/northern-reach.png").read_bytes(), ZIP_STORED)
         add("book.opf", f"""<package version="3.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">soundings</dc:identifier>
 <dc:title>Soundings</dc:title><dc:language>en</dc:language></metadata><manifest>{manifest}
 <item id="css" href="text.css" media-type="text/css"/>
-<item id="map" href="map.png" media-type="image/png"/>
+{map_item}
 <item id="diagram" href="curve.svg" media-type="image/svg+xml"/>
 </manifest><spine>{spine}</spine></package>""")
         add("text.css", css)
         add("curve.svg", DIAGRAM)
-        add("map.png", (ROOT / "examples/northern-reach.png").read_bytes(), ZIP_STORED)
 
 
 class Fidelity(unittest.TestCase):
