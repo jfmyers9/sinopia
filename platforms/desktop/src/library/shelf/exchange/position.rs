@@ -205,3 +205,59 @@ pub(super) fn sync(
     };
     Ok((local, remote, status))
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn accessible_conflict_exposes_each_passage_and_only_live_choices() {
+    use super::{Page, Panel, WindowView};
+    use crate::{library::tests::LibraryDir, window::accessibility::Action};
+    use sinopia_core::{Frame, touch::Gesture};
+    let temp = LibraryDir::new();
+    let mut app = temp.browser();
+    let frame = Frame::new(640, 720, 640 * 720).unwrap();
+    app.layout_shelf(&frame, 200);
+    app.shelf.show(Some(Panel::Devices));
+    let passage = |offset, excerpt: &str| Passage {
+        at: Some(ReadingPosition {
+            chapter: Some(0),
+            byte_offset: offset,
+        }),
+        label: "Chapter 1 · 10%".into(),
+        excerpt: excerpt.into(),
+    };
+    app.shelf.exchange.page = Page::Positions(Plan {
+        desktop: passage(7, "Near the jetty"),
+        reader: passage(9, "Behind the lighthouse"),
+        edition: String::new(),
+    });
+    let mut pixels = vec![0; 640 * 720];
+    app.paint_shelf(&mut pixels, 640, 0xffffff, 0);
+    let page = app.shelf.accessible_panel(&app.catalog);
+    for text in [
+        "Desktop · Chapter 1 · 10% · byte 7",
+        "Reader · Chapter 1 · 10% · byte 9",
+        "Near the jetty",
+        "Behind the lighthouse",
+        "Choose the passage to keep",
+        "Use reader position on Desktop",
+        "Use Desktop position on reader",
+    ] {
+        assert!(page.items.iter().any(|item| item == text), "{text}");
+    }
+    assert_eq!(page.items[page.selected], "Keep both unchanged");
+    let Some(Action::Tap(x, y)) = page.actions[page.selected] else {
+        panic!("missing action")
+    };
+    app.touch(Gesture::Tap(x, y), &frame);
+    assert!(matches!(app.shelf.exchange.page, Page::Home));
+    app.shelf.exchange.error = Some("Reader disconnected");
+    let updated = app.shelf.accessible_panel(&app.catalog);
+    assert_ne!(page, updated);
+    assert!(updated.items.iter().any(|s| s == "Reader disconnected"));
+    assert!(
+        !updated
+            .items
+            .iter()
+            .any(|s| s.contains("Use reader position"))
+    );
+}
