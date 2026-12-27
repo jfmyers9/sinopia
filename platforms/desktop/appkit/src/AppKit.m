@@ -4,7 +4,7 @@
 
 typedef void (*Handler)(const char *, const char *);
 
-@interface Sinopia : NSObject <NSToolbarDelegate, NSMenuItemValidation, NSToolbarItemValidation>
+@interface Sinopia : NSObject <NSToolbarDelegate, NSMenuItemValidation, NSToolbarItemValidation, NSMenuDelegate>
 @property Handler send;
 @property BOOL network;
 @property (weak) NSWindow *window;
@@ -17,6 +17,9 @@ typedef void (*Handler)(const char *, const char *);
 @property NSTextField *detail, *percent;
 @property NSProgressIndicator *progress;
 @property NSToolbar *toolbar;
+@property NSMenu *recent, *watched;
+@property NSMenuItem *recursive;
+@property (copy) NSArray<NSString *> *folders;
 @end
 
 static Sinopia *app;
@@ -50,12 +53,23 @@ static NSColor *rgb(uint32_t color) {
     }
 }
 
-- (void)openPanel:(BOOL)folder {
+- (void)openPanel:(NSString *)key {
+    BOOL folder = ![key isEqual:@"open"];
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.canChooseDirectories = folder;
     panel.canChooseFiles = !folder;
     panel.allowsMultipleSelection = NO;
     panel.prompt = folder ? @"Choose Library" : @"Open";
+    NSString *action = @"path";
+    if ([key isEqual:@"watch-folder"]) {
+        action = key;
+        panel.prompt = @"Watch Folder";
+        panel.message = @"Show books from this folder in your library without copying them.";
+    } else if ([key isEqual:@"add-book"]) {
+        action = key;
+        panel.message = @"Choose a library folder for a copy of this book.";
+        panel.canCreateDirectories = YES;
+    }
     if (!folder) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -66,7 +80,7 @@ static NSColor *rgb(uint32_t color) {
     [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
         [self emit:@"resume" value:@""];
         if (response == NSModalResponseOK && panel.URL.path)
-            [self emit:@"path" value:panel.URL.path];
+            [self emit:action value:panel.URL.path];
     }];
 }
 
@@ -119,7 +133,9 @@ static NSColor *rgb(uint32_t color) {
 
 - (void)perform:(id)sender {
     NSString *key = [sender isKindOfClass:NSToolbarItem.class] ? [sender itemIdentifier] : [sender representedObject];
-    if ([key isEqual:@"open"] || [key isEqual:@"folder"]) [self openPanel:[key isEqual:@"folder"]];
+    if ([key isEqual:@"open"] || [key isEqual:@"folder"] || [key isEqual:@"watch-folder"] ||
+        ([key isEqual:@"add-book"] && ![self.context hasSuffix:@"-shelf"])) [self openPanel:key];
+    else if ([key isEqual:@"clear-recent"]) [NSDocumentController.sharedDocumentController clearRecentDocuments:sender];
     else if ([key isEqual:@"settings"]) [self settings];
     else if ([key isEqual:@"fullscreen"]) [self.window toggleFullScreen:nil];
     else if ([themes() containsObject:key]) [self emit:@"theme" value:key];
@@ -137,6 +153,9 @@ static NSColor *rgb(uint32_t color) {
     BOOL finding = [self.context isEqual:@"find"];
     BOOL editing = finding || [self.context isEqual:@"shelf-edit"] || [self.context isEqual:@"field-edit"];
     if ([key isEqual:@"back"]) return reading || editing || [self.context isEqual:@"overlay"];
+    if ([key isEqual:@"add-book"]) return reading;
+    if ([key isEqual:@"watch-folder"] || [key isEqual:@"recursive"]) return library;
+    if ([key isEqual:@"clear-recent"]) return self.recent.numberOfItems > 1;
     if ([key isEqual:@"stats"]) return reading || library;
     if ([key isEqual:@"opds"]) return library || [self.context hasSuffix:@"-shelf"];
     if ([key isEqual:@"sync"]) return library || [self.context hasPrefix:@"book-epub"];
@@ -160,6 +179,8 @@ static NSColor *rgb(uint32_t color) {
 - (BOOL)validateToolbarItem:(NSToolbarItem *)item { return [self enabled:item.itemIdentifier]; }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action == @selector(choosePath:))
+        return [self enabled:item.menu == self.recent ? @"open" : @"watch-folder"];
     NSString *key = item.representedObject;
     if ([themes() containsObject:key]) item.state = [key isEqual:self.options[0]];
     if ([key isEqual:@"toolbar"]) item.title = [self.options[2] boolValue] ? @"Hide Toolbar" : @"Show Toolbar";
@@ -188,6 +209,49 @@ static NSColor *rgb(uint32_t color) {
     return item;
 }
 
+- (NSMenu *)submenu:(NSMenu *)parent title:(NSString *)title {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:title];
+    menu.delegate = self;
+    [parent addItemWithTitle:title action:nil keyEquivalent:@""].submenu = menu;
+    return menu;
+}
+
+// NSDocumentController owns the system history, but this is a single-window
+// reader. Route opens through Rust for save checks and passage restoration.
+- (void)choosePath:(NSMenuItem *)item {
+    [self emit:item.menu == self.recent ? @"path" : @"unwatch-folder" value:item.representedObject];
+}
+
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    [menu removeAllItems];
+    BOOL recent = menu == self.recent;
+    NSMutableArray<NSString *> *paths = [NSMutableArray new];
+    if (recent) {
+        for (NSURL *url in NSDocumentController.sharedDocumentController.recentDocumentURLs) {
+            if (url.isFileURL && [@[@"epub", @"txt"] containsObject:url.pathExtension.lowercaseString])
+                [paths addObject:url.path];
+        }
+    } else if (self.folders.count) {
+        [paths addObjectsFromArray:self.folders];
+    }
+    NSCountedSet *names = [NSCountedSet new];
+    for (NSString *path in paths) [names addObject:path.lastPathComponent];
+    for (NSString *path in paths) {
+        NSString *name = path.lastPathComponent;
+        if (!recent || [names countForObject:name] > 1) name = path.stringByAbbreviatingWithTildeInPath;
+        NSMenuItem *item = [menu addItemWithTitle:name action:@selector(choosePath:) keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = path;
+        item.toolTip = path;
+    }
+    if (recent) {
+        if (paths.count) [menu addItem:NSMenuItem.separatorItem];
+        [self add:menu title:@"Clear Menu" key:@"" action:@"clear-recent"];
+    } else if (!paths.count) {
+        [menu addItemWithTitle:@"No Watched Folders" action:nil keyEquivalent:@""].enabled = NO;
+    }
+}
+
 - (void)menus {
     NSApp.mainMenu = [NSMenu new];
     NSMenu *main = [self menu:@"Sinopia"];
@@ -203,7 +267,10 @@ static NSColor *rgb(uint32_t color) {
     [self add:main title:@"Quit Sinopia" key:@"q" action:@"quit"];
     NSMenu *file = [self menu:@"File"];
     [self add:file title:@"Open Book…" key:@"o" action:@"open"];
+    self.recent = [self submenu:file title:@"Open Recent"];
     [self add:file title:@"Open Library Folder…" key:@"O" action:@"folder"];
+    [self add:file title:@"Add Book to Library…" key:@"a" action:@"add-book"].keyEquivalentModifierMask =
+        NSEventModifierFlagCommand | NSEventModifierFlagOption;
     [file addItem:NSMenuItem.separatorItem];
     [self add:file title:@"Retry Saving Position" key:@"s" action:@"retry"];
     [self add:file title:@"Rescan Library" key:@"r" action:@"rescan"];
@@ -242,6 +309,10 @@ static NSColor *rgb(uint32_t color) {
     [self add:shelf title:@"Collections…" key:@"j" action:@"collections"];
     [self add:shelf title:@"Book Details…" key:@"I" action:@"details"];
     [self add:shelf title:@"Exchange with Reader…" key:@"e" action:@"devices"];
+    [shelf addItem:NSMenuItem.separatorItem];
+    [self add:shelf title:@"Watch Folder…" key:@"" action:@"watch-folder"];
+    self.watched = [self submenu:shelf title:@"Stop Watching Folder"];
+    self.recursive = [self add:shelf title:@"Include Subfolders" key:@"" action:@"recursive"];
     NSMenu *read = [self menu:@"Reading"];
     [self add:read title:@"Back to Library" key:@"[" action:@"back"];
     [self add:read title:@"Previous Location" key:@"[" action:@"goback"].keyEquivalentModifierMask =
@@ -319,7 +390,7 @@ static NSColor *rgb(uint32_t color) {
         NSURL *sample = [NSBundle.mainBundle URLForResource:@"The Tide Clock" withExtension:@"epub"];
         if (sample) [self emit:@"path" value:sample.path];
     } else {
-        [self openPanel:button.tag == 0];
+        [self openPanel:button.tag == 0 ? @"folder" : @"open"];
     }
 }
 
@@ -443,6 +514,19 @@ bool sinopia_has_sample(void) {
     return [NSBundle.mainBundle URLForResource:@"The Tide Clock" withExtension:@"epub"] != nil;
 }
 
+void sinopia_note_recent(const char *path) {
+    NSString *name = @(path);
+    if (name.length) [NSDocumentController.sharedDocumentController
+        noteNewRecentDocumentURL:[NSURL fileURLWithPath:name isDirectory:NO]];
+}
+
+void sinopia_library_sources(bool recursive, const char *const *paths, size_t count) {
+    app.recursive.state = recursive ? NSControlStateValueOn : NSControlStateValueOff;
+    NSMutableArray *folders = [NSMutableArray arrayWithCapacity:count];
+    for (size_t i = 0; i < count; i++) [folders addObject:@(paths[i])];
+    app.folders = folders;
+}
+
 bool sinopia_reader_folder(void) {
     if (![NSThread isMainThread] || !app.window || app.window.attachedSheet) return false;
     NSOpenPanel *panel = [NSOpenPanel openPanel];
@@ -458,6 +542,12 @@ bool sinopia_reader_folder(void) {
         if (response == NSModalResponseOK && panel.URL.path)
             [app emit:@"reader-folder" value:panel.URL.path];
     }];
+    return true;
+}
+
+bool sinopia_watch_folder(void) {
+    if (![NSThread isMainThread] || !app.window || app.window.attachedSheet) return false;
+    [app openPanel:@"watch-folder"];
     return true;
 }
 
@@ -538,8 +628,9 @@ void sinopia_update(const char *context, const char *options, const char *detail
     app.percent.textColor = rgb(ink);
 }
 
-void sinopia_error(const char *message) {
+void sinopia_alert(const char *message, bool informational) {
     NSAlert *alert = [NSAlert new];
+    if (informational) alert.alertStyle = NSAlertStyleInformational;
     alert.messageText = @(message);
     [app emit:@"pause" value:@""];
     [alert beginSheetModalForWindow:app.window completionHandler:^(NSModalResponse __unused result) {

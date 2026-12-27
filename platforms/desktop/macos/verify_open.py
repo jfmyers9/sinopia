@@ -14,8 +14,46 @@ MAIN = r"""
 #import <AppKit/AppKit.h>
 #include <unistd.h>
 
+static _Noreturn void fail(int line) {
+    [[NSString stringWithFormat:@"Native assertion failed at line %d", line] writeToFile:@(getenv("RESULT"))
+        atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    exit(1);
+}
+#define abort() fail(__LINE__)
+
 extern bool sinopia_install(void (*callback)(const char *, const char *), bool network);
 extern void sinopia_update(const char *, const char *, const char *, int32_t, uint32_t, uint32_t);
+extern void sinopia_note_recent(const char *);
+extern void sinopia_library_sources(bool, const char *const *, size_t);
+
+// Exercise AppKit's document-controller interface without writing to the
+// user's system Recent Items. Only the test application installs this class.
+@interface TestHistory : NSDocumentController
+@property (copy) NSArray<NSURL *> *urls;
+@end
+@implementation TestHistory
+- (void)noteNewRecentDocumentURL:(NSURL *)url { self.urls = [@[url] arrayByAddingObjectsFromArray:self.urls ?: @[]]; }
+- (NSArray<NSURL *> *)recentDocumentURLs { return self.urls; }
+- (void)clearRecentDocuments:(id)sender { self.urls = @[]; }
+@end
+
+static BOOL checking;
+static NSString *lastAction, *lastValue;
+
+static void choose(NSMenuItem *item, NSString *action, NSString *value) {
+    lastAction = lastValue = nil;
+    if (![item.target validateMenuItem:item]) abort();
+    [NSApp sendAction:item.action to:item.target from:item];
+    if (![lastAction isEqual:action] || ![lastValue isEqual:value]) abort();
+}
+
+static NSMenu *submenu(NSString *section, NSString *title) {
+    NSMenu *menu = [[NSApp.mainMenu itemWithTitle:section].submenu itemWithTitle:title].submenu;
+    if (!menu.delegate) abort();
+    [menu.delegate menuNeedsUpdate:menu];
+    [menu update];
+    return menu;
+}
 
 // Validate the installed menu against the same contexts Rust sends, without
 // opening a real book, changing the clipboard or sending keyboard events.
@@ -35,6 +73,27 @@ static void checkReaderControls(void) {
         styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
     const char *idle = "Paper Medium true true false false false false false  false";
     const char *selected = "Paper Medium true true true true true false true Will_sync_on_close false";
+    sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
+    control(@"add-book", YES);
+    control(@"watch-folder", NO);
+    control(@"recursive", NO);
+    NSMenu *recent = submenu(@"File", @"Open Recent");
+    if (recent.numberOfItems != 1 || recent.itemArray.lastObject.enabled) abort();
+    sinopia_note_recent("/one/Notes.txt");
+    sinopia_note_recent("/two/Notes.txt");
+    sinopia_note_recent("/three/The Tide Clock — Test.epub");
+    [recent.delegate menuNeedsUpdate:recent];
+    [recent update];
+    if (recent.numberOfItems != 5 ||
+        [recent.itemArray[1].title isEqual:recent.itemArray[2].title]) abort();
+    choose(recent.itemArray[0], @"path", @"/three/The Tide Clock — Test.epub");
+    choose(recent.itemArray[1], @"path", @"/two/Notes.txt");
+    [recent performActionForItemAtIndex:4];
+    [recent.delegate menuNeedsUpdate:recent];
+    [recent update];
+    if (recent.numberOfItems != 1 || recent.itemArray.lastObject.enabled) abort();
+    sinopia_update("book-text-shelf", idle, "Page 1", 0, 0xffffff, 0);
+    choose(control(@"add-book", YES), @"add-book", @"");
     sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
     if (!window.toolbar || ![control(@"search", YES).keyEquivalent isEqual:@"f"]) abort();
     control(@"grid", NO);
@@ -63,6 +122,20 @@ static void checkReaderControls(void) {
     control(@"findnext", YES);
     control(@"back", YES);
     sinopia_update("shelf", idle, "", -1, 0xffffff, 0);
+    control(@"add-book", NO);
+    control(@"watch-folder", YES);
+    const char *folders[] = {"/books/History", "/books/文学"};
+    sinopia_library_sources(true, folders, 2);
+    if (control(@"recursive", YES).state != NSControlStateValueOn) abort();
+    choose(control(@"recursive", YES), @"recursive", @"");
+    NSMenu *watched = submenu(@"Library", @"Stop Watching Folder");
+    if (watched.numberOfItems != 2) abort();
+    choose(watched.itemArray[1], @"unwatch-folder", @"/books/文学");
+    sinopia_library_sources(false, NULL, 0);
+    [watched.delegate menuNeedsUpdate:watched];
+    [watched update];
+    if (control(@"recursive", YES).state != NSControlStateValueOff ||
+        watched.numberOfItems != 1 || watched.itemArray.firstObject.enabled) abort();
     if (![control(@"search", YES).title isEqual:@"Search Library"]) abort();
     if (@available(macOS 11, *)) {
         if (window.subtitle.length) abort();
@@ -96,7 +169,13 @@ static void checkReaderControls(void) {
 @end
 
 static void receive(const char *action, const char *value) {
+    if (checking) {
+        lastAction = @(action);
+        lastValue = @(value);
+        return;
+    }
     if (strcmp(action, "path") == 0) {
+        if (NSDocumentController.sharedDocumentController.recentDocumentURLs.count) abort();
         [@(value) writeToFile:@(getenv("RESULT")) atomically:YES
                      encoding:NSUTF8StringEncoding error:nil];
         exit(0);
@@ -107,10 +186,14 @@ int main(void) {
     @autoreleasepool {
         alarm(10);
         [NSApplication sharedApplication];
+        TestHistory *history = [TestHistory new];
+        if (NSDocumentController.sharedDocumentController != history) abort();
         TestDelegate *delegate = [TestDelegate new];
         NSApp.delegate = delegate;
         if (!sinopia_install(receive, false) || NSApp.delegate != delegate) return 1;
+        checking = YES;
         checkReaderControls();
+        checking = NO;
         [NSApp run];
         return 1;
     }
@@ -141,7 +224,8 @@ def main():
             subprocess.run(["open", "-n", "-g", "-W", "-a", bundle, "--env",
                             f"RESULT={result}", path], check=True, timeout=20)
             if not result.exists() or result.read_text() != str(path):
-                raise RuntimeError(f"macOS failed to deliver the {suffix} path to the reader")
+                detail = result.read_text() if result.exists() else "No callback"
+                raise RuntimeError(f"macOS failed to deliver the {suffix} path to the reader. {detail}")
             print(f"Received {suffix} on cold launch")
 
 

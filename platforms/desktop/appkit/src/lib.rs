@@ -5,6 +5,7 @@
 use std::{
     ffi::{CStr, CString, c_char},
     marker::PhantomData,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::OnceLock,
 };
@@ -26,7 +27,10 @@ unsafe extern "C" {
     fn sinopia_has_sample() -> bool;
     fn sinopia_choose(index: u32);
     fn sinopia_reader_folder() -> bool;
-    fn sinopia_error(message: *const c_char);
+    fn sinopia_watch_folder() -> bool;
+    fn sinopia_note_recent(path: *const c_char);
+    fn sinopia_library_sources(recursive: bool, paths: *const *const c_char, count: usize);
+    fn sinopia_alert(message: *const c_char, informational: bool);
 }
 
 extern "C" fn notify(action: *const c_char, value: *const c_char) {
@@ -52,6 +56,12 @@ pub fn choose_reader_folder() -> bool {
     unsafe { sinopia_reader_folder() }
 }
 
+/// Request the same picker from the shelf panel as from the Library menu.
+pub fn choose_watch_folder() -> bool {
+    // SAFETY: The native side checks the main thread before touching the window.
+    unsafe { sinopia_watch_folder() }
+}
+
 /// Main-thread token. Cannot be moved to another thread or created twice.
 pub struct Application(PhantomData<Rc<()>>);
 
@@ -74,6 +84,26 @@ impl Application {
     pub fn choose(&self, index: u32) {
         // SAFETY: Main thread only, AppKit validates the index.
         unsafe { sinopia_choose(index) }
+    }
+
+    /// Called once after opening a book succeeds, never on picker selection.
+    pub fn note_recent(&self, path: &Path) {
+        if let Some(path) = path.to_str() {
+            // SAFETY: The main-thread call copies the path before it returns.
+            unsafe { sinopia_note_recent(string(path).as_ptr()) }
+        }
+    }
+
+    /// The primary library cannot be removed from the watch list. Supply only
+    /// the extra folders attached to the current library.
+    pub fn library_sources(&self, recursive: bool, folders: &[PathBuf]) {
+        let names: Vec<_> = folders
+            .iter()
+            .filter_map(|p| p.to_str().map(string))
+            .collect();
+        let paths: Vec<_> = names.iter().map(|s| s.as_ptr()).collect();
+        // SAFETY: Both arrays live until the native menu has copied the strings.
+        unsafe { sinopia_library_sources(recursive, paths.as_ptr(), paths.len()) }
     }
 
     pub fn update(
@@ -101,7 +131,12 @@ impl Application {
 
     pub fn error(&self, message: &str) {
         // SAFETY: As above, the message is copied synchronously.
-        unsafe { sinopia_error(string(message).as_ptr()) };
+        unsafe { sinopia_alert(string(message).as_ptr(), false) };
+    }
+
+    pub fn notice(&self, message: &str) {
+        // SAFETY: As above, the message is copied synchronously.
+        unsafe { sinopia_alert(string(message).as_ptr(), true) };
     }
 }
 
