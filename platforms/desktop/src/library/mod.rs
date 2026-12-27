@@ -48,6 +48,27 @@ use winit::keyboard::{Key, NamedKey};
 
 pub type Opened<'a> = (BookId, Box<dyn WindowView + 'a>);
 
+// A notebook snapshot can outlive its preferred path. Only accept a
+// replacement from the same indexed edition, verified by the reader.
+fn open_copy<'a>(
+    open: &mut impl FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>,
+    catalog: &Catalog,
+    preferred: &Path,
+    expected: BookId,
+    frame: &Frame,
+    scale: u16,
+) -> Option<(PathBuf, Box<dyn WindowView + 'a>)> {
+    let others = catalog.books().iter()
+        .filter(|b| b.id == Some(expected) && b.availability == Availability::Available)
+        .flat_map(|b| &b.locations)
+        .map(PathBuf::as_path)
+        .filter(|path| *path != preferred);
+    std::iter::once(preferred).chain(others).find_map(|path| {
+        let (actual, view) = open(path, frame, scale).ok()?;
+        (actual == expected).then(|| (path.to_owned(), view))
+    })
+}
+
 /// Finder, drag-and-drop and direct starts can precede opening a folder.
 /// Store the same content key and optional text stamp as the folder browser.
 pub(crate) fn remember_open(state: Option<&Path>, path: &Path, id: BookId) {
