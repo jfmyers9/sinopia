@@ -274,22 +274,137 @@ fn release_during_settings_transition_rearms_immediately() {
 }
 
 #[test]
-fn refresh_io_failure_keeps_button_fallback() {
-    for fail in [Some(STATUS), None] {
+fn idle_status_timeout_on_preview_refresh_keeps_first_fresh_tap_and_home() {
+    let mut touch = Some(Touch::open().unwrap());
+    touch.as_mut().unwrap().bus.fail = Some(STATUS);
+    after_refresh(&mut touch);
+    let device = touch
+        .as_mut()
+        .expect("a timeout must not drop the shared bus");
+    device.bus.fail = None;
+    device.bus.ms = 20;
+    assert_eq!(sample(&mut touch, false), None);
+    let bus = &mut touch.as_mut().unwrap().bus;
+    assert_eq!(bus.reads, [PRODUCT, STATUS, PRODUCT, STATUS]);
+    // Exercise the real input dispatch path for the preview's Use as default
+    // button and the capacitive Home pad, including release on each.
+    bus.status = 0x81;
+    bus.point = [240, 0, 32, 2, 0, 0, 0, 0];
+    assert_eq!(sample(&mut touch, false), None);
+    touch.as_mut().unwrap().bus.status = 0x80;
+    assert_eq!(
+        sample(&mut touch, false),
+        Some(Event::Touch(Gesture::Tap(240, 544)))
+    );
+    touch.as_mut().unwrap().bus.status = 0x90;
+    assert_eq!(sample(&mut touch, false), None);
+    touch.as_mut().unwrap().bus.status = 0x80;
+    assert_eq!(
+        sample(&mut touch, false),
+        Some(Event::Button(Button::HoldMiddle))
+    );
+}
+
+#[test]
+fn retry_requires_a_successful_clear_and_keeps_the_shared_bus() {
+    let mut touch = Some(Touch::open().unwrap());
+    let bus = &mut touch.as_mut().unwrap().bus;
+    bus.status = 0x90;
+    bus.fail_clear = true;
+    after_refresh(&mut touch);
+    touch.as_mut().unwrap().bus.ms = 20;
+    assert_eq!(sample(&mut touch, false), None);
+    let device = touch.as_mut().unwrap();
+    assert_eq!(device.bus.clears, 2);
+    #[cfg(feature = "x4-daily")]
+    {
+        device.bus.gauge.registers[0] = 0x0d;
+        device.bus.gauge.registers[4] = 78;
+        device.bus.gauge.registers[0x0b] = 0x80;
+        device.bus.gauge.level = Some(0);
+        assert_eq!(device.battery(), Some((78, false)));
+    }
+    device.bus.fail_clear = false;
+    device.bus.ms = 59;
+    after_refresh(&mut touch);
+    assert_eq!(touch.as_ref().unwrap().bus.clears, 2);
+    touch.as_mut().unwrap().bus.ms = 60;
+    assert_eq!(sample(&mut touch, false), None);
+    let device = touch.as_mut().unwrap();
+    assert_eq!(device.bus.clears, 3);
+    assert_eq!(status(device, 0x80), None);
+    fresh_tap(device);
+}
+
+#[test]
+fn recovery_discards_interrupted_contacts_including_home_and_failed_clears() {
+    for (fail, report, suppress) in [
+        (Some(STATUS), 0x90, false),
+        (Some(POINT), 0x81, false),
+        (None, 0x80, false),
+        (None, 0x81, true),
+        (None, 0x90, true),
+    ] {
         let mut touch = Some(Touch::open().unwrap());
+        let device = touch.as_mut().unwrap();
+        if report == 0x90 {
+            assert_eq!(status(device, 0x90), None);
+        } else {
+            point(device, 120, 320);
+        }
+        device.bus.status = report;
+        device.bus.fail = fail;
+        device.bus.fail_clear = fail.is_none();
+        assert_eq!(sample(&mut touch, suppress), None);
         let bus = &mut touch.as_mut().unwrap().bus;
-        bus.status = 0x81;
-        bus.fail = fail;
-        bus.fail_clear = fail.is_none();
-        after_refresh(&mut touch);
-        assert!(touch.is_none());
-        after_refresh(&mut touch);
+        bus.fail = None;
+        bus.fail_clear = false;
+        bus.ms = 20;
         assert_eq!(sample(&mut touch, false), None);
+        let device = touch.as_mut().unwrap();
+        assert_eq!(device.bus.status, 0);
+        assert_eq!(status(device, 0x80), None);
+        fresh_tap(device);
     }
 }
 
 #[test]
-fn suppressed_contacts_cannot_survive_wake_and_bus_failure_leaves_keys_available() {
+fn persistent_faults_back_off_and_only_resume_on_the_original_controller() {
+    let mut touch = Some(
+        Touch::identify(Mock {
+            responds: Some((true, 0x14)),
+            ..Mock::default()
+        })
+        .unwrap(),
+    );
+    let bus = &mut touch.as_mut().unwrap().bus;
+    bus.reads.clear();
+    bus.fail = Some(STATUS);
+    assert_eq!(sample(&mut touch, false), None);
+    let bus = &mut touch.as_mut().unwrap().bus;
+    bus.fail = None;
+    bus.responds = None;
+    bus.status = 0x90;
+    for ms in 1..=10_000 {
+        touch.as_mut().unwrap().bus.ms = ms;
+        assert_eq!(sample(&mut touch, ms % 2 == 0), None);
+    }
+    let bus = &mut touch.as_mut().unwrap().bus;
+    assert!(bus.reads.len() < 20);
+    assert!(bus.reads[1..].iter().all(|&r| r == PRODUCT));
+    assert_eq!(bus.clears, 0);
+    assert_eq!(bus.attached, Some(0x14));
+    bus.responds = Some((true, 0x14));
+    bus.ms += 2000;
+    assert_eq!(sample(&mut touch, false), None);
+    let device = touch.as_mut().unwrap();
+    assert_eq!(device.bus.clears, 1);
+    assert_eq!(status(device, 0x80), None);
+    fresh_tap(device);
+}
+
+#[test]
+fn suppressed_contacts_cannot_survive_wake() {
     let mut touch = Some(Touch::open().unwrap());
     for contact in [0x81, 0x90] {
         touch.as_mut().unwrap().bus.status = contact;
@@ -298,10 +413,6 @@ fn suppressed_contacts_cannot_survive_wake_and_bus_failure_leaves_keys_available
         assert_eq!(sample(&mut touch, false), None);
     }
     assert_eq!(touch.as_ref().unwrap().bus.clears, 4);
-    touch.as_mut().unwrap().bus.fail = Some(STATUS);
-    assert_eq!(sample(&mut touch, false), None);
-    assert!(touch.is_none());
-    assert_eq!(sample(&mut touch, false), None);
 }
 
 #[test]

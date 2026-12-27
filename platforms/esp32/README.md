@@ -601,7 +601,10 @@ or binary is linked.
   the ready report before dispatch. Mixed contacts cancel. Physical keys
   take priority. After each daily refresh the driver checks one status
   byte and clears any stale report. An interrupted contact cannot become
-  a tap on the next screen.
+  a tap on the next screen. If a read or acknowledgement fails, keep
+  the shared bus open. Retry after 20 ms, doubling the delay up to two
+  seconds. Verify the GT911 at its original address and drain a pending
+  report before accepting input. Page keys remain available during retries.
 - [Frontlight](firmware/src/x4_board/power.rs) channels on GPIO8 and
   GPIO9 share one 10-bit brightness budget at 25 kHz. Power on GPIO3 is
   the only active-low EXT1 wake source. Keep the RTC pull-up powered.

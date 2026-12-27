@@ -1,20 +1,20 @@
 # Feature parity by platform
 
-**Both [X4 interface passes](roadmap.md#x4-pro-interface-pass) are ready for the
-[combined device trial](x4-batch.md).** The reading controls, saved passages,
-statistics, connection setup and USB font preview join the updated Home,
-Library, book page, Settings and catalog. See the [host and build checks](#x4-interface-validation).
-The installed round 36 build predates these changes.
+**[X4 interface trial](x4-batch.md) in progress.** The X4 Pro booted
+`95f636d` and reported a mounted card, touch, light and a saved passage.
+Both USB font installs succeeded. Touch stopped responding after a
+transfer while page keys continued to work. See the [recovery tests
+and remaining physical check](#x4-interface-validation).
 
 **[Round 42](roadmap.md#round-42--x4-library-paging-and-preferences) passed [virtual card and build checks](#round-42-validation).** The X4 Library keeps one slot per file, displays page totals and restores list or covers and sort order after sleep.
 
-**[Rounds 38–41](roadmap.md#rounds-3841--daily-reading-batch) passed [host and build checks](#rounds-3841-validation).** The [combined X4 trial](x4-batch.md) starts with round 37 USB font installation. The new build has not been flashed.
+**[Rounds 38–41](roadmap.md#rounds-3841--daily-reading-batch) passed [host and build checks](#rounds-3841-validation).** The [combined X4 trial](x4-batch.md) starts with round 37 USB font installation.
 
 **[Round 37 · USB font installation](usb.md) passed virtual serial testing.**
 The desktop command and X4 reader installed and selected Literata on a
-temporary card. [Physical USB testing is pending](#round-37-validation).
+temporary card. [Physical results](#x4-interface-validation) are tracked separately.
 
-**Round 36 · installed on the X4 Pro.** The
+**Round 36 · earlier X4 Pro trial.** The
 [full X4 Pro app](../platforms/esp32/README.md#physical-x4-pro) puts
 reading defaults, Wi-Fi, Tailscale, OPDS and KOReader Sync in Home →
 Settings. It adds TTFs, book overrides, justification, one Library across
@@ -27,7 +27,7 @@ The physical reader verified the two bundled faces and restoring reading default
 The [batch plan](roadmap.md#rounds-3235--x4-pro-batch-before-the-next-device-trial)
 and [test evidence](#x4-pro-evidence) distinguish host checks from physical results.
 
-Installed X4 Pro build from `a1d666b` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Installed X4 Pro build from `95f636d` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **New in rounds 32–35.** On a connected build, **Home → Browse OPDS books**
 opens a [BookOrbit catalog](../platforms/esp32/x4-networking.md#download-books-from-bookorbit).
@@ -118,8 +118,15 @@ passed for both the full firmware (146) and direct HTTPS profile (129).
 networks and logins. Firmware fixtures exercise approval, comparison,
 explicit confirmation, cancellation and read-back. A [virtual serial
 test](../platforms/desktop/tests/usb_font.rs) applies a new font immediately
-and verifies the saved passage and face after restart. No physical USB,
-live login or connected sync was exercised in this pass.
+and verifies the saved passage and face after restart. Both regular faces
+passed this check separately. Live service checks remain pending.
+
+**Physical follow-up.** Bookerly Regular and Literata Regular each returned
+a successful install receipt. The physical touch failure had no diagnostic
+trace. Injecting one GT911 timeout in a host test reproduced the loss of
+touch until reboot. Firmware `52b90ec` retries reads and clears with
+bounded delays and cancels interrupted contacts. Confirm touch and Home
+after transfer on the reader before marking recovery verified.
 
 **Earlier interface pass**
 
@@ -807,7 +814,7 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import or optional Tailscale in the full app |
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | All four in daily firmware, host tested |
 | User-installed fonts | No | Yes | No | No | Daily firmware and daily simulator · up to four user TTFs in `/Sinopia/Fonts` |
-| [USB font installation](usb.md) | No | macOS/Linux sender | No | No | Device & USB → USB transfer · virtual serial verified, physical trial pending |
+| [USB font installation](usb.md) | No | macOS/Linux sender | No | No | Device & USB → USB transfer · Bookerly and Literata installed over USB, touch retest pending |
 | Reading defaults and per-book reset | Aa → book override | L → This book or Use reading defaults | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
 | Justified paragraphs | Aa | L → Alignment or `--justify` | — | — | Optional in daily firmware |
 | Four margins, paragraph gap, indent, heavier text and automatic hyphens | Advanced layout | L → Advanced Typography or CLI | — | — | Advanced layout, defaults and overrides |

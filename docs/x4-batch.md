@@ -1,15 +1,18 @@
 # X4 Pro combined trial · rounds 37–42 and interface pass
 
-**Pending.** Round 36 is installed. This checklist covers one later full
-app update. Only the main session handles USB, after explicit approval for
+**In progress.** The interface build at `95f636d` is installed. Both font
+transfers succeeded. Touch recovery still needs a device check.
+Only the main session handles USB, after explicit approval for
 the write and verification of the installed slot and CrossPoint recovery
 files. The flash backup excludes the card. Keep writes under `/Sinopia`.
 
-1. **Install a font.** Check the saved page before changing anything. Close
-   the monitor for the [USB transfer](usb.md). Install one permitted regular
-   TTF, preview it and choose **Use as default**. Verify it survives sleep.
-   Reopen the monitor only after the sender exits. Stop if the card or saved
-   page is missing.
+1. **Check touch after a font transfer.** Check the saved page and installed
+   fonts first. Keep Bookerly and Literata. Close the monitor before a
+   [USB transfer](usb.md). Test a duplicate rejection, then tap Back and
+   Home. For a successful transfer use a distinct permitted TTF if desired.
+   Try the preview, Done and Home. Confirm the selected font survives sleep.
+   Reopen the monitor only after the sender exits. If touch stops, compare
+   page keys with Home and check for touch retry and recovery messages.
 2. **Try the layout.** Check the sample and Preview in Reading defaults.
    Choose Advanced layout. Change one margin and the paragraph gap. Try
    indent, bold, justification and hyphens on a paragraph. In the book,
