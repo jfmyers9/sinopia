@@ -146,7 +146,11 @@ impl<'a, R: ReadAt<Error: core::fmt::Display>> Files<'a, R> {
         })
     }
 
-    // Only the short mimetype and the eager compatibility API collect bytes.
+    pub(super) fn remaining(&self) -> usize {
+        self.remaining.0
+    }
+
+    // Optional CSS, the short mimetype and the eager API collect bytes.
     pub fn read(&mut self, name: &str, limit: usize) -> Result<String> {
         let mut output = Vec::new();
         let mut encoding = if name == "mimetype" {

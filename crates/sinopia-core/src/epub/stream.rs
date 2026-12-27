@@ -2,7 +2,6 @@
 //! paginator are absolute within the item even as the prefix is discarded.
 use super::{
     EpubError, Publication, Result, Section,
-    archive::PayloadRead,
     blocks::{self, Block},
     inflate::{BLOCK, EntryReader},
     xhtml::{Flow, Output},
@@ -128,7 +127,7 @@ impl Window {
     fn decode(&mut self, book: &Publication<'_>, keep: usize) -> Result<()> {
         self.discard(keep);
         let before = self.section.text().len();
-        self.fill(&book.read_at, false)?;
+        self.fill(book, false)?;
         blocks::store(book, &self.section, self.base, before, self.done());
         Ok(())
     }
@@ -168,20 +167,25 @@ impl Window {
     /// ordinary reader lookahead, a scan must yield even on hidden markup.
     pub(crate) fn scan_step(&mut self, book: &Publication<'_>, keep: usize) -> Result<()> {
         self.discard(keep);
-        self.fill(&book.read_at, true)
+        self.fill(book, true)
     }
 
     // Stop at the first block that produces output, even for very long
     // paragraphs. Hidden subtrees and empty entries need no extra storage.
-    fn fill(&mut self, read: &PayloadRead<'_>, single: bool) -> Result<()> {
+    fn fill(&mut self, book: &Publication<'_>, single: bool) -> Result<()> {
         let Some(d) = self.decoder.as_mut() else {
             return Ok(());
         };
         let section = Rc::get_mut(&mut self.section).expect("live windows are private");
         let out = &mut section.output;
+        let path = book
+            .styles
+            .paths
+            .get(section.index)
+            .map_or("", alloc::string::String::as_str);
         let before = out.text.len();
         loop {
-            let (n, done) = d.input.read_blocks(read, &mut d.block, single)?;
+            let (n, done) = d.input.read_blocks(&book.read_at, &mut d.block, single)?;
             d.xml.feed(&d.block[..n], done, |event| {
                 #[cfg(feature = "references")]
                 let start = self.base + out.text.len();
@@ -202,7 +206,7 @@ impl Window {
                     super::xml::Event::Close("a") if d.flow.visible() => d.link = false,
                     _ => {}
                 }
-                d.flow.event(out, event)?;
+                d.flow.styled(out, event, &book.styles, path)?;
                 #[cfg(feature = "references")]
                 if d.link
                     && let Some(links) = &mut section.links

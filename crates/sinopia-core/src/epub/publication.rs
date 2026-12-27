@@ -75,6 +75,8 @@ pub struct Publication<'a> {
     spine: Vec<SpineItem>,
     parts: Vec<String>,
     id: BookId,
+    cache_id: BookId,
+    pub(super) styles: super::xhtml::sheets::Catalogue,
     #[cfg(feature = "references")]
     source_size: u64,
     pub(super) read_at: Box<PayloadRead<'a>>,
@@ -148,14 +150,20 @@ impl<'a> Publication<'a> {
         // Resolve the ZIP descriptor while the directory is live. A bad
         // local header disables art without affecting the reading spine.
         let cover = package.cover.and_then(|paths| paths.locate(&files));
+        let mut styles =
+            super::xhtml::sheets::Catalogue::load(&mut files, package.styles, &paths, 0);
+        let parts = labels.parts;
+        styles.bind(paths);
         drop(files);
         Ok(Self {
             title: package.title,
             author: package.author,
             cover,
             spine,
-            parts: labels.parts,
+            parts,
             id,
+            cache_id: styles.cache_id(id),
+            styles,
             #[cfg(feature = "references")]
             source_size: source
                 .size()
@@ -219,6 +227,9 @@ impl<'a> Publication<'a> {
 
     pub fn spine(&self) -> &[SpineItem] {
         &self.spine
+    }
+    pub(crate) fn cache_id(&self) -> BookId {
+        self.cache_id
     }
     pub fn book_id(&self) -> BookId {
         self.id
@@ -654,6 +665,8 @@ mod streaming_tests {
             }],
             parts: Vec::new(),
             id: BookId::publication(b"test", "", "", 1),
+            cache_id: BookId::publication(b"test", "", "", 1),
+            styles: Default::default(),
             #[cfg(feature = "references")]
             source_size: bytes.len() as u64,
             read_at: Box::new(move |offset, out| {

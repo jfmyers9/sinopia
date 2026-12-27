@@ -65,7 +65,7 @@ impl Index {
         {
             data.extend_from_slice(&(*n as u32).to_le_bytes());
         }
-        CacheKey::layout(book.book_id(), chapter, metrics.index_key()).write(cache, data);
+        CacheKey::layout(book.cache_id(), chapter, metrics.index_key()).write(cache, data);
     }
 
     fn load(
@@ -74,7 +74,7 @@ impl Index {
         metrics: &Metrics<'_>,
         first: usize,
     ) -> Option<Self> {
-        let data = CacheKey::layout(book.book_id(), chapter, metrics.index_key())
+        let data = CacheKey::layout(book.cache_id(), chapter, metrics.index_key())
             .read(book.cache.as_deref()?)?;
         let mut fields = data
             .as_chunks::<4>()

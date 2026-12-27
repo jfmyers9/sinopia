@@ -1,5 +1,5 @@
-//! Inherited, text-preserving publisher styles. Parse only simple inline
-//! declarations. No stylesheet loading, selector matching or URL resolution.
+//! Inherited, text-preserving publisher styles for reflow.
+use super::sheets::Sheet;
 use super::{StyleFlags as Flags, spacing};
 use crate::epub::xml::{MAX_DEPTH, Tag};
 use crate::epub::{EpubError, Result};
@@ -23,7 +23,7 @@ impl Default for Styles {
 }
 
 impl Styles {
-    pub fn open(&mut self, tag: &Tag<'_, '_>) -> Result<()> {
+    pub fn open(&mut self, tag: &Tag<'_, '_>, sheet: &Sheet) -> Result<()> {
         *self.parents.get_mut(self.depth).ok_or(EpubError::Limit)? = self.current;
         self.depth += 1;
         let mut flags = self.current;
@@ -39,30 +39,13 @@ impl Styles {
         if block && let Some(align) = tag.attr("align").and_then(alignment) {
             flags.set(Flags::ALIGN, align);
         }
-        if let Some(style) = tag.attr("style") {
-            // Bound the extra work per tag. Ignore complex declarations as a
-            // unit to avoid interpreting delimiters inside comments or strings.
-            if style.len() <= 4096 && !style.contains(['(', '\'', '"', '/', '\\']) {
-                let mut important = Flags::NONE;
-                for declaration in style.split(';') {
-                    let Some((name, value)) = declaration.split_once(':') else {
-                        continue;
-                    };
-                    let (value, priority) = match value.split_once('!') {
-                        Some((v, p)) if p.trim().eq_ignore_ascii_case("important") => (v, true),
-                        Some(_) => continue,
-                        None => (value, false),
-                    };
-                    if let Some((mask, setting)) = property(name.trim(), value.trim(), block)
-                        && (priority || !important.contains(mask))
-                    {
-                        flags.set(mask, setting);
-                        if priority {
-                            important = important.union(mask);
-                        }
-                    }
-                }
-            }
+        let mut ranks = [0; 4];
+        sheet.apply(tag, block, &mut flags, &mut ranks);
+        if let Some(style) = tag.attr("style")
+            && style.len() <= 4096
+            && !style.contains(['(', '\'', '"', '/', '\\'])
+        {
+            Declarations::parse(style).apply(64, block, &mut flags, &mut ranks);
         }
         self.current = flags;
         Ok(())
@@ -71,6 +54,68 @@ impl Styles {
     pub fn close(&mut self) {
         self.depth -= 1;
         self.current = self.parents[self.depth];
+    }
+}
+
+/// Each supported property has its own importance, specificity and value.
+/// Equal priority replaces a previous declaration in source order.
+#[derive(Default, Clone, Copy)]
+pub(super) struct Declarations {
+    mask: Flags,
+    values: Flags,
+    important: Flags,
+}
+
+impl Declarations {
+    pub fn parse(style: &str) -> Self {
+        let mut parsed = Self::default();
+        for declaration in style.split(';') {
+            let Some((name, value)) = declaration.split_once(':') else {
+                continue;
+            };
+            let (value, priority) = match value.split_once('!') {
+                Some((v, p)) if p.trim().eq_ignore_ascii_case("important") => (v, true),
+                Some(_) => continue,
+                None => (value, false),
+            };
+            if let Some((mask, setting)) = property(name.trim(), value.trim())
+                && (priority || !parsed.important.contains(mask))
+            {
+                parsed.mask = parsed.mask.union(mask);
+                parsed.values.set(mask, setting);
+                if priority {
+                    parsed.important = parsed.important.union(mask);
+                }
+            }
+        }
+        parsed
+    }
+
+    pub fn bytes(self) -> [u8; 3] {
+        [self.mask.bits(), self.values.bits(), self.important.bits()]
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.mask.is_empty()
+    }
+
+    pub fn apply(self, specificity: u8, block: bool, flags: &mut Flags, ranks: &mut [u8; 4]) {
+        let masks = [Flags::BOLD, Flags::ITALIC, Flags::SCRIPT, Flags::ALIGN];
+        for (rank, mask) in ranks.iter_mut().zip(masks) {
+            if !self.mask.contains(mask) || (!block && mask == Flags::ALIGN) {
+                continue;
+            }
+            let score = specificity
+                | if self.important.contains(mask) {
+                    128
+                } else {
+                    0
+                };
+            if score >= *rank {
+                *rank = score;
+                flags.set(mask, self.values.intersection(mask));
+            }
+        }
     }
 }
 
@@ -91,9 +136,9 @@ fn alignment(value: &str) -> Option<Flags> {
     }
 }
 
-fn property(name: &str, value: &str, block: bool) -> Option<(Flags, Flags)> {
+fn property(name: &str, value: &str) -> Option<(Flags, Flags)> {
     let is = |s| value.eq_ignore_ascii_case(s);
-    if block && name.eq_ignore_ascii_case("text-align") {
+    if name.eq_ignore_ascii_case("text-align") {
         Some((Flags::ALIGN, alignment(value)?))
     } else if name.eq_ignore_ascii_case("font-weight") {
         let bold = if is("bold") || is("bolder") {

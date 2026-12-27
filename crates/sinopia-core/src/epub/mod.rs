@@ -84,6 +84,7 @@ pub struct Epub {
     title: String,
     author: String,
     nav: Option<String>,
+    styles: xhtml::sheets::Manifest,
     cover: cover::Art<cover::Paths>,
     text: String,
     chapters: Vec<Chapter>,
@@ -96,6 +97,7 @@ impl Epub {
             title: String::new(),
             author: String::new(),
             nav: None,
+            styles: Default::default(),
             cover: Err("absent"),
             text: String::new(),
             chapters: Vec::new(),
@@ -119,9 +121,25 @@ impl Epub {
         let (mut book, spine) = Self::metadata(&mut files)?;
         // The eager reader releases its archive and cannot fetch artwork.
         book.cover = Err("absent");
+        // Optional style reads must leave room for all required XHTML.
+        let mut reserve = 0usize;
+        if !book.styles.is_empty() {
+            for name in &spine {
+                let size = files.resource(name)?.sizes(files.limits.chapter_bytes)?.0;
+                reserve = reserve.saturating_add(size);
+            }
+        }
+        let styles = xhtml::sheets::Catalogue::load(
+            &mut files,
+            core::mem::take(&mut book.styles),
+            &spine,
+            reserve,
+        );
         for name in spine {
             let start = book.text.len();
-            let label = xhtml::append(
+            let label = xhtml::append_styled(
+                &styles,
+                &name,
                 &files.read(&name, files.limits.chapter_bytes)?,
                 &mut book.text,
                 &mut book.spans,
@@ -196,6 +214,7 @@ impl Epub {
                     if reading_files.contains(path.as_str()) {
                         return Err(EpubError::Encrypted);
                     }
+                    book.styles.encrypted(&path);
                     if book.cover.as_ref().is_ok_and(|art| art.contains(&path)) {
                         book.cover = Err("encrypted");
                     }
@@ -284,6 +303,13 @@ impl Epub {
                             mime.eq_ignore_ascii_case("application/xhtml+xml")
                                 || mime.eq_ignore_ascii_case("text/html")
                         });
+                        if !ALL_REFS
+                            && media
+                                .map(media_type)
+                                .is_some_and(|m| m.eq_ignore_ascii_case("text/css"))
+                        {
+                            self.styles.offer(path, href, limits);
+                        }
                         let art = cover::Media::parse(media.map(media_type), xhtml);
                         let has = |key| {
                             tag.attr("properties")
@@ -358,6 +384,7 @@ impl Epub {
             &spine,
             self.nav.as_deref(),
         );
+        self.styles.fit(&mut strings);
         Ok(spine)
     }
 }
