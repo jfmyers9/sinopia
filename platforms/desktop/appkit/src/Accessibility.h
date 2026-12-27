@@ -127,6 +127,40 @@ typedef struct {
     if (index < 0 || (NSUInteger)index >= text.length) return NSMakeRange(NSNotFound, 0);
     return [text rangeOfComposedCharacterSequenceAtIndex:index];
 }
+// A snapshot owns the cell frame, not individual glyph positions. Provide
+// logical lines and the containing cell to text navigation clients.
+- (NSInteger)accessibilityLineForIndex:(NSInteger)index {
+    NSString *text = self.accessibilityValue;
+    if (!text || index < 0 || (NSUInteger)index > text.length) return NSNotFound;
+    NSUInteger start = 0;
+    NSInteger line = 0;
+    while (start < (NSUInteger)index) {
+        NSUInteger end, contents;
+        [text getLineStart:NULL end:&end contentsEnd:&contents forRange:NSMakeRange(start, 0)];
+        if ((NSUInteger)index < end || contents == end) break;
+        start = end;
+        line++;
+    }
+    return line;
+}
+- (NSRange)accessibilityRangeForLine:(NSInteger)line {
+    NSString *text = self.accessibilityValue;
+    if (!text || line < 0) return NSMakeRange(NSNotFound, 0);
+    NSUInteger start = 0;
+    for (NSInteger i = 0; i < line; i++) {
+        if (start == text.length) return NSMakeRange(NSNotFound, 0);
+        NSUInteger end, contents;
+        [text getLineStart:NULL end:&end contentsEnd:&contents forRange:NSMakeRange(start, 0)];
+        if (contents == end) return NSMakeRange(NSNotFound, 0);
+        start = end;
+    }
+    return start == text.length ? NSMakeRange(start, 0) : [text lineRangeForRange:NSMakeRange(start, 0)];
+}
+- (NSRect)accessibilityFrameForRange:(NSRange)range {
+    NSString *text = self.accessibilityValue;
+    if (!text || range.location > text.length || range.length > text.length - range.location) return NSZeroRect;
+    return self.accessibilityFrame;
+}
 - (NSString *)accessibilityHelp {
     return self.isAccessibilitySelected && [self.page.context isEqual:@"reader"] ? @"Current paragraph" : nil;
 }
@@ -152,6 +186,9 @@ typedef struct {
 }
 - (NSString *)accessibilitySelectedText {
     return [self accessibilityStringForRange:self.accessibilitySelectedTextRange];
+}
+- (NSInteger)accessibilityInsertionPointLineNumber {
+    return self.current ? [self accessibilityLineForIndex:(NSInteger)self.selection.location] : NSNotFound;
 }
 - (BOOL)canEdit {
     return NSThread.isMainThread && self.editableSelection && self.isAccessibilitySelected;
@@ -261,7 +298,8 @@ void sinopia_accessibility(const char *context, const char *heading,
     // value and caret send their own notifications after publishing.
     NSMutableArray<SinopiaAXField *> *edits = [NSMutableArray array];
     NSMutableArray<SinopiaAXField *> *selections = [NSMutableArray array];
-    BOOL replace = transition || page.rows.count != count || ![page.accessibilityLabel isEqual:title];
+    BOOL headingChanged = ![page.accessibilityLabel isEqual:title];
+    BOOL replace = transition || page.rows.count != count || headingChanged;
     for (size_t i = 0; i < count; i++) {
         const SinopiaAXItem *item = &items[i];
         NSString *label = [[NSString alloc] initWithBytes:item->text
@@ -289,10 +327,10 @@ void sinopia_accessibility(const char *context, const char *heading,
             field.selection = selection;
             row = field;
         } else if (item->kind == 1) {
-            row = [existing isMemberOfClass:SinopiaAXBook.class] ? existing : [SinopiaAXBook new];
+            row = !headingChanged && [existing isMemberOfClass:SinopiaAXBook.class] ? existing : [SinopiaAXBook new];
             row.accessibilityRole = NSAccessibilityButtonRole;
         } else {
-            row = [existing isMemberOfClass:SinopiaAXParagraph.class] ? existing : [SinopiaAXParagraph new];
+            row = !headingChanged && [existing isMemberOfClass:SinopiaAXParagraph.class] ? existing : [SinopiaAXParagraph new];
             row.accessibilityRole = NSAccessibilityStaticTextRole;
         }
         row.index = i;
@@ -324,7 +362,8 @@ void sinopia_accessibility(const char *context, const char *heading,
             NSAccessibilityPostNotification(page.rows[selected], NSAccessibilityFocusedUIElementChangedNotification);
         }
     }
-    if (transition && page.window.isKeyWindow && title.length &&
+    BOOL editing = selected < count && [page.rows[selected] isKindOfClass:SinopiaAXField.class];
+    if ((transition || (!editing && headingChanged)) && page.window.isKeyWindow && title.length &&
         ![screen isEqual:@"reader"] && ![screen isEqual:@"shelf"]) {
         NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
             @{NSAccessibilityAnnouncementKey: title, NSAccessibilityPriorityKey: @(NSAccessibilityPriorityLow)});

@@ -31,6 +31,9 @@ static void chooseBackup(BOOL restore) {
 
 @implementation SinopiaReview
 - (void)press:(NSControl *)sender {
+    if (!sender.enabled || sender.hidden) return;
+    if (sender == self.choices && (self.choices.selectedSegment < 0 ||
+        ![self.choices isEnabledForSegment:self.choices.selectedSegment])) return;
     NSInteger index = sender == self.choices ? 5 + self.choices.selectedSegment : sender.tag;
     for (NSButton *button in self.actions) button.enabled = NO;
     self.choices.enabled = NO;
@@ -67,6 +70,7 @@ static void chooseBackup(BOOL restore) {
         trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(press:)];
     self.choices.frame = NSMakeRect(19, 66, 642, 32);
     self.choices.accessibilityLabel = @"Passage to keep";
+    self.choices.accessibilityHelp = @"Choose one version for this passage. Review all choices before saving.";
     [self.contentView addSubview:self.choices];
     NSMutableArray *actions = [NSMutableArray array];
     for (NSInteger i = 0; i < 5; i++) {
@@ -78,21 +82,33 @@ static void chooseBackup(BOOL restore) {
     self.actions = actions;
 }
 - (void)displayFields:(const char *const *)fields options:(uint32_t)mask selected:(NSUInteger)selected {
+    BOOL changed = ![self.heading.stringValue isEqual:@(fields[0])] ||
+                   ![self.detail.stringValue isEqual:@(fields[1])];
     self.heading.stringValue = @(fields[0]);
     self.title = self.heading.stringValue;
     self.heading.toolTip = self.title;
     self.detail.stringValue = @(fields[1]);
     self.detail.toolTip = self.detail.stringValue;
+    // Keep comparison content ahead of decisions in keyboard and AX order.
+    NSMutableArray<NSView *> *order = [NSMutableArray array];
+    NSMutableArray *children = [NSMutableArray arrayWithObjects:self.heading, self.detail, nil];
     for (NSInteger i = 0; i < 3; i++) {
         NSScrollView *scroll = self.columns[i];
         scroll.hidden = !mask && i > 0;
         scroll.frame = mask ? NSMakeRect(22 + 215*i, 105, 206, 252) : NSMakeRect(22, 66, 636, 291);
         NSTextView *text = scroll.documentView;
         text.accessibilityLabel = mask ? @[@"Saved", @"Interrupted", @"Current exchange"][i] : self.title;
+        if (!scroll.hidden) {
+            [order addObject:text];
+            [children addObject:scroll];
+        }
         NSString *body = @(fields[2+i]);
         if (![text.string isEqual:body]) {
             text.string = body;
-            [text scrollRangeToVisible:NSMakeRange(0, 0)];
+            text.selectedRange = NSMakeRange(0, 0);
+            [text scrollRangeToVisible:text.selectedRange];
+            if (self.visible && !scroll.hidden)
+                NSAccessibilityPostNotification(text, NSAccessibilityValueChangedNotification);
         }
     }
     self.choices.hidden = !mask;
@@ -100,6 +116,10 @@ static void chooseBackup(BOOL restore) {
     for (NSInteger i = 0; i < 4; i++)
         [self.choices setEnabled:(mask & (1u << i)) != 0 forSegment:i];
     self.choices.selectedSegment = mask ? (NSInteger)selected : -1;
+    if (mask) {
+        [order addObject:self.choices];
+        [children addObject:self.choices];
+    }
     CGFloat right = 666;
     for (NSInteger i = 4; i >= 0; i--) {
         NSButton *button = self.actions[i];
@@ -111,6 +131,24 @@ static void chooseBackup(BOOL restore) {
         CGFloat width = MAX(94, button.frame.size.width);
         button.frame = NSMakeRect(i ? right - width : 14, 15, width, 34);
         if (!button.hidden) right -= width + 4;
+    }
+    for (NSButton *button in self.actions) {
+        if (button.hidden) continue;
+        [children addObject:button];
+        [order addObject:button];
+    }
+    self.contentView.accessibilityChildrenInNavigationOrder = children;
+    self.initialFirstResponder = order.firstObject;
+    for (NSUInteger i = 0; i < order.count; i++)
+        order[i].nextKeyView = order[(i + 1) % order.count];
+    if (self.visible && changed) {
+        [self makeFirstResponder:order.firstObject];
+        NSAccessibilityPostNotification(self.contentView, NSAccessibilityLayoutChangedNotification);
+        // Describe the stage, leaving personal notes for explicit exploration.
+        NSString *status = mask ? self.detail.stringValue : self.title;
+        if (status.length && self.isKeyWindow)
+            NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
+                @{NSAccessibilityAnnouncementKey:status, NSAccessibilityPriorityKey:@(NSAccessibilityPriorityMedium)});
     }
 }
 @end
