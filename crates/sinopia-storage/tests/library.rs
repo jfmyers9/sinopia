@@ -647,3 +647,129 @@ fn bounded_layout_window_applies_to_focus_steps_and_wrap() {
         );
     }
 }
+
+#[test]
+fn recursive_folders_group_copies_and_switch_scope_only_after_commit() {
+    let temp = TempDir::new();
+    let root = temp.0.join("Books");
+    let nested = root.join("Fiction");
+    let extra = temp.0.join("Downloads");
+    fs::create_dir_all(nested.join("Series")).unwrap();
+    fs::create_dir_all(extra.join("Notes")).unwrap();
+    fs::create_dir_all(root.join(".hidden")).unwrap();
+    fs::write(root.join("local.txt"), "one").unwrap();
+    fs::write(nested.join("story.txt"), "two").unwrap();
+    fs::write(nested.join("Series/chapter.epub"), SAMPLE).unwrap();
+    fs::write(extra.join("first.epub"), SAMPLE).unwrap();
+    fs::write(extra.join("Notes/new.txt"), "three").unwrap();
+    fs::write(root.join(".hidden/private.txt"), "skip").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&root, nested.join("loop")).unwrap();
+        std::os::unix::fs::symlink(nested.join("story.txt"), root.join("link.txt")).unwrap();
+    }
+    let mut shelf = Folder::new(&root);
+    shelf.configure(vec![extra.clone()], false);
+    rescan(&mut shelf);
+    assert_eq!(books(&shelf).len(), 2);
+
+    shelf.configure(vec![extra.clone(), nested.clone(), root.clone()], true);
+    let mut rows = 0;
+    while !shelf.advance(ONE).unwrap() {
+        assert!(!shelf.poll_changes(ONE));
+        assert_eq!(books(&shelf).len(), 2);
+        let count = shelf.preview().unwrap().len();
+        assert!((rows..=rows + 1).contains(&count));
+        rows = count;
+    }
+    assert_eq!(books(&shelf).len(), 4);
+    assert_eq!(
+        books(&shelf)[0].locations,
+        [nested.join("Series/chapter.epub"), extra.join("first.epub")]
+    );
+    assert!(!shelf.poll_changes(NonZeroUsize::MAX));
+    shelf.configure(Vec::new(), false);
+    assert!(!shelf.advance(ONE).unwrap());
+    shelf.cancel();
+    assert_eq!(books(&shelf).len(), 4);
+    assert!(shelf.preview().is_none());
+    rescan(&mut shelf);
+    let [local] = books(&shelf) else { panic!() };
+    assert_eq!(local.title, "local.txt");
+}
+
+#[test]
+fn one_probe_at_a_time_detects_nested_additions_edits_deletions_and_reconnections() {
+    let temp = TempDir::new();
+    let root = temp.0.join("Books");
+    let extra = temp.0.join("Removable");
+    let shelf_dir = root.join("Series");
+    fs::create_dir_all(&shelf_dir).unwrap();
+    fs::write(root.join("local.txt"), "local").unwrap();
+    let mut shelf = Folder::new(&root);
+    shelf.configure(vec![extra.clone()], true);
+    rescan(&mut shelf);
+    assert_eq!(books(&shelf).len(), 1);
+    assert!(!shelf.poll_changes(NonZeroUsize::MAX));
+    let refresh = |shelf: &mut Folder| {
+        assert!((0..8).any(|_| shelf.poll_changes(ONE)));
+        rescan(shelf);
+        assert!(!shelf.poll_changes(NonZeroUsize::MAX));
+    };
+
+    let chapter = shelf_dir.join("chapter.epub");
+    fs::write(&chapter, b"damaged").unwrap();
+    refresh(&mut shelf);
+    assert!(
+        books(&shelf)
+            .iter()
+            .any(|b| matches!(b.availability, Availability::Unreadable(_)))
+    );
+    fs::write(&chapter, SAMPLE).unwrap();
+    refresh(&mut shelf);
+    let id = books(&shelf)[0].id.unwrap();
+
+    fs::create_dir(&extra).unwrap();
+    fs::write(extra.join("copy.epub"), SAMPLE).unwrap();
+    refresh(&mut shelf);
+    assert_eq!(books(&shelf)[0].locations.len(), 2);
+    fs::remove_file(&chapter).unwrap();
+    refresh(&mut shelf);
+    assert_eq!(books(&shelf)[0].locations, [extra.join("copy.epub")]);
+    let offline = temp.0.join("offline");
+    fs::rename(&extra, &offline).unwrap();
+    refresh(&mut shelf);
+    let [book, local] = books(&shelf) else {
+        panic!()
+    };
+    assert_eq!(book.id, Some(id));
+    assert_eq!(book.availability, Availability::Missing);
+    assert_eq!(local.availability, Availability::Unchecked);
+    fs::rename(offline, extra).unwrap();
+    refresh(&mut shelf);
+    assert_eq!(books(&shelf)[0].availability, Availability::Available);
+}
+
+#[test]
+fn disconnected_primary_during_descent_keeps_snapshot_and_detects_return() {
+    let temp = TempDir::new();
+    let root = temp.0.join("library");
+    fs::create_dir_all(root.join("shelf")).unwrap();
+    fs::write(root.join("shelf/book.txt"), "hello").unwrap();
+    let mut shelf = Folder::new(&root);
+    shelf.configure(Vec::new(), true);
+    rescan(&mut shelf);
+    assert!(!shelf.advance(ONE).unwrap()); // discover shelf
+    assert!(!shelf.advance(ONE).unwrap()); // finish primary
+    let offline = temp.0.join("offline");
+    fs::rename(&root, &offline).unwrap();
+    assert!(shelf.advance(ONE).is_err());
+    assert!(shelf.poll_changes(ONE));
+    assert!(shelf.advance(ONE).is_err());
+    assert!(!shelf.poll_changes(ONE));
+    assert_eq!(books(&shelf)[0].availability, Availability::Unchecked);
+    fs::rename(offline, root).unwrap();
+    assert!(shelf.poll_changes(ONE));
+    rescan(&mut shelf);
+    assert_eq!(books(&shelf).len(), 1);
+}

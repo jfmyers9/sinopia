@@ -228,14 +228,26 @@ impl<L: Ord + Clone> Scan<L> {
 
     /// Replace the index, retaining missing books until a copy reappears.
     /// A path now occupied by another file never inherits the old key.
-    pub fn finish(mut self, library: &mut Library<L>) {
+    pub fn finish(self, library: &mut Library<L>) {
+        self.finish_bounded(library, usize::MAX);
+    }
+
+    // Watched folders can see many renames. Keep missing rows only in
+    // the space left after indexing all current files.
+    fn finish_bounded(mut self, library: &mut Library<L>, limit: usize) {
+        let mut remaining = limit.saturating_sub(self.seen.len());
         for mut old in library.books.drain(..) {
+            if remaining == 0 {
+                break;
+            }
             if old.id.is_some_and(|id| self.ids.contains_key(&id)) {
                 continue;
             }
             old.locations
                 .retain(|location| !self.seen.contains(location));
             if !old.locations.is_empty() {
+                old.locations.truncate(remaining);
+                remaining -= old.locations.len();
                 old.availability = Availability::Missing;
                 self.preview.books.push(old);
             }
@@ -251,6 +263,28 @@ impl<L: Ord + Clone> Scan<L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watched_locations_always_take_priority_over_old_missing_copies() {
+        let publication =
+            Publication::open(&include_bytes!("../../tests/fixtures/the-tide-clock.epub")[..])
+                .unwrap();
+        let mut library = Library::default();
+        let mut scan = Scan::default();
+        for handle in 1..=3 {
+            scan.publication(handle, &publication, "book.epub".into());
+        }
+        scan.finish(&mut library);
+        let mut next = Scan::default();
+        next.text(4, "new.txt".into());
+        next.finish_bounded(&mut library, 2);
+        let [old, current] = library.page(0, 2) else {
+            panic!()
+        };
+        assert_eq!(old.availability, Availability::Missing);
+        assert_eq!(old.locations, [1]);
+        assert_eq!(current.locations, [4]);
+    }
 
     #[test]
     fn locations_can_be_host_handles_and_reuse_does_not_transfer_identity() {
