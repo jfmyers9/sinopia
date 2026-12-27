@@ -24,6 +24,23 @@ fn baseline_gradient_and_no_cover_fallback() {
 }
 
 #[test]
+fn x4_cover_downsamples_dimensions_even_when_encoded_bytes_already_fit() {
+    for path in [PROGRESSIVE, ALPHA] {
+        let book = book(path);
+        assert!(book.cover_image(x4_cover::MAX_BYTES).is_ok());
+        let png = prepare_x4_cover(&book, || Ok(())).unwrap().unwrap();
+        assert!(png.len() <= x4_cover::MAX_BYTES);
+        let raster = Raster::decode(&png).unwrap();
+        assert_eq!(
+            (raster.width, raster.height, raster.channels),
+            (480, 640, 1)
+        );
+        assert_eq!(raster.bytes[64 * 480], 0);
+        assert!(raster.bytes[576 * 480] >= 252);
+    }
+}
+
+#[test]
 fn progressive_and_transparent_covers_preserve_color_with_bounded_scratch() {
     for path in [PROGRESSIVE, ALPHA] {
         let publication = book(path);
@@ -54,15 +71,15 @@ fn excessive_and_incomplete_rasters_are_discarded() {
         assert_eq!(usage.bytes_max, 0);
     }
     let mut data = book(PROGRESSIVE).cover_image(ENCODED_LIMIT).unwrap();
-    assert!(jpeg(&data[..data.len() / 2]).is_none());
+    assert!(Raster::decode(&data[..data.len() / 2]).is_none());
     let sof = data.windows(2).position(|pair| pair == [255, 194]).unwrap();
     data[sof + 5..sof + 9].fill(255);
-    assert!(jpeg(&data).is_none());
+    assert!(Raster::decode(&data).is_none());
     let mut data = book(ALPHA).cover_image(ENCODED_LIMIT).unwrap();
-    assert!(png(&data[..data.len() - 1]).is_none());
+    assert!(Raster::decode(&data[..data.len() - 1]).is_none());
     let last_crc = data.len() - 13;
     data[last_crc] ^= 1;
-    assert!(png(&data).is_none());
+    assert!(Raster::decode(&data).is_none());
 }
 
 #[test]
@@ -95,7 +112,7 @@ fn indexed_png_uses_palette_alpha_on_white() {
         writer.write_image_data(&[0, 1, 2]).unwrap();
         writer.finish().unwrap();
     }
-    let art = png(&data).unwrap().shrink().unwrap();
+    let art = Raster::decode(&data).unwrap().shrink().unwrap();
     assert_eq!(art.pixels, [0xff8000, 0x7f7fff, 0xffffff]);
 }
 

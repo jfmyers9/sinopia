@@ -4,9 +4,10 @@ mod jpeg;
 mod raster;
 use alloc::{rc::Rc, vec::Vec};
 use sinopia_core::{BookId, Frame, PixelFormat, Publication, TextReader};
+use sinopia_device::x4_cover;
 use sinopia_reader::Limits;
 use sinopia_storage::ReadSeekReader;
-use std::{fs::File, path::Path};
+use std::{fs::File, io::Read, path::Path};
 use zune_jpeg::{
     JpegDecoder,
     zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
@@ -19,7 +20,13 @@ pub(crate) fn thumbnail(path: &Path) -> Option<Frame> {
 }
 
 pub(crate) fn try_thumbnail(path: &Path) -> Art<Frame> {
-    decode(&from_path(path)?)
+    let (bytes, prepared) = from_path(path, true)?;
+    let result = decode(&bytes);
+    drop(bytes);
+    if result.is_err() && prepared {
+        return decode(&from_path(path, false)?.0);
+    }
+    result
 }
 
 pub(super) fn encoded(book: &Publication<'_>) -> Art<Vec<u8>> {
@@ -42,7 +49,7 @@ pub(crate) fn reason(code: &str) -> u32 {
 }
 
 #[inline(never)]
-fn from_path(path: &Path) -> Art<Vec<u8>> {
+fn from_path(path: &Path, prefer_prepared: bool) -> Art<(Vec<u8>, bool)> {
     if !path.is_absolute() {
         return Err("read");
     }
@@ -55,13 +62,16 @@ fn from_path(path: &Path) -> Art<Vec<u8>> {
     headroom(1024 * 1024)?;
     let source = ReadSeekReader::new(File::open(path).map_err(|_| "read")?);
     let book = Publication::with_limits(source, Limits::embedded().epub).map_err(|_| "read")?;
-    encoded(&book)
+    if prefer_prepared && let Some(bytes) = prepared(&book, path) {
+        return Ok((bytes, true));
+    }
+    encoded(&book).map(|bytes| (bytes, false))
 }
 
 const WIDTH: usize = 144;
 const HEIGHT: usize = 224;
 const THUMB: usize = WIDTH * HEIGHT / 8;
-pub(super) const MAX_IMAGE: usize = 384 * 1024;
+pub(super) const MAX_IMAGE: usize = x4_cover::MAX_BYTES;
 const MAX_PIXELS: usize = 1_280_000;
 const MAX_SIDE: usize = 1600;
 
@@ -90,7 +100,7 @@ impl Cache {
         if self.key != Some(key) {
             self.thumbnail = None;
             self.key = None;
-            match load(reader, available) {
+            match load(reader, path, available) {
                 Ok(cover) => self.thumbnail = Some(Rc::new(cover)),
                 Err(code) => {
                     // Fixed codes only. Never include a filename, a local
@@ -110,14 +120,43 @@ impl Cache {
     }
 }
 
-fn load(reader: &TextReader<'_>, available: bool) -> Art<Frame> {
+fn load(reader: &TextReader<'_>, path: &Path, available: bool) -> Art<Frame> {
     if !available {
         return Err("memory");
     }
     // Reuse the exact publication that supplies the acknowledged page.
-    // No second archive or filename lookup is needed for a PNG jacket.
-    let bytes = encoded(reader.publication().ok_or("absent")?)?;
-    decode(&bytes)
+    let book = reader.publication().ok_or("absent")?;
+    if let Some(bytes) = prepared(book, path)
+        && let Ok(frame) = decode(&bytes)
+    {
+        return Ok(frame);
+    }
+    decode(&encoded(book)?)
+}
+
+#[inline(never)]
+pub(super) fn prepared(book: &Publication<'_>, path: &Path) -> Option<Vec<u8>> {
+    let path = path.with_file_name(x4_cover::filename(book)?);
+    let metadata = path.symlink_metadata().ok()?;
+    let len = usize::try_from(metadata.len()).ok()?;
+    if !metadata.is_file() || !(26..=MAX_IMAGE).contains(&len) {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    let mut header = [0; 26];
+    file.read_exact(&mut header).ok()?;
+    if &header[..16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" || header[24..] != [8, 0] {
+        return None;
+    }
+    let width = u32::from_be_bytes(header[16..20].try_into().ok()?) as usize;
+    let height = u32::from_be_bytes(header[20..24].try_into().ok()?) as usize;
+    if !(1..=x4_cover::WIDTH).contains(&width) || !(1..=x4_cover::HEIGHT).contains(&height) {
+        return None;
+    }
+    let mut bytes = gray_buffer(len).ok()?;
+    bytes[..header.len()].copy_from_slice(&header);
+    file.read_exact(&mut bytes[header.len()..]).ok()?;
+    (file.read(&mut [0]).ok()? == 0).then_some(bytes)
 }
 
 fn dimensions(width: usize, height: usize) -> Art<usize> {
@@ -242,7 +281,7 @@ mod tests {
         let bytes = reader.cover_jpeg(MAX_IMAGE).unwrap();
         let mut cache = Cache::default();
         let path = Path::new("test.epub");
-        assert_eq!(load(&reader, false).unwrap_err(), "memory");
+        assert_eq!(load(&reader, path, false).unwrap_err(), "memory");
         assert!(cache.get(&reader, path, false).is_none());
         let cover = cache.get(&reader, path, true).unwrap();
         for _ in 0..50 {
@@ -262,7 +301,7 @@ mod tests {
         )
         .unwrap();
         let other_path = Path::new("other.epub");
-        assert_eq!(load(&other, true).unwrap_err(), "absent");
+        assert_eq!(load(&other, other_path, true).unwrap_err(), "absent");
         assert!(cache.get(&other, other_path, true).is_none());
         assert!(old.upgrade().is_none());
         assert!(cache.key.is_some());

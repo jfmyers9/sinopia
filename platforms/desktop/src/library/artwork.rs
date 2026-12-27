@@ -3,7 +3,8 @@
 //! cancel during extraction. After that one bounded raster runs to completion.
 //! Keep only the downsampled, opaque RGB pixels in the library cache.
 use sinopia_core::Publication;
-use std::io::Cursor;
+use sinopia_device::x4_cover;
+use std::io::{self, Cursor};
 use zune_jpeg::{
     JpegDecoder,
     zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
@@ -28,6 +29,52 @@ pub(super) fn thumbnail(book: &Publication<'_>) -> Option<Thumbnail> {
     let raster = Raster::decode(&image)?;
     drop(image);
     raster.shrink()
+}
+
+/// Produce an opaque grayscale PNG only when the source exceeds the X4
+/// display dimensions or encoded byte limit. Keep one desktop raster live.
+pub(super) fn prepare_x4_cover(
+    book: &Publication<'_>,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<Option<Vec<u8>>> {
+    check()?;
+    let Ok(data) = book.cover_image(ENCODED_LIMIT) else {
+        return Ok(None);
+    };
+    let Some(raster) = Raster::decode_when(&data, |width, height| {
+        data.len() > x4_cover::MAX_BYTES || width > x4_cover::WIDTH || height > x4_cover::HEIGHT
+    }) else {
+        return Ok(None);
+    };
+    drop(data);
+    let (width, height) = raster.fitted_size(x4_cover::WIDTH, x4_cover::HEIGHT);
+    let mut gray = Vec::new();
+    gray.try_reserve_exact(width * height)
+        .map_err(io::Error::other)?;
+    for y in 0..height {
+        check()?;
+        for x in 0..width {
+            let [r, g, b] = raster.sample(x, y, width, height);
+            gray.push(((77 * r + 150 * g + 29 * b + 128) >> 8) as u8);
+        }
+    }
+    drop(raster);
+    let mut png = Vec::new();
+    png.try_reserve_exact(x4_cover::MAX_BYTES)
+        .map_err(io::Error::other)?;
+    let mut encoder = png::Encoder::new(&mut png, width as u32, height as u32);
+    encoder.set_color(png::ColorType::Grayscale);
+    // The one-shot encoder falls back to stored blocks for incompressible
+    // data. Even a full 480 × 800 Gray8 image fits with stored blocks.
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().map_err(io::Error::other)?;
+    writer.write_image_data(&gray).map_err(io::Error::other)?;
+    writer.finish().map_err(io::Error::other)?;
+    if png.len() > x4_cover::MAX_BYTES {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    check()?;
+    Ok(Some(png))
 }
 
 /// Keep custom image decoding on the computer. Only a packed 480 × 800
@@ -90,13 +137,17 @@ fn dimensions(w: usize, h: usize) -> bool {
 
 impl Raster {
     pub(crate) fn decode(data: &[u8]) -> Option<Self> {
+        Self::decode_when(data, |_, _| true)
+    }
+
+    fn decode_when(data: &[u8], use_size: impl FnOnce(usize, usize) -> bool) -> Option<Self> {
         if data.len() > ENCODED_LIMIT {
             return None;
         }
         if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-            png(data)
+            png(data, use_size)
         } else if data.starts_with(&[0xff, 0xd8]) {
-            jpeg(data)
+            jpeg(data, use_size)
         } else {
             None
         }
@@ -149,15 +200,20 @@ impl Raster {
         sum.map(|v| v / area)
     }
 
-    fn shrink(&self) -> Option<Thumbnail> {
+    fn fitted_size(&self, max_width: usize, max_height: usize) -> (usize, usize) {
         let width = self
             .width
-            .min(WIDTH)
-            .min((self.width * HEIGHT / self.height).max(1));
+            .min(max_width)
+            .min((self.width * max_height / self.height).max(1));
         let height = self
             .height
-            .min(HEIGHT)
-            .min((self.height * WIDTH / self.width).max(1));
+            .min(max_height)
+            .min((self.height * max_width / self.width).max(1));
+        (width, height)
+    }
+
+    fn shrink(&self) -> Option<Thumbnail> {
+        let (width, height) = self.fitted_size(WIDTH, HEIGHT);
         let mut pixels = Vec::new();
         pixels.try_reserve_exact(width * height).ok()?;
         for y in 0..height {
@@ -189,7 +245,7 @@ fn on_white(sample: &[u8]) -> [u32; 3] {
     }
 }
 
-fn jpeg(data: &[u8]) -> Option<Raster> {
+fn jpeg(data: &[u8], use_size: impl FnOnce(usize, usize) -> bool) -> Option<Raster> {
     let options = DecoderOptions::new_safe()
         .set_strict_mode(true)
         .set_max_width(MAX_SIDE)
@@ -199,6 +255,9 @@ fn jpeg(data: &[u8]) -> Option<Raster> {
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
     decoder.decode_headers().ok()?;
     let (w, h) = decoder.dimensions()?;
+    if !use_size(w, h) {
+        return None;
+    }
     let mut image = Raster::new(w, h, 3)?;
     if decoder.output_colorspace()? != ColorSpace::RGB
         || decoder.output_buffer_size()? != image.bytes.len()
@@ -209,7 +268,7 @@ fn jpeg(data: &[u8]) -> Option<Raster> {
     Some(image)
 }
 
-fn png(data: &[u8]) -> Option<Raster> {
+fn png(data: &[u8], use_size: impl FnOnce(usize, usize) -> bool) -> Option<Raster> {
     let mut options = png::DecodeOptions::default();
     options.set_ignore_text_chunk(true);
     options.set_ignore_iccp_chunk(true);
@@ -219,7 +278,8 @@ fn png(data: &[u8]) -> Option<Raster> {
     decoder.set_limits(png::Limits { bytes: 1 << 20 });
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let info = decoder.read_header_info().ok()?;
-    if !dimensions(info.width as usize, info.height as usize) {
+    let (width, height) = (info.width as usize, info.height as usize);
+    if !dimensions(width, height) || !use_size(width, height) {
         return None;
     }
     let mut reader = decoder.read_info().ok()?;

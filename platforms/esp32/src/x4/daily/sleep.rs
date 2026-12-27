@@ -65,8 +65,16 @@ impl Reader<'_> {
                         .reader()
                         .publication()
                         .ok_or("absent")
-                        .and_then(|book| cover::encoded(book))
-                        .and_then(|bytes| jacket(self.root, &bytes, &mut frame))
+                        .and_then(|book| {
+                            if session
+                                .path()
+                                .and_then(|path| cover::prepared(book, path))
+                                .is_some_and(|bytes| jacket(self.root, &bytes, &mut frame).is_ok())
+                            {
+                                return Ok(());
+                            }
+                            jacket(self.root, &cover::encoded(book)?, &mut frame)
+                        })
                 };
                 if let Err(code) = art {
                     self.diagnostics

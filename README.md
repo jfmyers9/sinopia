@@ -392,6 +392,10 @@ Amazon’s Kindle library or synchronize Amazon reading positions.
    EPUB, send missing books or receive missing books. Check the proposed
    destination and counts. **Choose books** lets you include or skip
    individual titles. Go back and choose **Copy** to confirm.
+   Desktop prepares oversized JPEG or PNG covers for the X4 Pro as separate
+   images that fit 480 × 800 pixels and 384 KiB. The X4 Pro uses them in
+   Library, Home and Book cover sleep mode. Both copies of the EPUB retain
+   their original bytes.
 4. Open **Compare reading positions** for the selected Desktop EPUB.
    Check the chapter, excerpt and percentage on each side. Choose which
    position to use, or keep both unchanged. A position received on

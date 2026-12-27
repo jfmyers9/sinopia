@@ -8,6 +8,7 @@ mod menu;
 pub mod overview;
 pub mod shelf;
 pub mod typography;
+pub mod x4_cover;
 
 use history::Tracker;
 use lexicon::Lexicon;

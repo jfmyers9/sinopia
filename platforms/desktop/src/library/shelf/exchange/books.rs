@@ -158,6 +158,7 @@ pub(super) struct Plan {
     to: Vec<Directory>,
     destination: PathBuf,
     alternate: Option<PathBuf>,
+    prepare_cover: bool,
     additions: Vec<Addition>,
     counts: Counts,
     seed: RandomState,
@@ -298,6 +299,7 @@ impl Plan {
             to,
             destination,
             alternate,
+            prepare_cover: !kindle && !import,
             additions,
             counts,
             seed,
@@ -371,15 +373,16 @@ impl Plan {
             }
             let publish = || -> io::Result<()> {
                 let target = addition.target(&dir.path)?;
-                let temp = addition
-                    .archive
-                    .stage(&addition.source, &dir.path, &budget)?;
+                let staged = addition.archive.stage(
+                    &addition.source,
+                    &dir.path,
+                    &budget,
+                    self.prepare_cover,
+                )?;
                 budget.check()?;
                 self.state.check()?;
                 dir.check()?;
-                temp.reopen()?;
-                temp.persist_noclobber(target).map_err(|e| e.error)?;
-                Ok(())
+                staged.publish(&target)
             };
             if publish().is_ok() {
                 self.counts.added += 1;
