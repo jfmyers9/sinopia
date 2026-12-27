@@ -311,37 +311,73 @@ members in other folders, while the shelf shows books in the open folder.
 
 ### Reader exchange
 
-Use **Library → Exchange with Reader…** (⌘E) or **E** in a resizable
-library window. This works offline, including in a build without networking.
+In the Desktop library, select an EPUB and press **⌘E** on Mac or **E**
+in a resizable window. **Library → Exchange with Reader…** works offline.
+It uses Sinopia’s files on the X4 Pro or Kindle extension. It cannot read
+Amazon’s Kindle library or synchronize Amazon reading positions.
 
-1. Close Sinopia on the other reader. Mount its storage or work with
-   a copy of its state folder. Use the same EPUB edition on both readers.
-2. Select the book on Desktop. Choose **X4 Pro** and select the card’s
-   `Sinopia` folder, or choose **Kindle** and select the extension’s
-   `extensions/sinopia/state` folder. Choosing a folder only reads it.
-3. Review the number of missing bookmarks and highlights for this book.
-   **Copy to Desktop** and **Copy to reader** each add missing passages
-   in one direction. To bring both copies up to date, use both buttons
-   when offered. The reader button writes to the selected folder. With
-   an offline copy, those changes remain in the copy.
-4. Choose **Import all reading statistics** for all titles on that reader.
-   Return to the shelf and press **S** for the combined history. Press **S**
-   while reading to see that book alone.
+1. Close Sinopia on the other reader before mounting its storage. An
+   offline copy works too. Changes then stay in that copy.
+2. Choose the X4 Pro card’s `Sinopia` folder or the Kindle extension’s
+   `extensions/sinopia/state` folder. Desktop remembers one folder per
+   reader locally. On later visits, use **Reconnect**. Reselect the
+   folder if a remount changed its identity. **Forget saved path** removes
+   the shortcut and leaves the files intact.
+3. Use **Transfer EPUBs** if the book is missing. Send the selected
+   EPUB, send missing books or receive missing books. Check the proposed
+   destination and counts. **Choose books** lets you include or skip
+   individual titles. Go back and choose **Copy** to confirm.
+4. Open **Compare reading positions** for the selected Desktop EPUB.
+   Check the chapter, excerpt and percentage on each side. Choose which
+   position to use, or keep both unchanged. A position received on
+   Desktop appears in Continue Reading. Open the book to resume there.
+5. Review **Bookmarks and highlights** and **Review reading statistics**
+   separately. Use **Back** to return to the reader choices. Eject
+   mounted storage after the last transfer finishes.
 
-A bookmark and a highlight at the same start count separately. Matching
-ranges retain their existing captions. Each book holds up to 32 passages.
-If the combined set is too large, remove unwanted marks first. Deletions
-stay local, so copying can bring back a passage you removed. To remove
-one everywhere, delete it on each reader. Exchange leaves books, reading
-positions and KOReader sync settings alone.
+Selecting a folder never writes to the reader. Each transfer needs a
+separate action. Use the same EPUB edition everywhere. Exchanging
+positions or marks works with a state-only backup and does not install
+the corresponding book. A changed or damaged save needs a new review.
+If Desktop has a pending recovery, reopen that book and retry saving
+first. If the card has an interrupted save, recover it on the X4 Pro
+before exchanging positions.
 
-Use the **same reader choice** for subsequent imports, including backups.
-Sinopia stores one cumulative history per book for each of X4 Pro and
-Kindle. The files lack a device identifier, so choosing both for one
-reader would count its history twice. Repeat imports in the same slot
-keep the latest totals. **Back** stops an import between records. Retry
-to finish. Reader histories have no dates, so the seven-day breakdown
-shows Desktop activity only.
+**Books.** On X4 Pro the transfer checks `Books` beside `Sinopia` and
+`Sinopia/Books`. It uses the first existing folder in that order or
+creates `Sinopia/Books` on confirmation. Kindle requires the extension’s
+`books` directory beside `state`. The scan covers EPUBs directly in
+these folders and the current Desktop library. New copies retain the
+original bytes under a portable book-ID filename. Existing files are
+never replaced. Matching content is counted as unchanged. Different
+archives with the same book ID, damaged books and books that exceed
+the reader limits are rejected. **Back** requests cancellation. Completed
+files remain available and can be skipped by the next review.
+
+**Passages.** Merge both ways or copy new marks in one direction.
+A bookmark and highlight at the same start count separately. Matching
+ranges keep their captions. Desktop remembers which passages were shared
+with this folder after a confirmed exchange. If one later disappears,
+choose to restore it, apply the deletions to both copies or leave both
+unchanged. A new folder starts without that history. Each book holds up
+to 32 marks. On the Kindle extension, hold a saved passage or press Right
+on it to review removal.
+
+**Statistics.** Review all titles, including how many are new, updated,
+unchanged or rejected, then import the reviewed changes. Press **S** on
+the shelf for combined totals. Imports are cumulative and undated, so
+the seven-day breakdown shows Desktop activity only. Keep using the same
+reader choice for its backups. Desktop rejects a folder already credited
+to the other reader and matching counters across slots. The files contain
+no hardware ID. Two genuine readers with identical counters can be
+rejected, and a moved copy with changed totals can evade detection.
+Changes are committed per book. Repeat the review after an interruption.
+
+**KOReader.** With networking enabled, **Local and KOReader positions**
+shows the last confirmed passage for the signed-in account alongside
+the local save. This is a cached comparison. Choose **Open KOReader
+review** to check the server. [Automatic sync](docs/sync.md#sync-in-the-desktop-app)
+remains optional.
 
 ### Desktop controls
 

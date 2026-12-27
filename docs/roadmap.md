@@ -33,6 +33,14 @@ The entire flow works offline with directional controls, select and back.
    recheck the remote revision before a retry. The Mac shelf and footer
    use the same text-based estimate. Tested with temporary stores,
    local servers, native document delivery and host simulators.
+7. **[Device switching](../README.md#reader-exchange)** · Reconnect to
+   remembered X4 Pro and Kindle state folders, review and transfer selected
+   or missing EPUBs, compare exact passages and choose a position. Track
+   shared marks to review deletions and preview history changes before
+   import. View the last confirmed KOReader passage without a network call.
+   The host scenario transfers a Desktop passage to a simulated X4 Pro,
+   makes one turn and resumes on a simulated Paperwhite. Physical storage
+   and display behavior still require device trials.
 
 ## X4 Pro sync priorities
 
