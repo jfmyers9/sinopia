@@ -11,14 +11,38 @@ use sinopia_core::{
 };
 use sinopia_statistics::Totals;
 
-const TOOLS: [&str; 3] = ["Statistics", "Dictionary", "Back"];
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+pub(super) enum Items {
+    Basic,
+    Links,
+    LinksAndReturn,
+}
+
+impl Items {
+    fn labels(self) -> &'static [&'static str] {
+        match self {
+            Self::Basic => &["Statistics", "Dictionary", "Back"],
+            Self::Links => &["Statistics", "Dictionary", "Notes & links", "Back"],
+            Self::LinksAndReturn => &[
+                "Statistics",
+                "Dictionary",
+                "Notes & links",
+                "Return to passage",
+                "Back",
+            ],
+        }
+    }
+}
+
 const LOADING: [&str; 2] = ["Checking word index…", "Cancel lookup (Back)"];
 
 #[derive(Default, PartialEq, Eq, Clone, Copy, Debug)]
 pub(super) enum Panel {
     #[default]
     Closed,
-    Menu(usize),
+    Menu(usize, Items),
+    RequestLinks,
+    RequestReturn,
     Statistics,
     Session,
     Choose(SlotPicker),
@@ -58,8 +82,8 @@ impl Panel {
             Gesture::Swipe(Direction::Left) => return None,
         };
         match self {
-            Self::Menu(focus) => {
-                *focus = list_row(frame, TOOLS.len(), x, y)?;
+            Self::Menu(focus, items) => {
+                *focus = list_row(frame, items.labels().len(), x, y)?;
                 Some(Command::Select)
             }
             Self::Choose(picker) => {
@@ -94,14 +118,20 @@ impl Panel {
     pub(super) fn next(self, key: Command, lexicon: &Lexicon) -> Self {
         match (self, key) {
             (_, Command::Back) => Self::Closed,
-            (Self::Menu(i), Command::Up) => Self::Menu(i.saturating_sub(1)),
-            (Self::Menu(i), Command::Down) => Self::Menu((i + 1).min(TOOLS.len() - 1)),
-            (Self::Menu(0), Command::Select) => Self::Statistics,
-            (Self::Menu(1), Command::Select) => Self::dictionary(lexicon),
+            (Self::Menu(i, items), Command::Up) => Self::Menu(i.saturating_sub(1), items),
+            (Self::Menu(i, items), Command::Down) => {
+                Self::Menu((i + 1).min(items.labels().len() - 1), items)
+            }
+            (Self::Menu(0, _), Command::Select) => Self::Statistics,
+            (Self::Menu(1, _), Command::Select) => Self::dictionary(lexicon),
+            (Self::Menu(2, Items::Links | Items::LinksAndReturn), Command::Select) => {
+                Self::RequestLinks
+            }
+            (Self::Menu(3, Items::LinksAndReturn), Command::Select) => Self::RequestReturn,
             (Self::Choose(picker), key) => Self::selection(picker.command(key)),
             (Self::Statistics, Command::Down) => Self::Session,
             (Self::Session, Command::Up) => Self::Statistics,
-            (Self::Menu(_) | Self::Statistics | Self::Session, Command::Select) => Self::Closed,
+            (Self::Menu(..) | Self::Statistics | Self::Session, Command::Select) => Self::Closed,
             _ => self,
         }
     }
@@ -116,7 +146,7 @@ impl Panel {
         saved: bool,
     ) -> Result<(), TextError> {
         match self {
-            Self::Menu(i) => draw_list(frame, font, "Reading tools", &TOOLS, i),
+            Self::Menu(i, items) => draw_list(frame, font, "Reading tools", items.labels(), i),
             Self::Statistics | Self::Session => {
                 let (title, current) = if self == Self::Session {
                     ("This session", Some(activity))
@@ -264,27 +294,75 @@ mod tests {
     }
 
     #[test]
+    fn only_enabled_hosts_receive_one_shot_links_and_history_requests() {
+        let frame = Frame::new(480, 800, 384_000).unwrap();
+        let reader = TextReader::new("Page", FONT, &frame, TextStyle::new(24)).unwrap();
+        for (history, row, links, back) in [
+            (false, 2, true, false),
+            (false, 3, false, false),
+            (true, 2, true, false),
+            (true, 3, false, true),
+            (true, 4, false, false),
+        ] {
+            for touch in [false, true] {
+                let mut tools = crate::Tools::new(None);
+                assert_eq!(tools.open_with_links(history), Change::Opened);
+                let change = if touch {
+                    let n = 4 + usize::from(history);
+                    let y = (0..800)
+                        .find(|&y| list_row(&frame, n, 240, y) == Some(row))
+                        .unwrap();
+                    tools.touch(Gesture::Tap(240, y), &reader, &frame, FONT)
+                } else {
+                    for _ in 0..row {
+                        assert_eq!(tools.command(Down, &reader, &frame, FONT), Change::Redraw);
+                    }
+                    tools.command(Select, &reader, &frame, FONT)
+                };
+                assert_eq!(
+                    change,
+                    if links || back {
+                        Change::Redraw
+                    } else {
+                        Change::Closed
+                    }
+                );
+                assert_eq!(tools.take_links_request(), links);
+                assert_eq!(tools.take_return_request(), back);
+                assert!(!tools.active());
+                assert!(!tools.take_links_request() && !tools.take_return_request());
+            }
+        }
+    }
+
+    #[test]
     fn three_buttons_and_back_stay_in_the_panel() {
         let lexicon = Lexicon::new(None);
-        assert_eq!(Menu(0).next(Up, &lexicon), Menu(0));
-        assert_eq!(Menu(0).next(Select, &lexicon), Statistics);
+        assert_eq!(
+            Menu(0, Items::Basic).next(Up, &lexicon),
+            Menu(0, Items::Basic)
+        );
+        assert_eq!(Menu(0, Items::Basic).next(Select, &lexicon), Statistics);
         assert_eq!(Statistics.next(Up, &lexicon), Statistics);
         assert_eq!(Statistics.next(Down, &lexicon), Session);
         assert_eq!(Session.next(Down, &lexicon), Session);
         assert_eq!(Session.next(Up, &lexicon), Statistics);
         assert_eq!(Statistics.next(Select, &lexicon), Closed);
         assert_eq!(Session.next(Select, &lexicon), Closed);
-        let lookup = Menu(0).next(Down, &lexicon);
-        assert_eq!(lookup.next(Up, &lexicon), Menu(0));
+        let lookup = Menu(0, Items::Basic).next(Down, &lexicon);
+        assert_eq!(lookup.next(Up, &lexicon), Menu(0, Items::Basic));
         assert_eq!(lookup.next(Select, &lexicon), Loading(Load::Missing));
-        assert_eq!(lookup.next(Down, &lexicon), Menu(2));
-        assert_eq!(Menu(2).next(Down, &lexicon), Menu(2));
-        assert_eq!(Menu(2).next(Up, &lexicon), lookup);
-        assert_eq!(Menu(2).next(Select, &lexicon), Closed);
+        assert_eq!(lookup.next(Down, &lexicon), Menu(2, Items::Basic));
+        assert_eq!(
+            Menu(2, Items::Basic).next(Down, &lexicon),
+            Menu(2, Items::Basic)
+        );
+        assert_eq!(Menu(2, Items::Basic).next(Up, &lexicon), lookup);
+        assert_eq!(Menu(2, Items::Basic).next(Select, &lexicon), Closed);
         for panel in [
-            Menu(0),
-            Menu(1),
-            Menu(2),
+            Menu(0, Items::Basic),
+            Menu(1, Items::Basic),
+            Menu(2, Items::Basic),
             Statistics,
             Session,
             chooser(0),
@@ -347,7 +425,12 @@ mod tests {
         let mut small = Frame::new(100, 100, 10_000).unwrap();
         let mut panel = Frame::new(480, 800, 384_000).unwrap();
         let activity = Activity::default();
-        for state in [Menu(0), Statistics, Session, Loading(Load::Slot(0))] {
+        for state in [
+            Menu(0, Items::Basic),
+            Statistics,
+            Session,
+            Loading(Load::Slot(0)),
+        ] {
             assert_eq!(
                 state.draw(None, &mut small, FONT, &sample(), activity, true),
                 Err(TextError::PageTooSmall)
@@ -524,9 +607,9 @@ mod tests {
                 let anchor = reader.position();
                 let pixels = frame.pixels().as_ptr();
                 for (panel, totals, saved, count, focus) in [
-                    (Menu(0), sample(), true, 3, 0),
-                    (Menu(1), sample(), true, 3, 1),
-                    (Menu(2), sample(), true, 3, 2),
+                    (Menu(0, Items::Basic), sample(), true, 3, 0),
+                    (Menu(1, Items::Basic), sample(), true, 3, 1),
+                    (Menu(2, Items::Basic), sample(), true, 3, 2),
                     (chooser(3), sample(), true, 4, 3),
                     (Loading(Load::Slot(0)), sample(), true, 2, 1),
                     (Statistics, sample(), false, 8, 7),
