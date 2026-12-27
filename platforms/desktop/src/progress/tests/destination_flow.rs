@@ -91,7 +91,7 @@ fn page_matches_export_and_percentage_extremes_are_reachable() {
 
 #[test]
 fn final_chapter_match_survives_percentage_jump_reflow_history_and_lookup() {
-    let frame = Frame::new(480, 800, 384000).unwrap();
+    let mut frame = Frame::new(480, 800, 384000).unwrap();
     // 260 numbered paragraphs in the first chapter, 40 in the last.
     let book =
         Publication::open(&include_bytes!("../../../tests/fixtures/navigation.epub")[..]).unwrap();
@@ -138,6 +138,12 @@ fn final_chapter_match_survives_percentage_jump_reflow_history_and_lookup() {
     assert_eq!(view.screen.anchor(), target);
     assert_ne!(view.shortcut(Shortcut::ZoomIn, &frame), Change::None);
     key(&mut view, "[", &frame);
+    assert_eq!(view.screen.anchor(), hit);
+    view.draw(&mut frame);
+    let highlighted = frame.pixels().to_vec();
+    assert_eq!(view.command(Command::Back, &frame), Change::Redraw);
+    view.draw(&mut frame);
+    assert!(frame.pixels() != highlighted);
     assert_eq!(view.screen.anchor(), hit);
     let fixture = DictionaryFixture::new();
     view.dictionary =

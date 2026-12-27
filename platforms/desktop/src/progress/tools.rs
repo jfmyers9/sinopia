@@ -245,8 +245,15 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
         {
             Ok(true) => {
                 self.tools.clear(&mut self.screen);
-                if self.screen.anchor() == from {
+                let to = self.screen.anchor();
+                if to == from {
                     return Change::Redraw;
+                }
+                // Returning after reflow can put the match in the middle of
+                // the page. Restore its highlight without restarting Find.
+                if let Some(hit) = self.tools.find.hits().iter().find(|hit| hit.start == to) {
+                    self.tools.hit = Some((to, hit.end));
+                    self.tools.refresh(&mut self.screen);
                 }
                 self.apply(Change::Redraw, self.session.jumped())
             }
