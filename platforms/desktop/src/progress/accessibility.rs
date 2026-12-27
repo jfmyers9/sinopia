@@ -45,7 +45,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
             if !panel.busy() {
                 let at = panel.input.len();
                 page.field(
-                    "Page or percentage",
+                    "Book page, chapter page or percentage",
                     Role::Input {
                         value: panel.input.clone(),
                         selection: at..at,
@@ -85,6 +85,11 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
                 .dictionary_title()
                 .unwrap_or_else(|| "Dictionary".into());
             let mut page = Page::overlay("lookup", format!("{source}, {word}"));
+            if self.lookup.pending() {
+                page.command("Cancel lookup", Command::Back);
+                page.button("Change dictionary", Action::Dictionary);
+                return page;
+            }
             if let Some(body) = self.overlay.definition() {
                 page.text(body);
                 if self.overlay.selected_word(self.screen.reader()).is_some() {

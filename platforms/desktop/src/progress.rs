@@ -8,6 +8,7 @@ mod accessibility;
 mod figures;
 mod illustration;
 mod journal;
+mod lookup;
 mod marks;
 mod passage;
 mod recovery;
@@ -40,6 +41,7 @@ use std::{
     fmt::Display,
     io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Instant,
 };
 
@@ -48,19 +50,6 @@ const DEFAULT_ZOOM_SIZE: u16 = 24;
 const PAGE_ERROR: &str = "Cannot load page · Try again";
 const CHAPTER_ERROR: &str = "Cannot load chapter · Try again";
 type FileDictionary = StarDict<FileReader, FileReader>;
-
-fn load_dictionary(path: &Path) -> Result<FileDictionary, LookupError> {
-    let open = |path: &Path| {
-        std::fs::File::open(path)
-            .map(FileReader::from)
-            .map_err(|_| LookupError::Io)
-    };
-    StarDict::open(
-        open(path)?,
-        open(&path.with_extension("idx"))?,
-        open(&path.with_extension("dict"))?,
-    )
-}
 
 #[derive(Default)]
 enum LookupStatus {
@@ -74,7 +63,7 @@ enum LookupStatus {
 struct DictionaryChain {
     #[cfg(any(target_os = "macos", test))]
     revision: Option<u64>,
-    paths: Vec<PathBuf>,
+    paths: Arc<[PathBuf]>,
     // None searches all configured sources in priority order. The choice
     // lasts only for this overlay, independent of the open-file cache.
     choice: Option<usize>,
@@ -92,6 +81,7 @@ pub(crate) fn configured_dictionaries() -> Vec<PathBuf> {
     )
     .unwrap_or_default()
     .paths
+    .to_vec()
 }
 
 impl DictionaryChain {
@@ -109,7 +99,7 @@ impl DictionaryChain {
             }
         }
         (!paths.is_empty()).then_some(Self {
-            paths,
+            paths: paths.into(),
             revision,
             ..Self::default()
         })
@@ -131,7 +121,7 @@ impl DictionaryChain {
             paths.push(legacy.filter(|p| !p.is_empty())?.into());
         }
         Some(Self {
-            paths,
+            paths: paths.into(),
             ..Self::default()
         })
     }
@@ -164,49 +154,13 @@ impl DictionaryChain {
         };
         format!("Dictionary  •  D switch  •  {source}  •  {action}  •  Esc close")
     }
-
-    fn lookup(&mut self, word: &str) -> Result<Option<String>, LookupError> {
-        let mut first_error = None;
-        for (index, path) in self.paths.iter().enumerate() {
-            if self.choice.is_some_and(|selected| selected != index) {
-                continue;
-            }
-            let result = match &self.cached {
-                Some((cached, dictionary)) if *cached == index => dictionary.lookup(word),
-                _ => load_dictionary(path).and_then(|dictionary| {
-                    let result = dictionary.lookup(word);
-                    if self
-                        .cached
-                        .as_ref()
-                        .is_none_or(|(cached, _)| index < *cached)
-                    {
-                        self.cached = Some((index, dictionary));
-                    }
-                    result
-                }),
-            };
-            match result {
-                Ok(Some(definition)) => {
-                    self.status = LookupStatus::Definition(Some(index));
-                    return Ok(Some(definition));
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    eprintln!("sinopia: {}: {error}", path.display());
-                    first_error.get_or_insert(error);
-                }
-            }
-        }
-        self.status = LookupStatus::Definition(None);
-        first_error.map_or(Ok(None), Err)
-    }
 }
 
 #[cfg(test)]
 fn open_dictionary(path: &Path) -> Result<DictionaryChain, LookupError> {
     Ok(DictionaryChain {
-        paths: vec![path.to_owned()],
-        cached: Some((0, load_dictionary(path)?)),
+        paths: vec![path.to_owned()].into(),
+        cached: Some((0, lookup::load_dictionary(path, &|| false)?)),
         ..DictionaryChain::default()
     })
 }
@@ -351,6 +305,7 @@ pub struct ReadingView<'a, S, F> {
     session: Session,
     summary: Option<Summary>,
     dictionary: Option<DictionaryChain>,
+    lookup: lookup::Lookup,
     overlay: DictionaryOverlay,
     toc: TocOverlay,
     previews: figures::Previews,
@@ -390,6 +345,7 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             session: Session::default(),
             summary: None,
             dictionary: None,
+            lookup: Default::default(),
             overlay: DictionaryOverlay::default(),
             toc: TocOverlay::default(),
             previews: Default::default(),
@@ -696,6 +652,9 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
 
     fn dictionary_title(&self) -> Option<String> {
         self.overlay.is_open().then(|| {
+            if self.lookup.pending() {
+                return "Dictionary  •  Looking up…  •  Esc cancel".into();
+            }
             if let Some(chain) = &self.dictionary
                 && self.overlay.selected_word(self.screen.reader()).is_some()
             {
@@ -847,15 +806,24 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         if self.estimate.pending() {
             return true;
         }
-        self.destination
-            .as_ref()
-            .is_some_and(destination::Panel::busy)
+        self.lookup.pending()
+            || self
+                .destination
+                .as_ref()
+                .is_some_and(destination::Panel::busy)
             || self.navigation.pending()
             || (self.recovery.retry_at.is_some() && self.recovery.prompt.is_none())
     }
 
     fn advance(&mut self) -> bool {
         let mut changed = self.advance_destination();
+        if self.lookup.pending()
+            && let Some(chain) = self.dictionary.as_mut()
+        {
+            changed |= self
+                .lookup
+                .advance(chain, &mut self.overlay, self.screen.reader());
+        }
         changed |= self.advance_find();
         changed |= self.navigation.advance(self.screen.reader(), &mut self.toc);
         #[cfg(any(target_os = "macos", test))]
@@ -937,6 +905,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
                 if self.overlay.selected_word(self.screen.reader()).is_none() {
                     return Change::None;
                 }
+                self.lookup.cancel();
                 chain.cycle();
                 if matches!(chain.status, LookupStatus::Selecting) {
                     self.overlay_changed(Change::Redraw)
@@ -1137,19 +1106,23 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             && command == Command::Select
             && let Some(chain) = &mut self.dictionary
         {
-            // A lookup below sets a fresh result. Select on a definition
-            // simply returns to the word and drops the previous source.
             chain.status = LookupStatus::Selecting;
+            if self.overlay.definition().is_none()
+                && let Some(selection) = self.overlay.selected_range(self.screen.reader())
+            {
+                self.lookup.request(selection);
+                return self.overlay_changed(Change::Redraw);
+            }
         }
         if let Some(change) =
             self.overlay
-                .command(command, self.screen.reader(), frame, DEFAULT_FONT, |word| {
-                    self.dictionary
-                        .as_mut()
-                        .ok_or(LookupError::Io)?
-                        .lookup(word)
+                .command(command, self.screen.reader(), frame, DEFAULT_FONT, |_| {
+                    Err(LookupError::Io)
                 })
         {
+            if change != Change::None {
+                self.lookup.cancel();
+            }
             if change == Change::Closed
                 && let Some(chain) = &mut self.dictionary
             {
@@ -1171,6 +1144,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
 
     fn lifecycle(&mut self, cause: Cause) {
         if cause == Cause::Close {
+            self.lookup.cancel();
             self.close_recovery();
         } else if matches!(cause, Cause::Hidden | Cause::Suspend) && self.recovery.prompt.is_none()
         {
@@ -1220,6 +1194,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
                 if let Some(image) = &mut self.navigation.image {
                     image.set_scale(scale_percent);
                 }
+                self.lookup.cancel();
                 self.overlay
                     .remap_after_reflow(old_page_start, self.screen.reader());
                 let effects = self.session.resized();
@@ -1326,6 +1301,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
 #[cfg(test)]
 mod tests {
     mod destination_flow;
+    mod dictionary_flow;
     mod notebook_flow;
     mod reference_flow;
     use super::*;
@@ -2074,6 +2050,18 @@ mod tests {
         assert!(view.store.unwrap().0.is_empty());
     }
 
+    fn settle_lookup(view: &mut impl WindowView) {
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while view.pending_work() {
+            assert!(
+                Instant::now() < deadline,
+                "dictionary worker failed to finish"
+            );
+            view.advance();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     struct DictionaryFixture(tempfile::TempDir);
 
     impl DictionaryFixture {
@@ -2174,6 +2162,7 @@ mod tests {
             assert_eq!(picker.context, "lookup");
             let button = picker.items.iter().position(|s| s == "Look up").unwrap();
             picker.action(&mut view, &frame, "ax-open", &button.to_string());
+            settle_lookup(&mut view);
             let lookup = view.accessible_page(&frame);
             assert!(
                 lookup.items.iter().any(|s| s.contains("Rising water")),
@@ -2209,7 +2198,8 @@ mod tests {
             assert_eq!(
                 DictionaryChain::from_settings(list, Some(legacy))
                     .unwrap()
-                    .paths,
+                    .paths
+                    .as_ref(),
                 [PathBuf::from(legacy)]
             );
         }
@@ -2220,7 +2210,7 @@ mod tests {
         )
         .unwrap();
         let chain = DictionaryChain::from_settings(Some(&list), Some(legacy)).unwrap();
-        assert_eq!(chain.paths, paths[..MAX_DICTIONARIES]);
+        assert_eq!(chain.paths.as_ref(), &paths[..MAX_DICTIONARIES]);
         assert!(chain.cached.is_none());
     }
 
@@ -2315,6 +2305,7 @@ mod tests {
                 Change::Opened
             );
             assert_eq!(view.overlay.selected_word(view.screen.reader()), Some(word));
+            settle_lookup(&mut view);
             assert!(view.dictionary_title().unwrap().contains("1/1 Test"));
             assert!(matches!(
                 view.dictionary.as_ref().unwrap().status,
@@ -2374,6 +2365,7 @@ mod tests {
             view.overlay.selected_word(view.screen.reader()),
             Some("Tide")
         );
+        settle_lookup(&mut view);
         assert!(view.dictionary_title().unwrap().contains("1/1 Test"));
         assert_eq!(view.touch(Tap(700, 240), &frame), Change::Redraw);
         assert_eq!(view.touch(Swipe(Right), &frame), Change::Redraw);
@@ -2392,6 +2384,7 @@ mod tests {
             view.overlay.selected_word(view.screen.reader()),
             Some("Clock")
         );
+        settle_lookup(&mut view);
         assert!(view.dictionary_title().unwrap().contains("1/1 Test"));
         assert_eq!(view.touch(Swipe(Left), &frame), Change::None);
         seconds.set(90);
@@ -2518,6 +2511,7 @@ mod tests {
         app.draw(&mut frame);
         let salt = frame.pixels().to_vec();
         assert_eq!(handle_key(&mut app, &enter, &frame), Change::Redraw);
+        settle_lookup(&mut app);
         assert!(title("", &frame, &app).contains("Automatic → 3/3 Fallback"));
         app.draw(&mut frame);
         let mineral = frame.pixels().to_vec();
@@ -2536,6 +2530,7 @@ mod tests {
             app.draw(&mut frame);
             assert!(frame.pixels() == salt);
             assert_eq!(handle_key(&mut app, &enter, &frame), Change::Redraw);
+            settle_lookup(&mut app);
             app.draw(&mut frame);
             assert_eq!(frame.pixels() == mineral, name == "3/3 Fallback");
         }
@@ -2546,6 +2541,7 @@ mod tests {
             Change::Redraw
         );
         assert_eq!(handle_key(&mut app, &enter, &frame), Change::Redraw);
+        settle_lookup(&mut app);
         assert!(title("", &frame, &app).contains("Automatic → 1/3 Primary"));
         assert_eq!(handle_key(&mut app, &enter, &frame), Change::Redraw);
         assert_eq!(title("", &frame, &app), automatic);
@@ -2624,6 +2620,7 @@ mod tests {
         assert!(view.dictionary.as_ref().unwrap().cached.is_none());
         seconds.set(30);
         assert_eq!(view.command(Command::Select, &frame), Change::Redraw);
+        settle_lookup(&mut view);
         assert_eq!(
             view.dictionary.as_ref().unwrap().cached.as_ref().unwrap().0,
             1
