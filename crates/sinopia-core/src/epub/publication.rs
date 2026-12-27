@@ -32,7 +32,7 @@ mod references;
 #[cfg(feature = "references")]
 pub use contents::ContentsEntry;
 #[cfg(feature = "references")]
-pub use references::{Reference, ReferenceKind};
+pub use references::{Reference, ReferenceKind, ReferencePreview};
 
 pub struct SpineItem {
     pub title: String,
@@ -54,6 +54,9 @@ pub struct Section {
     pub(crate) index: usize,
     pub(crate) title: String,
     pub(super) output: Output,
+    // Only a hit-test hint. Cached text blocks predate these ranges.
+    #[cfg(feature = "references")]
+    pub(super) links: Option<Vec<Range<usize>>>,
 }
 
 impl Section {

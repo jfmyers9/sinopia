@@ -242,6 +242,22 @@ impl<'a> TextReader<'a> {
         self.metrics.font_size
     }
 
+    /// The active regular face, including user-installed typefaces.
+    #[cfg(feature = "references")]
+    pub fn body_font(&self) -> &[u8] {
+        self.metrics.font.font().font_data()
+    }
+
+    #[cfg(feature = "references")]
+    pub fn page_may_have_links(&self) -> bool {
+        matches!(&self.source,Source::Stream(_,pages) if !pages.visible.link_hint.is_empty())
+    }
+
+    #[cfg(feature = "references")]
+    pub fn may_link_at(&self, byte: usize) -> bool {
+        matches!(&self.source,Source::Stream(_,pages) if pages.visible.link_hint.contains(&byte))
+    }
+
     /// Stretch word spaces on wrapped body lines. This is a paint setting,
     /// so changing it preserves page breaks, cached indexes and source offsets.
     pub fn set_justified(&mut self, enabled: bool) {

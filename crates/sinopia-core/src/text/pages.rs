@@ -133,6 +133,8 @@ pub(super) struct Page {
     pub text: String,
     pub lines: Vec<Line>,
     pub spans: Vec<StyleSpan>,
+    #[cfg(feature = "references")]
+    pub link_hint: Range<usize>,
 }
 
 pub(super) struct Pages {
@@ -278,6 +280,8 @@ impl Pages {
             self.visible = Page {
                 number: page,
                 range: start..end,
+                #[cfg(feature = "references")]
+                link_hint: w.link_hint(start..end),
                 text: text.into(),
                 lines,
                 spans,

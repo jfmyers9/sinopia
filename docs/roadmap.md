@@ -20,7 +20,7 @@ daily-driver trial on the existing firmware. Use host fixtures only.
 | Integration · `codex/x4-calendar-integration` | Shared EPUB extraction, bounded reading panel, manifests and Desktop reference flow. Verify markers, note boundaries, paging, dismissal and explicit jumps. |
 | Hardware · `codex/hardware` | ESP32 card readers, especially X4 touch and page keys. Test menu access, saved passage and failure paths. |
 | Web · `codex/web` | Browser and WASM, keyboard and accessible note controls. Test dismissal and navigation. |
-| Kindle · `codex/kindle` | Paperwhite filesystem and simulated controls. Verify both profiles, with no writes or turns for previews. |
+| Kindle · `codex/kindle` | Shared opt-in Device tools menu (including Waveshare), Paperwhite filesystem and simulated controls. Verify both profiles, with no writes or turns for previews. |
 
 All adapters use the same Rust reference policy and the Northern Reach
 fixture. Keep external targets offline. Distinguish simulated, compiled and
