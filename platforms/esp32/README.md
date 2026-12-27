@@ -432,8 +432,10 @@ same line breaks and reserve room for the highlight controls. In Quiet page, tap
 **Advanced layout** sets each edge separately, paragraph spacing, first-line
 indent, heavier strokes and optional hyphenation. At 0 px, paragraphs in
 the book and footnotes use ordinary line spacing. A positive gap adds that
-many pixels between paragraphs. Justified text balances adjacent body
-lines and leaves headings and paragraph endings unstretched. **Hyphens**
+many pixels between paragraphs. The X4 Pro starts with **Justified** and
+**Hyphens** on. Saved reading defaults and book overrides take priority.
+Justified text balances adjacent body lines and leaves headings and
+paragraph endings unstretched. **Hyphens**
 uses offline patterns for US and British English, French and Spanish.
 Untagged books use US English. Other languages use only breaks supplied
 by the publisher and ordinary word wrapping.

@@ -51,9 +51,10 @@ class Daily(unittest.TestCase):
 
         for hyphens in (False, True):
             folder = self.root / str(hyphens)
-            keys = [LIBRARY, OPEN, MENU, TYPE, tap(388, 480), *([tap(422, 222)] * 4)]
-            if hyphens:
-                keys.extend([tap(240, 608), tap(388, 576), tap(354, 744)])
+            # Keep the factory alignment. Only the opt-out run changes Hyphens.
+            keys = [LIBRARY, OPEN, MENU, TYPE, *([tap(422, 222)] * 4)]
+            if not hyphens:
+                keys.extend([tap(240, 608), tap(240, 576), tap(354, 744)])
             keys.extend([tap(354, 744), "power", "wake"])
             page, _, restored = replay(folder / "card", "x4-daily", keys, book=book,
                                        frames=folder / "frames")[-3:]
