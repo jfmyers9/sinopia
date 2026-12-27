@@ -27,6 +27,7 @@ pub(super) struct Queue {
     sending: Option<Edit>,
     pub(super) ledger: Option<Ledger>,
     ids: Vec<BookId>,
+    pub(super) edits: Vec<Edit>,
     unavailable: bool,
 }
 
@@ -52,11 +53,13 @@ impl Queue {
 
     pub(super) fn reload(&mut self) {
         self.ids.clear();
+        self.edits.clear();
         self.unavailable = false;
         if let Some(ledger) = &self.ledger {
             match ledger.read() {
                 Ok(entries) if self.ids.try_reserve(entries.len()).is_ok() => {
-                    self.ids.extend(entries.into_iter().map(|e| e.book));
+                    self.ids.extend(entries.iter().map(|e| e.book));
+                    self.edits = entries;
                 }
                 _ => self.unavailable = true,
             }
@@ -92,6 +95,8 @@ impl Queue {
             .is_none_or(|ledger| ledger.remember(edit).is_err())
         {
             self.unavailable = true;
+        } else {
+            self.reload();
         }
     }
 
@@ -221,11 +226,18 @@ impl Opening {
 
 impl Handoff {
     /// Read local hints only. Call after loading preferences, even on a
-    /// shelf-only launch. Nothing is sent until the user reopens the EPUB.
+    /// shelf-only launch. Sending requires an opening or explicit retry.
     pub fn resume(&mut self, config: &SessionConfig, dirs: Option<&ProgressDirs>) {
         let ledger = Self::account(config)
             .zip(dirs)
             .and_then(|(account, dirs)| Ledger::for_account(&dirs.current, &account).ok());
+        if self
+            .batch
+            .as_ref()
+            .is_some_and(|batch| !batch.authorized(config))
+        {
+            self.cancel_retry();
+        }
         if ledger != self.queue.ledger {
             if self.queue.ledger.is_some() {
                 self.cancel();
