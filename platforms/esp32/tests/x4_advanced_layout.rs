@@ -37,10 +37,11 @@ impl Display for Panel {
 
 const SELECT: Input = Input::Reader(Event::Button(Button::Middle));
 const NEXT: Input = Input::Reader(Event::Button(Button::Page(Page::Next)));
-const ADVANCED: Input = tap(240, 128);
-const BOOK: Input = tap(240, 276);
-const APPLY: Input = tap(240, 496);
-const CANCEL: Input = tap(240, 544);
+const ADVANCED: Input = tap(240, 608);
+const BOOK: Input = tap(388, 475);
+const APPLY: Input = tap(340, 748);
+const DONE: Input = tap(340, 748);
+const CANCEL: Input = tap(110, 748);
 const SETTINGS: Input = tap(388, 714);
 const DEFAULTS: Input = tap(240, 126);
 
@@ -83,7 +84,7 @@ fn cancelling_advanced_settings_preserves_the_page_and_never_saves_a_draft() {
     send(
         &mut reader,
         &mut panel,
-        &[NEXT, tap(370, 400), tap(370, 448), tap(240, 54)],
+        &[NEXT, tap(420, 512), tap(420, 576), DONE],
     );
     assert_eq!(reader.app().session().tools().totals(), paused);
     send(&mut reader, &mut panel, &[CANCEL]);
@@ -109,11 +110,12 @@ fn advanced_defaults_override_and_reset_survive_cold_wake_at_the_same_byte() {
         &[
             SETTINGS,
             DEFAULTS,
-            tap(370, 256),
+            tap(380, 480),
             ADVANCED,
-            tap(370, 304),
-            tap(370, 352),
-            tap(370, 448),
+            tap(420, 384),
+            tap(420, 448),
+            tap(420, 576),
+            DONE,
             APPLY,
             Input::Home,
             SELECT,
@@ -142,11 +144,12 @@ fn advanced_defaults_override_and_reset_survive_cold_wake_at_the_same_byte() {
             SELECT,
             BOOK,
             ADVANCED,
-            tap(370, 112),
-            tap(108, 160),
-            tap(370, 208),
-            tap(108, 256),
-            tap(370, 400),
+            tap(420, 128),
+            tap(240, 192),
+            tap(420, 256),
+            tap(240, 320),
+            tap(420, 512),
+            DONE,
             APPLY,
         ],
     );
@@ -174,14 +177,15 @@ fn advanced_defaults_override_and_reset_survive_cold_wake_at_the_same_byte() {
             SETTINGS,
             DEFAULTS,
             ADVANCED,
-            tap(370, 352),
+            tap(420, 448),
+            DONE,
             APPLY,
             Input::Home,
             tap(240, 432),
         ],
     );
     check(&reader, anchor, custom);
-    send(&mut reader, &mut panel, &[SELECT, BOOK, tap(240, 628)]);
+    send(&mut reader, &mut panel, &[SELECT, BOOK, tap(240, 672)]);
     let updated = LayoutOptions {
         indent: 2,
         ..global
