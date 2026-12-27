@@ -116,7 +116,10 @@ fn upload(
         std::thread::sleep(Duration::from_micros(200));
     }
     let output = cmd.wait_with_output().unwrap();
-    assert!((1..=3).contains(&(screen.0-before)), "bounded transfer updates");
+    assert!(
+        (1..=3).contains(&(screen.0 - before)),
+        "bounded transfer updates"
+    );
     assert!(!host.armed && !reader.loading());
     assert!(host.replies >= 4);
     assert_eq!(host.opens, host.closes);
@@ -179,8 +182,8 @@ fn cli_to_card_preview_apply_and_cold_resume() {
         bytes
     );
     assert_eq!(reader.app().session().displayed(), Some(position));
-    replay(&mut reader,&mut panel,&mut host,&[tap(240,544)]);
-    assert_eq!(reader.app().session().screen().settings().font,2);
+    replay(&mut reader, &mut panel, &mut host, &[tap(240, 544)]);
+    assert_eq!(reader.app().session().screen().settings().font, 2);
     assert!(reader.step(&mut panel, Input::Sleep, &mut host).unwrap());
     drop(reader);
     // Fresh boot catalog. Simulate cleared RAM without sharing a boot cache.

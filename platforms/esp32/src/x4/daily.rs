@@ -621,12 +621,18 @@ impl<'a> Reader<'a> {
             unreachable!("only setup starts a check");
         };
         let session = self.app.session();
-        if check == Check::Wifi {
+        // Account tests have no document, even when launched over a suspended book.
+        let check = if check == Check::Progress && form.mode == connect::Mode::Account {
+            Check::Account
+        } else {
+            check
+        };
+        if check != Check::Progress {
             self.pending_network = None;
         }
         let start = match (host.reviewer(), session.path(), session.displayed()) {
-            (Some(worker), _, _) if check == Check::Wifi => worker.begin(
-                Check::Wifi,
+            (Some(worker), _, _) if check != Check::Progress => worker.begin(
+                check,
                 form,
                 self.root,
                 sinopia_core::ReadingPosition {
@@ -1022,7 +1028,7 @@ impl<'a> Reader<'a> {
                     host.reviewer().ok_or("missing Wi-Fi scanner")?.cancel();
                 }
                 let check = match action {
-                    Action::TestService => return self.test_service(panel, host, event),
+                    Action::TestService => return self.run_service(panel, host, event),
                     Action::ForgetAccount => return self.forget_prompt(panel, host),
                     Action::Close if mode == connect::Mode::Network => {
                         return self.networks(panel, host, None);

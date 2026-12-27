@@ -43,14 +43,9 @@ impl Board {
 }
 
 impl Host for Board {
-    #[cfg(target_os = "espidf")]
+    #[cfg(not(test))]
     fn storage(&self) -> Option<(u64, u64)> {
-        let (mut total, mut free) = (0, 0);
-        // SAFETY: card is mounted for the entire reader lifetime. Both
-        // output pointers are writable and exclusive during the call.
-        let rc =
-            unsafe { esp_idf_sys::esp_vfs_fat_info(c"/sdcard".as_ptr(), &mut total, &mut free) };
-        (rc == 0 && free <= total && total != 0).then_some((total, free))
+        super::card::capacity()
     }
     fn usb(&mut self) -> Option<&mut dyn UsbSerial> {
         Some(&mut self.usb)

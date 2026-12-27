@@ -4,6 +4,8 @@ use std::io;
 
 #[cfg(not(test))]
 mod idf;
+#[cfg(all(not(test), feature = "x4-daily"))]
+pub(super) use idf::capacity;
 #[cfg(test)]
 mod tests;
 

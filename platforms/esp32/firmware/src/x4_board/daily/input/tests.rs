@@ -218,6 +218,7 @@ fn worker_samples_during_a_blocked_reader_and_joins_before_return() {
         _ => UP,
     });
     assert!(poller.worker.is_some());
+    poller.set_sleep(5);
     let deadline = Instant::now() + Duration::from_secs(3);
     while COUNT.load(Ordering::Relaxed) < 20 {
         assert!(Instant::now() < deadline);

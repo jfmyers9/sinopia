@@ -185,6 +185,20 @@ fn scripted(record: String) -> (Worker, Arc<Mutex<Script>>) {
 }
 
 #[test]
+fn setup_test_verifies_login_without_a_book_or_offer() {
+    for orbit in [true, false] {
+        let (mut worker, script) = scripted(r#"{"authorized":"OK"}"#.into());
+        worker
+            .begin(Check::Account, form(orbit), Path::new("no-book"), LOCAL)
+            .unwrap();
+        assert_eq!(wait(&mut worker), Outcome::AccountOk);
+        assert_eq!(script.lock().unwrap().methods, ["GET"]);
+        assert!(worker.upload().is_none());
+        assert!(worker.take_form().is_some());
+    }
+}
+
+#[test]
 fn first_upload_is_explicit_service_specific_and_verified_once() {
     for (orbit, action) in [(true, Transfer::SetNow), (false, Transfer::Publish)] {
         for lost in [false, true] {

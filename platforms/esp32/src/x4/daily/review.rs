@@ -9,6 +9,7 @@ use sinopia_core::{BookId, ReadingPosition};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Check {
     Wifi,
+    Account,
     Progress,
 }
 
@@ -23,6 +24,7 @@ pub enum Transfer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     WifiOk,
+    AccountOk,
     Restore(ReadingPosition),
     Published,
     Changed,
@@ -163,6 +165,7 @@ pub trait Reviewer {
 pub(super) fn correction(result: Outcome) -> Option<&'static str> {
     use Outcome::*;
     Some(match result {
+        AccountOk => "Login verified.",
         WifiOk => "Wi-Fi connected. Ready to check progress.",
         Credentials => "Sign-in failed. Check your sync login.",
         Clock => "Time sync failed. Retry Check progress.",
@@ -256,6 +259,7 @@ pub(super) fn notice(frame: &mut Frame, result: Outcome) -> Result<()> {
         Changed => ("Position changed", "Check again before syncing."),
         Unverified => ("Send uncertain", "Check progress before trying again."),
         SaveFailed => ("Couldn’t save position", "Check the SD card."),
+        AccountOk => ("Login verified", "KOReader Sync"),
         WifiOk => ("Wi-Fi connected", "Ready to check progress."),
         Same => ("In sync", "Both positions match."),
         Ahead => ("The server is ahead", "Your position here is unchanged."),

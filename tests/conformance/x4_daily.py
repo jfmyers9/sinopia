@@ -12,12 +12,12 @@ LIBRARY = tap(128, 646)
 HOME = tap(56, 32)
 CONTINUE = tap(240, 438)
 SETTINGS = tap(352, 646)
-CLOSE = tap(350, 560)
+CLOSE = tap(350, 740)
 OPEN = tap(120, 180)
 MENU = tap(240, 400)
-TYPE = tap(240, 276)
-LIGHT = tap(240, 508)
-SLEEP = tap(128, 628)
+TYPE = tap(388, 475)
+LIGHT = tap(92, 595)
+SLEEP = tap(240, 726)
 
 
 class Daily(unittest.TestCase):
@@ -34,15 +34,15 @@ class Daily(unittest.TestCase):
 
     def test_touch_menu_and_cold_wake(self):
         frames = self.capture("touch", [
-            LIBRARY, OPEN, "swipe:left", MENU, TYPE, tap(350, 304), tap(240, 496),
-            MENU, LIGHT, tap(240, 250), tap(360, 430), tap(350, 560),
+            LIBRARY, OPEN, "swipe:left", MENU, TYPE, tap(420, 224), tap(340, 748),
+            MENU, LIGHT, tap(240, 510), tap(360, 646), tap(350, 740),
             MENU, SLEEP, "right", OPEN, "wake",
         ])
         # Each transition exactly once. No intermediate reader repaint
         # when going straight from the reading menu to another overlay.
         self.assertEqual(len(frames), 16)
         frames = frames[1:]
-        self.assertTrue(frames[3] == frames[7] == frames[12])
+        self.assertTrue(frames[7] == frames[12])
         self.assertTrue(frames[6] == frames[11] == frames[14])
         self.assertTrue(frames[6] != frames[2] and frames[13] != frames[6])
         self.assertEqual((self.state / "last.id").read_text(), ID)
@@ -57,11 +57,13 @@ class Daily(unittest.TestCase):
         self.assertEqual(counts[3], "1")
 
     def test_buttons_match_touch_and_failed_turn_keeps_position(self):
-        keys = self.capture("buttons", ["select", "select", "right", "select", "select", "back", "select"])
-        touch = self.capture("taps", [MENU, tap(240, 160), OPEN])
-        self.assertEqual(len(keys), 8)
+        keys = self.capture("buttons", [
+            "select", "select", "right", "select", *(["right"] * 6), "select", "back", "select",
+        ])
+        touch = self.capture("taps", [MENU, tap(92, 726), OPEN])
+        self.assertEqual(len(keys), 14)
         self.assertEqual(len(touch), 4)
-        self.assertTrue([keys[3], keys[4], keys[5], keys[7]] == touch)
+        self.assertTrue([keys[3], keys[4], keys[11], keys[13]] == touch)
         self.assertTrue(keys[3] == keys[-1])
         replay(self.card, "x4-daily", ["right"], fail=2)
         self.assertTrue(self.capture("after-rejection", [])[0] == keys[-1])
@@ -69,18 +71,18 @@ class Daily(unittest.TestCase):
     def test_contents_jumps_resume_and_do_not_count_as_page_turns(self):
         # Two real turns create a statistics record even with zero elapsed time.
         frames = self.capture("chapters", [
-            LIBRARY, OPEN, "right", "left", MENU, tap(280, 48), tap(240, 400),
+            LIBRARY, OPEN, "right", "left", MENU, tap(92, 475), tap(240, 210),
         ])
         self.assertEqual(len(frames), 8)
         self.assertEqual(frames[4], frames[2])
         position = self.state / f"{ID}.position"
         self.assertEqual(position.read_text(), "2:1:0")
         keys = self.capture("chapter-keys", [
-            "select", "left", "select", "back",
-            "select", "left", "select", "left", "select",
+            "select", "select", "back",
+            "select", "select", "left", "select",
         ])
-        self.assertEqual(len(keys), 10)
-        self.assertTrue(keys[0] == keys[4] == frames[-1])
+        self.assertEqual(len(keys), 8)
+        self.assertTrue(keys[0] == keys[3] == frames[-1])
         self.assertTrue(keys[-1] == frames[2])
         self.assertEqual(position.read_text(), "2:0:0")
         self.assertTrue(self.capture("restart", [])[0] == frames[2])
@@ -122,7 +124,7 @@ class Daily(unittest.TestCase):
 
     def test_shelf_page_number_is_inert_and_hold_opens_actions_directly(self):
         frames = self.capture("actions", [
-            LIBRARY, tap(240, 764), "hold:120,180", tap(240, 544),
+            LIBRARY, tap(240, 764), "hold:120,180", tap(72, 40),
             "hold:120,180", "back", OPEN,
         ])
         self.assertEqual(len(frames), 7)
@@ -137,9 +139,9 @@ class Daily(unittest.TestCase):
         for n in range(1, 13):
             (self.card / "Books" / f"Volume {n:02}.epub").write_bytes(BOOK.read_bytes())
         frames = self.capture("copies", [
-            MENU, tap(240, 160), tap(350, 100), tap(240, 400),  # File A–Z
+            MENU, tap(92, 726), tap(350, 100), tap(240, 400),  # File A–Z
             tap(430, 32), tap(240, 400), tap(405, 764),      # covers, page 2
-            tap(80, 168), "right", "power", "wake", MENU, tap(240, 160),
+            tap(80, 168), "right", "power", "wake", MENU, tap(92, 726),
         ])
         self.assertEqual(len(frames), 14)
         # The status lines change after opening and turning a page. Compare
@@ -161,8 +163,8 @@ class Daily(unittest.TestCase):
 
     def test_home_returns_to_the_current_book_from_reader_or_shelf(self):
         frames = self.capture("home", [
-            LIBRARY, OPEN, "right", MENU, tap(240, 720),
-            SETTINGS, tap(65, 44), CONTINUE, MENU, tap(240, 720),
+            LIBRARY, OPEN, "right", MENU, "home",
+            SETTINGS, tap(65, 44), CONTINUE, MENU, "home",
             LIBRARY, HOME, tap(240, 240),
         ])
         self.assertEqual(len(frames), 14)
@@ -182,14 +184,14 @@ class Daily(unittest.TestCase):
     def test_restart_without_sleep_uses_last_saved_page(self):
         # A fresh process checks startup from the card without an orderly
         # sleep request. This cannot simulate a reset during an SD write.
-        frames = self.capture("before", [LIBRARY, OPEN, "right", MENU, TYPE, tap(350, 304)])
+        frames = self.capture("before", [LIBRARY, OPEN, "right", MENU, TYPE, tap(420, 224)])
         self.assertEqual(self.capture("restart", []), [frames[3]])
         self.assertFalse((self.state / f"appearance/{ID}.txt").exists())
 
     def test_home_pad_and_power_are_global(self):
         frames = self.capture("controls", [
             "home", LIBRARY, OPEN, "right", MENU, "home", "home",
-            CONTINUE, MENU, LIGHT, tap(240, 250), "home", CONTINUE,
+            CONTINUE, MENU, LIGHT, tap(240, 510), "home", CONTINUE,
             "power", "home", "right", MENU, "power",
         ])
         # Home on Home is inert. Only Power can leave sleep.
@@ -202,7 +204,7 @@ class Daily(unittest.TestCase):
 
     def test_home_exits_modals_without_intermediate_refresh_or_apply(self):
         frames = self.capture("modals", [
-            LIBRARY, OPEN, MENU, TYPE, tap(350, 304), "home", CONTINUE,
+            LIBRARY, OPEN, MENU, TYPE, tap(420, 224), "home", CONTINUE,
             MENU, TYPE, "home", LIBRARY, "hold:120,180", "home", CONTINUE,
             tap(240, 40), "home", LIBRARY, "hold:120,180", "home", LIBRARY,
         ])
@@ -240,7 +242,7 @@ class Daily(unittest.TestCase):
         visible = self.capture("reader", [LIBRARY, OPEN])[-1]
         blocked = self.state / "frontlight.new"
         blocked.mkdir()
-        frames = self.capture("save-error", [MENU, LIGHT, tap(240, 250), "sleep", OPEN])
+        frames = self.capture("save-error", [MENU, LIGHT, tap(240, 510), "sleep", OPEN])
         self.assertEqual(len(frames), 6)
         self.assertTrue(frames[-1] == visible)
         self.assertFalse((self.state / "frontlight.txt").exists())

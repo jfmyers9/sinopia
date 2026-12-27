@@ -218,7 +218,11 @@ fn preflight<'a>(request: &'a Request, budget: &Budget<'_>) -> Result<Progress<'
         ),
         _ => return Err(Error::Offline),
     };
-    let (service, document) = checked.ok_or(Error::Offline)?;
+    // Auth has no document. The multi-request operation requires a
+    // 32-byte digest before its first exchange, so only single GETs can use it.
+    let (service, document) = checked
+        .or_else(|| sinopia_kosync::auth_request(request).map(|s| (s, "")))
+        .ok_or(Error::Offline)?;
     // The protocol validator checks the entire port-1 path, media type
     // and exact header list. No caller-supplied framing is forwarded.
     let path = request

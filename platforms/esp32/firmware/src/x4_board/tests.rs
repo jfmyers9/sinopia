@@ -356,7 +356,7 @@ fn personal_card_settings_suspend_then_resume_and_cold_start_on_the_same_page() 
     let crc = panel_crc(reader.app().frame());
     assert!(!reader.step(&mut panel, Settings, &mut host).unwrap());
     assert!(reader.app().sleeping());
-    let level = Event::Touch(Gesture::Tap(240, 250));
+    let level = Event::Touch(Gesture::Tap(240, 510));
     assert!(!reader.step(&mut panel, Press(level), &mut host).unwrap());
     assert_eq!(light::load(root).unwrap(), light::DEFAULT);
     assert!(!reader.step(&mut panel, Settings, &mut host).unwrap());
@@ -364,7 +364,7 @@ fn personal_card_settings_suspend_then_resume_and_cold_start_on_the_same_page() 
     assert!(!reader.app().sleeping());
     assert_eq!(panel_crc(reader.app().frame()), crc);
     assert!(!reader.step(&mut panel, Settings, &mut host).unwrap());
-    let warmth = Event::Touch(Gesture::Tap(360, 430));
+    let warmth = Event::Touch(Gesture::Tap(360, 646));
     assert!(!reader.step(&mut panel, Press(warmth), &mut host).unwrap());
     assert!(reader.step(&mut panel, Sleep, &mut host).unwrap());
     drop(reader);

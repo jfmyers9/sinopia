@@ -605,18 +605,6 @@ impl Reader<'_> {
         self.show(panel, host, View::Setup(form))
     }
 
-    pub(super) fn test_service(
-        &mut self,
-        panel: &mut impl Display<Error = io::Error>,
-        _host: &mut impl Host,
-        _event: Event,
-    ) -> Result<bool> {
-        if let Some(View::Setup(form)) = self.overlay.as_mut().map(|o| &mut o.view) {
-            form.message = Some("Service test unavailable.");
-        }
-        self.redraw(panel)
-    }
-
     pub(super) fn save_setup(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
@@ -661,7 +649,7 @@ impl Reader<'_> {
         self.run_service(panel, host, event)
     }
 
-    fn run_service(
+    pub(super) fn run_service(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
         host: &mut impl Host,

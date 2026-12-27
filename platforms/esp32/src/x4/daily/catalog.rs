@@ -316,6 +316,10 @@ impl Reader<'_> {
                     Reply::Stopped => {
                         return self.show(panel, host, View::Result(super::Outcome::Unavailable));
                     }
+                    Reply::Feed(mut form, _) if form.mode == connect::Mode::Account => {
+                        form.message = Some("Catalog available.");
+                        return self.show(panel, host, View::Setup(form));
+                    }
                     Reply::Feed(form, entries) => {
                         if form.mode == connect::Mode::Run {
                             super::device::promote(
