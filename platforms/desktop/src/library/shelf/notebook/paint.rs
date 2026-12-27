@@ -31,7 +31,7 @@ impl Panel {
         let mut layout = self.layout.borrow_mut();
         layout.next = None;
         layout.rows = if wide {
-            ((y - 128) / 70).clamp(2, 24) as usize
+            ((y - 128) / 70).clamp(2, super::results::MAX_VISIBLE as i32) as usize
         } else {
             1
         };
@@ -45,7 +45,7 @@ impl Panel {
         );
         c.button(Rect(right - 60, 14, 60, 30), "Done", false, Hit::Back);
         #[cfg(target_os = "macos")]
-        if !self.searching() && !self.matches.is_empty() {
+        if !self.searching() && self.data.len > 0 {
             c.button(
                 Rect(right - 144, 14, 76, 30),
                 "Export…",
@@ -96,7 +96,7 @@ impl Panel {
             );
         }
         c.label(Rect(x, 96, status_width, 28), &self.status(), 13, c.muted);
-        if self.matches.len() > 1 {
+        if self.data.len > 1 {
             c.button(
                 Rect(right - 72, 96, 33, 27),
                 "↑",
@@ -270,7 +270,7 @@ impl Panel {
         );
     }
     pub(super) fn fixed_hit(&self, frame: &Frame, x: u16, y: u16) -> Option<Hit> {
-        let n = if self.matches.is_empty() { 3 } else { 7 };
+        let n = if self.data.len == 0 { 3 } else { 7 };
         match touch::list_row(frame, n, x, y)? {
             0 => Some(Hit::Search),
             i if i == n - 1 => Some(Hit::Back),

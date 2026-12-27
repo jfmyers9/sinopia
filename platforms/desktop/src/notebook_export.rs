@@ -2,13 +2,10 @@
 //! until every selected entry is written and the staging file is synced.
 use crate::notebook::Entry;
 use sinopia_core::BookId;
-use std::{
-    fs::File,
-    io::{self, Write},
-};
+use std::io::{self, Write};
 
 pub(crate) fn write_entry(
-    out: &mut File,
+    out: &mut impl Write,
     title: &str,
     id: BookId,
     entry: &Entry,

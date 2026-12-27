@@ -35,7 +35,12 @@ pub(super) fn inspect(
 
 /// Include legacy-only and interrupted books. Never follow or open a
 /// discovered file here. A library scan can load one book per step.
+#[cfg(any(target_os = "macos", test))]
 pub fn book_ids(root: &Path) -> io::Result<Vec<BookId>> {
+    book_ids_while(root, &|| false)
+}
+
+pub fn book_ids_while(root: &Path, cancelled: &impl Fn() -> bool) -> io::Result<Vec<BookId>> {
     let mut ids = Vec::new();
     if inspect(root, true, false)?.is_none() {
         return Ok(ids);
@@ -50,7 +55,10 @@ pub fn book_ids(root: &Path) -> io::Result<Vec<BookId>> {
             continue;
         }
         for entry in fs::read_dir(path)? {
-            remaining = remaining.checked_sub(1).ok_or(InvalidData)?;
+            if cancelled() {
+                return Err(Interrupted.into());
+            }
+            remaining = remaining.checked_sub(1).ok_or(FileTooLarge)?;
             let entry = entry?;
             let name = entry.file_name();
             if let Some((stem, ext)) = name.to_str().and_then(|s| s.split_once('.'))

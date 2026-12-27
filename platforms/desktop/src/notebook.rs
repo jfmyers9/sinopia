@@ -17,7 +17,9 @@ use std::{
 
 #[cfg(any(target_os = "macos", test))]
 pub(crate) use recovery::{Choice, Recovery};
+#[cfg(any(target_os = "macos", test))]
 pub(crate) use store::book_ids;
+pub(crate) use store::book_ids_while;
 
 pub const MAX_QUOTE_BYTES: usize = 65_536;
 pub const MAX_NOTE_BYTES: usize = 4_096;
@@ -54,6 +56,20 @@ pub struct Entry {
 }
 
 impl Entry {
+    // Reuse the validated, checksummed notebook codec for anonymous
+    // shelf results. Each match is independently seekable.
+    pub(crate) fn encode_match(&self, id: BookId) -> io::Result<Vec<u8>> {
+        record::encode(id, &[], std::slice::from_ref(self))
+    }
+
+    pub(crate) fn decode_match(id: BookId, bytes: &[u8]) -> io::Result<Self> {
+        let (_, mut entries) = record::decode(id, bytes)?;
+        if entries.len() != 1 {
+            return Err(InvalidData.into());
+        }
+        Ok(entries.pop().unwrap())
+    }
+
     fn has_private_data(&self) -> bool {
         !self.note.is_empty() || !self.quote.is_empty() || self.color != Color::default()
     }
@@ -88,6 +104,13 @@ pub struct Notebook {
 }
 
 impl Notebook {
+    #[cfg(test)]
+    pub(crate) fn seed(root: &Path, id: BookId, entries: &[Entry]) {
+        let _lock = store::lock(root).unwrap();
+        let mut marks = Marks::load(root, id).unwrap();
+        store::save(root, id, entries, &mut marks).unwrap();
+    }
+
     /// Reading a notebook never migrates or touches either record on disk.
     pub fn load(root: &Path, id: BookId) -> io::Result<Self> {
         let marks = Marks::load(root, id)?;

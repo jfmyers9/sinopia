@@ -68,7 +68,7 @@ fn search_complete_quote_and_note_export_only_matches_then_jump() {
     app.layout_shelf(&frame, 100);
     assert_eq!(app.shortcut(Shortcut::Notebook, &frame), Change::Opened);
     settle(&mut app);
-    assert_eq!(app.notebook.as_ref().unwrap().matches.len(), 2);
+    assert_eq!(app.notebook.as_ref().unwrap().data.len, 2);
     let target = progress.join("out.md");
     let export = |app: &dyn WindowView| {
         let mut file = File::create(&target).unwrap();
@@ -128,7 +128,7 @@ fn cancelling_and_replaced_text_never_publish_a_position() {
     app.shortcut(Shortcut::Search, &frame);
     app.paste_text("brass teeth", &frame);
     settle(&mut app);
-    assert_eq!(app.notebook.as_ref().unwrap().matches.len(), 1);
+    assert_eq!(app.notebook.as_ref().unwrap().data.len, 1);
     fs::write(&path, "replacement book").unwrap();
     app.search_key(&Key::Named(NamedKey::Enter), &frame);
     assert!(app.notebook_open());
@@ -139,33 +139,122 @@ fn cancelling_and_replaced_text_never_publish_a_position() {
 #[test]
 fn long_quote_search_is_batched_and_cancelled_by_edits() {
     let dir = LibraryDir::new();
+    let progress = dir.books().parent().unwrap().join("progress");
     let text = "École\n\nharbour ".repeat(3500);
     let id = BookId::for_text(&text);
-    let mut panel = Panel::default();
-    let app = dir.browser();
-    let mut catalog = app.catalog;
-    let entry = Entry {
-        mark: highlight(None, 0, text.len()),
-        quote: text,
-        note: "My note".into(),
-        color: Color::Pink,
-        shared: false,
-    };
-    panel.data.books.push(Volume {
-        id,
-        title: "Field Notes".into(),
-        path: None,
-        entries: vec![entry; 8],
-    });
-    panel.search.focus();
-    panel.key(&Key::Character("ÉCOLE harbour".into()));
-    assert!(panel.advance(&mut catalog));
-    assert!(panel.searching());
-    assert!(!panel.matches.is_empty());
+    let entries: Vec<_> = (0..8)
+        .map(|i| Entry {
+            mark: highlight(None, i, i + text.len()),
+            quote: text.clone(),
+            note: "My note".into(),
+            color: Color::Pink,
+            shared: false,
+        })
+        .collect();
+    Notebook::seed(&progress, id, &entries);
+    let mut app = dir.browser();
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    app.shortcut(Shortcut::Notebook, &frame);
+    app.shortcut(Shortcut::Search, &frame);
+    app.paste_text("ÉCOLE harbour", &frame);
+    settle(&mut app);
+    assert_eq!(app.notebook.as_ref().unwrap().data.len, 8);
+    app.paste_text(" missing", &frame);
+    assert!(!app.advance());
+    assert!(app.pending_work());
     let mut out = tempfile::tempfile().unwrap();
-    assert!(panel.write(&mut out).is_err());
+    assert!(app.notebook_export(&mut out).is_err());
     assert_eq!(out.metadata().unwrap().len(), 0);
-    panel.key(&Key::Character(" missing".into()));
-    while panel.advance(&mut catalog) {}
-    assert!(panel.matches.is_empty());
+    // Coalesce edits while the old worker has yet to publish its result.
+    app.search_key(&Key::Named(NamedKey::Clear), &frame);
+    app.paste_text("my NOTE", &frame);
+    settle(&mut app);
+    assert_eq!(app.notebook.as_ref().unwrap().data.len, 8);
+    app.paste_text(" missing", &frame);
+    settle(&mut app);
+    assert_eq!(app.notebook.as_ref().unwrap().data.len, 0);
+}
+
+#[test]
+fn find_and_export_the_16385th_annotation_above_32_mib() {
+    let dir = LibraryDir::new();
+    let progress = dir.books().parent().unwrap().join("progress");
+    let id = |i| BookId::from_key(&format!("{i:016x}")).unwrap();
+    let mut entries: Vec<_> = (0..1024)
+        .map(|i| Entry {
+            mark: highlight(Some(0), i, i + 2048),
+            quote: "a".repeat(2048),
+            note: "Unrelated".into(),
+            color: Color::Pink,
+            shared: false,
+        })
+        .collect();
+    for i in 0..16 {
+        Notebook::seed(&progress, id(i), &entries);
+    }
+    entries[0].note = "Last lighthouse".into();
+    Notebook::seed(&progress, id(16), &entries[..1]);
+    // Count scanning, anonymous result staging, paging and row decoding.
+    // Excludes fixtures, stack, OS buffers and disk usage.
+    let usage = allocation_counter::measure(|| {
+        let mut data = scan::load(&progress, vec![], "", || false).unwrap();
+        assert_eq!(data.len, 16_385);
+        for i in [1023, 1024, 16_384, 0, 16_384] {
+            data.focus(i).unwrap();
+            let (book, entry) = data.row(i).unwrap();
+            assert_eq!(book.id, id(i / 1024));
+            assert_eq!(entry.mark.start.byte_offset, (i % 1024) as u64);
+        }
+    });
+    assert!(usage.bytes_max < 8 << 20, "{usage:?}");
+    let mut app = dir.browser();
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    app.shortcut(Shortcut::Notebook, &frame);
+    app.shortcut(Shortcut::Search, &frame);
+    app.paste_text("last LIGHTHOUSE", &frame);
+    settle(&mut app);
+    assert_eq!(app.notebook.as_ref().unwrap().status(), "1 of 1");
+    // A concurrent edit cannot change the rows being exported.
+    Notebook::seed(&progress, id(16), &[]);
+    let target = progress.join("result.md");
+    assert_eq!(crate::notebook_export::save(&app, &target).unwrap(), 1);
+    // The small export fits entirely in the buffer. A failed final flush
+    // must propagate before the caller can publish anything.
+    assert!(
+        app.notebook_export(&mut File::open(&target).unwrap())
+            .is_err()
+    );
+    let export = fs::read_to_string(target).unwrap();
+    assert!(export.contains("Last lighthouse"));
+    assert!(!export.contains("Unrelated"));
+}
+
+#[test]
+fn stale_first_location_does_not_hide_a_duplicate_or_its_full_quote() {
+    let dir = LibraryDir::new();
+    let progress = dir.books().parent().unwrap().join("progress");
+    for name in ["first.epub", "second.epub"] {
+        fs::write(dir.books().join(name), EPUB).unwrap();
+    }
+    let epub = Publication::open(EPUB).unwrap();
+    let chapter = epub.open_chapter(0).unwrap().unwrap();
+    let quote = &chapter.text()[..chapter.text().floor_char_boundary(256)];
+    Marks::load(&progress, epub.book_id())
+        .unwrap()
+        .add(highlight(Some(0), 0, quote.len()))
+        .unwrap();
+    let mut app = dir.browser();
+    while app.catalog.advance() {}
+    let paths = &app.catalog.books()[0].locations;
+    assert_eq!(paths.len(), 2);
+    let second = paths[1].clone();
+    fs::remove_file(&paths[0]).unwrap();
+    let frame = Frame::new(480, 800, 384000).unwrap();
+    app.shortcut(Shortcut::Notebook, &frame);
+    settle(&mut app);
+    let (book, entry) = app.notebook.as_ref().unwrap().row(0).unwrap();
+    assert_eq!(book.path.as_ref(), Some(&second));
+    assert_eq!(entry.quote, quote);
+    app.command(Command::Select, &frame);
+    assert!(app.reader.is_some());
 }
