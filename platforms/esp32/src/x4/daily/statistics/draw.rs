@@ -13,7 +13,6 @@ impl Panel {
         p.button(Key::Back, 12, 12, 112, 56, "‹ Back");
         p.serif
             .line(p.frame, 40., "Reading stats", 146..462, 40, false);
-        p.button(Key::Back, 24, 692, 432, 64, "Back");
         if let Some(Key::Book(i)) = self.selected {
             let b = self.books.as_ref().ok_or("missing books")?;
             let book = &b.shelf.as_ref().ok_or("missing shelf")?.books()[i];

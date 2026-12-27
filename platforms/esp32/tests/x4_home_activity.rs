@@ -69,9 +69,21 @@ fn cycle(data: &[u8], has_ram: bool) -> u32 {
         }
         let stats = panel.0;
         assert_ne!(stats, home);
-        reader.step(&mut panel, tap(15, 735), &mut board).unwrap();
-        assert_eq!(stats, panel.0);
         reader.step(&mut panel, tap(220, 724), &mut board).unwrap();
+        assert_eq!(stats, panel.0);
+        if touch {
+            reader.step(&mut panel, tap(240, 116), &mut board).unwrap();
+            let month = panel.0;
+            assert_ne!(month, stats);
+            reader.step(&mut panel, tap(384, 116), &mut board).unwrap();
+            let books = panel.0;
+            assert_ne!(books, month);
+            reader.step(&mut panel, tap(240, 350), &mut board).unwrap();
+            assert_ne!(books, panel.0);
+            reader.step(&mut panel, tap(63, 40), &mut board).unwrap();
+            assert_eq!(books, panel.0);
+        }
+        reader.step(&mut panel, tap(63, 40), &mut board).unwrap();
         assert_eq!(panel.0, home);
     }
     let after = reader.app().session().tools().totals();
