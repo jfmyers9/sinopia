@@ -79,6 +79,8 @@ pub struct Publication<'a> {
     spine: Vec<SpineItem>,
     parts: Vec<String>,
     id: BookId,
+    cache_id: BookId,
+    pub(super) styles: super::xhtml::sheets::Catalogue,
     #[cfg(feature = "references")]
     source_size: u64,
     pub(super) read_at: Box<PayloadRead<'a>>,
@@ -152,14 +154,20 @@ impl<'a> Publication<'a> {
         // Resolve the ZIP descriptor while the directory is live. A bad
         // local header disables art without affecting the reading spine.
         let cover = package.cover.and_then(|paths| paths.locate(&files));
+        let mut styles =
+            super::xhtml::sheets::Catalogue::load(&mut files, package.styles, &paths, 0);
+        let parts = labels.parts;
+        styles.bind(paths);
         drop(files);
         Ok(Self {
             title: package.title,
             author: package.author,
             cover,
             spine,
-            parts: labels.parts,
+            parts,
             id,
+            cache_id: styles.cache_id(id),
+            styles,
             #[cfg(feature = "references")]
             source_size: source
                 .size()
@@ -181,7 +189,10 @@ impl<'a> Publication<'a> {
     /// APIs and transfer positions retain the original normalization.
     #[cfg(feature = "illustrations")]
     pub fn with_illustrations(mut self) -> Self {
-        self.illustrations = true;
+        if !self.illustrations {
+            self.cache_id.feed(b"illustrated-layout-v1");
+            self.illustrations = true;
+        }
         self
     }
     #[cfg(feature = "illustrations")]
@@ -244,6 +255,9 @@ impl<'a> Publication<'a> {
     pub fn spine(&self) -> &[SpineItem] {
         &self.spine
     }
+    pub(crate) fn cache_id(&self) -> BookId {
+        self.cache_id
+    }
     pub fn book_id(&self) -> BookId {
         self.id
     }
@@ -284,6 +298,11 @@ impl<'a> Publication<'a> {
         let mut window = Window::start(index, &item.title, input);
         window.advance(self, 0)?;
         if window.section.text().is_empty() {
+            // A text-only scan may encounter an image-only chapter.
+            #[cfg(feature = "illustrations")]
+            if self.illustrations {
+                return Ok(None);
+            }
             item.empty.set(true);
             return Ok(None);
         }
@@ -309,6 +328,7 @@ impl<'a> Publication<'a> {
         if self.illustrations {
             let mut window = self.illustrated_window(index)?;
             window.advance(self, 0)?;
+            self.spine[index].empty.set(window.end() == 0);
             return Ok((window.end() > 0).then_some(window));
         }
         self.window(index)
@@ -688,6 +708,8 @@ mod streaming_tests {
             }],
             parts: Vec::new(),
             id: BookId::publication(b"test", "", "", 1),
+            cache_id: BookId::publication(b"test", "", "", 1),
+            styles: Default::default(),
             #[cfg(feature = "references")]
             source_size: bytes.len() as u64,
             read_at: Box::new(move |offset, out| {

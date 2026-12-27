@@ -196,6 +196,11 @@ impl Window {
         };
         let section = Rc::get_mut(&mut self.section).expect("live windows are private");
         let out = &mut section.output;
+        let path = book
+            .styles
+            .paths
+            .get(section.index)
+            .map_or("", alloc::string::String::as_str);
         let before = out.text.len();
         loop {
             let (n, done) = d.input.read_blocks(&book.read_at, &mut d.block, single)?;
@@ -223,7 +228,7 @@ impl Window {
                 if let Some(figures) = &mut self.figures {
                     figures.event(book, section.index, start, &event, d.flow.visible());
                 }
-                d.flow.event(out, event)?;
+                d.flow.styled(out, event, &book.styles, path)?;
                 #[cfg(feature = "references")]
                 if d.link
                     && let Some(links) = &mut section.links

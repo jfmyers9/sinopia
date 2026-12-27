@@ -1,3 +1,4 @@
+pub(super) mod sheets;
 mod styles;
 use super::{
     EpubError, Result,
@@ -138,6 +139,7 @@ pub(super) struct Flow {
     blockquote: usize,
     blockquote_started: bool,
     styles: styles::Styles,
+    sheet: sheets::Sheet,
     after_dd: bool,
     name: String,
     name_complete: bool,
@@ -291,6 +293,19 @@ impl Flow {
         Ok(())
     }
 
+    pub fn styled(
+        &mut self,
+        out: &mut Output,
+        event: Event<'_, '_>,
+        sheets: &sheets::Catalogue,
+        path: &str,
+    ) -> Result<()> {
+        if !self.seen_body {
+            self.sheet.head(&event, sheets, path);
+        }
+        self.event(out, event)
+    }
+
     pub fn event(&mut self, out: &mut Output, event: Event<'_, '_>) -> Result<()> {
         match event {
             Event::Open(_) if self.hidden > 0 => self.hidden += 1,
@@ -300,7 +315,7 @@ impl Flow {
                 if self.seen_body {
                     return Err(EpubError::Xml);
                 }
-                self.styles.open(&tag)?;
+                self.styles.open(&tag, &self.sheet)?;
                 self.body = true;
                 self.seen_body = true;
             }
@@ -332,7 +347,7 @@ impl Flow {
                     self.hidden = 1;
                     return Ok(());
                 }
-                self.styles.open(&tag)?;
+                self.styles.open(&tag, &self.sheet)?;
                 if matches!(tag.name, "ul" | "ol") {
                     self.block(if self.list_depth == 0 { 2 } else { 1 });
                 } else if tag.name == "dt" {
@@ -528,7 +543,18 @@ fn spacing(tag: &str) -> usize {
     }
 }
 
+#[cfg(test)]
 pub(super) fn append(
+    xml: &str,
+    text: &mut String,
+    spans: &mut Vec<StyleSpan>,
+) -> Result<Option<String>> {
+    append_styled(&sheets::Catalogue::default(), "", xml, text, spans)
+}
+
+pub(super) fn append_styled(
+    sheets: &sheets::Catalogue,
+    path: &str,
     xml: &str,
     text: &mut String,
     spans: &mut Vec<StyleSpan>,
@@ -538,7 +564,7 @@ pub(super) fn append(
         text: core::mem::take(text),
         spans: core::mem::take(spans),
     };
-    walk(xml, |event| flow.event(&mut out, event))?;
+    walk(xml, |event| flow.styled(&mut out, event, sheets, path))?;
     flow.finish()?;
     *text = out.text;
     *spans = out.spans;

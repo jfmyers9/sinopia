@@ -22,7 +22,7 @@ pub(super) struct Block {
 impl Block {
     pub fn load(book: &Publication<'_>, index: usize, at: usize) -> Option<Self> {
         let n = at / BLOCK;
-        let bytes = CacheKey::text(book.book_id(), index, n).read(book.cache.as_deref()?)?;
+        let bytes = CacheKey::text(book.cache_id(), index, n).read(book.cache.as_deref()?)?;
         let header = bytes.get(..HEADER)?;
         let delta = header[0] as usize;
         let last = header[1] == 1;
@@ -167,6 +167,6 @@ pub(super) fn store(
         }
         bytes.extend_from_slice(section.title.as_bytes());
         bytes.extend_from_slice(&text.as_bytes()[start..stop]);
-        CacheKey::text(book.book_id(), section.index, n).write(cache, bytes);
+        CacheKey::text(book.cache_id(), section.index, n).write(cache, bytes);
     }
 }
