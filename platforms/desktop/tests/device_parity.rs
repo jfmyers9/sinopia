@@ -171,11 +171,27 @@ fn both_readers_choose_the_second_dictionary_and_reuse_the_selection() {
         )
         .unwrap();
     assert_eq!(result, Some(anchor));
-    // Skip Kindle's initial library. Compare every acknowledged frame,
-    // including loading, both selections and the second word's miss.
+    // Skip Kindle's initial library. On a page without links the SD reader
+    // omits Notes & links, while Kindle always offers the chapter list.
+    // Verify both menus independently, then compare every dictionary frame.
     let frames = panel.0;
-    assert_eq!(frames, simulator.0[1..]);
+    let kindle = &simulator.0[1..];
     assert_eq!(frames.len(), 12);
+    assert_eq!(frames[0], kindle[0]);
+    for (trace, labels) in [
+        (&frames[..], &["Statistics", "Dictionary", "Back"][..]),
+        (
+            kindle,
+            &["Statistics", "Dictionary", "Notes & links", "Back"][..],
+        ),
+    ] {
+        for focus in 0..=1 {
+            sinopia_core::controls::draw_list(&mut frame, FONT, "Reading tools", labels, focus)
+                .unwrap();
+            assert_eq!(trace[focus + 1], checksum(&frame));
+        }
+    }
+    assert_eq!(frames[3..], kindle[3..]);
     assert_ne!(frames[3], frames[4]);
     assert_eq!(frames[7], expected);
     assert_eq!(frames[8], frames[6]);

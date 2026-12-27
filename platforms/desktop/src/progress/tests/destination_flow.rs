@@ -68,6 +68,7 @@ fn page_matches_export_and_percentage_extremes_are_reachable() {
     let mut view = trace_view(&frame, false);
     let text = include_str!("../../../tests/fixtures/the-tide-clock.txt");
     let mut reference = TextReader::new(text, DEFAULT_FONT, &frame, TextStyle::new(24)).unwrap();
+    reference.try_index_more(2).unwrap();
     assert!(reference.try_go_to_page(2).unwrap());
     view.lifecycle(Cause::Open);
     jump(&mut view, "2", &frame);
