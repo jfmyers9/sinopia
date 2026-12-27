@@ -15,6 +15,8 @@ pub mod xpointer;
 
 use limits::Budget;
 pub use limits::EpubLimits;
+#[cfg(feature = "references")]
+pub use publication::{ContentsEntry, Reference, ReferenceKind};
 pub use publication::{Publication, Section, SpineItem};
 pub(crate) use stream::Window;
 pub(crate) use xhtml::{StyleFlags, StyleSpan, flags_at, slice_spans};

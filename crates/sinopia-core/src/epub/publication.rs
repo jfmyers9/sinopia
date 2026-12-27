@@ -25,6 +25,15 @@ use core::{
     ops::Range,
 };
 
+#[cfg(feature = "references")]
+mod contents;
+#[cfg(feature = "references")]
+mod references;
+#[cfg(feature = "references")]
+pub use contents::ContentsEntry;
+#[cfg(feature = "references")]
+pub use references::{Reference, ReferenceKind};
+
 pub struct SpineItem {
     pub title: String,
     part: Option<core::num::NonZeroU16>,

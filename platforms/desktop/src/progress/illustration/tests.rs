@@ -1,5 +1,5 @@
 use super::*;
-use sinopia_core::{PixelFormat, Publication};
+use sinopia_core::PixelFormat;
 
 fn png(w: u32, h: u32, rgb: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -111,15 +111,11 @@ fn native_rgb_matches_the_displayed_crop_and_preserves_gutters_and_controls() {
 fn decoding_and_zoom_use_bounded_working_memory() {
     // Synthetic progressive JPEG from the X4 cover suite. Count this thread's
     // Rust allocations, excluding setup, source bytes, stack, frame and OS.
-    let data = include_bytes!("../../../../esp32/src/x4/daily/cover/progressive.epub");
-    let bytes = Publication::open(&data[..])
-        .unwrap()
-        .cover_image(4 << 20)
-        .unwrap();
+    let bytes = include_bytes!("../../../tests/fixtures/progressive.jpeg");
     let mut frame = Frame::new(320, 360, 320 * 360).unwrap();
     let mut image = None;
     let decode = allocation_counter::measure(|| {
-        image = Some(Illustration::new(&bytes, "Map", 100).unwrap());
+        image = Some(Illustration::new(bytes, "Map", 100).unwrap());
     });
     let mut map = image.unwrap();
     assert!(decode.bytes_max < 6 << 20, "{decode:?}");
