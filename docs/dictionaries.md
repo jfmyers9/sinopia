@@ -22,7 +22,12 @@ target/debug/examples/dictionary lookup target/tide-words/dictionary.ifo "Reader
 SINOPIA_DICTIONARIES="target/tide-words/dictionary.ifo:target/tide-words/dictionary2.ifo" cargo run --locked -p sinopia -- examples/the-tide-clock.epub
 ```
 
-On Desktop press **D**, move to **Harbour**, then press **Enter**.
+On Desktop, drag over **Harbour** and press **D** to open its definition
+directly. On Mac you can also click **Look Up** in the selection footer.
+For a range, lookup uses the word at the moving end. Press **Esc** to
+close the dictionary and keep the selection.
+
+Without a selection, press **D**, move to **Harbour**, then press **Enter**.
 Press **Enter** again to return to that word. Press **D** to cycle from
 automatic search to the first dictionary, then the second. Check the
 window title and press **Enter** to see the story note. **Esc** closes

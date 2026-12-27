@@ -122,6 +122,12 @@ USB, passage recovery, overnight drain and memory across longer sessions.
     local reading data without credentials, inspect the archive and
     restore a clean profile. Host tests reopen real records after restore.
 
+14. **[Navigation and lookup](../README.md#navigation-and-lookup)** ·
+    Follow Find results across the entire book. Jump to a whole-book
+    page or percentage, return through history after changing text size
+    and look up a word in the selection. A two-chapter Desktop test
+    exercises the 300th match, a jump to 72% and the exact return anchor.
+
 ## X4 Pro sync priorities
 
 **MVP · Manual sync.** Open, read, save and close a book from the shelf

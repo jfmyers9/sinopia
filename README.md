@@ -161,13 +161,14 @@ controls. The File menu also offers OPDS from a library.
 | ⌘P | Show [Illustrations & Links](#illustrated-epubs) in the current EPUB chapter |
 | ⌘F | Find in Book, or Search Library on the shelf. Use ⌘V to paste a search or collection name. |
 | ⌘G / ⇧⌘G | Next / previous match |
+| ⇧⌘J | Go to Page or Percentage. You can also click the progress bar or percentage in the footer. |
 | ⌘N | Open the [Notebook](#desktop-notebook) on the shelf or edit a note while reading |
 | ⇧⌘E | Export the current notebook results or the open book’s Saved Passages as Markdown |
 | ⌘B / ⇧⌘B | Toggle a bookmark / show bookmarks and highlights |
 | ⌘C / ⇧⌘H | Copy / highlight selected text |
 | ⌥⌘[ / ⌥⌘] | Previous / next location in the open book |
 | ⌘L | Edit advanced typography for all books or just this one |
-| ⌘D / ⌘I | Open the dictionary / show reading statistics |
+| ⌘D / ⌘I | Look up the selected word or open the dictionary / show reading statistics |
 | ⌘K / ⇧⌘K | Open KOReader sync settings and review / open the OPDS catalog |
 | ⌘S or R | Retry a failed position save while reading |
 | ⌘W / ⌘Q | Close the window / quit |
@@ -573,33 +574,50 @@ original progress folder path.
 | --- | --- |
 | Arrows / Enter | Move through covers and open the selection. In list view use ↑ / ↓ to select and ← / → to page. Page Up / Down changes pages in either view. |
 | 1 / 2 / G | Grid / list / toggle the layout in a resizable window. |
-| I / J / U | Book details / collections / Continue Reading. In Collections use → on a name to rename or delete it. |
+| I / J / U on the shelf | Book details / collections / Continue Reading. In Collections use → on a name to rename or delete it. |
 | Tab / R | Cycle sort order / rescan the folder and refresh previews. |
 | / | Search the folder. Enter or Tab returns focus to the results. Ctrl+U or Cmd+U clears the field. Esc clears the search. |
 | F / V | F toggles a favourite. V filters by favourites. |
 | X / C | X toggles Finished. C filters by finished books. Combine with V and search to narrow the list. |
 | A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. |
 | L | Open Advanced Typography. Use ↑ / ↓ to choose a row, ← / → to change a value and Enter to apply. |
+| J while reading | Go to a whole-book page or percentage. Type `12` or `72%`, then Enter. Esc cancels. |
 | / while reading | Find text across chapters. ↑ / ↓ selects a result, Page Up / Down skips a screen, Enter opens it, Esc cancels. G goes to the next match. |
 | N | On the shelf open the notebook. In the reader or Saved Passages add or edit a note. |
 | B / M | Toggle a bookmark / open saved passages. Open a row with Enter or a click. Press Delete or Backspace then Enter to remove it. |
 | Drag across words / V | Select text on the page. V starts at the first word. Move with arrows, extend with Shift + ← / → and clear with Esc. |
 | Cmd/Ctrl+C / H | Copy the selection / save a highlight. On macOS the footer also offers both actions. |
-| [ / ] | Go back / forward after following a link or jumping to a heading, match or saved passage. |
+| [ / ] | Go back / forward after following a link or jumping to a page, percentage, heading, match or saved passage. |
 | P | Show illustrations, footnotes and links in the current chapter. |
 | T | Open the table of contents. Use ↑ / ↓ to choose a destination, ← / → to change pages, Enter to jump, or T or Esc to close. |
 | Cmd/Ctrl + +/= / - / 0 | While reading, increase or decrease font size by 2 px, or reset to the default size while preserving your reading position and saving typography. |
 | Scroll wheel / trackpad | Turn reading pages or library pages cleanly (ignored while searching or dragging). |
 | Drag and drop | Drop a folder to switch and remember your library, or drop an EPUB/TXT file to open it directly. |
 | S | Show [reading statistics](#reading-statistics) for this book or, from the folder, all saved books. Set `SINOPIA_STATISTICS_DIR` to an empty string to keep history in memory only. |
-| D | Use arrows to select a word. Enter opens a definition or returns to the word. D switches sources and Esc closes. [Configure one dictionary or up to eight in search order](docs/dictionaries.md#desktop-configuration). |
+| D | Look up the selected word. With no selection, choose a word with the arrows and press Enter. Enter returns to the word. D switches sources and Esc closes. [Configure one dictionary or up to eight in search order](docs/dictionaries.md#desktop-configuration). |
 | O | Open **OPDS catalog** (requires the `networking` feature) from a library or while reading to browse, search and download EPUBs from any OPDS 1 Atom feed into your library folder. Also reachable from Library options (**OPDS catalog…**). Feed URL is saved in `SINOPIA_SETTINGS_DIR/opds.url`; optional Basic Auth logins remain in memory only. Includes an optional 1-step **Quick setup: BookOrbit…** preset. |
 | K | Open [KOReader Sync](docs/sync.md#sync-in-the-desktop-app) for Standard KOSync or BookOrbit. Review an EPUB, sign in or enable automatic progress sync. Requires the `networking` feature. |
 
-Find ignores case and collapses whitespace. It accepts up to 256 UTF-8
-bytes and lists the first 256 matches. Accents and their Unicode encoding
-matter. The last 32 jumps stay available until you close the book. Page
-turns leave that history alone.
+### Navigation and lookup
+
+Find ignores case and collapses whitespace. Queries can use up to 256 UTF-8
+bytes. Accents and their Unicode encoding matter. Keep moving through results
+to load more. For example, “Match 256 of 256+” means there are more results.
+Next and Previous wrap at the ends of the book. Going backwards across
+batches can take a moment on a long book. Esc cancels a pending search.
+
+Choose **Reading → Go to Page or Percentage…** on Mac or press **J** while
+reading. Pages count from 1 across the entire book at the current layout.
+The EPUB footer shows the page within the chapter. Changing text size or
+window width can change page numbers. A whole percentage from **0%** to
+**100%** follows the text across chapters, from the first readable character
+to the last. Use **[** to return to your original passage even after resizing.
+The last 32 jumps stay available until you close the book. Page turns leave
+that history alone.
+
+Drag over a word and press **D** or choose **Look Up** in the Mac footer.
+For several selected words, Sinopia uses the word where you finished
+dragging or extending the selection. Esc returns to your selection.
 
 The progress folder holds private records in `notebook-v1` and the
 device-compatible exchange list in `annotations`. Highlights follow the

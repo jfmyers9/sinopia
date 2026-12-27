@@ -267,8 +267,29 @@ markup. It leaves pagination, progress and the chapter cache alone. Desktop
 checks elapsed time between steps and yields after 32 steps or 6 ms.
 A slow file read can exceed that time. Editing or cancelling the query
 drops the scan between batches. Accepting an early result lets it finish
-so next and previous matches remain available. The constrained fixture
-measures read sizes and excludes total heap and wall time.
+so next and previous matches remain available. Desktop uses `Search::paged`
+to keep one additional match and the decoder cursor for the next batch.
+Moving backwards beyond the batch replays from the start with an ordinal
+skip. Finding the last match may read the entire book. Existing callers
+of `Search::new` retain their result limit. The constrained continuation
+test covers Rust allocations during a 20,000-hit scan after the first
+batch, excluding the source, reader, stack and OS buffers.
+
+[Jump](../crates/sinopia-core/src/text/jump.rs) resolves a one-based page
+using the active layout or a whole percentage using two passes over
+normalized Unicode scalars. One step lays out at most one page and reads
+at most one 4 KiB block plus pending markup. The streamed page window
+retains up to 32 KiB of lookahead plus decoder output and paragraph context.
+Desktop checks the same 32-step and 6 ms limits as Find. Cancelling drops
+the scan. Reflow invalidates a page scan. A successful change uses the
+existing synchronous restore, history and save path. The final restore
+can still take time in a long chapter. The constrained test bounds decoder
+input and checks cache isolation, excluding total heap and final restore.
+
+For selected-word lookup Desktop passes the moving endpoint to the
+shared dictionary overlay. It visits at most the current visible page
+before lookup. Incomplete words prompt for a new selection. Closing the
+definition leaves the selection and passage intact.
 
 ## Text layout
 
