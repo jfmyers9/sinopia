@@ -17,7 +17,7 @@ use Failure::{Conflict, Unavailable};
 
 /// A local namespace, not authentication. Keep all input inside KOReader's
 /// two contiguous 1 KiB samples, never a sparse prefix of a long identifier.
-fn key(value: &str) -> Result<String, Failure> {
+pub(super) fn key(value: &str) -> Result<String, Failure> {
     if value.len() > 2048 {
         return Err(Unavailable);
     }
@@ -72,7 +72,7 @@ fn revision(remote: Option<&Remote>) -> String {
     format!("{:016x}", hash.finish())
 }
 
-fn regular(path: &Path) -> Result<bool, Failure> {
+pub(super) fn regular(path: &Path) -> Result<bool, Failure> {
     match path.symlink_metadata() {
         Ok(meta) if meta.is_file() => {
             #[cfg(unix)]

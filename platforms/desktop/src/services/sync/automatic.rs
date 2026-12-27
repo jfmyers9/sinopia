@@ -2,8 +2,10 @@
 //! activation at the still-current reading anchor can change local progress.
 //! The same bounded EPUB reader and guarded protocol serve manual reviews.
 mod agreement;
+mod pending;
 pub(super) use agreement::Baseline;
 pub(crate) use agreement::confirmed;
+pub(crate) use pending::{Edit, Edition, Ledger};
 
 use super::{DesktopSnapshot, GuardedSender, ProgressDirs};
 use sinopia::networking::{Cancellation, kosync};
@@ -93,8 +95,14 @@ pub(super) fn remember_review(
         && let Ok(mut baseline) = Baseline::acquire(&snapshot.progress_dirs.current, book, scope)
         && let Ok(Some((saved, _))) = canonical(&snapshot.progress_dirs, book)
         && saved == position
+        && baseline.remember(Some(position), Some(remote)).is_ok()
+        && let Ok(ledger) = Ledger::new(&snapshot.progress_dirs.current, origin, service, user)
+        && let Ok(entries) = ledger.read()
+        && let Some(edit) = entries.into_iter().find(|e| e.book == book)
+        && snapshot.unchanged()
     {
-        let _ = baseline.remember(Some(position), Some(remote));
+        // A verified manual resolution also supersedes a stale file stamp.
+        let _ = ledger.confirm(edit);
     }
 }
 
@@ -292,6 +300,29 @@ fn prepare_with(
 }
 
 impl Session {
+    /// A delayed worker must compare the actual file with the one shown
+    /// when the turn was made. A matching BookId alone is insufficient.
+    pub(crate) fn edition(&self) -> Edition {
+        Edition::from_stamp(&self.snapshot.epub.stamp)
+    }
+
+    /// A pending turn can predate the very first comparison. Require a
+    /// matching edition, save and account and the regular agreement checks.
+    /// For a server with no record, finish() also rechecks absence before PUT.
+    pub(crate) fn resume_edit(&mut self, edit: Edit) -> Result<(), Failure> {
+        if self.snapshot.book != edit.book
+            || self.edition() != edit.edition
+            || self.opening_position() != Some(edit.at)
+            || self.restore_target().is_some()
+        {
+            return Err(Conflict);
+        }
+        if self.remote.is_none() && self.action == Automatic::Ready {
+            self.action = Automatic::Retry;
+        }
+        Ok(())
+    }
+
     pub fn check_account(&self, account: &Account) -> Result<(), Failure> {
         let scope = account.scope(self.snapshot.book, &self.snapshot.local.document)?;
         if self.device != account.device || !self.baseline.matches(&scope) {
