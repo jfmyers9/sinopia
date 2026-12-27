@@ -3,7 +3,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 base = Path(__file__).with_name("northern-reach")
-fixture = base.parent.parent / "platforms/desktop/tests/fixtures/northern-reach.epub"
+fixture = base.with_suffix(".epub")
 
 
 def html(title, body):
