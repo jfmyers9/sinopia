@@ -226,6 +226,7 @@ impl Publication<'_> {
         let mut output = Output::default();
         let mut at = 0usize;
         let mut svg = Svg::default();
+        let mut marker = false;
         loop {
             let (n, done) = input.read(&self.read_at, &mut block)?;
             xml.feed(&block[..n], done, |event| {
@@ -239,8 +240,29 @@ impl Publication<'_> {
                 let open = open.filter(|t| {
                     flow.visible() || layer || t.name == "base" || t.attr("xml:base").is_some()
                 });
-                visit(open, close, at, &output.text)?;
-                at = at.checked_add(output.text.len()).ok_or(EpubError::Limit)?;
+                // A list item's bullet or ordinal is emitted together with
+                // its first text, after any nested link markup. Keep the
+                // synthetic prefix out of the actual link's label and hit area.
+                if let Some(tag) = open {
+                    match tag.name {
+                        "li" => marker = true,
+                        "hr" | "dd" => marker = false,
+                        _ => {}
+                    }
+                }
+                if close == Some("li") {
+                    marker = false;
+                }
+                let end = at.checked_add(output.text.len()).ok_or(EpubError::Limit)?;
+                let mut emitted = output.text.as_str();
+                if marker && !emitted.is_empty() {
+                    marker = false;
+                    if let Some((_, source)) = emitted.trim_start().split_once(' ') {
+                        emitted = source;
+                    }
+                }
+                visit(open, close, end - emitted.len(), emitted)?;
+                at = end;
                 output.text.clear();
                 output.spans.clear();
                 Ok(())

@@ -168,3 +168,26 @@ fn long_chapter_streams_past_collection_limit_and_caps_metadata() {
     let book = Publication::open(data.as_slice()).unwrap();
     assert_eq!(book.references(0), Err(EpubError::Limit));
 }
+
+#[test]
+fn generated_list_markers_are_outside_the_link_range() {
+    let bytes = fixture(
+        "<ol start='11'><li><a id='link' href='#link'><span>11. Intro</span></a></li></ol>
+        <ul><li><img alt='Map' src='../Art/map%201.png'/></li></ul>",
+        PNG,
+        false,
+    );
+    let book = Publication::open(bytes.as_slice()).unwrap();
+    let refs = book.references(0).unwrap();
+    let section = book.open_chapter(0).unwrap().unwrap();
+    let [link, image] = refs.as_slice() else {
+        panic!()
+    };
+    assert_eq!(link.label, "11. Intro");
+    assert_eq!(&section.text()[link.start..link.end], "11. Intro");
+    assert_eq!(
+        book.follow_reference(0, link).unwrap().byte_offset as usize,
+        link.start
+    );
+    assert_eq!(&section.text()[image.start..image.end], "Map");
+}
