@@ -200,3 +200,18 @@ fn linked_records_are_never_replaced_by_a_retry() {
         fs::remove_file(&path).unwrap();
     }
 }
+
+#[test]
+fn first_restore_undo_rejects_a_subsequent_turn() {
+    let root = Fixture::new();
+    let mut store = root.store();
+    let id = BookId::for_text("undo");
+    store.save_if_unchanged(id, None, anchor(4)).unwrap();
+    assert_eq!(
+        store.remove_if_unchanged(id, anchor(3)).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(store.load_checked(id).unwrap(), Some(anchor(4)));
+    store.remove_if_unchanged(id, anchor(4)).unwrap();
+    assert_eq!(store.load_checked(id).unwrap(), None);
+}

@@ -45,6 +45,44 @@ impl FileProgressStore {
         expected: Option<ReadingPosition>,
         position: ReadingPosition,
     ) -> io::Result<()> {
+        let _lock = self.lock_progress()?;
+        let current = self.load_checked(book)?;
+        if current != Some(position) {
+            if current != expected {
+                return Err(ErrorKind::AlreadyExists.into());
+            }
+            publish(&self.path(book), position, || {
+                if self.load_checked(book)? != expected {
+                    return Err(ErrorKind::AlreadyExists.into());
+                }
+                Ok(())
+            })?;
+        }
+        // Retry the barrier even if an earlier rename succeeded but its
+        // directory flush failed. Never roll a newer position back.
+        #[cfg(unix)]
+        _lock.sync_all()?;
+        Ok(())
+    }
+    /// Undo a first restore under the same lock as a page turn.
+    pub fn remove_if_unchanged(
+        &mut self,
+        book: BookId,
+        expected: ReadingPosition,
+    ) -> io::Result<()> {
+        let _lock = self.lock_progress()?;
+        if let Some(at) = self.load_checked(book)? {
+            if at != expected {
+                return Err(ErrorKind::AlreadyExists.into());
+            }
+            fs::remove_file(self.path(book))?;
+        }
+        #[cfg(unix)]
+        _lock.sync_all()?;
+        Ok(())
+    }
+
+    fn lock_progress(&self) -> io::Result<File> {
         if self.fat {
             return Err(ErrorKind::Unsupported.into());
         }
@@ -65,23 +103,7 @@ impl FileProgressStore {
             .open(self.directory.join("progress.lock"))?;
         lock.try_lock()?;
 
-        let current = self.load_checked(book)?;
-        if current != Some(position) {
-            if current != expected {
-                return Err(ErrorKind::AlreadyExists.into());
-            }
-            publish(&self.path(book), position, || {
-                if self.load_checked(book)? != expected {
-                    return Err(ErrorKind::AlreadyExists.into());
-                }
-                Ok(())
-            })?;
-        }
-        // Retry the barrier even if an earlier rename succeeded but its
-        // directory flush failed. Never roll a newer position back.
-        #[cfg(unix)]
-        lock.sync_all()?;
-        Ok(())
+        Ok(lock)
     }
 }
 
