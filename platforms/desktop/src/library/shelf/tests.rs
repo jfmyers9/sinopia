@@ -219,3 +219,25 @@ fn opening_a_file_before_choosing_a_folder_and_dropping_a_second_both_feed_conti
     assert_eq!(app.catalog.len(), 2);
     assert_eq!(app.catalog.selected().unwrap().locations, [other]);
 }
+
+#[test]
+fn unavailable_progress_is_distinct_from_a_verified_empty_store() {
+    let temp = LibraryDir::new();
+    let path = temp.books().join("sample.epub");
+    fs::write(&path, EPUB).unwrap();
+    let frame = Frame::new(640, 800, 512000).unwrap();
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    for expected in ["Not started", "Progress unavailable"] {
+        settle(&mut app, &frame);
+        let preview = app.shelf.cache.get(&path).unwrap();
+        let book = app.catalog.selected().unwrap();
+        assert_eq!(
+            paint::progress(&app.catalog, book, Some(preview)),
+            (expected.into(), None)
+        );
+        // A regular file cannot be used as the progress directory.
+        app.shelf.cache.progress = Some(path.clone());
+        app.shelf.cache.clear();
+    }
+}

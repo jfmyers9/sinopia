@@ -397,9 +397,9 @@ pub(super) fn progress(
         Availability::Unreadable(_) => ("Cannot open".into(), None),
         _ if cat.is_finished(book) => ("100%".into(), Some(100)),
         _ if let Some(n) = preview.and_then(|p| p.reading.percent) => (format!("{n}%"), Some(n)),
+        _ if preview.is_some_and(|p| !p.reading.no_save) => ("Progress unavailable".into(), None),
         _ if cat.is_recent(book) => ("Recently opened".into(), None),
         _ if preview.is_none() => ("".into(), None),
-        _ if preview.is_some_and(|p| p.reading.id.is_none()) => ("Unavailable".into(), None),
         _ => ("Not started".into(), None),
     }
 }
