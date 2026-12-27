@@ -234,3 +234,23 @@ footer { grid-area: 2 / 2; display: flex; align-items: center; gap: 20px; color:
   main { grid-template-rows: minmax(0, 1fr) 64px }
   footer { padding: 0 }
 }
+#references, #location, .note-actions { display: flex; align-items: center; gap: 8px }
+#references { margin-bottom: 10px }
+#notes { flex: 1 }
+#references button, #notes-panel button { border: 1px solid var(--line) }
+#jump-back { color: var(--accent); min-width: 44px; min-height: 44px }
+#note-text { font: var(--note-size, 19px)/1.5 Georgia, serif; white-space: pre-line; margin-block: 0 16px }
+#notes-panel :empty { display: none }
+#note-links button { display: block; width: 100%; text-align: start; padding-block: 8px; margin-block: 6px; background: var(--paper) }
+#note-links button:hover { border-color: var(--accent) }
+.note-actions { justify-content: space-between; margin-top: 16px }
+#note-go { background: var(--ink); color: var(--paper) }
+@media (max-width: 760px) {
+  footer:has(#jump-back:not([hidden])) { flex-direction: row; align-items: center; padding: 0 }
+  footer:has(#jump-back:not([hidden])) #location { flex-direction: row; gap: 0 }
+  footer:has(#jump-back:not([hidden])) #progress { flex: 1; width: auto; min-width: 28px }
+}
+#tools:has(#notes-panel:not([hidden])) {
+  margin: auto auto 0; width: min(690px, 100vw); max-height: 76dvh;
+  border-radius: 16px 16px 0 0; padding-bottom: max(20px, env(safe-area-inset-bottom));
+}

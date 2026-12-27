@@ -16,7 +16,7 @@ cp crates/sinopia-fonts/fonts/LICENSE "$out/font-license.txt"
 (
     cd "$out"
     set -- index.html reader.js reader.css mark.svg coast.svg books.mjs cache.mjs \
-        dictionary.css dictionary.mjs library.css library.mjs position.mjs \
+        dictionary.css dictionary.mjs library.css library.mjs notes.mjs position.mjs \
         preferences.mjs shelf.mjs statistics.css statistics.mjs sync.mjs \
         sinopia_web.js sinopia_web_bg.wasm the-tide-clock.txt the-tide-clock.epub
     printf 'const assets = [\n'

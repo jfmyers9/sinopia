@@ -20,6 +20,20 @@ Use **Reading settings (Aa)**, **Library** (L), **Reading statistics** (S)
 or **Dictionary** (D) for the same controls. Choose **Word on this page**
 and **Look up** for a keyboard or button-only lookup.
 
+## Read EPUB footnotes
+
+Tap an underlined reference, or choose **Aa → Notes & links** (P) for the
+current page. Select an entry with Tab and Enter. Scroll inside the note,
+choose another link or use **Back** to retrace a preview. Escape, **Close**
+and a tap outside the panel return to your page. Previewing a note pauses
+the reading clock and leaves your place and turn count unchanged.
+
+Choose **Go to passage** to move and save the linked position. The return
+arrow beside the page number or the **[** key goes back. Use **]** or the
+forward arrow in **Aa** to revisit it. The trail lasts until you open
+another book or reload the tab. Only internal, readable EPUB links are
+eligible. External addresses never open.
+
 ## Start the reader offline
 
 1. While connected, open **Library** (L) and choose **Save reader offline**.

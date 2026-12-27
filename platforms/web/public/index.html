@@ -84,6 +84,12 @@
             Statistics
           </button>
         </div>
+        <div id="references" hidden>
+          <button id="notes" aria-label="Notes &amp; links" aria-haspopup="dialog" aria-keyshortcuts="p" title="Notes &amp; links (P)" disabled>Notes &amp; links</button>
+          <button id="jump-forward" aria-label="Forward to next passage" aria-keyshortcuts="]" title="Forward to next passage (])" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 6 6-6 6m6-6h-9a7 7 0 0 0-7 7v1"/></svg>
+          </button>
+        </div>
         <button id="sync" type="button" aria-label="KOReader Sync" aria-describedby="sync-provider" aria-haspopup="dialog" hidden>
           KOReader Sync <span id="sync-provider">BookOrbit</span>
         </button>
@@ -159,7 +165,12 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 5 7 7-7 7"/></svg>
     </button>
     <footer>
-      <span id="number" aria-live="polite"></span>
+      <div id="location">
+        <button id="jump-back" aria-label="Back to previous passage" aria-keyshortcuts="[" title="Back to previous passage ([)" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-6 6 6 6m-6-6h9a7 7 0 0 1 7 7v1"/></svg>
+        </button>
+        <span id="number" aria-live="polite"></span>
+      </div>
       <input id="progress" type="range" min="0" max="1" value="1" aria-label="Go to page" disabled>
       <span id="percent"></span>
     </footer>
@@ -169,6 +180,15 @@
       <h2 id="tool-title"></h2>
       <form method="dialog"><button aria-label="Close" autofocus>×</button></form>
     </div>
+    <section id="notes-panel" aria-labelledby="tool-title" hidden>
+      <p id="note-text" dir="auto"></p>
+      <div id="note-links"></div>
+      <div class="note-actions">
+        <button id="note-back">Back</button>
+        <button id="note-go">Go to passage</button>
+      </div>
+      <p id="note-status" role="status"></p>
+    </section>
     <div id="library-panel" hidden>
       <div class="shelf-actions">
         <button type="button" id="shared-shelf" hidden>Shared shelf</button>
