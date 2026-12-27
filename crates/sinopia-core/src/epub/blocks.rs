@@ -71,6 +71,8 @@ impl Block {
             section: Section {
                 index,
                 title: title.into(),
+                #[cfg(feature = "references")]
+                links: None,
                 output: Output {
                     text: text.into(),
                     spans,

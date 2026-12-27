@@ -15,6 +15,8 @@ struct Decoder {
     block: Box<[u8]>,
     xml: Fragments,
     flow: Flow,
+    #[cfg(feature = "references")]
+    link: bool,
 }
 
 pub(crate) struct Window {
@@ -31,6 +33,8 @@ impl Window {
                 index,
                 title: title.into(),
                 output: Output::default(),
+                #[cfg(feature = "references")]
+                links: Some(alloc::vec::Vec::new()),
             }),
             base: 0,
             more_cached: false,
@@ -39,6 +43,8 @@ impl Window {
                 block: vec![0; BLOCK].into_boxed_slice(),
                 xml: Fragments::default(),
                 flow: Flow::default(),
+                #[cfg(feature = "references")]
+                link: false,
             })),
         }
     }
@@ -67,6 +73,22 @@ impl Window {
     }
     pub fn done(&self) -> bool {
         self.decoder.is_none() && !self.more_cached
+    }
+
+    /// A conservative window over the visible anchors. Ordinary taps
+    /// outside it require no ZIP access. A cache miss must never hide a link.
+    #[cfg(feature = "references")]
+    pub fn link_hint(&self, page: core::ops::Range<usize>) -> core::ops::Range<usize> {
+        let Some(links) = self.section.links.as_ref() else {
+            return page;
+        };
+        let mut hits = links
+            .iter()
+            .filter(|r| r.end > page.start && r.start < page.end);
+        let Some(first) = hits.next() else {
+            return 0..0;
+        };
+        first.start..hits.next_back().unwrap_or(first).end
     }
 
     pub fn spans(&self) -> &[super::xhtml::StyleSpan] {
@@ -118,6 +140,11 @@ impl Window {
             return;
         }
         out.text.drain(..n);
+        #[cfg(feature = "references")]
+        if let Some(links) = &mut Rc::get_mut(&mut self.section).unwrap().links {
+            links.retain(|range| range.end > self.base + n);
+        }
+        let out = &mut Rc::get_mut(&mut self.section).unwrap().output;
         out.spans.retain_mut(|span| {
             if span.range.end <= n {
                 return false;
@@ -147,8 +174,35 @@ impl Window {
         let before = out.text.len();
         loop {
             let (n, done) = d.input.read_blocks(read, &mut d.block, single)?;
-            d.xml
-                .feed(&d.block[..n], done, |event| d.flow.event(out, event))?;
+            d.xml.feed(&d.block[..n], done, |event| {
+                #[cfg(feature = "references")]
+                let start = self.base + out.text.len();
+                #[cfg(feature = "references")]
+                match &event {
+                    super::xml::Event::Open(t) if t.name == "a" && d.flow.visible() => {
+                        d.link = t.attr("href").is_some()
+                    }
+                    super::xml::Event::Close("a") if d.flow.visible() => d.link = false,
+                    _ => {}
+                }
+                d.flow.event(out, event)?;
+                #[cfg(feature = "references")]
+                if d.link
+                    && let Some(links) = &mut section.links
+                {
+                    let end = self.base + out.text.len();
+                    if end > start {
+                        if let Some(last) = links.last_mut().filter(|l| l.end == start) {
+                            last.end = end;
+                        } else if links.len() < 512 && links.try_reserve(1).is_ok() {
+                            links.push(start..end);
+                        } else {
+                            section.links = None;
+                        }
+                    }
+                }
+                Ok(())
+            })?;
             if let Some(title) = d.flow.label()
                 && section.title != title
             {
