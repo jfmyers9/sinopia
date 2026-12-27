@@ -9,17 +9,16 @@ cargo run --locked -p sinopia --example simulator -- --device x4-daily
 ```
 
 On first launch tap **Library** on Home, then *The Tide Clock*. Turn
-with a swipe, a tap on either side, or the arrow keys. Tap the center
-of the page and choose **Home** to see the current book, reading time
-and page turns. Tap the jacket or **Continue reading** to resume.
+with a swipe, a tap on either side, or the arrow keys. Press **Home** to see the current book, reading time and page turns.
+Tap the totals to explore **Week**, **Month** and **Books**.
+Tap the jacket or **Continue reading** to resume.
 
-To try **Contents**, tap the page center, choose **Contents** at the
-top and tap *The Green Buoy*. Close and reopen the simulator to check the
-passage. From a page, **Enter → ↑ → Enter** opens Contents with the
+To try **Contents**, tap the page center, choose **Contents** and tap *The Green Buoy*. Close and reopen the simulator to check the
+passage. From a page, **Enter → Enter** opens Contents with the
 current chapter highlighted. Choose with **↑ / ↓** and **Enter**, or
 press **Esc** to stay put.
 
-In **Library**, tap a row to read. Tap **…** or long-press a book for **Book actions**.
+In **Library**, tap a row to read. Tap **…** or long-press a book for **Book details**.
 Choose **Back** to keep the same row highlighted. Use **Previous** and
 **Next** to change pages. The center label shows the current page and
 total. Each file takes one slot, even when copies share a reading position.
@@ -30,11 +29,11 @@ Use the top-right layout button for **Cover list** (the default, five books),
 Choose a layout and file order, then press **P** twice to sleep and wake.
 Reopen Library to check the same settings. Filters reset to All books.
 In a book, tap the page center → **Bookmarks → Highlight text**. Tap two
-words, then **Save highlight**. Turn a page and return via **Bookmarks →
-Saved passages**. In **Book page**, tap the footer for chapter shortcuts.
+words, adjust **Start** or **End**, then choose **Save**. Turn a page and
+return via **Bookmarks** and the **Highlights** filter. In **Book page**, tap the footer for chapter shortcuts.
 Try **Quiet page** in **Reading defaults** or **Text & layout** to hide
 the footer while keeping the same lines on the page. To reverse the
-left and right edge taps, use **Home → Settings → Tap zones**.
+left and right edge taps, use **Home → Settings → Device & USB → Tap zones**.
 
 Try **Home → Settings → Reading defaults → Advanced layout**. Change
 paragraph spacing or an individual margin and apply. Open **Text & layout** in the book for an override, then
@@ -42,7 +41,7 @@ paragraph spacing or an individual margin and apply. Open **Text & layout** in t
 standalone TTF in the virtual card’s `Sinopia/Fonts/` and restart the simulator.
 
 Choose **Home → Settings → Frontlight** or open the same control
-in the reading menu. Try 50% brightness, change Warmth and choose **Close**. Click
+in the reading menu. Try 50% brightness, change Warmth and choose **Done**. Click
 **Power** once to sleep and again to wake. The simulator creates a fresh reader and
 reopens the saved passage. It stores light settings, but cannot model
 physical light output, battery use or panel timing.

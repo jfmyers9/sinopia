@@ -360,14 +360,16 @@ also offer [Catalog](x4-networking.md#download-books-from-bookorbit)
 on Home. The current book’s jacket uses its declared PNG or JPEG cover when
 it fits the [memory limits](../../docs/architecture.md#x4-pro-application).
 Other books use a monochrome illustration. Tap the reading totals for
-this book’s activity and the current session. Tap **Back** to return.
+**Week**, **Month** and **Books**. Choose a day or title for details.
+Dated views use up to 64 days of UTC activity. If the clock is unavailable,
+**Books** still shows the saved per-book totals. Tap **Back** to return.
 Tap the jacket or **Continue reading**
 to go back. On startup, an available saved book reopens directly.
 
 **Library views.** Use the top-right layout button or **Settings → Library**
 to choose **Cover list** (default, five books), **Cover grid** (four) or
 **Compact list** (eight). Below the title, choose a collection or file
-order. Tap **…**, hold a book or hold both page keys to change its marks.
+order. Tap **…**, hold a book or hold both page keys to open **Book details**. From there you can mark a favourite, change finished status, open saved passages or inspect the file.
 Choose **All books** to leave **Favourites** or **Finished**. The reader
 remembers the layout and file order across sleep. A new Library
 opens on All books so a previous filter cannot hide new additions.
@@ -380,20 +382,20 @@ per page. A missing or oversized image gets a fallback.
 
 **While reading**, tap the left or right third to turn or swipe horizontally.
 **Home → Settings → Device & USB → Tap zones** can reverse the sides or make
-both advance. On hosts without USB transfer, **Tap zones** is in Settings.
-Swipes and page buttons keep their usual directions.
-Tap the center for the [reading menu](src/x4/menu.rs). Choose Contents,
-Home, Library, Text & layout, Reading tools, Frontlight, Sleep or Resume.
-The × closes the menu. On the page, top center opens tools and
-lower center opens Library. The separate pad below the page goes Home.
+both advance. **Page buttons** reverses the short presses independently.
+Tap the center for the [chapter panel](src/x4/menu.rs). Tap an arrow to
+jump a chapter, **Text** to adjust this book or **Frontlight** to change
+brightness and warmth. **Sync** appears on connected builds. Tap the
+visible page above the panel or choose **Resume** to return. The Home
+pad below the screen goes straight to Home.
 [Try the same controls on your desktop](../../docs/simulator.md#try-the-x4-pro-daily-firmware-controls).
 
-**Bookmarks.** Tap page center → **Bookmarks → Add bookmark** to keep
-the current passage. For a highlight, choose **Highlight text**, tap
-the first and last words on this page, then **Save highlight**. With
-buttons, move by word and hold Next to select each endpoint. Open
-**Saved passages** to jump back or remove an entry. The 32 slots per
-book are shared by bookmarks and highlights. They stay on this card.
+**Saved passages.** Tap page center → **Bookmarks**. Choose **Bookmark
+page** or **Highlight text**. Tap the first and last words on the page.
+Use the arrows beside **Start** and **End** to move either boundary by a
+word, then choose **Save**. With the side buttons, move by word and hold
+Next to select each endpoint. Filter the list by type and open an entry
+to jump or remove it. The two types share 32 local slots per book.
 
 **Reading footer.** Tap the footer for book progress, chapter shortcuts
 and Contents. The left number counts pages in this chapter at the
@@ -404,19 +406,19 @@ determine the saved passage or sync position. The battery appears on the
 right when the gauge is available. It updates on startup, when you open
 light settings and every eight turns.
 
-**Chapter navigation.** Tap **Contents** at the top of the menu, then
-choose a chapter. With buttons, hold Next to open the menu, press Previous
-once from Library and hold Next. Move with the side keys and hold Next to
+**Chapter navigation.** Choose **Contents** for a chapter list. When
+the EPUB provides nested navigation, expand a part to see its chapters.
+With buttons, hold Next twice from the page, then move with the side keys and hold Next to
 jump. Hold Previous to return without moving. Choosing the current chapter
 reopens its first page. A chapter jump saves the new passage after the
 display accepts it and leaves the page-turn count alone.
 
 **Reading defaults.** Choose **Home → Settings → Reading defaults** for
 the page mode, font, size, margins, line gap and left or justified alignment.
+The sample changes as you edit. Choose **Preview** for a full page.
 **Book page** shows the footer by default. **Quiet page** hides it and
 extends your usual tap zones to the bottom edge. Both modes keep the
-same line breaks and reserve room for the highlight controls. For reading
-progress in Quiet page, open **Bookmarks → Reading progress** from the menu.
+same line breaks and reserve room for the highlight controls. In Quiet page, tap the center to see the current chapter and percentage.
 **Advanced layout** sets each edge separately, paragraph spacing, first-line
 indent, heavier strokes and optional hyphenation. Automatic word breaks use a conservative
 rule for lowercase ASCII words and can miss language-specific breaks.
@@ -425,11 +427,11 @@ the passage. **Use reading defaults** clears the override, including
 an older per-book size. Press both page keys to switch rows, use either
 key to adjust, hold Next to apply or hold Previous to cancel.
 
-**Install fonts.** From round 37, choose **Home → Settings → Reading
-defaults → Install via USB** and run [`sinopia install-font`](../../docs/usb.md)
-on a Mac or Linux computer. Choose **Sleep to load font**, wake with Power
-and select the new face in Reading defaults. USB has been tested on a
-virtual serial port. Physical transfer is pending.
+**Install fonts.** Choose **Home → Settings → Device & USB → USB transfer
+→ Start transfer** and run [`sinopia install-font`](../../docs/usb.md) on
+a Mac or Linux computer. Inspect the preview and choose **Use as default**
+or **Done**. Revisit any face under **Installed fonts**. The transfer has
+passed a virtual serial test. Physical transfer remains pending.
 
 You can also turn off the reader and copy standalone TrueType files
 you have permission to use into `/Sinopia/Fonts/` on the card. Reinsert
@@ -440,17 +442,19 @@ each, 2 MiB total). A missing font falls back to the built-in serif.
 Font files stay on the card. No custom fonts ship in the app.
 
 Hold a word in the book to [look it up](../../docs/dictionaries.md)
-without leaving the page. **Home → Settings → Dictionaries** shows the
+without leaving the page. Choose **Full entry** to read more or **Change word** to adjust the selection. **Home → Settings → Dictionaries** shows the
 installed count and lets you turn long-press lookup on or off.
 
 **Frontlight and battery.** The frontlight illuminates the page in dim
 rooms. Choose **Home → Settings → Frontlight** or open the same
 control in the reading menu. Tap halfway along Brightness for 50%. Warmth shifts the light from
-cool white to amber. Close, Home and sleep save changes. Battery appears
+cool white to amber. **Done**, Home and sleep save changes. Battery appears
 only after a valid gauge reading. The frontlight starts off.
 
 **Sleep.** Use Power or choose Sleep. Inactivity also requests sleep
-after 15 minutes. Wait for the Sleeping refresh to finish, then press
+after 15 minutes by default. **Device & USB** offers 5, 15 or 30 minutes
+and **Never**. It also sets full refresh to every page, every six pages
+or every twelve pages on supported panels. Wait for the Sleeping refresh to finish, then press
 top-right Power with both page keys released. The reader reopens the
 saved passage. A save warning keeps it awake. To check battery operation,
 repeat the sequence with USB disconnected throughout. Reconnecting USB

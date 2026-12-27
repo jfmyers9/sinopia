@@ -1,5 +1,9 @@
 # Feature parity by platform
 
+**[X4 reader and device controls](roadmap.md#x4-pro-interface-pass)** are
+included in the [pending device checklist](x4-batch.md). The installed
+round 36 build predates these screens.
+
 **[X4 interface pass](roadmap.md#x4-pro-interface-pass) ready for the
 [combined device trial](x4-batch.md).** Current book Home, three Library
 layouts, Book page and Quiet page, the Settings list and the OPDS catalog
@@ -100,6 +104,22 @@ release to look it up with an installed dictionary.
 ## X4 Pro evidence
 
 ### X4 interface validation
+
+The second interface pass uses the daily firmware state machine in the
+[simulator replay](../tests/conformance/x4_daily.py). Virtual cards cover
+chapter jumps, grouped contents, layout preview and reset, light settings,
+passage filters, dictionary expansion, book actions and UTC activity.
+Week and Month need a usable clock. Older per-book totals remain undated.
+
+[Settings checks](../platforms/esp32/tests/x4_global.rs) use synthetic
+networks and logins. Firmware fixtures exercise approval, comparison,
+explicit confirmation, cancellation and read-back. A [virtual serial
+test](../platforms/desktop/tests/usb_font.rs) applies a new font immediately
+and verifies the saved passage and face after restart. No physical USB,
+live login or connected sync was exercised in this pass.
+
+**Earlier interface pass**
+
 
 - The [daily simulator](../tests/conformance/x4_daily.py) passed all 15
   scenarios including the native window check. A sorted grid restored
@@ -762,8 +782,8 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | --- | --- | --- | --- | --- | --- |
 | Start offline with a local book | [Save reader offline](../platforms/web/README.md#start-the-reader-offline) and save the book | Yes | Yes | Yes | Yes |
 | Read an EPUB and reopen at the saved passage | Yes | Yes | Yes | Yes | Yes |
-| Tap or swipe to turn, tap center for typography | Yes | Yes | Yes | Yes | Center → Text & layout on daily firmware |
-| Jump to an EPUB chapter | Chapter selector | T | No | No | Contents in daily firmware and `x4-daily` |
+| Tap or swipe to turn, tap center for typography | Yes | Yes | Yes | Yes | Center → Text on daily firmware |
+| Jump to an EPUB chapter | Chapter selector | T | No | No | Chapter panel and nested Contents in daily firmware and `x4-daily` |
 | Hold a rendered word for lookup | Yes | Yes | Yes | Yes | Yes |
 | Tap a book to open it | Yes | Folder view | Yes | Yes | Yes |
 | Return from the shelf to the same book | Resume in memory | Reopen from disk | Reopen from disk | Resume in memory | Resume in memory |
@@ -771,12 +791,12 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | [Library](roadmap.md#parity-after-round-eight) · favourite and finished marks | Yes | Yes | Yes | Yes | Yes |
 | Find books | Search and filters | Search and filters | Next matching mark | Next matching mark | Next matching mark in `x4-pro`. Browse by page in the daily reader. |
 | [Statistics](roadmap.md#parity-after-round-nine) · book, session and all books | Yes | Yes | Yes | Yes | SD |
-| Seven-day history | Yes | Yes | No | No | No |
+| Seven-day history | Yes | Yes | No | No | Week and Month in daily firmware with a valid clock |
 | [BookOrbit setup](bookorbit.md) | Same-origin HTTPS for sync | File menu | In app | In app | In app |
 | BookOrbit text entry | Browser fields | In app | On-screen keyboard | On-screen keyboard | On-screen keyboard |
 | [BookOrbit OPDS](bookorbit.md) · browse and import | Same-origin Web library | O in library | BookOrbit | BookOrbit | Simulator and connected firmware from round 32 |
 | Search advertised OPDS feeds | No | In app | BookOrbit | BookOrbit | Simulator only |
-| [BookOrbit KOReader progress](sync.md) · compare | Reading settings → KOReader Sync | K | BookOrbit | BookOrbit | BookOrbit in simulator, KOReader Sync in experimental firmware |
+| [BookOrbit KOReader progress](sync.md) · compare | Reading settings → KOReader Sync | K | BookOrbit | BookOrbit | BookOrbit in simulator, manual percentage comparison on daily firmware |
 | Exact restore, local undo and push | In app | In app | In app | In app | In app |
 | Approximate local jump after confirmation | Yes | In app | Yes | Yes | Yes |
 | Optional sync for a reading session | [Opt in per tab, explicit Finish](../platforms/web/README.md#optional-automatic-sync) | [K → Automatic sync](sync.md#sync-in-the-desktop-app) or `sync --read` | Read with sync | Read with sync | Read with sync |
@@ -784,14 +804,14 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | [Tailscale](tailscale.md) · private shelf | Hosted shelf | OPDS client | Host copies EPUB | Host copies EPUB | SD import or optional Tailscale in the full app |
 | [Typography](roadmap.md#parity-after-round-seven) · face, size, margin and spacing | Yes | Yes | Yes | Yes | All four in daily firmware, host tested |
 | User-installed fonts | No | Yes | No | No | Daily firmware and daily simulator · up to four user TTFs in `/Sinopia/Fonts` |
-| [USB font installation](usb.md) | No | macOS/Linux sender | No | No | Reading defaults → Install via USB · virtual serial verified, physical trial pending |
+| [USB font installation](usb.md) | No | macOS/Linux sender | No | No | Device & USB → USB transfer · virtual serial verified, physical trial pending |
 | Reading defaults and per-book reset | Aa → book override | L → This book or Use reading defaults | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
 | Justified paragraphs | Aa | L → Alignment or `--justify` | — | — | Optional in daily firmware |
 | Four margins, paragraph gap, indent, heavier text and automatic hyphens | Advanced layout | L → Advanced Typography or CLI | — | — | Advanced layout, defaults and overrides |
 | X4 cover grid, filename order and mark collections | — | — | — | — | Library heading, grid and order survive wake, collection resets on fresh open |
 | Find in book and jump history | — | / to find, [ and ] for history | — | — | — |
 | Local bookmarks and text highlights | — | B, M and H · drag or V to select and copy | Swipe up or Down key to bookmark or visit a saved passage | — | Center → Bookmarks, 32 entries per book |
-| Footer chapter shortcuts and configurable page tap zones | — | — | — | — | Tap footer or open Settings → Tap zones |
+| Footer chapter shortcuts and configurable page tap zones | — | — | — | — | Tap footer or open Settings → Device & USB → Tap zones |
 | [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |
 
 ## What the checks establish

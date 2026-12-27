@@ -10,7 +10,7 @@ has passed a virtual serial test and awaits a physical trial.
 1. Build the desktop command from the repository root before opening the
    transfer screen. Run `cargo build --locked -p sinopia --bin sinopia`.
 2. Close any serial monitor, connect the reader to a trusted computer and
-   choose **Home → Settings → Device & USB → Install font via USB**.
+   choose **Home → Settings → Device & USB → USB transfer → Start transfer**.
    **Reading defaults → Install via USB** also works from round 37.
 3. When **Waiting for font** appears, run the following within two minutes.
    Use the actual path to a standalone TrueType font you have permission to use.
@@ -19,10 +19,11 @@ has passed a virtual serial test and awaits a physical trial.
    target/debug/sinopia install-font ~/Downloads/Literata-Regular.ttf
    ```
 
-4. Wait for **Font installed**. To add another face, tap **Back**, choose
-   **Install via USB** again and run the command with the next file.
-5. Choose **Sleep to load font**, wait for **Sleeping** and wake with Power.
-   In **Reading defaults**, use the font arrows and tap **Apply**.
+4. Wait for **Font installed** and check the sample. Choose **Use as default**
+   or **Done**. You can also preview the face later under **Installed fonts**.
+   If only **Sleep to load font** appears, sleep and wake with Power before
+   choosing the font in **Reading defaults**.
+5. To add another face, start a new transfer and run the command again.
    A book with its own override keeps it until you choose **Text & layout
    → Use reading defaults** in that book.
 
@@ -30,7 +31,7 @@ The command looks for a single `/dev/cu.usbmodem*` or `/dev/ttyACM*`.
 If several ports match, append `--port /dev/cu.usbmodem101` or
 `--port /dev/ttyACM0` using the reader's actual port. Stop other tools
 first. The port lock is advisory. The command shows transfer progress on
-an interactive terminal so the e-ink screen can stay still.
+an interactive terminal. The reader redraws at the start, halfway point and result.
 
 ## Limits and interruptions
 

@@ -1,13 +1,10 @@
 # Connected reading on the X4 Pro
 
-Round 36 brings both services and the network controls to **Home → Settings**.
-Use the [full X4 Pro app](README.md#physical-x4-pro) for offline reading,
-direct HTTPS and optional Tailscale. The installed rounds 31–35 firmware
-still has the older combined setup form and an extra **Check progress** step.
-
-On round 36, tap **page center → KOReader Sync** in a book to compare with
-your saved server. A comparison leaves both saves alone. Opening and
-closing books stays offline.
+The [full X4 Pro app](README.md#physical-x4-pro) keeps Wi-Fi, Tailscale,
+OPDS and KOReader Sync in **Home → Settings**. Tap page center → **Sync**
+to compare the open book. Opening and closing a book stays offline.
+The steps below describe the latest build. Round 36 on the test device
+still uses the older setup screens.
 
 ## Download books from BookOrbit
 
@@ -44,30 +41,29 @@ deadline before reaching the size limit.
 
 ## First setup
 
-1. Open **Home → Settings → Wi-Fi → Add network**. Tap the network field
-   to scan or choose **Enter manually**. Enter the password and tap **Save**.
+1. Open **Home → Settings → Wi-Fi**. Scan for nearby networks or choose **Add network** for manual entry. Enter the password and tap **Save**.
    **Test Wi-Fi** is optional. [Anyone with the card can recover saved passwords.](#what-the-reader-remembers)
 2. For a private server, open **Settings → Tailscale** and turn it on.
-   Leave it off for ordinary HTTPS.
+   Choose **Sign in to Tailscale** to approve this reader separately. Leave Tailscale off for ordinary HTTPS.
 3. In **Settings → KOReader Sync**, choose **BookOrbit** or **KOSync**,
    enter the server name, username and password, then tap **Save**.
    The keyboard supplies `https://`. Include any custom port and omit
    paths such as `/api/v1/koreader`.
-4. For downloads, open **Settings → OPDS books** and save your separate
-   catalog login. Either service can be configured first, even on an empty card.
+4. For downloads, open **Settings → OPDS catalog**. Choose **Public** for anonymous
+   access or **Sign in** for a separate catalog login.
+5. **Test connection** checks the catalog feed or the sync login without
+   opening a book, saving the draft or sending progress.
 
 If an action needs an account, enter it there and choose whether to remember
 its password. If no saved network is visible, select or add one to continue.
 On the first private request, approve only the expected **sinopia-x4** on
-your own tailnet. Keep the approval link private.
+your own tailnet. Scan the QR code or open the link on a trusted phone. Keep both private.
 
 ## Which connection should I use?
 
-Direct HTTPS is the initial choice. Enabling Tailscale makes it the
-default for new accounts. Use **Connection** in a service's settings
-to choose direct access for a public service alongside a private one.
-Existing service choices stay in place. Typing a name never switches
-routes. The reader checks that the name works with the chosen route.
+Direct HTTPS is the initial choice. Tailscale is one switch for both
+services. A name incompatible with the selected route stops the request
+and prompts you to change settings. No fallback occurs.
 
 | Server name | Connection |
 | --- | --- |
@@ -75,31 +71,31 @@ routes. The reader checks that the name works with the chosen route.
 | A machine name such as `reader` or its MagicDNS name `reader.example.ts.net` | **Tailscale** uses the reader’s own authorized connection. A failed private request stops here. |
 
 Turning Tailscale off pauses private services and retains the reader's
-authorization. Existing private accounts from earlier firmware keep
-their route on upgrade. Neither route starts a background connection.
+authorization. Older saved private accounts initially enable the shared switch unless you have explicitly turned it off. Neither route starts a background connection.
 
 ## Choose which passage to keep
 
-Both excerpts come from your local EPUB. The heading tells you which
-position is ahead. Tap the button under the passage you want.
+Compare the **Reader** and **Server** percentages. If rounding gives the
+same number, check the chapter labels. Only an exact passage match allows
+a transfer. Percentages are estimates.
 
 | Choice | What happens |
 | --- | --- |
-| **Use server position** | Confirm **Replace reader position** to move this reader. The server stays unchanged. |
-| **Use reader position** | Confirm **Replace server position** to update other readers’ starting point. If the server has no save, choose **Save to server**. |
-| **Cancel** | Return to your book with both positions unchanged. |
+| **Use server** | Confirm **Update reader** to move this reader to the server position. |
+| **Use reader** | Confirm **Update server** to replace the remote save. If no save exists, choose **Save to server**. |
+| **Cancel** | Return to the book without replacing either save. |
 
 The confirmation tells you if a save will move backward. It starts on
 **Cancel**. There is no remote undo. Use touch or move with the page
 keys, hold Next to select and hold Previous to leave.
 
-**Already in sync** means the passages match. An unmapped position cannot
+**In sync** means the passages match. An unmapped position cannot
 be applied from a percentage alone. Before either transfer the reader
 reopens the EPUB and checks the server again. A changed position requires
 a fresh comparison. The reader displays a restored page before saving it.
 
-**Position saved** means the server confirmed the update on read-back.
-**Save not confirmed** means the server may have changed. Check progress
+**Server updated** means the server confirmed the update on read-back.
+**Send uncertain** means the server may have changed. Check progress
 again before deciding whether to send. Cancellation cannot recall a
 write that reached the server. BookOrbit records the time of the update.
 Standard KOSync assigns its own timestamp.
@@ -129,7 +125,7 @@ the identity in place. **Remember** controls only the SD card settings.
 
 ## What the reader remembers
 
-**Save** in Settings stores credentials under `/Sinopia`. Wi-Fi uses
+**Save** in Settings stores the setup under `/Sinopia`. Turn **Remember password** off to omit the service password. Wi-Fi uses
 `x4wifi.txt`, sync uses `x4sync.txt`, and OPDS uses `x4opds.txt`.
 Older opted-in networks migrate to the shared list. With multiple
 networks saved, each request scans for a visible match. The most recently
@@ -144,7 +140,7 @@ under your control and check the displayed destination before connecting.
 Sinopia never imports CrossPoint credentials or saves Tailscale keys or
 approval links here.
 
-Use **Forget account** in the corresponding service settings to remove
+Use **Remove…** in the corresponding service settings to remove
 that login. Other accounts and Wi-Fi stay available. Changing the server,
 username or server type clears the password in the draft. Tap **Save**
 to commit changes. Forgetting a network removes it from the active list.

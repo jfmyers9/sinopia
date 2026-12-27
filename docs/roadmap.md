@@ -46,9 +46,10 @@ The entire flow works offline with directional controls, select and back.
 
 **MVP · Manual sync.** Open, read, save and close a book from the shelf
 without starting Wi-Fi, even after BookOrbit setup. When the reader
-requests [KOReader sync](bookorbit.md#manual-sync), compare the saved
-passages and let them choose which position to keep. A failed connection
-must leave the local book and save usable.
+requests [KOReader sync](bookorbit.md#manual-sync), show the reader and
+server percentages. Verify the exact passage before offering a choice
+and confirm before replacing either save. A failed connection must leave
+the local book and save usable.
 
 **Later · Automatic sync on ordinary opens and closes.** Consider Desktop,
 Web and Kindle independently. On X4 Pro, first measure connection time,
@@ -58,6 +59,23 @@ and cannot establish those costs. Its optional **Read with sync** mode
 remains available for individual sessions.
 
 ## X4 Pro interface pass
+
+The second pass started at `e52eb30`. Keep physical validation in the
+[combined trial](x4-batch.md). The [parity tracker](parity.md#x4-interface-validation)
+separates host checks from physical results.
+
+- **Reading** · Chapter panel, flat or grouped Contents, quick in-book
+  controls, global sample text, full preview and two frontlight sliders.
+- **Library and activity** · Book details, filtered saved passages, inline
+  highlight editing, compact definitions and full entries. Reading stats
+  opens on Week, with Month and Books alongside.
+- **Connected reading** · Reader and server percentages with separate
+  confirmation, one Tailscale switch, standalone enrollment, separate
+  login tests and optional anonymous OPDS access. Sync remains manual.
+- **Device & USB** · Persistent sleep, refresh, page-key and tap choices,
+  microSD capacity, explicit font transfer, live preview and default selection.
+
+### First interface pass
 
 Starting from `302bc22`, three workstreams and integration updated the
 daily reader. The [combined trial](x4-batch.md) includes these changes.
