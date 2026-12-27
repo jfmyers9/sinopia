@@ -64,7 +64,7 @@ const TEST_WIFI: Input = tap(184, 710);
 const SAVE: Input = tap(364, 708);
 const STANDARD: Input = tap(350, 415);
 const REMEMBER: Input = tap(70, 498);
-const SYNC: [Input; 2] = [tap(240, 400), tap(360, 720)];
+const SYNC: [Input; 2] = [tap(240, 400), tap(240, 595)];
 
 fn enter(reader: &mut Reader<'_>, panel: &mut Panel, board: &mut Board, index: u16, text: &str) {
     let mut press = |input| assert!(!reader.step(panel, input, board).unwrap());
