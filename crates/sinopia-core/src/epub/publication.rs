@@ -27,6 +27,7 @@ use core::{
 
 pub struct SpineItem {
     pub title: String,
+    part: Option<core::num::NonZeroU16>,
     resource: Resource,
     empty: Cell<bool>,
 }
@@ -60,6 +61,7 @@ pub struct Publication<'a> {
     author: String,
     cover: super::cover::Art<super::cover::Cover>,
     spine: Vec<SpineItem>,
+    parts: Vec<String>,
     id: BookId,
     pub(super) read_at: Box<PayloadRead<'a>>,
     limits: EpubLimits,
@@ -100,11 +102,16 @@ impl<'a> Publication<'a> {
             id.feed(&resource.expanded.to_le_bytes());
             id.feed(&resource.crc.to_le_bytes());
             let title = labels
+                .entries
                 .get(path.as_str())
-                .cloned()
+                .map(|entry| entry.title.clone())
                 .unwrap_or_else(|| format!("Chapter {}", i + 1));
             spine.push(SpineItem {
                 title,
+                part: labels
+                    .entries
+                    .get(path.as_str())
+                    .and_then(|entry| entry.part),
                 resource,
                 empty: Cell::new(false),
             });
@@ -118,6 +125,7 @@ impl<'a> Publication<'a> {
             author: package.author,
             cover,
             spine,
+            parts: labels.parts,
             id,
             read_at: Box::new(move |at, buf| {
                 source
@@ -142,6 +150,10 @@ impl<'a> Publication<'a> {
     }
     pub fn author(&self) -> &str {
         &self.author
+    }
+    pub(crate) fn part(&self, index: usize) -> Option<(usize, &str)> {
+        let part = usize::from(self.spine.get(index)?.part?.get()) - 1;
+        Some((part, self.parts.get(part)?.as_str()))
     }
     pub(crate) fn cover_jpeg(&self, max_bytes: usize) -> super::cover::Art<Vec<u8>> {
         self.cover
@@ -311,15 +323,28 @@ impl<'a> Publication<'a> {
     }
 }
 
-// Use the first navigation label pointing into each spine item.
+#[derive(Default, Debug, PartialEq)]
+struct Navigation<'a> {
+    entries: BTreeMap<&'a str, Label>,
+    parts: Vec<String>,
+}
+#[derive(Debug, PartialEq)]
+struct Label {
+    title: String,
+    part: Option<core::num::NonZeroU16>,
+}
+
+// Keep the first label per spine item and its outermost named list group.
+// A single streaming pass, two bounded scratch strings and at most one part
+// per recognized spine entry. Deeper lists flatten under the outer part.
 fn navigation<'a, R: ReadAt<Error: fmt::Display>>(
     path: &str,
     files: &mut Files<'_, R>,
     paths: &'a [String],
-) -> Result<BTreeMap<&'a str, String>> {
+) -> Result<Navigation<'a>> {
     // Borrow only actual spine paths. Charge a label for its temporary
     // entry and every copy that will be retained in the final spine.
-    let mut labels = BTreeMap::new();
+    let mut labels = Navigation::default();
     let mut copies = BTreeMap::new();
     for name in paths {
         *copies.entry(name.as_str()).or_insert(0usize) += 1;
@@ -327,18 +352,43 @@ fn navigation<'a, R: ReadAt<Error: fmt::Display>>(
     let mut budget = Budget(files.limits.metadata_string_bytes);
     let mut href = None;
     let mut label = String::new();
+    let mut heading = String::new();
+    let mut depth = 0usize;
+    let mut part = None;
+    let mut parent = None;
+    let mut capture = false;
     files.walk(path, |event| {
         match event {
+            Event::Open(tag) if tag.name == "li" => {
+                depth += 1;
+                if depth == 1 {
+                    heading.clear();
+                    capture = true;
+                    part = None;
+                    parent = None;
+                } else {
+                    capture = false;
+                }
+            }
+            Event::Close("li") => {
+                depth -= 1;
+                capture = false;
+            }
             Event::Open(tag) if tag.name == "a" => {
                 href = tag
                     .attr("href")
                     .and_then(|s| resolve(path, s).ok())
                     .and_then(|p| copies.get_key_value(p.as_str()))
-                    .filter(|(key, _)| !labels.contains_key(*key));
+                    .filter(|(key, _)| !labels.entries.contains_key(*key));
                 label.clear();
             }
-            Event::Text(s) if href.is_some() => {
-                label.extend(s.chars().take(160 - label.chars().count()));
+            Event::Text(s) => {
+                if capture {
+                    heading.extend(s.chars().take(160 - heading.chars().count()));
+                }
+                if href.is_some() {
+                    label.extend(s.chars().take(160 - label.chars().count()));
+                }
             }
             Event::Close("a") => {
                 if let Some((&key, &count)) = href.take()
@@ -346,7 +396,27 @@ fn navigation<'a, R: ReadAt<Error: fmt::Display>>(
                 {
                     let text = label.trim();
                     budget.charge(count.saturating_mul(text.len()))?;
-                    labels.insert(key, budget.copy(text)?);
+                    if depth == 1 {
+                        parent = Some(key);
+                    }
+                    if depth > 1 && part.is_none() && !heading.trim().is_empty() {
+                        let number =
+                            u16::try_from(labels.parts.len() + 1).map_err(|_| EpubError::Limit)?;
+                        part = core::num::NonZeroU16::new(number);
+                        labels.parts.try_reserve(1).map_err(|_| EpubError::Limit)?;
+                        labels.parts.push(budget.copy(heading.trim())?);
+                        // A linked part opener is also a readable spine item.
+                        if let Some(first) = parent.and_then(|path| labels.entries.get_mut(path)) {
+                            first.part = part;
+                        }
+                    }
+                    labels.entries.insert(
+                        key,
+                        Label {
+                            title: budget.copy(text)?,
+                            part: if depth > 1 { part } else { None },
+                        },
+                    );
                 }
             }
             _ => {}
@@ -388,8 +458,8 @@ mod tests {
         };
         let mut files = Files::new(&SAMPLE, &archive, limits).unwrap();
         let labels = navigation(nav, &mut files, &paths).unwrap();
-        assert_eq!(labels.len(), 1);
-        assert_eq!(labels[paths[0].as_str()], "The Harbour Bell");
+        assert_eq!(labels.entries.len(), 1);
+        assert_eq!(labels.entries[paths[0].as_str()].title, "The Harbour Bell");
         files.limits.metadata_string_bytes -= 1;
         assert_eq!(navigation(nav, &mut files, &paths), Err(EpubError::Limit));
     }
@@ -531,9 +601,11 @@ mod streaming_tests {
             cover: Err("absent"),
             spine: vec![SpineItem {
                 title: "Chapter 1".into(),
+                part: None,
                 resource,
                 empty: Cell::new(false),
             }],
+            parts: Vec::new(),
             id: BookId::publication(b"test", "", "", 1),
             read_at: Box::new(move |offset, out| {
                 assert!(out.len() <= BLOCK);
