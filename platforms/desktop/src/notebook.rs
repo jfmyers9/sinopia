@@ -2,6 +2,8 @@
 //! Matching uses normalized positions. The device never receives private
 //! notes, full quotations, colors or an implicit replacement for a removed row.
 mod record;
+#[cfg(any(target_os = "macos", test))]
+mod recovery;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -13,6 +15,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use recovery::{Choice, Recovery};
 pub(crate) use store::book_ids;
 
 pub const MAX_QUOTE_BYTES: usize = 65_536;
