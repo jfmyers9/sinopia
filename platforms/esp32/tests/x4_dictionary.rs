@@ -387,6 +387,7 @@ fn daily_cancel_then_turn_immediately_and_resume_the_acknowledged_page() {
     assert_eq!(hidden.turns, turns);
     let mut reference = Limits::embedded().frame(480, 800).unwrap();
     let mut overlay = DictionaryOverlay::default();
+    overlay.enable_highlights();
     let text = reader.app().session().reader();
     overlay.open(text);
     overlay.command(Command::Down, text, &reference, SERIF, |_| unreachable!());

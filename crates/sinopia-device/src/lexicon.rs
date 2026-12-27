@@ -631,6 +631,55 @@ mod tests {
     }
 
     #[test]
+    fn full_entry_switches_sparse_sources_without_losing_the_word_or_pinning_an_index() {
+        use sinopia_core::touch::Gesture::{Hold, Tap};
+        let files = Fixture::new();
+        files.install(&[("sea", b"Fourth".as_slice()); RECORDS_PER_STEP + 1]);
+        files.move_set("dictionary4");
+        files.install(&[("sea", b"First")]);
+        let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();
+        let reader = TextReader::new("Sea", FONT, &frame, TextStyle::new(24)).unwrap();
+        let anchor = reader.position();
+        let mut tools = Tools::new(Some(&files.0));
+        let send = |tools: &mut Tools, frame: &mut Frame, g| {
+            let result = tools.touch(g, &reader, frame, FONT);
+            assert_eq!(tools.draw(&reader, frame, FONT).unwrap(), tools.active());
+            result
+        };
+        assert_eq!(send(&mut tools, &mut frame, Hold(45, 45)), Change::Opened);
+        assert_eq!(send(&mut tools, &mut frame, Tap(240, 400)), Change::Redraw);
+        assert_eq!(send(&mut tools, &mut frame, Tap(350, 750)), Change::Redraw);
+        let first = frame.pixels().to_vec();
+        assert_eq!(send(&mut tools, &mut frame, Tap(220, 30)), Change::Redraw);
+        assert!(tools.lexicon.pending.is_none() && tools.lexicon.ready.is_none());
+        let Panel::Choose(picker) = tools.panel else {
+            panic!("Missing picker")
+        };
+        assert_eq!(picker.slots(), &[0, 3]);
+        assert_eq!(picker.focus(), 0);
+        assert_eq!(send(&mut tools, &mut frame, Tap(240, 448)), Change::Redraw);
+        assert_eq!(tools.panel, Panel::Loading(Load::Slot(3)));
+        assert_eq!(tools.advance(&reader), Change::None);
+        assert_eq!(tools.advance(&reader), Change::Redraw);
+        assert_eq!(tools.overlay.selected_word(&reader), Some("Sea"));
+        assert_eq!(
+            tools.lexicon.lookup("sea").unwrap().as_deref(),
+            Some("Fourth")
+        );
+        assert!(tools.draw(&reader, &mut frame, FONT).unwrap());
+        assert!(first != frame.pixels());
+        assert_eq!(send(&mut tools, &mut frame, Tap(220, 30)), Change::Redraw);
+        let Panel::Choose(picker) = tools.panel else {
+            panic!("Missing picker")
+        };
+        assert_eq!(picker.focus(), 1);
+        assert_eq!(send(&mut tools, &mut frame, Tap(240, 400)), Change::Redraw);
+        assert!(first == frame.pixels());
+        assert_eq!(reader.position(), anchor);
+        assert_eq!(tools.totals().turns, 0);
+    }
+
+    #[test]
     fn held_heading_survives_choice_and_batches_then_opens_the_chosen_definition() {
         use sinopia_core::{
             Publication,
