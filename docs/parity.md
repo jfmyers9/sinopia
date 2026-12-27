@@ -1,10 +1,18 @@
 # Feature parity by platform
 
-**X4 Pro installed · `d32f8d4`.** The owner confirmed the cover on both
+**Round 44 in progress.** [Footnotes and internal navigation](roadmap.md#round-44--footnotes-and-internal-navigation)
+start with the Desktop reference browser and shared EPUB anchors. Verify
+each adapter separately before claiming support.
+
+**X4 Pro installed · `7b23116`.** Round 43 booted, reopened the saved
+passage and passed the unplugged baseline. The owner enabled recording.
+The [week of reading](x4-batch.md) is underway. USB diagnostics export,
+touch after transfer and overnight drain still need physical evidence.
+
+**Earlier builds.** The owner confirmed the cover on both
 Home and the sleep screen. Double-tapping Home toggled the frontlight
 and restored brightness and warmth after sleep on `dcefb0a`.
-The [round 43 trial](x4-batch.md) is pending. Keep touch after USB,
-overnight battery drain and extended offline reading open.
+
 
 **[Round 42](roadmap.md#round-42--x4-library-paging-and-preferences) passed [virtual card and build checks](#round-42-validation).** The X4 Library keeps one slot per file, displays page totals and restores list or covers and sort order after sleep.
 
@@ -27,7 +35,7 @@ The physical reader verified the two bundled faces and restoring reading default
 The [batch plan](roadmap.md#rounds-3235--x4-pro-batch-before-the-next-device-trial)
 and [test evidence](#x4-pro-evidence) distinguish host checks from physical results.
 
-Installed X4 Pro build from `d32f8d4` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
+Installed X4 Pro build from `7b23116` · `x4-tailnet` · [Try daily controls](simulator.md#try-the-x4-pro-daily-firmware-controls) · [Try shelf navigation](simulator.md#try-shelf-navigation) · [Try sync](sync.md) · [Roadmap](roadmap.md)
 
 **New in rounds 32–35.** On a connected build, **Home → Browse OPDS books**
 opens a [BookOrbit catalog](../platforms/esp32/x4-networking.md#download-books-from-bookorbit).

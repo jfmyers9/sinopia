@@ -8,6 +8,7 @@ license.workspace = true
 
 [features]
 default = []
+references = ["sinopia-core/references"]
 opds = ["dep:xmlparser"]
 sync = ["sinopia-core/sync"]
 

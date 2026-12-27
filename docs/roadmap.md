@@ -9,6 +9,23 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round 44 · Footnotes and internal navigation
+
+Starting from local main `7b23116`. Open a note without losing the reading
+passage. Follow an internal link deliberately, then return. Keep the X4
+daily-driver trial on the existing firmware. Use host fixtures only.
+
+| Owner | Work and acceptance |
+| --- | --- |
+| Integration · `codex/x4-calendar-integration` | Shared EPUB extraction, bounded reading panel, manifests and Desktop reference flow. Verify markers, note boundaries, paging, dismissal and explicit jumps. |
+| Hardware · `codex/hardware` | ESP32 card readers, especially X4 touch and page keys. Test menu access, saved passage and failure paths. |
+| Web · `codex/web` | Browser and WASM, keyboard and accessible note controls. Test dismissal and navigation. |
+| Kindle · `codex/kindle` | Paperwhite filesystem and simulated controls. Verify both profiles, with no writes or turns for previews. |
+
+All adapters use the same Rust reference policy and the Northern Reach
+fixture. Keep external targets offline. Distinguish simulated, compiled and
+physical evidence in the [tracker](parity.md).
+
 ## Round 43 · X4 Pro daily-driver reliability and diagnostics
 
 Integrated from `d32f8d4`. **Home → Settings → Device & USB → Diagnostics**
