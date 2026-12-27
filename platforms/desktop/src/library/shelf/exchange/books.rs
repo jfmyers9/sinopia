@@ -1,15 +1,18 @@
-//! Review is read-only. Apply publishes exactly the reviewed additions,
-//! one synced EPUB at a time. Only direct children of the two designated
-//! X4 book folders, the Kindle extension's books or the Desktop library
-//! participate. Never search the card or derive paths from EPUB metadata.
+//! Review is read-only. Publish one verified EPUB at a time to the primary
+//! Desktop folder or a designated reader folder. Match Desktop's watched
+//! roots and subfolder preference, never recurse into reader storage.
 //!
-//! Each side has a 4,096 directory entry and 512 EPUB limit. A pass uses
-//! at most 2 GiB of source reads. Hold at most one decoder, one mono frame,
-//! 512 source names and 1,024 archive identities. Check cancellation before
-//! each directory entry, source read, page and publication. An in-flight
-//! filesystem call or layout of the current page may need to finish.
+//! A pass checks at most 16,384 Desktop entries (4,096 directories and 16
+//! MiB of discovered paths), 4,096 reader entries, 512 EPUBs per side and
+//! 2 GiB of reads. Hold one decoder, one mono frame, up to 512 source paths
+//! with parent identities and 1,024 archive identities. Check cancellation
+//! at directory entries, reads, pages and publication. A filesystem call or
+//! layout of the current page may need to finish.
 mod archive;
+mod scope;
+use crate::library::sources::Sources;
 use archive::Archive;
+use scope::Scope;
 use sinopia_core::BookId;
 use std::{
     cell::Cell,
@@ -20,7 +23,6 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-const MAX_ENTRIES: usize = 4096;
 const MAX_BOOKS: usize = 512;
 
 struct Budget<'a> {
@@ -59,8 +61,9 @@ pub(super) struct Counts {
     pub rejected: usize,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Directory {
+    original: PathBuf,
     path: PathBuf,
     #[cfg(unix)]
     key: (u64, u64),
@@ -75,13 +78,14 @@ impl Directory {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         Ok(Self {
+            original: std::path::absolute(path)?,
             path: path.canonicalize()?,
             #[cfg(unix)]
             key: (meta.dev(), meta.ino()),
         })
     }
     fn check(&self) -> io::Result<()> {
-        if &Self::open(&self.path)? != self {
+        if &Self::open(&self.original)? != self {
             return Err(ErrorKind::NotFound.into());
         }
         Ok(())
@@ -100,31 +104,11 @@ fn epub(path: &Path) -> bool {
             .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
 }
 
-fn scan(dirs: &[Directory], budget: &Budget<'_>, mut visit: impl FnMut(PathBuf)) -> io::Result<()> {
-    let mut entries = MAX_ENTRIES;
-    let mut books = MAX_BOOKS;
-    for dir in dirs {
-        dir.check()?;
-        for entry in fs::read_dir(&dir.path)? {
-            budget.check()?;
-            entries = entries.checked_sub(1).ok_or(ErrorKind::FileTooLarge)?;
-            let path = entry?.path();
-            if epub(&path) {
-                books = books.checked_sub(1).ok_or(ErrorKind::FileTooLarge)?;
-                visit(path);
-                budget.check()?;
-            }
-        }
-        dir.check()?;
-    }
-    Ok(())
-}
-
-fn inventory(dirs: &[Directory], budget: &Budget<'_>) -> io::Result<Vec<Archive>> {
+fn inventory(dirs: &Scope, budget: &Budget<'_>) -> io::Result<Vec<Archive>> {
     let mut seen = Vec::new();
     seen.try_reserve_exact(MAX_BOOKS * 2)
         .map_err(io::Error::other)?;
-    scan(dirs, budget, |path| {
+    dirs.scan(budget, |_, path| {
         if let Ok(archive) = Archive::inspect(&path, false, budget, None) {
             seen.push(archive);
         }
@@ -133,6 +117,7 @@ fn inventory(dirs: &[Directory], budget: &Budget<'_>) -> io::Result<Vec<Archive>
 }
 
 struct Addition {
+    parent: Directory,
     source: PathBuf,
     title: String,
     included: bool,
@@ -154,8 +139,9 @@ impl Addition {
 
 pub(super) struct Plan {
     state: Directory,
-    from: Vec<Directory>,
-    to: Vec<Directory>,
+    from: Scope,
+    to: Scope,
+    unavailable_sources: usize,
     destination: PathBuf,
     alternate: Option<PathBuf>,
     additions: Vec<Addition>,
@@ -164,8 +150,29 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    #[cfg(test)]
     pub fn preview(
         desktop: &Path,
+        state: &Path,
+        kindle: bool,
+        import: bool,
+        selected: Option<(&Path, BookId)>,
+        cancel: &AtomicBool,
+    ) -> io::Result<Self> {
+        Self::preview_sources(
+            desktop,
+            &Sources::default(),
+            state,
+            kindle,
+            import,
+            selected,
+            cancel,
+        )
+    }
+
+    pub fn preview_sources(
+        desktop: &Path,
+        sources: &Sources,
         state: &Path,
         kindle: bool,
         import: bool,
@@ -175,7 +182,7 @@ impl Plan {
         let seed = RandomState::new();
         let budget = Budget::new(cancel, &seed);
         budget.check()?;
-        let local = Directory::open(desktop)?;
+        let (local, unavailable_sources) = Scope::desktop(desktop, sources, import, &budget)?;
         let state = Directory::open(state)?;
         let name = if kindle { "state" } else { "Sinopia" };
         if !state
@@ -209,15 +216,17 @@ impl Plan {
         if reader.iter().any(|dir| local.overlaps(&dir.path)) {
             return Err(ErrorKind::InvalidInput.into());
         }
+        let reader = Scope::reader(reader);
         let (from, to) = if import {
-            (reader, vec![local])
+            (reader, local)
         } else {
-            (vec![local], reader)
+            (local, reader)
         };
         let destination = to
+            .roots
             .first()
             .map_or_else(|| state.path.join("Books"), |dir| dir.path.clone());
-        if to.is_empty() {
+        if to.roots.is_empty() {
             alternate = Some(parent.join("Books"));
         }
         let mut seen = inventory(&to, &budget)?;
@@ -226,7 +235,7 @@ impl Plan {
             .try_reserve_exact(MAX_BOOKS)
             .map_err(io::Error::other)?;
         let mut counts = Counts::default();
-        let mut review = |path: PathBuf| {
+        let mut review = |parent: &Directory, path: PathBuf| {
             let mut title = String::new();
             let Ok(archive) = Archive::inspect(&path, true, &budget, Some(&mut title)) else {
                 counts.rejected += 1;
@@ -255,6 +264,7 @@ impl Plan {
                 );
             }
             let addition = Addition {
+                parent: parent.clone(),
                 title,
                 included: true,
                 source: path,
@@ -269,24 +279,13 @@ impl Plan {
             counts.added += 1;
         };
         if let Some((path, _)) = selected {
-            let path = std::path::absolute(path)?;
-            if import
-                || !epub(&path)
-                || path
-                    .parent()
-                    .ok_or(ErrorKind::InvalidInput)?
-                    .canonicalize()?
-                    != from[0].path
-            {
+            if import {
                 return Err(ErrorKind::InvalidInput.into());
             }
-            review(
-                from[0]
-                    .path
-                    .join(path.file_name().ok_or(ErrorKind::InvalidInput)?),
-            );
+            let (parent, file) = from.selected(path)?;
+            review(&parent, file);
         } else {
-            scan(&from, &budget, review)?;
+            from.scan(&budget, review)?;
         }
         additions
             .sort_unstable_by(|a, b| a.title.cmp(&b.title).then_with(|| a.source.cmp(&b.source)));
@@ -299,9 +298,14 @@ impl Plan {
             destination,
             alternate,
             additions,
+            unavailable_sources,
             counts,
             seed,
         })
+    }
+
+    pub fn unavailable_sources(&self) -> usize {
+        self.unavailable_sources
     }
 
     pub fn titles(&self) -> impl ExactSizeIterator<Item = (&str, bool)> {
@@ -333,34 +337,42 @@ impl Plan {
             return Ok(self.counts);
         }
         self.state.check()?;
-        for dir in &self.from {
+        for dir in &self.from.roots {
             dir.check()?;
         }
-        if self.to.is_empty() {
-            // X4's private download directory can be missing on a fresh card.
-            fs::create_dir(&self.destination)?;
-            self.to.push(Directory::open(&self.destination)?);
+        if self.to.roots.is_empty() {
+            // A fresh card may lack this folder. Another confirmed transfer
+            // can create it during review. Reopen only this exact directory
+            // and rescan it before writing, never accept an alias.
+            if let Err(e) = fs::create_dir(&self.destination)
+                && e.kind() != ErrorKind::AlreadyExists
+            {
+                return Err(e);
+            }
+            let dir = Directory::open(&self.destination)?;
+            if dir.path != self.destination {
+                return Err(ErrorKind::InvalidInput.into());
+            }
+            self.to.roots.push(dir);
         }
         // The reader can have acquired a book into a previously absent
         // folder after preview. Check there too, but never redirect a write.
         if let Some(path) = self.alternate {
             match Directory::open(&path) {
-                Ok(dir) if !self.from[0].overlaps(&dir.path) => self.to.push(dir),
+                Ok(dir) if !self.from.overlaps(&dir.path) => self.to.roots.push(dir),
                 Ok(_) => return Err(ErrorKind::InvalidInput.into()),
                 Err(e) if e.kind() == ErrorKind::NotFound => (),
                 Err(e) => return Err(e),
             }
         }
-        let dir = &self.to[0];
+        let dir = &self.to.roots[0];
         let existing = inventory(&self.to, &budget)?;
         self.counts.added = 0;
         for addition in self.additions.into_iter().filter(|a| a.included) {
             budget.check()?;
             self.state.check()?;
             dir.check()?;
-            for source in &self.from {
-                source.check()?;
-            }
+            addition.parent.check()?;
             if let Some(other) = existing.iter().find(|book| book.id == addition.archive.id) {
                 if *other == addition.archive {
                     self.counts.unchanged += 1;
@@ -377,6 +389,7 @@ impl Plan {
                 budget.check()?;
                 self.state.check()?;
                 dir.check()?;
+                addition.parent.check()?;
                 temp.reopen()?;
                 temp.persist_noclobber(target).map_err(|e| e.error)?;
                 Ok(())
