@@ -36,6 +36,7 @@ impl Saved {
 
 #[derive(Default)]
 struct Candidates {
+    known: Vec<BookId>,
     epub: Vec<BookId>,
     text: Vec<PathBuf>,
 }
@@ -78,7 +79,11 @@ impl Lookup {
         let end = (self.cursor + BATCH_SIZE).min(books.len());
         let candidates = &mut self.candidates;
         for b in &books[self.cursor..end] {
-            if catalog.recent.continue_rank(b, catalog.hint(b)).is_some() {
+            if let Some(rank) = catalog.recent.continue_rank(b, catalog.hint(b)) {
+                if let Some(id) = catalog.recent.at_rank(rank) {
+                    candidates.known.try_reserve(1).map_err(|_| MEMORY)?;
+                    candidates.known.push(id);
+                }
                 continue;
             }
             match (&b.availability, b.id) {
@@ -134,6 +139,8 @@ impl Candidates {
         }
         // Do not touch TXT contents unless a plain-text save actually exists.
         // Ignore unreadable records. Only the reader can authorize a new save.
+        let mut known = self.known;
+        known.sort_unstable();
         let mut remaining = 65_536usize;
         let mut targets = Vec::new();
         for dir in Some(root).into_iter().chain(old) {
@@ -155,6 +162,7 @@ impl Candidates {
                         .to_str()
                         .and_then(|s| s.strip_suffix(".position"))
                         .and_then(BookId::from_key)
+                    && known.binary_search(&key).is_err()
                     && let Ok(Some(pos)) = store.load(key)
                     && pos.chapter.is_none()
                 {

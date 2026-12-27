@@ -36,8 +36,10 @@ impl Recent {
             .lines()
             .filter_map(|line| {
                 let (id, hint) = line.split_once(' ')?;
-                (id.len() == 16 && id.bytes().all(|c| c.is_ascii_hexdigit()) && hint.len() <= 100)
-                    .then(|| (id.to_owned(), hint.to_owned()))
+                (BookId::from_key(id).is_some()
+                    && hint.len() <= 100
+                    && hint.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+                .then(|| (id.to_owned(), hint.to_owned()))
             })
             .take(LIMIT)
             .collect();
@@ -110,6 +112,14 @@ impl Recent {
     pub fn continue_rank(&self, book: &Book<PathBuf>, hint: Option<&str>) -> Option<usize> {
         self.rank(book, hint)
             .or_else(|| Some(LIMIT + self.older.as_ref().ok()?.rank(book.id, hint)?))
+    }
+
+    pub fn at_rank(&self, rank: usize) -> Option<BookId> {
+        if rank < LIMIT {
+            BookId::from_key(&self.entries.get(rank)?.0)
+        } else {
+            Some(self.older.as_ref().ok()?.id(rank - LIMIT))
+        }
     }
 
     pub fn opened(&mut self, id: BookId, text: Option<&Path>) -> io::Result<()> {
