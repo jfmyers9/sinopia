@@ -1,6 +1,50 @@
 //! Mirror only the last painted page. Accessibility queries must never open
 //! books, paginate another chapter, or change reading progress.
-use super::{Change, Command, Input, WindowView};
+use super::{Change, Command, Input, ReaderAction, Shortcut, WindowView};
+use sinopia_appkit::accessibility::Role;
+use winit::keyboard::{Key, NamedKey};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    Command(Command),
+    Key(NamedKey),
+    Reader(ReaderAction),
+    Choose(isize),
+    Search,
+    Dictionary,
+    Notebook,
+    Export,
+    Tap(u16, u16),
+}
+
+impl Action {
+    fn invoke(self, view: &mut dyn WindowView, frame: &Frame) -> Change {
+        match self {
+            Self::Command(cmd) => view.command(cmd, frame),
+            Self::Key(key) => view.search_key(&Key::Named(key), frame),
+            Self::Reader(key) => view.shortcut(Shortcut::Reader(key), frame),
+            Self::Dictionary => view.shortcut(Shortcut::Dictionary, frame),
+            Self::Notebook => view.shortcut(Shortcut::Notebook, frame),
+            Self::Search => view.shortcut(Shortcut::Search, frame),
+            Self::Choose(delta) => {
+                let step = if delta < 0 {
+                    Command::Up
+                } else {
+                    Command::Down
+                };
+                for _ in 0..delta.unsigned_abs() {
+                    let change = view.command(step, frame);
+                    if change != Change::Redraw {
+                        return change;
+                    }
+                }
+                view.command(Command::Select, frame)
+            }
+            Self::Tap(x, y) => view.touch(sinopia_core::touch::Gesture::Tap(x, y), frame),
+            Self::Export => Change::None, // The window owns the save panel.
+        }
+    }
+}
 use sinopia_core::{BookId, Frame, View, controls::ReaderScreen};
 use std::path::PathBuf;
 
@@ -10,6 +54,9 @@ pub(crate) struct Page {
     pub heading: String,
     pub items: Vec<String>,
     pub selected: usize,
+    pub roles: Vec<Role>,
+    pub actions: Vec<Option<Action>>,
+    pub anchor: Option<(BookId, sinopia_core::ReadingPosition)>,
     pub frames: Vec<[f64; 4]>,
     // Equal titles can represent entirely different files after a rescan.
     pub books: Vec<(PathBuf, Option<BookId>)>,
@@ -20,6 +67,81 @@ pub(crate) fn label(text: &str) -> String {
 }
 
 impl Page {
+    pub fn overlay(context: &'static str, heading: impl Into<String>) -> Self {
+        Self {
+            context,
+            heading: heading.into(),
+            selected: usize::MAX,
+            ..Default::default()
+        }
+    }
+
+    fn add(&mut self, text: String, role: Role, action: Option<Action>) {
+        self.items.push(text);
+        self.roles.push(role);
+        self.actions.push(action);
+    }
+
+    pub fn text(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        if !text.trim().is_empty() {
+            self.add(text, Role::Text, None);
+        }
+    }
+
+    pub fn button(&mut self, text: impl Into<String>, action: Action) {
+        self.add(text.into(), Role::Button, Some(action));
+    }
+
+    pub fn field(&mut self, title: &str, role: Role, action: Option<Action>, focused: bool) {
+        if focused {
+            self.selected = self.items.len();
+        }
+        self.add(title.into(), role, action);
+    }
+
+    pub fn command(&mut self, name: &str, command: Command) {
+        self.button(name, Action::Command(command));
+    }
+
+    pub fn choice(&mut self, name: impl Into<String>, index: usize, focus: usize) {
+        if index == focus {
+            self.selected = self.items.len();
+        }
+        self.button(name, Action::Choose(index as isize - focus as isize));
+    }
+
+    pub fn close(&mut self) {
+        self.command("Close", Command::Back);
+    }
+
+    pub fn adjustments(&mut self, label: String, adjustable: bool) {
+        self.heading.push_str(&format!(", {label}"));
+        self.command("Previous setting", Command::Up);
+        self.command("Next setting", Command::Down);
+        if adjustable {
+            self.command("Decrease or previous value", Command::Left);
+            self.command("Increase or next value", Command::Right);
+        }
+        self.command(if adjustable { "Apply" } else { &label }, Command::Select);
+        self.command("Cancel", Command::Back);
+    }
+
+    pub fn pages(&mut self) {
+        self.command("Previous page", Command::Left);
+        self.command("Next page", Command::Right);
+    }
+
+    pub fn export(&self, view: &dyn WindowView, frame: &Frame, value: &str) -> bool {
+        value
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| self.actions.get(i))
+            == Some(&Some(Action::Export))
+            && view.notebook_open()
+            && *self == view.accessible_page(frame)
+    }
+
     pub(crate) fn reader(screen: &ReaderScreen<'_>, frame: &Frame, source: Option<&str>) -> Self {
         let reader = screen.reader();
         let mut heading = label(reader.title().or(source).unwrap_or("Book"));
@@ -30,6 +152,7 @@ impl Page {
         heading.push_str(&format!(", page {}", reader.progress().page));
         let mut page = Self {
             context: "reader",
+            anchor: Some((reader.book_id(), screen.anchor())),
             heading,
             selected: usize::MAX,
             ..Self::default()
@@ -110,7 +233,52 @@ impl Page {
                 }
                 Change::None
             }
-            "ax-next" | "ax-previous" => {
+            "ax-open" | "ax-focus" => {
+                let Some(i) = value.parse::<usize>().ok() else {
+                    return Change::None;
+                };
+                let allowed = match self.roles.get(i) {
+                    Some(Role::Button) => action == "ax-open",
+                    Some(Role::Field { .. } | Role::Input { .. }) => action == "ax-focus",
+                    _ => false,
+                };
+                if allowed && let Some(Some(target)) = self.actions.get(i) {
+                    return target.invoke(view, frame);
+                }
+                Change::None
+            }
+            "ax-set-selection" | "ax-replace" => {
+                let Some((index, data)) = value.split_once(':') else {
+                    return Change::None;
+                };
+                let Some(Role::Field { value, .. }) = index
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|i| *i == self.selected)
+                    .and_then(|i| self.roles.get(i))
+                else {
+                    return Change::None;
+                };
+                let edit = if action == "ax-replace" {
+                    if !data.is_empty() {
+                        return view.paste_text(data, frame);
+                    }
+                    super::NoteEdit::DeleteSelection
+                } else {
+                    let Some((start, end)) = data.split_once(':').and_then(|(a, b)| {
+                        Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?))
+                    }) else {
+                        return Change::None;
+                    };
+                    if start > end || !value.is_char_boundary(start) || !value.is_char_boundary(end)
+                    {
+                        return Change::None;
+                    }
+                    super::NoteEdit::SelectRange(start, end)
+                };
+                view.shortcut(Shortcut::Reader(ReaderAction::EditNote(edit)), frame)
+            }
+            "ax-next" | "ax-previous" if matches!(self.context, "reader" | "shelf") => {
                 let next = action == "ax-next";
                 let command = if self.context == "shelf" {
                     if next { Command::Right } else { Command::Left }
@@ -151,12 +319,13 @@ impl Presentation {
                 rect[2] *= viewport.w as f64 / width as f64;
             }
         }
-        sinopia_appkit::accessibility::update_with_frames(
+        sinopia_appkit::accessibility::update(
             next.context,
             &next.heading,
             &next.items,
             next.selected,
             &frames,
+            &next.roles,
         );
         self.page = next;
         self.geometry = geometry;

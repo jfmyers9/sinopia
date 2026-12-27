@@ -419,6 +419,9 @@ impl App<'_> {
             result
         } else if mac.sheet {
             return;
+        } else if action == "ax-open" && mac.access.page.export(self.view,&self.frame,&value) {
+            mac.native.export_notebook();
+            return;
         } else if action.starts_with("ax-") {
             mac.access
                 .page

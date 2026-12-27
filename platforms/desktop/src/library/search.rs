@@ -11,6 +11,15 @@ pub struct Search {
 }
 
 impl Search {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn accessible(&self) -> sinopia_appkit::accessibility::Role {
+        let at = self.cursor.unwrap_or(self.query.len());
+        sinopia_appkit::accessibility::Role::Input {
+            value: self.query.clone(),
+            selection: at..at,
+        }
+    }
+
     pub fn query(&self) -> &str {
         &self.query
     }
