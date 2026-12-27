@@ -248,6 +248,13 @@ impl Exchange {
             Page::Delivery(plan, import) => {
                 let mut lines = books(plan.counts(), *import, false);
                 lines[0] = format!("To {}", plan.destination().display());
+                if plan.unavailable_sources() > 0 {
+                    lines[3] = format!(
+                        "{} rejected · {} offline folders skipped",
+                        plan.counts().rejected,
+                        plan.unavailable_sources()
+                    );
+                }
                 if self.titles {
                     lines[1] = format!(
                         "{} of {} selected",

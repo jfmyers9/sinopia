@@ -385,3 +385,63 @@ fn review_individual_removals_keeps_choices_private_until_confirmed() {
         );
     }
 }
+
+#[test]
+fn exchange_uses_the_visible_library_and_blocks_incomplete_receives() {
+    use crate::library::sources::Edit;
+    for kind in [Kind::X4, Kind::Kindle] {
+        let temp = LibraryDir::new();
+        let watched = tempfile::tempdir().unwrap();
+        let series = watched.path().join("Series");
+        fs::create_dir(&series).unwrap();
+        fs::write(series.join("Clock.epub"), EPUB).unwrap();
+        let card = tempfile::tempdir().unwrap();
+        let (dir, books) = match kind {
+            Kind::X4 => (card.path().join("Sinopia"), card.path().join("Books")),
+            Kind::Kindle => (card.path().join("state"), card.path().join("books")),
+        };
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(&books).unwrap();
+        let frame = Frame::new(480, 640, 480 * 640).unwrap();
+        let mut app = temp.browser();
+        app.layout_shelf(&frame, 100);
+        settle(&mut app);
+        app.catalog
+            .edit_sources(Edit::Watch(watched.path().into()))
+            .unwrap();
+        app.catalog.edit_sources(Edit::ToggleSubfolders).unwrap();
+        settle(&mut app);
+        let id = app.catalog.selected().unwrap().id.unwrap();
+        app.shortcut(Shortcut::Devices, &frame);
+        app.shelf.exchange.picking = Some(kind);
+        app.review_reader(&dir);
+        settle(&mut app);
+        for action in [Action::Books, Action::Send, Action::ApplyBooks] {
+            app.exchange_action(action);
+            settle(&mut app);
+        }
+        assert_eq!(fs::read(books.join(format!("{id}.epub"))).unwrap(), EPUB);
+        for action in [Action::Back, Action::Books, Action::Receive] {
+            app.exchange_action(action);
+            settle(&mut app);
+        }
+        let Page::Delivery(plan, true) = &app.shelf.exchange.page else {
+            panic!("missing preview")
+        };
+        assert_eq!(plan.counts().unchanged, 1);
+        assert_eq!(plan.counts().added, 0);
+        app.command(Command::Back, &frame);
+        drop(watched);
+        app.exchange_action(Action::SendAll);
+        settle(&mut app);
+        assert!(app.shelf.exchange.lines(&app.catalog, 0)[3].contains("offline"));
+        app.command(Command::Back, &frame);
+        app.exchange_action(Action::Receive);
+        settle(&mut app);
+        assert_eq!(
+            app.shelf.exchange.error,
+            Some("Reconnect watched folders to receive")
+        );
+        assert!(!temp.books().join(format!("{id}.epub")).exists());
+    }
+}

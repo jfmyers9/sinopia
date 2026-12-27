@@ -79,6 +79,7 @@ struct Folder {
     kind: Kind,
     device: Profile,
     library: PathBuf,
+    sources: crate::library::sources::Sources,
     stats: Option<PathBuf>,
     book: Option<Book>,
 }
@@ -319,8 +320,9 @@ impl Exchange {
                         None
                     };
                     let import = action == Receive;
-                    let plan = books::Plan::preview(
+                    let plan = books::Plan::preview_sources(
                         &folder.library,
+                        &folder.sources,
                         root,
                         folder.kind == Kind::Kindle,
                         import,
@@ -381,6 +383,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
         let book = self.exchange_book();
         let stats = self.statistics.directory();
         let library = self.catalog.root().to_path_buf();
+        let sources = self.catalog.sources.clone();
         let state = self.state.clone();
         self.shelf.focus = 0;
         self.shelf
@@ -394,6 +397,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                     kind,
                     device,
                     library,
+                    sources,
                     stats,
                     book,
                 };
@@ -468,6 +472,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
                     FileTooLarge => "Too many files · use a smaller folder",
                     InvalidData => "Data changed or invalid · review again",
                     Unsupported => "This transfer is unavailable",
+                    NotConnected => "Reconnect watched folders to receive",
                     NotFound | NotADirectory => "Folder missing or changed · reselect",
                     InvalidInput => "Check the reader and library folders",
                     PermissionDenied => "Check folder permissions",
