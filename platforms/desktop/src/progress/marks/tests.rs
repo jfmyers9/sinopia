@@ -4,6 +4,7 @@ use sinopia_core::{
     Frame, Publication, TextStyle, View,
     controls::{Change, Command},
 };
+use sinopia_device::annotations::Marks;
 use std::fs;
 
 fn frame(w: u16, h: u16) -> Frame {
@@ -26,29 +27,29 @@ fn point(reader: &TextReader<'_>, byte: usize) -> (u16, u16) {
 fn reversed_drag_copy_keyboard_and_cancel_do_not_move_or_write() {
     let root = tempfile::tempdir().unwrap();
     let text = "At café, déjà vu.\nTwo lines.";
-    let screen = plain(text, &frame(480, 800));
+    let mut screen = plain(text, &frame(480, 800));
     let reader = screen.reader();
     let mut marks = Annotations::new(Some(root.path()), reader.book_id());
     let initial = screen.anchor();
     let cafe = point(reader, text.find("café").unwrap());
     let deja = point(reader, text.find("déjà").unwrap());
-    assert!(marks.drag(reader, deja, cafe));
-    assert_eq!(marks.selected(reader), Some("café, déjà"));
-    assert_eq!(marks.ranges(reader)[0].0.byte_offset, 3);
-    assert!(!marks.drag(reader, deja, (0, 0)));
-    assert_eq!(marks.selected(reader), Some("café, déjà"));
-    assert!(marks.step(reader, Input::Previous, true));
-    assert_eq!(marks.selected(reader), Some("At café, déjà"));
-    assert!(marks.step(reader, Input::Next, false));
-    assert_eq!(marks.selected(reader), Some("café"));
-    assert!(marks.drag(reader, cafe, deja));
-    assert!(marks.step(reader, Input::Next, true));
-    assert!(marks.step(reader, Input::Next, true));
-    assert_eq!(marks.selected(reader), Some("café, déjà vu.\nTwo"));
+    assert!(marks.drag(screen.reader(), deja, cafe));
+    assert_eq!(marks.selected(screen.reader()), Some("café, déjà"));
+    assert_eq!(marks.ranges(screen.reader())[0].0.byte_offset, 3);
+    assert!(!marks.drag(screen.reader(), deja, (0, 0)));
+    assert_eq!(marks.selected(screen.reader()), Some("café, déjà"));
+    assert!(marks.step(&mut screen, Input::Previous, true).unwrap());
+    assert_eq!(marks.selected(screen.reader()), Some("At café, déjà"));
+    assert!(marks.step(&mut screen, Input::Next, false).unwrap());
+    assert_eq!(marks.selected(screen.reader()), Some("café"));
+    assert!(marks.drag(screen.reader(), cafe, deja));
+    assert!(marks.step(&mut screen, Input::Next, true).unwrap());
+    assert!(marks.step(&mut screen, Input::Next, true).unwrap());
+    assert_eq!(marks.selected(screen.reader()), Some("café, déjà vu.\nTwo"));
     marks.clear();
-    assert!(marks.selected(reader).is_none());
-    assert_eq!(marks.highlight(reader), Err(OFF_PAGE));
-    assert!(marks.ranges(reader).is_empty());
+    assert!(marks.selected(screen.reader()).is_none());
+    assert_eq!(marks.highlight(screen.reader()), Err(OFF_PAGE));
+    assert!(marks.ranges(screen.reader()).is_empty());
     assert_eq!(screen.anchor(), initial);
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
 }
@@ -79,27 +80,32 @@ fn anchor_and_highlights_survive_stream_reflow_restart_and_device_roundtrip() {
     let id = reader.book_id();
     let mut marks = Annotations::new(Some(root.path()), id);
     assert!(marks.error().is_none());
-    assert!(marks.begin(reader));
-    assert!(marks.step(reader, Input::Next, false));
-    assert!(marks.step(reader, Input::Next, true));
-    let quote = marks.selected(reader).unwrap().to_owned();
-    let (start, end) = marks.ranges(reader)[0];
+    assert!(marks.begin(screen.reader()));
+    assert!(marks.step(&mut screen, Input::Next, false).unwrap());
+    assert!(marks.step(&mut screen, Input::Next, true).unwrap());
+    let quote = marks.selected(screen.reader()).unwrap().to_owned();
+    let (start, end) = marks.ranges(screen.reader())[0];
     assert_eq!(start.chapter, Some(1));
-    assert!(start.byte_offset > reader.position().byte_offset);
+    assert!(start.byte_offset > screen.reader().position().byte_offset);
     assert_eq!(end - start.byte_offset, quote.len() as u64);
-    marks.highlight(reader).unwrap();
-    assert!(marks.selected(reader).is_none());
+    marks.highlight(screen.reader()).unwrap();
+    assert!(marks.selected(screen.reader()).is_none());
     assert!(screen.restore(start).unwrap());
     assert!(marks.toggle_bookmark(&screen).unwrap());
     assert!(marks.anchored(start));
     assert!(
         marks.entries()[0]
+            .mark
             .excerpt
             .starts_with(&excerpt(&quote).unwrap())
     );
-    assert_eq!(marks.entries()[1].excerpt, excerpt(&quote).unwrap());
+    assert_eq!(marks.entries()[1].mark.excerpt, excerpt(&quote).unwrap());
     assert_eq!(
-        marks.entries(),
+        marks
+            .entries()
+            .iter()
+            .map(|r| r.mark.clone())
+            .collect::<Vec<_>>(),
         Marks::load(root.path(), id).unwrap().entries()
     );
     let wide = frame(720, 720);
@@ -111,7 +117,7 @@ fn anchor_and_highlights_survive_stream_reflow_restart_and_device_roundtrip() {
 
     let mut reopened = open(&small, 0);
     let mut marks = Annotations::new(Some(root.path()), id);
-    assert!(reopened.restore(marks.entries()[0].start).unwrap());
+    assert!(reopened.restore(marks.entries()[0].mark.start).unwrap());
     assert_eq!(reopened.anchor(), start);
     assert_eq!(marks.ranges(reopened.reader()), [(start, end)]);
     reopened.set_highlights(marks.ranges(reopened.reader()));
@@ -151,9 +157,9 @@ fn stale_corrupt_and_unavailable_storage_leave_selection_usable() {
     ] {
         assert!(marks.error().is_some());
         assert!(marks.toggle_bookmark(&screen).is_err());
-        assert!(marks.begin(reader));
-        assert!(marks.highlight(reader).is_err());
-        assert_eq!(marks.selected(reader), Some("First"));
+        assert!(marks.begin(screen.reader()));
+        assert!(marks.highlight(screen.reader()).is_err());
+        assert_eq!(marks.selected(screen.reader()), Some("First"));
     }
     assert_eq!(fs::read(file).unwrap(), b"damaged");
 }
@@ -166,19 +172,19 @@ fn saved_excerpt_is_bounded_without_splitting_utf8_or_truncating_the_selection()
     let mut screen = plain(&text, &frame);
     let reader = screen.reader();
     let mut marks = Annotations::new(Some(root.path()), reader.book_id());
-    assert!(marks.begin(reader));
+    assert!(marks.begin(screen.reader()));
     for _ in 0..20 {
-        assert!(marks.step(reader, Input::Next, true));
+        assert!(marks.step(&mut screen, Input::Next, true).unwrap());
     }
-    let len = marks.selected(reader).unwrap().len();
+    let len = marks.selected(screen.reader()).unwrap().len();
     assert!(len > MAX_EXCERPT_BYTES);
-    marks.highlight(reader).unwrap();
-    let mark = &marks.entries()[0];
+    marks.highlight(screen.reader()).unwrap();
+    let mark = &marks.entries()[0].mark;
     assert_eq!(mark.end, Some(len as u64));
     assert!(mark.excerpt.len() <= MAX_EXCERPT_BYTES && text.starts_with(&mark.excerpt));
     assert_eq!(excerpt(&format!("{}海", "A".repeat(95))).unwrap().len(), 95);
     assert_eq!(excerpt("  foo\t bar\n\0 baz ").unwrap(), "foo bar baz");
-    assert!(marks.begin(reader));
+    assert!(marks.begin(screen.reader()));
     assert_eq!(
         screen.handle(Command::Right, &frame).unwrap(),
         Change::Turned
@@ -191,37 +197,43 @@ fn saved_excerpt_is_bounded_without_splitting_utf8_or_truncating_the_selection()
 }
 
 #[test]
-fn duplicate_and_full_book_refuse_edits_without_losing_saved_entries() {
+fn duplicate_refused_and_overflow_remains_local_without_losing_shared_entries() {
     let root = tempfile::tempdir().unwrap();
     let screen = plain("One two three", &frame(480, 800));
     let reader = screen.reader();
     let id = reader.book_id();
     let mut marks = Annotations::new(Some(root.path()), id);
-    assert!(marks.begin(reader));
-    marks.highlight(reader).unwrap();
-    assert!(marks.begin(reader));
-    assert!(marks.highlight(reader).is_err());
+    assert!(marks.begin(screen.reader()));
+    marks.highlight(screen.reader()).unwrap();
+    assert!(marks.begin(screen.reader()));
+    assert!(marks.highlight(screen.reader()).is_err());
     assert_eq!(marks.entries().len(), 1);
-    assert_eq!(marks.selected(reader), Some("One"));
+    assert_eq!(marks.selected(screen.reader()), Some("One"));
     let text = "a ".repeat(MAX_MARKS + 1);
-    let screen = plain(&text, &frame(480, 800));
+    let mut screen = plain(&text, &frame(480, 800));
     let reader = screen.reader();
     let id = reader.book_id();
     let mut marks = Annotations::new(Some(root.path()), id);
-    assert!(marks.begin(reader));
+    assert!(marks.begin(screen.reader()));
     for _ in 1..MAX_MARKS {
-        assert!(marks.step(reader, Input::Next, true));
+        assert!(marks.step(&mut screen, Input::Next, true).unwrap());
         // Exercise the same storage path with a growing range.
-        let (start, end) = marks.span(reader).unwrap();
-        marks
-            .add(start, Some(end), marks.selected(reader).unwrap())
+        let (start, end) = marks.span(screen.reader()).unwrap();
+        let row = marks
+            .row(start, Some(end), marks.selected(screen.reader()).unwrap())
             .unwrap();
+        marks.insert(row).unwrap();
     }
     marks.toggle_bookmark(&screen).unwrap();
-    assert!(marks.step(reader, Input::Next, true));
-    assert!(marks.highlight(reader).is_err());
-    assert_eq!(marks.ranges(reader).len(), MAX_MARKS);
-    assert_eq!(marks.entries().len(), MAX_MARKS);
+    assert!(marks.step(&mut screen, Input::Next, true).unwrap());
+    marks.highlight(screen.reader()).unwrap();
+    assert_eq!(marks.ranges(screen.reader()).len(), MAX_MARKS);
+    assert_eq!(marks.entries().len(), MAX_MARKS + 1);
+    assert_eq!(marks.shared_count(), MAX_MARKS);
+    assert_eq!(
+        Marks::load(root.path(), id).unwrap().entries().len(),
+        MAX_MARKS
+    );
     assert_eq!(
         marks.entries(),
         Annotations::new(Some(root.path()), id).entries()

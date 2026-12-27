@@ -876,9 +876,11 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             .unwrap_or_default()
     }
 
+    #[cfg(any(target_os = "macos", test))]
     fn notebook_open(&self) -> bool {
         self.notebook.is_some() || self.reader.as_ref().is_some_and(|v| v.notebook_open())
     }
+    #[cfg(any(target_os = "macos", test))]
     fn notebook_export(&self, file: &mut std::fs::File) -> std::io::Result<usize> {
         if let Some(view) = &self.reader {
             return view.notebook_export(file);
@@ -888,6 +890,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
             .ok_or_else(|| std::io::Error::other("Open the notebook first."))?
             .write(file)
     }
+    #[cfg(target_os = "macos")]
     fn take_notebook_export(&mut self) -> bool {
         self.notebook
             .as_mut()
@@ -947,6 +950,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Brow
         if let Some(panel) = &mut self.services {
             let effect = panel.paste_text(text);
             return self.apply_services_effect(effect, Some(frame));
+        }
+        if let Some(view) = &mut self.reader {
+            return view.paste_text(text, frame);
         }
         self.search_key(&paste_query(text), frame)
     }

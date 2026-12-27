@@ -9,9 +9,12 @@ use crate::notebook::Entry;
 use scan::{Scan, Snapshot, Volume};
 use std::{
     cell::RefCell,
+    path::{Path, PathBuf},
+};
+#[cfg(any(target_os = "macos", test))]
+use std::{
     fs::File,
     io::{self, Write},
-    path::{Path, PathBuf},
 };
 use winit::keyboard::{Key, NamedKey};
 
@@ -27,6 +30,7 @@ pub(in crate::library) struct Panel {
     pub search: Search,
     selected: usize,
     detail: usize,
+    #[cfg(target_os = "macos")]
     pub export: bool,
     error: Option<&'static str>,
     layout: RefCell<Layout>,
@@ -183,6 +187,7 @@ impl Panel {
         let book = &self.data.books[b];
         Some((book, &book.entries[i]))
     }
+    #[cfg(any(target_os = "macos", test))]
     pub fn write(&self, file: &mut File) -> io::Result<usize> {
         if self.searching() {
             return Err(io::Error::other("Wait for the notebook search to finish."));
@@ -291,6 +296,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
             Some(Hit::Item(i)) if i < panel.matches.len() => panel.reset(i),
             Some(Hit::Info(0)) => return self.notebook_command(Command::Left, frame),
             Some(Hit::Info(1)) => return self.notebook_command(Command::Right, frame),
+            #[cfg(target_os = "macos")]
             Some(Hit::Options) => panel.export = true,
             _ => (),
         }

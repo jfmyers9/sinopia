@@ -13,6 +13,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 /// Recover a complete legacy highlight. Reject invalid or clipped UTF-8
 /// endpoints. A stream may need one decoder pass to the end of this chapter.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn quotation(
     reader: &TextReader<'_>,
     start: ReadingPosition,

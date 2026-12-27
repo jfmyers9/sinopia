@@ -489,6 +489,25 @@ pub enum Departure {
 }
 
 pub trait WindowView {
+    #[cfg(any(target_os = "macos", test))]
+    fn notebook_open(&self) -> bool {
+        false
+    }
+    #[cfg(any(target_os = "macos", test))]
+    fn notebook_export(&self, _file: &mut std::fs::File) -> std::io::Result<usize> {
+        Err(std::io::Error::other("Open the notebook first."))
+    }
+    #[cfg(target_os = "macos")]
+    fn take_notebook_export(&mut self) -> bool {
+        false
+    }
+    fn notebook_jump(
+        &mut self,
+        _book: sinopia_core::BookId,
+        _position: sinopia_core::ReadingPosition,
+    ) -> bool {
+        false
+    }
     fn prepare_leave(&mut self, _why: Departure) -> bool {
         true
     }
@@ -667,6 +686,7 @@ pub enum Shortcut {
     Statistics,
     Dictionary,
     Contents,
+    Notebook,
     References,
     Opds,
     Sync,
@@ -724,6 +744,7 @@ fn shortcut(key: &Key) -> Option<Shortcut> {
         Key::Character(k) if k.eq_ignore_ascii_case("s") => Some(Shortcut::Statistics),
         Key::Character(k) if k.eq_ignore_ascii_case("d") => Some(Shortcut::Dictionary),
         Key::Character(k) if k.eq_ignore_ascii_case("t") => Some(Shortcut::Contents),
+        Key::Character(k) if k.eq_ignore_ascii_case("n") => Some(Shortcut::Notebook),
         Key::Character(k) if k.eq_ignore_ascii_case("p") => Some(Shortcut::References),
         Key::Character(k) if k.eq_ignore_ascii_case("o") => Some(Shortcut::Opds),
         Key::Character(k) if k.eq_ignore_ascii_case("k") => Some(Shortcut::Sync),
@@ -1270,6 +1291,9 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                 #[cfg(target_os = "macos")]
                 if let Some(mac) = &mut self.mac {
                     let window = &screen.window;
+                    if self.view.take_notebook_export() && self.view.notebook_open() {
+                        mac.native.export_notebook();
+                    }
                     let palette = mac.refresh(self.view, window);
                     let page = mac.page_size(
                         window.inner_size(),
@@ -1512,6 +1536,7 @@ mod tests {
             ("t", Shortcut::Contents),
             ("T", Shortcut::Contents),
             ("p", Shortcut::References),
+            ("n", Shortcut::Notebook),
             ("o", Shortcut::Opds),
             ("O", Shortcut::Opds),
             ("k", Shortcut::Sync),

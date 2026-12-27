@@ -27,6 +27,7 @@ unsafe extern "C" {
     fn sinopia_has_sample() -> bool;
     fn sinopia_choose(index: u32);
     fn sinopia_reader_folder() -> bool;
+    fn sinopia_export_notebook();
     fn sinopia_watch_folder() -> bool;
     fn sinopia_note_recent(path: *const c_char);
     fn sinopia_library_sources(recursive: bool, paths: *const *const c_char, count: usize);
@@ -74,6 +75,11 @@ impl Application {
         // SAFETY: The callback and handler live for the process lifetime.
         // Installation checks the main thread before accessing NSApplication.
         unsafe { sinopia_install(notify, network) }.then_some(Self(PhantomData))
+    }
+
+    pub fn export_notebook(&self) {
+        // SAFETY: the application token confines sheet presentation to the main thread.
+        unsafe { sinopia_export_notebook() }
     }
 
     pub fn has_sample(&self) -> bool {

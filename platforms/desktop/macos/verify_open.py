@@ -76,6 +76,18 @@ static void checkReaderControls(void) {
     sinopia_update("book-epub", idle, "Page 1", 0, 0xffffff, 0);
     control(@"add-book", YES);
     choose(control(@"references", YES), @"references", @"");
+    choose(control(@"annotate", YES), @"annotate", @"");
+    control(@"export-notebook", NO);
+    sinopia_update("shelf", idle, "", -1, 0xffffff, 0);
+    choose(control(@"notebook", YES), @"notebook", @"");
+    control(@"annotate", NO);
+    sinopia_update("notebook-edit", idle, "", -1, 0xffffff, 0);
+    control(@"paste", YES);
+    control(@"search", YES);
+    choose(control(@"export-notebook", YES), @"export-notebook", @"");
+    sinopia_update("passages", idle, "", -1, 0xffffff, 0);
+    control(@"export-notebook", YES);
+    control(@"annotate", YES);
     sinopia_update("illustration", idle, "", -1, 0xffffff, 0);
     control(@"references", NO);
     control(@"contents", NO);

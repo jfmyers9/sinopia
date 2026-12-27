@@ -28,7 +28,7 @@ impl Layout {
     }
 }
 
-fn fill(frame: &mut Frame, inset: usize, y: usize, h: usize, value: u8) {
+pub(super) fn fill(frame: &mut Frame, inset: usize, y: usize, h: usize, value: u8) {
     for line in y..(y + h).min(frame.height()) {
         for x in inset..frame.width().saturating_sub(inset) {
             frame.set_gray(x, line, value);
@@ -42,6 +42,9 @@ fn label(frame: &mut Frame, text: &str, x: usize, y: usize, size: usize, edge: u
 
 impl Tools {
     pub fn draw(&self, frame: &mut Frame, scale: u16) {
+        if let Some(draft) = &self.note {
+            return draft.draw(frame, scale, self.message);
+        }
         let Some(panel) = self.panel else { return };
         let Layout {
             unit: u,
@@ -113,7 +116,18 @@ impl Tools {
             } else {
                 format!("{} of {n}   ·   Bookmarks & highlights", index + 1)
             };
-            label(frame, &text, u, 4 * u, 5 * u / 4, edge);
+            if panel == Panel::Marks && n > 0 {
+                let status = format!(
+                    "{} / {n}   ·   {} / 32 for exchange",
+                    index + 1,
+                    self.marks.shared_count()
+                );
+                label(frame, &status, u, 4 * u, u, edge.saturating_sub(u * 5));
+                #[cfg(target_os = "macos")]
+                label(frame, "Export…", edge.saturating_sub(4 * u), 4 * u, u, edge);
+            } else {
+                label(frame, &text, u, 4 * u, 5 * u / 4, edge);
+            }
             if n == 0 {
                 label(frame, "Press B to bookmark your place.", u, 7 * u, u, edge);
                 label(
@@ -139,7 +153,7 @@ impl Tools {
                 let hit = &self.find.hits()[i];
                 ("Match", hit.start, hit.excerpt.as_str())
             } else {
-                let mark = &self.marks.entries()[i];
+                let mark = &self.marks.entries()[i].mark;
                 (
                     if mark.end.is_some() {
                         "Highlight"
@@ -153,6 +167,11 @@ impl Tools {
             let mut title = format!("{kind} {}", i + 1);
             if let Some(chapter) = start.chapter {
                 title.push_str(&format!("   ·   Chapter {}", u64::from(chapter) + 1));
+            }
+            if !self.editing() {
+                let row = &self.marks.entries()[i];
+                let scope = if row.shared { "Exchange" } else { "Local" };
+                title.push_str(&format!("   ·   {}   ·   {scope}", row.color.label()));
             }
             if i == index {
                 fill(frame, u / 2, top, 5 * u, 224);
@@ -170,7 +189,11 @@ impl Tools {
             draw(
                 frame,
                 SERIF,
-                excerpt[len..].trim_start(),
+                if !self.editing() && !self.marks.entries()[i].note.is_empty() {
+                    &self.marks.entries()[i].note
+                } else {
+                    excerpt[len..].trim_start()
+                },
                 u,
                 top + 3 * u,
                 size,
@@ -181,9 +204,22 @@ impl Tools {
         if let Some(message) = self.message {
             label(frame, message, u, footer + u, u, edge);
         } else {
+            if panel == Panel::Marks && n > 0 {
+                let third = frame.width() / 3;
+                for (i, text) in ["Open", "N   Edit note", "Remove…"].iter().enumerate() {
+                    label(
+                        frame,
+                        text,
+                        i * third + u / 2,
+                        footer + u,
+                        u,
+                        (i + 1) * third,
+                    );
+                }
+                return;
+            }
             let (left, right) = match panel {
                 Panel::Find => ("↑ ↓   Choose match", "Enter   Open"),
-                Panel::Marks if n > 0 => ("Enter   Open", "Remove…"),
                 Panel::Marks => ("Esc   Return", ""),
                 Panel::Remove => ("Esc   Cancel", "Enter   Remove"),
             };

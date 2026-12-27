@@ -2,6 +2,7 @@
 mod illustration;
 mod journal;
 mod marks;
+mod passage;
 mod recovery;
 mod references;
 pub(crate) use recovery::DesktopStore;
@@ -313,6 +314,8 @@ pub struct ReadingView<'a, S, F> {
     overlay: DictionaryOverlay,
     toc: TocOverlay,
     navigation: references::Navigation,
+    #[cfg(any(target_os = "macos", test))]
+    source_title: Option<String>,
 }
 
 impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
@@ -348,6 +351,8 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
             overlay: DictionaryOverlay::default(),
             toc: TocOverlay::default(),
             navigation: Default::default(),
+            #[cfg(any(target_os = "macos", test))]
+            source_title: None,
         };
         // An explicit CLI start replaces the saved position before Open.
         // Only subsequent navigation uses the session's save_position effect.
@@ -358,6 +363,10 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
     }
 
     pub fn with_progress_path(mut self, path: &Path) -> Self {
+        #[cfg(any(target_os = "macos", test))]
+        {
+            self.source_title = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        }
         #[cfg(any(target_os = "macos", test))]
         self.estimate.start(path, self.screen.reader().book_id());
         if self.screen.reader().publication().is_some() {
@@ -599,7 +608,35 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         })
     }
 
+    fn notebook_jump(&mut self, book: BookId, position: ReadingPosition) -> bool {
+        if self.screen.reader().book_id() != book || !self.session.visible() || self.menu_open() {
+            return false;
+        }
+        self.go_to_passage(position, None);
+        if self.screen.anchor() != position {
+            return false;
+        }
+        self.tools.show_destination(&mut self.screen);
+        true
+    }
+    #[cfg(any(target_os = "macos", test))]
+    fn notebook_open(&self) -> bool {
+        self.tools.showing_marks() && self.recovery.prompt.is_none()
+    }
+    #[cfg(target_os = "macos")]
+    fn take_notebook_export(&mut self) -> bool {
+        self.tools.take_export()
+    }
+    #[cfg(any(target_os = "macos", test))]
+    fn notebook_export(&self, file: &mut std::fs::File) -> io::Result<usize> {
+        self.tools
+            .export(file, self.screen.reader(), self.source_title.as_deref())
+    }
     fn prepare_leave(&mut self, why: Departure) -> bool {
+        if self.tools.note_open() {
+            self.tools.message = Some("Save or cancel this note first.");
+            return false;
+        }
         self.guard_leave(why)
     }
     fn take_departure(&mut self) -> Option<Departure> {
@@ -651,6 +688,17 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         self.find_input(key, frame)
     }
 
+    fn paste_text(&mut self, text: &str, frame: &Frame) -> Change {
+        if self.tools.note_open() {
+            if text.len() > crate::notebook::MAX_NOTE_BYTES {
+                self.tools.message = Some("Paste exceeds the note limit");
+                return Change::Redraw;
+            }
+            return self.search_key(&winit::keyboard::Key::Character(text.into()), frame);
+        }
+        self.search_key(&crate::window::paste_query(text), frame)
+    }
+
     fn pending_work(&self) -> bool {
         #[cfg(any(target_os = "macos", test))]
         if self.estimate.pending() {
@@ -694,6 +742,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             return self.image_changed(change);
         }
         match key {
+            Shortcut::Notebook => self.edit_note(),
             Shortcut::Rescan if !self.menu_open() => self.retry_command(),
             Shortcut::Reader(action) => self.reader_action(action, frame),
             Shortcut::Search => self.reader_action(ReaderAction::Find, frame),
@@ -998,6 +1047,15 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             && let Some(image) = &self.navigation.image
         {
             image.paint_color(frame, output, stride, viewport);
+        } else if self.recovery.prompt.is_none() && (self.tools.open() || !self.menu_open()) {
+            self.tools.paint_color(
+                self.screen.reader(),
+                self.screen.scale_percent(),
+                frame,
+                output,
+                stride,
+                viewport,
+            );
         }
     }
 
@@ -1042,6 +1100,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
 
 #[cfg(test)]
 mod tests {
+    mod notebook_flow;
     mod reference_flow;
     use super::*;
     use sinopia_core::{Input, TextReader, TextStyle};

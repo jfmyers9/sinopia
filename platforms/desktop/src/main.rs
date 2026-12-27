@@ -5,6 +5,10 @@ mod launcher;
 #[cfg(feature = "window")]
 mod library;
 #[cfg(feature = "window")]
+mod notebook;
+#[cfg(all(feature = "window", any(target_os = "macos", test)))]
+mod notebook_export;
+#[cfg(feature = "window")]
 mod progress;
 #[cfg(all(test, feature = "window"))]
 mod reading_flow;
@@ -86,6 +90,9 @@ you apply in Aa, which saves all four settings.
 Set SINOPIA_STATISTICS_DIR for reading history, or leave it empty for memory only.
 D selects words. Set SINOPIA_DICTIONARY to an uncompressed StarDict .ifo file
 or SINOPIA_DICTIONARIES to an ordered path list of up to eight .ifo files.
+Shift+Left/Right extends a selection across pages within a chapter. N annotates
+a selection or bookmark. In Saved Passages (M), N edits the focused passage.
+From the library N opens the notebook. On macOS Shift+Cmd+E exports Markdown.
 T opens the table of contents. P lists illustrations and links in the EPUB chapter.
 Use arrows to navigate, Enter to open or Escape to close. Click a link to follow it.
 [ returns to the previous passage and ] goes forward. In an illustration, click

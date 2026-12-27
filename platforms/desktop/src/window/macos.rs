@@ -144,6 +144,16 @@ impl Mac {
             && let Some(focus) = view.welcome_focus()
         {
             ["welcome-0", "welcome-1", "welcome-2"][focus]
+        } else if view.notebook_open() {
+            if tools.title.is_some() {
+                "passages"
+            } else if view.search_focused() {
+                "notebook-edit"
+            } else {
+                "notebook"
+            }
+        } else if tools.title == Some("Edit Note") {
+            "field-edit"
         } else if tools.title.is_some() && view.search_focused() {
             "find"
         } else if library && view.library_title().is_some() && view.search_focused() {
@@ -321,6 +331,19 @@ impl App<'_> {
             result
         } else if mac.sheet {
             return;
+        } else if action == "export-notebook" && self.view.notebook_open() {
+            mac.native.export_notebook();
+            return;
+        } else if action == "save-notebook" && self.view.notebook_open() {
+            match crate::notebook_export::save(self.view, std::path::Path::new(&value)) {
+                Ok(count) => mac
+                    .native
+                    .notice(&format!("Exported {count} saved passages to {value}")),
+                Err(error) => mac
+                    .native
+                    .error(&format!("Couldn’t export notebook. {error}")),
+            }
+            Change::Redraw
         } else if action == "add-book" {
             if let Err(message) = mac.add_book(self.view, value) {
                 mac.native.error(message);
@@ -352,6 +375,7 @@ impl App<'_> {
                     .command(Command::Turn(Input::Previous), &self.frame),
                 _ => {
                     let key = match action {
+                        "notebook" | "annotate" => Shortcut::Notebook,
                         "contents" => Shortcut::Contents,
                         "references" => Shortcut::References,
                         "lookup" => Shortcut::Dictionary,

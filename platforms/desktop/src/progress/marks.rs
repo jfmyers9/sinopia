@@ -1,11 +1,10 @@
-//! The active selection stays on the displayed page. Saved highlights use
-//! chapter-local byte ranges, so ReaderScreen can redraw them after reflow.
-//! Neither selecting nor copying creates a file or moves the reading anchor.
-use sinopia_core::{
-    BookId, Input, ReadingPosition, TextReader, controls::ReaderScreen, selection::Selection,
-};
-use sinopia_device::annotations::{MAX_EXCERPT_BYTES, MAX_MARKS, Mark, Marks};
-use std::{io, ops::Range, path::Path};
+//! Desktop annotations retain the full selection privately. The compatible
+//! device record contains only a short caption and chapter-local offsets.
+use super::passage::Passage;
+use crate::notebook::{Color, Entry, Notebook};
+use sinopia_core::{BookId, Input, ReadingPosition, TextReader, controls::ReaderScreen};
+use sinopia_device::annotations::{MAX_EXCERPT_BYTES, MAX_MARKS, Mark};
+use std::{io, path::Path};
 
 const WRONG_BOOK: &str = "Reopen the book to edit its saved passages.";
 const OFF_PAGE: &str = "Select a passage on this page.";
@@ -14,15 +13,15 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 pub(super) struct Annotations {
     book: BookId,
-    saved: Result<Marks>,
-    selection: Option<(ReadingPosition, Selection)>,
+    saved: Result<Notebook>,
+    selection: Option<Passage>,
 }
 
 impl Annotations {
     pub fn new(root: Option<&Path>, book: BookId) -> Self {
         let saved = root
             .ok_or("Local storage is unavailable.")
-            .and_then(|dir| Marks::load(dir, book).map_err(|_| "Cannot read saved passages."));
+            .and_then(|dir| Notebook::load(dir, book).map_err(|_| "Cannot read saved passages."));
         Self {
             book,
             saved,
@@ -34,14 +33,14 @@ impl Annotations {
         self.saved.as_ref().err().copied()
     }
 
-    pub fn entries(&self) -> &[Mark] {
-        self.saved.as_ref().map_or(&[], Marks::entries)
+    pub fn entries(&self) -> &[Entry] {
+        self.saved.as_ref().map_or(&[], Notebook::entries)
     }
 
     fn bookmark(&self, anchor: ReadingPosition) -> Option<usize> {
         self.entries()
             .iter()
-            .position(|m| m.start == anchor && m.end.is_none())
+            .position(|m| m.mark.start == anchor && m.mark.end.is_none())
     }
 
     pub fn anchored(&self, anchor: ReadingPosition) -> bool {
@@ -57,42 +56,107 @@ impl Annotations {
         }
         let start = screen.anchor();
         if let Some(index) = self.bookmark(start) {
+            if !self.entries()[index].note.is_empty() {
+                return Err("Remove this note from Saved Passages (M).");
+            }
             self.remove(index)?;
             return Ok(false);
         }
-        let page = reader.position();
-        if start.chapter != page.chapter {
-            return Err(OFF_PAGE);
-        }
-        let offset = start
-            .byte_offset
-            .checked_sub(page.byte_offset)
-            .and_then(|v| usize::try_from(v).ok())
-            .ok_or(OFF_PAGE)?;
-        let text = reader.page_text().get(offset..).ok_or(OFF_PAGE)?;
-        self.add(start, None, text)?;
+        let row = self.draft(screen, None, false)?.1;
+        self.insert(row)?;
         Ok(true)
     }
 
-    fn add(&mut self, start: ReadingPosition, end: Option<u64>, text: &str) -> Result<()> {
-        let saved = self.saved.as_mut().map_err(|e| *e)?;
-        if saved
+    pub fn shared_count(&self) -> usize {
+        self.entries().iter().filter(|e| e.shared).count()
+    }
+
+    // The editor owns a draft so typing, cancel and failed writes are reversible.
+    pub fn draft(
+        &self,
+        screen: &ReaderScreen<'_>,
+        index: Option<usize>,
+        use_selection: bool,
+    ) -> Result<(Option<usize>, Entry)> {
+        let reader = screen.reader();
+        if reader.book_id() != self.book {
+            return Err(WRONG_BOOK);
+        }
+        self.saved.as_ref().map_err(|e| *e)?;
+        if let Some(i) = index {
+            return self
+                .entries()
+                .get(i)
+                .cloned()
+                .map(|entry| (Some(i), entry))
+                .ok_or("Select a saved passage.");
+        }
+        let (start, end, quote) = if use_selection && let Some((start, end)) = self.span(reader) {
+            (start, Some(end), self.selected(reader).ok_or(OFF_PAGE)?)
+        } else {
+            let start = screen.anchor();
+            let page = reader.position();
+            if start.chapter != page.chapter {
+                return Err(OFF_PAGE);
+            }
+            let at = start
+                .byte_offset
+                .checked_sub(page.byte_offset)
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or(OFF_PAGE)?;
+            (start, None, reader.page_text().get(at..).ok_or(OFF_PAGE)?)
+        };
+        if let Some(i) = self
             .entries()
             .iter()
-            .any(|m| m.start == start && m.end == end)
+            .position(|r| r.mark.start == start && r.mark.end == end)
         {
-            return Err("This passage is already highlighted.");
+            return Ok((Some(i), self.entries()[i].clone()));
         }
-        if saved.entries().len() == MAX_MARKS {
-            return Err("32 passages saved. Remove one to add another.");
+        Ok((None, self.row(start, end, quote)?))
+    }
+
+    fn row(&self, start: ReadingPosition, end: Option<u64>, text: &str) -> Result<Entry> {
+        let mut quote = String::new();
+        if end.is_some() {
+            quote
+                .try_reserve_exact(text.len())
+                .map_err(|_| "Not enough memory.")?;
+            quote.push_str(text);
         }
-        let excerpt = excerpt(text)?;
-        saved
-            .add(Mark {
+        Ok(Entry {
+            mark: Mark {
                 start,
                 end,
-                excerpt,
-            })
+                excerpt: excerpt(text)?,
+            },
+            quote,
+            note: String::new(),
+            color: Color::default(),
+            shared: self.shared_count() < MAX_MARKS,
+        })
+    }
+
+    pub fn save(&mut self, index: Option<usize>, row: &Entry) -> Result<()> {
+        if let Some(i) = index {
+            self.saved
+                .as_mut()
+                .map_err(|e| *e)?
+                .update(i, &row.note, row.color, row.shared)
+                .map_err(write_error)
+        } else {
+            self.insert(row.clone())
+        }
+    }
+
+    fn insert(&mut self, row: Entry) -> Result<()> {
+        if row.shared && self.shared_count() >= MAX_MARKS {
+            return Err("Exchange full. Choose Mac only.");
+        }
+        self.saved
+            .as_mut()
+            .map_err(|e| *e)?
+            .add(row)
             .map_err(write_error)
     }
 
@@ -105,53 +169,38 @@ impl Annotations {
         if reader.book_id() != self.book {
             return false;
         }
-        let Some(selection) = Selection::new(reader.page_text()) else {
+        let Some(selection) = Passage::begin(reader) else {
             return false;
         };
-        self.selection = Some((reader.position(), selection));
+        self.selection = Some(selection);
         true
     }
 
-    /// Both points use frame pixels, before window scaling. Misses leave
-    /// the most recent valid range intact as the mouse crosses line gaps.
     pub fn drag(&mut self, reader: &TextReader<'_>, from: (u16, u16), to: (u16, u16)) -> bool {
         if reader.book_id() != self.book {
             return false;
         }
-        let (Some(a), Some(b)) = (
-            reader.page_byte_at(from.0, from.1),
-            reader.page_byte_at(to.0, to.1),
-        ) else {
+        let Some(selection) = Passage::drag(reader, from, to) else {
             return false;
         };
-        let Some(selection) = Selection::between(reader.page_text(), a, b) else {
-            return false;
-        };
-        self.selection = Some((reader.position(), selection));
+        self.selection = Some(selection);
         true
     }
 
-    pub fn step(&mut self, reader: &TextReader<'_>, input: Input, extend: bool) -> bool {
-        let Some((page, selection)) = &mut self.selection else {
-            return false;
-        };
-        self.book == reader.book_id()
-            && *page == reader.position()
-            && selection.step(reader.page_text(), input, extend)
+    pub fn step(
+        &mut self,
+        screen: &mut ReaderScreen<'_>,
+        input: Input,
+        extend: bool,
+    ) -> Result<bool> {
+        self.selection
+            .as_mut()
+            .ok_or(OFF_PAGE)?
+            .step(screen, input, extend)
     }
 
-    fn selection(&self, reader: &TextReader<'_>) -> Option<Range<usize>> {
-        let (page, selection) = self.selection.as_ref()?;
-        if self.book != reader.book_id() || *page != reader.position() {
-            return None;
-        }
-        let range = selection.range();
-        reader.page_text().get(range.clone())?;
-        Some(range)
-    }
-
-    pub fn selected<'r>(&self, reader: &'r TextReader<'_>) -> Option<&'r str> {
-        reader.page_text().get(self.selection(reader)?)
+    pub fn selected(&self, reader: &TextReader<'_>) -> Option<&str> {
+        self.selection.as_ref()?.selected(reader)
     }
 
     pub fn clear(&mut self) -> bool {
@@ -159,22 +208,18 @@ impl Annotations {
     }
 
     fn span(&self, reader: &TextReader<'_>) -> Option<(ReadingPosition, u64)> {
-        let range = self.selection(reader)?;
-        let mut start = reader.position();
-        let end = start.byte_offset.checked_add(range.end as u64)?;
-        start.byte_offset = start.byte_offset.checked_add(range.start as u64)?;
-        Some((start, end))
+        self.selection.as_ref()?.span(reader)
     }
 
     pub fn highlight(&mut self, reader: &TextReader<'_>) -> Result<()> {
         let (start, end) = self.span(reader).ok_or(OFF_PAGE)?;
-        self.add(start, Some(end), self.selected(reader).ok_or(OFF_PAGE)?)?;
+        let row = self.row(start, Some(end), self.selected(reader).ok_or(OFF_PAGE)?)?;
+        self.insert(row)?;
         self.clear();
         Ok(())
     }
 
-    /// At most MAX_MARKS saved entries and one live selection. The shared
-    /// renderer does the page and chapter clipping, including after resize.
+    /// The shared renderer clips these ranges to each page after reflow.
     pub fn ranges(&self, reader: &TextReader<'_>) -> Vec<(ReadingPosition, u64)> {
         let mut ranges = Vec::new();
         if reader.book_id() != self.book
@@ -182,7 +227,8 @@ impl Annotations {
         {
             return ranges;
         }
-        for mark in self.entries() {
+        for row in self.entries() {
+            let mark = &row.mark;
             if let Some(end) = mark.end {
                 ranges.push((mark.start, end));
             }
@@ -198,6 +244,8 @@ fn write_error(error: io::Error) -> &'static str {
     match error.kind() {
         io::ErrorKind::InvalidData => "Saved passages changed. Reopen the book.",
         io::ErrorKind::PermissionDenied => "Saved passages are read-only.",
+        io::ErrorKind::AlreadyExists => "This passage is already saved.",
+        io::ErrorKind::StorageFull => "Notebook or exchange list full.",
         _ => "Cannot write saved passages.",
     }
 }

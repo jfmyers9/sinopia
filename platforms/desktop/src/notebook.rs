@@ -28,6 +28,17 @@ pub enum Color {
     Pink,
 }
 
+impl Color {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Yellow => "Yellow",
+            Self::Green => "Green",
+            Self::Blue => "Blue",
+            Self::Pink => "Pink",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub mark: Mark,

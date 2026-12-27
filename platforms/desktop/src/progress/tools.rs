@@ -1,6 +1,8 @@
 //! Per-open navigation and transient reader controls. Only committing an
 //! annotation writes its store. Explicit jumps use the normal session effects.
 mod list;
+mod note;
+mod tint;
 
 use super::{EventSink, ReadingView, marks::Annotations};
 use crate::{
@@ -121,6 +123,9 @@ impl Find {
 
 pub(super) struct Tools {
     marks: Annotations,
+    note: Option<note::Draft>,
+    #[cfg(target_os = "macos")]
+    export_requested: bool,
     panel: Option<Panel>,
     find: Find,
     mark_index: usize,
@@ -132,6 +137,9 @@ pub(super) struct Tools {
 impl Tools {
     pub fn new(root: Option<&Path>, screen: &ReaderScreen<'_>) -> Self {
         Self {
+            note: None,
+            #[cfg(target_os = "macos")]
+            export_requested: false,
             marks: Annotations::new(root, screen.reader().book_id()),
             panel: None,
             find: Find::default(),
@@ -143,14 +151,14 @@ impl Tools {
     }
 
     pub fn open(&self) -> bool {
-        self.panel.is_some()
+        self.panel.is_some() || self.note.is_some()
     }
     pub fn editing(&self) -> bool {
-        self.panel == Some(Panel::Find)
+        self.panel == Some(Panel::Find) || self.note.is_some()
     }
 
     pub fn status(&self, screen: &ReaderScreen<'_>) -> ReaderTools {
-        let selection = self.marks.selected(screen.reader()).is_some();
+        let selection = !self.open() && self.marks.selected(screen.reader()).is_some();
         let bookmarked = self.marks.anchored(screen.anchor());
         ReaderTools {
             illustration: false,
@@ -160,14 +168,18 @@ impl Tools {
             previous: self.history.target(Input::Previous).is_some(),
             next: self.history.target(Input::Next).is_some(),
             matches: !self.find.hits().is_empty(),
-            title: match self.panel {
-                Some(Panel::Find) => Some("Find in Book"),
-                Some(Panel::Marks) => Some("Bookmarks & Highlights"),
-                Some(Panel::Remove) => Some("Remove Saved Passage"),
-                None => None,
+            title: if self.note_open() {
+                Some("Edit Note")
+            } else {
+                match self.panel {
+                    Some(Panel::Find) => Some("Find in Book"),
+                    Some(Panel::Marks) => Some("Bookmarks & Highlights"),
+                    Some(Panel::Remove) => Some("Remove Saved Passage"),
+                    None => None,
+                }
             },
             notice: self.message.or(if selection {
-                Some("Text selected   ·   Esc to clear")
+                Some("N   Add note   ·   Esc to clear")
             } else if bookmarked {
                 Some("Bookmarked")
             } else {
@@ -315,6 +327,9 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
         if !self.session.accepts_input() || self.session.occluded() {
             return Change::None;
         }
+        if self.tools.note_open() {
+            return Change::None;
+        }
         if self.tools.open() {
             return match (self.tools.panel, action) {
                 (Some(Panel::Marks), Action::Remove) if self.tools.count() > 0 => {
@@ -405,8 +420,7 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
                 if self.tools.marks.selected(reader).is_none() {
                     self.tools.marks.begin(reader);
                 }
-                self.tools.marks.step(reader, input, true);
-                self.tools.hit = None;
+                return self.step_passage(input, true);
             }
             Action::Highlight => {
                 self.tools.message = Some(
@@ -420,6 +434,19 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
             Action::Remove => return Change::None,
         }
         self.tools.refresh(&mut self.screen);
+        Change::Redraw
+    }
+
+    fn step_passage(&mut self, input: Input, extend: bool) -> Change {
+        let before = self.screen.anchor();
+        self.tools.hit = None;
+        self.tools.message = self.tools.marks.step(&mut self.screen, input, extend).err();
+        self.tools.refresh(&mut self.screen);
+        if self.screen.anchor() != before {
+            // An actual page boundary was crossed. Keep the live selection
+            // and account for this navigation exactly once.
+            return self.apply(Change::Redraw, self.session.jumped());
+        }
         Change::Redraw
     }
 
@@ -441,9 +468,7 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
                 } else {
                     Input::Next
                 };
-                self.tools.marks.step(reader, direction, false);
-                self.tools.message = None;
-                self.tools.refresh(&mut self.screen);
+                return Some(self.step_passage(direction, false));
             }
             _ => return None,
         }
@@ -453,6 +478,9 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
     pub(super) fn find_input(&mut self, key: &Key, frame: &Frame) -> Change {
         if !self.tools.editing() || self.session.occluded() || !self.session.accepts_input() {
             return Change::None;
+        }
+        if self.tools.note_open() {
+            return self.note_input(key);
         }
         let command = match key {
             Key::Named(NamedKey::Escape) => Command::Back,
@@ -471,6 +499,13 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
     }
 
     pub(super) fn tool_command(&mut self, command: Command, frame: &Frame) -> Change {
+        if self.tools.note_open() {
+            return match command {
+                Command::Back => self.finish_note(false),
+                Command::Select => self.finish_note(true),
+                _ => Change::None,
+            };
+        }
         if self.tools.panel == Some(Panel::Remove) {
             match command {
                 Command::Select => {
@@ -503,7 +538,8 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
                     let hit = &self.tools.find.hits()[i];
                     return self.go_to_passage(hit.start, Some(hit.end));
                 }
-                return self.go_to_passage(self.tools.marks.entries()[i].start, None);
+                let mark = &self.tools.marks.entries()[i].mark;
+                return self.go_to_passage(mark.start, mark.end);
             }
             Command::Up | Command::Turn(Input::Previous) => self.tools.focus((i + n - 1) % n),
             Command::Down | Command::Turn(Input::Next) => self.tools.focus((i + 1) % n),
@@ -515,11 +551,24 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
     }
 
     pub(super) fn tool_touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
+        if self.tools.note_open() {
+            return self.note_touch(gesture, frame);
+        }
         let geometry = list::Layout::new(frame, self.screen.scale_percent());
         let command = match gesture {
             Gesture::Tap(x, y) => {
                 let x = usize::from(x);
                 let y = usize::from(y);
+                #[cfg(target_os = "macos")]
+                if self.tools.showing_marks()
+                    && self.tools.count() > 0
+                    && y >= geometry.unit * 3
+                    && y < geometry.unit * 6
+                    && x >= frame.width().saturating_sub(6 * geometry.unit)
+                {
+                    self.tools.export_requested = true;
+                    return Change::Redraw;
+                }
                 if self.tools.panel == Some(Panel::Remove) {
                     if y < geometry.footer {
                         return Change::None;
@@ -535,6 +584,13 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
                     Command::Back
                 } else if y >= geometry.footer && self.tools.editing() && x >= frame.width() / 2 {
                     Command::Select
+                } else if y >= geometry.footer
+                    && self.tools.showing_marks()
+                    && self.tools.count() > 0
+                    && x >= frame.width() / 3
+                    && x < 2 * frame.width() / 3
+                {
+                    return self.edit_note();
                 } else if y >= geometry.footer && !self.tools.editing() && x < frame.width() / 2 {
                     if self.tools.count() == 0 {
                         Command::Back

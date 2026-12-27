@@ -143,6 +143,7 @@ static NSColor *rgb(uint32_t color) {
 }
 
 - (void)copyPassage:(id)sender { [self emit:@"copy" value:@""]; }
+- (void)annotatePassage:(id)sender { [self emit:@"annotate" value:@""]; }
 - (void)highlightPassage:(id)sender { [self emit:@"highlight" value:@""]; }
 
 - (BOOL)enabled:(NSString *)key {
@@ -151,8 +152,13 @@ static NSColor *rgb(uint32_t color) {
     BOOL reading = [self.context hasPrefix:@"book"];
     BOOL library = [self.context isEqual:@"shelf"];
     BOOL finding = [self.context isEqual:@"find"];
-    BOOL editing = finding || [self.context isEqual:@"shelf-edit"] || [self.context isEqual:@"field-edit"];
-    if ([key isEqual:@"back"]) return reading || editing || [self.context isEqual:@"overlay"] || [self.context isEqual:@"illustration"];
+    BOOL notebook = [self.context hasPrefix:@"notebook"];
+    BOOL passages = [self.context isEqual:@"passages"];
+    if ([key isEqual:@"export-notebook"]) return notebook || passages;
+    if ([key isEqual:@"notebook"]) return library;
+    if ([key isEqual:@"annotate"]) return reading || passages;
+    BOOL editing = finding || [self.context isEqual:@"notebook-edit"] || [self.context isEqual:@"shelf-edit"] || [self.context isEqual:@"field-edit"];
+    if ([key isEqual:@"back"]) return reading || notebook || passages || editing || [self.context isEqual:@"overlay"] || [self.context isEqual:@"illustration"];
     if ([key isEqual:@"add-book"]) return reading;
     if ([key isEqual:@"watch-folder"] || [key isEqual:@"recursive"]) return library;
     if ([key isEqual:@"clear-recent"]) return self.recent.numberOfItems > 1;
@@ -162,7 +168,7 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"paste"]) return editing;
     if ([key isEqual:@"selectquery"]) return finding;
     if ([@[@"rescan", @"grid", @"list", @"details", @"collections", @"devices", @"continue"] containsObject:key]) return library;
-    if ([key isEqual:@"search"]) return reading || library || finding;
+    if ([key isEqual:@"search"]) return reading || library || finding || notebook;
     if ([key isEqual:@"findnext"] || [key isEqual:@"findprevious"])
         return (reading || finding) && [self.options[8] boolValue];
     if ([key isEqual:@"copy"] || [key isEqual:@"highlight"]) return reading && [self.options[4] boolValue];
@@ -189,12 +195,12 @@ static NSColor *rgb(uint32_t color) {
     if ([key isEqual:@"fullscreen"]) item.title = (self.window.styleMask & NSWindowStyleMaskFullScreen)
         ? @"Exit Full Screen" : @"Enter Full Screen";
     if ([key isEqual:@"bookmark"]) item.title = [self.options[5] boolValue] ? @"Remove Bookmark" : @"Add Bookmark";
-    if ([key isEqual:@"search"]) item.title = [self.context isEqual:@"shelf"] ? @"Search Library" : @"Find in Book";
+    if ([key isEqual:@"search"]) item.title = [self.context hasPrefix:@"notebook"] ? @"Search Notebook" : [self.context isEqual:@"shelf"] ? @"Search Library" : @"Find in Book";
     BOOL image = [self.context isEqual:@"illustration"];
     if ([key isEqual:@"larger"]) item.title = image ? @"Zoom In" : @"Larger Text";
     if ([key isEqual:@"smaller"]) item.title = image ? @"Zoom Out" : @"Smaller Text";
     if ([key isEqual:@"reset"]) item.title = image ? @"Fit Illustration" : @"Actual Size";
-    if ([key isEqual:@"back"]) item.title = ([@[@"illustration", @"overlay", @"find", @"shelf-edit", @"field-edit"] containsObject:self.context]) ? @"Close Panel" :
+    if ([key isEqual:@"back"]) item.title = ([@[@"illustration", @"overlay", @"notebook", @"notebook-edit", @"passages", @"find", @"shelf-edit", @"field-edit"] containsObject:self.context]) ? @"Close Panel" :
         ([self.context hasSuffix:@"-shelf"] ? @"Back to Library" : @"Back to Welcome");
     return [self enabled:key];
 }
@@ -277,6 +283,7 @@ static NSColor *rgb(uint32_t color) {
     [self add:file title:@"Add Book to Library…" key:@"a" action:@"add-book"].keyEquivalentModifierMask =
         NSEventModifierFlagCommand | NSEventModifierFlagOption;
     [file addItem:NSMenuItem.separatorItem];
+    [self add:file title:@"Export Notebook…" key:@"E" action:@"export-notebook"];
     [self add:file title:@"Retry Saving Position" key:@"s" action:@"retry"];
     [self add:file title:@"Rescan Library" key:@"r" action:@"rescan"];
     if (self.network) {
@@ -291,6 +298,7 @@ static NSColor *rgb(uint32_t color) {
     [self add:edit title:@"Copy" key:@"c" action:@"copy"];
     [self add:edit title:@"Paste" key:@"v" action:@"paste"];
     [self add:edit title:@"Select All" key:@"a" action:@"selectquery"];
+    [self add:edit title:@"Add or Edit Note…" key:@"n" action:@"annotate"];
     [self add:edit title:@"Highlight Selection" key:@"H" action:@"highlight"];
     [edit addItem:NSMenuItem.separatorItem];
     [self add:edit title:@"Find in Book" key:@"f" action:@"search"];
@@ -310,6 +318,7 @@ static NSColor *rgb(uint32_t color) {
     [self add:shelf title:@"View as Grid" key:@"1" action:@"grid"];
     [self add:shelf title:@"View as List" key:@"2" action:@"list"];
     [shelf addItem:NSMenuItem.separatorItem];
+    [self add:shelf title:@"Notebook" key:@"n" action:@"notebook"];
     [self add:shelf title:@"Continue Reading" key:@"u" action:@"continue"];
     [self add:shelf title:@"Collections…" key:@"j" action:@"collections"];
     [self add:shelf title:@"Book Details…" key:@"I" action:@"details"];
@@ -349,7 +358,7 @@ static NSColor *rgb(uint32_t color) {
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
     if ([toolbar.identifier isEqual:@"SinopiaLibrary"]) {
         NSMutableArray *items = [@[@"open", @"folder", NSToolbarFlexibleSpaceItemIdentifier,
-                                   @"search", @"details", @"collections", @"stats"] mutableCopy];
+                                   @"search", @"notebook", @"details", @"collections", @"stats"] mutableCopy];
         if (self.network) [items addObject:@"sync"];
         [items addObject:@"settings"];
         return items;
@@ -374,6 +383,7 @@ static NSColor *rgb(uint32_t color) {
         @"stats": @[@"Reading Statistics", @"chart.bar"], @"sync": @[@"KOReader Sync", @"arrow.triangle.2.circlepath"],
         @"search": @[@"Find", @"magnifyingglass"], @"bookmark": @[@"Add Bookmark", @"bookmark"],
         @"marks": @[@"Bookmarks & Highlights", @"book.closed"],
+        @"notebook": @[@"Notebook", @"note.text"],
         @"references": @[@"Illustrations & Links", @"photo.on.rectangle"],
         @"collections": @[@"Collections", @"rectangle.stack"],
         @"details": @[@"Book Details", @"info.circle"],
@@ -478,7 +488,8 @@ static NSColor *rgb(uint32_t color) {
     bar.translatesAutoresizingMaskIntoConstraints = NO;
     NSButton *copyButton = [NSButton buttonWithTitle:@"Copy" target:self action:@selector(copyPassage:)];
     NSButton *highlightButton = [NSButton buttonWithTitle:@"Highlight" target:self action:@selector(highlightPassage:)];
-    self.selectionActions = [NSStackView stackViewWithViews:@[copyButton, highlightButton]];
+    NSButton *noteButton = [NSButton buttonWithTitle:@"Note" target:self action:@selector(annotatePassage:)];
+    self.selectionActions = [NSStackView stackViewWithViews:@[copyButton, highlightButton, noteButton]];
     self.selectionActions.hidden = YES;
     for (NSView *child in @[self.detail, self.progress, self.percent, self.selectionActions]) {
         child.translatesAutoresizingMaskIntoConstraints = NO;
@@ -534,6 +545,21 @@ void sinopia_library_sources(bool recursive, const char *const *paths, size_t co
     app.folders = folders;
 }
 
+void sinopia_export_notebook(void) {
+    if (![NSThread isMainThread] || !app.window || app.window.attachedSheet) return;
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.title = @"Export Notebook";
+    panel.nameFieldStringValue = @"Sinopia Notebook.md";
+    panel.message = @"Save the displayed passages and personal notes as Markdown (.md).";
+    panel.prompt = @"Export";
+    [app emit:@"pause" value:@""];
+    [panel beginSheetModalForWindow:app.window completionHandler:^(NSModalResponse response) {
+        [app emit:@"resume" value:@""];
+        if (response == NSModalResponseOK && panel.URL.path)
+            [app emit:@"save-notebook" value:panel.URL.path];
+    }];
+}
+
 bool sinopia_reader_folder(void) {
     if (![NSThread isMainThread] || !app.window || app.window.attachedSheet) return false;
     NSOpenPanel *panel = [NSOpenPanel openPanel];
@@ -571,7 +597,7 @@ void sinopia_update(const char *context, const char *options, const char *detail
         [app attach:window];
     }
     app.context = @(context);
-    if ([app.context isEqual:@"shelf"] || [app.context isEqual:@"shelf-edit"]) {
+    if ([app.context isEqual:@"shelf"] || [app.context isEqual:@"shelf-edit"] || [app.context hasPrefix:@"notebook"]) {
         [app useToolbar:@"SinopiaLibrary"];
     } else if (!app.toolbar || ![app.context isEqual:@"overlay"]) {
         [app useToolbar:@"SinopiaReading"];

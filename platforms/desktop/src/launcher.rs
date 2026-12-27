@@ -524,6 +524,37 @@ impl<'a> Launcher<'a> {
 }
 
 impl WindowView for Launcher<'_> {
+    #[cfg(any(target_os = "macos", test))]
+    fn notebook_open(&self) -> bool {
+        #[cfg(feature = "networking")]
+        if self.services.is_some() {
+            return false;
+        }
+        match &self.mode {
+            Mode::Library(v) => v.notebook_open(),
+            Mode::Book { view, .. } => view.notebook_open(),
+            _ => false,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn take_notebook_export(&mut self) -> bool {
+        match &mut self.mode {
+            Mode::Library(v) => v.take_notebook_export(),
+            Mode::Book { view, .. } => view.take_notebook_export(),
+            _ => false,
+        }
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn notebook_export(&self, file: &mut std::fs::File) -> std::io::Result<usize> {
+        match &self.mode {
+            Mode::Library(v) => v.notebook_export(file),
+            Mode::Book { view, .. } => view.notebook_export(file),
+            _ => Err(std::io::Error::other("Open the notebook first.")),
+        }
+    }
+
     #[cfg(target_os = "macos")]
     fn welcome_focus(&self) -> Option<usize> {
         match self.mode {
