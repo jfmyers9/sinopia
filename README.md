@@ -150,6 +150,7 @@ controls. The File menu also offers OPDS from a library.
 | Shortcut | Action |
 | --- | --- |
 | ⌘O / ⇧⌘O | Open a book / choose a library folder |
+| ⌥⌘A | Add a copy of the open book to the library |
 | ⌘1 / ⌘2 | Show covers in a grid / switch to a list |
 | ⌘U / ⌘J / ⇧⌘I | Continue Reading / Collections / Book Details |
 | ⌘E | Exchange passages or import statistics from a reader while in the library |
@@ -289,6 +290,37 @@ size is 24 panel pixels on X4 Pro and the ESP32-S3 reader, 42 on PW5 and 44 on P
 
 ### Desktop library
 
+**Reopen a book from Finder.** Use **File → Open Recent** on Mac to
+resume an EPUB or text file even if it lives outside the library. This
+menu uses macOS recent documents and respects your Mac's history settings.
+**Clear Menu** clears that menu. Your shelf, saved passages and marks
+stay intact. If the original is unavailable, reconnect its drive or
+open the file at its new location.
+
+**Keep a copy.** While reading, choose **File → Add Book to Library…**
+(⌥⌘A). Choose a destination if you haven't set up a library yet. Sinopia
+checks the open book, copies it into the main folder and leaves the
+original open at the same passage. Use **⌘[** to return to the shelf.
+The copy shares the original's reading position. Identical files in the
+main folder are reused. A different book with the same filename gets a
+separate name. A different EPUB archive with the same reading key needs
+manual review. Adding a book supports files up to 64 MiB and checks up
+to 4,096 direct entries in the main folder.
+
+**Watch folders without copying.** The shelf checks the main folder
+automatically. Choose **Library → Watch Folder…** to include another
+folder, or **… → Watched folders** on the resizable shelf. Each library
+remembers up to 16 additional folders. **Include Subfolders** applies
+to all of them, including the main folder. It starts off. Scanning skips
+symlinks and hidden subfolders. **Stop Watching Folder** removes that
+source from the shelf and leaves its files in place. A book may still
+appear through another watched folder.
+
+Changes refresh in batches while the shelf is visible and idle. Return
+from reading or close a panel to pick up changes. Use **⌘R** on the Mac
+shelf to rescan immediately, for example after replacing a file while
+preserving its timestamps.
+
 The resizable window opens in a grid and remembers your choice of grid
 or list. Use **Continue Reading** to see recently opened, available
 books you haven’t marked finished. **All** clears the filters. Click
@@ -307,7 +339,7 @@ Choose **Edit collections** in Book details to add or remove the book.
 use the shelf’s **Collections** tab. Click **…** beside a collection to
 rename or delete it. Deleting a collection leaves books and progress
 intact. Collections are local to this desktop profile. The count includes
-members in other folders, while the shelf shows books in the open folder.
+members in other folders, while the shelf shows books in the current library.
 
 ### Reader exchange
 

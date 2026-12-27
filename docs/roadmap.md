@@ -41,6 +41,12 @@ The entire flow works offline with directional controls, select and back.
    The host scenario transfers a Desktop passage to a simulated X4 Pro,
    makes one turn and resumes on a simulated Paperwhite. Physical storage
    and display behavior still require device trials.
+8. **[Reopen and organize Mac books](../README.md#desktop-library)** ·
+   Resume external EPUBs and text files through Open Recent. Keep a
+   verified copy in the library, watch additional folders and optionally
+   include subfolders. Host tests compare the resumed page after a restart
+   and after removal of the original. Native menu tests use isolated
+   history. Persistence of the system menu depends on macOS settings.
 
 ## X4 Pro sync priorities
 

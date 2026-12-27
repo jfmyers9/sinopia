@@ -502,6 +502,38 @@ Each store is independent and the hosts never transmit positions.
 
 ## Library discovery and marks
 
+The Mac host registers the active file with AppKit on successful book
+transitions. Open Recent uses the same guarded path as Finder. The
+system history is independent of the 64-entry shelf order and the
+content-keyed position store. Adding an open file runs one confirmed
+[copy](../platforms/desktop/src/library/import.rs) at a time. The worker
+checks the reading key, compares direct neighbors, verifies the staged
+bytes and publishes in the main folder without overwriting. It scans
+at most 4,096 entries and accepts up to 64 MiB per source. Metadata and
+comparison reads have a 2 GiB budget in addition to the text identity
+and copy passes. Two 32 KiB buffers compare bytes. One EPUB decoder or
+one fallibly allocated text buffer supplies the identity. Normal quit
+waits for the copy. A second quit can interrupt it before publication.
+
+The Desktop [folder scan](../crates/sinopia-storage/src/library/folder.rs)
+uses one directory stream and one package at a time. The main folder
+and up to 16 additional roots share a breadth-first queue. The shelf
+yields after eight entries or directory boundaries. Reconfiguration
+cancels partial work. During a rescan the previous index remains visible
+until the final bounded sort and merge. Recursive discovery skips hidden
+directories and symlinks. The limit is 4,096 directories, 16,384 files,
+16 MiB of watched path bytes and 1,024 bytes per EPUB metadata label.
+Missing locations only use space left by current books. A full watch
+vector of 16,384 five-byte file paths uses under 2 MiB in the host test,
+excluding the book index, parser, directory queue, OS and allocator costs.
+
+The visible idle shelf checks up to 32 metadata snapshots every half
+second. The window suspends checks while reading, editing or targeting
+a row. Mount changes and file stamps trigger a fresh scan. The manual
+rescan remains available when metadata does not change. One local
+record per primary path stores the additional folders and recursion
+flag. Only the main folder receives imports and reader transfers.
+
 [Local search](../crates/sinopia-storage/src/library/search.rs) matches
 whitespace-separated terms using Unicode scalar lowercase. Each term
 must occur within one field. The matcher uses constant scratch space
