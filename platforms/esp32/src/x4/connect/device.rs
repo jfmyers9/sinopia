@@ -8,6 +8,7 @@ pub(in crate::x4) enum Mode {
     Session,
     Network,
     Account,
+    Enroll,
     Run,
 }
 

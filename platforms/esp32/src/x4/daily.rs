@@ -622,10 +622,10 @@ impl<'a> Reader<'a> {
         };
         let session = self.app.session();
         // Account tests have no document, even when launched over a suspended book.
-        let check = if check == Check::Progress && form.mode == connect::Mode::Account {
-            Check::Account
-        } else {
-            check
+        let check = match (check, form.mode) {
+            (Check::Progress, connect::Mode::Account) => Check::Account,
+            (Check::Progress, connect::Mode::Enroll) => Check::Tailscale,
+            _ => check,
         };
         if check != Check::Progress {
             self.pending_network = None;
@@ -745,6 +745,9 @@ impl<'a> Reader<'a> {
             return Ok(false);
         }
         if let (Some(mut form), Some(message)) = (worker.take_form(), review::correction(outcome)) {
+            if form.mode == connect::Mode::Enroll {
+                return self.private(panel, host, Some(message));
+            }
             form.message = Some(if form.catalog && outcome == Outcome::WifiOk {
                 "Wi-Fi connected."
             } else {

@@ -46,6 +46,7 @@ pub(super) enum Item {
     Add,
     Network(usize),
     Toggle,
+    SignIn,
     SignOut,
     Confirm,
     Back,
@@ -341,7 +342,7 @@ impl Reader<'_> {
         }
         self.show(panel, host, View::Device(menu))
     }
-    fn private(
+    pub(super) fn private(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
         host: &mut impl Host,
@@ -362,6 +363,9 @@ impl Reader<'_> {
         menu.add(Item::Account(false), "KOReader Sync")?;
         menu.add(Item::Account(true), "OPDS catalog")?;
         if host.reviewer().is_some_and(|w| w.persistent_tailnet()) {
+            if on {
+                menu.add(Item::SignIn, "Sign in to Tailscale")?;
+            }
             menu.add(Item::SignOut, "Sign out of Tailscale")?;
         }
         menu.note = note;
@@ -480,6 +484,16 @@ impl Reader<'_> {
                     host,
                     result.err().map(|_| "Cannot save. Check SD card."),
                 )
+            }
+            Item::SignIn => {
+                if !enabled(self.root, id(host)?)? {
+                    return self.private(panel, host, None);
+                }
+                // No server name or service credential accompanies enrollment.
+                let mut form = Box::new(connect::Form::tailnet());
+                form.configure(connect::Mode::Enroll, true);
+                self.overlay.as_mut().ok_or("missing settings")?.view = View::Setup(form);
+                self.run_service(panel, host, event)
             }
             Item::SignOut => {
                 let mut confirm = Panel::new(Page::SignOut)?;

@@ -12,6 +12,7 @@ fn center(item: Item, index: usize) -> usize {
         Item::Networks => 342,
         Item::Account(false) => 426,
         Item::Account(true) => 510,
+        Item::SignIn => 592,
         Item::SignOut => 714,
         _ => 143 + 87 * index,
     }
@@ -99,12 +100,14 @@ impl Panel {
                     chevron(frame, 444, y, true);
                     fill(frame, 24, y + 41, 432, 1);
                 }
-                Item::Add | Item::SignOut => {
+                Item::Add | Item::SignIn | Item::SignOut => {
                     outline(frame, 24, y - 37, 432, 74);
                     font.line(
                         frame,
                         28.,
-                        if *item == Item::Add {
+                        if *item == Item::SignIn {
+                            name
+                        } else if *item == Item::Add {
                             "+  Add network"
                         } else {
                             "Sign out…"
@@ -121,7 +124,14 @@ impl Panel {
             }
         }
         if let Some(note) = self.note {
-            font.line(frame, 22., note, 24..456, 638, true);
+            font.line(
+                frame,
+                22.,
+                note,
+                24..456,
+                if wifi { 638 } else { 651 },
+                true,
+            );
         }
         Ok(())
     }

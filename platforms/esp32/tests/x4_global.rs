@@ -59,6 +59,7 @@ struct Station {
     account: Option<Box<Form>>,
     requests: usize,
     signouts: usize,
+    signins: usize,
     sync_outcome: Option<Outcome>,
 }
 
@@ -131,6 +132,15 @@ impl Reviewer for Station {
         path: &Path,
         _: ReadingPosition,
     ) -> Result<(), Outcome> {
+        if check == Check::Tailscale {
+            assert!(form.uses_tailnet());
+            let (ssid, _, host, user, password) = form.fields();
+            assert!(!ssid.is_empty() && host.is_empty() && user.is_empty() && password.is_empty());
+            self.signins += 1;
+            self.account = Some(form);
+            self.sync_outcome = Some(Outcome::SignedIn);
+            return Ok(());
+        }
         if check == Check::Account {
             assert!(
                 path.is_dir()
@@ -153,7 +163,7 @@ impl Reviewer for Station {
     }
     fn poll(&mut self) -> Option<Outcome> {
         if self.account.is_some() {
-            return Some(Outcome::AccountOk);
+            return Some(self.sync_outcome.take().unwrap_or(Outcome::AccountOk));
         }
         // A private lookup failure must never retry via the direct route.
         assert!(self.progress.take().is_some());
@@ -464,4 +474,17 @@ fn test_connection_returns_to_the_unsaved_service_without_a_book() {
     for file in ["x4opds.txt", "x4sync.txt", "last.id"] {
         assert!(!card.0.join("Sinopia").join(file).exists());
     }
+}
+
+#[test]
+fn tailscale_sign_in_is_explicit_and_service_independent() {
+    let card = card::Card::new();
+    let mut device = Device::open(&card);
+    device.save_networks();
+    device.press([TAILSCALE, TAIL_ON]);
+    assert_eq!(device.station.signins, 0);
+    device.press([tap(230, 590), POLL, TAIL_OFF, tap(230, 590)]);
+    assert_eq!(device.station.signins, 1);
+    assert_eq!(device.station.requests, 0);
+    assert_eq!(device.station.signouts, 0);
 }

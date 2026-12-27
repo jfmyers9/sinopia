@@ -393,6 +393,19 @@ impl Channel<'_> {
                 .map(|_| Outcome::WifiOk)
                 .unwrap_or_else(transport);
         }
+        if check == Check::Tailscale {
+            #[cfg(feature = "x4-tailnet")]
+            if form.uses_tailnet() {
+                let budget = network::Budget::new(&cancel);
+                let result =
+                    network::sign_in(ssid, password, &budget, &|link| self.approval.publish(link));
+                self.stage.set(budget.stage.get());
+                return result
+                    .map(|()| Outcome::SignedIn)
+                    .unwrap_or_else(|err| self.failure(Error::Transport(err)));
+            }
+            return Outcome::Unavailable;
+        }
         if check == Check::Account {
             let mut http = Http::new(self, form, false);
             http.login = true;

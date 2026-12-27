@@ -123,6 +123,11 @@ impl<'a> Native<'a> {
         query: &str,
         out: &'out mut [u8; 254],
     ) -> Result<(std::net::Ipv4Addr, &'out str)> {
+        self.sign_in(query)?;
+        self.lookup(out)
+    }
+
+    pub(super) fn sign_in(&mut self, query: &str) -> Result<()> {
         self.budget.check()?;
         if !self.ctx.is_null() || query.len() >= self.name.len() || query.contains('\0') {
             return Err(Error::Offline);
@@ -151,7 +156,7 @@ impl<'a> Native<'a> {
         println!("X4 tailnet enrolled");
         self.budget.check()?;
         self.budget.deadline.set(Instant::now() + Budget::OPERATION);
-        self.lookup(out)
+        Ok(())
     }
 
     pub(super) fn lookup<'out>(

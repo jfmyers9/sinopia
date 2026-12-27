@@ -283,6 +283,16 @@ pub(super) fn fetch_tailnet(
 }
 
 #[cfg(feature = "x4-tailnet")]
+pub(super) fn sign_in(
+    ssid: &str,
+    password: &str,
+    budget: &Budget<'_>,
+    login: &dyn Fn(&str),
+) -> Result<()> {
+    with_operation(ssid, password, "", budget, Some(login), |op| op.sign_in())?
+}
+
+#[cfg(feature = "x4-tailnet")]
 pub(super) fn forget_tailnet() -> bool {
     #[cfg(not(test))]
     {
