@@ -1,6 +1,6 @@
 //! One tools context survives a visit to the shelf. Only an acknowledged
 //! first page switches the active book.
-use super::{Event, passages::Passages};
+use super::{Event, notes::Navigation, passages::Passages};
 use alloc::boxed::Box;
 use sinopia_core::{
     BookId, Display, EpubError, Frame, ReadingPosition,
@@ -20,6 +20,7 @@ pub(crate) struct Active {
     book: BookId,
     anchor: ReadingPosition,
     pub tools: Tools,
+    pub notes: Navigation,
     policy: Session,
 }
 
@@ -51,6 +52,7 @@ impl ReadingTools {
             {
                 // A reviewed restore could have changed progress on the shelf.
                 active.anchor = anchor;
+                active.notes = Navigation::default();
                 self.visibility(false);
                 return;
             }
@@ -59,6 +61,7 @@ impl ReadingTools {
                 book: id,
                 anchor,
                 tools: Tools::new(Some(&self.root)),
+                notes: Navigation::default(),
                 policy: Session::default(),
             });
         }
@@ -139,14 +142,13 @@ impl Active {
         let before = screen.anchor();
         if !self.tools.active()
             && !screen.menu_open()
-            && let Some(change) = passages.input(input, screen, frame)
+            && let Some(change) = self
+                .notes
+                .input(input, screen)
+                .or_else(|| passages.input(input, screen, frame))
+                .or_else(|| self.notes.page(input, screen))
         {
-            if before != screen.anchor() {
-                let mut jump = self.policy.jumped();
-                jump.events[1] = self.policy.changed(change).events[0];
-                return Ok((change, jump));
-            }
-            return Ok((change, self.policy.changed(change)));
+            return Ok(self.transition(change, before != screen.anchor()));
         }
         let change = match self.route(input, screen, frame) {
             Some(Event::Touch(gesture)) => self.tools.touch(gesture, screen.reader(), frame, font),
@@ -156,13 +158,36 @@ impl Active {
                 }
                 _ => Change::None,
             },
-            Some(Event::Command(Command::Up)) if !screen.menu_open() => self.tools.open(),
+            Some(Event::Command(Command::Up)) if !screen.menu_open() => {
+                self.tools.open_with_links(self.notes.can_return())
+            }
             Some(Event::Command(key)) => {
                 return self.policy.dispatch(screen, key, frame);
             }
             _ => Change::None,
         };
-        Ok((change, self.policy.changed(change)))
+        let change = if self.tools.take_links_request() {
+            self.notes.list(screen)
+        } else if self.tools.take_return_request() {
+            self.notes.go_back(screen);
+            Change::Closed
+        } else {
+            change
+        };
+        Ok(self.transition(change, before != screen.anchor()))
+    }
+
+    // Profile::read presents first. A rejected frame cannot save the new
+    // anchor, resume the clock or deliver a jump to the observer.
+    fn transition(&mut self, change: Change, moved: bool) -> (Change, Effects) {
+        let effects = self.policy.changed(change);
+        if moved {
+            let mut jump = self.policy.jumped();
+            jump.events[1] = effects.events[0];
+            (change, jump)
+        } else {
+            (change, effects)
+        }
     }
 
     // Only lookup and active tool gestures require coordinates after hit testing.
@@ -209,6 +234,7 @@ fn lookup_and_panel_gestures_keep_the_original_coordinates() {
         book: reader.book_id(),
         anchor: reader.position(),
         tools: Tools::new(None),
+        notes: Navigation::default(),
         policy: Session::default(),
     };
     let mut screen = ReaderScreen::new(reader, SERIF, 24);

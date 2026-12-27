@@ -78,9 +78,13 @@ confirm that the reader has stopped before removing that lock.
   Hold a saved passage and confirm **Remove highlight** or **Remove
   bookmark** to delete it on this reader. In the button simulator,
   highlight the row and press Right to open the same confirmation.
+* Tap a footnote or internal link to preview it. For a small marker, tap
+  the top center for **Reading tools → Notes & links**. Swipe to page
+  through a long note. **Go to** follows an available reading destination.
+  Use **Reading tools → Return to passage** to return to your saved place.
 * **Swipe down from the top edge** to go back. Start in the top tenth and
-  travel at least a quarter of the screen. Repeat to dismiss panels, return
-  to the shelf and exit. The reader also exits after three minutes without
+  travel at least a quarter of the screen. Repeat to dismiss panels, retrace
+  explicit jumps, return to the shelf and exit. The reader also exits after three minutes without
   a recognized gesture.
 * Close the reader before copying state for Desktop. Use the
   `extensions/sinopia/state` directory. Preserve the original EPUB bytes
@@ -98,7 +102,8 @@ Run `python3 -B platforms/kindle/verify_device.py` from the repository root.
 On both profiles the test substitutes a host binary in a disposable package
 and replays synthetic touch records through the generated launcher. It
 checks wrong geometry, truncated input, lost events, stale and simultaneous
-contacts, failed display, acknowledged turns, desktop pixel equality, exit
+contacts, failed display, acknowledged turns, a footnote tap and dismissal in a page-turn zone,
+desktop pixel equality, exit
 and fresh-process resume. The ARM binary and actual KUAL and FBInk programs
 are outside this test.
 

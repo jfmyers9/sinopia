@@ -119,7 +119,17 @@ def verify(binary, profile, width, height, size):
         reopened = run("resume", open_book + back + back)
         assert len(reopened) == 3 and reopened[1] == frames[2]
         assert position.read_bytes() == save and int(history.read_text().split()[3], 16) == 1
-        print(f"{profile} staged host: geometry, evdev, FBInk rejection, turn, exit and resume passed")
+        # The first word of the "tide table" link falls within the right
+        # page-turn zone. Send its contact through the real evdev reader,
+        # then use the top-edge gesture to dismiss, return and exit.
+        shutil.copyfile(ROOT / "examples/northern-reach.epub",
+                        package / "books/story.epub")
+        marker = gesture(*{"pw5": (993, 319), "pw6": (1040, 336)}[profile])
+        preview = run("note", open_book + marker + back * 3)
+        assert len(preview) == 5 and preview[1] == preview[3] != preview[2]
+        assert list(state.glob("*.position")) == [position]
+        assert position.read_bytes() == save
+        print(f"{profile} staged host: geometry, evdev, FBInk rejection, turn, exit, resume and note passed")
 
 
 if __name__ == "__main__":
