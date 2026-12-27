@@ -61,10 +61,19 @@ fn touch_and_keys_agree_on_both_directions_and_first_upload() {
             for keys in [false, true] {
                 let mut menu = Menu::new(result, upload);
                 show(&mut menu, &mut frame);
-                assert_eq!(frame.gray_at(if y == 320 { 256 } else { 30 }, 300), 255);
+                assert_eq!(
+                    frame.gray_at(
+                        if y == 320 { 256 } else { 30 },
+                        if result == Missing { 364 } else { 300 }
+                    ),
+                    255
+                );
                 if result == Missing {
                     assert!(menu.server.is_none());
-                    assert_eq!(menu.input(&frame, tap(320)), Action::None);
+                    assert_eq!(
+                        menu.input(&frame, Event::Touch(Gesture::Tap(355, 295))),
+                        Action::None
+                    );
                 }
                 if keys {
                     for _ in 0..steps {
@@ -72,7 +81,13 @@ fn touch_and_keys_agree_on_both_directions_and_first_upload() {
                         assert_eq!(menu.input(&frame, SELECT), Action::None);
                         show(&mut menu, &mut frame);
                     }
-                    assert_eq!(frame.gray_at(if y == 320 { 256 } else { 30 }, 300), 0);
+                    assert_eq!(
+                        frame.gray_at(
+                            if y == 320 { 256 } else { 30 },
+                            if result == Missing { 364 } else { 300 }
+                        ),
+                        0
+                    );
                     if expected != Restore {
                         assert_eq!(menu.input(&frame, NEXT), Action::None);
                     }

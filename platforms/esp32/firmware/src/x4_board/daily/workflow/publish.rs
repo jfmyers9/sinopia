@@ -10,9 +10,9 @@ use std::{
 // Reviewed 480 × 800 Mono1 status frames, including the Resume reading
 // button. Compare what reached the panel, even if the worker finished
 // before a cancellation or lost its receipt.
-const POSITION_SAVED: u32 = 0x4f83_9bf9;
-const SAVE_NOT_CONFIRMED: u32 = 0x29d1_2168;
-const ALREADY_IN_SYNC: u32 = 0xa5c3_0342;
+const POSITION_SAVED: u32 = 0x0447_6b0e;
+const SAVE_NOT_CONFIRMED: u32 = 0x60ca_528c;
+const ALREADY_IN_SYNC: u32 = 0x1553_423c;
 
 #[derive(Debug, PartialEq)]
 struct Checkpoint {
