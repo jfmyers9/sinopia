@@ -484,7 +484,12 @@ fn dictionary_lookup_hides_reading_and_consumes_page_keys() {
     view.draw(&mut frame);
     assert_ne!(frame.pixels(), pixels);
     assert_eq!(view.shortcut(Shortcut::Statistics, &frame), Change::None);
+    let summary = frame.pixels().to_owned();
+    assert_eq!(view.command(Command::Right, &frame), Change::Redraw);
+    view.draw(&mut frame);
+    assert_ne!(frame.pixels(), summary);
     assert_eq!(view.command(Command::Right, &frame), Change::None);
+    assert_eq!(view.screen.anchor(), anchor);
     view.lifecycle(Cause::Hidden);
     f.seconds.set(45);
     assert_eq!(view.command(Command::Back, &frame), Change::Closed);
