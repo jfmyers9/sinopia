@@ -365,7 +365,7 @@ impl Shelf {
     }
 }
 
-pub(super) fn display_title(book: &Volume) -> &str {
+pub(in crate::library) fn display_title(book: &Volume) -> &str {
     if format_name(book) == "Plain text"
         && let Some((stem, ext)) = book.title.rsplit_once('.')
         && !stem.is_empty()

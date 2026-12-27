@@ -376,3 +376,36 @@ fn compact_folder_panel_shows_two_folders_and_keeps_the_pager_clear() {
             .any(|(_, h)| *h == Hit::Item(4))
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn accessibility_tracks_painted_rows_and_rejects_stale_actions() {
+    let temp = LibraryDir::new();
+    for i in 0..12 {
+        fs::write(temp.books().join(format!("Book {i:02}.txt")), TEXT).unwrap();
+    }
+    let mut app = temp.browser();
+    let frame = Frame::new(1280, 1600, 2048000).unwrap();
+    app.layout_shelf(&frame, 200);
+    while app.catalog.advance() {}
+    settle(&mut app, &frame);
+    render(&app, &frame);
+    let page = app.accessible_page(&frame);
+    assert_eq!(page.items.len(), 6);
+    assert_eq!(page.context, "shelf");
+    assert!(page.frames[0][2] > 0.0);
+    assert_ne!(page.action(&mut app, &frame, "ax-next", ""), Change::None);
+    assert_eq!(page.action(&mut app, &frame, "ax-open", "1"), Change::None);
+    assert!(app.reader.is_none());
+    render(&app, &frame);
+    let second = app.accessible_page(&frame);
+    assert_eq!(
+        second.action(&mut app, &frame, "ax-open", "999"),
+        Change::None
+    );
+    assert_ne!(
+        second.action(&mut app, &frame, "ax-open", "1"),
+        Change::None
+    );
+    assert_eq!(app.current_book().unwrap().0, second.books[1].0);
+}

@@ -1,4 +1,6 @@
 #[cfg(target_os = "macos")]
+pub(crate) mod accessibility;
+#[cfg(target_os = "macos")]
 mod macos;
 
 use crate::Result;
@@ -489,6 +491,16 @@ pub enum Departure {
 }
 
 pub trait WindowView {
+    #[cfg(target_os = "macos")]
+    fn accessible_page(&self, _frame: &Frame) -> accessibility::Page {
+        accessibility::Page::default()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn accessible_open(&mut self, _index: usize, _frame: &Frame) -> Change {
+        Change::None
+    }
+
     #[cfg(target_os = "macos")]
     fn reopen_last(&mut self, _frame: &Frame) -> Change {
         Change::None
@@ -1315,6 +1327,11 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                 if let Err(error) = screen.present(&self.frame, self.view) {
                     self.error = Some(error.into());
                     events.exit();
+                    return;
+                }
+                #[cfg(target_os = "macos")]
+                if let Some(mac) = &mut self.mac {
+                    mac.access.present(self.view, &self.frame);
                 }
                 return;
             }

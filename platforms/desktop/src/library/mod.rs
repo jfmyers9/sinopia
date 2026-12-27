@@ -487,6 +487,70 @@ impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> Browser<'a, F> {
 
 impl<'a, F: FnMut(&Path, &Frame, u16) -> Result<Opened<'a>>> WindowView for Browser<'a, F> {
     #[cfg(target_os = "macos")]
+    fn accessible_page(&self, frame: &Frame) -> crate::window::accessibility::Page {
+        use crate::window::accessibility::{Page, label};
+        if self.menu_open() || self.search_focused() {
+            return Page::default();
+        }
+        if let Some(view) = &self.reader {
+            return view.accessible_page(frame);
+        }
+        let nav = self.catalog.navigation();
+        let total = self.catalog.len();
+        let visible = nav.visible();
+        let mut page = Page {
+            context: "shelf",
+            heading: if visible.is_empty() {
+                "Library, no books shown".into()
+            } else {
+                format!(
+                    "Library, books {} to {} of {total}",
+                    visible.start + 1,
+                    visible.end
+                )
+            },
+            selected: nav.focus_in_page().unwrap_or(usize::MAX),
+            ..Page::default()
+        };
+        for (index, book) in self.catalog.page().enumerate() {
+            let mut text = label(shelf::display_title(book));
+            if !book.author.is_empty() {
+                text.push_str(", ");
+                text.push_str(&label(&book.author));
+            }
+            if self.catalog.is_favourite(book) {
+                text.push_str(", favourite");
+            }
+            if self.catalog.is_finished(book) {
+                text.push_str(", finished");
+            }
+            match book.availability {
+                Availability::Missing => text.push_str(", missing"),
+                Availability::Unreadable(_) => text.push_str(", unreadable"),
+                _ => {}
+            }
+            text.push_str(&format!(", {} of {total}", visible.start + index + 1));
+            page.items.push(text);
+            page.books.push((book.locations[0].clone(), book.id));
+            page.frames.push(self.shelf.book_frame(index, frame));
+        }
+        page
+    }
+
+    #[cfg(target_os = "macos")]
+    fn accessible_open(&mut self, index: usize, frame: &Frame) -> Change {
+        if self.reader.is_none()
+            && !self.menu_open()
+            && !self.search_focused()
+            && self.catalog.focus_row(index)
+        {
+            self.select(frame)
+        } else {
+            Change::None
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     fn library_folder(&self) -> Option<&std::path::Path> {
         Some(self.catalog.root())
     }

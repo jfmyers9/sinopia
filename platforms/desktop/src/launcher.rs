@@ -524,6 +524,29 @@ impl<'a> Launcher<'a> {
 }
 
 impl WindowView for Launcher<'_> {
+    #[cfg(target_os = "macos")]
+    fn accessible_page(&self, frame: &Frame) -> crate::window::accessibility::Page {
+        if self.menu_open() || self.search_focused() {
+            return Default::default();
+        }
+        match &self.mode {
+            Mode::Library(browser) => browser.accessible_page(frame),
+            Mode::Book { view, .. } => view.accessible_page(frame),
+            _ => Default::default(),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn accessible_open(&mut self, index: usize, frame: &Frame) -> Change {
+        if !self.menu_open()
+            && let Mode::Library(browser) = &mut self.mode
+        {
+            browser.accessible_open(index, frame)
+        } else {
+            Change::None
+        }
+    }
+
     #[cfg(any(target_os = "macos", test))]
     fn notebook_open(&self) -> bool {
         #[cfg(feature = "networking")]

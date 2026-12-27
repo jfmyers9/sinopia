@@ -540,6 +540,18 @@ impl<'a, S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'a, S, F> {
 
 impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'_, S, F> {
     #[cfg(target_os = "macos")]
+    fn accessible_page(&self, frame: &Frame) -> crate::window::accessibility::Page {
+        if self.menu_open() {
+            return Default::default();
+        }
+        crate::window::accessibility::Page::reader(
+            &self.screen,
+            frame,
+            self.source_title.as_deref(),
+        )
+    }
+
+    #[cfg(target_os = "macos")]
     fn book_name(&self) -> Option<String> {
         self.screen.reader().title().map(|title| {
             title
@@ -1435,6 +1447,28 @@ mod tests {
             TestSink::default(),
         )
         .unwrap()
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn accessible_page_uses_the_visible_anchor_and_only_turns_on_request() {
+        let frame = Frame::new(640, 860, 640 * 860).unwrap();
+        let mut view = trace_view(&frame, false);
+        view.lifecycle(Cause::Open);
+        let anchor = ReadingPosition {
+            chapter: None,
+            byte_offset: 32,
+        };
+        assert!(view.screen.restore(anchor).unwrap());
+        let page = view.accessible_page(&frame);
+        assert_eq!(page.context, "reader");
+        assert!(page.items[page.selected].starts_with("At half past six"));
+        assert!(page.frames[page.selected][2] > 0.0);
+        assert_eq!(view.screen.anchor(), anchor);
+        assert_eq!(page, view.accessible_page(&frame));
+        assert_ne!(page.action(&mut view, &frame, "ax-next", ""), Change::None);
+        assert_ne!(view.screen.anchor(), anchor);
+        assert_eq!(page.action(&mut view, &frame, "ax-next", ""), Change::None);
     }
 
     #[test]
