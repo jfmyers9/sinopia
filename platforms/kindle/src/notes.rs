@@ -3,10 +3,9 @@
 use crate::Event;
 use sinopia_core::{
     Frame, Input, TextError,
-    controls::{Change, Command, ReaderScreen, TypeCatalog},
+    controls::{Change, Command, ReaderScreen},
     touch::{Direction, Gesture},
 };
-use sinopia_device::typography::Fonts;
 use sinopia_reader::{
     history::History,
     notes::{Action, Panel},
@@ -29,9 +28,7 @@ impl Navigation {
             return Ok(false);
         };
         screen.render(frame, font)?;
-        let fonts = Fonts(font);
-        let face = fonts.font_bytes(screen.settings().font).unwrap_or(font);
-        panel.draw(frame, face, screen.size());
+        panel.draw(frame, screen.reader().body_font(), screen.size());
         Ok(true)
     }
 

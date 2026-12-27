@@ -256,3 +256,43 @@ fn return_reflows_the_source_anchor_and_reopening_has_no_stale_history() {
         );
     }
 }
+
+#[test]
+fn a_link_inside_the_note_retraces_previews_without_committing_any_jump() {
+    use Cause::*;
+    for profile in [PW5, PW6] {
+        let trial = Trial::new(profile);
+        let mut library = trial.dir.open();
+        let trace = observe(&mut library);
+        let mut panel = Panel::default();
+        let bottom = Touch(Tap(profile.width / 2, profile.height - 40));
+        let shown = library
+            .run_inputs(
+                profile,
+                FONT,
+                &trial.limits,
+                &mut panel,
+                [
+                    Command(Select),
+                    trial.marker,
+                    bottom, // Links
+                    bottom, // Return to the bell
+                    Command(Back),
+                    Command(Back),
+                    Command(Back),
+                ],
+            )
+            .unwrap();
+        assert_eq!(shown, Some(trial.origin));
+        let frames = &panel.frames;
+        assert_eq!(frames.len(), 8);
+        assert!(frames[2] != frames[3] && frames[3] != frames[4] && frames[2] != frames[4]);
+        assert!(frames[3] == frames[5] && frames[2] == frames[6] && frames[1] == frames[7]);
+        assert_eq!(
+            trace.borrow().iter().map(|e| e.2).collect::<Vec<_>>(),
+            [Open, Hidden, Shown, Close]
+        );
+        assert_eq!(trial.saved(), trial.origin);
+        trial.check_no_turns();
+    }
+}

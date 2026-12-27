@@ -232,7 +232,8 @@ The shared tools save per-book totals in `$state/statistics/`.
 Open **Reading tools → Notes & links** (`up down down select`) for
 links on the visible page. Move with `up` or `down`, then press `select`
 to preview one. Use `up` and `down` to page through longer notes and
-`back` to dismiss. Reading time pauses while the panel is visible.
+`back` to retrace previews or dismiss. For links inside a note, touch
+**Links** or press `menu`. Reading time pauses while the panel is visible.
 Previews preserve the original passage, position file and page-turn count.
 
 Where **Go to** is available, `select` follows the destination. A successful
