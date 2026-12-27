@@ -23,6 +23,7 @@ const BACK: Input = Input::Reader(Event::Button(Button::HoldMiddle));
 const POLL: Input = Input::Reader(Event::Poll);
 const SETTINGS: Input = tap(352, 660);
 const WIFI: Input = tap(240, 506);
+const ADD_NETWORK: Input = tap(240, 736);
 const TAILSCALE: Input = tap(240, 578);
 const OPDS: Input = tap(240, 722);
 const KOSYNC: Input = tap(240, 650);
@@ -194,18 +195,22 @@ impl<'a> Device<'a> {
     fn fields(&mut self, fields: &[&str]) {
         for (i, text) in fields.iter().enumerate() {
             self.press([tap(190, 138 + 90 * i as u16)]);
-            for c in text.chars() {
-                let key = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_".find(c).unwrap() as u16;
-                self.press([tap(32 + 46 * (key % 10), 326 + 60 * (key / 10))]);
-            }
-            self.press([tap(384, 640)]);
+            self.type_value(text);
         }
     }
 
+    fn type_value(&mut self, text: &str) {
+        for c in text.chars() {
+            let key = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_".find(c).unwrap() as u16;
+            self.press([tap(32 + 46 * (key % 10), 326 + 60 * (key / 10))]);
+        }
+        self.press([tap(384, 640)]);
+    }
+
     fn save_networks(&mut self) {
-        self.press([SETTINGS, WIFI, row(0)]);
+        self.press([SETTINGS, WIFI, ADD_NETWORK]);
         self.fields(&["desk", "desk-pass"]);
-        self.press([SAVE, row(1)]);
+        self.press([SAVE, ADD_NETWORK]);
         self.fields(&["travel", "trip-pass"]);
         self.press([SAVE, BACK]);
         assert_eq!((self.station.scans, self.station.requests), (0, 0));
@@ -464,4 +469,52 @@ fn test_connection_returns_to_the_unsaved_service_without_a_book() {
     for file in ["x4opds.txt", "x4sync.txt", "last.id"] {
         assert!(!card.0.join("Sinopia").join(file).exists());
     }
+}
+
+#[test]
+fn explicit_scan_selects_only_new_names_and_saved_actions_do_not_rescan() {
+    let card = card::Card::new();
+    let mut device = Device::open(&card);
+    device.station.visible = Some(&["desk", "travel", "cafe", "cafe"]);
+    device.save_networks();
+    device.press([OPDS]);
+    device.fields(&["books.test", "books", "read-pass"]);
+    device.press([SAVE, WIFI]);
+    assert_eq!(device.station.scans, 0);
+    let saved = card.0.join("Sinopia/x4wifi.txt");
+    let before = fs::read(&saved).unwrap();
+    let scan = tap(355, 300); // below both saved rows
+    device.press([scan]);
+    assert!(device.station.scanning && device.reader.loading());
+    device.press([BACK, POLL]);
+    assert!(!device.station.scanning && !device.reader.loading());
+    assert_eq!(fs::read(&saved).unwrap(), before);
+    device.press([scan, POLL, tap(240, 370)]);
+    assert!(!device.reader.loading());
+    device.type_value("cafe-pass");
+    assert_eq!(fs::read(&saved).unwrap(), before);
+    device.press([SAVE]);
+    assert_ne!(fs::read(&saved).unwrap(), before);
+    assert_eq!((device.station.scans, device.station.requests), (2, 0));
+    // No typed SSID. The selected network wins over both saved matches.
+    device.press([BACK, BACK, BROWSE, POLL]);
+    let form = device.station.catalog.as_ref().unwrap();
+    assert_eq!(
+        form.fields(),
+        (
+            "cafe",
+            "cafe-pass",
+            "https://books.test",
+            "books",
+            "read-pass"
+        )
+    );
+    device.press([POLL, BACK, SETTINGS, WIFI]);
+    let added = fs::read(&saved).unwrap();
+    let forget = tap(240, 580);
+    device.press([row(0), forget, SELECT]); // Default is Back.
+    assert_eq!(fs::read(&saved).unwrap(), added);
+    device.press([forget, row(0)]);
+    assert_eq!(fs::read(&saved).unwrap(), before);
+    assert_eq!((device.station.scans, device.station.requests), (3, 1));
 }

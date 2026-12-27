@@ -328,7 +328,11 @@ impl<'a> Reader<'a> {
     }
 
     fn scanning(&self) -> bool {
-        matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Setup(form)) if form.scanning())
+        match self.overlay.as_ref().map(|o| &o.view) {
+            Some(View::Setup(form)) => form.scanning(),
+            Some(View::Device(menu)) => menu.scanning(),
+            _ => false,
+        }
     }
 
     fn finish_scan(
@@ -336,8 +340,10 @@ impl<'a> Reader<'a> {
         panel: &mut impl Display<Error = io::Error>,
         networks: Option<connect::Networks>,
     ) -> Result<bool> {
-        if let Some(View::Setup(form)) = self.overlay.as_mut().map(|o| &mut o.view) {
-            form.finish_scan(networks);
+        match self.overlay.as_mut().map(|o| &mut o.view) {
+            Some(View::Setup(form)) => form.finish_scan(networks),
+            Some(View::Device(menu)) => menu.finish_scan(networks)?,
+            _ => return Ok(false),
         }
         self.redraw(panel)
     }
