@@ -338,8 +338,11 @@ original open at the same passage. Use **⌘[** to return to the shelf.
 The copy shares the original's reading position. Identical files in the
 main folder are reused. A different book with the same filename gets a
 separate name. A different EPUB archive with the same reading key needs
-manual review. Adding a book supports files up to 64 MiB and checks up
-to 4,096 direct entries in the main folder.
+manual review. Add Book accepts files up to 64 MiB. It counts EPUB and
+TXT files in the main folder, including hidden copies. A folder with
+16,384 books can still reuse an identical visible copy. The window
+shows how many entries have been checked. Choose **File → Cancel Adding
+Book** to stop before the new copy is published.
 
 **Watch folders without copying.** The shelf checks the main folder
 automatically. Choose **Library → Watch Folder…** to include another
@@ -348,7 +351,11 @@ remembers up to 16 additional folders. **Include Subfolders** applies
 to all of them, including the main folder. It starts off. Scanning skips
 symlinks and hidden subfolders. **Stop Watching Folder** removes that
 source from the shelf and leaves its files in place. A book may still
-appear through another watched folder.
+appear through another watched folder. The main folder and all watched
+folders share limits of 16,384 book files, 4,096 folders and 16 MiB of
+paths. If a scan exceeds one of these limits, narrow the watched folders
+or turn off **Include Subfolders** and rescan. The previous complete
+shelf stays available.
 
 Changes refresh in batches while the shelf is visible and idle. Return
 from reading or close a panel to pick up changes. Use **⌘R** on the Mac
@@ -356,10 +363,16 @@ shelf to rescan immediately, for example after replacing a file while
 preserving its timestamps.
 
 The resizable window opens in a grid and remembers your choice of grid
-or list. Use **Continue Reading** to see recently opened, available
-books you haven’t marked finished. **All** clears the filters. Click
-**Recent** to cycle through recent, title and author order. Use the
-search field to narrow a shelf or collection.
+or list. **Continue Reading** shows available books you’ve opened and
+haven’t marked finished, including titles beyond the 64 most recent.
+It checks for older saved positions in the background. **All** clears
+the filters. Click **Recent** to cycle through recent, title and author
+order. Type a title, author or filename to narrow a shelf or collection.
+Matches appear in batches. Press **Esc** to clear the search.
+
+When the shelf groups multiple copies of one book, you can search by
+any of their filenames. If the first copy disappears, the shelf and
+Notebook try another copy and verify its identity before opening it.
 
 Right-click a book, hold it or click its **…** to open **Book details**.
 See its cover, author, filename, format, size and saved passage when
@@ -523,6 +536,12 @@ Run `python3 examples/build-reference-epub.py` to rebuild the sample.
    Highlights saved by Desktop include the full quotation. For older or
    imported highlights, Sinopia tries to recover it from the matching
    book and labels any remaining short previews.
+
+For large libraries, you can start typing while the Notebook loads.
+Changing the search cancels the previous scan. Once it finishes, export
+uses the matching passages you saw, even if the source notes change
+later. Narrow the search if the matches exceed 512 MiB or 1,048,576
+entries. Large exports may take a moment to finish.
 
 Desktop saves up to 4,096 entries per book within an 8 MiB file. Quotes
 can contain up to 64 KiB of normalized text and notes up to 4 KiB of

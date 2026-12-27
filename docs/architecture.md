@@ -583,17 +583,26 @@ system history is independent of the 64-entry shelf order and the
 content-keyed position store. Adding an open file runs one confirmed
 [copy](../platforms/desktop/src/library/import.rs) at a time. The worker
 checks the reading key, compares direct neighbors, verifies the staged
-bytes and publishes in the main folder without overwriting. It scans
-at most 4,096 entries and accepts up to 64 MiB per source. Metadata and
+bytes and publishes in the main folder without overwriting. It streams
+the directory and counts regular EPUB and TXT files toward the same
+16,384-file limit as the watcher. Hidden books count toward capacity.
+Only visible copies qualify for reuse. Additional roots and subfolders
+count toward the shared watch limits on rescan. A source can occupy
+up to 64 MiB. Metadata and
 comparison reads have a 2 GiB budget in addition to the text identity
 and copy passes. Two 32 KiB buffers compare bytes. One EPUB decoder or
-one fallibly allocated text buffer supplies the identity. Normal quit
+one fallibly allocated text buffer supplies the identity. Cancellation
+is checked between entries, source reads, paired comparison blocks and
+copy blocks, and before publication. A blocking read or text identity
+pass can still finish. Normal quit
 waits for the copy. A second quit can interrupt it before publication.
 
 The Desktop [folder scan](../crates/sinopia-storage/src/library/folder.rs)
 uses one directory stream and one package at a time. The main folder
-and up to 16 additional roots share a breadth-first queue. The shelf
-yields after eight entries or directory boundaries. Reconfiguration
+and up to 16 additional roots share a breadth-first queue. A batch
+handles eight directory entries or boundaries. The window combines
+up to 16 batches and checks a 4 ms target between batches. A slow
+package read or the final sort can take longer. Reconfiguration
 cancels partial work. During a rescan the previous index remains visible
 until the final bounded sort and merge. Recursive discovery skips hidden
 directories and symlinks. The limit is 4,096 directories, 16,384 files,
@@ -616,6 +625,24 @@ and does no normalization or accent removal. Desktop supplies the
 in-memory folder rows, Web calls the same Rust through WASM on saved
 metadata, and OPDS matches titles and contributors on the loaded page.
 
+The [shelf query](../platforms/desktop/src/library/catalog/query.rs)
+retains result indices, a selection and a cursor into the current
+book’s locations. A nonempty query checks up to 512 locations per step
+and checks elapsed time every 32 steps against a 4 ms target. Edits
+discard the previous cursor. Explicit movement takes precedence over
+restoring the old selection. Clearing the query restores the filtered
+order in one pass without filesystem access.
+
+Continue Reading keeps the 64 recent entries and up to 16,384 older
+identities and text stamps in `library-continue-v1`. The backup
+allowlist includes both files. Only the Continue Reading filter looks
+for saves that predate this history. It copies up to 64 candidates per
+tick. One worker checks EPUB position keys and, for loose TXT, up to
+65,536 entries across the current and previous progress directories.
+It reads up to 16 MiB per text file and 256 MiB in total. Leaving the
+filter or rescanning cancels between files, records and 64 KiB reads.
+The reader rechecks the actual book before using a position.
+
 Marks are local to the host and independent of reading progress.
 Desktop keeps separate favourite and finished sets and can recognize
 unopened text files with the existing identity hints. Web stores marks
@@ -632,7 +659,10 @@ enables `ab_glyph`, the same PNG and JPEG decoders as the SD host, and
 the core location functions for percentages even without networking.
 Fixed panels retain the shared five-row grayscale renderer.
 
-The shelf schedules one visible book per worker, with no backlog. A page
+The shelf schedules one visible book per worker, with no backlog. If
+the path has disappeared or changed edition, it checks the next copy
+when the row is still visible. The cache keeps the indexed path as its
+key and shows the verified copy’s filename and size in Details. A page
 has at most 16 entries and the cache holds up to 32 previews. A thumbnail
 fits 384 × 576 pixels at four bytes per pixel. A scan, folder change or
 manual restore clears the cache. Leaving a book invalidates its preview.
@@ -744,15 +774,22 @@ ambiguous snapshot requires review. Reviewed device removals can leave
 full quotations and notes in local-only rows.
 
 The [shelf notebook](../platforms/desktop/src/library/shelf/notebook/scan.rs)
-copies up to 64 catalog rows per tick, allowing 8 MiB for paths and titles.
-One worker discovers up to 65,536 directory entries, then reads one
-notebook at a time. The result holds up to 16,384 rows with 32 MiB of
-text. Plain book matching allows 16 MiB per file and 256 MiB per scan.
-Legacy EPUB quotations use the inspector budgets. Closing cancels between
-books and source reads. Directory discovery and an in-progress record
-read may finish first. Search examines up to 64 rows or 256 KiB plus
-one row per tick. Mac export writes a temporary Markdown file beside
-the chosen destination before publishing it. The open-book export may
+copies up to 64 catalog locations per tick, allowing 8 MiB for paths and
+titles. One worker discovers up to 65,536 directory entries and reads
+one notebook at a time. It filters before staging matches in a private
+temporary file. On Unix it checks that the file has no remaining name
+and sets permissions to 0600 before writing. Each result has a 32-bit
+offset and shares book metadata. The result budget is 512 MiB on disk
+or 1,048,576 matches. The display cache holds up to 72 entries. Paging
+reads a bounded window synchronously. Plain book matching allows 16 MiB
+per file and 256 MiB per scan. Legacy EPUB quotations use the inspector
+budgets and allow 8 MiB of recovered text per book. Closing or editing
+the query cancels between directory entries, books, source reads and
+individual matches. The current book load can finish first.
+
+Mac export streams the completed snapshot through a 64 KiB buffer and
+flushes and syncs a temporary Markdown file beside the chosen destination
+before publication. The export is synchronous. The open-book export may
 synchronously recover old captions from the corresponding chapter.
 
 #### Mac notebook recovery and profile backups

@@ -134,6 +134,12 @@ USB, passage recovery, overnight drain and memory across longer sessions.
     endnote. Check that a turn past an illustration maps to the same
     text position after a device handoff.
 
+16. **[Larger libraries](../README.md#desktop-library)** · Find a
+    65th unfinished book, add an EPUB to a 5,000-entry folder and
+    search alternate filenames in batches. Open a surviving copy after
+    a search. Find and export annotation 16,385 across more than 32 MiB
+    of source text in the [Desktop Notebook](../README.md#desktop-notebook).
+
 ## X4 Pro sync priorities
 
 **MVP · Manual sync.** Open, read, save and close a book from the shelf
