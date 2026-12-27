@@ -427,8 +427,9 @@ fn cancel_and_menu_boundaries_do_not_save_or_turn() {
             [Select, Up, Down, Back, Up, Down, Down, Down, Select],
         )
         .unwrap();
-    assert_eq!(panel.frames.len(), 9);
-    assert!(panel.frames[1] == panel.frames[4] && panel.frames[4] == panel.frames[8]);
+    // Three moves reach Back after Statistics, Dictionary and Notes & links.
+    assert_eq!(panel.frames.len(), 10);
+    assert!(panel.frames[1] == panel.frames[4] && panel.frames[4] == panel.frames[9]);
     assert_eq!(
         trace.borrow().iter().map(|e| e.2).collect::<Vec<_>>(),
         [
