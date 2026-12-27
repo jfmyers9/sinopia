@@ -1,5 +1,6 @@
 //! One sink per desktop book opening. No clocks or files are opened by exports.
 mod import;
+pub(crate) use import::HistoryPreview;
 
 use super::{EventSink, Summary};
 use sinopia_core::{
