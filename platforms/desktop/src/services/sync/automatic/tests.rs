@@ -546,3 +546,46 @@ fn pending_records_are_account_scoped_and_clear_only_the_confirmed_turn() {
     assert_eq!(ledger.read().err(), Some(Conflict));
     assert_eq!(ledger.remember(later), Err(Conflict));
 }
+
+#[test]
+fn forgetting_an_offline_turn_keeps_the_save_and_agreement_but_blocks_unattended_retry() {
+    let mut f = Fixture::new(Service::BookOrbit);
+    let mut first = f.prepare().unwrap();
+    first.activate().unwrap();
+    f.save(NEXT);
+    f.peer.offline = true;
+    assert_eq!(f.finish(first), Err(Failure::Offline));
+    f.peer.offline = false;
+    let edit = Edit {
+        book: f.id,
+        at: NEXT,
+        edition: Edition::read(&f.path).unwrap(),
+    };
+    let ledger = Ledger::for_account(&f.dirs.current, &f.account).unwrap();
+    ledger.remember(edit).unwrap();
+    let ready = f.prepare().unwrap();
+    assert!(ready.pending());
+    assert!(ledger.forget(edit).is_err(), "live sync owns this book");
+    drop(ready);
+    ledger.forget(edit).unwrap();
+    assert!(ledger.read().unwrap().is_empty());
+    assert_eq!(f.load(), Some(NEXT));
+    assert_eq!(
+        confirmed(
+            &f.dirs.current,
+            &f.path,
+            f.id,
+            &f.account.origin,
+            f.account.service,
+            &f.account.user
+        )
+        .unwrap(),
+        Some(FIRST)
+    );
+    let before = f.peer.gets;
+    assert_eq!(f.prepare().err(), Some(Conflict));
+    assert_eq!(f.peer.gets, before);
+    assert_eq!(f.peer.puts, 0);
+    assert!(!ledger.dismissed(f.id, Some(FIRST)).unwrap());
+    assert!(ledger.dismissed(f.id, Some(NEXT)).unwrap());
+}

@@ -471,3 +471,5 @@ fn a_slow_upload_does_not_hide_or_drop_the_next_book_on_quit() {
     );
     assert_eq!(requests.iter().filter(|(m, _)| m == "PUT").count(), 2);
 }
+
+mod retries;
