@@ -15,6 +15,16 @@ pub(crate) enum Choice {
     Merge,
     Keep,
     Delete,
+    Custom,
+}
+
+/// One previously shared range missing on exactly one side. The surviving
+/// caption is for display only. The baseline slot identifies the decision.
+pub(super) struct Deletion<'a> {
+    pub mark: &'a Mark,
+    pub deleted_on_desktop: bool,
+    pub restore: bool,
+    slot: usize,
 }
 
 pub(super) struct Plan {
@@ -23,18 +33,22 @@ pub(super) struct Plan {
     desktop: Marks,
     reader: Marks,
     shared: Marks,
+    // Fixed-size, indexed by the original sorted agreement. A range absent
+    // from both snapshots is never offered for restoration.
+    restore: [bool; MAX_MARKS],
     pub to_desktop: usize,
     pub to_reader: usize,
     pub deleted_on_desktop: usize,
     pub deleted_on_reader: usize,
 }
 
-fn contains(store: &Marks, mark: &Mark) -> bool {
+fn index(store: &Marks, mark: &Mark) -> Option<usize> {
     let key = |m: &Mark| (m.start.chapter, m.start.byte_offset, m.end);
-    store
-        .entries()
-        .binary_search_by_key(&key(mark), key)
-        .is_ok()
+    store.entries().binary_search_by_key(&key(mark), key).ok()
+}
+
+fn contains(store: &Marks, mark: &Mark) -> bool {
+    index(store, mark).is_some()
 }
 
 // A missing one-sided mark is only a deletion when it was previously
@@ -112,6 +126,7 @@ impl Plan {
             desktop,
             reader,
             shared,
+            restore: [true; MAX_MARKS],
             to_desktop,
             to_reader,
             deleted_on_desktop,
@@ -129,6 +144,37 @@ impl Plan {
                 .any(|m| !contains(&self.shared, m))
     }
 
+    /// At most 32 baseline slots and two bounded binary searches per slot.
+    /// No allocation, file access or private notebook data during redraw.
+    pub fn deletions(&self) -> impl Iterator<Item = Deletion<'_>> {
+        self.shared
+            .entries()
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, mark)| {
+                let (mark, deleted_on_desktop) =
+                    match (index(&self.desktop, mark), index(&self.reader, mark)) {
+                        (Some(i), None) => (&self.desktop.entries()[i], false),
+                        (None, Some(i)) => (&self.reader.entries()[i], true),
+                        _ => return None,
+                    };
+                Some(Deletion {
+                    mark,
+                    deleted_on_desktop,
+                    restore: self.restore[slot],
+                    slot,
+                })
+            })
+    }
+
+    pub fn toggle_deletion(&mut self, row: usize) -> bool {
+        let Some(slot) = self.deletions().nth(row).map(|d| d.slot) else {
+            return false;
+        };
+        self.restore[slot] = !self.restore[slot];
+        true
+    }
+
     pub fn can_apply(&self, choice: Choice) -> bool {
         let conflicts = self.deleted_on_reader + self.deleted_on_desktop;
         let union = self.desktop.entries().len() + self.to_desktop + self.deleted_on_desktop;
@@ -138,6 +184,10 @@ impl Plan {
             Choice::Merge => conflicts == 0 && self.changed() && union <= MAX_MARKS,
             Choice::Keep => conflicts != 0 && union <= MAX_MARKS,
             Choice::Delete => conflicts != 0 && union - conflicts <= MAX_MARKS,
+            Choice::Custom => {
+                let removed = self.restore.iter().filter(|&&restore| !restore).count();
+                conflicts != 0 && union - removed <= MAX_MARKS
+            }
         }
     }
 
@@ -149,12 +199,22 @@ impl Plan {
         other: &'a Marks,
         choice: Choice,
     ) -> impl Iterator<Item = &'a Mark> {
-        let existing = here.entries().iter().filter(move |m| {
-            choice != Choice::Delete || !contains(&self.shared, m) || contains(other, m)
-        });
-        let missing = other.entries().iter().filter(move |m| {
-            !contains(here, m) && (choice != Choice::Delete || !contains(&self.shared, m))
-        });
+        let keep_single = move |m: &Mark| match index(&self.shared, m) {
+            None => true, // A new addition, never a deletion.
+            Some(slot) => match choice {
+                Choice::Custom => self.restore[slot],
+                Choice::Delete => false,
+                _ => true,
+            },
+        };
+        let existing = here
+            .entries()
+            .iter()
+            .filter(move |m| contains(other, m) || keep_single(m));
+        let missing = other
+            .entries()
+            .iter()
+            .filter(move |m| !contains(here, m) && keep_single(m));
         existing.chain(missing)
     }
 
