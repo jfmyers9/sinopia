@@ -187,11 +187,15 @@ geometry and grayscale values. Use `--card cover` for calibration.
 
 Open **Sinopia → Settings…** with **⌘,**. The app keeps private copies of
 installed files in its settings folder. You can disable an item, then
-select its **(off)** entry and enable it again. The originals stay unchanged.
+select its **(off)** entry and enable it again. Disabled copies still count
+toward storage limits. Select **Remove…** to free the space, or choose
+**Replace…** to update the copy under its existing name and keep its
+enabled or disabled state. Both actions ask for confirmation. Your source
+files stay unchanged. Reopen lookup to use a changed dictionary. Quit and
+reopen Sinopia to refresh fonts already in use.
 
 - **Fonts** · Choose **Install…** and select a TTF or OTF file. In a book,
-  press **A** to choose the new face in Aa. Quit and reopen Sinopia to
-  release a disabled font that is still in use.
+  press **A** to choose the new face in Aa.
 - **Dictionaries** · Choose **Install…** and select a StarDict `.ifo`
   beside its matching `.idx` and uncompressed `.dict`. Press **D** in a
   book to look up a word. Press **D** again to switch sources. See the
@@ -210,8 +214,17 @@ with **VO-Space**. The reading group contains the visible text in page
 order. The selected paragraph contains the current reading position.
 Use **Previous page** and **Next page** in the VoiceOver Actions menu
 (**VO-Command-Space**) on the shelf or in a book. Text across a page
-break is exposed one page at a time. Custom overlays such as the
-notebook and lookup do not yet expose their contents this way.
+break is exposed one page at a time.
+
+Press **⌘F** to search. Type in the focused field and press a result with
+**VO-Space**. In a book, **T** opens Contents and **D** opens lookup.
+Interact with each group to read the choices, definition or preview.
+Press **N** to edit a note and **M** to review saved passages. You can
+export from that list or from the library Notebook with **⇧⌘E**.
+If a save fails on exit, choose **Retry save** or **Keep reading** to
+preserve the position while you fix the problem. Device reviews expose
+both positions and the available decisions. In native recovery sheets,
+review the affected books before confirming a restore.
 
 ### Command-line installation
 
@@ -523,6 +536,10 @@ Run `python3 examples/build-reference-epub.py` to rebuild the sample.
    to choose yellow, green, blue or pink, and **Tab** to switch between
    **Local only** and **In exchange list**. Press **Enter** to save or
    **Esc** to cancel. **⌘U** clears the note field.
+   Drag or hold **Shift** with **← / →** to select text. Add **Option**
+   to move by word. Use **⌘A**, **⌘X**, **⌘C** and **⌘V** to select all,
+   cut, copy and paste. **⌘Z** undoes edits and **⇧⌘Z** redoes them
+   while the draft is open.
 3. Press **M** for this book’s saved passages. Select a row and press
    **N** to edit it or **Enter** to read it. Delete asks for confirmation.
 4. Return to the library and press **N**. Use **/** or **⌘F** to search by

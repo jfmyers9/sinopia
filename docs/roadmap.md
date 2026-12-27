@@ -140,6 +140,14 @@ USB, passage recovery, overnight drain and memory across longer sessions.
     a search. Find and export annotation 16,385 across more than 32 MiB
     of source text in the [Desktop Notebook](../README.md#desktop-notebook).
 
+17. **[Mac accessibility and maintenance](../README.md#mac-reading-settings-and-accessibility)** ·
+    Open a book, search, review contents, look up a word, annotate and
+    export using the Mac accessibility controls. Check conflict and
+    recovery choices. Exercise selection, undo and redo in a note.
+    Replace a dictionary and remove a disabled font without changing
+    source files. Native interface and host tests cover these paths.
+    Listening to the full workflow with VoiceOver remains a manual check.
+
 ## X4 Pro sync priorities
 
 **MVP · Manual sync.** Open, read, save and close a book from the shelf

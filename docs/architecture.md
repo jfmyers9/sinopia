@@ -103,11 +103,32 @@ file limits are 8 KiB for metadata, 8 MiB for the index and 128 MiB for
 data. A reading session can borrow font bytes until it ends, so disabling
 a loaded face retires it on restart.
 
+Remove and Replace recheck the chosen directory and file identities
+under the resource lock. The worker rejects links and unexpected
+members before retiring an installed set. On macOS a validated replacement
+swaps directories atomically and inherits the name and enabled state.
+The quota calculation excludes the outgoing set. Staging temporarily
+requires disk space for both copies. A new lookup observes the changed
+resource revision. Existing font references remain valid until restart.
+
 After presentation the host exposes up to 1,024 visible items and 1 MiB
 of text through AppKit. It uses painted shelf targets and the reader’s
 visible line boxes, with at most one pass over visible lines per paragraph.
-There is no background pagination. A queued book action must still match
-the visible page, including paths and book IDs. The native probe in
+The active overlay replaces the underlying list or book. Queries use
+cached results, visible controls and bounded previews without opening files
+or advancing scans. Each action must still match the visible snapshot,
+including the anchor or book paths where applicable. The window routes
+presses through existing commands, hit targets and native save panels.
+An assistive text range uses the containing cell for screen geometry.
+
+The desktop window feature uses `unicode-segmentation` for grapheme and
+word boundaries. The editor validates UTF-8 byte ranges and AppKit
+converts to and from UTF-16. An edit can scan one 4 KiB note. Undo and
+redo keep at most 32 previous editable states in total, excluding the
+current draft, quoted passage, transient clipboard and allocator costs.
+Closing the draft drops its history.
+
+The native probe in
 `platforms/desktop/macos/verify_accessibility.py` exercises the AppKit
 providers without changing the user’s VoiceOver settings.
 
