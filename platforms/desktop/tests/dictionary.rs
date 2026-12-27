@@ -344,6 +344,73 @@ impl LookupPair {
 }
 
 #[test]
+fn exact_selected_word_matches_device_button_lookup_without_allocating() {
+    let fixture = Fixture::write("Coffee house.");
+    let dictionary = open_local(&fixture.path("ifo"));
+    let frame = || Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+    let desktop = frame();
+    let text = format!("{WORD} {WORD}");
+    let reader = TextReader::new(text.as_str(), FONT, &desktop, TextStyle::new(24)).unwrap();
+    let anchor = reader.position();
+    let mut pair = LookupPair::open(&reader, &fixture, desktop, frame());
+    let start = ReadingPosition {
+        byte_offset: text.rfind(WORD).unwrap() as u64,
+        ..anchor
+    };
+    let mut overlay = DictionaryOverlay::default();
+    for (point, expected) in [
+        (
+            ReadingPosition {
+                chapter: Some(1),
+                ..start
+            },
+            WORD,
+        ),
+        (
+            ReadingPosition {
+                byte_offset: start.byte_offset + 1,
+                ..start
+            },
+            WORD,
+        ),
+        (
+            ReadingPosition {
+                byte_offset: u64::MAX,
+                ..start
+            },
+            WORD,
+        ),
+        (start, "Cafe"),
+        (start, "other"),
+        (anchor, text.as_str()),
+    ] {
+        assert_eq!(overlay.open_word(&reader, point, expected), Change::None);
+        assert!(!overlay.is_open());
+    }
+    // Measure only mapping the existing selection, excluding layout and dictionary I/O.
+    let allocation = allocation_counter::measure(|| {
+        assert_eq!(overlay.open_word(&reader, start, WORD), Change::Opened);
+    });
+    assert_eq!(allocation.count_total, 0);
+    pair.overlay = overlay;
+    assert_eq!(
+        pair.tools
+            .command(Command::Right, &reader, &pair.device, FONT),
+        Change::Redraw
+    );
+    pair.compare_frames(&reader, true);
+    pair.press(&reader, Command::Select, |word| {
+        assert_eq!(word, WORD);
+        dictionary.lookup(word)
+    });
+    pair.compare_frames(&reader, true);
+    pair.press(&reader, Command::Back, |_| panic!());
+    pair.compare_frames(&reader, false);
+    assert_eq!(reader.position(), anchor);
+    assert_eq!(pair.tools.totals().turns, 0);
+}
+
+#[test]
 fn desktop_and_device_tools_show_the_same_second_lookup_and_close_only_on_back() {
     let fixture = Fixture::write("Coffee house.");
     let dictionary = open_local(&fixture.path("ifo"));
@@ -646,6 +713,16 @@ fn selection_uses_chapter_local_offsets_on_a_later_streamed_epub_page() {
             .page_text()
             .get(range.start - page.start..range.end - page.start),
     );
+    let mut selected = DictionaryOverlay::default();
+    let start = ReadingPosition {
+        byte_offset: position.byte_offset + (range.start - page.start) as u64,
+        ..position
+    };
+    assert_eq!(
+        selected.open_word(&reader, start, overlay.selected_word(&reader).unwrap()),
+        Change::Opened
+    );
+    assert_eq!(selected.selected_range(&reader).unwrap(), range);
     assert_eq!(reader.position(), position);
 }
 
