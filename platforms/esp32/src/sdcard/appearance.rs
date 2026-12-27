@@ -2,7 +2,7 @@
 //! a draft. The caller reflows and acknowledges presentation before saving.
 use crate::{
     waveshare::{Button, SIZES},
-    x4::Event,
+    x4::{Event, menu::Rect},
 };
 use sinopia_core::{
     Input, LayoutOptions, TextStyle,
@@ -56,6 +56,7 @@ enum Field {
     Alignment,
     Secondary,
     PageMode,
+    QuickWeight,
     Left,
     Right,
     Top,
@@ -69,36 +70,48 @@ enum Field {
 
 use Field::*;
 
-// Retain the X4 Aa hitboxes, including Apply and Cancel. Only the outer
-// buttons edit a setting. Captions and gutters are inert.
+// Keep the familiar five chords from Size to Install / Use defaults.
+// Touch controls share their bounds with the renderer.
 const ROWS: [(Field, usize); 5] = [
-    (Size, 304),
-    (Face, 352),
-    (Margin, 400),
-    (Gap, 448),
-    (Alignment, 256),
+    (Size, 224),
+    (Face, 160),
+    (Margin, 416),
+    (Gap, 352),
+    (Alignment, 480),
 ];
 const ADVANCED: [(Field, usize); 8] = [
-    (Left, 112),
-    (Right, 160),
-    (Top, 208),
-    (Bottom, 256),
-    (ParagraphGap, 304),
-    (Indent, 352),
-    (Weight, 400),
-    (Hyphens, 448),
+    (Left, 128),
+    (Right, 192),
+    (Top, 256),
+    (Bottom, 320),
+    (ParagraphGap, 384),
+    (Indent, 448),
+    (Weight, 512),
+    (Hyphens, 576),
 ];
-const MODE: usize = 78;
-const MODE_WIDTH: usize = 176;
-const SWITCH: usize = 136;
-const BACK: usize = 54;
-const APPLY: usize = 496;
-const CANCEL: usize = 544;
-const SECONDARY: usize = 628;
-const LEFT: usize = 56;
-const RIGHT: usize = 424;
-const STEP: usize = 104;
-const HALF: usize = 21;
+const MODE: usize = 544;
+const SWITCH: usize = 608;
+const SECONDARY: usize = 672;
+const HALF: usize = 26;
+const FONT_ROWS: usize = 8;
+const PREVIEW: Rect = Rect(326, 10, 130, 56);
+const LEFT_BUTTON: Rect = Rect(24, 712, 208, 72);
+const RIGHT_BUTTON: Rect = Rect(248, 712, 208, 72);
+fn row(y: usize) -> Rect {
+    Rect(24, y - HALF, 432, HALF * 2)
+}
+fn choices(y: usize) -> [Rect; 2] {
+    [
+        Rect(168, y - HALF, 140, HALF * 2),
+        Rect(316, y - HALF, 140, HALF * 2),
+    ]
+}
+fn steps(y: usize) -> [Rect; 2] {
+    [
+        Rect(208, y - HALF, 64, HALF * 2),
+        Rect(392, y - HALF, 64, HALF * 2),
+    ]
+}
 
 // Even at the largest size leave room for two wide glyphs and a line
 // above the reading footer. The actual layout is validated on reflow.
@@ -124,6 +137,8 @@ pub(crate) struct Editor {
     book: bool,
     focus: Field,
     usb: bool,
+    preview: bool,
+    picker: Option<usize>,
 }
 
 impl Editor {
@@ -133,6 +148,8 @@ impl Editor {
             book,
             focus: Size,
             usb: false,
+            preview: false,
+            picker: None,
         }
     }
 
@@ -162,10 +179,26 @@ impl Editor {
     }
 
     pub(crate) fn input(&mut self, event: Event, catalog: &dyn TypeCatalog) -> Action {
+        if self.preview {
+            return match event {
+                Event::Touch(Gesture::Tap(..)) | Event::Button(_) => {
+                    self.preview = false;
+                    Action::Redraw
+                }
+                _ => Action::None,
+            };
+        }
+        if let Some(index) = self.picker {
+            return self.pick(event, index, catalog.font_count());
+        }
         match event {
             Event::Button(Button::HoldMiddle) => Action::Cancel,
             Event::Button(Button::Middle) if matches!(self.focus, Secondary | ClearLayout) => {
                 self.secondary()
+            }
+            Event::Button(Button::Middle) if self.advanced() => {
+                self.focus = Size;
+                Action::Redraw
             }
             Event::Button(Button::Middle) => Action::Apply(self.draft),
             Event::Button(Button::Tools) => {
@@ -177,7 +210,7 @@ impl Editor {
                     Some(&(field, _)) => field,
                     None if self.focus == ClearLayout => Size,
                     None if self.advanced() => ClearLayout,
-                    None if self.focus == PageMode => Left,
+                    None if matches!(self.focus, PageMode | QuickWeight) => Left,
                     None if self.focus != Secondary && (self.book || self.usb) => Secondary,
                     None => PageMode,
                 };
@@ -187,38 +220,106 @@ impl Editor {
                 self.adjust(self.focus, key == Input::Next, catalog)
             }
             Event::Touch(Gesture::Tap(x, y)) => {
-                let (x, y) = (usize::from(x), usize::from(y));
-                let hit = |cy: usize| (cy - HALF..cy + HALF).contains(&y);
-                if !(LEFT..RIGHT).contains(&x) {
-                    return Action::None;
-                }
-                if hit(APPLY) {
-                    return Action::Apply(self.draft);
-                }
-                if hit(CANCEL) {
-                    return Action::Cancel;
-                }
-                if !self.advanced() && hit(MODE) {
-                    if !(LEFT + MODE_WIDTH..RIGHT - MODE_WIDTH).contains(&x) {
-                        return self.adjust(PageMode, x >= RIGHT - MODE_WIDTH, catalog);
-                    }
-                    return Action::None;
-                }
-                if hit(if self.advanced() { BACK } else { SWITCH }) {
-                    self.focus = if self.advanced() { Size } else { Left };
+                if PREVIEW.contains(x, y) {
+                    self.preview = true;
                     return Action::Redraw;
                 }
-                if (self.advanced() || self.book || self.usb) && hit(SECONDARY) {
-                    return self.secondary();
+                if LEFT_BUTTON.contains(x, y) {
+                    return if self.advanced() {
+                        self.secondary()
+                    } else {
+                        Action::Cancel
+                    };
                 }
-                if !(LEFT + STEP..RIGHT - STEP).contains(&x)
-                    && let Some(&(field, _)) = self.rows().iter().find(|(_, cy)| hit(*cy))
+                if RIGHT_BUTTON.contains(x, y) {
+                    if self.advanced() {
+                        self.focus = Size;
+                        return Action::Redraw;
+                    }
+                    return Action::Apply(self.draft);
+                }
+                if !self.advanced() {
+                    if row(SWITCH).contains(x, y) {
+                        self.focus = Left;
+                        return Action::Redraw;
+                    }
+                    if (self.book || self.usb) && row(SECONDARY).contains(x, y) {
+                        return self.secondary();
+                    }
+                    if row(160).contains(x, y) && catalog.font_count() > 0 {
+                        self.focus = Face;
+                        self.picker = Some(self.draft.settings.font);
+                        return Action::Redraw;
+                    }
+                }
+                for &(field, cy) in self
+                    .rows()
+                    .iter()
+                    .chain(&[(PageMode, MODE), (QuickWeight, 288)])
                 {
-                    return self.adjust(field, x >= RIGHT - STEP, catalog);
+                    if !row(cy).contains(x, y) {
+                        continue;
+                    }
+                    let options = match field {
+                        PageMode | QuickWeight if self.advanced() => break,
+                        PageMode | Alignment | Weight | QuickWeight | Hyphens => choices(cy),
+                        _ => steps(cy),
+                    };
+                    if let Some(side) = options.iter().position(|rect| rect.contains(x, y)) {
+                        return self.adjust(field, side == 1, catalog);
+                    }
+                    break;
                 }
                 Action::None
             }
             _ => Action::None,
+        }
+    }
+    fn pick(&mut self, event: Event, index: usize, count: usize) -> Action {
+        let start = index / FONT_ROWS * FONT_ROWS;
+        let mut highlight = index;
+        let choose = match event {
+            Event::Button(Button::Page(k)) => {
+                highlight = if k == Input::Next {
+                    (index + 1).min(count.saturating_sub(1))
+                } else {
+                    index.saturating_sub(1)
+                };
+                None
+            }
+            Event::Button(Button::Middle) => Some(index),
+            Event::Button(Button::HoldMiddle) => {
+                self.picker = None;
+                return Action::Redraw;
+            }
+            Event::Touch(Gesture::Tap(x, y)) => {
+                if PREVIEW.contains(x, y) {
+                    self.picker = None;
+                    return Action::Redraw;
+                }
+                if LEFT_BUTTON.contains(x, y) && start > 0 {
+                    highlight = start - FONT_ROWS
+                }
+                if RIGHT_BUTTON.contains(x, y) && start + FONT_ROWS < count {
+                    highlight = start + FONT_ROWS
+                }
+                Rect(24, 88, 432, FONT_ROWS * 76)
+                    .contains(x, y)
+                    .then(|| start + (usize::from(y) - 88) / 76)
+            }
+            _ => None,
+        };
+        if let Some(n) = choose
+            && n < count
+        {
+            self.draft.settings.font = n;
+            self.picker = None;
+            Action::Redraw
+        } else if highlight != index {
+            self.picker = Some(highlight);
+            Action::Redraw
+        } else {
+            Action::None
         }
     }
 
@@ -252,7 +353,7 @@ impl Editor {
             }
             Margin => style.margin = step(style.margin, 0, MAX_MARGIN),
             Gap => style.line_gap = step(style.line_gap, 0, MAX_GAP),
-            Alignment => self.draft.justified = !self.draft.justified,
+            Alignment => self.draft.justified = right,
             PageMode => self.draft.quiet = right,
             Left | Right | Top | Bottom => {
                 let edge = match field {
@@ -267,8 +368,8 @@ impl Editor {
             }
             ParagraphGap => layout.paragraph_gap = step(layout.paragraph_gap, 0, MAX_GAP),
             Indent => layout.indent = step(layout.indent, 0, MAX_INDENT),
-            Weight => layout.bold = !layout.bold,
-            Hyphens => layout.hyphenate = !layout.hyphenate,
+            QuickWeight | Weight => layout.bold = right,
+            Hyphens => layout.hyphenate = right,
             Secondary | ClearLayout => return Action::None,
         }
         if before == (self.focus, self.draft) {

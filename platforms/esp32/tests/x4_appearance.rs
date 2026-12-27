@@ -71,20 +71,20 @@ fn installed_face_and_overrides_follow_the_passage_after_restart() {
     let mut reader = boot(root, &mut panel);
     let home = tap(388, 714);
     let defaults = tap(240, 126);
-    let apply = tap(240, 496);
+    let apply = tap(340, 748);
     let footer_edge = tap(450, 770);
-    let face = tap(370, 352);
-    let align = tap(370, 256);
-    let margin = tap(370, 400);
-    let book = tap(240, 276);
+    let face = tap(240, 160);
+    let align = tap(380, 480);
+    let margin = tap(420, 416);
+    let book = tap(388, 475);
     let resume = tap(240, 432);
     // No book is needed to set the global style.
     for input in [
         home,
         defaults,
-        tap(336, 78), // Quiet page by default.
+        tap(386, 544), // Quiet page by default.
         face,
-        face,
+        tap(240, 278),
         align,
         apply,
         Input::Home,
@@ -101,7 +101,7 @@ fn installed_face_and_overrides_follow_the_passage_after_restart() {
     assert_eq!(initial.font, 2);
     assert!(session.reader().justified());
     let turns = session.tools().totals().turns;
-    for input in [SELECT, book, tap(144, 78), align, margin, apply] {
+    for input in [SELECT, book, tap(240, 544), tap(240, 480), margin, apply] {
         send(&mut reader, &mut panel, input);
     }
     assert!(!reader.is_page_turn(footer_edge));
@@ -126,7 +126,7 @@ fn installed_face_and_overrides_follow_the_passage_after_restart() {
         send(&mut reader, &mut panel, input);
     }
     assert_eq!(reader.app().session().screen().settings(), changed);
-    for input in [SELECT, book, tap(240, 628)] {
+    for input in [SELECT, book, tap(240, 672)] {
         send(&mut reader, &mut panel, input);
     }
     assert!(reader.is_page_turn(footer_edge));

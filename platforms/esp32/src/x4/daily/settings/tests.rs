@@ -1,5 +1,6 @@
 use super::*;
 use sinopia_core::{Frame, PixelFormat};
+use std::io;
 
 fn frame() -> Frame {
     Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap()
@@ -44,7 +45,8 @@ fn actions_require_select_and_home_backs_out() {
     assert_eq!(panel.input(NEXT), Action::None);
     assert_eq!(panel.input(SELECT), Action::Close);
     assert_eq!(panel.input(PREV), Action::Redraw);
-    assert_eq!(panel.input(SELECT), Action::Sleep);
+    assert_eq!(panel.input(SELECT), Action::Light(35, 0));
+    assert_eq!(panel.input(SELECT), Action::Light(0, 0));
 
     let mut contact = crate::x4::input::Contact::default();
     assert_eq!(contact.report(&[0x90], 100), None);
@@ -58,27 +60,28 @@ fn actions_require_select_and_home_backs_out() {
 fn touch_targets_cover_both_tracks_and_buttons_without_selecting_on_a_miss() {
     let mut panel = Settings::new(255, 250);
     for (event, action) in [
-        (tap(72, 268), Action::Light(95, 100)),
-        (tap(408, 268), Action::Light(100, 100)),
-        (tap(408, 268), Action::None),
-        (tap(108, 268), Action::Light(0, 100)),
-        (tap(372, 268), Action::Light(100, 100)),
-        (tap(239, 268), Action::Light(50, 100)),
-        (tap(180, 444), Action::Light(50, 25)),
-        (tap(72, 444), Action::Light(50, 20)),
-        (tap(408, 444), Action::Light(50, 25)),
-        (tap(360, 444), Action::Light(50, 100)),
-        (tap(120, 444), Action::Light(50, 0)),
-        (tap(120, 268), Action::Light(0, 0)),
-        (tap(72, 444), Action::Redraw), // focus changed at limit
-        (tap(72, 444), Action::None),
-        (tap(240, 190), Action::Redraw), // enter brightness adjustment
+        (tap(72, 510), Action::Light(95, 100)),
+        (tap(408, 510), Action::Light(100, 100)),
+        (tap(408, 510), Action::None),
+        (tap(108, 510), Action::Light(0, 100)),
+        (tap(372, 510), Action::Light(100, 100)),
+        (tap(239, 510), Action::Light(50, 100)),
+        (tap(180, 646), Action::Light(50, 25)),
+        (tap(72, 646), Action::Light(50, 20)),
+        (tap(408, 646), Action::Light(50, 25)),
+        (tap(360, 646), Action::Light(50, 100)),
+        (tap(120, 646), Action::Light(50, 0)),
+        (tap(120, 510), Action::Light(0, 0)),
+        (tap(72, 646), Action::Redraw), // focus changed at limit
+        (tap(72, 646), Action::None),
+        (tap(240, 442), Action::Redraw), // enter brightness adjustment
         (NEXT, Action::Light(5, 0)),
-        (tap(240, 190), Action::Redraw),
-        (tap(232, 562), Action::None),
-        (tap(247, 562), Action::None),
-        (tap(231, 603), Action::Sleep),
-        (tap(248, 520), Action::Close),
+        (tap(240, 442), Action::Redraw),
+        (tap(232, 738), Action::None),
+        (tap(247, 738), Action::None),
+        (tap(231, 740), Action::Light(0, 0)),
+        (tap(120, 740), Action::Light(5, 0)),
+        (tap(248, 740), Action::Close),
     ] {
         assert_eq!(panel.input(event), action, "{event:?}");
     }
@@ -89,16 +92,16 @@ fn status_line_gutters_and_unrelated_events_are_inert() {
     let mut panel = Settings::new(40, 40);
     let before = panel;
     for event in [
-        tap(200, 107),
-        tap(400, 107),
+        tap(200, 362),
+        tap(400, 362),
         tap(240, 325),
-        tap(240, 560),
-        tap(456, 520),
-        tap(24, 604),
-        tap(23, 520),
-        tap(300, 758),
+        tap(240, 695),
+        tap(456, 740),
+        tap(24, 700),
+        tap(23, 740),
+        tap(300, 789),
         tap(u16::MAX, u16::MAX),
-        Event::Touch(Gesture::Hold(105, 562)),
+        Event::Touch(Gesture::Hold(105, 738)),
         Event::Button(Button::Tools),
         Event::Poll,
         Event::Sleep,
@@ -134,39 +137,39 @@ fn render_reuses_the_panel_and_only_battery_changes_in_the_status_area() {
     let pixels = screen.pixels().as_ptr();
     assert_eq!(screen.pixels().len(), 48_000);
     let mut panel = Settings::new(0, 100);
-    panel.draw(&mut screen, None).unwrap();
+    panel.draw_on(&mut screen, None, None).unwrap();
     let original = screen.pixels().to_vec();
-    panel.draw(&mut screen, Some((255, true))).unwrap();
+    panel.draw_on(&mut screen, Some((255, true)), None).unwrap();
     assert!(screen.pixels() == original);
-    panel.draw(&mut screen, Some((100, true))).unwrap();
+    panel.draw_on(&mut screen, Some((100, true)), None).unwrap();
     let charging = screen.pixels().to_vec();
-    assert_eq!(screen.gray_at(70, 106), 0);
-    panel.draw(&mut screen, Some((100, false))).unwrap();
+    assert_eq!(screen.gray_at(425, 367), 0);
+    panel
+        .draw_on(&mut screen, Some((100, false)), None)
+        .unwrap();
     assert_ne!(
-        &screen.pixels()[80 * 60..140 * 60],
-        &charging[80 * 60..140 * 60]
+        &screen.pixels()[330 * 60..400 * 60],
+        &charging[330 * 60..400 * 60]
     );
-    assert_eq!(&screen.pixels()[140 * 60..], &original[140 * 60..]);
-    panel.draw(&mut screen, Some((0, false))).unwrap();
-    assert_eq!(screen.gray_at(70, 106), 255);
-
-    // Check the focus band, slider fills and the full-row adjustment highlight.
-    assert_eq!(screen.gray_at(30, 190), 0);
-    assert_eq!(screen.gray_at(30, 268), 255);
-    assert_eq!(screen.gray_at(150, 265), 255);
-    assert_eq!(screen.gray_at(150, 441), 0);
+    assert_eq!(&screen.pixels()[410 * 60..], &original[410 * 60..]);
+    panel.draw_on(&mut screen, Some((0, false)), None).unwrap();
+    assert_eq!(screen.gray_at(425, 367), 255);
+    assert_eq!(screen.gray_at(150, 507), 255);
+    assert_eq!(screen.gray_at(150, 643), 0);
     for (event, x, y) in [
-        (SELECT, 30, 268),
-        (BACK, 30, 190),
-        (NEXT, 30, 366),
-        (NEXT, 30, 562),
-        (NEXT, 254, 562),
+        (SELECT, 30, 440),
+        (BACK, 10, 442),
+        (NEXT, 10, 578),
+        (NEXT, 19, 699),
+        (NEXT, 243, 699),
     ] {
         assert_eq!(panel.input(event), Action::Redraw);
-        panel.draw(&mut screen, None).unwrap();
+        panel.draw_on(&mut screen, None, None).unwrap();
         assert_eq!(screen.gray_at(x, y), 0);
     }
-    Settings::new(0, 100).draw(&mut screen, None).unwrap();
+    Settings::new(0, 100)
+        .draw_on(&mut screen, None, None)
+        .unwrap();
     assert_eq!(screen.pixels().as_ptr(), pixels);
     assert!(screen.pixels() == original);
 }
@@ -180,7 +183,7 @@ fn incompatible_geometry_or_format_is_rejected_before_drawing() {
     ] {
         screen.set_gray(0, 0, 0);
         assert_eq!(
-            panel.draw(&mut screen, None).unwrap_err().kind(),
+            panel.draw_on(&mut screen, None, None).unwrap_err().kind(),
             io::ErrorKind::InvalidInput
         );
         assert_eq!(screen.gray_at(0, 0), 0);

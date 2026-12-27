@@ -1,210 +1,212 @@
-use super::{Action, DISMISS, Target};
-use sinopia_core::{Frame, PixelFormat, TextReader, TextStyle, View};
-use std::io;
+use super::{Action, Frame, Menu, PixelFormat, Rect, TILES, TOP, TextReader, io};
+use alloc::format;
+use sinopia_core::controls::bookshelf::Labels;
 
-const BLACK: u8 = 0;
-const WHITE: u8 = 255;
-
-pub(super) fn paint(frame: &mut Frame, targets: &[Target], focus: Target) -> io::Result<()> {
-    // TextReader clears its destination. Reuse one 3,024-byte line buffer
-    // for every caption instead of allocating another portrait frame.
-    let mut page = Page {
-        frame,
-        strip: Frame::with_format(432, 56, PixelFormat::Mono1, 3024).map_err(io::Error::other)?,
-    };
-    page.frame.clear();
-
-    page.cross(
-        DISMISS.x + DISMISS.width / 2,
-        DISMISS.y + DISMISS.height / 2,
-    );
-    page.bar(24, 99, 432, 2);
-    for &target in targets {
-        page.control(target)?;
-    }
-    // Visual focus changes only the two targets involved in a move.
-    for row in page.frame.rows_mut().skip(focus.y).take(focus.height) {
-        for byte in &mut row[focus.x / 8..(focus.x + focus.width) / 8] {
-            *byte = !*byte;
+pub(crate) fn fill(frame: &mut Frame, Rect(x, y, w, h): Rect) {
+    for row in y..y + h {
+        for col in x..x + w {
+            frame.set_gray(col, row, 0)
         }
+    }
+}
+pub(crate) fn outline(frame: &mut Frame, Rect(x, y, w, h): Rect) {
+    for top in [y, y + h - 2] {
+        fill(frame, Rect(x, top, w, 2));
+    }
+    for left in [x, x + w - 2] {
+        fill(frame, Rect(left, y, 2, h));
+    }
+}
+pub(crate) fn invert(frame: &mut Frame, Rect(x, y, w, h): Rect) {
+    for row in frame.rows_mut().skip(y).take(h) {
+        for i in x..x + w {
+            row[i / 8] ^= 0x80 >> (i % 8);
+        }
+    }
+}
+pub(crate) fn arrow(frame: &mut Frame, x: usize, y: usize, right: bool) {
+    for d in 0..11 {
+        let left = if right { x + 5 - d } else { x + d - 5 };
+        fill(frame, Rect(left, y - 1 + d, 3, 3));
+        fill(frame, Rect(left, y - 1 - d, 3, 3));
+    }
+}
+pub(crate) fn sheet(frame: &mut Frame, book: Option<&Frame>, top: usize) -> io::Result<()> {
+    let valid = |f: &Frame| (f.width(), f.height(), f.format()) == (480, 800, PixelFormat::Mono1);
+    if !valid(frame) || book.is_some_and(|b| !valid(b)) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    frame.clear();
+    if let Some(book) = book {
+        // End at a blank scan line when possible so the sheet does not
+        // leave half a line of body text above its top border.
+        let edge = top.saturating_sub(6);
+        let cutoff = (edge.saturating_sub(64)..edge)
+            .rev()
+            .find(|&y| {
+                book.pixels()[y * book.stride()..(y + 1) * book.stride()]
+                    .iter()
+                    .all(|&b| b == 255)
+            })
+            .unwrap_or(edge);
+        for (row, source) in frame
+            .rows_mut()
+            .zip(book.pixels().chunks_exact(book.stride()))
+            .take(cutoff)
+        {
+            row.copy_from_slice(source);
+        }
+        fill(frame, Rect(0, top, 480, 3));
     }
     Ok(())
 }
-
-struct Page<'a> {
-    frame: &'a mut Frame,
-    strip: Frame,
-}
-
-impl Page<'_> {
-    fn control(&mut self, target: Target) -> io::Result<()> {
-        let Target {
-            x,
-            y,
-            width,
-            height,
-            action,
-        } = target;
-        let cy = y + height / 2;
-        let cx = x + 46;
-        // The connected footer shares the button treatment above it.
-        // Keep the offline Home row full-width and unchanged.
-        if width < 432 {
-            for top in [y, y + height - 2] {
-                self.bar(x, top, width, 2);
-            }
-            for left in [x, x + width - 2] {
-                self.bar(left, y, 2, height);
+pub(crate) fn disk(f: &mut Frame, x: usize, y: usize, r: usize, color: u8) {
+    for j in y - r..=y + r {
+        for i in x - r..=x + r {
+            if i.abs_diff(x).pow(2) + j.abs_diff(y).pow(2) <= r * r {
+                f.set_gray(i, j, color)
             }
         }
-        let title = match action {
-            Action::Home => {
-                self.chevron(x + 26, cy, false);
-                self.text(x + 49, cy, 30, "Home")?;
-                return Ok(());
+    }
+}
+pub(crate) fn sun(f: &mut Frame, x: usize, y: usize) {
+    disk(f, x, y, 10, 0);
+    disk(f, x, y, 7, 255);
+    for i in 14..20 {
+        for (a, b) in [(x - i, y), (x + i, y), (x, y - i), (x, y + i)] {
+            fill(f, Rect(a - 1, b - 1, 3, 3))
+        }
+    }
+    for i in 10..14 {
+        for a in [x - i, x + i] {
+            for b in [y - i, y + i] {
+                fill(f, Rect(a - 1, b - 1, 3, 3))
             }
-            Action::Marks => return self.text(x + 14, cy, 24, "Bookmarks"),
-            Action::Contents => return self.text(x + 31, cy, 27, "Contents"),
-            Action::Sync => {
-                return self.text(x + 12, cy, 23, "KOReader Sync");
+        }
+    }
+}
+pub(crate) fn paint(
+    menu: &Menu,
+    frame: &mut Frame,
+    context: Option<(&Frame, &TextReader<'_>)>,
+) -> io::Result<()> {
+    sheet(frame, context.map(|(book, _)| book), TOP)?;
+    let sans = Labels::new(sinopia_fonts::SANS).map_err(io::Error::other)?;
+    let serif = Labels::new(sinopia_fonts::SERIF).map_err(io::Error::other)?;
+    if let Some((_, reader)) = context {
+        let p = usize::from(reader.progress().book_permille.min(1000));
+        let pct = if p == 1000 {
+            100
+        } else {
+            ((p + 5) / 10).min(99)
+        };
+        sans.line(
+            frame,
+            22.,
+            &format!("Chapter {} of {}  ·  {pct}%", menu.chapter + 1, menu.count),
+            100..380,
+            317,
+            true,
+        );
+        let title = reader
+            .chapter_label(menu.chapter)
+            .unwrap_or_default()
+            .trim();
+        serif.line(
+            frame,
+            32.,
+            if title.is_empty() { "Contents" } else { title },
+            102..378,
+            355,
+            true,
+        );
+        for i in (24..456).step_by(5) {
+            fill(frame, Rect(i, 392, 2, 5))
+        }
+        fill(frame, Rect(24, 392, 432 * p / 1000, 5));
+    } else {
+        serif.line(frame, 36., "Reading", 102..378, 340, true);
+    }
+    for i in 0..TILES + 2 {
+        let Some((rect, action)) = menu.target(i) else {
+            continue;
+        };
+        let Rect(x, y, w, h) = rect;
+        let cx = x + w / 2;
+        let cy = y + 34;
+        outline(frame, rect);
+        let label = match action {
+            Action::Contents => {
+                for row in [cy - 12, cy, cy + 12] {
+                    fill(frame, Rect(cx - 17, row - 2, 5, 5));
+                    fill(frame, Rect(cx - 6, row - 1, 24, 3));
+                }
+                "Contents"
             }
-            Action::Library => {
-                self.books(cx, cy);
-                "Library"
+            Action::Marks => {
+                fill(frame, Rect(cx - 13, cy - 17, 26, 3));
+                for l in [cx - 13, cx + 10] {
+                    fill(frame, Rect(l, cy - 17, 3, 34))
+                }
+                for n in 0..12 {
+                    for l in [cx - n, cx + n] {
+                        fill(frame, Rect(l - 1, cy + 6 + n * 3 / 4, 3, 3))
+                    }
+                }
+                "Bookmarks"
             }
             Action::Typography => {
-                self.text(cx - 25, cy, 39, "Aa")?;
-                "Text & layout"
-            }
-            Action::Tools => {
-                self.search(cx, cy);
-                "Reading tools"
+                serif.line(frame, 44., "Aa", x..x + w, cy, true);
+                "Text"
             }
             Action::Light => {
-                self.sun(cx, cy);
+                sun(frame, cx, cy);
                 "Frontlight"
             }
-            Action::Sleep | Action::Close => {
-                return if action == Action::Sleep {
-                    self.disk(x + 50, cy, 17, BLACK);
-                    self.disk(x + 58, cy - 7, 16, WHITE);
-                    self.text(x + 83, cy, 30, "Sleep")
-                } else {
-                    self.text(x + 25, cy, 30, "Resume")?;
-                    self.arrow(x + 168, cy, true);
-                    Ok(())
-                };
+            Action::Tools => {
+                for col in [cx - 14, cx, cx + 14] {
+                    disk(frame, col, cy, 4, 0)
+                }
+                "More"
             }
-            Action::None | Action::Redraw => unreachable!(),
+            Action::Stats => {
+                for (dx, height) in [(0, 16), (13, 34), (26, 24)] {
+                    outline(frame, Rect(cx - 17 + dx, cy + 17 - height, 9, height))
+                }
+                "Stats"
+            }
+            Action::Sync => {
+                for (j, right) in [(cy - 9, true), (cy + 9, false)] {
+                    fill(frame, Rect(cx - 16, j - 1, 32, 3));
+                    arrow(frame, if right { cx + 11 } else { cx - 11 }, j, right)
+                }
+                "Sync"
+            }
+            Action::Library => "Library",
+            Action::Sleep => "Sleep",
+            Action::Close => "Resume",
+            Action::Chapter(n) => {
+                arrow(frame, cx, y + h / 2, n > menu.chapter);
+                ""
+            }
+            _ => unreachable!(),
         };
-        self.text(x + 94, cy, 31, title)?;
-        self.chevron(x + width - 22, cy, true);
-        // A rule in the gutter stays visible with either neighbor selected.
-        if action != Action::Light {
-            self.bar(x, y + height + 5, width, 1);
+        if !label.is_empty() {
+            sans.line(
+                frame,
+                if i < 6 { 24. } else { 26. },
+                label,
+                x + 3..x + w - 3,
+                if i < 6 { y + 81 } else { y + h / 2 },
+                true,
+            )
         }
-        Ok(())
-    }
-
-    fn books(&mut self, x: usize, y: usize) {
-        self.bar(x - 21, y - 19, 10, 38);
-        self.bar(x - 7, y - 23, 9, 42);
-        for i in 0..36 {
-            self.bar(x + 6 + i / 4, y - 17 + i, 8, 1);
+        if action == Action::Close || i == menu.focus {
+            invert(frame, rect);
         }
-        self.bar(x - 24, y + 22, 50, 3);
-    }
-
-    fn search(&mut self, x: usize, y: usize) {
-        self.disk(x - 6, y - 6, 17, BLACK);
-        self.disk(x - 6, y - 6, 13, WHITE);
-        for i in 0..16 {
-            self.bar(x + 4 + i, y + 4 + i, 5, 5);
+        if i == menu.focus {
+            outline(frame, Rect(x - 4, y - 4, w + 8, h + 8));
         }
     }
-
-    fn sun(&mut self, x: usize, y: usize) {
-        self.disk(x, y, 14, BLACK);
-        self.disk(x, y, 10, WHITE);
-        for offset in [0, 43] {
-            self.bar(x - 25 + offset, y - 2, 8, 4);
-            self.bar(x - 2, y - 25 + offset, 4, 8);
-        }
-        for i in 12..18 {
-            for left in [x - i, x + i] {
-                for top in [y - i, y + i] {
-                    self.bar(left - 2, top - 2, 4, 4);
-                }
-            }
-        }
-    }
-
-    fn cross(&mut self, x: usize, y: usize) {
-        for i in 0..32 {
-            self.bar(x - 18 + i, y - 18 + i, 5, 5);
-            self.bar(x + 13 - i, y - 18 + i, 5, 5);
-        }
-    }
-
-    fn arrow(&mut self, x: usize, y: usize, right: bool) {
-        self.bar(x - 16, y - 1, 32, 3);
-        self.chevron(if right { x + 16 } else { x - 16 }, y, right);
-    }
-
-    fn chevron(&mut self, x: usize, y: usize, right: bool) {
-        for i in 0..12 {
-            let left = if right { x - i } else { x + i };
-            self.bar(left - 2, y - 2 + i, 4, 4);
-            self.bar(left - 2, y - 2 - i, 4, 4);
-        }
-    }
-
-    fn bar(&mut self, x: usize, y: usize, width: usize, height: usize) {
-        for row in y..y + height {
-            for column in x..x + width {
-                self.frame.set_gray(column, row, BLACK);
-            }
-        }
-    }
-
-    fn disk(&mut self, x: usize, y: usize, radius: usize, color: u8) {
-        for row in y - radius..=y + radius {
-            for column in x - radius..=x + radius {
-                if row.abs_diff(y).pow(2) + column.abs_diff(x).pow(2) <= radius * radius {
-                    self.frame.set_gray(column, row, color);
-                }
-            }
-        }
-    }
-
-    fn text(&mut self, x: usize, cy: usize, size: u16, text: &str) -> io::Result<()> {
-        let style = TextStyle {
-            font_size: size,
-            margin: 2,
-            line_gap: 0,
-        };
-        let reader = TextReader::new(text, sinopia_fonts::SANS, &self.strip, style)
-            .map_err(io::Error::other)?;
-        if reader.page_text() != text {
-            return Err(io::Error::other("Reading menu label overflow"));
-        }
-        reader.render(&mut self.strip);
-        let top = cy - usize::from(size) * 3 / 5 - 2;
-        for (dy, row) in self
-            .strip
-            .pixels()
-            .chunks_exact(self.strip.stride())
-            .enumerate()
-        {
-            for (bx, &byte) in row.iter().enumerate() {
-                let mut ink = !byte;
-                while ink != 0 {
-                    let dx = 8 * bx + 7 - ink.trailing_zeros() as usize;
-                    self.frame.set_gray(x - 2 + dx, top + dy, BLACK);
-                    ink &= ink - 1;
-                }
-            }
-        }
-        Ok(())
-    }
+    Ok(())
 }

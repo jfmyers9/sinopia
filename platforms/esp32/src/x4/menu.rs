@@ -1,11 +1,12 @@
-//! Portrait reading menu. The host retains the page and performs the action
-//! after input. Moving focus never dispatches a command to the reader.
+//! The chapter panel overlays the acknowledged page, never the other way around.
 use super::Event;
 use crate::waveshare::Button;
-use sinopia_core::{Frame, Input, PixelFormat, touch::Gesture};
+use sinopia_core::{Frame, Input, PixelFormat, TextReader, touch::Gesture};
 use std::io;
 
-mod draw;
+mod contents;
+pub(crate) use contents::{ChapterAction, Contents};
+pub(crate) mod draw;
 #[cfg(test)]
 mod tests;
 
@@ -14,9 +15,10 @@ pub enum Action {
     None,
     Redraw,
     Close,
-    Home,
     Sync,
+    Stats,
     Contents,
+    Chapter(usize),
     Marks,
     Library,
     Typography,
@@ -25,153 +27,93 @@ pub enum Action {
     Sleep,
 }
 
+#[derive(Default)]
 pub struct Menu {
     focus: usize,
     connected: bool,
+    chapter: usize,
+    count: usize,
 }
 
-#[derive(Clone, Copy)]
-struct Target {
-    x: usize,
-    y: usize,
-    width: usize,
-    height: usize,
-    action: Action,
-}
-
-impl Target {
-    const fn row(y: usize, action: Action) -> Self {
-        Self {
-            x: 24,
-            y,
-            width: 432,
-            height: 104,
-            action,
-        }
-    }
-
-    const fn button(x: usize, action: Action) -> Self {
-        Self {
-            x,
-            y: 584,
-            width: 208,
-            height: 88,
-            action,
-        }
-    }
-
-    fn contains(self, x: usize, y: usize) -> bool {
-        (self.x..self.x + self.width).contains(&x) && (self.y..self.y + self.height).contains(&y)
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Rect(pub usize, pub usize, pub usize, pub usize);
+impl Rect {
+    pub(crate) fn contains(self, x: u16, y: u16) -> bool {
+        let Self(l, t, w, h) = self;
+        (l..l + w).contains(&usize::from(x)) && (t..t + h).contains(&usize::from(y))
     }
 }
 
-// Each target starts and ends on a byte boundary for Mono1 inversion.
-// The header X duplicates Resume for touch and needs no extra key stop.
-const TARGETS: [Target; 9] = [
-    Target {
-        x: 24,
-        y: 16,
-        width: 152,
-        height: 72,
-        action: Action::Marks,
-    },
-    Target {
-        x: 192,
-        y: 16,
-        width: 176,
-        height: 72,
-        action: Action::Contents,
-    },
-    Target::row(108, Action::Library),
-    Target::row(224, Action::Typography),
-    Target::row(340, Action::Tools),
-    Target::row(456, Action::Light),
-    Target::button(24, Action::Sleep),
-    Target::button(248, Action::Close),
-    Target {
-        x: 24,
-        y: 688,
-        width: 432,
-        height: 66,
-        action: Action::Home,
-    },
-];
-// Keep the offline menu and its hit areas unchanged. When the host has
-// a review transport, the Home row shares space with Sync.
-const CONNECTED: [Target; 10] = [
-    TARGETS[0],
-    TARGETS[1],
-    TARGETS[2],
-    TARGETS[3],
-    TARGETS[4],
-    TARGETS[5],
-    TARGETS[6],
-    TARGETS[7],
-    Target {
-        width: 224,
-        ..TARGETS[8]
-    },
-    Target {
-        x: 264,
-        width: 192,
-        action: Action::Sync,
-        ..TARGETS[8]
-    },
-];
+const TOP: usize = 280;
+const PREV: Rect = Rect(24, 304, 72, 72);
+const NEXT: Rect = Rect(384, 304, 72, 72);
+const TILES: usize = 9;
 
-const DISMISS: Target = Target {
-    x: 384,
-    y: 18,
-    width: 72,
-    height: 72,
-    action: Action::Close,
-};
-
-impl Default for Menu {
-    fn default() -> Self {
-        Self::new(false)
-    }
-}
 impl Menu {
     pub(crate) fn new(connected: bool) -> Self {
         Self {
             connected,
-            // Library stays the first selection. Previous reaches Contents.
-            focus: 2,
+            ..Self::default()
         }
     }
-
-    fn targets(&self) -> &'static [Target] {
-        if self.connected { &CONNECTED } else { &TARGETS }
+    fn target(&self, index: usize) -> Option<(Rect, Action)> {
+        use Action::*;
+        let action = match index {
+            0 => Contents,
+            1 => Marks,
+            2 => Typography,
+            3 => Light,
+            4 if self.connected => Sync,
+            4 => Stats,
+            5 => Tools,
+            6 => Library,
+            7 => Sleep,
+            8 => Close,
+            9 if self.chapter > 0 => return Some((PREV, Chapter(self.chapter - 1))),
+            10 if self.chapter + 1 < self.count => return Some((NEXT, Chapter(self.chapter + 1))),
+            _ => return Option::None,
+        };
+        let x = 24 + 148 * (index % 3);
+        let (y, height) = match index / 3 {
+            0 => (420, 110),
+            1 => (540, 110),
+            _ => (682, 88),
+        };
+        Some((Rect(x, y, 136, height), action))
     }
 
     pub fn draw(&self, frame: &mut Frame) -> io::Result<()> {
-        if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        draw::paint(frame, self.targets(), self.targets()[self.focus])
+        draw::paint(self, frame, None)
+    }
+    pub(crate) fn draw_on(
+        &mut self,
+        frame: &mut Frame,
+        book: &Frame,
+        reader: &TextReader<'_>,
+    ) -> io::Result<()> {
+        self.chapter = reader.chapter_index().unwrap_or(0);
+        self.count = reader.chapter_count();
+        draw::paint(self, frame, Some((book, reader)))
     }
 
     pub fn input(&mut self, event: Event) -> Action {
         match event {
-            Event::Touch(Gesture::Tap(x, y)) => self
-                .targets()
-                .iter()
-                .chain([&DISMISS])
-                .find(|target| target.contains(usize::from(x), usize::from(y)))
-                .map_or(Action::None, |target| target.action),
-            Event::Button(Button::Middle) => self.targets()[self.focus].action,
+            Event::Touch(Gesture::Tap(0..480, 0..280)) => Action::Close,
+            Event::Touch(Gesture::Tap(x, y)) => (0..TILES + 2)
+                .filter_map(|i| self.target(i))
+                .find(|(rect, _)| rect.contains(x, y))
+                .map_or(Action::None, |(_, a)| a),
+            Event::Button(Button::Middle) => {
+                self.target(self.focus).map_or(Action::None, |(_, a)| a)
+            }
             Event::Button(Button::HoldMiddle) => Action::Close,
-            Event::Button(Button::Page(input)) => {
-                let old = self.focus;
-                self.focus = match input {
-                    Input::Previous => old.saturating_sub(1),
-                    Input::Next => (old + 1).min(self.targets().len() - 1),
-                };
-                if self.focus == old {
-                    Action::None
-                } else {
-                    Action::Redraw
+            Event::Button(Button::Page(key)) => {
+                let step = if key == Input::Next { 1 } else { TILES + 1 };
+                loop {
+                    self.focus = (self.focus + step) % (TILES + 2);
+                    if self.target(self.focus).is_some() {
+                        return Action::Redraw;
+                    }
                 }
             }
             _ => Action::None,

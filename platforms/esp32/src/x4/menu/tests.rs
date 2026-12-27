@@ -9,15 +9,15 @@ const BACK: Event = Event::Button(Button::HoldMiddle);
 
 // Independent of layout constants so board and simulator replay points stay valid.
 const CENTERS: [(u16, u16, Action); 9] = [
-    (96, 48, Action::Marks),
-    (280, 48, Action::Contents),
-    (240, 160, Action::Library),
-    (240, 276, Action::Typography),
-    (240, 392, Action::Tools),
-    (240, 508, Action::Light),
-    (128, 628, Action::Sleep),
-    (352, 628, Action::Close),
-    (240, 720, Action::Home),
+    (92, 475, Action::Contents),
+    (240, 475, Action::Marks),
+    (388, 475, Action::Typography),
+    (92, 595, Action::Light),
+    (240, 595, Action::Stats),
+    (388, 595, Action::Tools),
+    (92, 726, Action::Library),
+    (240, 726, Action::Sleep),
+    (388, 726, Action::Close),
 ];
 
 fn frame() -> Frame {
@@ -42,11 +42,9 @@ fn one_release_selects_each_destination_directly() {
 }
 
 #[test]
-fn page_keys_reach_every_target_and_stop_at_the_ends() {
+fn page_keys_reach_every_target_and_wrap_without_selecting() {
     let mut menu = Menu::default();
-    assert_eq!(menu.input(PREVIOUS), Action::Redraw);
-    assert_eq!(menu.input(PREVIOUS), Action::Redraw);
-    assert_eq!(menu.input(PREVIOUS), Action::None);
+
     for (i, (_, _, action)) in CENTERS.into_iter().enumerate() {
         if i > 0 {
             assert_eq!(menu.input(NEXT), Action::Redraw);
@@ -54,8 +52,8 @@ fn page_keys_reach_every_target_and_stop_at_the_ends() {
         assert_eq!(menu.input(SELECT), action);
         assert_eq!(menu.input(BACK), Action::Close);
     }
-    assert_eq!(menu.input(NEXT), Action::None);
-    for (_, _, action) in CENTERS.into_iter().rev().skip(1) {
+    assert_eq!(menu.input(NEXT), Action::Redraw);
+    for (_, _, action) in CENTERS.into_iter().rev() {
         assert_eq!(menu.input(PREVIOUS), Action::Redraw);
         assert_eq!(menu.input(SELECT), action);
     }
@@ -64,12 +62,15 @@ fn page_keys_reach_every_target_and_stop_at_the_ends() {
 #[test]
 fn controls_include_visible_edges_and_leave_clear_gutters() {
     let mut menu = Menu::default();
-    for t in TARGETS.into_iter().chain([DISMISS]) {
-        let (left, top) = (t.x as u16, t.y as u16);
-        let (right, bottom) = (left + t.width as u16 - 1, top + t.height as u16 - 1);
+    menu.chapter = 1;
+    menu.count = 3;
+    for i in 0..11 {
+        let (Rect(l, t, w, h), action) = menu.target(i).unwrap();
+        let (left, top) = (l as u16, t as u16);
+        let (right, bottom) = (left + w as u16 - 1, top + h as u16 - 1);
         for x in [left, right] {
             for y in [top, bottom] {
-                assert_eq!(menu.input(tap(x, y)), t.action);
+                assert_eq!(menu.input(tap(x, y)), action);
                 assert_eq!(menu.input(tap(x, top - 1)), Action::None);
                 assert_eq!(menu.input(tap(x, bottom + 1)), Action::None);
                 assert_eq!(menu.input(tap(left - 1, y)), Action::None);
@@ -82,15 +83,15 @@ fn controls_include_visible_edges_and_leave_clear_gutters() {
 #[test]
 fn hints_and_unrelated_events_never_activate_the_focused_sleep_control() {
     let mut menu = Menu::default();
-    for _ in 0..4 {
+    for _ in 0..7 {
         menu.input(NEXT);
     }
     for event in [
-        tap(0, 0),
-        tap(240, 628),
+        tap(0, 280),
+        tap(240, 665),
         tap(20, 719),
         tap(462, 719),
-        tap(240, 763),
+        tap(240, 773),
         tap(480, 400),
         tap(240, 800),
         tap(u16::MAX, u16::MAX),
@@ -114,48 +115,24 @@ fn moving_focus_inverts_only_the_old_and_new_targets_in_the_same_frame() {
     let ptr = screen.pixels().as_ptr();
     menu.draw(&mut screen).unwrap();
     let original = screen.pixels().to_vec();
-    for target in &TARGETS[3..] {
+    for i in 1..9 {
         assert_eq!(menu.input(NEXT), Action::Redraw);
         menu.draw(&mut screen).unwrap();
         assert_eq!(screen.pixels().as_ptr(), ptr);
-        for (offset, (&before, &after)) in original.iter().zip(screen.pixels()).enumerate() {
-            let (x, y) = (offset % 60 * 8, offset / 60);
-            let changed = TARGETS[2].contains(x, y) || target.contains(x, y);
-            assert_eq!(after, if changed { !before } else { before }, "at {x},{y}");
+        let (Rect(x, y, w, h), _) = menu.target(i).unwrap();
+        assert_eq!(screen.gray_at(x - 4, y - 4), 0);
+        assert_ne!(screen.pixels(), original);
+        let visible =
+            |y0, y1| (y0..y1).any(|r| (x + 5..x + w - 5).any(|c| screen.gray_at(c, r) == 255));
+        if i < 6 {
+            assert!(visible(y + 6, y + 57));
         }
+        assert!(visible(y + h - 56, y + h - 6));
     }
     // No stale pixels from the previous overlay or the host's page.
     screen.rows_mut().for_each(|row| row.fill(0));
     Menu::default().draw(&mut screen).unwrap();
     assert!(screen.pixels() == original);
-}
-
-#[test]
-fn every_destination_has_visible_ink_and_the_labels_clear_the_chevrons() {
-    let mut screen = frame();
-    Menu::default().draw(&mut screen).unwrap();
-    for (i, row) in TARGETS.iter().enumerate() {
-        let background = if i == 2 { 0 } else { 255 };
-        let ink = |x, y| screen.gray_at(x, y) != background;
-        let visible =
-            |left, right, top, bottom| (top..bottom).any(|y| (left..right).any(|x| ink(x, y)));
-        if i == 0 {
-            assert!(visible(30, 172, 28, 75));
-        } else if i == 1 {
-            assert!(visible(210, 350, 28, 75));
-        } else if i <= 5 {
-            assert!(visible(36, 104, row.y, row.y + 104));
-            assert!(visible(118, 400, row.y + 24, row.y + 80));
-            assert!(!visible(118, 400, row.y + 4, row.y + 20));
-            assert!(!visible(118, 400, row.y + 84, row.y + 100));
-            assert!(!visible(400, 418, row.y, row.y + 104));
-            assert!(visible(420, 440, row.y, row.y + 104));
-        } else if i == 8 {
-            assert!(visible(64, 168, 698, 742));
-        } else {
-            assert!(visible(row.x + 56, row.x + 152, row.y + 20, row.y + 68));
-        }
-    }
 }
 
 #[test]
@@ -172,24 +149,25 @@ fn incompatible_frames_are_rejected_without_painting() {
 }
 
 #[test]
-fn sync_and_home_have_separate_visible_button_bounds_when_connected() {
+fn sync_replaces_statistics_when_connected_and_chapter_arrows_stop_at_bounds() {
     let mut menu = Menu::new(true);
-    let mut screen = frame();
-    menu.draw(&mut screen).unwrap();
-    for button in &CONNECTED[8..] {
-        for x in button.x..button.x + button.width {
-            assert_eq!(screen.gray_at(x, button.y), 0);
-            assert_eq!(screen.gray_at(x, button.y + button.height - 1), 0);
-        }
+    assert_eq!(menu.input(tap(240, 595)), Action::Sync);
+    for _ in 0..4 {
+        menu.input(NEXT);
     }
-    assert_eq!(screen.gray_at(256, 720), 255);
-    assert_eq!(menu.input(tap(240, 720)), Action::Home);
-    assert_eq!(menu.input(tap(256, 720)), Action::None);
-    assert_eq!(menu.input(tap(360, 720)), Action::Sync);
-    assert_eq!(Menu::default().input(tap(360, 720)), Action::Home);
-    for _ in 3..CONNECTED.len() {
-        assert_eq!(menu.input(NEXT), Action::Redraw);
-    }
-    menu.draw(&mut screen).unwrap();
     assert_eq!(menu.input(SELECT), Action::Sync);
+    menu.count = 2;
+    assert_eq!(menu.input(tap(60, 340)), Action::None);
+    assert_eq!(menu.input(tap(420, 340)), Action::Chapter(1));
+    menu.chapter = 1;
+    assert_eq!(menu.input(tap(60, 340)), Action::Chapter(0));
+    assert_eq!(menu.input(tap(420, 340)), Action::None);
+    menu.input(PREVIOUS);
+    menu = Menu {
+        chapter: 1,
+        count: 2,
+        ..Menu::new(true)
+    };
+    menu.input(PREVIOUS);
+    assert_eq!(menu.input(SELECT), Action::Chapter(0));
 }

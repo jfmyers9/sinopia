@@ -58,8 +58,8 @@ fn quiet_hides_only_the_footer_and_restores_edge_taps_across_wake() {
     let mut reader = Reader::open(&card.0, &mut gauge).unwrap();
     reader.start(&mut panel).unwrap();
     let select = Input::Reader(Event::Button(Button::Middle));
-    let edit = tap(240, 276);
-    let quiet = tap(336, 78);
+    let edit = tap(388, 475);
+    let quiet = tap(386, 544);
     let edge = tap(450, 775);
     for input in [select, select, tap(450, 400)] {
         reader.step(&mut panel, input, &mut gauge).unwrap();
@@ -68,12 +68,12 @@ fn quiet_hides_only_the_footer_and_restores_edge_taps_across_wake() {
     let anchor = reader.app().session().displayed().unwrap();
     let (body, original) = (panel.body, panel.page);
     assert!(!reader.is_page_turn(edge));
-    for input in [select, edit, quiet, tap(240, 544)] {
+    for input in [select, edit, quiet, tap(110, 748)] {
         reader.step(&mut panel, input, &mut gauge).unwrap();
     }
     assert_eq!(panel.page, original);
     assert!(!card.0.join("Sinopia/appearance").exists());
-    for input in [select, edit, quiet, tap(240, 496)] {
+    for input in [select, edit, quiet, tap(340, 748)] {
         reader.step(&mut panel, input, &mut gauge).unwrap();
     }
     assert!(reader.reading());
@@ -90,13 +90,13 @@ fn quiet_hides_only_the_footer_and_restores_edge_taps_across_wake() {
     assert_eq!(panel.page, quiet_page);
     assert_eq!(reader.app().session().displayed(), Some(anchor));
     assert!(reader.is_page_turn(edge));
-    for input in [Input::Settings, tap(350, 560)] {
+    for input in [Input::Settings, tap(350, 740)] {
         reader.step(&mut panel, input, &mut gauge).unwrap();
     }
     assert_eq!(panel.page, quiet_page);
     reader.step(&mut panel, edge, &mut gauge).unwrap();
     assert_eq!(reader.app().session().tools().totals().turns, 2);
-    for input in [select, edit, tap(240, 628)] {
+    for input in [select, edit, tap(240, 672)] {
         reader.step(&mut panel, input, &mut gauge).unwrap();
     }
     assert!(reader.reading());
@@ -137,7 +137,7 @@ fn gauge_updates_on_turn_and_settings_without_extra_paints_or_saves() {
         reader.app().session().reader().book_id()
     ));
     let saved = fs::read(&path).unwrap();
-    for key in [Input::Settings, tap(350, 560)] {
+    for key in [Input::Settings, tap(350, 740)] {
         reader.step(&mut panel, key, &mut gauge).unwrap();
     }
     assert_eq!(gauge.0, 3);

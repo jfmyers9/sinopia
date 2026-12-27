@@ -83,7 +83,7 @@ const fn tap(x: u16, y: u16) -> Input {
     Input::Reader(Event::Touch(Gesture::Tap(x, y)))
 }
 const POLL: Input = Input::Reader(Event::Poll);
-const INSTALL: Input = tap(220, 628);
+const INSTALL: Input = tap(220, 672);
 const MENU: [Input; 2] = [tap(350, 650), tap(240, 126)];
 const BACK: Input = Input::Reader(Event::Button(Button::HoldMiddle));
 const COMMANDS:&[u8]=b"SNP1 abcdef0123456789 HELLO\nSNP1 abcdef0123456789 BEGIN 32 00000000 New.ttf\nSNP1 abcdef0123456789 DATA 0 0001\n";
@@ -96,7 +96,7 @@ fn cancel_home_and_power_drop_partial_transfers_and_never_save_the_draft() {
         let mut screen = Panel::default();
         let mut reader = Reader::open(&card.0, &mut host).unwrap();
         reader.start(&mut screen).unwrap();
-        for event in [MENU[0], MENU[1], tap(370, 400)] {
+        for event in [MENU[0], MENU[1], tap(420, 416)] {
             reader.step(&mut screen, event, &mut host).unwrap();
             assert!(!host.active);
         }
@@ -169,7 +169,7 @@ fn per_book_reset_never_arms_usb() {
         tap(128, 646),
         tap(120, 180),
         tap(240, 400),
-        tap(240, 276),
+        tap(388, 475),
         INSTALL,
     ] {
         reader.step(&mut screen, event, &mut host).unwrap();

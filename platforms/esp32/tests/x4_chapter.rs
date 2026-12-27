@@ -273,3 +273,65 @@ fn newer_position_written_during_refresh_survives_rollback_and_retry() {
         assert!(!save.with_extension("bak").exists());
     }
 }
+
+#[test]
+fn grouped_contents_opens_the_current_part_and_only_chapter_selection_writes() {
+    use sinopia_core::touch::Gesture;
+    use sinopia_esp32::x4::{
+        Event,
+        daily::{Host, Input as EventInput, Reader},
+    };
+    struct Offline;
+    impl Host for Offline {
+        fn light(&mut self, _: u8, _: u8) -> io::Result<()> {
+            Ok(())
+        }
+        fn battery(&mut self) -> Option<(u8, bool)> {
+            None
+        }
+    }
+    let card = Card::new();
+    let source = card.0.join("original");
+    fs::write(&source, EPUB).unwrap();
+    let list = r#"<li><a href="../text/part%201.xhtml">The Harbour Bell</a></li><li><a href="../text/part%202.xhtml">The Green Buoy</a></li>"#;
+    rewrite_epub(
+        &source,
+        &card.0.join(BOOK),
+        list,
+        &format!("<li><span>Part one</span><ol>{list}</ol></li>"),
+    );
+    let mut panel = Panel::default();
+    let mut reader = Reader::open(&card.0, &mut Offline).unwrap();
+    reader.start(&mut panel).unwrap();
+    let select = EventInput::Reader(Event::Button(Button::Middle));
+    let tap = |x, y| EventInput::Reader(Event::Touch(Gesture::Tap(x, y)));
+    for event in [select, select, select, select] {
+        assert!(!reader.step(&mut panel, event, &mut Offline).unwrap());
+    }
+    let session = reader.app().session();
+    assert_eq!(session.reader().chapter_part(0), Some((0, "Part one")));
+    assert_eq!(session.reader().chapter_part(2), None);
+    let before = session.displayed();
+    let path = card
+        .0
+        .join(format!("Sinopia/{}.position", session.reader().book_id()));
+    let save = fs::read(&path).ok();
+    let expanded = *panel.frames.last().unwrap();
+    reader
+        .step(&mut panel, tap(140, 134), &mut Offline)
+        .unwrap();
+    assert_ne!(*panel.frames.last().unwrap(), expanded);
+    reader.step(&mut panel, select, &mut Offline).unwrap();
+    assert_eq!(reader.app().session().displayed(), before);
+    assert_eq!(fs::read(&path).ok(), save);
+    reader
+        .step(&mut panel, tap(130, 286), &mut Offline)
+        .unwrap();
+    assert_eq!(reader.app().session().displayed(), Some(start(1)));
+    assert!(reader.reading());
+    for event in [select, tap(420, 340)] {
+        reader.step(&mut panel, event, &mut Offline).unwrap();
+    }
+    assert_eq!(reader.app().session().displayed(), Some(start(2)));
+    assert_eq!(reader.app().session().tools().totals().turns, 0);
+}
