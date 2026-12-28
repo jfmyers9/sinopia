@@ -316,7 +316,7 @@ The X4 Pro has multiple display variants.
 Neither the model name nor an NVS record can authorize the display sequence.
 
 **Build the X4 Pro app.** With the [cached ESP-IDF tools and pinned
-MicroLink checkout](tailnet/README.md#reproduce-offline), run this from
+MicroLink and TinyUSB checkouts](tailnet/README.md#reproduce-offline), run this from
 the repository root.
 
 ```sh
@@ -485,8 +485,13 @@ the passage. **Use reading defaults** clears the override, including
 an older per-book size. Press both page keys to switch rows, use either
 key to adjust, hold Next to apply or hold Previous to cancel.
 
+**USB Drive.** On the full build, choose **Home → Settings → Device & USB
+→ USB transfer → USB Drive** to [manage the whole card in Finder](../../docs/usb.md#usb-drive).
+The reader closes its files first. The computer can write anywhere on the
+card. Eject it on the computer to restart the reader.
+
 **Install fonts.** Choose **Home → Settings → Device & USB → USB transfer
-→ Start transfer** and run [`sinopia install-font`](../../docs/usb.md) on
+→ Serial transfer** (formerly **Start transfer**) and run [`sinopia install-font`](../../docs/usb.md) on
 a Mac or Linux computer. Inspect the preview and choose **Use as default**
 or **Done**. Revisit any face under **Installed fonts**. Bookerly and
 Literata transferred over USB. Touch recovery awaits a physical retest.

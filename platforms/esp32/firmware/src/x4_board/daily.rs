@@ -48,6 +48,9 @@ impl Host for Board {
     fn storage(&self) -> Option<(u64, u64)> {
         super::card::capacity()
     }
+    fn supports_usb_drive(&self) -> bool {
+        cfg!(feature = "x4-tailnet")
+    }
     fn usb(&mut self) -> Option<&mut dyn UsbSerial> {
         Some(&mut self.usb)
     }
@@ -130,12 +133,19 @@ fn battery_sample(
 }
 
 #[cfg(not(test))]
+enum Exit {
+    Sleep(Frame),
+    #[cfg(feature = "x4-tailnet")]
+    Drive(Frame),
+}
+
+#[cfg(not(test))]
 fn read(
     panel: &mut Panel<Pins>,
     card: &Card,
     board: &mut Board,
     boot: bool,
-) -> crate::Result<Frame> {
+) -> crate::Result<Exit> {
     let opened = panel.0.now_ms();
     #[cfg(feature = "x4-connected")]
     let start = board
@@ -251,6 +261,10 @@ fn read(
                 println!("X4 clock rtc-write-failed");
             }
         }
+        #[cfg(feature = "x4-tailnet")]
+        if reader.drive_requested() {
+            return Ok(Exit::Drive(reader.into_drive_screen()?));
+        }
         if step.sleep {
             // Reader returns true only after checkpoint and light save.
             // Card close and the sleep display still have to succeed.
@@ -261,7 +275,7 @@ fn read(
                     battery_sample(true, level, std::time::SystemTime::now()),
                 );
             }
-            return Ok(reader.into_sleep_screen(board));
+            return Ok(Exit::Sleep(reader.into_sleep_screen(board)));
         }
         if let Some((start, end)) = step.presented {
             let turn = step.turn;
@@ -337,10 +351,28 @@ pub(super) fn run(boot: bool) -> crate::Result<()> {
     println!("X4 card mounted");
     let mut board = Board::open();
     let message = read(&mut panel, &card, &mut board, boot)?;
-    card.close()?;
     drop(board);
-    panel.present(&message)?;
-    println!("X4 sleep card=closed");
+    card.close()?;
+    match message {
+        Exit::Sleep(frame) => {
+            panel.present(&frame)?;
+            println!("X4 sleep card=closed");
+        }
+        #[cfg(feature = "x4-tailnet")]
+        Exit::Drive(frame) => {
+            panel.present(&frame)?;
+            drop(frame);
+            // SAFETY: The reader, worker, USB serial and FAT handles are
+            // gone. The main task owns SDMMC and USB through restart.
+            #[allow(unsafe_code)]
+            unsafe {
+                unsafe extern "C" {
+                    fn sinopia_usb_drive() -> !;
+                }
+                sinopia_usb_drive()
+            }
+        }
+    }
     Ok(())
 }
 

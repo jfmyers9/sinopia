@@ -63,6 +63,10 @@ pub trait Host {
     fn storage(&self) -> Option<(u64, u64)> {
         None
     }
+    /// The host can hand the unmounted card to a computer exclusively.
+    fn supports_usb_drive(&self) -> bool {
+        false
+    }
     fn usb(&mut self) -> Option<&mut dyn UsbSerial> {
         None
     }
@@ -169,6 +173,7 @@ pub struct Reader<'a> {
     hit: notes::Hit,
     options: device::Options,
     lookup: bool,
+    drive_requested: bool,
     overlay: Option<Overlay>,
     light: light::Setting,
     saved: light::Setting,
@@ -248,6 +253,7 @@ impl<'a> Reader<'a> {
             battery_turns: 0,
             in_settings: false,
             resume_service: None,
+            drive_requested: false,
             pending_network: None,
         })
     }
@@ -941,6 +947,9 @@ impl<'a> Reader<'a> {
         input: Input,
         host: &mut impl Host,
     ) -> Result<bool> {
+        if self.drive_requested {
+            return Ok(false);
+        }
         let before = self.app.session.pending_saves();
         let hit = match self.hit.take() {
             Some((raw, hit)) if raw == input => hit,
