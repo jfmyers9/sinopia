@@ -15,60 +15,60 @@ with a disposable `--root`. Configure dummy Wi-Fi and KOReader Sync accounts
 in Settings. Hold the Home control in the window or use the `hold-home`
 script key. This fixture only simulates a matching position. It never
 contacts a server. Use dummy values because the virtual card stores them.
-The steps below describe the latest build. Round 36 on the test device
-still uses the older setup screens.
 
 ## Send reading time to BookOrbit
 
-The connected X4 builds offer a separate, per-book recording and upload
-control. Recording starts off. **Sync** and the Home shortcut still check
-only the position. Neither action uploads your reading history.
+Read normally. The X4 Pro records active time for every book on the card,
+even offline and before you set up an account. With **BookOrbit** selected
+in **Settings → KOReader Sync**, hold Home on the reading page or tap
+page center → **Sync**. Both actions send pending time for the open book
+to the configured account and compare positions in one connection.
 
-1. In **Settings → KOReader Sync**, select **BookOrbit**, save the account
-   and remember its password. Use the same EPUB in BookOrbit. If the clock
-   is unset, run a progress check to set it and cancel at the comparison.
-2. Open the book, tap page center, choose **BookOrbit reading time** and
-   select **Start recording**. Choose **Back** to read. With buttons, open
-   the reading menu, press Previous once and hold Next to select. Use the
-   page keys to move between Back, recording and sending.
-3. After reading, open **BookOrbit reading time** again. Check the server
-   and choose **Send reading time**. The destination is the currently saved
-   sync account. Check it before sending, especially on a shared reader.
-   Each press sends up to 128 intervals from this book. If you see
-   **More time to send**, repeat to drain the remaining batches.
-4. **Reading time sent** means BookOrbit accounted for every interval in
-   the batch. Look in the book’s **Reading Log**. BookOrbit groups intervals
-   up to 30 minutes apart and omits sessions under ten seconds. Its session
-   count can differ from the reader’s count of book openings.
+You can dismiss the comparison and keep both positions. Time already sent
+will still appear in BookOrbit’s **Reading Log**. BookOrbit groups intervals
+up to 30 minutes apart and omits sessions under ten seconds. Its session
+count can differ from the reader’s count of book openings.
 
-**Stop recording** leaves queued intervals available to send. Closing the
-book, sleeping and restarting also preserve the queue. If the request is
-interrupted, check the queue before retrying. BookOrbit recognizes repeated
-events from the same reader, book and account. **Book not matched** means
-you should check the EPUB and its association in BookOrbit. **Time sync
-unavailable** can indicate a server without the page statistics endpoint.
-Standard KOSync and OPDS cannot receive these events.
+The reader sends time after a valid progress response, even when positions
+agree or the server passage cannot be mapped. It never changes a position
+without confirmation. Standard KOSync, sign-in tests and OPDS skip history.
+A failed time upload leaves the comparison available. The next manual sync
+retries pending intervals. BookOrbit recognizes duplicates for the same
+reader, EPUB and account.
 
-**Earlier reading.** The first time you start recording, the reader keeps
-a snapshot of the prior book totals under **Before recording · local only**.
-Older saves contain the number of openings, turns and active time per book.
-Calendar days combine all books. Neither record can identify individual
-sessions and their start times. To fill gaps you can date, use **Reading
-Log → Add session** in BookOrbit and enter the start and duration. Leave
-end progress blank if unknown. Check existing entries to avoid counting
-time twice. The reader never converts these totals into invented events.
+### Earlier reading
 
-**Privacy and limits.** Treat the SD card as private. The unencrypted
-`/Sinopia/reading-time` queue holds UTC start seconds, active seconds and
-the displayed book fraction in thousandths. The original five-minute idle
-cap applies. Menus and sleep earn no time. An invalid clock or a full card
-can leave gaps. Each book can hold 8,192 records of 12 bytes (96 KiB).
-A full queue stops accepting more until you finish sending it. Each upload
-reads at most 129 records including the cursor check and can be cancelled
-before network I/O, during EPUB validation or during the request. The
-reader sends the KOReader fingerprint, its existing sync device label,
-model, client version and intervals to `/api/v1/koreader/plugin/page-stats`.
-It never sends the book text or changes the position through this request.
+The old per-book counters preserve active time, openings and turns. The
+calendar combines books by UTC day. Neither identifies session start times
+or individual page durations. A previously recorded queue will sync as
+usual. Older totals without timestamps remain local.
+
+To recover what survives, run this read-only report on a copy of the
+card’s `Sinopia` folder. Optionally pass one or more EPUBs to match their
+book IDs. The report checks the primary and backup records, skips staged
+writes and lists book totals and calendar days separately. These overlap.
+
+```sh
+cargo run --locked -p sinopia-device --example reading_history -- /path/to/Sinopia /path/to/book.epub
+```
+
+If you know a missing session’s start and duration, use **Reading Log →
+Add session** in BookOrbit. Check existing entries first. Leave end progress
+blank if unknown.
+
+### Storage and transfer limits
+
+The unencrypted `/Sinopia/reading-time` history keeps UTC start seconds,
+active seconds and the displayed fraction in thousandths. Only visible
+reading earns time, capped at five idle minutes. A missing clock or failed
+write can leave gaps. Each interval takes 12 bytes. Appending checks the
+last record. A receipt advances a cursor and leaves the local copy intact.
+
+Each manual check sends up to four batches of 128 intervals within its
+network deadline. Each batch reads at most 129 records including the
+cursor check. Cancellation stops further batches. The BookOrbit endpoint
+`/api/v1/koreader/plugin/page-stats` receives the KOReader fingerprint,
+device label, model, client version and intervals. No book text is sent.
 
 ## Download books from BookOrbit
 

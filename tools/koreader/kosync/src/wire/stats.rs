@@ -76,7 +76,7 @@ fn device_ok(id: &str, model: &str) -> bool {
         && valid_field(model)
 }
 
-/// Only the dedicated upload job may forward a matching request.
+/// Validate a history batch and return the fingerprint to match against the reviewed book.
 pub fn page_stats_request(request: &Request) -> Option<&str> {
     let ((name, value), headers) = request.headers.split_last()?;
     if request.method != "POST"

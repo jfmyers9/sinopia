@@ -15,6 +15,7 @@ END = re.compile(rb"X4 sync-window ms=(\d+) measured=true")
 START = [b"X4 sync station-ready", b"X4 sync clock-ready", b"X4 tailnet started"]
 TLS = [b"X4 sync tls-start", b"X4 tunnel tls-ready", b"X4 tunnel request-sent",
        b"X4 sync tls-released", b"X4 tunnel response status=200"]
+ACK = b"X4 reading time acknowledged"
 STOP = [b"X4 tailnet released", b"X4 sync station-released"]
 
 
@@ -31,19 +32,28 @@ def windows(stream):
             stage, pool, *numbers = match.groups()
             records.append(stage + pool)
             stats[stage, pool] = tuple(map(int, numbers))
-        elif line in START + TLS + STOP or line.startswith(b"X4 tunnel response status="):
+        elif line == ACK and count % 2 == 0:
+            # A history batch follows the review GET on that connection.
+            # Require a complete exchange and the local receipt checkpoint.
+            if records[-5:] not in (TLS, TLS[:-1] + [b"X4 tunnel response status=201"]):
+                raise ValueError("Missing history exchange")
+            records[-5:] = [ACK]
+        elif line == ACK or line in START + TLS + STOP or line.startswith(b"X4 tunnel response status="):
             records.append(line)
         elif line.startswith(b"X4 sync-window"):
             exchanges = 1 if count % 2 == 0 else 3
+            batches = records.count(ACK)
+            if batches > 4 or (batches and count % 2):
+                raise ValueError("Unexpected reading time upload")
             expected = ([b"beforeinternal", b"beforepsram"] + START + TLS * exchanges
-                        + STOP + [b"releasedinternal", b"releasedpsram"])
+                        + [ACK] * batches + STOP + [b"releasedinternal", b"releasedpsram"])
             end = END.fullmatch(line)
             if not end or records != expected:
                 raise ValueError(f"Incomplete or unexpected sync window {count + 1}")
             free, low, largest, stack = stats[b"released", b"internal"]
             psram, psram_low, _, _ = stats[b"released", b"psram"]
             count += 1
-            yield (f"window={count} tls={exchanges} ms={int(end[1])} internal={free} "
+            yield (f"window={count} tls={exchanges + batches} ms={int(end[1])} internal={free} "
                    f"low={low} largest={largest} psram={psram} psram_low={psram_low} "
                    f"stack_low={stack}")
             records.clear()

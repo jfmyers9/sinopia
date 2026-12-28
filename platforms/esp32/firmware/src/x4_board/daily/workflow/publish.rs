@@ -254,35 +254,41 @@ fn lost_receipts_recover_with_one_read_and_no_resend() {
 }
 
 #[test]
-fn opt_in_reading_time_uses_its_own_post_and_preserves_the_passage() {
+fn reading_time_is_automatic_offline_and_only_bookorbit_sync_acknowledges_it() {
     use sinopia_esp32::x4::time_log::Batch;
     for &server in SERVERS {
-        let card = card("time");
-        let mut session = Session::open(&card);
-        session.configure("publish", false, server);
-        session.press([SELECT]); // cancel progress comparison
-        let before = session.checkpoint();
-        let id = session.reader.app().session().reader().book_id();
-        let queued = || Batch::load(&card.0, id, 128).unwrap();
-        assert!(queued().is_none());
-        let menu = [tap(240, 400), PREVIOUS, SELECT];
-        session.press(menu);
-        session.press([NEXT, SELECT, SELECT]); // enable recording, Back
-        assert!(session.reader.reading());
-        std::thread::sleep(Duration::from_millis(1100));
-        session.press(menu);
-        let batch = queued().expect("settled on opening the menu");
-        assert_eq!(batch.events().len(), 1);
-        assert!(batch.events()[0].seconds >= 1);
-        session.press([SELECT]); // back without sending
-        assert_eq!(session.checkpoint(), before);
-        assert!(queued().is_some());
-        session.press(menu);
-        session.press([tap(240, 544)]);
-        session.settle();
-        session.press([SELECT]);
-        assert!(queued().is_none());
-        assert_eq!(session.checkpoint(), before);
+        for standard in [false, true] {
+            let card = card("time");
+            let mut session = Session::open(&card);
+            let id = session.reader.app().session().reader().book_id();
+            let queued = || Batch::load(&card.0, id, 128).unwrap();
+            let before = session.checkpoint();
+            std::thread::sleep(Duration::from_millis(1100));
+            session.press([tap(240, 400)]);
+            assert!(queued().unwrap().events()[0].seconds >= 1);
+            session.press([Input::Reader(Event::Button(Button::HoldMiddle))]);
+            std::thread::sleep(Duration::from_millis(1100));
+            session.configure(if standard { "send" } else { "publish" }, standard, server);
+            session.press([SELECT]); // dismiss comparison without changing position
+            assert_eq!(session.checkpoint(), before);
+            assert_eq!(queued().is_some(), standard);
+            if !standard {
+                std::thread::sleep(Duration::from_millis(1100));
+                session.press([Input::Reader(Event::HoldHome)]);
+                session.settle();
+                session.press([SELECT]);
+                assert!(queued().is_none());
+                assert_eq!(session.checkpoint(), before);
+                assert!(
+                    card.0
+                        .join(format!("Sinopia/reading-time/{id}.log"))
+                        .metadata()
+                        .unwrap()
+                        .len()
+                        >= 36
+                );
+            }
+        }
     }
 }
 
@@ -294,6 +300,13 @@ struct LostTimeReceipt {
 
 impl Sender for LostTimeReceipt {
     fn send(&mut self, request: Request) -> Result<Response, TransportError> {
+        if request.method == "GET" {
+            return Ok(Response {
+                status: 200,
+                headers: vec![],
+                body: b"{}".to_vec(),
+            });
+        }
         let hash = sinopia_kosync::page_stats_request(&request).expect("only one scoped POST");
         self.attempts += 1;
         if self.attempts == 1 {
@@ -331,18 +344,16 @@ fn interrupted_time_upload_survives_restart_and_duplicate_receipt() {
     let mut session = Session::open(&card);
     session.configure("publish", false, SERVERS[0]);
     session.press([SELECT]);
-    let menu = [tap(240, 400), PREVIOUS, SELECT];
-    session.press(menu);
-    session.press([NEXT, SELECT, SELECT]);
     std::thread::sleep(Duration::from_millis(1100));
-    session.press(menu);
-    session.press([NEXT, SELECT]); // stop recording, keep this exact batch
     let id = session.reader.app().session().reader().book_id();
     let peer = Arc::new(Mutex::new(LostTimeReceipt::default()));
     for attempt in 1..=3 {
         session.board.review.fixture = Some(peer.clone());
-        session.press([PREVIOUS, SELECT]);
-        session.settle();
+        session.recheck();
+        assert!(
+            session.board.review.upload().is_some(),
+            "progress choice remains available"
+        );
         assert_eq!(peer.lock().unwrap().attempts, attempt);
         assert_eq!(
             Batch::load(&card.0, id, 128).unwrap().is_none(),
@@ -352,9 +363,6 @@ fn interrupted_time_upload_survives_restart_and_duplicate_receipt() {
         if attempt == 1 {
             drop(session);
             session = Session::open(&card);
-        }
-        if attempt < 3 {
-            session.press(menu)
         }
     }
 }

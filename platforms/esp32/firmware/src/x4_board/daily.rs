@@ -152,6 +152,7 @@ fn read(
             super::clock::ticking(first, second, instant.elapsed(), &date)
         });
         super::network::seed_clock(utc);
+        reader.clock_ready();
     }
     // One number per acknowledged redraw. Missing complete triples of
     // refresh/step/report are otherwise invisible to an offline checker.

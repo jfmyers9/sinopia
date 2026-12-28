@@ -95,8 +95,11 @@ Estimates never trigger automatic restores or authorize uploads.
 **Keep one reader active per book.** Automatic sync checks the remote
 record before a write and reads it back afterwards. Another client can
 still write between requests. If interrupted, compare again. Simulator
-networking uses the computer’s connection. The installed [experimental X4 Pro firmware](../platforms/esp32/x4-networking.md)
-supports a read-only comparison followed by an optional confirmed change. Ordinary reading stays offline.
+networking uses the computer’s connection. The [X4 Pro firmware](../platforms/esp32/x4-networking.md#send-reading-time-to-bookorbit)
+records time offline by default. A manual BookOrbit comparison also sends
+pending time for the open book. Changing a position requires confirmation.
+Host fixtures cover direct HTTPS, Tailscale, standard KOSync exclusion and
+retry after a lost receipt. Live history upload remains unverified.
 
 **Touch navigation.** Tap a side or swipe horizontally to turn.
 On the physical daily build and `x4-daily` simulator, tap the center for

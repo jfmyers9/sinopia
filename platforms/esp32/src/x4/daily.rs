@@ -16,8 +16,6 @@ use crate::sdcard::appearance;
 pub(crate) mod footer;
 mod home;
 mod review;
-#[cfg(feature = "catalog")]
-mod time;
 mod transfer;
 use super::connect;
 use alloc::boxed::Box;
@@ -122,8 +120,6 @@ enum View {
     Setup(Box<connect::Form>),
     Checking(review::Pending),
     Review(transfer::Menu),
-    #[cfg(feature = "catalog")]
-    ReadingTime(time::Menu),
     Result(Outcome),
     Light(settings::Settings, Option<(u8, bool)>),
     Warning(&'static str),
@@ -262,6 +258,18 @@ impl<'a> Reader<'a> {
             return Ok(());
         }
         self.app.start_with_labels(panel, &LABELS)
+    }
+
+    /// The board checks that the RTC ticks during the first refresh.
+    /// Date the first displayed page as soon as that check completes.
+    pub fn clock_ready(&mut self) {
+        if self.reading() {
+            let progress = self.app.session.reader().progress().book_permille;
+            self.app
+                .session
+                .time_log
+                .record(super::time_log::utc(), progress, 0);
+        }
     }
 
     pub fn reading(&self) -> bool {
@@ -592,11 +600,6 @@ impl<'a> Reader<'a> {
             )?,
             View::Setup(form) => form.draw(&mut overlay.frame)?,
             View::Checking(pending) => pending.draw(&mut overlay.frame)?,
-            #[cfg(feature = "catalog")]
-            View::ReadingTime(menu) => {
-                menu.present(&mut overlay.frame, panel)?;
-                return Ok(false);
-            }
             View::Review(menu) => {
                 menu.present(&mut overlay.frame, |frame| panel.present(frame))?;
                 return Ok(false);
@@ -790,13 +793,14 @@ impl<'a> Reader<'a> {
                     byte_offset: 0,
                 },
             ),
-            #[cfg(feature = "catalog")]
-            (Some(worker), Some(path), Some(_)) if form.send_time => {
-                worker.send_time(form, self.root, path, session.reader().book_id())
-            }
-            (Some(worker), Some(path), Some(position)) => {
-                worker.begin_at(check, form, path, session.reader().book_id(), position)
-            }
+            (Some(worker), Some(path), Some(position)) => worker.begin_at(
+                self.root,
+                check,
+                form,
+                path,
+                session.reader().book_id(),
+                position,
+            ),
             _ => Err(Outcome::NoBook),
         };
         if let Err(failure) = start {
@@ -812,12 +816,7 @@ impl<'a> Reader<'a> {
         event: Event,
     ) -> Result<View> {
         let overlay = self.overlay.as_mut().ok_or("missing review")?;
-        let mut pending = review::Pending::new(confirmed, event);
-        pending.sending_time = match &overlay.view {
-            #[cfg(feature = "catalog")]
-            View::Setup(form) => form.send_time,
-            _ => false,
-        };
+        let pending = review::Pending::new(confirmed, event);
         pending.draw(&mut overlay.frame)?;
         panel.present(&overlay.frame)?;
         Ok(core::mem::replace(
@@ -1376,8 +1375,6 @@ impl<'a> Reader<'a> {
             Some((View::Note(_), _)) => return self.note_input(panel, host, event),
             Some((View::Selection(_), _)) => return self.selection_input(panel, host, event),
             Some((View::Marks(_), _)) => return self.marks_input(panel, host, event),
-            #[cfg(feature = "catalog")]
-            Some((View::ReadingTime(_), _)) => return self.time_input(panel, host, event),
             Some((View::Menu(menu), _)) => {
                 let next = match menu.input(event) {
                     M::None => return Ok(false),
@@ -1394,10 +1391,6 @@ impl<'a> Reader<'a> {
                         toc.open(self.app.session().reader());
                         return self.show(panel, host, View::Contents(toc));
                     }
-                    #[cfg(feature = "catalog")]
-                    M::ReadingTime => return self.time_menu(panel, host),
-                    #[cfg(not(feature = "catalog"))]
-                    M::ReadingTime => return Ok(false),
                     M::Sync => return self.account(panel, host, false, true, event),
                     M::Stats => return self.statistics(panel, host),
                     M::Chapter(index) => return self.show_chapter(panel, host, index),

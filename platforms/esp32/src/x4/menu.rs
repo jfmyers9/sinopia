@@ -16,7 +16,6 @@ pub enum Action {
     Redraw,
     Close,
     Sync,
-    ReadingTime,
     Stats,
     Contents,
     Chapter(usize),
@@ -34,7 +33,6 @@ pub enum Action {
 pub struct Menu {
     focus: usize,
     connected: bool,
-    pub(crate) reading_time: bool,
     notes: bool,
     return_link: bool,
     chapter: usize,
@@ -54,7 +52,7 @@ const TOP: usize = 280;
 const LINK_TOP: usize = 200;
 const PREV: Rect = Rect(24, 304, 72, 72);
 const NEXT: Rect = Rect(384, 304, 72, 72);
-const TARGETS: usize = 14;
+const TARGETS: usize = 13;
 
 impl Menu {
     pub(crate) fn new(connected: bool) -> Self {
@@ -70,13 +68,7 @@ impl Menu {
     }
 
     fn top(&self) -> usize {
-        if self.reading_time {
-            if self.notes || self.return_link {
-                120
-            } else {
-                LINK_TOP
-            }
-        } else if self.notes || self.return_link {
+        if self.notes || self.return_link {
             LINK_TOP
         } else {
             TOP
@@ -113,9 +105,6 @@ impl Menu {
                     },
                     JumpBack,
                 ));
-            }
-            13 if self.reading_time => {
-                return Some((Rect(24, self.top() + 18, 432, 64), ReadingTime));
             }
             _ => return Option::None,
         };

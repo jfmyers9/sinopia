@@ -30,11 +30,8 @@ impl Reader<'_> {
 
     pub(super) fn reading_menu(&self, host: &mut impl Host) -> menu::Menu {
         let session = self.app.session();
-        let worker = host.reviewer();
-        let mut menu = menu::Menu::new(worker.is_some())
-            .links(session.reader().page_may_have_links(), session.can_return());
-        menu.reading_time = worker.is_some_and(|w| w.supports_reading_time());
-        menu
+        menu::Menu::new(host.reviewer().is_some())
+            .links(session.reader().page_may_have_links(), session.can_return())
     }
 
     pub(super) fn open_note(

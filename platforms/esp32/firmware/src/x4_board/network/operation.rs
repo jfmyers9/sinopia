@@ -1,5 +1,6 @@
 //! One worker owns a lazy association. The first validated GET pins the
-//! route; only the matching PUT and verification GET can reuse it.
+//! route. A BookOrbit review may append history for that document.
+//! A separate confirmation uses the original GET, PUT, GET sequence.
 use super::*;
 use sinopia_kosync::{Sender, Service};
 use std::net::Ipv4Addr;
@@ -10,6 +11,7 @@ enum Next {
     Check,
     Publish(Service, [u8; 32]),
     Verify(Service, [u8; 32]),
+    History([u8; 32]),
     Done,
 }
 
@@ -24,7 +26,7 @@ pub(crate) struct Operation<'a> {
     #[cfg(feature = "x4-tailnet")]
     native: Option<native::Native<'a>>,
     #[cfg(feature = "x4-tailnet")]
-    pub(super) resolved: String,
+    pub(crate) resolved: String,
     expires: SystemTime,
     next: Next,
 }
@@ -71,6 +73,29 @@ impl Sender for Operation<'_> {
             // this budget; later exchanges must not renew it.
             self.budget.deadline.set(Instant::now() + Budget::OPERATION);
         }
+        if request.method == "POST" {
+            let (Next::Publish(Service::BookOrbit, doc) | Next::History(doc)) = step else {
+                return Err(Error::Offline);
+            };
+            self.budget.check()?;
+            let document = sinopia_kosync::page_stats_request(&request)
+                .filter(|id| id.as_bytes() == doc)
+                .ok_or(Error::Offline)?;
+            let response = self.exchange(Payload::Progress(Progress {
+                method: "POST",
+                service: Service::BookOrbit,
+                path: "/api/v1/koreader/plugin/page-stats",
+                accept: "application/json",
+                document,
+                user: &request.headers[1].1,
+                key: &request.headers[2].1,
+                put: Some(&request.body),
+            }))?;
+            if matches!(response.status, 200 | 201) {
+                self.next = Next::History(doc);
+            }
+            return Ok(response);
+        }
         let progress = preflight(&request, self.budget)?;
         let next = match (step, progress.put.is_some()) {
             (Next::Check, false) => Next::Publish(
@@ -111,21 +136,6 @@ impl Operation<'_> {
     }
 
     pub(super) fn single(&mut self, request: Request) -> Result<Response> {
-        // Statistics has no place in the progress GET/PUT/GET state machine.
-        if request.method == "POST" {
-            self.budget.check()?;
-            let document = sinopia_kosync::page_stats_request(&request).ok_or(Error::Offline)?;
-            return self.exchange(Payload::Progress(Progress {
-                method: "POST",
-                service: Service::BookOrbit,
-                path: "/api/v1/koreader/plugin/page-stats",
-                accept: "application/json",
-                document,
-                user: &request.headers[1].1,
-                key: &request.headers[2].1,
-                put: Some(&request.body),
-            }));
-        }
         self.exchange(Payload::Progress(preflight(&request, self.budget)?))
     }
 
