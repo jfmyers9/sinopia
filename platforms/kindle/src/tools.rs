@@ -31,6 +31,7 @@ pub(crate) struct Active {
 
 pub(crate) struct ReadingTools {
     root: PathBuf,
+    pub cover: Option<alloc::rc::Rc<Frame>>,
     pub active: Option<Active>,
     pub passages: Passages,
     pub observer: Option<Observer>,
@@ -43,6 +44,7 @@ impl ReadingTools {
         Self {
             root: root.into(),
             active: None,
+            cover: None,
             passages: Passages::default(),
             observer: None,
             prefs: None,
@@ -116,6 +118,9 @@ impl ReadingTools {
             asleep = cause == Cause::Suspend;
             if let Some(active) = &self.active {
                 self.event(active.book, active.anchor, cause);
+            }
+            if asleep {
+                display.suspend(self.cover.as_deref())?;
             }
         }
         Ok(None)

@@ -362,6 +362,10 @@ impl Library {
         let mut redraw = Some(Repaint::Shelf);
         loop {
             if let Some(screen) = pending.take() {
+                self.tools.cover = self
+                    .ui
+                    .as_ref()
+                    .and_then(|ui| ui.cache[self.shelf.focus()].clone());
                 self.tools.prefs = self.ui.as_ref().map(|ui| ui.prefs);
                 let (anchor, end) = Profile::read(
                     screen,
@@ -378,6 +382,7 @@ impl Library {
                     },
                     &mut inputs,
                 )?;
+                self.tools.cover = None;
                 last = Some(anchor);
                 if matches!(end, End::InputEnded) {
                     break;

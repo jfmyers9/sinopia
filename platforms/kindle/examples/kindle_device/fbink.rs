@@ -24,7 +24,7 @@ struct Direct {
 
 // Reap the CLI even on a broken pipe. A stuck helper must not keep the
 // launcher waiting indefinitely or acknowledge a page that didn't appear.
-fn finish(mut child: Child, name: &str) -> io::Result<()> {
+pub(super) fn finish(mut child: Child, name: &str) -> io::Result<()> {
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(15) {
         match child.try_wait()? {
@@ -42,6 +42,10 @@ fn finish(mut child: Child, name: &str) -> io::Result<()> {
 }
 
 impl<'a> Panel<'a> {
+    pub(super) fn direct(&self) -> bool {
+        self.direct.is_some()
+    }
+
     pub(super) fn open(
         executable: &'a Path,
         profile: Profile,
@@ -99,6 +103,43 @@ impl<'a> Panel<'a> {
 
 impl Display for Panel<'_> {
     type Error = io::Error;
+    fn suspend(&mut self, cover: Option<&Frame>) -> io::Result<()> {
+        let Some(direct) = &mut self.direct else {
+            return Ok(());
+        };
+        // Stream a double-size standby image, preserving the live page and stride.
+        let mut image = Frame::new(618, 824, 618 * 824).map_err(Error::other)?;
+        image.clear();
+        if let Some(c) = cover {
+            image.fit_grayscale(c.pixels(), c.width(), c.height());
+        } else {
+            use sinopia_core::controls::bookshelf::{Labels, landscape};
+            landscape(&mut image, 0, 0, 618, 700);
+            Labels::new(sinopia_fonts::SANS)
+                .map_err(Error::other)?
+                .line(&mut image, 26., "Sinopia   ·   Sleeping", 0..618, 760, true);
+        }
+        let mut row = [0; 1236];
+        for (y, pixels) in image.pixels().chunks_exact(618).enumerate() {
+            for (pair, value) in row.chunks_exact_mut(2).zip(pixels) {
+                pair.fill(*value);
+            }
+            for j in [2 * y, 2 * y + 1] {
+                direct
+                    .file
+                    .seek(SeekFrom::Start(j as u64 * u64::from(direct.pitch)))?;
+                direct.file.write_all(&row)?;
+            }
+        }
+        direct.activity = None;
+        finish(
+            Command::new(self.executable)
+                .args(["-q", "-f", "-w", "-s"])
+                .stdin(Stdio::null())
+                .spawn()?,
+            "FBInk",
+        )
+    }
     fn present(&mut self, frame: &Frame) -> io::Result<()> {
         if let Some(direct) = &mut self.direct {
             // Other processes cannot see touches while we hold EVIOCGRAB.

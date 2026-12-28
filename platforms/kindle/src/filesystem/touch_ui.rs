@@ -96,7 +96,7 @@ pub(super) struct Ui {
     tab: Tab,
     pub prefs: Preferences,
     dirty: bool,
-    cache: [Option<Frame>; 5],
+    pub(super) cache: [Option<alloc::rc::Rc<Frame>>; 5],
     positions: [Option<ReadingPosition>; 5],
     overview: Option<OverviewScan>,
     complete: bool,
@@ -139,7 +139,7 @@ impl Ui {
     pub fn refresh(&mut self, shelf: &EpubShelf<5>, host: &FileHost, limits: &Limits) {
         self.cache = Default::default();
         for (i, book) in shelf.books().iter().enumerate() {
-            self.cache[i] = thumbnail(book, limits, THUMB_BYTES);
+            self.cache[i] = thumbnail(book, limits, THUMB_BYTES).map(alloc::rc::Rc::new);
             self.positions[i] = book.id.and_then(|id| host.load(id).ok().flatten());
         }
     }
@@ -455,7 +455,11 @@ impl Ui {
             .last
             .filter(|(id, anchor, _)| Some(*id) == book.id && Some(*anchor) == pos);
         let started = last.is_some() || pos.is_some();
-        c.cover(self.cache[i].as_ref(), Rect(64, 216, 325, 469), &book.title);
+        c.cover(
+            self.cache[i].as_deref(),
+            Rect(64, 216, 325, 469),
+            &book.title,
+        );
         c.label(
             30,
             if started {
@@ -529,7 +533,7 @@ impl Ui {
             {
                 let x = 400 * k;
                 c.cover(
-                    self.cache[j].as_ref(),
+                    self.cache[j].as_deref(),
                     Rect(x + 82, 933, 236, 337),
                     &b.title,
                 );
@@ -583,7 +587,7 @@ impl Ui {
             }
             if grid {
                 c.cover(
-                    self.cache[i].as_ref(),
+                    self.cache[i].as_deref(),
                     Rect(x + 52, y + 18, 224, 325),
                     &b.title,
                 );
@@ -599,7 +603,7 @@ impl Ui {
             } else {
                 c.fill(Rect(x, y, w, 2), 164);
                 c.cover(
-                    self.cache[i].as_ref(),
+                    self.cache[i].as_deref(),
                     Rect(x + 22, y + 18, 104, 150),
                     &b.title,
                 );

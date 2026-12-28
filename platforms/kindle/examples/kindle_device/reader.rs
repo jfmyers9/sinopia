@@ -60,7 +60,7 @@ pub(super) fn read(
     input: fs::File,
     refreshed: &Cell<Duration>,
 ) -> io::Result<()> {
-    let mut events = touch::Input::open(input, profile, refreshed)?;
+    let mut events = touch::Input::open(input, profile, refreshed, panel.direct())?;
     let limits = Limits {
         format: PixelFormat::Gray8,
         frame_bytes: usize::from(profile.width) * usize::from(profile.height),

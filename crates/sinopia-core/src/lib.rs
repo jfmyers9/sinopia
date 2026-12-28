@@ -78,4 +78,8 @@ pub trait View {
 pub trait Display {
     type Error;
     fn present(&mut self, frame: &Frame) -> Result<(), Self::Error>;
+    /// Optional standby image. The host retains the last acknowledged frame.
+    fn suspend(&mut self, _cover: Option<&Frame>) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }

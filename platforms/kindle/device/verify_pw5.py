@@ -37,7 +37,8 @@ def verify(binary, desktop_page, gesture):
         tools.mkdir()
         for name in ("sh", "mkdir", "rmdir", "cp"):
             (tools / name).symlink_to(shutil.which(name))
-        for name in ("start", "stop", "status", "lipc-set-prop", "sleep"):
+        (tools / "wait-fixture").symlink_to(shutil.which("sleep"))
+        for name in ("start", "stop", "status", "lipc-set-prop", "lipc-wait-event", "sleep"):
             executable(tools / name, r'''
 case "${0##*/}" in
     status) read -r state < "$root/gui"; echo "lab126_gui $state" ;;
@@ -50,6 +51,9 @@ case "${0##*/}" in
         kill -TERM "$PPID"
         [ "$case_name" != partial-stop ] || exit 2
         ;;
+    lipc-wait-event)
+        [ "$*" = "-m com.lab126.powerd goingToScreenSaver,readyToSuspend,outOfScreenSaver" ]
+        exec wait-fixture 30 ;;
     lipc-set-prop)
         [ "$*" = "-i com.lab126.powerd touchScreenSaverTimeout 1" ]
         echo timer >> "$root/trace"
@@ -128,6 +132,12 @@ cp "$root/fb0" "$frames/$n"
         actual = b"P5\n1236 1648\n255\n" + b"".join(row[:1236] for row in rows)
         footer = 120 * 1236
         assert actual[:-footer] == expected[:-footer] and min(actual[-footer:]) == 0
+        sleep, wake = (bytes(8) + b"\x16" + bytes(3) + bytes([v, 0, 0, 0]) for v in (0, 1))
+        assert launch("standby", first + sleep * 2 + turn + wake * 2 + back * 2) == (
+            start + ["refresh"] * 3 + ["timer", "refresh", "refresh", "start"])
+        before, asleep, after = [(root / f"standby/{n}").read_bytes() for n in (2, 3, 4)]
+        assert before == after != asleep and position.read_bytes() == save
+        assert all(asleep[i+1236:i+1248] == b"\x55" * 12 for i in range(0, len(blank), 1248))
         # Exercise the actual toolbar through the no-framework launcher.
         panels = [gesture(x, 1590) + back for x in (110, 288, 850, 1020, 1190)]
         assert launch("toolbar", first + b"".join(panels) + back * 2) == start + ["refresh"] * 13 + ["start"]

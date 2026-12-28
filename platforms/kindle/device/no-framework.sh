@@ -32,7 +32,7 @@ exec >last-run.txt 2>&1
 fbink="$(pwd)/../../koreader/fbink"
 [ -x "$fbink" ] || { echo "Missing koreader/fbink"; exit 1; }
 [ -d books ] && [ -d state ] && [ -w state ] || { echo "Check books and state folders"; exit 1; }
-for tool in status stop start lipc-set-prop; do
+for tool in status stop start lipc-set-prop lipc-wait-event; do
     command -v "$tool" >/dev/null || { echo "Missing $tool"; exit 1; }
 done
 case "$(status lab126_gui)" in

@@ -15,8 +15,16 @@ use std::{
 
 const IDLE: Duration = Duration::from_secs(180);
 
+pub(super) enum Message {
+    Touch([u8; 16]),
+    Power(Event),
+}
+
 pub(super) struct Input<'a> {
-    queue: Receiver<io::Result<[u8; 16]>>,
+    queue: Receiver<io::Result<Message>>,
+    listener: Option<super::power::Listener>,
+    asleep: bool,
+    last: Instant,
     refreshed: &'a Cell<Duration>,
     contact: Contact,
     profile: Profile,
@@ -27,8 +35,12 @@ impl<'a> Input<'a> {
         mut input: File,
         profile: Profile,
         refreshed: &'a Cell<Duration>,
+        direct: bool,
     ) -> io::Result<Self> {
         let (tx, queue) = mpsc::sync_channel(32);
+        let listener = direct
+            .then(|| super::power::listen(tx.clone()))
+            .transpose()?;
         // A blocked kernel read must not prevent an idle exit. This single
         // reader belongs to the process and ends with the foreground command.
         thread::Builder::new().spawn(move || {
@@ -36,13 +48,31 @@ impl<'a> Input<'a> {
                 let mut raw = [0; 16];
                 let read = input.read_exact(&mut raw);
                 let failed = read.is_err();
-                if tx.send(read.map(|()| raw)).is_err() || failed {
+                if tx
+                    .send(read.map(|()| {
+                        // Deterministic interleaving for the host KMC fixture only.
+                        #[cfg(not(all(target_os = "linux", target_arch = "arm")))]
+                        if direct && raw[8..12] == [0x16, 0, 0, 0] {
+                            return Message::Power(if raw[12] == 0 {
+                                Event::Sleep
+                            } else {
+                                Event::Wake
+                            });
+                        }
+                        Message::Touch(raw)
+                    }))
+                    .is_err()
+                    || failed
+                {
                     break;
                 }
             }
         })?;
         Ok(Self {
             queue,
+            listener,
+            asleep: false,
+            last: Instant::now(),
             refreshed,
             contact: Contact::default(),
             profile,
@@ -50,20 +80,48 @@ impl<'a> Input<'a> {
     }
 
     pub(super) fn receive(&mut self) -> io::Result<Option<Event>> {
-        let start = Instant::now();
-        while let Some(remaining) = IDLE.checked_sub(start.elapsed()) {
-            let raw = match self.queue.recv_timeout(remaining) {
-                Ok(raw) => raw?,
-                Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err(Error::other("touch input stopped"));
-                }
+        let mut requested = false;
+        loop {
+            let idle = if requested {
+                Duration::from_secs(10)
+            } else if self.listener.is_some() {
+                Duration::from_secs(900)
+            } else {
+                IDLE
             };
-            if let Some(event) = self.contact.feed(self.profile, self.refreshed.get(), raw)? {
-                return Ok(Some(event));
+            let remaining = if self.asleep {
+                idle
+            } else {
+                idle.saturating_sub(self.last.elapsed())
+            };
+            match self.queue.recv_timeout(remaining) {
+                Err(RecvTimeoutError::Timeout) if self.asleep => continue,
+                Err(RecvTimeoutError::Timeout) if self.listener.is_some() && !requested => {
+                    super::power::sleep()?;
+                    requested = true;
+                    self.last = Instant::now();
+                }
+                Err(RecvTimeoutError::Timeout) => return Ok(None),
+                Err(RecvTimeoutError::Disconnected) => return Err(Error::other("input stopped")),
+                Ok(Err(e)) => return Err(e),
+                Ok(Ok(Message::Power(event))) => {
+                    self.asleep = event == Event::Sleep;
+                    self.contact = Contact::default();
+                    self.last = Instant::now();
+                    return Ok(Some(event));
+                }
+                Ok(Ok(Message::Touch(raw))) => {
+                    if !self.asleep
+                        && !requested
+                        && let Some(event) =
+                            self.contact.feed(self.profile, self.refreshed.get(), raw)?
+                    {
+                        self.last = Instant::now();
+                        return Ok(Some(event));
+                    }
+                }
             }
         }
-        Ok(None)
     }
 }
 
