@@ -94,6 +94,11 @@ pub struct Pending {
 }
 
 impl Pending {
+    /// The immutable local position that produced the reviewed excerpt.
+    pub fn reader_position(&self) -> ReadingPosition {
+        self.anchor.position
+    }
+
     /// Only a pointer resolved against the reviewed EPUB has a position.
     /// Display metadata cannot authorize a transfer.
     pub fn server_position(&self) -> Option<ReadingPosition> {

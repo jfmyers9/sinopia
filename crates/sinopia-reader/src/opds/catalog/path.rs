@@ -1,7 +1,5 @@
 //! Resolve only HTTP request targets. The caller supplies the pinned origin.
-use super::{Error, MAX_PATH_BYTES, Result, String};
-
-const ROOT: &str = "/api/v1/opds";
+use super::{Error, MAX_PATH_BYTES, ROOT, Result, String};
 
 pub(super) fn valid(path: &str) -> bool {
     if path.len() > MAX_PATH_BYTES || !path.is_ascii() {

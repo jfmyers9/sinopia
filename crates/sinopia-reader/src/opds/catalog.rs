@@ -7,6 +7,7 @@ extern crate alloc;
 use alloc::{string::String, vec::Vec};
 use xml::{Attributes, Event};
 
+pub const ROOT: &str = "/api/v1/opds";
 mod path;
 /// Recheck a catalog request target immediately before adding credentials.
 pub fn valid_path(path: &str) -> bool {
@@ -14,6 +15,8 @@ pub fn valid_path(path: &str) -> bool {
 }
 mod xml;
 
+/// Streaming import ceiling on the two storage-constrained devices.
+pub const DEVICE_EPUB_BYTES: usize = 32 << 20;
 pub const MAX_FEED_BYTES: usize = 64 * 1024;
 pub const MAX_PATH_BYTES: usize = 1024;
 const MAX_ENTRIES: usize = 128;

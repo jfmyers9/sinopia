@@ -3,9 +3,20 @@
 //! Hosts bound the raw input and URL before calling these routines. Query
 //! expansion uses a caller buffer. Transfers retain no URLs or credentials.
 
+pub mod browse;
 pub mod catalog;
 pub mod response;
 pub mod transfer;
+
+/// OPDS Basic credentials only. Hosts handle anonymous feeds separately
+/// and may impose stricter keyboard, protocol and byte limits.
+pub fn valid_basic_credentials(user: &str, password: &str) -> bool {
+    !user.is_empty()
+        && !password.is_empty()
+        && user.len().saturating_add(password.len()) <= 2048
+        && !user.contains(':')
+        && !user.chars().chain(password.chars()).any(char::is_control)
+}
 
 const PLACEHOLDER: &str = "{searchTerms}";
 pub const MAX_QUERY_BYTES: usize = 512;
