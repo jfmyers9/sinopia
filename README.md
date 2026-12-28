@@ -72,6 +72,17 @@ Use Up and Down to move and tap Middle or press Select to choose.
   to check another five files. Hold Middle or press Back to cancel
   and keep the original selection.
 
+On Desktop, use the arrow keys or click a book’s **ⓘ** in a wide library
+window to inspect its cover, progress and saved passage. Open the book or
+change its marks from the side panel. Narrow windows put these actions
+under **…**. Clicking the cover opens the book at either size.
+
+Desktop, [Kindle](platforms/kindle/device/PW5.md#read-and-exit) and
+[X4 Daily](platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
+all offer **Continue reading**, **Favourites** and **Finished**.
+Marking a book finished removes it from Continue reading and keeps
+your saved position. Copies with the same book ID share these marks.
+
 On Desktop, press **/** in a folder. On Web, open **Library** and
 use the search field. Enter words from a title, author or filename
 in any order. Every word must match. Marks stay local to each host.

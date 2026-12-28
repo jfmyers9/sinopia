@@ -2,7 +2,7 @@ use super::super::{artwork::Thumbnail, catalog::Order};
 use super::canvas::mix;
 use super::{Canvas, Catalog, Face, Hit, Rect, Shelf, cache::Preview};
 use sinopia_core::Input;
-use sinopia_storage::library::{Availability, Book};
+use sinopia_storage::library::{Availability, Book, views::Filter};
 use std::path::PathBuf;
 
 pub(super) type Volume = Book<PathBuf>;
@@ -190,8 +190,9 @@ impl Shelf {
             Hit::Sort,
         );
 
+        let side = super::inspector_width(w as usize, h as usize) as i32;
         let (cols, rows) = (self.columns as i32, self.rows as i32);
-        let (cw, ch) = (width / cols, (h - 192) / rows);
+        let (cw, ch) = ((width - side) / cols, (h - 192) / rows);
         for (index, book) in cat.page().enumerate() {
             let (col, row) = (index as i32 % cols, index as i32 / cols);
             let r = Rect(margin + col * cw, 144 + row * ch, cw, ch);
@@ -243,7 +244,14 @@ impl Shelf {
                 c.ink,
                 false,
             );
-            c.more(Rect(x + space - 23, y - 2, 26, 26), Hit::Info(index));
+            let info = Rect(x + space - 23, y - 2, 26, 26);
+            if side > 0 {
+                c.hit(info, Hit::Inspect(index));
+                c.rect(Rect(info.0 + 4, info.1 + 4, 18, 18), 9, c.accent);
+                c.text(info, "i", 13, Face::Strong, c.paper, true);
+            } else {
+                c.more(info, Hit::Info(index));
+            }
             if book.id.is_some_and(|id| pending.contains(&id)) {
                 c.label(Rect(x, y + 21, space, 17), "Sync pending", 12, c.accent);
             } else {
@@ -282,6 +290,9 @@ impl Shelf {
                 );
             }
         }
+        if side > 0 {
+            self.inspector(cat, c, side);
+        }
         if cat.len() == 0 {
             let (message, button, hit) = if cat.searching() {
                 ("Searching library…", "", Hit::All)
@@ -290,7 +301,7 @@ impl Shelf {
             } else if active {
                 ("No matching books", "Clear search", Hit::Clear)
             } else if cat.continue_only {
-                ("No books in progress", "All books", Hit::All)
+                (Filter::Continue.empty(), "All books", Hit::All)
             } else if cat.active_collection().is_some() {
                 ("No books here yet", "All books", Hit::All)
             } else if !normal {
@@ -336,7 +347,7 @@ impl Shelf {
             &info
         });
         c.label(Rect(margin, h - 42, width - 190, 40), message, 13, c.muted);
-        if cat.selected().is_some() {
+        if side == 0 && cat.selected().is_some() {
             c.button(
                 Rect(right - 187, h - 36, 68, 28),
                 "Details",

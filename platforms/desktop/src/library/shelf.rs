@@ -48,7 +48,11 @@ enum Hit {
     Page(Input),
     Open(usize),
     Info(usize),
+    Inspect(usize),
     Details,
+    ReadSelected,
+    ToggleFavourite,
+    ToggleFinished,
     Item(usize),
     Manage(usize),
     Back,
@@ -81,6 +85,15 @@ pub(super) struct Shelf {
     hits: RefCell<Vec<(Rect, Hit)>>,
     rows: usize,
     panel_rows: usize,
+}
+
+// Use logical points for both the page capacity and the painted hit targets.
+fn inspector_width(width: usize, height: usize) -> usize {
+    if width >= 960 && height >= 650 {
+        304
+    } else {
+        0
+    }
 }
 
 const VIEW_FILE: &str = "library-view-v1";
@@ -128,7 +141,7 @@ impl Shelf {
         self.columns = if self.list {
             1
         } else {
-            ((width - 24) / 165).clamp(2, 8)
+            ((width - inspector_width(width, height) - 24) / 165).clamp(2, 8)
         };
         self.rows = ((height - 196) / if self.list { 86 } else { 252 })
             .clamp(1, cache::MAX_PAGE / self.columns);
@@ -231,7 +244,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<sinopia_core::BookId>) -> Result<Op
         };
         if matches!(gesture, Gesture::Hold(..)) {
             hit = match hit {
-                Hit::Open(i) | Hit::Info(i) => Hit::Info(i),
+                Hit::Open(i) | Hit::Info(i) | Hit::Inspect(i) => Hit::Info(i),
                 _ => return Change::None,
             };
         }
@@ -307,15 +320,20 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<sinopia_core::BookId>) -> Result<Op
                     _ => cat.toggle_filter(Mark::Finished),
                 }
             }
-            Hit::Open(i) | Hit::Info(i) => {
+            Hit::Open(i) | Hit::Info(i) | Hit::Inspect(i) => {
                 if !self.catalog.focus_row(i) {
                     return Change::None;
                 }
                 if hit == Hit::Open(i) {
                     return self.select(frame);
                 }
-                self.shelf.show(Some(Panel::Details));
+                if hit == Hit::Info(i) {
+                    self.shelf.show(Some(Panel::Details));
+                }
             }
+            Hit::ReadSelected => return self.select(frame),
+            Hit::ToggleFavourite => self.catalog.toggle_mark(Mark::Favourite, frame),
+            Hit::ToggleFinished => self.catalog.toggle_mark(Mark::Finished, frame),
             Hit::Details if self.catalog.selected().is_none() => return Change::None,
             Hit::Details => self.shelf.show(Some(Panel::Details)),
             Hit::Collections => self.shelf.show(Some(Panel::Collections { assign: false })),

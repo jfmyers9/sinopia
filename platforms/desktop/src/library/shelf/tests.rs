@@ -549,3 +549,70 @@ fn accessibility_book_search_contents_note_and_export() {
     assert_eq!(app.accessible_page(&frame).context, "lookup");
     press(&mut app, "Close");
 }
+
+#[test]
+fn wide_inspector_uses_keyboard_focus_and_shared_book_actions() {
+    let temp = LibraryDir::new();
+    fs::write(temp.books().join("clock.epub"), EPUB).unwrap();
+    fs::write(temp.books().join("story.txt"), TEXT).unwrap();
+    let mut app = temp.browser();
+    let frame = Frame::new(1200, 800, 960000).unwrap();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app, &frame);
+    let mut old = render(&app, &frame);
+    let tap = |s: &Shelf, hit| {
+        let r = s
+            .hits
+            .borrow()
+            .iter()
+            .find(|(_, target)| *target == hit)
+            .unwrap()
+            .0;
+        assert!(matches!(hit, Hit::Inspect(_)) || (r.0 >= 896 && r.1 + r.3 < 756));
+        Gesture::Tap((r.0 + r.2 / 2) as u16, (r.1 + r.3 / 2) as u16)
+    };
+    app.command(Right, &frame);
+    let selected = app.catalog.selected().unwrap().locations[0].clone();
+    let next = render(&app, &frame);
+    assert!(
+        old.as_chunks::<1200>()
+            .0
+            .iter()
+            .zip(next.as_chunks::<1200>().0)
+            .any(|(a, b)| a[896..] != b[896..])
+    );
+    app.touch(tap(&app.shelf, Hit::Inspect(0)), &frame);
+    assert_ne!(selected, app.catalog.selected().unwrap().locations[0]);
+    render(&app, &frame);
+    app.touch(tap(&app.shelf, Hit::Inspect(1)), &frame);
+    assert_eq!(selected, app.catalog.selected().unwrap().locations[0]);
+    render(&app, &frame);
+    app.touch(tap(&app.shelf, Hit::ToggleFavourite), &frame);
+    assert!(app.catalog.is_favourite(app.catalog.selected().unwrap()));
+    assert!(app.reader.is_none());
+    render(&app, &frame);
+    app.touch(tap(&app.shelf, Hit::ReadSelected), &frame);
+    assert!(app.reader.is_some());
+    assert_eq!(app.command(Right, &frame), Change::Turned);
+    app.command(Back, &frame);
+    app.shortcut(Shortcut::Continue, &frame);
+    settle(&mut app, &frame);
+    assert_eq!(app.catalog.selected().unwrap().locations[0], selected);
+    old = render(&app, &frame);
+    app.touch(tap(&app.shelf, Hit::ToggleFinished), &frame);
+    assert_eq!(app.catalog.len(), 0);
+    assert!(old != render(&app, &frame));
+    app.shelf_hit(Hit::Finished, &frame);
+    assert_eq!(app.catalog.selected().unwrap().locations[0], selected);
+    assert!(app.catalog.is_favourite(app.catalog.selected().unwrap()));
+    let narrow = Frame::new(640, 800, 512000).unwrap();
+    app.layout_shelf(&narrow, 100);
+    render(&app, &narrow);
+    assert!(
+        app.shelf
+            .hits
+            .borrow()
+            .iter()
+            .all(|(_, h)| *h != Hit::ReadSelected)
+    );
+}
