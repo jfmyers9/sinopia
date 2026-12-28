@@ -23,13 +23,21 @@ impl Shelf {
             .map(|i| cat.collections()[i].name())
             .unwrap_or("Library");
         c.text(
-            Rect(margin, 10, width - 124, 38),
+            Rect(margin, 10, width - if w >= 520 { 248 } else { 124 }, 38),
             name,
             28,
             Face::Serif,
             c.ink,
             false,
         );
+        if w >= 520 {
+            c.button(
+                Rect(right - 238, 14, 110, 30),
+                "Statistics",
+                false,
+                Hit::Statistics,
+            );
+        }
         c.rect(Rect(right - 114, 14, 76, 30), 8, c.fill);
         for (i, grid) in [true, false].into_iter().enumerate() {
             let r = Rect(right - 112 + 36 * i as i32, 16, 36, 26);

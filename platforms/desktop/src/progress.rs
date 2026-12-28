@@ -1022,8 +1022,18 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
                 return Change::None;
             };
             command
-        } else if self.summary.is_some() {
+        } else if let Some(summary) = &mut self.summary {
+            use crate::library::dashboard::Action;
             match gesture {
+                Gesture::Tap(x, y) if summary.dashboard.visible() => {
+                    match summary.dashboard.tap(x, y) {
+                        Action::Back => Command::Back,
+                        Action::Session => Command::Down,
+                        Action::Book => Command::Up,
+                        Action::Pick => return self.overlay_changed(Change::Redraw),
+                        Action::Miss => return Change::None,
+                    }
+                }
                 Gesture::Tap(x, y)
                     if usize::from(x) < frame.width() && usize::from(y) < frame.height() =>
                 {
@@ -1221,6 +1231,20 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
                 }
                 false
             }
+        }
+    }
+
+    fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+        if let Some(summary) = &self.summary
+            && self.recovery.prompt.is_none()
+        {
+            summary.paint(
+                pixels,
+                width,
+                self.screen.scale_percent() as f32 / 100.,
+                paper,
+                ink,
+            );
         }
     }
 

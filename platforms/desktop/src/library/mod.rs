@@ -14,6 +14,7 @@ mod recent;
 mod render;
 pub(crate) mod search;
 mod shelf;
+pub(crate) use shelf::dashboard;
 pub(crate) mod sources;
 pub(crate) mod state;
 
@@ -787,6 +788,16 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
         }
     }
     fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+        if let Some(view) = &self.reader
+            && self.service_title().is_none()
+        {
+            return view.paint_shelf(pixels, width, paper, ink);
+        }
+        if self.shelf.enabled
+            && let Some(overview) = &self.overview
+        {
+            return overview.paint(pixels, width, self.shelf.scale, paper, ink);
+        }
         if self.shelf.enabled
             && let Some(panel) = &self.notebook
         {
@@ -1368,7 +1379,17 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
                 _ => change,
             };
         }
-        if let Some(overview) = &self.overview {
+        if let Some(overview) = &mut self.overview {
+            if overview.dashboard.visible() {
+                return match gesture {
+                    Gesture::Tap(x, y) => match overview.dashboard.tap(x, y) {
+                        dashboard::Action::Pick => Change::Redraw,
+                        dashboard::Action::Back => self.toggle_statistics(),
+                        _ => Change::None,
+                    },
+                    _ => Change::None,
+                };
+            }
             return match gesture {
                 Gesture::Tap(x, y) if overview.back_at(frame, x, y) => self.toggle_statistics(),
                 _ => Change::None,
@@ -1451,10 +1472,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
                 _ => Change::None,
             };
         }
-        if self.overview.is_some() {
+        if let Some(overview) = &mut self.overview {
             return match command {
                 Command::Back | Command::Select => self.toggle_statistics(),
-                _ => Change::None,
+                _ => overview.dashboard.navigate(command),
             };
         }
         if let Some(view) = &mut self.reader {

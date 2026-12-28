@@ -102,6 +102,8 @@ checked copy offline. Use a separate sync service for reading positions.
 | Platform | Current book and session | All books |
 | --- | --- | --- |
 | Desktop | Press **S** while reading. Press **Down** for this session and **Up** for book totals. | Press **S** in a folder outside the search field. Press **Esc** to cancel a scan or return to the list. |
+| Kindle Paperwhite | Open **Activity → Books** and tap a title to see its sessions and average. | Tap **Week**, **Month** or **All time**. Swipe between periods or tap a day. |
+| X4 Pro Daily | Choose **Stats → Books** and select a title with touch or the page keys and Middle. | Tap the reading totals on Home, then choose **Week**, **Month** or **Books**. |
 | Web | Choose **Statistics** and switch between book and session. | Choose **All books** in the same panel. The browser keeps up to 64 sessions per book. |
 | Kindle simulator | Press **Up** while reading and select **Statistics**. Down shows the session and Up returns to book totals. | Open **Menu** on the shelf, then choose **All books**. Select **Continue** for each additional batch. |
 | ESP32-S3 reader | Hold **Up + Down** while reading, then tap Middle on **Statistics**. Use Down and Up as on Kindle. | Hold **Up + Down** in the library and choose **All books**. Tap Middle to continue or hold it to cancel. |
@@ -110,8 +112,15 @@ checked copy offline. Use a separate sync service for reading positions.
 longer on the shelf. It ignores library filters. Average session time is
 total active time divided by the number of recorded sessions. Hidden
 time is excluded and inactivity is capped at five minutes. Desktop and
-Web can show seven local dates. The filesystem devices keep undated
-totals. On Desktop, [reader exchange](#reader-exchange) adds imported
+Web can show seven local dates. In a wide desktop window, click
+**Statistics** in the library. Select a bar with the mouse or Left and Right.
+While reading, use the **Book** and **Session** buttons beside the same chart.
+
+Paperwhite and X4 Daily use the current UTC week starting Monday or a calendar
+month. They retain up to 64 days of dated activity separately from lifetime
+totals. Best streak counts consecutive reading days within the displayed
+period. The daily average excludes empty days. Desktop dates active time.
+Readers with a valid clock also count a day with a page turn. On Desktop, [reader exchange](#reader-exchange) adds imported
 activity to lifetime totals for each title and the whole library.
 [How the statistics work](crates/sinopia-statistics/HANDOFF.md)
 

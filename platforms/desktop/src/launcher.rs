@@ -798,8 +798,14 @@ impl WindowView for Launcher<'_> {
         }
     }
     fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
-        if let Mode::Library(view) = &self.mode {
-            view.paint_shelf(pixels, width, paper, ink);
+        #[cfg(feature = "networking")]
+        if self.services.is_some() {
+            return;
+        }
+        match &self.mode {
+            Mode::Library(view) => view.paint_shelf(pixels, width, paper, ink),
+            Mode::Book { view, .. } => view.paint_shelf(pixels, width, paper, ink),
+            _ => {}
         }
     }
     fn content(&self) -> &dyn View {

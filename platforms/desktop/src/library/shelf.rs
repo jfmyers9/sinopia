@@ -2,6 +2,7 @@
 //! filtering, focus and book identity. Only visible books need previews.
 mod cache;
 mod canvas;
+pub(crate) mod dashboard;
 mod exchange;
 pub(super) mod notebook;
 mod paint;
@@ -42,6 +43,7 @@ enum Hit {
     Grid(bool),
     Options,
     Devices,
+    Statistics,
     Search,
     Clear,
     Sort,
@@ -305,6 +307,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<sinopia_core::BookId>) -> Result<Op
                 self.catalog.search = Search::default();
                 self.catalog.refilter();
             }
+            Hit::Statistics => return self.toggle_statistics(),
             Hit::Search => self.catalog.search.focus(),
             Hit::Sort => self.catalog.cycle(),
             Hit::All => self.catalog.clear_filters(),

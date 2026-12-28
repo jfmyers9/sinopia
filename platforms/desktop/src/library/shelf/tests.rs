@@ -616,3 +616,46 @@ fn wide_inspector_uses_keyboard_focus_and_shared_book_actions() {
             .all(|(_, h)| *h != Hit::ReadSelected)
     );
 }
+
+#[test]
+fn statistics_chart_and_session_tabs_leave_the_reader_and_library_in_place() {
+    let temp = LibraryDir::new();
+    fs::write(temp.books().join("sample.epub"), EPUB).unwrap();
+    let mut app = temp.browser();
+    let frame = Frame::new(1100, 730, 803000).unwrap();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app, &frame);
+    let selected = app.catalog.selected().unwrap().locations.clone();
+    app.command(Select, &frame);
+    assert_eq!(app.command(Right, &frame), Change::Turned);
+    let position = app.reading_status().unwrap().book_permille;
+    assert_eq!(app.shortcut(Shortcut::Statistics, &frame), Change::Opened);
+    let book = render(&app, &frame);
+    let tap = Gesture::Tap;
+    assert_eq!(app.touch(tap(998, 145), &frame), Change::Redraw);
+    assert!(app.statistics_title().unwrap().contains("This session  •"));
+    assert_ne!(render(&app, &frame), book);
+    assert_eq!(app.touch(tap(804, 145), &frame), Change::Redraw);
+    assert_eq!(render(&app, &frame), book);
+    assert_eq!(app.touch(tap(994, 42), &frame), Change::Closed);
+    assert_eq!(app.reading_status().unwrap().book_permille, position);
+    app.command(Back, &frame);
+    settle(&mut app, &frame);
+    render(&app, &frame);
+    assert_eq!(app.touch(tap(858, 28), &frame), Change::Opened);
+    settle(&mut app, &frame);
+    let original = render(&app, &frame);
+    assert!(app.statistics_title().unwrap().contains("Page turns   1"));
+    if !app
+        .statistics_title()
+        .unwrap()
+        .contains("Local date unavailable")
+    {
+        assert_eq!(app.command(Left, &frame), Change::Redraw);
+        assert_ne!(render(&app, &frame), original);
+        assert_eq!(app.touch(tap(668, 325), &frame), Change::Redraw);
+        assert_eq!(render(&app, &frame), original);
+    }
+    assert_eq!(app.touch(tap(994, 42), &frame), Change::Closed);
+    assert_eq!(app.catalog.selected().unwrap().locations, selected);
+}

@@ -1,5 +1,6 @@
 //! Read-only summary of all saved desktop history. The folder, its filters
 //! and the currently selected book never constrain this scan.
+use super::dashboard::{Content, Dashboard, Report, Scope};
 use crate::{
     DEFAULT_FONT,
     progress::statistics::{sources, week_label},
@@ -14,12 +15,38 @@ const HEADING: &str = "All books · Saved history";
 
 pub(super) struct AllBooks {
     scan: Option<Box<OverviewScan>>,
+    pub(super) dashboard: Dashboard,
+    snapshot: Option<Box<Snapshot>>,
     rows: Vec<String>,
     details: String,
     sources: Option<&'static str>,
 }
 
+struct Snapshot {
+    totals: sinopia_statistics::Totals,
+    week: Option<[sinopia_statistics::DailyTime; 7]>,
+    books: u64,
+    skipped: u64,
+}
+
 impl AllBooks {
+    pub(super) fn paint(&self, pixels: &mut [u32], width: usize, scale: f32, paper: u32, ink: u32) {
+        let content = match &self.snapshot {
+            Some(data) => Content::History(Report {
+                totals: &data.totals,
+                week: data.week,
+                sources: self.sources,
+                scope: Scope::Library {
+                    books: data.books,
+                    skipped: data.skipped,
+                },
+            }),
+            None => Content::Status(&self.details, self.scan.is_some()),
+        };
+        self.dashboard
+            .paint(content, pixels, width, scale, paper, ink);
+    }
+
     pub(super) fn open(result: io::Result<Option<OverviewScan>>) -> Self {
         match result {
             Ok(Some(scan)) => Self {
@@ -34,6 +61,8 @@ impl AllBooks {
     fn message(text: &str) -> Self {
         Self {
             scan: None,
+            dashboard: Dashboard::default(),
+            snapshot: None,
             rows: vec![text.into()],
             details: text.into(),
             sources: None,
@@ -75,6 +104,15 @@ impl AllBooks {
     fn complete(overview: &Overview, skipped: u64, sources: Option<&'static str>) -> Self {
         Self {
             scan: None,
+            dashboard: Dashboard::default(),
+            snapshot: (overview.books > 0).then(|| {
+                Box::new(Snapshot {
+                    totals: overview.totals.clone(),
+                    week: overview.last_seven_days(),
+                    books: overview.books,
+                    skipped,
+                })
+            }),
             sources,
             rows: rows(overview, skipped, true, sources.is_some()),
             details: rows(overview, skipped, false, sources.is_some()).join("  •  "),
@@ -173,9 +211,7 @@ fn rows(overview: &Overview, skipped: u64, compact: bool, combined: bool) -> Vec
         lines.push(format!("{label}   {average}"));
         lines.push(format!("Undated   {}", elapsed(totals.undated_ms)));
         if let Some(week) = overview.last_seven_days() {
-            let sum = week
-                .iter()
-                .fold(0u64, |sum, day| sum.saturating_add(day.active_ms));
+            let sum = sinopia_statistics::PeriodStats::week(&week).active_ms;
             let label = week_label(combined, compact);
             lines.push(format!("{label}   {}", elapsed(sum)));
             let epoch = OffsetDateTime::UNIX_EPOCH.date();
