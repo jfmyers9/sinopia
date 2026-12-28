@@ -111,6 +111,21 @@ impl Operation<'_> {
     }
 
     pub(super) fn single(&mut self, request: Request) -> Result<Response> {
+        // Statistics has no place in the progress GET/PUT/GET state machine.
+        if request.method == "POST" {
+            self.budget.check()?;
+            let document = sinopia_kosync::page_stats_request(&request).ok_or(Error::Offline)?;
+            return self.exchange(Payload::Progress(Progress {
+                method: "POST",
+                service: Service::BookOrbit,
+                path: "/api/v1/koreader/plugin/page-stats",
+                accept: "application/json",
+                document,
+                user: &request.headers[1].1,
+                key: &request.headers[2].1,
+                put: Some(&request.body),
+            }));
+        }
         self.exchange(Payload::Progress(preflight(&request, self.budget)?))
     }
 

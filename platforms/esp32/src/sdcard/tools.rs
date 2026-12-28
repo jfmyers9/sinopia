@@ -62,6 +62,38 @@ impl Session<'_> {
         self.acknowledge(self.screen.anchor(), effects);
         Ok(Some(selection))
     }
+    fn reading_event(
+        &mut self,
+        book: sinopia_core::BookId,
+        position: ReadingPosition,
+        cause: Cause,
+    ) {
+        #[cfg(feature = "catalog")]
+        let before = self.tools.totals().active_ms;
+        self.tools.event(book, position, cause);
+        #[cfg(feature = "catalog")]
+        if let Some(card) = self.card.as_ref().filter(|c| c.mounted_shelf) {
+            use crate::x4::time_log;
+            if cause == Cause::Open {
+                self.time_log = Default::default();
+                match time_log::preference(card.root, book) {
+                    Ok(pref) => self.time_log.on = pref.on,
+                    Err(_) => self.time_log.failed = true,
+                }
+            }
+            if self.time_log.on {
+                let ms = if cause == Cause::Open {
+                    0
+                } else {
+                    self.tools.totals().active_ms.saturating_sub(before)
+                };
+                let page = self.reader().progress().book_permille;
+                self.time_log
+                    .record(card.root, book, time_log::utc(), page, ms);
+            }
+        }
+    }
+
     /// Call after presenting the initial page. Calibration frames do not count.
     pub fn presented(&mut self) {
         self.acknowledge(self.screen.anchor(), Effects::default());
@@ -76,12 +108,12 @@ impl Session<'_> {
             if self.card.as_ref().is_some_and(|c| c.mounted_shelf) {
                 self.tools.enable_calendar();
             }
-            self.tools.event(book, previous, open);
+            self.reading_event(book, previous, open);
         }
         let anchor = self.screen.anchor();
         self.displayed = Some(anchor);
         for cause in effects.events.into_iter().flatten() {
-            self.tools.event(book, anchor, cause);
+            self.reading_event(book, anchor, cause);
         }
     }
 
@@ -102,7 +134,7 @@ impl Session<'_> {
         if let Some(anchor) = self.displayed
             && let Some(cause) = self.policy.lifecycle(cause)
         {
-            self.tools.event(self.reader().book_id(), anchor, cause);
+            self.reading_event(self.reader().book_id(), anchor, cause);
         }
     }
 

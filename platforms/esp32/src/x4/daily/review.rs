@@ -29,6 +29,13 @@ pub enum Outcome {
     SignedIn,
     Restore(ReadingPosition),
     Published,
+    TimeSent,
+    TimeMore,
+    TimePending,
+    TimeUnmatched,
+    TimeUnsupported,
+    TimeEmpty,
+    TimeStorage,
     Changed,
     Unverified,
     SaveFailed,
@@ -61,6 +68,19 @@ pub enum Outcome {
 }
 
 pub trait Reviewer {
+    fn supports_reading_time(&self) -> bool {
+        false
+    }
+    #[cfg(feature = "catalog")]
+    fn send_time(
+        &mut self,
+        _form: Box<connect::Form>,
+        _root: &Path,
+        _path: &Path,
+        _book: BookId,
+    ) -> core::result::Result<(), Outcome> {
+        Err(Outcome::Unavailable)
+    }
     #[cfg(feature = "catalog")]
     fn start_catalog(
         &mut self,
@@ -194,6 +214,7 @@ pub(super) fn correction(result: Outcome) -> Option<&'static str> {
 pub(super) struct Pending {
     pub confirmed: Option<Transfer>,
     pub(super) login_visible: bool,
+    pub(super) sending_time: bool,
     guard_select: bool,
 }
 
@@ -202,6 +223,7 @@ impl Pending {
         Self {
             confirmed,
             login_visible: false,
+            sending_time: false,
             // A queued copy of the key that submitted the operation must
             // not immediately activate Cancel on the replacement screen.
             guard_select: event == Event::Button(Button::Middle),
@@ -209,6 +231,14 @@ impl Pending {
     }
 
     pub fn draw(&self, frame: &mut Frame) -> Result<()> {
+        if self.sending_time {
+            return status(
+                frame,
+                "Sending reading time…",
+                "Your position stays the same.",
+                "Cancel",
+            );
+        }
         let (title, detail) = match self.confirmed {
             None => ("Checking…", "This may take a minute."),
             Some(Transfer::Restore) => ("Updating this reader…", "Checking the server position."),
@@ -258,6 +288,13 @@ pub(super) fn notice(frame: &mut Frame, result: Outcome) -> Result<()> {
     use Outcome::*;
     let (title, detail) = match result {
         Restore(_) => ("Couldn’t open position", "Check the book on this reader."),
+        TimeUnmatched => ("Book not matched", "Time kept. Check the EPUB."),
+        TimeUnsupported => ("Time sync unavailable", "Check the BookOrbit version."),
+        TimeSent => ("Reading time sent", "BookOrbit confirmed this batch."),
+        TimeMore => ("More time to send", "Send again for the next batch."),
+        TimeEmpty => ("No queued time", "Only dated intervals can sync."),
+        TimePending => ("Time still queued", "Retry later. Duplicates are safe."),
+        TimeStorage => ("Check the SD card", "Cannot update the time queue."),
         Published => ("Server updated", "Position verified."),
         Changed => ("Position changed", "Check again before syncing."),
         Unverified => ("Send uncertain", "Check progress before trying again."),

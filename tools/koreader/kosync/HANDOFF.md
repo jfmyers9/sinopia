@@ -119,8 +119,14 @@ transfer here. It installs no UI, transport or device writer.
 4. `Confirmation::Publish` uses the reading event time for BookOrbit.
    An undated save requires a distinct `SetBookOrbitNow(unix_seconds)`
    action with trusted time. A single PUT must receive a valid receipt.
-   A final GET must match the document, exact outbound pointer, device ID
-   and receipt timestamp. `TransferError::Rejected` precedes PUT.
+   For `Published`, a final GET must match the document, exact outbound
+   pointer, device ID and receipt timestamp. BookOrbit may instead yield
+   `Unchanged` after a PUT when its first save is attributed to
+   `web` / `bookorbit-web` or its own device timestamp was clamped down.
+   This requires the exact document and pointer, the submitted time echoed
+   by PUT, a GET time within 120 seconds and a matching rounded fraction
+   (tolerance 0.000051). Report only that the positions agree.
+   `TransferError::Rejected` precedes PUT.
    `Unverified` means the server may have accepted the change. Never replay
    it automatically. A fresh manual review can detect an already applied
    upload. No service guarantees atomicity between GET and PUT.

@@ -138,6 +138,29 @@ impl Worker {
 }
 
 impl Reviewer for Worker {
+    fn supports_reading_time(&self) -> bool {
+        true
+    }
+
+    fn send_time(
+        &mut self,
+        form: Box<Form>,
+        root: &Path,
+        path: &Path,
+        book: BookId,
+    ) -> Result<(), Outcome> {
+        if !form.reading_time_upload() {
+            return Err(Outcome::Unavailable);
+        }
+        let device = self.profile_device().ok_or(Outcome::Identity)?;
+        let root = root.to_owned();
+        let path = path.to_owned();
+        self.spawn(move |channel| {
+            let result = channel.upload_time(&form, &root, &path, book, device);
+            Report::Confirmed(result.unwrap_or_else(|e| e))
+        })
+    }
+
     fn start_catalog(
         &mut self,
         form: Box<Form>,
@@ -434,6 +457,7 @@ struct Http<'a> {
     service: sync::Service,
     allow_put: bool,
     login: bool,
+    stats: bool,
     operation: Option<&'a mut dyn Sender>,
 }
 
@@ -450,11 +474,18 @@ impl<'a> Http<'a> {
             service,
             allow_put,
             login: false,
+            stats: false,
             operation: None,
         }
     }
 
     fn authorize(&mut self, request: &Request) -> Result<(), TransportError> {
+        if self.stats {
+            return (self.service == sync::Service::BookOrbit
+                && sync::page_stats_request(request).is_some())
+            .then_some(())
+            .ok_or(TransportError::Offline);
+        }
         if self.login {
             return (sync::auth_request(request) == Some(self.service))
                 .then_some(())

@@ -2,7 +2,9 @@
 
 Use the same EPUB file on both sides. A renamed copy is fine. A repacked
 edition can have a different KOReader fingerprint even when the text
-matches. Statistics, credentials and bookmarks stay local.
+matches. Progress sync leaves statistics and bookmarks local. The X4 Pro
+offers a separate [reading time upload](../platforms/esp32/x4-networking.md#send-reading-time-to-bookorbit)
+for BookOrbit.
 
 | Where you read | How to start | How to finish |
 | --- | --- | --- |

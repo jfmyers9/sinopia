@@ -54,7 +54,7 @@ fn progress(
     message
         .try_reserve_exact(1024)
         .map_err(|_| Error::TooLarge)?;
-    let method = if request.put.is_some() { "PUT" } else { "GET" };
+    let method = request.method;
     write!(
         message,
         "{method} {} HTTP/1.1\r\nHost: {}\r\nAccept: {}\r\nX-Auth-User: {}\r\nX-Auth-Key: {}\r\n",
