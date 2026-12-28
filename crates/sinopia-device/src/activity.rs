@@ -58,15 +58,9 @@ pub(super) fn draw(
     page.text(724, 35, "Back", 24..456, Align::Center)
 }
 
-pub fn duration(ms: u64) -> String {
-    let seconds = ms / 1000;
-    match seconds {
-        0 if ms > 0 => "<1s".into(),
-        0..60 => format!("{seconds}s"),
-        60..3600 => format!("{}m {:02}s", seconds / 60, seconds % 60),
-        _ => format!("{}h {:02}m", seconds / 3600, seconds / 60 % 60),
-    }
-}
+pub use sinopia_statistics::duration;
+mod books;
+pub use books::BookWindow;
 
 struct Page<'a> {
     frame: &'a mut Frame,

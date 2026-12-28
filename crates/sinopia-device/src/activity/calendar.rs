@@ -4,6 +4,7 @@
 //! cannot supply an earlier month's activity. A period reads at most 31 slots.
 use crate::history::{Activity, checksum};
 use sinopia_core::controls::Cause;
+use sinopia_statistics::PeriodStats;
 use sinopia_storage::fat;
 use std::{
     fs, io,
@@ -28,6 +29,10 @@ pub struct Day {
 }
 
 impl Day {
+    pub fn bar_label(self) -> String {
+        PeriodStats::bar_label(self.active_ms)
+    }
+
     pub fn read(self) -> bool {
         self.active_ms != 0 || self.turns != 0
     }
@@ -171,11 +176,28 @@ fn month(date: u32) -> (u32, usize, usize, u32) {
     unreachable!("validated date");
 }
 
+pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
 impl Period {
+    pub fn summary(&self) -> PeriodStats {
+        PeriodStats::from_days(self.days.iter().map(|d| (d.active_ms, d.turns)))
+    }
+
+    pub fn can_go_back(today: u32, monthly: bool, offset: usize) -> bool {
+        (FIRST..END).contains(&today)
+            && if monthly {
+                offset == 0 && month(today).3 > FIRST
+            } else {
+                offset < 8 && today - (today + 3) % 7 >= FIRST + 7 * (offset as u32 + 1)
+            }
+    }
+
     /// Offset zero is current. At most the previous month or eight earlier
     /// weeks fit entirely within the ring. Missing history stays empty.
     pub fn load(root: &Path, today: u32, monthly: bool, offset: usize) -> io::Result<Option<Self>> {
-        if !(FIRST..END).contains(&today) || offset > if monthly { 1 } else { 8 } {
+        if !(FIRST..END).contains(&today)
+            || (offset > 0 && !Self::can_go_back(today, monthly, offset - 1))
+        {
             return Ok(None);
         }
         const NAMES: [&str; 12] = [
@@ -241,6 +263,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn navigation_stays_inside_the_clock_and_history_window() {
+        assert!(!Period::can_go_back(FIRST, false, 0));
+        assert!(!Period::can_go_back(FIRST + 30, true, 0));
+        assert!(Period::can_go_back(FIRST + 31, true, 0));
+        assert!(!Period::can_go_back(FIRST + 90, true, 1));
+        assert!(Period::can_go_back(FIRST + 56, false, 7));
+        assert!(!Period::can_go_back(FIRST + 100, false, 8));
+        assert!(!Period::can_go_back(END, false, 0));
+    }
+
+    #[test]
     fn dated_windows_do_not_backfill_and_survive_rotation() {
         let dir = std::env::temp_dir().join(format!("sinopia-cal-{}", std::process::id()));
         let mut log = Log::new(&dir);
@@ -267,6 +300,8 @@ mod tests {
         let week = Period::load(&dir, feb, false, 0).unwrap().unwrap();
         assert_eq!(week.today, Some(3));
         assert_eq!(week.days[3], month.days[0]);
+        assert_eq!(week.summary(), month.summary());
+        assert_eq!(week.summary().average_reading_day_ms(), Some(1500));
         log.record(Some(feb + DAYS), Cause::Suspend, empty, turn);
         assert!(!load(&path(&log.dir, feb), feb).unwrap().read());
         let latest = Day {
