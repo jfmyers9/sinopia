@@ -2,6 +2,8 @@
 //! a book (and thus changes reading state) is an explicit Open passage.
 #[cfg(target_os = "macos")]
 mod accessibility;
+#[cfg(any(target_os = "macos", test))]
+mod export;
 mod paint;
 mod results;
 mod scan;
@@ -30,6 +32,10 @@ pub(in crate::library) struct Panel {
     detail: usize,
     #[cfg(target_os = "macos")]
     pub export: bool,
+    #[cfg(any(target_os = "macos", test))]
+    job: Option<export::Job>,
+    #[cfg(any(target_os = "macos", test))]
+    notice: Option<String>,
     error: Option<&'static str>,
     layout: RefCell<Layout>,
 }
@@ -94,12 +100,20 @@ impl Panel {
         }
     }
     pub fn pending(&self) -> bool {
+        #[cfg(any(target_os = "macos", test))]
+        if self.exporting() {
+            return true;
+        }
         self.scan.as_ref().is_some_and(Scan::pending)
     }
     fn searching(&self) -> bool {
         self.scan.is_some()
     }
     pub fn advance(&mut self, catalog: &mut Catalog) -> bool {
+        #[cfg(any(target_os = "macos", test))]
+        if self.exporting() {
+            return self.poll_export();
+        }
         let Some(scan) = &mut self.scan else {
             return false;
         };
@@ -125,6 +139,10 @@ impl Panel {
         }
     }
     fn status(&self) -> String {
+        #[cfg(any(target_os = "macos", test))]
+        if let Some(text) = &self.notice {
+            return text.clone();
+        }
         if let Some(msg) = self.error {
             return msg.into();
         }
@@ -162,9 +180,13 @@ impl Panel {
         if self.data.len == 0 {
             return Err(io::Error::other("No passages to export."));
         }
-        self.data.write(file)
+        self.data.rows().write(file, |_| Ok(()))
     }
     pub fn key(&mut self, key: &Key) -> Option<Command> {
+        #[cfg(any(target_os = "macos", test))]
+        if self.exporting() && *key == Key::Named(NamedKey::Escape) {
+            return Some(Command::Back);
+        }
         match key {
             Key::Named(NamedKey::Enter) => return Some(Command::Select),
             Key::Named(NamedKey::Escape | NamedKey::Tab) => self.search.finish(),
@@ -177,6 +199,12 @@ impl Panel {
                 });
             }
             _ if self.search.edit(key) => {
+                #[cfg(any(target_os = "macos", test))]
+                {
+                    // A new search supersedes any export of the previous result.
+                    self.job = None;
+                    self.notice = None;
+                }
                 self.query = normalized(self.search.query());
                 self.data = Snapshot::default();
                 if let Some(scan) = &self.scan {
@@ -194,6 +222,10 @@ impl Panel {
         None
     }
     fn reset(&mut self, index: usize) {
+        #[cfg(any(target_os = "macos", test))]
+        if !self.exporting() {
+            self.notice = None;
+        }
         self.selected = index;
         self.detail = 0;
         let layout = self.layout.get_mut();
@@ -273,6 +305,8 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<sinopia_core::BookId>) -> Result<Op
             Some(Hit::Info(0)) => return self.notebook_command(Command::Left, frame),
             Some(Hit::Info(1)) => return self.notebook_command(Command::Right, frame),
             #[cfg(target_os = "macos")]
+            Some(Hit::Options) if panel.exporting() => panel.stop_export(),
+            #[cfg(target_os = "macos")]
             Some(Hit::Options) => panel.export = true,
             #[cfg(target_os = "macos")]
             Some(Hit::Manage(0)) => sinopia_appkit::review::request_recovery(),
@@ -291,6 +325,8 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<sinopia_core::BookId>) -> Result<Op
         panel.search.finish();
         let page = panel.layout.get_mut().rows.max(1);
         match command {
+            #[cfg(any(target_os = "macos", test))]
+            Command::Back if panel.exporting() => panel.stop_export(),
             Command::Back => {
                 self.notebook = None;
                 return Change::Closed;

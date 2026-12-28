@@ -49,6 +49,12 @@ class ArchitectureTests(unittest.TestCase):
         self.assertTrue(self.check("sinopia-core", "reqwest", optional=True))
         self.assertTrue(self.check("sinopia-storage", "wasm-bindgen", optional=False))
 
+    def test_normalization_is_only_for_optional_no_std_find(self):
+        for optional, defaults in [(True, True), (False, False), (True, False)]:
+            result = self.check("sinopia-core", "unicode-normalization",
+                                optional=optional, uses_default_features=defaults)
+            self.assertEqual(bool(result), defaults or not optional)
+
     def test_qr_is_only_for_optional_sd_readers(self):
         for optional, defaults in [(True, True), (False, False), (True, False)]:
             result = self.check("sinopia-esp32", "qrcodegen-no-heap", optional=optional, uses_default_features=defaults)

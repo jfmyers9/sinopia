@@ -3,6 +3,18 @@
 The [full X4 Pro app](README.md#physical-x4-pro) keeps Wi-Fi, Tailscale,
 OPDS and KOReader Sync in **Home → Settings**. Tap page center → **Sync**
 to compare the open book. Opening and closing a book stays offline.
+
+From a reading page, hold the Home pad for at least 800 ms and release
+to run the same check. If setup is incomplete, the reader opens setup.
+When the positions match, **In sync** appears for 1.5 seconds before the
+page returns. Different positions still require a choice and confirmation.
+Holding Home on the shelf, in a menu or during a check has no effect.
+
+In the offline desktop simulator, add `--mock-sync same` to `--device x4-daily`
+with a disposable `--root`. Configure dummy Wi-Fi and KOReader Sync accounts
+in Settings. Hold the Home control in the window or use the `hold-home`
+script key. This fixture only simulates a matching position. It never
+contacts a server. Use dummy values because the virtual card stores them.
 The steps below describe the latest build. Round 36 on the test device
 still uses the older setup screens.
 

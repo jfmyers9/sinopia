@@ -235,11 +235,23 @@ of the previous server revision. See the [shared policy](../crates/sinopia-reade
 An account-specific [pending file](../platforms/desktop/src/services/sync/automatic/pending.rs)
 stores up to 256 book IDs, anchors and file stamps within 20 KiB. It has
 no paths, credentials or text. An edit beyond the live queue limit can
-still be retried by reopening the book. A fresh opening checks the file
+still be retried from the library or by reopening the book. A fresh opening checks the file
 and save before comparison. An interrupted first upload requires a second
 check that the server position is absent. Acknowledging a send clears
 only the matching edit. The pending list resolves up to 256 titles of 128
 characters each in one pass over shelf metadata when requested.
+Explicit [shelf retries](../platforms/desktop/src/handoff/retry_pending.rs)
+snapshot up to 16,384 catalog paths in one pass, limited to 8 KiB per
+path and 16 MiB combined, excluding container and allocator overhead.
+One worker checks file stamps, with cancellation between candidates,
+then opens at most one matching EPUB per edit. The worker checks the
+account, exact pending record, local save and remote revision before
+sending. A batch stops on rejected credentials or persistent connection
+failure. Confirmed dismissal records the omitted anchor separately so
+reopening alone cannot send it. The copy chooser pages through eight
+paths at a time using the library index. Watched-folder edits take a
+per-library lock and verify the saved preferences against the loaded
+snapshot before replacement.
 
 The windowed reader scans regular EPUBs up to 64 MiB via a seekable file
 with cancellation checks between 512-byte reads. The CLI wrapper can
@@ -300,9 +312,23 @@ of `Search::new` retain their result limit. The constrained continuation
 test covers Rust allocations during a 20,000-hit scan after the first
 batch, excluding the source, reader, stack and OS buffers.
 
+Desktop’s window feature enables `sinopia-core/unicode-find`. The optional
+`no_std` dependency `unicode-normalization` supplies canonical decomposition
+and combining classes for the shared matcher. The base firmware and
+headless builds omit it. To preserve UTF-8 offsets, the matcher retains
+the original spelling and ordered decomposition of one sequence across
+input blocks. Each buffer holds up to 512 scalars, together 4 KiB of
+character data. Longer sequences break the match. The constrained scan
+of 131,072 combining marks uses less than 8 KiB of Rust heap for the
+scan and hit, excluding the source, reader, stack, allocator overhead
+and OS buffers. Case conversion is locale independent.
+
 [Jump](../crates/sinopia-core/src/text/jump.rs) resolves a one-based page
 using the active layout or a whole percentage using two passes over
-normalized Unicode scalars. One step lays out at most one page and reads
+normalized Unicode scalars. A chapter page starts at the requested EPUB
+section and stops at its end, so it skips earlier chapters and never
+spills into a later one. An existing anchor inside the requested page
+survives a page jump. One step lays out at most one page and reads
 at most one 4 KiB block plus pending markup. The streamed page window
 retains up to 32 KiB of lookahead plus decoder output and paragraph context.
 Desktop checks the same 32-step and 6 ms limits as Find. Cancelling drops
@@ -313,8 +339,11 @@ input and checks cache isolation, excluding total heap and final restore.
 
 For selected-word lookup Desktop passes the moving endpoint to the
 shared dictionary overlay. It visits at most the current visible page
-before lookup. Incomplete words prompt for a new selection. Closing the
-definition leaves the selection and passage intact.
+before lookup. Incomplete words prompt for a new selection. A
+[cancellable worker](dictionaries.md#window-dispatch-and-statistics)
+checks the word against local dictionaries. The view accepts the result
+only for the current selection and source. Closing the definition leaves
+the selection and passage intact.
 
 ## Text layout
 
@@ -818,8 +847,15 @@ individual matches. The current book load can finish first.
 
 Mac export streams the completed snapshot through a 64 KiB buffer and
 flushes and syncs a temporary Markdown file beside the chosen destination
-before publication. The export is synchronous. The open-book export may
-synchronously recover old captions from the corresponding chapter.
+before publication. The shelf worker reads one row at a time through
+an independent cursor on the immutable result set. It checks cancellation
+between rows. The live Notebook owns the staging name and checks the
+destination revision before publishing. A blocked write may finish after
+cancellation. Creation and publication still run on the window thread.
+The 1,024-entry cancellation test keeps encoder heap below 256 KiB,
+excluding the result snapshot, index, stack, UI, OS and filesystem.
+Open-book export remains synchronous to recover old captions from the
+corresponding chapter.
 
 #### Mac notebook recovery and profile backups
 
@@ -1173,6 +1209,20 @@ looks at one visible page at a time. The [device store](../crates/sinopia-device
 keeps up to 32 local entries per BookId with a 96-byte UTF-8 excerpt per
 entry. Reflow clips each chapter range to the current page. The manual
 sync protocol exchanges the reading position only.
+
+**Justification and hyphenation.** The core balances adjacent body lines
+once per displayed page. It can move one word across each eligible break
+and skips pairs over 512 bytes. The reversible shifts leave page boundaries
+and source offsets intact. Drawing, selection and hit testing use the same
+word spacing. The host can stop between pages.
+
+With hyphenation enabled, the first EPUB language selects a set of
+[offline patterns](../crates/sinopia-core/patterns/README.md). The host
+build compiles them into about 262 KiB of read-only tables. Lookup only
+examines the overflowing token, up to 64 bytes, using fixed stack arrays
+and no heap allocation. Streamed layout waits for up to 68 bytes of
+lookahead at a decode boundary. The language and pattern version enter
+the page index key only when hyphenation is enabled.
 
 **Cover stack safety.** The original, grayscale buffer and decoder are temporary. The X4 reader
 has a 48 KiB task stack. Keep the decoder tables on the heap and finish

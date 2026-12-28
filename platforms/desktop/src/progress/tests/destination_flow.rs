@@ -168,8 +168,72 @@ fn final_chapter_match_survives_percentage_jump_reflow_history_and_lookup() {
         view.overlay.selected_word(view.screen.reader()),
         Some("north")
     );
+    settle_lookup(&mut view);
     assert!(view.dictionary_title().unwrap().contains("1/1 Test"));
     view.command(Command::Back, &frame);
     assert_eq!(view.screen.anchor(), hit);
     assert_eq!(view.store.unwrap().0, [hit, target, hit]);
+}
+
+#[test]
+fn chapter_numbers_round_trip_in_the_fifth_chapter_after_reflow() {
+    let frame = Frame::new(370, 500, 185000).unwrap();
+    let book =
+        Publication::open(&include_bytes!("../../../tests/fixtures/chapters.epub")[..]).unwrap();
+    let reader =
+        TextReader::from_publication(book.into(), 0, DEFAULT_FONT, &frame, TextStyle::new(24))
+            .unwrap();
+    let mut view = ReadingView::new(
+        ReaderScreen::new(reader, DEFAULT_FONT, 24),
+        Some(Writes::default()),
+        false,
+        None,
+        TestSink::default(),
+    )
+    .unwrap();
+    view.lifecycle(Cause::Open);
+    jump(&mut view, "5:3", &frame);
+    let status = view.reading_status().unwrap();
+    assert_eq!((status.chapter_number, status.page), (Some(5), 3));
+    let anchor = view.screen.anchor();
+    assert_ne!(anchor.byte_offset, 0);
+    jump(&mut view, "c1", &frame);
+    assert_eq!(
+        view.screen.anchor(),
+        ReadingPosition {
+            chapter: Some(4),
+            byte_offset: 0
+        }
+    );
+    jump(&mut view, "C3", &frame);
+    assert_eq!(view.screen.anchor(), anchor);
+
+    for input in ["0:2", "7:1", "5:0", "c0", "5:99", "c2%", "5:3:1"] {
+        jump(&mut view, input, &frame);
+        assert!(view.menu_open(), "{input}");
+        view.command(Command::Back, &frame);
+        assert_eq!(view.screen.anchor(), anchor);
+    }
+    assert_eq!(view.store.as_ref().unwrap().0.len(), 3);
+
+    let wide = Frame::new(540, 740, 399600).unwrap();
+    key(&mut view, "j", &frame);
+    view.paste_text("c2", &frame);
+    view.command(Command::Select, &frame);
+    assert!(view.resize(&wide, 100));
+    assert!(!view.destination.as_ref().unwrap().busy());
+    view.command(Command::Back, &wide);
+    let page = view.reading_status().unwrap().page;
+    let writes = view.store.as_ref().unwrap().0.len();
+    assert_eq!(view.screen.anchor(), anchor);
+    jump(&mut view, &format!("c{page}"), &wide);
+    // A reflow can place the saved word partway through the page.
+    assert_eq!(view.screen.anchor(), anchor);
+    assert_eq!(view.store.as_ref().unwrap().0.len(), writes);
+    jump(&mut view, "1", &wide);
+    assert_eq!(view.screen.anchor().chapter, Some(0));
+    jump(&mut view, &format!("5:{page}"), &wide);
+    let status = view.reading_status().unwrap();
+    assert_eq!((status.chapter_number, status.page), (Some(5), page));
+    assert!(!view.events.log.iter().any(|e| e.cause == Cause::Turn));
 }

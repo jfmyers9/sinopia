@@ -350,7 +350,7 @@ round 24 build uses a short Power press for settings and a hold for sleep.
 | Top Reset | Hardware restart. Use only if stuck. Unsaved changes can be lost. | Restarts the board. Leave both page keys released. |
 | Top-right Power | Press and release once to save and sleep. Longer presses do the same. | Press once to wake. |
 | Side keys | Previous and Next turn pages or move focus up and down. Hold Previous for Back or Next to select. | Leave both released. |
-| Home pad below the screen | Tap once to open Home. Double-tap to toggle the frontlight. | Inactive |
+| Home pad below the screen | Tap once to open Home. Double-tap to toggle the frontlight. While reading, hold for 800 ms and release to check KOReader Sync. | Inactive |
 | Touchscreen | Tap visible controls. In a book, tap the center for the reading menu. | Inactive |
 
 **Home.** On first use, tap **Library** to browse the card. Tap a row
@@ -432,8 +432,13 @@ same line breaks and reserve room for the highlight controls. In Quiet page, tap
 **Advanced layout** sets each edge separately, paragraph spacing, first-line
 indent, heavier strokes and optional hyphenation. At 0 px, paragraphs in
 the book and footnotes use ordinary line spacing. A positive gap adds that
-many pixels between paragraphs. Automatic word breaks use a conservative
-rule for lowercase ASCII words and can miss language-specific breaks.
+many pixels between paragraphs. The X4 Pro starts with **Justified** and
+**Hyphens** on. Saved reading defaults and book overrides take priority.
+Justified text balances adjacent body lines and leaves headings and
+paragraph endings unstretched. **Hyphens**
+uses offline patterns for US and British English, French and Spanish.
+Untagged books use US English. Other languages use only breaks supplied
+by the publisher and ordinary word wrapping.
 **Text & layout** in a book changes only that book. **Apply** keeps
 the passage. **Use reading defaults** clears the override, including
 an older per-book size. Press both page keys to switch rows, use either

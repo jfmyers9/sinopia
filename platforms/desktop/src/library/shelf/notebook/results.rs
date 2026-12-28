@@ -5,8 +5,9 @@ use super::{Entry, excerpt, location, normalized};
 use sinopia_core::BookId;
 use std::{
     fs::File,
-    io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
+    io::{self, BufReader, BufWriter, Read, Write},
     path::PathBuf,
+    sync::Arc,
 };
 
 pub(super) type Result<T> = std::result::Result<T, &'static str>;
@@ -37,9 +38,14 @@ impl Volume {
 }
 
 #[derive(Default)]
-pub(super) struct Snapshot {
+struct Index {
     file: Option<File>,
     books: Vec<Volume>,
+}
+
+#[derive(Default)]
+pub(super) struct Snapshot {
+    index: Arc<Index>,
     pub len: usize,
     pub skipped: usize,
     pub previews: usize,
@@ -49,6 +55,7 @@ pub(super) struct Snapshot {
 
 #[derive(Default)]
 pub(super) struct Builder {
+    books: Vec<Volume>,
     file: Option<BufWriter<File>>,
     bytes: u32,
     pub data: Snapshot,
@@ -119,19 +126,19 @@ impl Builder {
             self.data.len += 1;
         }
         if !book.offsets.is_empty() {
-            self.data.books.try_reserve(1).map_err(|_| MEMORY)?;
-            self.data.books.push(book);
+            self.books.try_reserve(1).map_err(|_| MEMORY)?;
+            self.books.push(book);
         }
         Ok(())
     }
 
     pub fn finish(mut self) -> Result<Snapshot> {
-        self.data.file = self
+        let file = self
             .file
             .map(BufWriter::into_inner)
             .transpose()
             .map_err(|_| DISK)?;
-        self.data.books.sort_unstable_by(|a, b| {
+        self.books.sort_unstable_by(|a, b| {
             a.path
                 .is_none()
                 .cmp(&b.path.is_none())
@@ -139,16 +146,43 @@ impl Builder {
                 .then(a.id.cmp(&b.id))
         });
         let mut first = 0;
-        for book in &mut self.data.books {
+        for book in &mut self.books {
             book.first = first;
             first += book.offsets.len() - 1;
         }
+        self.data.index = Arc::new(Index {
+            file,
+            books: self.books,
+        });
         self.data.focus(0)?;
         Ok(self.data)
     }
 }
 
-impl Snapshot {
+// The notebook and its export must never seek a shared file cursor.
+// Read each contiguous span with an independent positional cursor on Mac.
+#[cfg(unix)]
+fn reader(file: &File, at: u64) -> io::Result<impl Read + '_> {
+    struct At<'a>(&'a File, u64);
+    impl Read for At<'_> {
+        fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+            use std::os::unix::fs::FileExt;
+            let n = self.0.read_at(output, self.1)?;
+            self.1 += n as u64;
+            Ok(n)
+        }
+    }
+    Ok(At(file, at))
+}
+
+#[cfg(not(unix))]
+fn reader(mut file: &File, at: u64) -> io::Result<impl Read + '_> {
+    use std::io::{Seek, SeekFrom};
+    file.seek(SeekFrom::Start(at))?;
+    Ok(file)
+}
+
+impl Index {
     fn visit(
         &self,
         from: usize,
@@ -158,7 +192,7 @@ impl Snapshot {
         if from >= to {
             return Ok(());
         }
-        let mut file = BufReader::new(self.file.as_ref().ok_or(io::ErrorKind::NotFound)?);
+        let file = self.file.as_ref().ok_or(io::ErrorKind::NotFound)?;
         let mut bytes = Vec::new();
         let start = self
             .books
@@ -173,7 +207,7 @@ impl Snapshot {
         {
             let begin = from.saturating_sub(book.first);
             let end = (to - book.first).min(book.offsets.len() - 1);
-            file.seek(SeekFrom::Start(u64::from(book.offsets[begin])))?;
+            let mut file = BufReader::new(reader(file, u64::from(book.offsets[begin]))?);
             for offsets in book.offsets[begin..=end].windows(2) {
                 let len = (offsets[1] - offsets[0]) as usize;
                 bytes.clear();
@@ -187,7 +221,9 @@ impl Snapshot {
         }
         Ok(())
     }
+}
 
+impl Snapshot {
     // Cover every possible list alignment up to MAX_VISIBLE rows. Painting
     // itself never reads from disk, even when resizing the window.
     pub fn focus(&mut self, index: usize) -> Result<()> {
@@ -200,11 +236,12 @@ impl Snapshot {
         let mut cache = std::mem::take(&mut self.cache);
         cache.clear();
         cache.try_reserve_exact(to - from).map_err(|_| MEMORY)?;
-        self.visit(from, to, |i, _, entry| {
-            cache.push((i, entry));
-            Ok(())
-        })
-        .map_err(|_| "Cannot read matches · Reopen notebook")?;
+        self.index
+            .visit(from, to, |i, _, entry| {
+                cache.push((i, entry));
+                Ok(())
+            })
+            .map_err(|_| "Cannot read matches · Reopen notebook")?;
         self.cache = cache;
         self.first = from;
         Ok(())
@@ -212,18 +249,42 @@ impl Snapshot {
 
     pub fn row(&self, index: usize) -> Option<(&Volume, &Entry)> {
         let (i, entry) = self.cache.get(index.checked_sub(self.first)?)?;
-        Some((&self.books[*i], entry))
+        Some((&self.index.books[*i], entry))
     }
 
     #[cfg(any(target_os = "macos", test))]
-    pub fn write(&self, file: &mut File) -> io::Result<usize> {
+    pub fn rows(&self) -> Rows {
+        Rows {
+            index: self.index.clone(),
+            len: self.len,
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(super) struct Rows {
+    index: Arc<Index>,
+    len: usize,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl Rows {
+    pub fn write(
+        &self,
+        file: &mut File,
+        progress: impl Fn(usize) -> io::Result<()>,
+    ) -> io::Result<usize> {
+        let mut done = 0;
+        progress(0)?;
         let mut out = BufWriter::with_capacity(64 << 10, file);
         writeln!(out, "# Sinopia Notebook\n")?;
-        self.visit(0, self.len, |_, book, entry| {
-            crate::notebook_export::write_entry(&mut out, &book.title, book.id, &entry)
+        self.index.visit(0, self.len, |_, book, entry| {
+            crate::notebook_export::write_entry(&mut out, &book.title, book.id, &entry)?;
+            done += 1;
+            progress(done)
         })?;
         out.flush()?;
-        Ok(self.len)
+        Ok(done)
     }
 }
 

@@ -20,12 +20,27 @@ fn check_pages(mut book: TextReader<'_>) {
     let mut number = 1;
     loop {
         assert_eq!(resolve(Jump::page(number), &book), Some(book.position()));
+        if let Some(chapter) = book.chapter_index() {
+            let local = book.progress().page;
+            assert_eq!(
+                resolve(Jump::chapter_page(chapter, local), &book),
+                Some(book.position())
+            );
+            if book.progress().chapter_pages == Some(local) {
+                assert_eq!(resolve(Jump::chapter_page(chapter, local + 1), &book), None);
+            }
+        }
         number += 1;
         if !book.try_turn(Input::Next).unwrap() {
             break;
         }
     }
     assert!(number > 3);
+    assert_eq!(
+        resolve(Jump::chapter_page(book.chapter_count(), 1), &book),
+        None
+    );
+    assert_eq!(resolve(Jump::chapter_page(0, 0), &book), None);
     assert_eq!(resolve(Jump::page(number), &book), None);
     assert_eq!(resolve(Jump::page(0), &book), None);
     assert_eq!(resolve(Jump::page(1), &book).unwrap().byte_offset, 0);

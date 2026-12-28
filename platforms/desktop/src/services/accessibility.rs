@@ -62,7 +62,12 @@ impl ServicesPanel {
         }
         for (offset, action) in view.actions.iter().enumerate() {
             let index = view.page_start + offset;
-            if input && index == 0 && focus == 0 {
+            if let Screen::SyncPickBook { books, .. } = &self.screen
+                && let Some(copy) = super::grouped_copy(books, index)
+            {
+                let status = if copy.has_save { "Saved" } else { "New" };
+                page.choice(format!("{}, {status}", label(&copy.title)), index, focus);
+            } else if input && index == 0 && focus == 0 {
                 page.command(action, Command::Select);
             } else {
                 page.choice(label(action), index, focus);
@@ -186,6 +191,7 @@ mod tests {
         let mut panel = ServicesPanel::open_sync(HostContext::default(), &config);
         let books = (0..10000)
             .map(|index| SyncCandidate {
+                expected_id: None,
                 path: "fixture.epub".into(),
                 title: format!("Book {index}"),
                 has_save: false,

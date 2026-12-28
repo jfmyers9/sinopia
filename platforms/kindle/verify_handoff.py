@@ -20,9 +20,10 @@ from x4_resume import PARAGRAPH, desktop, records as reader_records
 POSITION = Path(f"{ID}.position")
 SIZE = Path("sizes") / f"{ID}.txt"
 X4 = "x4-pro"
-# Applied size, page before enlarging by one pixel, then the byte and
-# first words reached by turning to page four at the applied size.
-PAPERWHITE_TURNS = [
+# With zero paragraph gap, chapter 2 byte 406 sits on page 3 at these
+# sizes. The next turn reaches a different hand-checked word on each panel.
+# Profile, size, page before enlarging by 1 px, returned byte and text.
+HANDOFF = [
     ("pw5", 67, 3, 543, "given Nell a key to every door"),
     ("pw6", 66, 2, 581, "tower, including the little iron hatch"),
 ]
@@ -60,7 +61,7 @@ class PaperwhiteCase(unittest.TestCase):
 
 class Handoff(PaperwhiteCase):
     def test_round_trip(self):
-        for profile, size, page, offset, words in PAPERWHITE_TURNS:
+        for profile, size, page, offset, words in HANDOFF:
             with self.subTest(profile=profile), TemporaryDirectory() as folder:
                 self.exercise(Path(folder), profile, size, page, offset, words)
 
@@ -69,7 +70,7 @@ class Handoff(PaperwhiteCase):
         sd, state = x4 / "Sinopia", pw / "Sinopia"
         # Start with real turns on X4. The third reaches the paragraph
         # beginning on page four at 32 px, with an older FAT backup.
-        replay(x4, X4, ["select"] + ["down"] * 8 + ["select"] + ["right"] * 3, book=BOOK)
+        replay(x4, X4, ["select", *(["down"] * 8), "select", "right", "right", "right"], book=BOOK)
         self.check_save(sd, PARAGRAPH, 32, 3)
         self.assertTrue(passage(PARAGRAPH).startswith("“I see,” he said. “We’ll need"))
         self.assertEqual((sd / POSITION).with_suffix(".bak").read_text(), "2:1:0")

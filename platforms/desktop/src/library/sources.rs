@@ -7,6 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const SAVE: &str = "Cannot save folder choices";
+const CHANGED: &str = "Folders changed. Reopen the library.";
+const UNREADABLE: &str = "Cannot read folder choices. Check the library state folder.";
 const MAX_EXTRA: usize = 16;
 const MAX_PATH: usize = 8192;
 const MAX_RECORD: u64 = ((MAX_EXTRA + 1) * (MAX_PATH + 1) + 2) as u64;
@@ -32,13 +35,37 @@ fn record(dir: &Path, root: &str) -> PathBuf {
     dir.join(format!("library-folders-v1-{}", BookId::for_text(root)))
 }
 
+// A dangling link is an unreadable record, never an absent one. Reject
+// special files before a read or lock can block the event loop.
+fn open_state(path: &Path, options: &mut fs::OpenOptions) -> io::Result<fs::File> {
+    match path.symlink_metadata() {
+        Ok(meta) if !meta.is_file() => return Err(io::ErrorKind::InvalidData.into()),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(file)
+}
+
 impl Sources {
     pub fn load(dir: Option<&Path>, root: &Path) -> io::Result<Self> {
         let (Some(dir), Some(key)) = (dir, valid(root)) else {
             return Ok(Self::default());
         };
+        Self::read(&record(dir, key), key)
+    }
+
+    fn read(path: &Path, key: &str) -> io::Result<Self> {
         let mut text = String::new();
-        match fs::File::open(record(dir, key)) {
+        match open_state(path, fs::File::options().read(true)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             file => file?.take(MAX_RECORD + 1).read_to_string(&mut text)?,
         };
@@ -57,7 +84,7 @@ impl Sources {
             let path = PathBuf::from(line);
             if folders.len() == MAX_EXTRA
                 || valid(&path).is_none()
-                || path == root
+                || path == Path::new(key)
                 || folders.contains(&path)
             {
                 return Err(invalid());
@@ -107,21 +134,40 @@ impl Sources {
             Edit::ToggleSubfolders => next.recursive = !next.recursive,
         }
         if let Some(dir) = dir {
-            next.save(dir, key)
-                .map_err(|_| "Cannot save folder choices")?;
+            self.commit(dir, key, &next)?;
         }
         Ok(next)
     }
 
-    fn save(&self, dir: &Path, key: &str) -> io::Result<()> {
-        fs::create_dir_all(dir)?;
+    // Lock a stable sibling because publication replaces the record.
+    // Never silently apply a recursion toggle to roots the user didn't see.
+    fn commit(&self, dir: &Path, key: &str, next: &Self) -> Result<(), &'static str> {
+        fs::create_dir_all(dir).map_err(|_| SAVE)?;
+        let path = record(dir, key);
+        let lock = open_state(
+            &path.with_extension("lock"),
+            fs::File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false),
+        )
+        .map_err(|_| SAVE)?;
+        lock.try_lock().map_err(|_| "Folders busy. Try again.")?;
+        if Self::read(&path, key).map_err(|_| UNREADABLE)? != *self {
+            return Err(CHANGED);
+        }
+        next.save(dir, key, &path).map_err(|_| SAVE)
+    }
+
+    fn save(&self, dir: &Path, key: &str, path: &Path) -> io::Result<()> {
         let mut stage = tempfile::NamedTempFile::new_in(dir)?;
         writeln!(stage, "{key}\n{}", u8::from(self.recursive))?;
         for folder in &self.folders {
             writeln!(stage, "{}", folder.display())?;
         }
         stage.as_file().sync_all()?;
-        stage.persist(record(dir, key))?;
+        stage.persist(path)?;
         Ok(())
     }
 }
@@ -129,6 +175,7 @@ impl Sources {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::catalog::Catalog;
 
     #[test]
     fn scope_choices_to_one_library_and_reject_incomplete_or_wrong_records() {
@@ -166,5 +213,98 @@ mod tests {
             fs::write(&file, bad).unwrap();
             assert!(Sources::load(state, &root).is_err());
         }
+    }
+
+    #[test]
+    fn stale_folder_edits_require_a_reload_and_preserve_offline_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("books");
+        let extra = dir.path().join("extra");
+        let state = dir.path().join("state");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&extra).unwrap();
+        let open = || Catalog::new(root.clone(), Some(state.clone()));
+        let mut writer = open();
+        let mut stale = open();
+        writer.edit_sources(Edit::Watch(extra.clone())).unwrap();
+        let error = stale.edit_sources(Edit::ToggleSubfolders).unwrap_err();
+        assert_eq!(error, CHANGED);
+        assert_eq!(stale.sources, Sources::default());
+        assert_eq!(open().sources, writer.sources);
+
+        // Existing folders may be offline during an edit. Keep them without
+        // requiring a fresh filesystem lookup or an implicit removal.
+        fs::rename(&extra, dir.path().join("offline")).unwrap();
+        let mut fresh = open();
+        fresh.edit_sources(Edit::ToggleSubfolders).unwrap();
+        let saved = open().sources;
+        assert!(saved.recursive);
+        assert_eq!(saved.folders, writer.sources.folders);
+        assert!(
+            writer
+                .edit_sources(Edit::Remove(saved.folders[0].clone()))
+                .is_err()
+        );
+        assert_eq!(open().sources, saved);
+    }
+
+    #[test]
+    fn fallback_after_a_failed_read_must_not_replace_the_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("books");
+        fs::create_dir(&root).unwrap();
+        let file = record(dir.path(), root.to_str().unwrap());
+        let bytes = b"broken folder record";
+        fs::write(&file, bytes).unwrap();
+        let mut catalog = Catalog::new(root, Some(dir.path().into()));
+        assert_eq!(catalog.sources, Sources::default());
+        assert_eq!(
+            catalog.edit_sources(Edit::ToggleSubfolders),
+            Err(UNREADABLE)
+        );
+        assert_eq!(catalog.sources, Sources::default());
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+    }
+
+    #[test]
+    fn busy_writer_blocks_only_the_matching_library_and_leaves_disk_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("books");
+        let state = Some(dir.path());
+        let path = record(dir.path(), root.to_str().unwrap());
+        let lock = fs::File::create(path.with_extension("lock")).unwrap();
+        lock.try_lock().unwrap();
+        let sources = Sources::default();
+        assert!(
+            sources
+                .edited(Edit::ToggleSubfolders, state, &root)
+                .is_err()
+        );
+        assert!(!path.exists());
+        sources
+            .edited(Edit::ToggleSubfolders, state, &dir.path().join("other"))
+            .unwrap();
+        drop(lock);
+        sources
+            .edited(Edit::ToggleSubfolders, state, &root)
+            .unwrap();
+        assert!(Sources::load(state, &root).unwrap().recursive);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_preferences_link_is_not_a_fresh_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("books");
+        let state = Some(dir.path());
+        let path = record(dir.path(), root.to_str().unwrap());
+        let target = dir.path().join("offline");
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(Sources::load(state, &root).is_err());
+        assert_eq!(
+            Sources::default().edited(Edit::ToggleSubfolders, state, &root),
+            Err(UNREADABLE)
+        );
+        assert_eq!(fs::read_link(&path).unwrap(), target);
     }
 }

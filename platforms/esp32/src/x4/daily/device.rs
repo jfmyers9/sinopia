@@ -698,7 +698,7 @@ impl Reader<'_> {
             return self.show(panel, host, View::Warning(reason));
         }
         if run && form.ready() {
-            self.overlay.as_mut().ok_or("missing action")?.view = View::Setup(form);
+            self.stage(panel, host, View::Setup(form))?;
             return self.run_service(panel, host, event);
         }
         self.show(panel, host, View::Setup(form))

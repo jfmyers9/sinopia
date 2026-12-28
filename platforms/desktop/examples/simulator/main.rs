@@ -53,6 +53,7 @@ pub enum Key {
     Select,
     Back,
     Home,
+    HoldHome,
     Power,
     Menu,
     Sleep,
@@ -73,6 +74,7 @@ impl std::fmt::Debug for Key {
             Self::Right => "Right",
             Self::Select => "Select",
             Self::Home => "Home",
+            Self::HoldHome => "HoldHome",
             Self::Power => "Power",
             Self::Back => "Back",
             Self::Menu => "Menu",
@@ -115,7 +117,8 @@ cargo run --locked -p sinopia --example simulator -- [OPTIONS]
 
   --device x4-pro|x4-daily|waveshare|pw5|pw6    Default x4-pro
   x4-daily opens Home or the saved book. Tap page center for the menu.
-  Use Home for the bottom pad and P for Power (script keys home and power).
+  Use Home for the bottom pad and P for Power (script keys home, hold-home and power).
+  --mock-sync same                     Offline x4-daily sync fixture. Use dummy logins only.
   M opens light settings. S sleeps and W reopens the card from disk.
   --root DIR                           Virtual card, default target/simulator/<device>
   --book FILE.epub                     Import a copy of a local book
@@ -151,6 +154,7 @@ fn main() -> io::Result<()> {
     #[cfg(feature = "networking")]
     let (mut endpoint, mut passages) = (None, None);
     let mut demo = None;
+    let mut mock_sync = false;
     let (mut root, mut book, mut script, mut frames, mut failure, mut delay) =
         (None, None, None, None, None, None);
     let mut seen = std::collections::HashSet::new();
@@ -167,6 +171,7 @@ fn main() -> io::Result<()> {
         let string = || value.to_str().ok_or_else(|| invalid(HELP));
         let number = || string()?.parse::<u64>().map_err(|_| invalid(HELP));
         match flag {
+            "--mock-sync" if value == "same" => mock_sync = true,
             "--device" => {
                 device = match string()? {
                     "x4-pro" => Device::X4Pro,
@@ -209,6 +214,15 @@ fn main() -> io::Result<()> {
         }
     } else {
         connected::configure(endpoint, passages)?;
+    }
+    if mock_sync {
+        if device != Device::X4Daily || root.is_none() {
+            return Err(invalid(
+                "Use --mock-sync only with x4-daily and a disposable --root",
+            ));
+        }
+        eprintln!("Offline sync fixture: dummy credentials only. No server is contacted.");
+        sd::x4::enable_mock_sync();
     }
     let root = root.unwrap_or_else(|| PathBuf::from("target/simulator").join(device.name()));
     card::prepare(&root, book.as_deref())?;

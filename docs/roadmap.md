@@ -148,6 +148,23 @@ USB, passage recovery, overnight drain and memory across longer sessions.
     source files. Native interface and host tests cover these paths.
     Listening to the full workflow with VoiceOver remains a manual check.
 
+18. **[Daily-driver reliability](sync.md#recover-an-interrupted-upload)** ·
+    Recover pending uploads from the library after an offline session
+    or restart. Verify the original EPUB and both positions, stop a
+    batch or forget an upload without losing the Mac save. Choose among
+    grouped EPUB copies and preserve watched folders across concurrent
+    edits. The [BookOrbit round trip](../tests/conformance/desktop_handoff.py)
+    exercises Desktop, simulated X4 Pro and simulated Paperwhite saves
+    against one loopback server, including a stale upload.
+
+19. **[Everyday reading polish](../README.md#navigation-and-lookup)** ·
+    Return to a chapter page after reflow, jump across the whole book
+    or use percentages. Find canonically equivalent spellings and keep
+    the original selection. Cancel a cold dictionary search or a large
+    library Notebook export without losing a passage or replacing an
+    existing document. Host checks cover chapter five, both reader
+    adapters, Mac controls and search across decoder boundaries.
+
 ## X4 Pro sync priorities
 
 **MVP · Manual sync.** Open, read, save and close a book from the shelf

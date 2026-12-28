@@ -195,7 +195,21 @@ impl Pointer {
         }
         let (layout, view) = self.presented?;
         match contact.target {
-            Target::Button { key, start } => layout.within_button(start, point, key).then_some(key),
+            Target::Button { key, start } => {
+                if !layout.within_button(start, point, key) {
+                    return None;
+                }
+                let elapsed = now.saturating_duration_since(contact.since);
+                Some(
+                    if key == Key::Home
+                        && elapsed >= Duration::from_millis(sinopia_esp32::x4::input::HOME_HOLD_MS)
+                    {
+                        Key::HoldHome
+                    } else {
+                        key
+                    },
+                )
+            }
             Target::Panel { start, dragged } => {
                 let ms = now.saturating_duration_since(contact.since).as_millis() as u64;
                 let (w, h) = view.frame;

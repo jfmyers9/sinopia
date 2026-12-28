@@ -42,7 +42,7 @@ EXTERNAL = {
     "sinopia-tinyzip": set(),
     "sinopia-fonts": set(),
     "sinopia-core": {"ab_glyph", "crc32fast", "miniz_oxide", "percent-encoding",
-                     "unicode-segmentation", "xmlparser"},
+                     "unicode-segmentation", "unicode-normalization", "xmlparser"},
     "sinopia-reader": {"xmlparser"},
     "sinopia-statistics": {"crc32fast"},
     "sinopia-storage": {"wasm-bindgen"},
@@ -82,6 +82,9 @@ def check_package(package, paths):
         if name in ("sinopia-esp32", "sinopia-device") and target in ("zune-jpeg", "png"):
             if not dep.get("optional") or dep.get("uses_default_features", True):
                 yield f"{name}: keep cover decoding optional without SIMD or std defaults"
+        if name == "sinopia-core" and target == "unicode-normalization":
+            if not dep.get("optional") or dep.get("uses_default_features", True):
+                yield "sinopia-core: keep Unicode Find optional and no_std"
         if name == "sinopia-reader" and target == "xmlparser":
             if not dep.get("optional") or dep.get("uses_default_features", True):
                 yield "sinopia-reader: keep OPDS Atom parsing opt-in and no_std"

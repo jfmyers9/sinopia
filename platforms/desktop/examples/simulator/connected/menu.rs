@@ -108,6 +108,7 @@ impl<'a, D: Display<Error = io::Error>> Menu<'a, D> {
                 | Key::Sleep
                 | Key::Wake
                 | Key::Home
+                | Key::HoldHome
                 | Key::Power => {
                     continue;
                 }

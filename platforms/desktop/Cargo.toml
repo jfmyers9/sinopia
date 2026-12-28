@@ -12,7 +12,7 @@ workspace = true
 
 [features]
 default = ["window", "networking"]
-window = ["dep:unicode-segmentation", "sinopia-core/illustrations", "sinopia-core/shaping", "dep:resvg", "sinopia-reader/references", "dep:tempfile", "dep:ab_glyph", "dep:png", "sinopia-device/covers", "sinopia-core/sync", "sinopia-core/references", "dep:sinopia-device", "dep:arboard", "dep:sinopia-appkit", "dep:softbuffer", "dep:winit", "dep:sinopia-statistics", "dep:time"]
+window = ["sinopia-core/unicode-find", "dep:unicode-segmentation", "sinopia-core/illustrations", "sinopia-core/shaping", "dep:resvg", "sinopia-reader/references", "dep:tempfile", "dep:ab_glyph", "dep:png", "sinopia-device/covers", "sinopia-core/sync", "sinopia-core/references", "dep:sinopia-device", "dep:arboard", "dep:sinopia-appkit", "dep:softbuffer", "dep:winit", "dep:sinopia-statistics", "dep:time"]
 networking = ["sinopia-reader/opds", "sinopia-reader/sync", "sinopia-core/sync", "dep:sinopia-kosync", "dep:base64", "dep:ctrlc", "dep:roxmltree", "dep:tempfile", "dep:ureq", "dep:url"]
 
 [dependencies]

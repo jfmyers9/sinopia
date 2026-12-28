@@ -19,6 +19,7 @@ _REQUIRED = (
     "dictionary.mjs",
     "library.css",
     "library.mjs",
+    "notes.mjs",
     "position.mjs",
     "preferences.mjs",
     "statistics.css",

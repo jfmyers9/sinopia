@@ -12,6 +12,11 @@ use std::{
 };
 
 const CAPACITY: usize = 256;
+enum Change {
+    Remember,
+    Confirm,
+    Forget,
+}
 const MAX_BYTES: u64 = 20 << 10;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,7 +26,7 @@ pub(crate) struct Edit {
     pub edition: Edition,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Edition(u64);
 
 impl Edition {
@@ -41,7 +46,7 @@ impl Edition {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Ledger(PathBuf);
 
 impl Ledger {
@@ -112,17 +117,57 @@ impl Ledger {
     }
 
     pub(crate) fn remember(&self, edit: Edit) -> Result<(), Failure> {
-        self.update(edit, true)
+        self.update(edit, Change::Remember)
     }
 
     pub(crate) fn confirm(&self, edit: Edit) -> Result<(), Failure> {
         if !agreement::regular(&self.0)? {
             return Ok(());
         }
-        self.update(edit, false)
+        self.update(edit, Change::Confirm)
     }
 
-    fn update(&self, edit: Edit, add: bool) -> Result<(), Failure> {
+    fn marker(&self, book: BookId) -> PathBuf {
+        self.0.with_extension(format!("{book}.dismissed-sync-v1"))
+    }
+
+    // A previous agreement could otherwise authorize the forgotten turn
+    // again on the next open. Pin suppression to this local position only.
+    pub(crate) fn dismissed(
+        &self,
+        book: BookId,
+        saved: Option<ReadingPosition>,
+    ) -> Result<bool, Failure> {
+        let path = self.marker(book);
+        if !agreement::regular(&path)? {
+            return Ok(false);
+        }
+        let mut text = String::new();
+        File::open(path)
+            .map_err(|_| Unavailable)?
+            .take(34)
+            .read_to_string(&mut text)
+            .map_err(|_| Conflict)?;
+        let at = record::decode(&text)
+            .filter(|p| p.chapter.is_some() && record::encode(*p) == text)
+            .ok_or(Conflict)?;
+        Ok(saved == Some(at))
+    }
+
+    pub(super) fn reviewed(&self, book: BookId) {
+        let marker = self.marker(book);
+        if agreement::regular(&marker) == Ok(true) {
+            let _ = fs::remove_file(marker);
+        }
+    }
+
+    pub(crate) fn forget(&self, edit: Edit) -> Result<(), Failure> {
+        // Serialize against an in-flight checked send or manual agreement.
+        let _guard = agreement::book_lock(self.root()?, edit.book)?;
+        self.update(edit, Change::Forget)
+    }
+
+    fn update(&self, edit: Edit, change: Change) -> Result<(), Failure> {
         let dir = self.root()?;
         fs::create_dir_all(dir).map_err(|_| Unavailable)?;
         let lock = self.0.with_extension("pending-sync-lock");
@@ -136,7 +181,7 @@ impl Ledger {
             .map_err(|_| Unavailable)?;
         guard.try_lock().map_err(|_| Unavailable)?;
         let mut entries = self.read()?;
-        if add {
+        if matches!(change, Change::Remember) {
             if entries.contains(&edit) {
                 return Ok(());
             }
@@ -148,7 +193,23 @@ impl Ledger {
             entries.push(edit);
         } else {
             if !entries.contains(&edit) {
-                return Ok(());
+                return if matches!(change, Change::Forget) {
+                    Err(Conflict)
+                } else {
+                    Ok(())
+                };
+            }
+            if matches!(change, Change::Forget) {
+                // Publish protection before removing the queue entry. If
+                // interrupted, a fresh review is safer than an implicit PUT.
+                let path = self.marker(edit.book);
+                agreement::regular(&path)?;
+                let mut guard = tempfile::NamedTempFile::new_in(dir).map_err(|_| Unavailable)?;
+                guard
+                    .write_all(record::encode(edit.at).as_bytes())
+                    .and_then(|_| guard.as_file().sync_all())
+                    .map_err(|_| Unavailable)?;
+                guard.persist(path).map_err(|_| Unavailable)?;
             }
             entries.retain(|e| e != &edit);
         }

@@ -146,6 +146,13 @@ impl Source<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    Fixed,
+    Wrapped,
+    Hyphen,
+}
+
 struct Line {
     end: usize,
     top: usize,
@@ -154,9 +161,10 @@ struct Line {
     centered: bool,
     right_aligned: bool,
     // A streamed page snapshot can end halfway through a paragraph.
-    soft_wrap: bool,
+    ending: Ending,
     indent: u16,
-    hyphen: bool,
+    // Reversible, page-local word transfer. Never changes indexed page ends.
+    shift: i8,
 }
 
 #[derive(Clone, Copy)]
@@ -192,6 +200,8 @@ struct StyledFaces<'a> {
 
 struct Metrics<'a> {
     layout_id: u64,
+    justified: bool,
+    language: crate::hyphenation::Language,
     panel: (usize, usize),
     options: LayoutOptions,
     font_size: u16,
@@ -217,7 +227,6 @@ pub struct TextReader<'a> {
     page_ends: Vec<usize>,
     page: usize,
     visible: Vec<Line>,
-    justified: bool,
     #[cfg(feature = "shaping")]
     shaper: Option<shaping::Shaper>,
 }
@@ -294,15 +303,29 @@ impl<'a> TextReader<'a> {
         }
     }
 
-    /// Stretch word spaces on wrapped body lines. This is a paint setting,
-    /// so changing it preserves page breaks, cached indexes and source offsets.
+    /// Balance adjacent body lines and fill their word spaces. Page breaks,
+    /// cached indexes and source offsets stay unchanged.
     pub fn set_justified(&mut self, enabled: bool) {
-        self.justified = enabled;
+        if self.metrics.justified == enabled {
+            return;
+        }
+        self.metrics.justified = enabled;
+        let start = self.visible_lines().0;
+        match &mut self.source {
+            Source::Stream(_, pages) => {
+                let page = &mut pages.visible;
+                self.metrics
+                    .balance(&mut page.lines, 0, &page.text, &page.spans);
+            }
+            source => self
+                .metrics
+                .balance(&mut self.visible, start, source.text(), source.spans()),
+        }
     }
 
     /// Paragraph justification is off by default.
     pub fn justified(&self) -> bool {
-        self.justified
+        self.metrics.justified
     }
 
     /// Use the same panel dimensions for layout and subsequent renders.
@@ -435,6 +458,7 @@ impl<'a> TextReader<'a> {
             .ok_or(EpubError::Empty)?;
         let mut metrics = Metrics::new(fonts, panel, style, 0, bottom_inset, true, options)
             .map_err(EpubError::Layout)?;
+        metrics.language = book.language;
         if book.cache.is_some() {
             // Page breaks depend on the actual fonts, even at identical em sizes.
             let mut id = BookId(u64::from(crc32fast::hash(fonts.regular)));
@@ -473,7 +497,6 @@ impl<'a> TextReader<'a> {
             page_ends: Vec::new(),
             page: 0,
             visible: Vec::new(),
-            justified: false,
             #[cfg(feature = "shaping")]
             shaper: None,
         })
@@ -486,7 +509,7 @@ impl<'a> TextReader<'a> {
         style: TextStyle,
         inset: u16,
     ) -> Result<Self, TextError> {
-        let metrics = Metrics::new(
+        let mut metrics = Metrics::new(
             fonts,
             (frame.width(), frame.height()),
             style,
@@ -495,6 +518,9 @@ impl<'a> TextReader<'a> {
             !matches!(source, Source::Plain(_)),
             LayoutOptions::default(),
         )?;
+        if let Source::Epub(book) = &source {
+            metrics.language = book.language;
+        }
         let mut reader = Self {
             source,
             id: OnceCell::new(),
@@ -502,7 +528,6 @@ impl<'a> TextReader<'a> {
             page_ends: Vec::new(),
             page: 0,
             visible: Vec::new(),
-            justified: false,
             #[cfg(feature = "shaping")]
             shaper: None,
         };
@@ -615,7 +640,7 @@ impl<'a> TextReader<'a> {
             if !next.try_restore_position(anchor)? {
                 return Ok(false);
             }
-            next.justified = self.justified;
+            next.set_justified(self.justified());
             #[cfg(feature = "shaping")]
             {
                 next.shaper = self.shaper;
@@ -629,6 +654,7 @@ impl<'a> TextReader<'a> {
         if self.position_offset(anchor).is_none() {
             return Ok(false);
         }
+        let justified = self.justified();
         self.metrics = Metrics::new(
             fonts,
             panel,
@@ -639,6 +665,10 @@ impl<'a> TextReader<'a> {
             options,
         )
         .map_err(EpubError::Layout)?;
+        self.metrics.justified = justified;
+        if let Source::Epub(book) = &self.source {
+            self.metrics.language = book.language;
+        }
         self.page_ends.clear();
         self.layout(0);
         Ok(self.restore_local(anchor))
@@ -886,7 +916,7 @@ impl<'a> TextReader<'a> {
 
     fn placement(&self, line: &Line, from: usize, text: &str, spans: &[StyleSpan]) -> Placement {
         let mut place = Placement {
-            hyphen: line.hyphen,
+            hyphen: line.ending == Ending::Hyphen,
             left: self.metrics.left()
                 + usize::from(line.indent)
                 + if line.blockquote {
@@ -896,23 +926,23 @@ impl<'a> TextReader<'a> {
                 },
             extra: 0.0,
         };
-        if !line.centered
-            && !line.right_aligned
-            && (!self.justified || !line.soft_wrap || line.heading || !text.contains(' '))
-        {
+        let justify = self.justified() && line.ending != Ending::Fixed && !line.heading;
+        let tighten = (self.justified() || self.metrics.options.hyphenate) && !line.heading;
+        if !line.centered && !line.right_aligned && (!(justify || tighten) || !text.contains(' ')) {
             return place;
         }
         let avail = self.metrics.line_width(line.blockquote) - f32::from(line.indent);
         let (measured, gaps) = self.metrics.measure_line(line, from, text, spans);
         let spare = (avail - measured).max(0.0);
-        if line.centered {
+        if tighten && measured > avail && gaps > 0 {
+            place.extra = ((avail - measured) / gaps as f32).max(-0.2 * self.metrics.space_width());
+        } else if line.centered {
             place.left += (spare * 0.5) as usize;
         } else if line.right_aligned {
             place.left += spare as usize;
-        } else if gaps > 0 {
-            // Do not turn a sparse line before a long word into islands.
-            let space = self.metrics.font.h_advance(self.metrics.font.glyph_id(' '));
-            place.extra = (spare / gaps as f32).min(space * 1.5);
+        } else if justify && gaps > 0 {
+            // The same fractional advance drives ink, touch and selection.
+            place.extra = spare / gaps as f32;
         }
         place
     }
@@ -1304,6 +1334,14 @@ impl<'a> TextReader<'a> {
         if page == self.page_ends.len() {
             self.page_ends.push(lines.last().map_or(0, |line| line.end));
         }
+        if self.justified() {
+            self.metrics.balance(
+                &mut lines,
+                self.start_of(page),
+                self.source.text(),
+                self.source.spans(),
+            );
+        }
         self.visible = lines;
     }
 
@@ -1527,6 +1565,8 @@ impl<'a> Metrics<'a> {
         let quote_indent = layout::quote_indent(epub, style.font_size, width);
         Ok(Self {
             layout_id: 0,
+            justified: false,
+            language: Default::default(),
             options,
             panel,
             font_size: style.font_size,
@@ -1623,6 +1663,10 @@ impl<'a> Metrics<'a> {
         }
     }
 
+    fn space_width(&self) -> f32 {
+        self.font.h_advance(self.font.glyph_id(' '))
+    }
+
     // Measure only the visible line. Count gaps in the same pass so there
     // is no per-word allocation or extra source access for streamed pages.
     fn measure_line(
@@ -1641,7 +1685,7 @@ impl<'a> Metrics<'a> {
             let flags = cursor.flags_at(base + offset);
             pen.advance(self.run(line.heading, flags), ch);
         }
-        if line.hyphen {
+        if line.ending == Ending::Hyphen {
             pen.advance(self.run(line.heading, StyleFlags::NONE), '-');
         }
         (pen.x, count)
@@ -1787,15 +1831,22 @@ impl<'a> Metrics<'a> {
             }
             Some(Line {
                 indent,
-                hyphen,
+                shift: 0,
                 end: at,
                 top: y,
                 heading,
                 blockquote,
                 centered,
                 right_aligned,
-                soft_wrap: at < chapter_end
-                    && !text[..at].ends_with(['\n', '\r', '\u{2028}', '\u{2029}']),
+                ending: if hyphen {
+                    Ending::Hyphen
+                } else if at < chapter_end
+                    && !text[..at].ends_with(['\n', '\r', '\u{2028}', '\u{2029}'])
+                {
+                    Ending::Wrapped
+                } else {
+                    Ending::Fixed
+                },
             })
         })
     }
@@ -1969,7 +2020,7 @@ impl StyledPen {
         if self.hide_soft && ch == '\u{ad}' {
             return None;
         }
-        if self.extra > 0.0 && self.gaps.starts_gap(ch) {
+        if self.extra != 0.0 && self.gaps.starts_gap(ch) {
             self.x += self.extra;
         }
         if ch == '\t' {
@@ -2383,8 +2434,14 @@ Café, ÄÖÜ. To AV fi — 123";
     }
 
     fn epub_bytes(body: &str) -> Vec<u8> {
+        tagged_epub_bytes(body, "")
+    }
+
+    fn tagged_epub_bytes(body: &str, metadata: &str) -> Vec<u8> {
         use alloc::format;
-        let opf = "<package><manifest><item id='c' href='c.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='c'/></spine></package>";
+        let opf = format!(
+            "<package>{metadata}<manifest><item id='c' href='c.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='c'/></spine></package>"
+        );
         let html = format!("<html><body>{body}</body></html>");
         let mut file = Vec::new();
         let mut directory = Vec::new();
@@ -2393,7 +2450,7 @@ Café, ÄÖÜ. To AV fi — 123";
                 "META-INF/container.xml",
                 "<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>",
             ),
-            ("book.opf", opf),
+            ("book.opf", opf.as_str()),
             ("c.xhtml", html.as_str()),
         ] {
             let offset = file.len();

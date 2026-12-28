@@ -80,6 +80,8 @@ fn run(reader: &mut Reader<'_>, panel: &mut Panel, inputs: &[Input]) {
 }
 
 fn open<'a>(card: &'a Card, panel: &mut Panel) -> Reader<'a> {
+    // At 28 px the justified "tide table" link overlaps a page-turn zone.
+    fs::write(card.0.join("Sinopia/size.txt"), "28").unwrap();
     let mut r = Reader::open(&card.0, &mut Offline).unwrap();
     r.start(panel).unwrap();
     run(&mut r, panel, &[SELECT, SELECT]);

@@ -3,6 +3,7 @@ import os
 import struct
 import zipfile
 import zlib
+from itertools import groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -34,6 +35,68 @@ class Daily(unittest.TestCase):
     def capture(self, name, keys):
         return [path.read_bytes() for path in replay(
             self.card, "x4-daily", keys, frames=self.root / name)]
+
+    def test_hold_home_uses_saved_sync_and_returns_to_the_exact_page(self):
+        def fields(*values):
+            keyboard = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_"
+            for i, value in enumerate(values):
+                yield tap(190, 138 + 90 * i)
+                for char in value:
+                    key = keyboard.index(char)
+                    yield tap(32 + 46 * (key % 10), 326 + 60 * (key // 10))
+                yield tap(384, 640)
+
+        save = tap(360, 708)
+        # The fixture answers only progress checks. It never contacts a server.
+        setup = ["hold-home", SETTINGS, tap(240, 506), tap(240, 736),
+                 *fields("desk", "desk-pass"), save, "back", tap(240, 576),
+                 *fields("books.test", "reader", "test-pass"), save, "back",
+                 LIBRARY, "hold-home", OPEN]
+        page, checking, matched, returned = replay(
+            self.card, "x4-daily", [*setup, "hold-home"], book=BOOK,
+            frames=self.root / "shortcut", mock_sync=True)[-4:]
+        self.assertEqual(page.read_bytes(), returned.read_bytes())
+        self.assertEqual(len({f.read_bytes() for f in [page, checking, matched]}), 3)
+        # A cold start must use the same saved setup and skip the reading menu.
+        again = replay(self.card, "x4-daily", ["hold-home"],
+                       frames=self.root / "again", mock_sync=True)
+        self.assertEqual([f.read_bytes() for f in again],
+                         [f.read_bytes() for f in [page, checking, matched, returned]])
+
+    def test_justified_body_and_natural_endings_survive_wake(self):
+        book = self.root / "crossing.epub"
+        sample = b"""<body><h1>The crossing</h1>
+<p>From the observation deck, Clara watched the last passengers hurry down the platform. In the station restaurant a waiter was carefully arranging the silverware for breakfast.</p>
+<p>The old railway timetable promised an uninterrupted journey through the mountains. In reality, the train stopped at every village, sometimes for half an hour.</p>
+<p>By the time they reached the lighthouse the fog had lifted. She could see the narrow channel and, beyond it, the unmistakable silhouette of the island.</p></body></html>"""
+        with zipfile.ZipFile(BOOK) as src, zipfile.ZipFile(book, "w") as dst:
+            for entry in src.infolist():
+                data = src.read(entry)
+                if entry.filename.endswith("part 1.xhtml"):
+                    data = data[:data.index(b"<body>")] + sample
+                dst.writestr(entry, data)
+
+        for hyphens in (False, True):
+            folder = self.root / str(hyphens)
+            # Keep the factory alignment. Only the opt-out run changes Hyphens.
+            keys = [LIBRARY, OPEN, MENU, TYPE, *([tap(422, 222)] * 4)]
+            if not hyphens:
+                keys.extend([tap(240, 608), tap(240, 576), tap(354, 744)])
+            keys.extend([tap(354, 744), "power", "wake"])
+            page, _, restored = replay(folder / "card", "x4-daily", keys, book=book,
+                                       frames=folder / "frames")[-3:]
+            self.assertEqual(page.read_bytes(), restored.read_bytes())
+            pixels = page.read_bytes().split(b"\n", 3)[3]
+            rights = [pixels[y * 480:(y + 1) * 480].rfind(b"\0") for y in range(740)]
+            ends = [max(rows) for ink, rows in groupby(rights, lambda x: x >= 0) if ink]
+            # One heading and three paragraphs. A hyphenated break saves a line.
+            endings = (5, 10, 15) if hyphens else (6, 11, 16)
+            self.assertEqual(len(ends), endings[-1] + 1)
+            self.assertLess(ends[0], 240)
+            self.assertLess(ends[-1], 300)
+            for index, right in enumerate(ends[1:], 1):
+                if index not in endings:
+                    self.assertTrue(442 <= right <= 444, (index, right))
 
     def test_paragraph_gap_in_book_and_footnote(self):
         # Identical ink makes the baseline deltas directly measurable. Only

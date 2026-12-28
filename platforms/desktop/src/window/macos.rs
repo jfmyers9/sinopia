@@ -169,7 +169,9 @@ impl Mac {
         {
             ["welcome-0", "welcome-1", "welcome-2"][focus]
         } else if view.notebook_open() {
-            if tools.title.is_some() {
+            if view.exporting_notebook() {
+                "notebook-export"
+            } else if tools.title.is_some() {
                 "passages"
             } else if view.search_focused() {
                 "notebook-edit"
@@ -179,6 +181,11 @@ impl Mac {
         } else if tools.title == Some(crate::progress::destination::TITLE) {
             if tools.notice == Some(crate::progress::destination::BUSY) {
                 "jump-busy"
+            } else if current.is_some_and(|(path, _)| {
+                path.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
+            }) {
+                "jump-epub"
             } else {
                 "jump"
             }
@@ -248,7 +255,12 @@ impl Mac {
 }
 
 fn detail(status: &ReadingStatus) -> String {
-    let mut line = format!("Page {}", status.page);
+    let unit = if status.chapter_number.is_some() {
+        "Chapter page"
+    } else {
+        "Page"
+    };
+    let mut line = format!("{unit} {}", status.page);
     if let Some(total) = status.pages {
         line.push_str(&format!(" of {total}"));
     }
@@ -419,19 +431,31 @@ impl App<'_> {
             result
         } else if mac.sheet {
             return;
-        } else if action == "ax-open" && mac.access.page.export(self.view, &self.frame, &value) {
+        } else if action == "cancel-notebook-export" && self.view.exporting_notebook() {
+            self.view.command(Command::Back, &self.frame)
+        } else if action == "ax-open"
+            && !self.view.exporting_notebook()
+            && mac.access.page.export(self.view, &self.frame, &value)
+        {
             mac.native.export_notebook();
             return;
         } else if action.starts_with("ax-") {
             mac.access
                 .page
                 .action(self.view, &self.frame, action, &value)
-        } else if action == "export-notebook" && self.view.notebook_open() {
+        } else if action == "export-notebook"
+            && self.view.notebook_open()
+            && !self.view.exporting_notebook()
+        {
             mac.native.export_notebook();
             return;
         } else if action == "save-notebook" && self.view.notebook_open() {
-            match crate::notebook_export::save(self.view, std::path::Path::new(&value)) {
-                Ok(count) => mac
+            match self
+                .view
+                .start_notebook_export(std::path::Path::new(&value))
+            {
+                Ok(None) => (),
+                Ok(Some(count)) => mac
                     .native
                     .notice(&format!("Exported {count} saved passages to {value}")),
                 Err(error) => mac
@@ -513,6 +537,8 @@ impl App<'_> {
                         "details" => Shortcut::Details,
                         "collections" => Shortcut::Collections,
                         "devices" => Shortcut::Devices,
+                        #[cfg(feature = "networking")]
+                        "pending-epub" => Shortcut::PendingFile(PathBuf::from(value)),
                         "reader-folder" => Shortcut::ReaderFolder(PathBuf::from(value)),
                         "continue" => Shortcut::Continue,
                         "retry" | "rescan" => Shortcut::Rescan,
@@ -567,8 +593,13 @@ mod tests {
             pages: None,
             book_permille: 400,
         };
-        assert_eq!(detail(&status), "Page 4   ·   Ch. 2 of 3   ·   Harbour");
+        assert_eq!(
+            detail(&status),
+            "Chapter page 4   ·   Ch. 2 of 3   ·   Harbour"
+        );
         status.pages = Some(9);
+        assert!(detail(&status).starts_with("Chapter page 4 of 9"));
+        status.chapter_number = None;
         assert!(detail(&status).starts_with("Page 4 of 9"));
     }
 }

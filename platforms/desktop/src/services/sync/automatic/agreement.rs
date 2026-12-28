@@ -92,6 +92,7 @@ pub(in crate::services::sync) struct Baseline {
     path: PathBuf,
     scope: String,
     prior: Option<String>,
+    pub(super) retry: Option<(super::Ledger, super::Edit)>,
 }
 
 fn read(path: &Path, scope: &str) -> Result<Option<String>, Failure> {
@@ -141,22 +142,27 @@ fn local(saved: Option<ReadingPosition>) -> String {
     saved.map(record::encode).unwrap_or_else(|| "-".to_owned())
 }
 
+pub(super) fn book_lock(root: &Path, book: BookId) -> Result<(File, PathBuf), Failure> {
+    fs::create_dir_all(root).map_err(|_| Unavailable)?;
+    if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(Unavailable);
+    }
+    let lock_path = root.join(format!("{book}.bookorbit.lock"));
+    regular(&lock_path)?;
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|_| Unavailable)?;
+    lock.try_lock().map_err(|_| Conflict)?;
+    Ok((lock, lock_path))
+}
+
 impl Baseline {
     pub(super) fn acquire(root: &Path, book: BookId, scope: String) -> Result<Self, Failure> {
-        fs::create_dir_all(root).map_err(|_| Unavailable)?;
-        if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            return Err(Unavailable);
-        }
-        let lock_path = root.join(format!("{book}.bookorbit.lock"));
-        regular(&lock_path)?;
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&lock_path)
-            .map_err(|_| Unavailable)?;
-        lock.try_lock().map_err(|_| Conflict)?;
+        let (lock, lock_path) = book_lock(root, book)?;
         let path = root.join(format!("{scope}.kosync"));
         let prior = read(&path, &scope)?;
         Ok(Self {
@@ -165,9 +171,15 @@ impl Baseline {
             path,
             scope,
             prior,
+            retry: None,
         })
     }
     pub(in crate::services::sync) fn check(&self) -> Result<(), Failure> {
+        if let Some((ledger, edit)) = &self.retry
+            && !ledger.read()?.contains(edit)
+        {
+            return Err(Conflict);
+        }
         if !self
             .path
             .parent()

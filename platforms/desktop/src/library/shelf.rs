@@ -163,12 +163,22 @@ impl Shelf {
             self.field.focus();
         }
     }
+    fn panel_title(&self, p: Panel) -> &'static str {
+        if self.exchange.choosing_copy() {
+            return "Choose EPUB copy";
+        }
+        #[cfg(feature = "networking")]
+        if self.exchange.showing_pending() {
+            return "Pending sync";
+        }
+        p.title()
+    }
     pub fn title(&self) -> Option<String> {
         self.panel.map(|p| {
             if self.editing() {
                 format!("Collection name — {}", self.field.query())
             } else {
-                p.title().into()
+                self.panel_title(p).into()
             }
         })
     }

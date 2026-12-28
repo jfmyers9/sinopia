@@ -376,3 +376,170 @@ fn accessible_notebook_mirrors_visible_rows_and_only_open_can_jump() {
     let page = Panel::new(None).accessible();
     assert!(page.heading.contains("Local storage unavailable"));
 }
+
+#[test]
+fn exporting_an_immutable_snapshot_allows_navigation_and_escape() {
+    let dir = LibraryDir::new();
+    let progress = dir.books().parent().unwrap().join("progress");
+    let id = BookId::for_text("long diary");
+    let entries = (0..1024)
+        .map(|i| Entry {
+            mark: highlight(None, i, i + 4096),
+            quote: "a".repeat(4096),
+            note: format!("Personal entry {i}"),
+            color: Color::Green,
+            shared: false,
+        })
+        .collect::<Vec<_>>();
+    Notebook::seed(&progress, id, &entries);
+    let frame = Frame::new(640, 800, 512_000).unwrap();
+    let mut app = dir.browser();
+    app.layout_shelf(&frame, 100);
+    app.shortcut(Shortcut::Notebook, &frame);
+    settle(&mut app);
+    let export = tempfile::tempdir().unwrap();
+    let target = export.path().join("private.md");
+    fs::write(&target, b"previous").unwrap();
+    // The disk notebook changes after search. Export must use the displayed matches.
+    Notebook::seed(&progress, id, &[]);
+    assert_eq!(app.start_notebook_export(&target).unwrap(), None);
+    assert!(app.start_notebook_export(&target).is_err());
+    assert!(app.pending_work());
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while app
+        .notebook
+        .as_ref()
+        .unwrap()
+        .job
+        .as_ref()
+        .unwrap()
+        .completed()
+        < 64
+    {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(fs::read(&target).unwrap(), b"previous");
+    app.paint_shelf(&mut vec![0; 512_000], 640, 0xffffff, 0);
+    #[cfg(target_os = "macos")]
+    {
+        let page = app.accessible_page(&frame);
+        assert!(page.heading.contains("Exporting"));
+        assert!(page.items.iter().any(|s| s == "Stop export"));
+        assert!(!page.items.iter().any(|s| s == "Export results"));
+    }
+    assert_eq!(
+        crate::window::handle_key(&mut app, &Key::Named(NamedKey::Escape), &frame),
+        Change::Redraw
+    );
+    assert!(app.notebook_open());
+    assert!(!app.exporting_notebook());
+    assert_eq!(app.notebook.as_ref().unwrap().status(), "Export cancelled");
+    assert_eq!(fs::read(&target).unwrap(), b"previous");
+    assert_eq!(fs::read_dir(export.path()).unwrap().count(), 1);
+
+    // Exercise the worker loop itself with a deterministic stop point. Measure
+    // encoder heap only, excluding the snapshot, stack, filesystem and UI.
+    let panel = app.notebook.as_ref().unwrap();
+    let rows = panel.data.rows();
+    let mut partial = tempfile::tempfile().unwrap();
+    let usage = allocation_counter::measure(|| {
+        let result = rows.write(&mut partial, |n| {
+            if n == 64 {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+    });
+    assert!(usage.bytes_max < 256 << 10, "{usage:?}");
+    assert!(partial.metadata().unwrap().len() < 512 << 10);
+
+    // Cross multiple cache windows while the worker has its own read cursor.
+    app.start_notebook_export(&target).unwrap();
+    for _ in 0..128 {
+        app.command(Command::Down, &frame);
+    }
+    let panel = app.notebook.as_ref().unwrap();
+    assert_eq!(
+        panel.row(panel.selected).unwrap().1.note,
+        "Personal entry 128"
+    );
+    settle(&mut app);
+    assert_eq!(
+        app.notebook.as_ref().unwrap().status(),
+        "Exported 1024 passages"
+    );
+    let text = fs::read_to_string(&target).unwrap();
+    assert_eq!(text.matches("Personal entry ").count(), 1024);
+    assert!(text.contains("Personal entry 1023"));
+}
+
+#[test]
+fn changing_query_or_destination_never_publishes_a_stale_export() {
+    let dir = LibraryDir::new();
+    let progress = dir.books().parent().unwrap().join("progress");
+    let id = BookId::for_text("entry");
+    Notebook::seed(
+        &progress,
+        id,
+        &[Entry {
+            mark: highlight(None, 0, 5),
+            quote: "entry".into(),
+            note: "Saved note".into(),
+            color: Color::Pink,
+            shared: false,
+        }],
+    );
+    let mut app = dir.browser();
+    let frame = Frame::new(480, 800, 384_000).unwrap();
+    app.shortcut(Shortcut::Notebook, &frame);
+    settle(&mut app);
+    let target = progress.join("result.md");
+    assert!(
+        app.start_notebook_export(&target.with_extension("epub"))
+            .is_err()
+    );
+    #[cfg(target_os = "macos")]
+    {
+        app.start_notebook_export(&target).unwrap();
+        let page = app.accessible_page(&frame);
+        let stop = page
+            .items
+            .iter()
+            .position(|name| name == "Stop export")
+            .unwrap();
+        assert_eq!(
+            page.action(&mut app, &frame, "ax-open", &stop.to_string()),
+            Change::Redraw
+        );
+        assert!(!app.exporting_notebook());
+        assert!(!target.exists());
+        // Replaying a stale Stop must not close the notebook.
+        assert_eq!(
+            page.action(&mut app, &frame, "ax-open", &stop.to_string()),
+            Change::None
+        );
+        assert!(app.notebook_open());
+    }
+    for newer in ["New document", "Changed"] {
+        app.start_notebook_export(&target).unwrap();
+        fs::write(&target, newer).unwrap();
+        settle(&mut app);
+        assert_eq!(fs::read_to_string(&target).unwrap(), newer);
+        assert!(
+            app.notebook
+                .as_ref()
+                .unwrap()
+                .status()
+                .contains("File changed")
+        );
+    }
+    app.start_notebook_export(&target).unwrap();
+    app.shortcut(Shortcut::Search, &frame);
+    app.paste_text("unknown", &frame);
+    assert!(!app.exporting_notebook());
+    settle(&mut app);
+    assert_eq!(fs::read_to_string(&target).unwrap(), "Changed");
+    assert_eq!(app.notebook.as_ref().unwrap().status(), "No matches");
+}

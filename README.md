@@ -368,7 +368,9 @@ appear through another watched folder. The main folder and all watched
 folders share limits of 16,384 book files, 4,096 folders and 16 MiB of
 paths. If a scan exceeds one of these limits, narrow the watched folders
 or turn off **Include Subfolders** and rescan. The previous complete
-shelf stays available.
+shelf stays available. If another window changed the watched folders,
+reopen the library before editing them. Sinopia preserves the saved
+folder list when it cannot read or verify it.
 
 Changes refresh in batches while the shelf is visible and idle. Return
 from reading or close a panel to pick up changes. Use **⌘R** on the Mac
@@ -558,7 +560,13 @@ For large libraries, you can start typing while the Notebook loads.
 Changing the search cancels the previous scan. Once it finishes, export
 uses the matching passages you saw, even if the source notes change
 later. Narrow the search if the matches exceed 512 MiB or 1,048,576
-entries. Large exports may take a moment to finish.
+entries. Library exports run in the background. Follow the count in
+Notebook and keep browsing the results. Press **Esc**, click **Stop
+export** or choose **File → Cancel Notebook Export** to stop. Changing
+the search or closing Notebook also cancels the export. Sinopia keeps
+the previous file until the export succeeds. If another app changes
+that file, choose a destination again. Exporting from the current book’s
+**Saved Passages** still waits for the book’s quotations to be read.
 
 Desktop saves up to 4,096 entries per book within an 8 MiB file. Quotes
 can contain up to 64 KiB of normalized text and notes up to 4 KiB of
@@ -627,7 +635,7 @@ original progress folder path.
 | X / C | X toggles Finished. C filters by finished books. Combine with V and search to narrow the list. |
 | A | Open typography. Use ↑ / ↓ to focus a setting, ← / → to adjust it, then Enter to apply or Esc to cancel. |
 | L | Open Advanced Typography. Use ↑ / ↓ to choose a row, ← / → to change a value and Enter to apply. |
-| J while reading | Go to a whole-book page or percentage. Type `12` or `72%`, then Enter. Esc cancels. |
+| J while reading | Go to a book page, chapter page or percentage. In an EPUB, `5:3` means chapter 5, page 3. Enter confirms and Esc cancels. |
 | / while reading | Find text across chapters. ↑ / ↓ selects a result, Page Up / Down skips a screen, Enter opens it, Esc cancels. G goes to the next match. |
 | N | On the shelf open the notebook. In the reader or Saved Passages add or edit a note. |
 | B / M | Toggle a bookmark / open saved passages. Open a row with Enter or a click. Press Delete or Backspace then Enter to remove it. |
@@ -647,23 +655,36 @@ original progress folder path.
 ### Navigation and lookup
 
 Find ignores case and collapses whitespace. Queries can use up to 256 UTF-8
-bytes. Accents and their Unicode encoding matter. Keep moving through results
+bytes. Desktop matches “café” whether the accent is part of the letter
+or stored separately. “Cafe” still has a different spelling. The result
+selects the book’s original text for copying or highlighting.
+Keep moving through results
 to load more. For example, “Match 256 of 256+” means there are more results.
 Next and Previous wrap at the ends of the book. Going backwards across
 batches can take a moment on a long book. Esc cancels a pending search.
 
 Choose **Reading → Go to Page or Percentage…** on Mac or press **J** while
-reading. Pages count from 1 across the entire book at the current layout.
-The EPUB footer shows the page within the chapter. Changing text size or
-window width can change page numbers. A whole percentage from **0%** to
-**100%** follows the text across chapters, from the first readable character
-to the last. Use **[** to return to your original passage even after resizing.
+reading. In an EPUB the Mac sheet starts on **Chapter page**, the same
+unit as the footer. Typing the current page again keeps your exact spot.
+
+| Destination | What to enter |
+| --- | --- |
+| Page in this chapter | Choose **Chapter page** and enter `3`, or type `c3` in the keyboard panel. |
+| Page in another chapter | Type `5:3` for chapter 5, page 3. |
+| Page from the start of the book | Choose **Book page** and enter `12`. The keyboard panel uses book pages for bare numbers. |
+| Percentage of the text | Enter `72%` or choose **Percentage** and enter `72`. Whole numbers from 0 to 100 are valid. |
+
+Page counts start at 1 and can change with text size and window width.
+Percentages follow the text across chapters. Use **[** to return to
+your original passage even after resizing.
 The last 32 jumps stay available until you close the book. Page turns leave
 that history alone.
 
 Drag over a word and press **D** or choose **Look Up** in the Mac footer.
 For several selected words, Sinopia uses the word where you finished
-dragging or extending the selection. Esc returns to your selection.
+dragging or extending the selection. While the dictionaries load you can
+press **Esc** to cancel, change the word or switch sources. A late
+definition cannot replace a newer selection.
 
 The progress folder holds private records in `notebook-v1` and the
 device-compatible exchange list in `annotations`. Highlights follow the
@@ -759,8 +780,12 @@ and choose **Review** for a single comparison. To enable [automatic
 sync](docs/sync.md#sync-in-the-desktop-app) across Mac launches, first
 remember the server, then **Save login in Keychain**, then turn on
 **Automatic sync**. The next EPUB you open will check for progress.
-Supported EPUB locations work without a mapping file. Only progress travels between
-readers. [Try a disposable server](docs/bookorbit.md#try-it-without-an-account).
+For a title with several EPUB copies, choose the file used on the
+other reader. BookOrbit transfers progress without a cable. Use the
+same KOReader account and EPUB on each reader. After an interruption,
+choose **K → [Pending sync](docs/sync.md#recover-an-interrupted-upload)**
+in the library to retry one or all saved positions. Supported EPUB
+locations work without a mapping file. [Try a disposable server](docs/bookorbit.md#try-it-without-an-account).
 
 On Desktop, use [`sinopia --opds URL DIRECTORY`](docs/networking.md)
 to browse, search supported catalogs and import EPUBs into an existing folder.

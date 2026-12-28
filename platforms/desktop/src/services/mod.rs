@@ -55,6 +55,7 @@ pub struct HostContext {
 /// Side effect returned by `ServicesPanel` for the host to apply.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Effect {
+    PendingSync,
     None,
     Redraw,
     Closed,
@@ -266,6 +267,20 @@ enum Screen {
     },
 }
 
+// The catalog keeps all paths of one title adjacent. Check just the two
+// neighbors so a page boundary never hides that another copy exists.
+fn grouped_copy(books: &[SyncCandidate], i: usize) -> Option<&SyncCandidate> {
+    let current = books.get(i)?;
+    let id = current.expected_id?;
+    let next = books.get(i + 1);
+    let previous = i.checked_sub(1).and_then(|index| books.get(index));
+    [previous, next]
+        .into_iter()
+        .flatten()
+        .any(|b| b.expected_id == Some(id))
+        .then_some(current)
+}
+
 struct RenderedList {
     title: String,
     info: Vec<String>,
@@ -302,6 +317,7 @@ pub struct ServicesPanel {
     catalog: Option<CatalogSession>,
     active_sync_title: Option<String>,
     sync_status: Option<&'static str>,
+    pending_count: usize,
     screen: Screen,
     worker: Option<InFlight>,
 }
@@ -316,6 +332,7 @@ impl ServicesPanel {
             catalog: None,
             active_sync_title: None,
             sync_status: None,
+            pending_count: 0,
             screen: Screen::OpdsSettings { focus: 0 },
             worker: None,
         };
@@ -334,12 +351,17 @@ impl ServicesPanel {
             catalog: None,
             active_sync_title: None,
             sync_status: None,
+            pending_count: 0,
             screen: Screen::SyncSettings {
                 focus: 0,
                 after: PendingTarget::None,
             },
             worker: None,
         }
+    }
+
+    pub(crate) fn set_pending_count(&mut self, count: usize) {
+        self.pending_count = count;
     }
 
     pub fn set_sync_status(&mut self, message: &'static str) {
@@ -360,6 +382,17 @@ impl ServicesPanel {
     ) -> Self {
         let mut panel = Self::open_sync(context, config);
         panel.start_sync_flow(target, config);
+        panel
+    }
+
+    /// The host has narrowed the list to copies of one title. Do not
+    /// start a worker or pick a fingerprint until a file is selected.
+    pub fn choose_sync_copy(context: HostContext, config: &SessionConfig) -> Self {
+        let mut panel = Self::open_sync(context, config);
+        panel.screen = Screen::SyncPickBook {
+            books: panel.context.library_epubs.clone(),
+            focus: 0,
+        };
         panel
     }
 
@@ -463,9 +496,10 @@ impl ServicesPanel {
             Screen::DownloadPrompt { title, .. } => {
                 format!("Download “{title}”  •  Enter select  •  Esc cancel")
             }
-            Screen::SyncPickBook { .. } => {
-                "KOReader sync  •  Choose an EPUB  •  Enter check  •  Esc back".into()
-            }
+            Screen::SyncPickBook { books, focus } => match grouped_copy(books, *focus) {
+                Some(copy) => format!("KOReader sync  •  Choose a copy  •  {}", copy.title),
+                None => "KOReader sync  •  Choose an EPUB  •  Enter check  •  Esc back".into(),
+            },
             Screen::SyncReview { summary, .. } => format!(
                 "KOReader sync  •  {}  •  ↑ ↓ select  •  Enter choose  •  Esc keep",
                 summary.book_title
@@ -1502,14 +1536,22 @@ impl ServicesPanel {
             ];
         }
         // Keep every settings action directly tappable on a single page.
+        let pending =
+            self.pending_count > 0 && config.automatic_sync() && self.context.active_book.is_none();
+        let remember =
+            (!config.sync_remembered || config.sync_from_legacy) && config.settings_dir().is_some();
         if matches!(self.screen, Screen::SyncServerSettings { .. }) {
-            return vec![
+            let mut rows = vec![
                 SyncSettingsAction::EditServer,
                 SyncSettingsAction::ToggleMode,
                 SyncSettingsAction::BookOrbitPreset,
                 SyncSettingsAction::ForgetServer,
-                SyncSettingsAction::BackOrClose,
             ];
+            if pending && remember {
+                rows.push(SyncSettingsAction::RememberServer);
+            }
+            rows.push(SyncSettingsAction::BackOrClose);
+            return rows;
         }
         let mut actions = Vec::new();
         if let Some(book) = &self.context.active_book {
@@ -1518,6 +1560,9 @@ impl ServicesPanel {
             actions.push(SyncSettingsAction::PickBook);
         }
         if config.sync_auth.is_some() {
+            if pending {
+                actions.push(SyncSettingsAction::Pending);
+            }
             actions.push(SyncSettingsAction::Automatic);
             if config.login_remembered() {
                 actions.push(SyncSettingsAction::ForgetLogin);
@@ -1528,7 +1573,7 @@ impl ServicesPanel {
         } else {
             actions.push(SyncSettingsAction::SignInSync);
         }
-        if (!config.sync_remembered || config.sync_from_legacy) && config.settings_dir().is_some() {
+        if !pending && remember {
             actions.push(SyncSettingsAction::RememberServer);
         }
         actions.push(SyncSettingsAction::ServerSettings);
@@ -1559,6 +1604,7 @@ impl ServicesPanel {
             return Effect::None;
         };
         match action {
+            SyncSettingsAction::Pending => Effect::PendingSync,
             SyncSettingsAction::SyncBook(book) => {
                 self.start_sync_flow(book, config);
                 Effect::Redraw
@@ -1829,6 +1875,7 @@ impl ServicesPanel {
                     service,
                     credentials,
                     device_id,
+                    expected_id: book.expected_id,
                     epub_path: path,
                     book_title: title,
                     progress_dirs,
@@ -2397,6 +2444,9 @@ impl ServicesPanel {
                         SyncSettingsAction::SyncBook(book) => {
                             truncate_line(&format!("Review · {}", book.title), 24)
                         }
+                        SyncSettingsAction::Pending => {
+                            format!("Pending sync ({})…", self.pending_count)
+                        }
                         SyncSettingsAction::PickBook => "Review EPUB sync…".into(),
                         SyncSettingsAction::SignInSync => "KOReader · Sign in".into(),
                         SyncSettingsAction::SignOutSync if config.login_remembered() => {
@@ -2626,7 +2676,12 @@ impl ServicesPanel {
                     .map(|index| {
                         if let Some(book) = books.get(index) {
                             let tag = if book.has_save { "Saved" } else { "New" };
-                            truncate_line(&format!("[{tag}] {}", book.title), 44)
+                            if grouped_copy(books, index).is_some() {
+                                // Put the copy number and path first on narrow displays.
+                                truncate_line(&format!("{} · {tag}", book.title), 44)
+                            } else {
+                                truncate_line(&format!("[{tag}] {}", book.title), 44)
+                            }
                         } else if index == books.len() {
                             "Sync settings…".into()
                         } else {
@@ -2635,10 +2690,15 @@ impl ServicesPanel {
                     })
                     .collect();
                 let pages = count.div_ceil(PAGE_SIZE);
-                let title = if pages > 1 {
-                    format!("KOReader sync ({}/{})", sel / PAGE_SIZE + 1, pages)
+                let heading = if grouped_copy(books, sel).is_some() {
+                    "Choose EPUB copy"
                 } else {
-                    "KOReader sync".into()
+                    "KOReader sync"
+                };
+                let title = if pages > 1 {
+                    format!("{heading} ({}/{})", sel / PAGE_SIZE + 1, pages)
+                } else {
+                    heading.into()
                 };
                 RenderedList {
                     title,
@@ -2750,6 +2810,7 @@ enum OpdsSettingsAction {
 
 #[derive(Clone)]
 enum SyncSettingsAction {
+    Pending,
     SyncBook(SyncCandidate),
     PickBook,
     SignInSync,

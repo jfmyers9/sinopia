@@ -247,10 +247,17 @@ impl Pages {
             if end > MAX_PAGE {
                 return Err(EpubError::Limit);
             }
-            if end > 0 && (w.done() || end < safe) {
+            // A word spanning a decode block must get the same dictionary
+            // decision as in the eager reader, even on the last visible line.
+            let lookahead = if metrics.options.hyphenate {
+                crate::hyphenation::WORD + 4
+            } else {
+                1
+            };
+            if end > 0 && (w.done() || end + lookahead <= safe) {
                 return Ok(Some(start + end));
             }
-            if text.len() > MAX_PAGE {
+            if text.len() > MAX_PAGE + lookahead {
                 return Err(EpubError::Limit);
             }
         }
@@ -314,6 +321,9 @@ impl Pages {
             let local = start - w.base..end - w.base;
             let text = &w.section.text()[local.clone()];
             let spans = slice_spans(w.spans(), local);
+            if metrics.justified {
+                metrics.balance(&mut snapshot.lines, 0, text, &spans);
+            }
             self.visible = Page {
                 number: page,
                 range: start..end,

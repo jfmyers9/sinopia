@@ -149,7 +149,16 @@ impl Page {
             heading.push_str(", ");
             heading.push_str(&label(chapter));
         }
-        heading.push_str(&format!(", page {}", reader.progress().page));
+        if let Some(chapter) = reader.chapter_index() {
+            heading.push_str(&format!(
+                ", chapter {} of {}, chapter page {}",
+                chapter + 1,
+                reader.chapter_count(),
+                reader.progress().page
+            ));
+        } else {
+            heading.push_str(&format!(", page {}", reader.progress().page));
+        }
         let mut page = Self {
             context: "reader",
             anchor: Some((reader.book_id(), screen.anchor())),

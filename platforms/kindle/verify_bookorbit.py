@@ -6,7 +6,7 @@ python3 -B platforms/kindle/verify_bookorbit.py -v
 from contextlib import contextmanager
 import unittest
 
-from verify_handoff import PAPERWHITE_TURNS, PaperwhiteCase, SIZE
+from verify_handoff import HANDOFF, PaperwhiteCase, SIZE
 from verify import records as card_records
 from bookorbit import AUTH, CATALOG, LOCAL, PULL, REVIEW, Service, trial
 import setup
@@ -31,9 +31,9 @@ class SetupRecovery(PaperwhiteCase):
             with self.configured(x4, setup.ACCOUNTS[:2], CATALOG):
                 frozen = card_records(x4.state)
                 x4.server.calls.clear()
-                for profile, size, _, offset, _ in PAPERWHITE_TURNS:
+                for profile, size, _, offset, words in HANDOFF:
                     with self.subTest(profile=profile), trial(profile) as pw:
-                        self.check_paperwhite(pw, size, offset)
+                        self.check_paperwhite(pw, size, offset, words)
                         self.assertEqual(card_records(x4.state), frozen)
                         self.assertEqual(x4.server.calls, [])
             cold, = replay(x4.card, "x4-daily", [], frames=x4.card.parent / "cold")
@@ -41,15 +41,16 @@ class SetupRecovery(PaperwhiteCase):
             self.assertEqual(x4.save.read_text(), "2:1:0")
             self.assertEqual(x4.turns(), 1)
 
-    def check_paperwhite(self, pw, pixels, offset):
+    def check_paperwhite(self, pw, size, offset, words):
         # Same EPUB, separate servers and cards. Reach the passage by
         # turning pages without copying any record.
         replay(pw.card, pw.device, [])
-        size = pw.state / SIZE
-        size.parent.mkdir(exist_ok=True)
-        size.write_text(str(pixels))
+        path = pw.state / SIZE
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(str(size))
         replay(pw.card, pw.device, ["select", "right", "right", "right"])
         self.assertEqual(pw.save.read_text(), f"2:1:{offset}")
+        self.assertTrue(passage(pw.save.read_text()).startswith(words))
         # Opening a page can advance reading time.
         def local_records():
             return {p: data for p, data in card_records(pw.state).items()
@@ -58,7 +59,7 @@ class SetupRecovery(PaperwhiteCase):
         local = local_records()
         with self.configured(pw, setup.ACCOUNTS[2:], AUTH):
             page = self.kindle(pw.card, pw.device, "select", [("Open", offset), ("Close", offset)])
-            self.assertTrue(page == desktop(pw.device, pixels, 4))
+            self.assertTrue(page == desktop(pw.device, size, 4))
             self.assertEqual(pw.turns(), 3)
         self.assertEqual(local_records(), local)
 

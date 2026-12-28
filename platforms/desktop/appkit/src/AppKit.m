@@ -122,7 +122,9 @@ static NSColor *rgb(uint32_t color) {
     BOOL reading = [self.context hasPrefix:@"book"];
     BOOL library = [self.context isEqual:@"shelf"];
     BOOL finding = [self.context isEqual:@"find"];
-    BOOL notebook = [self.context hasPrefix:@"notebook"];
+    BOOL exporting = [self.context isEqual:@"notebook-export"];
+    if ([key isEqual:@"cancel-notebook-export"]) return exporting;
+    BOOL notebook = [self.context hasPrefix:@"notebook"] && !exporting;
     BOOL passages = [self.context isEqual:@"passages"];
     if ([key isEqual:@"backup"] || [key isEqual:@"restore"] || [key isEqual:@"recover-notes"])
         return library || notebook || [self.context hasPrefix:@"welcome"];
@@ -261,6 +263,7 @@ static NSColor *rgb(uint32_t color) {
         NSEventModifierFlagCommand | NSEventModifierFlagOption;
     [file addItem:NSMenuItem.separatorItem];
     [self add:file title:@"Export Notebook…" key:@"E" action:@"export-notebook"];
+    [self add:file title:@"Cancel Notebook Export" key:@"" action:@"cancel-notebook-export"];
     [self add:file title:@"Recover Notes…" key:@"" action:@"recover-notes"];
     [self add:file title:@"Back Up Reading Data…" key:@"" action:@"backup"];
     [self add:file title:@"Restore Reading Data…" key:@"" action:@"restore"];
@@ -556,6 +559,27 @@ void sinopia_export_notebook(void) {
         if (response == NSModalResponseOK && panel.URL.path)
             [app emit:@"save-notebook" value:panel.URL.path];
     }];
+}
+
+bool sinopia_pending_epub(void) {
+    if (![NSThread isMainThread] || !app.window || app.window.attachedSheet) return false;
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = NO;
+    panel.canChooseFiles = YES;
+    panel.allowsMultipleSelection = NO;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    panel.allowedFileTypes = @[@"epub"];
+#pragma clang diagnostic pop
+    panel.prompt = @"Check and Retry";
+    panel.message = @"Choose the original EPUB. Sinopia will retry only if the file and both saved positions still match.";
+    [app emit:@"pause" value:@""];
+    [panel beginSheetModalForWindow:app.window completionHandler:^(NSModalResponse response) {
+        [app emit:@"resume" value:@""];
+        if (response == NSModalResponseOK && panel.URL.path)
+            [app emit:@"pending-epub" value:panel.URL.path];
+    }];
+    return true;
 }
 
 bool sinopia_reader_folder(void) {

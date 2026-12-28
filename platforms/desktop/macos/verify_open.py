@@ -95,6 +95,11 @@ static void checkReaderControls(void) {
     control(@"paste", YES);
     control(@"search", YES);
     choose(control(@"export-notebook", YES), @"export-notebook", @"");
+    control(@"cancel-notebook-export", NO);
+    sinopia_update("notebook-export", idle, "", -1, 0xffffff, 0);
+    control(@"export-notebook", NO);
+    control(@"search", NO);
+    choose(control(@"cancel-notebook-export", YES), @"cancel-notebook-export", @"");
     sinopia_update("passages", idle, "", -1, 0xffffff, 0);
     control(@"export-notebook", YES);
     control(@"annotate", YES);
@@ -321,6 +326,29 @@ static void checkReaderControls(void) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
     if (window.attachedSheet) abort();
 
+    sinopia_update("jump-epub", idle, "Go to", -1, 0xffffff, 0);
+    jump = window.attachedSheet;
+    for (NSView *v in jump.contentView.subviews) {
+        if ([v isKindOfClass:NSSegmentedControl.class]) unit = (NSSegmentedControl *)v;
+        if ([v isKindOfClass:NSTextField.class] && [(NSTextField *)v isEditable]) input = (NSTextField *)v;
+        if ([v isKindOfClass:NSButton.class] && [[(NSButton *)v title] isEqual:@"Go"]) go = (NSButton *)v;
+    }
+    if (unit.segmentCount != 3 || unit.selectedSegment != 2) abort();
+    for (NSString *entry in @[@"12", @"5:3", @"72%"]) {
+        input.stringValue = entry;
+        [go performClick:nil];
+        NSString *target = [entry isEqual:@"12"] ? @"c12" : entry;
+        if (![lastAction isEqual:@"jump-submit"] || ![lastValue isEqual:target]) abort();
+        sinopia_update("jump-epub", idle, "Try again", -1, 0xffffff, 0);
+    }
+    unit.selectedSegment = 0;
+    input.stringValue = @"12";
+    [go performClick:nil];
+    if (![lastValue isEqual:@"12"]) abort();
+    sinopia_update("book-epub", idle, "Chapter page 1", 0, 0xffffff, 0);
+    for (int i=0; i<50 && window.attachedSheet; ++i)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+    if (window.attachedSheet) abort();
 }
 
 @interface TestDelegate : NSObject <NSApplicationDelegate>

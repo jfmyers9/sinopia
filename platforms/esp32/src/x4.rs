@@ -58,6 +58,8 @@ pub const SHELF_LABELS: ShelfLabels = ShelfLabels {
 pub enum Event {
     Button(Button),
     Touch(Gesture),
+    /// Dedicated Home pad held and released. Only the daily reader handles it.
+    HoldHome,
     Sleep,
     Wake,
     /// Advance at most one pending collection or dictionary batch.
@@ -232,7 +234,7 @@ impl<'a> App<'a> {
             Event::Poll if self.session.tools().loading() => {
                 self.session.poll_tools(&mut self.frame, display)?;
             }
-            Event::Poll => {}
+            Event::Poll | Event::HoldHome => {}
         }
         self.state = State::Awake;
         Ok(())

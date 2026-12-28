@@ -1,6 +1,7 @@
 //! One automatic progress session per desktop window. The protocol worker
 //! never holds a view. Only the event loop may accept a restore.
 mod queue;
+mod retry_pending;
 use crate::{
     services::{
         ServicesPanel,
@@ -13,6 +14,7 @@ use crate::{
     window::WindowView,
 };
 use queue::Queue;
+pub(crate) use retry_pending::Pending;
 use sinopia::networking::Cancellation;
 use sinopia_core::{BookId, ReadingPosition};
 use std::{
@@ -52,7 +54,7 @@ impl Status {
             Self::Ready => "Sync ready",
             Self::Restored => "Resumed from KOReader",
             Self::Queued => "Progress queued",
-            Self::NeedsReview => "Pending progress · reopen to sync",
+            Self::NeedsReview => "Pending progress · K to review",
             Self::Pending => "Will sync on close",
             Self::Sending => "Sending progress…",
             Self::Sent => "Progress synced",
@@ -95,6 +97,7 @@ struct Active {
 enum Work {
     Open(Box<Session>),
     Sent,
+    MissingCopy,
 }
 
 struct Job {
@@ -168,6 +171,8 @@ impl Drop for Handoff {
 pub struct Handoff {
     job: Option<Job>,
     queue: Queue,
+    batch: Option<retry_pending::Batch>,
+    report: Option<retry_pending::Report>,
     opening: Option<Opening>,
     active: Option<Active>,
     status: Option<Status>,
@@ -175,6 +180,8 @@ pub struct Handoff {
 
 impl Handoff {
     pub fn cancel(&mut self) {
+        self.batch = None;
+        self.report = None;
         self.queue.cancel();
         if let Some(job) = self.job.take() {
             job.cancel.cancel();
@@ -187,6 +194,14 @@ impl Handoff {
     // A closing worker may finish a pending comparison for a saved turn.
     // No worker may apply a late restore, including during shutdown.
     pub fn drain(&mut self, timeout: std::time::Duration) -> bool {
+        // On quit, leave unconfirmed shelf retries in the restart ledger.
+        // A concurrently closed reading session still gets its normal send.
+        if self.batch.take().is_some() {
+            if let Some(job) = &self.job {
+                job.cancel.cancel();
+            }
+            self.report = None;
+        }
         if !self.sending() {
             self.cancel();
             return false;
@@ -258,6 +273,8 @@ impl Handoff {
         // Manual review takes over for this book. A later sign-in must not
         // inherit a previous account's open session or pending upload.
         if !config.automatic_sync() || panel.reviewed_sync() {
+            self.cancel_retry();
+            self.report = None;
             self.queue.cancel();
             if !config.automatic_sync() {
                 self.queue = Queue::default();
@@ -295,6 +312,7 @@ impl Handoff {
         book: BookId,
         view: &dyn WindowView,
     ) {
+        self.cancel_retry();
         self.resume(config, dirs);
         if !self.sending() {
             self.status = None;
@@ -324,6 +342,15 @@ impl Handoff {
             self.status = Some(Status::Unavailable);
             return;
         };
+        if self
+            .queue
+            .ledger
+            .as_ref()
+            .is_some_and(|ledger| ledger.dismissed(book, saved).unwrap_or(true))
+        {
+            self.status = Some(Status::Review);
+            return;
+        }
         let previous = match self.prior(book) {
             Ok(edit) => edit,
             Err(error) => {
@@ -495,6 +522,13 @@ impl Handoff {
         let Some(job) = &self.job else {
             return false;
         };
+        if self
+            .batch
+            .as_ref()
+            .is_some_and(|batch| !batch.authorized(config))
+        {
+            job.cancel.cancel();
+        }
         if !job.sending && view.as_ref().is_some_and(|view| view.menu_open()) {
             return false;
         }
@@ -515,6 +549,11 @@ impl Handoff {
         let cancelled = job.cancel.check().is_err();
         let sending = job.sending;
         self.job = None;
+        if self.batch.is_some() {
+            self.finish_retry(result, cancelled);
+            self.start(config);
+            return true;
+        }
         if sending {
             self.queue
                 .complete(!cancelled && matches!(result, Ok(Work::Sent)));
@@ -525,6 +564,7 @@ impl Handoff {
         } else {
             match result {
                 Ok(Work::Sent) => self.status = Some(Status::Sent),
+                Ok(Work::MissingCopy) => self.status = Some(Status::Unavailable),
                 Ok(Work::Open(session)) => {
                     if let (Some(open), Some(view)) = (self.opening.take(), view) {
                         self.status = Some(

@@ -4,8 +4,41 @@ use super::{
     Device, Display, Frame, Key, SHELF, Session, ShelfReturn, button, framebuffer, sd_error,
 };
 use sinopia_core::touch::Gesture;
+use sinopia_esp32::x4::daily::{Check, Outcome, Reviewer};
 use sinopia_esp32::x4::{App, Event, input, panel};
-use std::io;
+use std::{io, sync::OnceLock};
+
+static MOCK_SYNC: OnceLock<()> = OnceLock::new();
+
+pub(crate) fn enable_mock_sync() {
+    let _ = MOCK_SYNC.set(());
+}
+
+// Explicit offline simulator fixture. No transport, retained credentials,
+// remote position or transfer capability.
+struct Match;
+impl Reviewer for Match {
+    fn profile_device(&self) -> Option<[u8; 6]> {
+        Some([2, 0, 0, 0, 0, 1])
+    }
+    fn begin(
+        &mut self,
+        check: Check,
+        _: Box<sinopia_esp32::x4::connect::Form>,
+        _: &std::path::Path,
+        _: sinopia_core::ReadingPosition,
+    ) -> Result<(), Outcome> {
+        if check != Check::Progress {
+            return Err(Outcome::Unavailable);
+        }
+        eprintln!("Mock KOReader progress check");
+        Ok(())
+    }
+    fn poll(&mut self) -> Option<Outcome> {
+        Some(Outcome::Same)
+    }
+    fn cancel(&mut self) {}
+}
 
 /// Virtual panel RAM belongs to the computer. Reconstruct the image from
 /// the transferred bytes so an orientation or bit-order mistake is visible.
@@ -128,8 +161,11 @@ pub(crate) fn daily(
     keys: impl Iterator<Item = Key>,
 ) -> io::Result<()> {
     use sinopia_esp32::x4::daily::{Host, Input, Reader};
-    struct Virtual;
+    struct Virtual(Option<Match>);
     impl Host for Virtual {
+        fn reviewer(&mut self) -> Option<&mut dyn Reviewer> {
+            self.0.as_mut().map(|m| m as &mut dyn Reviewer)
+        }
         fn light(&mut self, _: u8, _: u8) -> io::Result<()> {
             Ok(())
         }
@@ -142,7 +178,7 @@ pub(crate) fn daily(
         display,
         refreshing: false,
     });
-    let mut host = Virtual;
+    let mut host = Virtual(MOCK_SYNC.get().map(|_| Match));
     let boot = |host: &mut Virtual, panel: &mut panel::Driver<_>| -> io::Result<_> {
         let mut reader = Reader::open(root, host).map_err(sd_error)?;
         reader.start(panel).map_err(sd_error)?;
@@ -158,10 +194,15 @@ pub(crate) fn daily(
         };
         let action = match key {
             Key::Wake => continue,
-            Key::Home => {
+            Key::Home | Key::HoldHome => {
                 let mut pad = input::Contact::default();
                 pad.report(&[0x90], 0);
-                let Some(event) = pad.report(&[0x80], 100) else {
+                let ms = if key == Key::HoldHome {
+                    input::HOME_HOLD_MS
+                } else {
+                    100
+                };
+                let Some(event) = pad.report(&[0x80], ms) else {
                     continue;
                 };
                 Input::from_touch(event)
@@ -186,6 +227,9 @@ pub(crate) fn daily(
             continue;
         }
         while reader.loading() {
+            if host.0.is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
             reader
                 .step(&mut panel, Input::Reader(Event::Poll), &mut host)
                 .map_err(sd_error)?;

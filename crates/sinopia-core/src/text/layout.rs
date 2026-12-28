@@ -67,7 +67,7 @@ impl Metrics<'_> {
         self.options.top.map_or(self.margin, usize::from)
     }
 
-    // Use the base key for default layout. Weight and justification affect ink only.
+    // Weight and justification leave indexed page boundaries unchanged.
     pub(super) fn index_key(&self) -> u64 {
         let mut options = self.options;
         options.bold = false;
@@ -82,6 +82,10 @@ impl Metrics<'_> {
         id.feed(&options.paragraph_gap.to_le_bytes());
         id.feed(&options.indent.to_le_bytes());
         id.feed(&[u8::from(options.hyphenate)]);
+        if options.hyphenate {
+            id.feed(b"liang-v1");
+            id.feed(&[self.language as u8]);
+        }
         id.0
     }
 }

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WEB = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "web"
 RUNTIME = set("""
     books.mjs cache.mjs coast.svg dictionary.css dictionary.mjs font-license.txt
-    index.html library.css library.mjs mark.svg position.mjs preferences.mjs
+    index.html library.css library.mjs mark.svg notes.mjs position.mjs preferences.mjs
     reader.css reader.js sinopia_web.js sinopia_web_bg.wasm statistics.css
     statistics.mjs sync.mjs the-tide-clock.epub the-tide-clock.txt
 """.split())

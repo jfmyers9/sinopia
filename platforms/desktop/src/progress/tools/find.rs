@@ -223,6 +223,48 @@ mod tests {
     }
 
     #[test]
+    fn canonical_find_selects_original_utf8_and_saves_only_the_jump() {
+        let text = "Before CAFÉ and cafe\u{301} after";
+        for query in ["café", "CAFE\u{301}"] {
+            let (frame, mut view) = setup(query, text.to_owned());
+            let id = view.screen.reader().book_id();
+            assert_eq!(view.tools.find.status(), "Match 1 of 2");
+            view.command(Command::Down, &frame);
+            assert_eq!(view.store.as_ref().unwrap().load(id).unwrap(), None);
+            assert_eq!(view.command(Command::Select, &frame), Change::Closed);
+            let (start, end) = view.tools.hit.unwrap();
+            assert_eq!(
+                &text[start.byte_offset as usize..end as usize],
+                "cafe\u{301}"
+            );
+            assert_eq!(view.screen.anchor(), start);
+            assert_eq!(view.store.as_ref().unwrap().load(id).unwrap(), Some(start));
+            assert_eq!(
+                view.events.0.iter().filter(|c| **c == Cause::Jump).count(),
+                1
+            );
+            assert!(!view.events.0.contains(&Cause::Turn));
+        }
+    }
+
+    #[test]
+    fn excessive_combining_marks_do_not_grow_the_search_or_hide_later_hits() {
+        let text = format!("cafe{} and Café", "\u{301}".repeat(128 << 10));
+        let end = text.len() as u64;
+        let frame = Frame::new(480, 800, 384000).unwrap();
+        let reader = TextReader::new(text, DEFAULT_FONT, &frame, TextStyle::new(24)).unwrap();
+        // Includes all Rust heap allocated by the scan on this thread.
+        // Excludes the source and reader, stack, allocator overhead and OS.
+        let peak = allocation_counter::measure(|| {
+            let mut scan = Search::new("café").unwrap();
+            while !scan.advance(&reader).unwrap() {}
+            assert_eq!(scan.results().len(), 1);
+            assert_eq!(scan.results()[0].end, end);
+        });
+        assert!(peak.bytes_max < 8192, "{peak:?}");
+    }
+
+    #[test]
     fn absolute_ordinals_across_find_and_reader_boundaries_record_only_explicit_jumps() {
         let (frame, mut view) = setup("Tide", "tide ".repeat(300));
         let id = view.screen.reader().book_id();

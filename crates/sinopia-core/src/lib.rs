@@ -9,6 +9,7 @@ pub mod controls;
 pub mod dictionary;
 mod epub;
 mod frame;
+mod hyphenation;
 #[cfg(feature = "sync")]
 pub use epub::xpointer;
 #[cfg(feature = "sync")]
