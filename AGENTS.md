@@ -8,6 +8,12 @@ at a time. All specialists, including Hardware, use builds, host fixtures
 and virtual devices. Keep private images and logs outside Git. A request
 to build or test firmware does not authorize a device write.
 
+For authorized app-only updates on the owner's known X4 Pro, reuse the
+verified CrossPoint backups and skip the full recovery rehearsal. Follow
+the [routine update checks](platforms/esp32/README.md#routine-x4-pro-updates).
+Stop on a mismatch. Revisit recovery before changing devices, flash layout
+or restore procedure, or if the backup baseline is in doubt.
+
 Use the [roadmap](docs/roadmap.md) for milestones and the
 [architecture guide](docs/architecture.md) for platform constraints.
 The assignments below apply to parallel development rounds.

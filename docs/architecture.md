@@ -1541,7 +1541,9 @@ implementations.
    describe multiple controllers. [Rustmix X4](https://github.com/aimindseye/rustmix-x4-firmware)
    targets the C3. Do not assume its pins or partition layout apply to the Pro.
    Only the main session handles the physical reader, one operation at
-   a time. Before any write, check bootloader access, security state,
+   a time. For [routine app-only updates](../platforms/esp32/README.md#routine-x4-pro-updates),
+   reuse the verified recovery baseline with explicit write permission.
+   When establishing a baseline, check bootloader access, security state,
    [matching backups](../platforms/esp32/README.md#crosspoint-recovery-check),
    the separate SD backup and explicit permission. Rehearse recovery on
    equivalent spare hardware when available. If only a virtual rehearsal

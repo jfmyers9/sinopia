@@ -118,9 +118,9 @@ the offline slot replacement and recovery rehearsal.
 ## Before the trial
 
 The main session alone handles USB, backups and installation after
-explicit approval. Check the current app, settings backup and CrossPoint
-recovery files against the intended slot. Rehearse the replacement and
-recovery offline for the exact candidate. Protect existing SD data
+explicit approval. For a routine app-only update on the same reader,
+follow the [update checks](../platforms/esp32/README.md#routine-x4-pro-updates)
+and reuse the verified CrossPoint recovery baseline. Protect existing SD data
 separately. A flash backup excludes the card. Leave partitioning, settings
 and other firmware's files alone. Use a test book with a known passage.
 

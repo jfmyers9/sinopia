@@ -251,6 +251,24 @@ than 4 KiB free on either boot. This measures an orderly restart on
 emulated flash. Physical SD, power loss during a write, drivers and
 networking remain outside the measurement.
 
+### Routine X4 Pro updates
+
+For an authorized app-only update on the same reader, keep the original
+CrossPoint backups and reuse the verified recovery baseline. Skip the
+full offline replacement and restore rehearsal.
+
+1. Match the USB identity and installed app to the last verified install.
+   Check the candidate image, its size and the active slot. Confirm the
+   bootloader, partition table and OTA selector still match the baseline.
+2. Back up settings privately and verify the copy. Write only the app
+   in the active slot. Verify the resulting slot and unchanged settings
+   and boot metadata. Check startup and close the serial port after use.
+
+Stop on unexpected differences. Recheck recovery before switching devices,
+changing boot metadata, flash layout or the restore procedure, exceeding
+the previously verified restore footprint, or replacing uncertain backups.
+The flash backups exclude the microSD card.
+
 ### CrossPoint recovery check
 
 Before rehearsing a daily, fast or connected build, check the uncompressed
