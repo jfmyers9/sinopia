@@ -773,3 +773,75 @@ fn disconnected_primary_during_descent_keeps_snapshot_and_detects_return() {
     rescan(&mut shelf);
     assert_eq!(books(&shelf).len(), 1);
 }
+
+#[test]
+fn bounded_views_preserve_the_selected_file_but_share_publication_state() {
+    use sinopia_storage::library::{
+        marks::Marks,
+        views::{Filter, Limits, Order, Scan},
+    };
+    let temp = TempDir::new();
+    let state = temp.0.join("state");
+    fs::create_dir(&state).unwrap();
+    let a = temp.0.join("a.epub");
+    let b = temp.0.join("B.epub");
+    let damaged = temp.0.join("bad.epub");
+    fs::write(&a, SAMPLE).unwrap();
+    fs::write(&b, SAMPLE).unwrap();
+    fs::write(&damaged, b"broken").unwrap();
+    let shelf = EpubShelf::<1>::open_recent(&temp.0, &state).unwrap();
+    let origin = shelf.origin();
+    let bytes = a.as_os_str().len() + b.as_os_str().len() + damaged.as_os_str().len();
+    for (files, path_bytes) in [(2, bytes), (3, bytes - 1)] {
+        assert_eq!(
+            origin
+                .names(Limits { files, path_bytes })
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::FileTooLarge
+        );
+    }
+    let mut names = origin
+        .names(Limits {
+            files: 3,
+            path_bytes: bytes,
+        })
+        .unwrap();
+    Order::Ascending.sort(&mut names);
+    assert_eq!(names[0].as_ref(), a);
+    assert_eq!(names[1].as_ref(), b);
+    let mut sorted = origin.open(Some(names.clone()), Some(&b)).unwrap();
+    assert_eq!(sorted.page_number(), 2);
+    let id = sorted.selected().unwrap().id.unwrap();
+    assert!(sorted.turn_page(Input::Previous).unwrap());
+    assert!(!sorted.turn_page(Input::Previous).unwrap());
+    assert_eq!(sorted.selected().unwrap().locations[0], a);
+    let progress = FileProgressStore::new(&state);
+    let mut cancelled = Scan::new(names.clone(), Filter::Continue).unwrap();
+    assert!(!cancelled.advance(1, &state, &progress, Some(id)).unwrap());
+    assert_eq!(cancelled.remaining(), 2);
+    assert!(cancelled.finish().is_none());
+    assert!(!state.join("recent.ids").exists());
+    let mut scan = Scan::new(names, Filter::Continue).unwrap();
+    assert!(scan.advance(3, &state, &progress, Some(id)).unwrap());
+    let mut collection = scan.finish().unwrap();
+    let mut paths = collection.paths().unwrap();
+    assert_eq!(paths.len(), 2);
+    Order::Descending.sort(&mut paths);
+    let view = origin.open(Some(paths), Some(&a)).unwrap();
+    assert_eq!(view.page_number(), 2);
+    assert_eq!(view.selected().unwrap().locations[0], a);
+    view.remember(id).unwrap();
+    assert_eq!(
+        fs::read_to_string(state.join("recent.ids")).unwrap(),
+        id.to_string()
+    );
+    assert!(collection.prune(
+        id,
+        Marks {
+            finished: true,
+            favourite: false
+        }
+    ));
+    assert!(collection.paths().unwrap().is_empty());
+}
