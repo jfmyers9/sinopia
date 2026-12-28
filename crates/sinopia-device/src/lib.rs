@@ -10,6 +10,7 @@ mod menu;
 pub mod overview;
 pub mod shelf;
 pub mod typography;
+pub mod validate;
 pub mod x4_cover;
 
 use history::Tracker;
@@ -189,6 +190,14 @@ impl Tools {
         } else {
             Items::Links
         })
+    }
+
+    pub fn open_connected(&mut self, can_return: bool) -> Change {
+        self.menu(Items::Connected(can_return))
+    }
+
+    pub fn take_orbit_request(&mut self) -> bool {
+        self.take_request(Panel::RequestOrbit)
     }
 
     fn menu(&mut self, items: Items) -> Change {

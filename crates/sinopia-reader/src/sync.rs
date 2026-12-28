@@ -459,3 +459,20 @@ mod tests {
         );
     }
 }
+
+/// A canonical, lower-case Tailscale HTTPS machine name without port or scheme.
+pub fn tailnet_host(name: &str) -> bool {
+    name.strip_suffix(".ts.net")
+        .and_then(|prefix| prefix.split_once('.'))
+        .is_some_and(|(machine, tailnet)| dns_label(machine) && dns_label(tailnet))
+}
+
+fn dns_label(label: &str) -> bool {
+    (1..=63).contains(&label.len())
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && !label.starts_with("xn--")
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}

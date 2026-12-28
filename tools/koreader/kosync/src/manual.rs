@@ -23,6 +23,17 @@ pub enum Confirmation {
     SetBookOrbitNow(u64),
 }
 
+impl Confirmation {
+    /// The device supplies the wall clock only for an explicit set-now action.
+    pub fn bookorbit_now(now: std::time::SystemTime) -> Option<Self> {
+        now.duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|duration| duration.as_secs())
+            .filter(|time| (1_704_067_200..4_102_444_800).contains(time))
+            .map(Self::SetBookOrbitNow)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Unchanged,

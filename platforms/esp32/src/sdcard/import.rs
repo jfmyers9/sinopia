@@ -13,7 +13,7 @@ pub use index::Acquisition;
 mod tests;
 #[cfg(feature = "catalog")]
 pub use download::Download;
-mod validate;
+use sinopia_device::validate;
 
 use alloc::format;
 use std::{

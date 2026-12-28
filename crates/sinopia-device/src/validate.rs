@@ -1,11 +1,10 @@
 //! Validate with the same device fonts and streaming layout as desktop
 //! device staging. A damaged later chapter must not become a shelf entry.
-use super::super::{DEFAULT_SIZE, FONT, Probe};
-use alloc::rc::Rc;
 use core::cell::Cell;
 use sinopia_core::{BookId, EpubError, Input, Publication, ReadAt, TextReader, TextStyle, View};
-use sinopia_reader::Limits;
+use sinopia_core::{EpubLimits, Frame, PixelFormat};
 use sinopia_storage::ReadSeekReader;
+use std::rc::Rc;
 use std::{
     fs::File,
     io::{self, ErrorKind},
@@ -13,6 +12,33 @@ use std::{
 
 const READ_BUDGET: usize = 128 << 20;
 const PAGE_LIMIT: usize = 16_384;
+
+// Account for seeks and tiny ZIP reads as well as payload bytes. Keep the
+// exhausted state sticky, since optional navigation may ignore a read error.
+pub struct Probe<'a> {
+    pub file: ReadSeekReader<&'a File>,
+    pub remaining: &'a Cell<Option<usize>>,
+}
+
+impl ReadAt for Probe<'_> {
+    type Error = io::Error;
+
+    fn size(&self) -> io::Result<u64> {
+        self.file.size()
+    }
+
+    fn read_exact_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        let left = self
+            .remaining
+            .get()
+            .and_then(|n| n.checked_sub(buf.len().max(512)));
+        self.remaining.set(left);
+        if left.is_none() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.file.read_exact_at(offset, buf)
+    }
+}
 
 struct Source<'a> {
     probe: Probe<'a>,
@@ -46,7 +72,7 @@ impl ReadAt for Source<'_> {
     }
 }
 
-pub(super) fn book(file: &File, check: &dyn Fn() -> io::Result<()>) -> io::Result<BookId> {
+pub fn book(file: &File, check: &dyn Fn() -> io::Result<()>) -> io::Result<BookId> {
     let remaining = Cell::new(Some(READ_BUDGET));
     let failed = Cell::new(None);
     let source = Source {
@@ -61,19 +87,15 @@ pub(super) fn book(file: &File, check: &dyn Fn() -> io::Result<()>) -> io::Resul
     };
     let invalid = |_: EpubError| io::Error::from(ErrorKind::InvalidData);
     let validate = || {
-        let limits = Limits::embedded();
-        let book = Rc::new(Publication::with_limits(source, limits.epub).map_err(invalid)?);
-        let mut frame = limits.frame(480, 800).map_err(io::Error::other)?;
+        let book =
+            Rc::new(Publication::with_limits(source, EpubLimits::embedded()).map_err(invalid)?);
+        let mut frame =
+            Frame::with_format(480, 800, PixelFormat::Mono1, 48000).map_err(io::Error::other)?;
         let mut first = |font: &'static [u8]| {
             check()?;
-            let reader = TextReader::from_publication(
-                book.clone(),
-                0,
-                font,
-                &frame,
-                TextStyle::new(DEFAULT_SIZE),
-            )
-            .map_err(invalid)?;
+            let reader =
+                TextReader::from_publication(book.clone(), 0, font, &frame, TextStyle::new(24))
+                    .map_err(invalid)?;
             check()?;
             reader.render(&mut frame);
             if reader.page_text().trim().is_empty() || frame.pixels().iter().all(|&b| b == 255) {
@@ -82,7 +104,7 @@ pub(super) fn book(file: &File, check: &dyn Fn() -> io::Result<()>) -> io::Resul
             Ok(reader)
         };
         drop(first(sinopia_fonts::SANS)?);
-        let mut reader = first(FONT)?;
+        let mut reader = first(sinopia_fonts::SERIF)?;
         drop(frame);
         for _ in 0..PAGE_LIMIT {
             check()?;

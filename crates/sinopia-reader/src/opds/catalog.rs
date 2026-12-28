@@ -8,6 +8,10 @@ use alloc::{string::String, vec::Vec};
 use xml::{Attributes, Event};
 
 mod path;
+/// Recheck a catalog request target immediately before adding credentials.
+pub fn valid_path(path: &str) -> bool {
+    path::valid(path)
+}
 mod xml;
 
 pub const MAX_FEED_BYTES: usize = 64 * 1024;
