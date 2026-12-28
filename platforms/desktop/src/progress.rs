@@ -5,6 +5,7 @@ pub(crate) fn draw_figures(reader: &sinopia_core::TextReader<'_>, frame: &mut Fr
 }
 #[cfg(target_os = "macos")]
 mod accessibility;
+mod dictionary;
 mod figures;
 mod illustration;
 mod journal;
@@ -1015,6 +1016,17 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             };
             command
         } else if self.overlay.is_open() {
+            if let Gesture::Tap(x, y) = gesture {
+                let hit = self
+                    .lookup
+                    .layout
+                    .get_mut()
+                    .as_ref()
+                    .and_then(|l| l.hit(frame, x, y));
+                if let Some(hit) = hit {
+                    return self.dictionary_hit(hit, frame);
+                }
+            }
             let Some(command) = self
                 .overlay
                 .touch_command(self.screen.reader(), frame, gesture)
@@ -1121,6 +1133,16 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
                 TocAction::Closed => self.close_list(),
                 TocAction::Jump(index) => self.choose_destination(index),
             };
+        }
+        if self.overlay.is_open()
+            && matches!(
+                command,
+                Command::Up | Command::Down | Command::Left | Command::Right
+            )
+            && let Some(page) = self.lookup.layout.get_mut().as_ref().and_then(|l| l.page)
+        {
+            let change = self.overlay.turn_definition(page, command);
+            return self.overlay_changed(change);
         }
         if self.overlay.is_open()
             && command == Command::Select
@@ -1235,6 +1257,9 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
     }
 
     fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+        if self.overlay.is_open() && self.recovery.prompt.is_none() {
+            return self.paint_dictionary(pixels, width, paper, ink);
+        }
         if let Some(summary) = &self.summary
             && self.recovery.prompt.is_none()
         {

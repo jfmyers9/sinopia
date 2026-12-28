@@ -25,7 +25,12 @@ SINOPIA_DICTIONARIES="target/tide-words/dictionary.ifo:target/tide-words/diction
 On Desktop, drag over **Harbour** and press **D** to open its definition
 directly. On Mac you can also click **Look Up** in the selection footer.
 For a range, lookup uses the word at the moving end. Press **Esc** to
-close the dictionary and keep the selection.
+close the dictionary and keep the selection. In a desktop window at least
+660 × 460 logical pixels, the word picker floats above or below the text.
+Click **Look up** to see the word in context. Choose a filename in the
+sidebar to look up that word again, or **Automatic** to search in order.
+The label above the word identifies the source that supplied the entry.
+Use **Previous** and **Next** for longer entries.
 
 Without a selection, press **D**, move to **Harbour**, then press **Enter**.
 Press **Enter** again to return to that word. Press **D** to cycle from
@@ -67,7 +72,7 @@ leave files behind. Inspect all three filenames before removing a partial
 copy or use another empty slot. Keep a backup before replacing a set.
 The installer assumes one writer and a trusted local destination.
 
-On a device, open **Tools → Dictionary**. A single installed set opens directly.
+With button controls, open **Tools → Dictionary**. A single installed set opens directly.
 With several, choose by slot number using Up, Down and Select. On
 Waveshare, Middle acts as Select and holding Middle acts as Back.
 Select a word, use the arrows to page through longer definitions and
@@ -78,8 +83,16 @@ On X4 Pro, hold a word and tap **Define** or open **More → Dictionary**.
 Choose a dictionary if asked. Tap **Change word**, move with **Previous word**
 or **Next word**, then tap **Look up**. Open **Full entry** to read a longer
 definition. With several dictionaries installed, tap the numbered source
-to switch without losing the word. Choose **Highlight** to adjust and save
+in the summary or full entry to switch without losing the word. Choose **Highlight** to adjust and save
 a selection or **Back to book** to return to the same passage.
+
+On [Paperwhite](../platforms/kindle/device/PW5.md), hold a word and choose
+a source if asked. The sheet opens above or below the word. Tap a numbered
+tab to compare entries, including after a miss or a damaged index. Swipe
+left or up to read more, right or down to go back. **Full entry** uses the
+whole screen. **Summary** returns to the start. **Change word** lets you
+step through visible words or tap one in the passage. **Highlight** starts
+with the current word selected. Only **Save** records the highlight.
 
 ## Desktop configuration
 

@@ -152,6 +152,7 @@ impl Worker {
 // is retained, and a cancelled worker can never publish a definition.
 #[derive(Default)]
 pub(super) struct Lookup {
+    pub(super) layout: std::cell::RefCell<Option<dictionary::Layout>>,
     requested: Option<Range<usize>>,
     worker: Option<Worker>,
 }
@@ -169,6 +170,7 @@ impl Lookup {
     }
 
     pub(super) fn cancel(&mut self) {
+        self.layout.take();
         self.requested = None;
         if let Some(worker) = &self.worker {
             worker.cancel.store(true, Ordering::Relaxed);

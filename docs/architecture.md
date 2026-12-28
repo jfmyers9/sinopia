@@ -1079,6 +1079,16 @@ per-word index or scan the entire chapter. The Web adapter supplies the
 same coordinates through WASM. Physical touch controllers, calibration
 and board interrupts remain separate host work.
 
+The [dictionary view](../crates/sinopia-core/src/dictionary/view.rs)
+borrows the word and its context from that page. Hosts supply the line
+measurement and visible row count. A draw walks the existing definition
+from its start through one line past the visible rows, at most 8 KiB of
+entry text. It retains a line offset and no line table. Paging incurs no
+file reads. The desktop source list and Paperwhite tabs reuse the selected
+range when restarting lookup. Paperwhite and X4 Pro share the slot snapshot,
+index lifetime and validated word selection for a highlight draft. Passing
+that draft to the editor keeps the reading clock paused until dismissal.
+
 ## Interactive device simulation
 
 The desktop [simulator example](simulator.md) uses the existing test
