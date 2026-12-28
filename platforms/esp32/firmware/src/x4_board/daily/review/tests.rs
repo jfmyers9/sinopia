@@ -27,6 +27,10 @@ fn path() -> &'static Path {
     ))
 }
 
+fn card_root() -> &'static Path {
+    path().parent().unwrap()
+}
+
 const ROUTES: &[bool] = &[
     false,
     #[cfg(feature = "x4-tailnet")]
@@ -87,7 +91,7 @@ fn restore_on_route(tailnet: bool) {
         let form = account(orbit, if orbit { "fixture" } else { "standard" }, tailnet);
         let mut worker = Worker::default();
         worker
-            .begin_at(Check::Progress, form, path(), book(), LOCAL)
+            .begin_at(card_root(), Check::Progress, form, path(), book(), LOCAL)
             .unwrap();
         assert_eq!(wait(&mut worker), Outcome::Ahead);
         assert!(worker.take_form().is_none());
@@ -218,7 +222,14 @@ fn first_upload_is_explicit_service_specific_and_verified_once() {
         for lost in [false, true] {
             let (mut worker, script) = scripted("{}".into());
             worker
-                .begin_at(Check::Progress, form(orbit), path(), book(), LOCAL)
+                .begin_at(
+                    card_root(),
+                    Check::Progress,
+                    form(orbit),
+                    path(),
+                    book(),
+                    LOCAL,
+                )
                 .unwrap();
             assert_eq!(wait(&mut worker), Outcome::Missing);
             assert_eq!(worker.upload(), Some(action));
@@ -252,7 +263,14 @@ fn refuse_invalid_direction_stale_anchor_replaced_file_and_remote_change() {
     };
     for (action, current) in [(Transfer::Publish, LOCAL), (Transfer::SetNow, next)] {
         worker
-            .begin_at(Check::Progress, form(true), path(), original, LOCAL)
+            .begin_at(
+                card_root(),
+                Check::Progress,
+                form(true),
+                path(),
+                original,
+                LOCAL,
+            )
             .unwrap();
         assert_eq!(wait(&mut worker), Outcome::Ahead);
         assert_eq!(
@@ -267,7 +285,14 @@ fn refuse_invalid_direction_stale_anchor_replaced_file_and_remote_change() {
     let temp = root.join("book.epub");
     fs::write(&temp, BOOK).unwrap();
     worker
-        .begin_at(Check::Progress, form(true), &temp, original, LOCAL)
+        .begin_at(
+            card_root(),
+            Check::Progress,
+            form(true),
+            &temp,
+            original,
+            LOCAL,
+        )
         .unwrap();
     assert_eq!(wait(&mut worker), Outcome::Ahead);
     let mut replacement = BOOK.to_vec();
@@ -282,7 +307,14 @@ fn refuse_invalid_direction_stale_anchor_replaced_file_and_remote_change() {
     assert_eq!(script.lock().unwrap().methods, ["GET"; 3]);
 
     worker
-        .begin_at(Check::Progress, form(true), path(), original, LOCAL)
+        .begin_at(
+            card_root(),
+            Check::Progress,
+            form(true),
+            path(),
+            original,
+            LOCAL,
+        )
         .unwrap();
     assert_eq!(wait(&mut worker), Outcome::Ahead);
     script.lock().unwrap().record = record(FIRST);
@@ -302,7 +334,14 @@ fn no_offer_after_cancel_same_unmapped_or_legacy_review() {
     assert_eq!(wait(&mut worker), Outcome::Ahead);
     assert_eq!(worker.upload(), None);
     worker
-        .begin_at(Check::Progress, form(false), path(), book(), LOCAL)
+        .begin_at(
+            card_root(),
+            Check::Progress,
+            form(false),
+            path(),
+            book(),
+            LOCAL,
+        )
         .unwrap();
     assert_eq!(wait(&mut worker), Outcome::Ahead);
     worker.cancel();
@@ -313,7 +352,14 @@ fn no_offer_after_cancel_same_unmapped_or_legacy_review() {
     for (pointer, expected) in [(FIRST, Outcome::Same), ("unknown", Outcome::Unmapped)] {
         script.lock().unwrap().record = record(pointer);
         worker
-            .begin_at(Check::Progress, form(false), path(), book(), LOCAL)
+            .begin_at(
+                card_root(),
+                Check::Progress,
+                form(false),
+                path(),
+                book(),
+                LOCAL,
+            )
             .unwrap();
         assert_eq!(wait(&mut worker), expected);
         assert_eq!(worker.upload(), None);
@@ -346,7 +392,14 @@ fn mapping_failures_cannot_replace_either_position() {
             let (mut worker, script) = scripted(record.clone());
             for _ in 0..3 {
                 worker
-                    .begin_at(Check::Progress, form(orbit), path(), book(), position)
+                    .begin_at(
+                        card_root(),
+                        Check::Progress,
+                        form(orbit),
+                        path(),
+                        book(),
+                        position,
+                    )
                     .unwrap();
                 assert_eq!(wait(&mut worker), expected);
                 assert!(worker.passages().is_none() && worker.upload().is_none());
@@ -480,7 +533,14 @@ fn behind_can_restore_but_a_missing_record_cannot() {
         byte_offset: 0,
     };
     worker
-        .begin_at(Check::Progress, form(false), path(), book(), local)
+        .begin_at(
+            card_root(),
+            Check::Progress,
+            form(false),
+            path(),
+            book(),
+            local,
+        )
         .unwrap();
     assert_eq!(wait(&mut worker), Outcome::Behind);
     assert_eq!(worker.upload(), Some(Transfer::Publish));
@@ -491,7 +551,14 @@ fn behind_can_restore_but_a_missing_record_cannot() {
 
     script.lock().unwrap().record = "{}".into();
     worker
-        .begin_at(Check::Progress, form(false), path(), book(), local)
+        .begin_at(
+            card_root(),
+            Check::Progress,
+            form(false),
+            path(),
+            book(),
+            local,
+        )
         .unwrap();
     assert_eq!(wait(&mut worker), Outcome::Missing);
     assert_eq!(
@@ -515,8 +582,14 @@ fn publish_on_route(tailnet: bool) {
         let form = account(orbit, if orbit { "publish" } else { "send" }, tailnet);
         worker
             .spawn(move |channel| {
-                let result =
-                    channel.review(form, path().to_owned(), book(), LOCAL, [2, 4, 6, 8, 10, 12]);
+                let result = channel.review(
+                    form,
+                    card_root(),
+                    path().to_owned(),
+                    book(),
+                    LOCAL,
+                    [2, 4, 6, 8, 10, 12],
+                );
                 network::assert_released(1, tailnet);
                 result
             })
@@ -582,7 +655,14 @@ fn first_bookorbit_web_echo_reports_in_sync_without_claiming_a_device_receipt() 
     let (mut worker, script) = scripted("{}".into());
     script.lock().unwrap().web_echo = true;
     worker
-        .begin_at(Check::Progress, form(true), path(), book(), LOCAL)
+        .begin_at(
+            card_root(),
+            Check::Progress,
+            form(true),
+            path(),
+            book(),
+            LOCAL,
+        )
         .unwrap();
     assert_eq!(wait(&mut worker), Outcome::Missing);
     worker

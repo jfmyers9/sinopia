@@ -67,13 +67,15 @@ fn progress(sent: &[u8], host: &str) -> String {
         assert!(body.contains(r#""deviceModel":"Sinopia X4 Pro""#));
         assert!(body.contains(r#""totalPages":1000"#));
         assert!(!body.contains("progress"));
-        let mut times = body
+        assert!(STATE.with_borrow(|phase| matches!(phase, Phase::Checked)));
+        let times = body
             .split(r#""startTime":"#)
             .skip(1)
             .map(|v| v.split(',').next().unwrap().parse::<u32>().unwrap());
-        let stamp = times.next().unwrap();
-        assert!(times.next().is_none());
-        return response(&format!(r#"{{"results":[{{"hash":"{doc}","accepted":1,"duplicates":0,"watermark":{stamp}}}],"unmatched":[]}}"#)).replacen("200 OK","201 Created",1);
+        let count = times.clone().count();
+        assert!((1..=128).contains(&count));
+        let stamp = times.max().unwrap();
+        return response(&format!(r#"{{"results":[{{"hash":"{doc}","accepted":{count},"duplicates":0,"watermark":{stamp}}}],"unmatched":[]}}"#)).replacen("200 OK","201 Created",1);
     }
     STATE.with_borrow_mut(|phase| {
         let prior = std::mem::replace(phase, Phase::Done);

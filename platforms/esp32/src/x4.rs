@@ -7,7 +7,6 @@ pub mod input;
 pub mod light;
 pub mod menu;
 mod profile;
-#[cfg(feature = "catalog")]
 pub mod time_log;
 
 /// Share the bundled reader font with device overlays.

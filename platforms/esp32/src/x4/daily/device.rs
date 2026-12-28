@@ -216,7 +216,7 @@ impl Panel {
 }
 
 const ROUTE: &str = "Sinopia/x4route.txt";
-pub(super) fn enabled(root: &Path, device: [u8; 6]) -> io::Result<bool> {
+fn enabled(root: &Path, device: [u8; 6]) -> io::Result<bool> {
     let path = root.join(ROUTE);
     // Only the current, complete file can enable private networking. An
     // interrupted toggle must never resurrect the previous "on" backup.

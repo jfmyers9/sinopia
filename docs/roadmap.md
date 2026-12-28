@@ -174,8 +174,8 @@ server percentages. Verify the exact passage before offering a choice
 and confirm before replacing either save. A failed connection must leave
 the local book and save usable.
 
-**BookOrbit reading time.** Connected X4 builds support [opt-in page times
-and manual upload](../platforms/esp32/x4-networking.md#send-reading-time-to-bookorbit).
+**BookOrbit reading time.** The X4 Pro records time by default. Manual
+BookOrbit sync [includes pending time for the open book](../platforms/esp32/x4-networking.md#send-reading-time-to-bookorbit).
 A local fixture covers exact first-save agreement, both network routes,
 a lost receipt, restart and duplicate acknowledgment. Hardware and live
 server trials remain open. Earlier book totals stay local.

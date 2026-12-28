@@ -41,99 +41,70 @@ impl Channel<'_> {
         form: &'a Form,
         device_id: &str,
         publish: bool,
-        operation: Option<&'a mut dyn Sender>,
+        operation: &'a mut dyn Sender,
+        stats: bool,
     ) -> Result<Client<Http<'a>>, Outcome> {
         let (_, _, _, user, key) = form.fields();
         let mut sender = Http::new(self, form, publish);
-        sender.operation = operation;
+        sender.operation = Some(operation);
+        sender.stats = stats;
         let service = sender.service;
         Client::loopback(sender, 1, service, user, key, "Sinopia X4 Pro", device_id)
             .map_err(|error| self.failure(error))
     }
 
-    pub(super) fn upload_time(
+    fn upload_time(
         &self,
-        form: &Form,
+        client: &mut Client<Http<'_>>,
+        document: &sinopia_kosync::Document,
         root: &Path,
-        path: &Path,
         book: BookId,
-        device: [u8; 6],
-    ) -> Result<Outcome, Outcome> {
-        use sinopia_core::{EpubLimits, Publication, xpointer};
+    ) -> Result<(), Error> {
         use sinopia_esp32::x4::time_log::Batch;
-        use sinopia_kosync::{Document, MAX_PAGE_EVENTS, PageEvent};
+        use sinopia_kosync::{MAX_PAGE_EVENTS, PageEvent};
 
-        let Some(batch) =
-            Batch::load(root, book, MAX_PAGE_EVENTS).map_err(|_| Outcome::TimeStorage)?
-        else {
-            return Ok(Outcome::TimeEmpty);
-        };
-        let cancel = || self.cancelled();
-        let document = {
-            let file = File::open(path).map_err(|_| Outcome::NoBook)?;
-            let source = FileSource(RefCell::new(file));
-            let publication = Publication::with_limits(
-                xpointer::bounded(&source, &cancel),
-                EpubLimits::embedded(),
-            )
-            .map_err(|_| Outcome::NoBook)?;
-            if publication.book_id() != book {
-                return Err(Outcome::Changed);
+        // Bound one check even with years of offline reading. Each request
+        // shares the original deadline and needs its own complete receipt.
+        for _ in 0..4 {
+            if self.cancelled() {
+                break;
             }
-            drop(publication);
-            Document::fingerprint_at(&source, cancel).map_err(|_| Outcome::NoBook)?
-        };
-        let mut events = Vec::new();
-        events
-            .try_reserve_exact(batch.events().len())
-            .map_err(|_| Outcome::Busy)?;
-        for e in batch.events() {
-            events.push(PageEvent {
+            let Some(batch) =
+                Batch::load(root, book, MAX_PAGE_EVENTS).map_err(|_| Error::InvalidLocal)?
+            else {
+                break;
+            };
+            let mut events = Vec::new();
+            events
+                .try_reserve_exact(batch.events().len())
+                .map_err(|_| Error::TooLarge)?;
+            events.extend(batch.events().iter().map(|e| PageEvent {
                 start_time: e.start,
                 duration_seconds: e.seconds,
                 page: e.permille,
                 total_pages: 1000,
-            });
+            }));
+            if self.cancelled() {
+                break;
+            }
+            client.upload_page_stats(document, &events)?;
+            if self.cancelled() {
+                break;
+            }
+            let more = batch.more();
+            batch.acknowledge().map_err(|_| Error::InvalidLocal)?;
+            println!("X4 reading time acknowledged");
+            if !more {
+                break;
+            }
         }
-        if cancel() {
-            return Err(Outcome::TimePending);
-        }
-        let (_, _, _, user, key) = form.fields();
-        let mut http = Http::new(self, form, false);
-        http.stats = true;
-        let mut client = Client::loopback(
-            http,
-            1,
-            sinopia_kosync::Service::BookOrbit,
-            user,
-            key,
-            "Sinopia X4 Pro",
-            &label(device),
-        )
-        .map_err(|_| Outcome::Credentials)?;
-        client
-            .upload_page_stats(&document, &events)
-            .map_err(|err| match err {
-                Error::Credentials => Outcome::Credentials,
-                Error::WrongDocument => Outcome::TimeUnmatched,
-                Error::Http(404 | 405) => Outcome::TimeUnsupported,
-                _ => Outcome::TimePending,
-            })?;
-        if cancel() {
-            return Err(Outcome::TimePending);
-        }
-        let more = batch.more();
-        batch.acknowledge().map_err(|_| Outcome::TimeStorage)?;
-        Ok(if more {
-            Outcome::TimeMore
-        } else {
-            Outcome::TimeSent
-        })
+        Ok(())
     }
 
     pub(super) fn review(
         &self,
         form: Box<Form>,
+        root: &Path,
         path: PathBuf,
         book: BookId,
         position: ReadingPosition,
@@ -148,10 +119,43 @@ impl Channel<'_> {
         let inspect = || {
             let file = File::open(&path).map_err(|_| Outcome::NoBook)?;
             let source = FileSource(RefCell::new(file));
-            let mut client = self.client(&form, &device_id, false, None)?;
-            client
-                .manual_at_detailed(&source, anchor, || self.cancelled())
-                .map(|review| review.detach())
+            let cancel = || self.cancelled();
+            let budget = network::Budget::new(&cancel);
+            let (ssid, password, origin, _, _) = form.fields();
+            #[cfg(feature = "x4-tailnet")]
+            let approval = |link: &str| self.approval.publish(link);
+            #[cfg(not(feature = "x4-tailnet"))]
+            if form.uses_tailnet() {
+                return Err(Outcome::Unavailable);
+            }
+            let result = network::with_operation(
+                ssid,
+                password,
+                origin,
+                &budget,
+                #[cfg(feature = "x4-tailnet")]
+                form.uses_tailnet().then_some(&approval as &dyn Fn(&str)),
+                |operation| {
+                    let mut client =
+                        self.client(&form, &device_id, false, operation, form.bookorbit())?;
+                    let result = client
+                        .manual_at_with_history(&source, anchor, cancel, |client, document| {
+                            if self.upload_time(client, document, root, book).is_err() {
+                                println!("X4 reading time pending");
+                            }
+                        })
+                        .map(|review| review.detach());
+                    #[cfg(feature = "x4-tailnet")]
+                    if !operation.resolved.is_empty() {
+                        self.resolved
+                            .set(Some(std::mem::take(&mut operation.resolved)));
+                    }
+                    Ok(result)
+                },
+            );
+            self.stage.set(budget.stage.get());
+            result
+                .map_err(|error| self.failure(Error::Transport(error)))??
                 .map_err(|error| match error {
                     ReviewError::LocalUnmapped => Outcome::LocalUnmapped,
                     ReviewError::MissingPointer => Outcome::MissingPointer,
@@ -272,7 +276,7 @@ impl Offer {
             login,
             |operation| {
                 let mut client =
-                    channel.client(&self.form, &self.device_id, publish, Some(operation))?;
+                    channel.client(&self.form, &self.device_id, publish, operation, false)?;
                 // The daily overlay serializes local changes through the join.
                 // The first send follows all local and request preflight checks.
                 let result = self.pending.confirm(

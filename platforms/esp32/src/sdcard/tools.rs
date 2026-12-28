@@ -68,28 +68,19 @@ impl Session<'_> {
         position: ReadingPosition,
         cause: Cause,
     ) {
-        #[cfg(feature = "catalog")]
-        let before = self.tools.totals().active_ms;
-        self.tools.event(book, position, cause);
-        #[cfg(feature = "catalog")]
-        if let Some(card) = self.card.as_ref().filter(|c| c.mounted_shelf) {
+        let ms = self.tools.credited_event(book, position, cause);
+        if self.bottom_inset != 0
+            && let Some(card) = self.card.as_ref().filter(|c| c.mounted_shelf)
+        {
             use crate::x4::time_log;
             if cause == Cause::Open {
                 self.time_log = Default::default();
-                match time_log::preference(card.root, book) {
-                    Ok(pref) => self.time_log.on = pref.on,
-                    Err(_) => self.time_log.failed = true,
-                }
             }
-            if self.time_log.on {
-                let ms = if cause == Cause::Open {
-                    0
-                } else {
-                    self.tools.totals().active_ms.saturating_sub(before)
-                };
-                let page = self.reader().progress().book_permille;
-                self.time_log
-                    .record(card.root, book, time_log::utc(), page, ms);
+            let page = self.reader().progress().book_permille;
+            if let Some(event) = self.time_log.record(time_log::utc(), page, ms)
+                && time_log::append(card.root, book, event).is_err()
+            {
+                std::println!("X4 reading time write failed");
             }
         }
     }

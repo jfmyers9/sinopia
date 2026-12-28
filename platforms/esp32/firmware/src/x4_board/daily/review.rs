@@ -138,29 +138,6 @@ impl Worker {
 }
 
 impl Reviewer for Worker {
-    fn supports_reading_time(&self) -> bool {
-        true
-    }
-
-    fn send_time(
-        &mut self,
-        form: Box<Form>,
-        root: &Path,
-        path: &Path,
-        book: BookId,
-    ) -> Result<(), Outcome> {
-        if !form.reading_time_upload() {
-            return Err(Outcome::Unavailable);
-        }
-        let device = self.profile_device().ok_or(Outcome::Identity)?;
-        let root = root.to_owned();
-        let path = path.to_owned();
-        self.spawn(move |channel| {
-            let result = channel.upload_time(&form, &root, &path, book, device);
-            Report::Confirmed(result.unwrap_or_else(|e| e))
-        })
-    }
-
     fn start_catalog(
         &mut self,
         form: Box<Form>,
@@ -269,6 +246,7 @@ impl Reviewer for Worker {
 
     fn begin_at(
         &mut self,
+        root: &Path,
         check: Check,
         form: Box<Form>,
         path: &Path,
@@ -281,7 +259,8 @@ impl Reviewer for Worker {
         self.ready()?;
         let device = self.profile_device().ok_or(Outcome::Identity)?;
         let path = path.to_owned();
-        self.spawn(move |channel| channel.review(form, path, book, position, device))
+        let root = root.to_owned();
+        self.spawn(move |channel| channel.review(form, &root, path, book, position, device))
     }
 
     fn upload(&self) -> Option<Transfer> {
@@ -480,7 +459,7 @@ impl<'a> Http<'a> {
     }
 
     fn authorize(&mut self, request: &Request) -> Result<(), TransportError> {
-        if self.stats {
+        if self.stats && request.method == "POST" {
             return (self.service == sync::Service::BookOrbit
                 && sync::page_stats_request(request).is_some())
             .then_some(())

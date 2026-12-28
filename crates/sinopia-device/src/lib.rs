@@ -23,6 +23,7 @@ use sinopia_core::{
     touch::Gesture,
 };
 use sinopia_statistics::Totals;
+pub use sinopia_statistics::{PageInterval, PageTimer};
 use std::{path::Path, time::Instant};
 
 pub struct Tools {
@@ -59,6 +60,13 @@ impl Tools {
     /// Forward already acknowledged events including Open, Hidden, Shown,
     /// Turn, Reflow and Close. Never forward failed presentation attempts.
     pub fn event(&mut self, book: BookId, position: ReadingPosition, cause: Cause) {
+        self.credited_event(book, position, cause);
+    }
+
+    /// Return only new active milliseconds from this opening. Restoring a
+    /// previous checkpoint must never create a reading interval.
+    pub fn credited_event(&mut self, book: BookId, position: ReadingPosition, cause: Cause) -> u64 {
+        let before = self.tracker.activity().active_ms;
         if matches!(cause, Cause::Open | Cause::Close) && self.active() {
             self.dismiss();
         }
@@ -71,6 +79,7 @@ impl Tools {
             cause,
             elapsed: self.started.elapsed(),
         });
+        self.tracker.activity().active_ms.saturating_sub(before)
     }
 
     /// Opt in only on hosts with a trustworthy UTC date. Session time

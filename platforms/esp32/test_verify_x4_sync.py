@@ -1,7 +1,7 @@
 from io import BytesIO
 import unittest
 
-from verify_x4_sync import windows
+from verify_x4_sync import ACK, TLS, windows
 
 
 def job(n):
@@ -22,6 +22,21 @@ class SyncTrace(unittest.TestCase):
         self.assertEqual(len(report), 4)
         self.assertIn("tls=3 ms=250 internal=150000 low=12345", report[-1])
         self.assertNotIn("private", str(report))
+
+    def test_history_batches_in_review_only(self):
+        stop = b"X4 tailnet released"
+        post = b"\n".join(TLS[:-1] + [b"X4 tunnel response status=201", ACK]) + b"\n"
+
+        def history(n):
+            return job(1).replace(stop, post * n + stop)
+
+        for n in (1, 4):
+            report = list(windows(BytesIO(history(n) + job(3))))
+            self.assertIn(f"tls={1 + n} ", report[0])
+        for trace in (history(5) + job(3), job(1) + history(2),
+                      job(1).replace(stop, ACK + b"\n" + stop) + job(3)):
+            with self.assertRaises(ValueError):
+                list(windows(BytesIO(trace)))
 
     def test_reject_missing_or_extra_cycles_and_unmeasured_windows(self):
         pair = job(1) + job(3)

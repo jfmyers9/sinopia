@@ -178,6 +178,33 @@ fn month(date: u32) -> (u32, usize, usize, u32) {
 
 pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+/// Read the dated totals that survive on a card, even on an old backup.
+/// Each of 64 slots can have a backup from an earlier date. Ignore a
+/// backup of the same day when the newer record is valid.
+#[cfg(not(target_os = "espidf"))]
+pub fn saved_days(root: &Path) -> io::Result<Vec<(String, Day)>> {
+    let dir = root.join("days");
+    let mut days = Vec::new();
+    days.try_reserve_exact(2 * DAYS as usize)
+        .map_err(io::Error::other)?;
+    for slot in 0..DAYS {
+        let file = path(&dir, slot);
+        let mut seen = None;
+        for candidate in [file.clone(), file.with_extension("bak")] {
+            if let Some((date, day)) = fat::load(&candidate, Day::decode)?
+                && date % DAYS == slot
+                && seen != Some(date)
+            {
+                let (year, m, _, start) = month(date);
+                days.push((format!("{year}-{:02}-{:02}", m + 1, date - start + 1), day));
+                seen = Some(date);
+            }
+        }
+    }
+    days.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    Ok(days)
+}
+
 impl Period {
     pub fn summary(&self) -> PeriodStats {
         PeriodStats::from_days(self.days.iter().map(|d| (d.active_ms, d.turns)))
@@ -304,6 +331,14 @@ mod tests {
         assert_eq!(week.summary().average_reading_day_ms(), Some(1500));
         log.record(Some(feb + DAYS), Cause::Suspend, empty, turn);
         assert!(!load(&path(&log.dir, feb), feb).unwrap().read());
+        let recovered = saved_days(&dir).unwrap();
+        assert_eq!(recovered.len(), 2);
+        assert_eq!(recovered[0], ("2024-02-01".into(), month.days[0]));
+        assert_eq!(recovered[1].0, "2024-04-05");
+        log.record(Some(feb + DAYS), Cause::Close, empty, turn);
+        let recovered = saved_days(&dir).unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].1.active_ms, 3000);
         let latest = Day {
             active_ms: u64::MAX,
             turns: u64::MAX,

@@ -1,5 +1,5 @@
 //! Local reading sessions. Hosts supply monotonic timestamps and optional local
-//! dates. Only cumulative records cross the persistence boundary.
+//! dates. Hosts can also retain dated intervals for each displayed page.
 #![no_std]
 
 extern crate alloc;
@@ -14,6 +14,8 @@ mod overview_scan;
 #[cfg(feature = "filesystem")]
 pub use overview_scan::OverviewScan;
 
+mod intervals;
+pub use intervals::{PageInterval, PageTimer};
 mod accumulator;
 mod record;
 pub use accumulator::Accumulator;

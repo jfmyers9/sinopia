@@ -242,6 +242,19 @@ impl<S: Sender> Client<S> {
         anchor: Anchor,
         cancelled: impl Fn() -> bool,
     ) -> Result<Review<'_, S>, ReviewError> {
+        self.manual_at_with_history(source, anchor, cancelled, |_, _| {})
+    }
+
+    /// A manual BookOrbit check can send this book's dated intervals after
+    /// a validated GET, even if the remote passage cannot be mapped. The
+    /// history receipt and the position decision are independent.
+    pub fn manual_at_with_history(
+        &mut self,
+        source: &impl ReadAt,
+        anchor: Anchor,
+        cancelled: impl Fn() -> bool,
+        history: impl FnOnce(&mut Self, &Document),
+    ) -> Result<Review<'_, S>, ReviewError> {
         let cancelled = crate::compare::latch(cancelled);
         let (book, local, outgoing) =
             inspect(source, anchor, None, &cancelled).map_err(|error| match error {
@@ -249,6 +262,10 @@ impl<S: Sender> Client<S> {
                 other => ReviewError::Other(other),
             })?;
         let remote = get(self, &local.document, &cancelled).map_err(ReviewError::Other)?;
+        if self.identity.service == Service::BookOrbit {
+            history(self, &local.document);
+            check(&cancelled).map_err(ReviewError::Other)?;
+        }
         if remote.as_ref().is_some_and(|record| {
             record
                 .progress

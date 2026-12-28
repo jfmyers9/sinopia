@@ -2,9 +2,10 @@
 
 Use the same EPUB file on both sides. A renamed copy is fine. A repacked
 edition can have a different KOReader fingerprint even when the text
-matches. Progress sync leaves statistics and bookmarks local. The X4 Pro
-offers a separate [reading time upload](../platforms/esp32/x4-networking.md#send-reading-time-to-bookorbit)
-for BookOrbit.
+matches. X4 Pro firmware automatically includes [pending reading
+time](../platforms/esp32/x4-networking.md#send-reading-time-to-bookorbit)
+for the current book when you manually sync with BookOrbit. Standard
+KOSync only exchanges progress. Bookmarks stay local.
 
 | Where you read | How to start | How to finish |
 | --- | --- | --- |
@@ -13,7 +14,7 @@ for BookOrbit.
 | Desktop, manual | Press **K** while reading an EPUB or in the library and sign in to KOSync or BookOrbit | Review again and confirm a push to send your new position |
 | Desktop, automatic | [Enable automatic sync](#sync-in-the-desktop-app) and open an EPUB | Return to the library, open another book or quit normally |
 | Desktop, command line | [Launch one BookOrbit session](#read-on-desktop) | Close the window normally |
-| [X4 Pro experimental firmware](../platforms/esp32/x4-networking.md) | Page center → KOReader Sync → Check progress | [Choose the server or reader position](../platforms/esp32/x4-networking.md#choose-which-passage-to-keep) and confirm. Cancel leaves both saves intact. |
+| [X4 Pro experimental firmware](../platforms/esp32/x4-networking.md) | Hold Home or tap page center → Sync | [Choose the server or reader position](../platforms/esp32/x4-networking.md#choose-which-passage-to-keep) and confirm. Cancel leaves both saves intact. |
 | Web on the BookOrbit HTTPS origin | Reading settings → KOReader Sync → Sign in and compare | With automatic sync enabled, choose Finish reading and sync |
 
 **Supported locations need no map.** Sinopia translates KOReader text
