@@ -104,6 +104,13 @@ struct Receipt<'a> {
 }
 
 #[derive(Deserialize)]
+struct Unmatched<'a> {
+    results: [(); 0],
+    #[serde(borrow)]
+    unmatched: [&'a str; 1],
+}
+
+#[derive(Deserialize)]
 struct ResultRow<'a> {
     hash: &'a str,
     accepted: u32,
@@ -139,6 +146,14 @@ impl<S: Sender> Client<S> {
             .map_err(|_| Error::TooLarge)?;
         serde_json::to_writer(&mut bytes, &batch).map_err(|_| Error::InvalidLocal)?;
         let body = self.request(PATH, Some(bytes))?;
+        if let Ok(Unmatched {
+            results: [],
+            unmatched: [hash],
+        }) = serde_json::from_slice(&body)
+            && hash == document.digest()
+        {
+            return Err(Error::WrongDocument);
+        }
         let Receipt {
             results: [row],
             unmatched: [],

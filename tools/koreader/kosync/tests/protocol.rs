@@ -599,6 +599,13 @@ fn reading_time_is_bookorbit_only_and_requires_a_complete_receipt() {
         Err(Error::InvalidLocal)
     );
     assert!(fake.sent.is_empty());
+    fake.replies
+        .push_back(response(201, json!({"results":[],"unmatched":[DIGEST]})));
+    assert_eq!(
+        client(&mut fake).upload_page_stats(&doc, &[page]),
+        Err(Error::WrongDocument)
+    );
+    fake.sent.clear();
     for (code, hash, n, d, time, ok) in [
         (201, DIGEST, 1, 0, page.start_time, true),
         (200, DIGEST, 0, 1, page.start_time, true),
