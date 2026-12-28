@@ -223,7 +223,7 @@ impl Library {
             if let Some(orbit) = &self.tools.orbit
                 && orbit.active()
             {
-                return orbit.draw(frame);
+                return orbit.draw(frame, font);
             }
             return ui.draw(frame, font, &self.shelf, actions, statuses, message);
         }

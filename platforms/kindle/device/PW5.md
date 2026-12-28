@@ -114,11 +114,15 @@ reached the server. Check progress again before sending another update.
    that copy. **Forget accounts** removes Sinopia's saved copy and clears
    the active fields. Sinopia never imports KOReader logins.
 4. Tap **Back → Test sync login**. On the shelf, **Browse catalog** opens
-   the BookOrbit OPDS feed. Select an EPUB, then confirm the download.
+   the BookOrbit OPDS feed. Six rows show folders or EPUBs with title
+   jackets and authors. Swipe up or down for another page, or tap **Next**
+   or **Previous**. These actions stay offline. Tap a folder to fetch a
+   section. Swipe right or tap **Back** to reload its parent at the same
+   page. Select an EPUB, then confirm at the bottom of the preview.
    Sinopia checks it before adding it to the library. Files are limited to
    32 MiB and existing destination files are preserved.
 5. Open a book. Hold the lower right corner or choose **Tools → BookOrbit
-   → Check reading progress**. Review the two passages, choose which one to
+   → Check reading progress**. Compare the chapter numbers and excerpts, choose which passage to
    use and confirm. **Use BookOrbit position** changes this Kindle. Use
    **Return to passage** in Tools to undo the jump. **Set BookOrbit to this
    page** publishes the Kindle passage using the current time and checks

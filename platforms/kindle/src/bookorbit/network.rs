@@ -18,7 +18,7 @@ use std::{
 
 const PROXY: &str = "127.0.0.1:1056";
 const OFFLINE: &str = "Check Wi-Fi, Tailscale and the HTTPS name.";
-const LIMIT: u64 = 32 << 20;
+const LIMIT: u64 = catalog::DEVICE_EPUB_BYTES as u64;
 const UNVERIFIED: &str = "Update unverified. Check progress before trying again.";
 
 pub(super) enum Task {
@@ -217,7 +217,7 @@ fn exchange(
     let [server, user, key, opds, pass] = fields;
     let origin = origin(&server).ok_or("Use a full machine.tailnet.ts.net name.")?;
     let catalog = matches!(task, Task::Feed(_) | Task::Download(..));
-    if catalog && (opds.is_empty() || opds.contains(':') || pass.is_empty()) {
+    if catalog && !sinopia_reader::opds::valid_basic_credentials(&opds, &pass) {
         return Err("Enter your OPDS username and password.");
     }
     if !catalog && (user.is_empty() || key.is_empty()) {
@@ -553,6 +553,29 @@ mod tests {
             core::panic!()
         };
         assert_eq!(p.comparison(), Comparison::Behind);
+        let mut orbit = Orbit::new(
+            PathBuf::new(),
+            None,
+            Arc::new(|| core::panic!("no transfer")),
+        );
+        orbit.page = Page::Review(p);
+        let mut frame = Frame::new(1236, 1648, 1236 * 1648).unwrap();
+        orbit.draw(&mut frame, sinopia_fonts::SERIF).unwrap();
+        let tap = Event::Touch(Gesture::Tap(620, 1280));
+        assert_eq!(orbit.input(tap, &frame, Some(anchor)), Change::Redraw);
+        assert!(matches!(orbit.page, Page::Confirm(_, true)));
+        orbit.draw(&mut frame, sinopia_fonts::SERIF).unwrap();
+        assert_eq!(orbit.input(tap, &frame, Some(anchor)), Change::None);
+        assert!(orbit.job.is_none());
+        orbit.input(
+            Event::Command(sinopia_core::controls::Command::Back),
+            &frame,
+            Some(anchor),
+        );
+        let Page::Review(p) = orbit.page else {
+            core::panic!()
+        };
+        assert_eq!(p.reader_position(), anchor.position);
         let Reply::Restore(pos) = call(Task::Confirm(p, false), here(), 1).unwrap() else {
             core::panic!()
         };

@@ -14,12 +14,14 @@ use sinopia_core::{
     controls::{Change, Command},
     touch::{Direction, Gesture},
 };
-use sinopia_device::typography::SANS;
 use sinopia_kosync::{
     Comparison,
     manual::{Anchor, Pending},
 };
-use sinopia_reader::opds::catalog::Entry;
+use sinopia_reader::opds::{
+    browse::{Page as FeedPage, Trail},
+    catalog::{Entry, ROOT},
+};
 use std::{
     path::PathBuf,
     prelude::v1::*,
@@ -31,7 +33,7 @@ use std::{
 };
 
 pub(crate) const BUTTON: Rect = Rect(501, 34, 233, 88);
-const ROOT: &str = "/api/v1/opds";
+const ROWS: usize = 6;
 type Notify = Arc<dyn Fn() + Send + Sync>;
 
 enum Page {
@@ -67,6 +69,7 @@ pub(crate) struct Orbit {
     private: Option<PathBuf>,
     entries: Vec<Entry>,
     offset: usize,
+    history: Trail,
     job: Option<Job>,
     notify: Notify,
     pub downloaded: Option<PathBuf>,
@@ -87,6 +90,7 @@ impl Orbit {
             private,
             entries: vec![],
             offset: 0,
+            history: Trail::default(),
             job: None,
             notify,
             downloaded: None,
@@ -97,6 +101,8 @@ impl Orbit {
         !matches!(self.page, Page::Closed)
     }
     pub fn open(&mut self) {
+        self.entries = Vec::new();
+        self.history = Trail::default();
         self.page = Page::Home;
     }
     pub fn failed(&mut self, message: &'static str) {
@@ -107,7 +113,21 @@ impl Orbit {
             job.cancel.store(true, Ordering::Release);
         }
     }
+    fn feed_page(&self) -> FeedPage<ROWS> {
+        FeedPage::new(self.entries.len(), self.offset)
+    }
+    fn enter(&mut self, path: String, row: usize) {
+        if self.history.enter(&path, row).is_err() {
+            self.failed("Cannot open catalog section.");
+            return;
+        }
+        self.start(Task::Feed(path), None);
+    }
     fn start(&mut self, task: Task, anchor: Option<Anchor>) {
+        self.entries = Vec::new();
+        if !matches!(task, Task::Feed(_)) {
+            self.history = Trail::default();
+        }
         let (tx, rx) = mpsc::sync_channel(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let notify = self.notify.clone();
@@ -156,7 +176,7 @@ impl Orbit {
             Ok(Reply::Review(review)) => Page::Review(review),
             Ok(Reply::Feed(entries)) => {
                 self.entries = entries;
-                self.offset = 0;
+                self.offset = self.history.page::<ROWS>(self.entries.len()).start;
                 Page::Feed
             }
             Ok(Reply::Status(message)) | Err(message) => Page::Status(message),
@@ -203,6 +223,10 @@ impl Orbit {
                 self.complete();
                 return self.change();
             }
+            Event::Touch(Gesture::Swipe(Direction::Up)) if matches!(self.page, Page::Feed) => Next,
+            Event::Touch(Gesture::Swipe(Direction::Down)) if matches!(self.page, Page::Feed) => {
+                Previous
+            }
             Event::Command(Command::Back) | Event::Touch(Gesture::Swipe(Direction::Right)) => Back,
             Event::Touch(Gesture::Tap(x, y)) => {
                 let (x, y) = point(x, y);
@@ -227,6 +251,11 @@ impl Orbit {
                 }
                 Page::Edit(..) => self.page = Page::Account,
                 Page::Download(_) => self.page = Page::Feed,
+                Page::Feed => match self.history.back() {
+                    Ok(Some(path)) => self.start(Task::Feed(path), None),
+                    Ok(None) => self.open(),
+                    Err(_) => self.failed("Cannot reopen section."),
+                },
                 Page::Confirm(p, _) => self.page = Page::Review(p),
                 _ => self.open(),
             },
@@ -297,14 +326,24 @@ impl Orbit {
             }
             Test => self.start(Task::Test, None),
             Check => self.start(Task::Review, anchor),
-            Catalog => self.start(Task::Feed(ROOT.into()), None),
-            Next => self.offset += 7,
-            Previous => self.offset = self.offset.saturating_sub(7),
+            Catalog => self.enter(ROOT.into(), 0),
+            Next | Previous => {
+                let page = self.feed_page();
+                let Some(start) = (if matches!(action, Next) {
+                    page.next()
+                } else {
+                    page.previous()
+                }) else {
+                    return Change::None;
+                };
+                self.offset = start;
+            }
             Entry(i) => {
                 if self.entries[i].epub {
                     self.page = Page::Download(i)
                 } else {
-                    self.start(Task::Feed(self.entries[i].path.clone()), None)
+                    let path = core::mem::take(&mut self.entries[i].path);
+                    self.enter(path, i)
                 }
             }
             Download(i) => self.start(
@@ -341,6 +380,50 @@ impl Orbit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_swipes_stop_at_edges_and_repeat_taps_cannot_download() {
+        let mut orbit = Orbit::new(
+            PathBuf::new(),
+            None,
+            Arc::new(|| core::panic!("no transfer")),
+        );
+        let frame = Frame::new(1200, 1600, 1200 * 1600).unwrap();
+        orbit.page = Page::Feed;
+        orbit.entries = vec![
+            Entry {
+                title: "Book".into(),
+                author: "Author".into(),
+                path: ROOT.into(),
+                epub: true
+            };
+            ROWS + 1
+        ];
+        let swipe = |d| Event::Touch(Gesture::Swipe(d));
+        assert_eq!(
+            orbit.input(swipe(Direction::Up), &frame, None),
+            Change::Redraw
+        );
+        assert_eq!(orbit.offset, ROWS);
+        assert_eq!(
+            orbit.input(swipe(Direction::Up), &frame, None),
+            Change::None
+        );
+        orbit.input(swipe(Direction::Down), &frame, None);
+        for i in 0..ROWS {
+            let (rect, _, _) = orbit
+                .controls()
+                .into_iter()
+                .find(|(_, _, action)| matches!(action,ui::Action::Entry(n) if *n == i))
+                .unwrap();
+            let tap = Event::Touch(Gesture::Tap(600, (rect.1 + rect.3 - 1) as u16));
+            orbit.input(tap, &frame, None);
+            assert!(matches!(orbit.page, Page::Download(n) if n == i));
+            assert_eq!(orbit.input(tap, &frame, None), Change::None);
+            assert!(orbit.job.is_none());
+            orbit.input(Event::Command(Command::Back), &frame, None);
+        }
+    }
 
     #[test]
     fn sleep_cancels_late_restore_and_never_replays_a_possible_upload() {

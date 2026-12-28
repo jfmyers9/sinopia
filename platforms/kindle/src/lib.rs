@@ -194,7 +194,7 @@ impl<H: Host> Context<'_, H> {
             .and_then(|lib| lib.tools.orbit.as_ref())
             && orbit.active()
         {
-            return orbit.draw(frame);
+            return orbit.draw(frame, font);
         }
         #[cfg(feature = "filesystem")]
         if let Some(editor) = self

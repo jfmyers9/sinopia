@@ -115,25 +115,23 @@ impl Orbit {
                 rows.push(button(1380, "Done", Done));
             }
             Page::Feed => {
-                for (n, item) in self.entries.iter().skip(self.offset).take(7).enumerate() {
-                    rows.push(button(
-                        279 + n * 146,
-                        &format!(
-                            "{}   {}",
-                            if item.epub { "EPUB" } else { "Open" },
-                            item.title
-                        ),
-                        Entry(self.offset + n),
+                let page = self.feed_page();
+                for i in page.start..(page.start + ROWS).min(self.entries.len()) {
+                    rows.push((
+                        Rect(70, 288 + (i - page.start) * 172, 1060, 172),
+                        String::new(),
+                        Entry(i),
                     ));
                 }
-                if self.offset > 0 {
-                    rows.push((Rect(75, 1360, 500, 120), "Previous".into(), Previous));
+                if page.previous().is_some() {
+                    rows.push((Rect(75, 1360, 350, 120), "Previous".into(), Previous));
                 }
-                if self.offset + 7 < self.entries.len() {
-                    rows.push((Rect(625, 1360, 500, 120), "Next".into(), Next));
+                if page.next().is_some() {
+                    rows.push((Rect(775, 1360, 350, 120), "Next".into(), Next));
                 }
             }
-            Page::Download(i) => rows.push(button(840, "Download to library", Download(*i))),
+            // A repeated tap on a row or sync choice must never authorize a write.
+            Page::Download(i) => rows.push(button(1370, "Download to library", Download(*i))),
             Page::Review(p) => {
                 if p.server_position().is_some() {
                     rows.push(button(1030, "Use BookOrbit position", Choose(false)));
@@ -141,7 +139,7 @@ impl Orbit {
                 rows.push(button(1190, "Set BookOrbit to this page", Choose(true)));
             }
             Page::Confirm(_, upload) => rows.push(button(
-                1170,
+                1370,
                 if *upload {
                     "Update BookOrbit now"
                 } else {
@@ -154,9 +152,9 @@ impl Orbit {
         rows
     }
 
-    pub fn draw(&self, frame: &mut Frame) -> Result<(), TextError> {
+    pub fn draw(&self, frame: &mut Frame, serif: &[u8]) -> Result<(), TextError> {
         frame.clear();
-        let mut c = Canvas::new(frame, SANS)?;
+        let mut c = Canvas::new(frame, serif)?;
         c.title(67, "BookOrbit", 70..868, 104, false);
         c.fill(Rect(70, 192, 1060, 4), 0);
         match &self.page {
@@ -173,26 +171,45 @@ impl Orbit {
                     388,
                     false,
                 );
+                c.fill(Rect(75, 1030, 1050, 2), 0);
+                for (y, label, ready) in [
+                    (1110, "Reading progress", self.sync_ready()),
+                    (
+                        1210,
+                        "Catalog",
+                        network::origin(&self.fields[0]).is_some()
+                            && sinopia_reader::opds::valid_basic_credentials(
+                                &self.fields[3],
+                                &self.fields[4],
+                            ),
+                    ),
+                ] {
+                    c.title(40, label, 75..600, y, false);
+                    c.label(
+                        32,
+                        if ready {
+                            "Account entered"
+                        } else {
+                            "Setup needed"
+                        },
+                        645..1125,
+                        y,
+                        true,
+                    );
+                }
                 c.label(
-                    34,
-                    "You choose when to connect and what to change.",
-                    75..1125,
-                    1100,
-                    false,
-                );
-                c.label(
-                    32,
+                    31,
                     "Enable Wi-Fi and Tailscale before connecting.",
                     75..1125,
-                    1180,
+                    1370,
                     false,
                 );
                 if self.path.is_some() {
                     c.label(
-                        32,
+                        31,
                         "Hold the lower right corner to check progress.",
                         75..1125,
-                        1260,
+                        1440,
                         false,
                     );
                 }
@@ -263,18 +280,40 @@ impl Orbit {
                 540,
             ),
             Page::Status(message) => c.lines(42, message, 75..1125, 535),
-            Page::Feed => c.label(
-                32,
-                &format!("Catalog    ·    {} entries", self.entries.len()),
-                75..1125,
-                230,
-                false,
-            ),
+            Page::Feed => {
+                let page = self.feed_page();
+                c.label(32, "CATALOG", 75..375, 245, false);
+                if self.entries.is_empty() {
+                    c.title(50, "Empty catalog", 75..1125, 665, true);
+                } else {
+                    c.label(
+                        32,
+                        &format!(
+                            "{}–{} of {}",
+                            page.start + 1,
+                            (page.start + ROWS).min(self.entries.len()),
+                            self.entries.len()
+                        ),
+                        820..1125,
+                        245,
+                        true,
+                    );
+                    c.fill(Rect(70, 1320, 1060, 3), 0);
+                    c.label(
+                        36,
+                        &format!("{}  /  {}", page.number, page.pages),
+                        430..770,
+                        1420,
+                        true,
+                    );
+                }
+            }
             Page::Download(i) => {
                 let item = &self.entries[*i];
-                c.lines(50, &item.title, 75..1125, 399);
-                c.label(37, &item.author, 75..1125, 552, false);
-                c.label(33, "EPUB    ·    Up to 32 MiB", 75..1125, 679, false);
+                c.cover(None, Rect(466, 297, 268, 400), &item.title);
+                c.lines(53, &item.title, 75..1125, 850);
+                c.label(37, &item.author, 75..1125, 979, false);
+                c.label(33, "EPUB    ·    Up to 32 MiB", 75..1125, 1120, false);
             }
             Page::Review(p) | Page::Confirm(p, _) => {
                 let (here, there) = p.passages();
@@ -284,9 +323,20 @@ impl Orbit {
                     _ => "No BookOrbit position yet",
                 };
                 c.title(49, heading, 75..1125, 290, false);
-                c.label(32, "ON THIS KINDLE", 75..1125, 440, false);
+                c.fill(Rect(75, 369, 1050, 2), 0);
+                c.fill(Rect(75, 646, 1050, 2), 0);
+                c.fill(Rect(75, 931, 1050, 2), 0);
+                for (y, label, position) in [
+                    (440, "ON THIS KINDLE", Some(p.reader_position())),
+                    (713, "ON BOOKORBIT", p.server_position()),
+                ] {
+                    c.label(32, label, 75..690, y, false);
+                    if let Some(chapter) = position.and_then(|pos| pos.chapter) {
+                        c.label(31, &format!("Chapter {}", chapter + 1), 742..1125, y, true);
+                    }
+                }
                 c.lines(39, here, 75..1125, 554);
-                c.label(32, "ON BOOKORBIT", 75..1125, 713, false);
+
                 c.lines(39, there.unwrap_or("No saved passage"), 75..1125, 828);
                 if let Page::Confirm(_, publish) = &self.page {
                     c.lines(
@@ -304,10 +354,36 @@ impl Orbit {
             Page::Closed => {}
         }
         for (r, label, action) in self.controls() {
+            if let Action::Entry(i) = action {
+                let item = &self.entries[i];
+                let y = r.1 + r.3 / 2;
+                c.fill(Rect(70, r.1, 1060, 2), 165);
+                if item.epub {
+                    c.cover(None, Rect(79, y - 68, 90, 132), &item.title);
+                    let title_y = if item.author.is_empty() { y } else { y - 24 };
+                    c.lines(41, &item.title, 207..978, title_y);
+                    c.label(31, &item.author, 207..978, y + 47, false);
+                    c.label(30, "EPUB", 982..1125, y, true);
+                } else {
+                    c.outline(Rect(83, y - 19, 82, 54), 4);
+                    c.outline(Rect(83, y - 32, 36, 17), 4);
+                    c.lines(44, &item.title, 207..994, y);
+                    c.line((1058, y - 23), (1081, y), 5);
+                    c.line((1081, y), (1058, y + 23), 5);
+                }
+                continue;
+            }
             c.button(
                 r,
                 &label,
-                matches!(action, Action::Done | Action::Accept | Action::Download(_)),
+                matches!(
+                    action,
+                    Action::Done
+                        | Action::Accept
+                        | Action::Download(_)
+                        | Action::Catalog
+                        | Action::Check
+                ),
             );
         }
         Ok(())
