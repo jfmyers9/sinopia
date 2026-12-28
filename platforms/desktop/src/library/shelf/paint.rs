@@ -22,8 +22,22 @@ impl Shelf {
             .active_collection()
             .map(|i| cat.collections()[i].name())
             .unwrap_or("Library");
+        let tools = if w >= 520 { 248 } else { 124 };
+        #[cfg(feature = "networking")]
+        let tools = if w >= 760 {
+            c.button(
+                Rect(right - 430, 14, 94, 30),
+                "Catalog",
+                false,
+                Hit::Catalog,
+            );
+            c.button(Rect(right - 324, 14, 74, 30), "Sync", false, Hit::Sync);
+            442
+        } else {
+            tools
+        };
         c.text(
-            Rect(margin, 10, width - if w >= 520 { 248 } else { 124 }, 38),
+            Rect(margin, 10, width - tools, 38),
             name,
             28,
             Face::Serif,
@@ -470,10 +484,30 @@ pub(super) fn jacket(
         c.image(r, image.width, image.height, &image.pixels);
         return;
     }
+    printed_jacket(
+        c,
+        r,
+        &book.title,
+        display_title(book),
+        if book.author.is_empty() {
+            format_name(book)
+        } else {
+            &book.author
+        },
+    );
+}
+
+pub(crate) fn printed_jacket(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    seed_title: &str,
+    title: &str,
+    author: &str,
+) {
+    let Rect(x, y, w, h) = r;
     // Printed cloth, foil rules and a small geometric press mark for a book
     // without artwork. The jacket is stable when the shelf order changes.
-    let seed = book
-        .title
+    let seed = seed_title
         .bytes()
         .fold(7usize, |n, b| n.wrapping_mul(31).wrapping_add(b as usize));
     let colors = [
@@ -490,7 +524,7 @@ pub(super) fn jacket(
     if w < 60 {
         c.text(
             Rect(x + 5, y, w - 5, h),
-            &book.title.chars().take(1).collect::<String>(),
+            &title.chars().take(1).collect::<String>(),
             w / 2,
             Face::Serif,
             foil,
@@ -500,7 +534,7 @@ pub(super) fn jacket(
     }
     let size = (w / 7).clamp(12, 25);
     let mut lines = vec![String::new()];
-    for word in display_title(book).split_whitespace().take(30) {
+    for word in title.split_whitespace().take(30) {
         if lines.last().unwrap().chars().count() + word.chars().count() > 10
             && !lines.last().unwrap().is_empty()
             && lines.len() < 3
@@ -539,11 +573,7 @@ pub(super) fn jacket(
     }
     c.text(
         Rect(x + 10, y + h * 3 / 4, w - 16, h / 10),
-        if book.author.is_empty() {
-            format_name(book)
-        } else {
-            &book.author
-        },
+        author,
         (w / 12).clamp(9, 15),
         Face::Body,
         foil,

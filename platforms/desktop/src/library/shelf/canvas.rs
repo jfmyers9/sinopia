@@ -26,7 +26,7 @@ pub struct Canvas<'a> {
     pub line: Color,
     pub accent: Color,
     pub fill: Color,
-    pub hits: Vec<(Rect, Hit)>,
+    pub(super) hits: Vec<(Rect, Hit)>,
     pub scale: f32,
     pixels: &'a mut [u32],
     width: usize,
@@ -55,7 +55,7 @@ impl<'a> Canvas<'a> {
             serif: FontRef::try_from_slice(sinopia_fonts::SERIF).unwrap(),
         }
     }
-    pub fn hit(&mut self, r: Rect, action: Hit) {
+    pub(super) fn hit(&mut self, r: Rect, action: Hit) {
         self.hits.push((r, action));
     }
     fn px(&self, n: i32) -> i32 {
@@ -191,7 +191,7 @@ impl<'a> Canvas<'a> {
     pub fn label(&mut self, r: Rect, text: &str, size: i32, color: Color) {
         self.text(r, text, size, Face::Body, color, false)
     }
-    pub fn button(&mut self, r: Rect, label: &str, active: bool, hit: Hit) {
+    pub(super) fn button(&mut self, r: Rect, label: &str, active: bool, hit: Hit) {
         self.hit(r, hit);
         self.rect(r, 7, if active { self.accent } else { self.fill });
         self.text(
@@ -203,7 +203,7 @@ impl<'a> Canvas<'a> {
             true,
         );
     }
-    pub fn more(&mut self, r: Rect, hit: Hit) {
+    pub(super) fn more(&mut self, r: Rect, hit: Hit) {
         self.hit(r, hit);
         for offset in [-6, 0, 6] {
             self.rect(

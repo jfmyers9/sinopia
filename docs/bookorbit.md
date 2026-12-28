@@ -7,6 +7,29 @@ or native Tailscale in the same `x4-tailnet` build.
 [Home → Catalog](../platforms/esp32/x4-networking.md#download-books-from-bookorbit)
 downloads EPUBs directly on the connected X4 Pro firmware.
 
+## Use BookOrbit on your reader
+
+On desktop, choose **Catalog** or **Sync** in the wide library toolbar.
+**O** and **K** open the same panels from the keyboard. Choose **Quick
+setup: BookOrbit** to configure both addresses. The catalog and sync
+logins stay separate. Opening a configured catalog fetches its first feed.
+Opening sync settings stays offline.
+
+Use the arrow keys to select a row or change pages. In wider windows the
+preview shows the selected book and author. Click a book or press Enter
+to see download options. Back restores the selected row in the cached
+parent feed. The progress review shows the local and remote excerpts
+when available. Confirm any upload separately. Small windows keep the
+compact keyboard list.
+
+On [X4 Pro](../platforms/esp32/x4-networking.md#download-books-from-bookorbit),
+use the page buttons or swipe horizontally. On
+[Paperwhite](../platforms/kindle/device/PW5.md#bookorbit-over-tailscale),
+swipe vertically. Both readers keep one feed and up to twelve paths
+including the root. Paging through loaded rows is local. Returning to a
+parent section fetches it again. Catalog jackets use the title and make
+no artwork requests.
+
 ## Connect a simulator to your own server
 
 From the repository root, start any simulator profile. The standard build

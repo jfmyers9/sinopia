@@ -799,8 +799,15 @@ impl WindowView for Launcher<'_> {
     }
     fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
         #[cfg(feature = "networking")]
-        if self.services.is_some() {
-            return;
+        if let Some(panel) = &self.services {
+            return panel.paint(
+                &self.services_config,
+                pixels,
+                width,
+                self.scale_percent,
+                paper,
+                ink,
+            );
         }
         match &self.mode {
             Mode::Library(view) => view.paint_shelf(pixels, width, paper, ink),

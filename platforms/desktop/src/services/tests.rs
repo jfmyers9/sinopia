@@ -873,6 +873,8 @@ fn generic_opds_feed_path_supports_anonymous_and_basic_auth_browse_search_and_do
             assert_eq!(browser.command(Back, &frame), Change::Redraw);
             assert!(browser.service_title().unwrap().contains("Calibre Library"));
 
+            // Back restores focus to Fiction on row 1.
+            assert_eq!(browser.command(Up, &frame), Change::Redraw);
             // Row 0: Search catalog… -> type "tide" -> Enter.
             assert_eq!(browser.command(Select, &frame), Change::Redraw);
             assert!(browser.search_focused());
@@ -1723,3 +1725,63 @@ fn separate_opds_and_koreader_sign_in_sign_out_and_single_book_k_shortcut() {
 mod handoff;
 
 mod copies;
+
+#[test]
+fn fluid_catalog_clicks_page_locally_and_back_returns_to_the_selected_section() {
+    let mut entries = String::from(
+        r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>New arrivals</title>
+        <entry><title>Authors</title><link rel="subsection" type="application/atom+xml" href="/authors"/></entry>"#,
+    );
+    for (n, (title, author)) in [
+        ("The Tide Clock", "Mara Vale"),
+        ("Night Atlas", "Theo North"),
+        ("The Long Way to the Northern Sea", "Lila Moss"),
+        ("Paper Moons", "Kai Rowan"),
+        ("A Map of Small Islands", "Amelia Chen"),
+        ("The Lighthouse Keeper", "Will Marsh"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        entries.push_str(&format!(r#"<entry><title>{title}</title><author><name>{author}</name></author>
+            <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/books/{n}"/></entry>"#));
+    }
+    entries.push_str(r#"<entry><title>Series</title><link rel="subsection" type="application/atom+xml" href="/series"/></entry></feed>"#);
+    let ((), requests) = with_mock_server(
+        |_, _, _, _| {
+            http_reply(
+                "200 OK",
+                "Content-Type: application/atom+xml\r\n",
+                entries.as_bytes(),
+            )
+        },
+        |origin| {
+            let mut config = SessionConfig::default();
+            config.set_opds(format!("{origin}{}", config::BOOKORBIT_OPDS_PATH), false);
+            let mut panel = ServicesPanel::open_opds(HostContext::default(), &config);
+            poll_panel_until_idle(&mut panel, &mut config);
+            let frame = Frame::new(1100, 730, 1100 * 730).unwrap();
+            let mut pixels = vec![0; 1100 * 730];
+            panel.command(Down, &mut config);
+            panel.paint(&config, &mut pixels, 1100, 100, 0xfaf9f7, 0x22242a);
+            let book = Gesture::Tap(190, 205);
+            assert_eq!(panel.touch(book, &frame, &mut config), Effect::Redraw);
+            panel.paint(&config, &mut pixels, 1100, 100, 0xfaf9f7, 0x22242a);
+            assert_eq!(panel.touch(book, &frame, &mut config), Effect::None);
+            panel.command(Back, &mut config);
+            assert_eq!(panel.current_focus(), 1);
+            panel.paint(&config, &mut pixels, 1100, 100, 0xfaf9f7, 0x22242a);
+            assert_eq!(
+                panel.touch(Gesture::Tap(550, 690), &frame, &mut config),
+                Effect::Redraw
+            );
+            assert_eq!(panel.current_focus(), 7);
+            panel.command(Select, &mut config);
+            poll_panel_until_idle(&mut panel, &mut config);
+            assert_eq!(panel.command(Back, &mut config), Effect::Redraw);
+            assert_eq!(panel.current_focus(), 7);
+        },
+    );
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].1, "/series");
+}

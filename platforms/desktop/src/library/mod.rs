@@ -13,7 +13,7 @@ pub(crate) mod reading;
 mod recent;
 mod render;
 pub(crate) mod search;
-mod shelf;
+pub(crate) mod shelf;
 pub(crate) use shelf::dashboard;
 pub(crate) mod sources;
 pub(crate) mod state;
@@ -788,6 +788,18 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
         }
     }
     fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &self.services {
+            return panel.paint(
+                &self.services_config,
+                pixels,
+                width,
+                self.scale_percent,
+                paper,
+                ink,
+            );
+        }
+
         if let Some(view) = &self.reader
             && self.service_title().is_none()
         {

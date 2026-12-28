@@ -659,3 +659,22 @@ fn statistics_chart_and_session_tabs_leave_the_reader_and_library_in_place() {
     assert_eq!(app.touch(tap(994, 42), &frame), Change::Closed);
     assert_eq!(app.catalog.selected().unwrap().locations, selected);
 }
+
+#[cfg(feature = "networking")]
+#[test]
+fn catalog_and_sync_header_buttons_open_the_same_panels_as_shortcuts() {
+    let temp = LibraryDir::new();
+    fs::write(temp.books().join("sample.epub"), EPUB).unwrap();
+    let frame = Frame::new(1000, 720, 720000).unwrap();
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app, &frame);
+    for (x, shortcut) in [(590, Shortcut::Opds), (685, Shortcut::Sync)] {
+        render(&app, &frame);
+        assert_eq!(app.touch(Gesture::Tap(x, 28), &frame), Change::Opened);
+        assert!(app.service_title().is_some());
+        render(&app, &frame);
+        assert_eq!(app.shortcut(shortcut, &frame), Change::Closed);
+        assert!(app.service_title().is_none());
+    }
+}

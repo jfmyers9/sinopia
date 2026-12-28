@@ -1,13 +1,15 @@
 //! The fluid desktop shelf. The catalog remains the sole owner of ordering,
 //! filtering, focus and book identity. Only visible books need previews.
 mod cache;
-mod canvas;
+pub(crate) mod canvas;
 pub(crate) mod dashboard;
 mod exchange;
 pub(super) mod notebook;
 mod paint;
 #[cfg(target_os = "macos")]
 pub(super) use paint::display_title;
+#[cfg(feature = "networking")]
+pub(crate) use paint::printed_jacket;
 mod panel;
 #[cfg(test)]
 mod tests;
@@ -26,9 +28,14 @@ use std::{cell::RefCell, io::Read, path::Path};
 use winit::keyboard::{Key, NamedKey};
 
 #[derive(Clone, Copy, Debug)]
-struct Rect(i32, i32, i32, i32);
+pub(crate) struct Rect(
+    pub(crate) i32,
+    pub(crate) i32,
+    pub(crate) i32,
+    pub(crate) i32,
+);
 impl Rect {
-    fn contains(self, x: i32, y: i32) -> bool {
+    pub(crate) fn contains(self, x: i32, y: i32) -> bool {
         x >= self.0 && y >= self.1 && x < self.0 + self.2 && y < self.1 + self.3
     }
 }
@@ -44,6 +51,10 @@ enum Hit {
     Options,
     Devices,
     Statistics,
+    #[cfg(feature = "networking")]
+    Catalog,
+    #[cfg(feature = "networking")]
+    Sync,
     Search,
     Clear,
     Sort,
@@ -307,6 +318,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<sinopia_core::BookId>) -> Result<Op
                 self.catalog.search = Search::default();
                 self.catalog.refilter();
             }
+            #[cfg(feature = "networking")]
+            Hit::Catalog => return self.shortcut(Shortcut::Opds, frame),
+            #[cfg(feature = "networking")]
+            Hit::Sync => return self.shortcut(Shortcut::Sync, frame),
             Hit::Statistics => return self.toggle_statistics(),
             Hit::Search => self.catalog.search.focus(),
             Hit::Sort => self.catalog.cycle(),

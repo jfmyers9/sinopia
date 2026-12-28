@@ -24,7 +24,7 @@ use tempfile::NamedTempFile;
 pub const OPDS_FILE: &str = "opds.url";
 pub const SYNC_FILE: &str = "koreader-sync.conf";
 pub const LEGACY_BOOKORBIT_FILE: &str = "bookorbit.origin";
-pub const BOOKORBIT_OPDS_PATH: &str = "/api/v1/opds";
+pub use sinopia_reader::opds::catalog::ROOT as BOOKORBIT_OPDS_PATH;
 
 const OPDS_HEADER: &str = "Sinopia OPDS v1\n";
 const SYNC_HEADER: &str = "Sinopia KOReader Sync v1\n";
