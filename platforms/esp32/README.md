@@ -441,8 +441,11 @@ Holding Next saves and holding Previous cancels.
 page** or **Highlight text**. Tap the first and last words on the page.
 Use the arrows beside **Start** and **End** to move either boundary by a
 word, then choose **Save**. With the side buttons, move by word and hold
-Next to select each endpoint. Filter the list by type and open an entry
-to jump or remove it. The two types share 32 local slots per book.
+Next to select each endpoint. **All**, **Bookmarks** and **Highlights**
+show separate counts. Swipe left or right or use **Next** and **Prev**
+to move four entries at a time. Open a row to jump or remove it. Holding
+a row goes directly to the removal prompt with **Cancel** selected.
+The two types share 32 local slots per book.
 
 **Reading footer.** Tap the footer for book progress, chapter shortcuts
 and Contents. The left number counts pages in this chapter at the

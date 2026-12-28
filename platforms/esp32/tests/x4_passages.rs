@@ -316,3 +316,37 @@ fn floating_toolbar_both_handles_keys_cancel_rejected_refresh_and_save() {
     assert_eq!(panel.0, saved_page);
     assert_eq!(r.app().session().displayed(), anchor);
 }
+
+#[path = "../../../tests/conformance/passages.rs"]
+mod passages;
+
+#[test]
+fn swipe_and_hold_remove_only_the_filtered_highlight() {
+    use sinopia_core::touch::Direction;
+    let card = card::Card::new();
+    let root = &card.0;
+    fs::write(root.join("clock.epub"), card::EPUB).unwrap();
+    let mut panel = Panel::default();
+    let mut r = boot(root, &mut panel);
+    run(&mut r, &mut panel, &[SELECT, SELECT]);
+    let anchor = r.app().session().displayed();
+    let mut expected = passages::install(&root.join("Sinopia"), card::EPUB);
+    run(&mut r, &mut panel, &[SELECT, tap(240, 475), tap(383, 218)]);
+    let swipe = |direction| Input::Reader(Event::Touch(Gesture::Swipe(direction)));
+    let first = panel.0;
+    send(&mut r, &mut panel, swipe(Direction::Left));
+    let second = panel.0;
+    assert_ne!(first, second);
+    send(&mut r, &mut panel, swipe(Direction::Left));
+    assert_eq!(panel.0, second);
+    let hold = Input::Reader(Event::Touch(Gesture::Hold(200, 515)));
+    send(&mut r, &mut panel, hold);
+    assert_ne!(panel.0, second);
+    assert_eq!(stored(root, &r).entries(), expected);
+    send(&mut r, &mut panel, tap(240, 491));
+    assert!(r.reading());
+    assert!(expected.pop().unwrap().end.is_some());
+    assert_eq!(stored(root, &r).entries(), expected);
+    assert_eq!(r.app().session().displayed(), anchor);
+    assert_eq!(r.app().session().tools().totals().turns, 0);
+}

@@ -6,7 +6,9 @@ use super::{
 };
 use alloc::{boxed::Box, format};
 use sinopia_core::{Input, ReadingPosition, TextReader, selection::Selection};
-use sinopia_device::annotations::{Mark, Marks, mark, page_excerpt as excerpt};
+use sinopia_device::annotations::{
+    Filter, Mark, Marks, bookmark, highlight, mark, page_excerpt as excerpt,
+};
 
 mod list;
 use list::{CLOSE, List};
@@ -36,17 +38,12 @@ enum Action {
     Contents,
 }
 
-fn chapter(pos: ReadingPosition) -> usize {
-    pos.chapter.map_or(0, |c| c as usize + 1)
-}
 impl Panel {
     fn entries(&self) -> &[Mark] {
         self.marks.as_ref().map_or(&[], Marks::entries)
     }
     fn bookmark(&self) -> Option<usize> {
-        self.entries()
-            .iter()
-            .position(|m| m.start == self.anchor && m.end.is_none())
+        bookmark(self.entries(), self.anchor)
     }
     // Row numbers are identical for hit-testing, focus and painting.
     fn enabled(&self, i: usize, reader: &TextReader<'_>) -> bool {
@@ -72,13 +69,7 @@ impl Panel {
                 return Ok(footer::picker(frame, s.anchored())?);
             }
             Page::Main => return self.draw_list(frame, reader),
-            Page::Detail(i) => {
-                if self.entries()[*i].end.is_some() {
-                    "Highlight"
-                } else {
-                    "Bookmark"
-                }
-            }
+            Page::Detail(i) => self.entries()[*i].kind(),
             Page::Remove(_) => "Remove passage?",
             Page::Progress => "Reading progress",
         };
@@ -87,7 +78,7 @@ impl Panel {
         match self.page {
             Page::Detail(i) | Page::Remove(i) => {
                 let m = &entries[i];
-                screen.center(152, 26, &format!("Chapter {}", chapter(m.start)))?;
+                screen.center(152, 26, &m.chapter_label(reader))?;
                 screen.passage(262, &m.excerpt)?;
             }
             Page::Progress => {
@@ -240,17 +231,8 @@ impl Panel {
                     };
                 }
                 Key(Button::Middle) | Touch(Tap(386..480, 748..800)) => {
-                    let range = s.range();
-                    let pos = reader.position();
-                    let start = ReadingPosition {
-                        byte_offset: pos.byte_offset + range.start as u64,
-                        ..pos
-                    };
-                    return self.add(mark(
-                        reader,
-                        start,
-                        Some(pos.byte_offset + range.end as u64),
-                    ));
+                    let record = highlight(reader, s);
+                    return self.add(record);
                 }
                 _ => return Action::None,
             }
