@@ -7,6 +7,7 @@ use std::{fs, path::Path};
 struct Station {
     pending: Option<Box<connect::Form>>,
     sample: bool,
+    nested: bool,
     starts: usize,
     cancels: usize,
 }
@@ -46,7 +47,11 @@ impl Reviewer for Station {
         epub: bool,
         _: &Path,
     ) -> core::result::Result<(), Outcome> {
-        assert_eq!(path, ROOT);
+        if self.nested && self.starts == 1 {
+            assert_eq!(path, std::format!("{ROOT}/6"));
+        } else {
+            assert_eq!(path, ROOT);
+        }
         assert!(form.catalog && !epub && self.pending.is_none());
         self.starts += 1;
         self.pending = Some(form);
@@ -55,6 +60,16 @@ impl Reviewer for Station {
     fn poll_catalog(&mut self) -> Option<Reply> {
         let mut form = self.pending.take().unwrap();
         let mut entries = Vec::new();
+        if self.nested && self.starts != 2 {
+            for number in 0..7 {
+                entries.push(Entry {
+                    title: std::format!("Section {number}"),
+                    author: String::new(),
+                    path: std::format!("{ROOT}/{number}"),
+                    epub: false,
+                });
+            }
+        }
         if self.sample {
             assert!(form.restore("demo", "https://reader.example", "fixture", true));
             for number in [9, 8] {
@@ -152,7 +167,7 @@ fn five_rows_share_touch_and_focus_geometry_without_confirming_repeated_taps() {
         mode: Mode::List,
         form: None,
         entries,
-        history: Vec::new(),
+        history: Trail::default(),
         local: [None; ROWS],
         acquisition: None,
         top: 0,
@@ -175,6 +190,21 @@ fn five_rows_share_touch_and_focus_geometry_without_confirming_repeated_taps() {
         catalog.input(event)
     };
     assert_eq!(catalog.count(), 5);
+    let swipe = |d| Event::Touch(Gesture::Swipe(d));
+    assert!(matches!(
+        step(&mut catalog, swipe(Direction::Left)),
+        Action::Redraw
+    ));
+    assert_eq!(catalog.top, 5);
+    assert!(matches!(
+        step(&mut catalog, swipe(Direction::Left)),
+        Action::Idle
+    ));
+    assert!(matches!(
+        step(&mut catalog, swipe(Direction::Right)),
+        Action::Redraw
+    ));
+    assert_eq!(catalog.top, 0);
     // The last visible book is entirely above both download controls.
     let choose = tap(393, 633);
     assert!(matches!(step(&mut catalog, choose), Action::Redraw));
@@ -320,6 +350,36 @@ fn deleted_after_confirmation_cannot_open_or_trigger_download_on_repeated_tap() 
         .unwrap();
     assert_eq!(browser(&reader).focus, 1);
     assert_eq!(browser(&reader).local[1], None);
+    drop(reader);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn local_swipe_then_section_back_reloads_parent_and_restores_button_focus() {
+    let root = std::env::temp_dir().join(std::format!("sinopia-opds-back-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let mut host = Station {
+        nested: true,
+        ..Station::default()
+    };
+    let mut panel = Panel::default();
+    let mut reader = Reader::open(&root, &mut host).unwrap();
+    reader.start(&mut panel).unwrap();
+    feed(&mut reader, &mut panel, &mut host);
+    for event in [
+        Event::Touch(Gesture::Swipe(Direction::Left)),
+        NEXT,
+        CHOOSE,
+        Event::Poll,
+        Event::Button(Button::HoldMiddle),
+        Event::Poll,
+    ] {
+        reader
+            .step(&mut panel, Input::Reader(event), &mut host)
+            .unwrap();
+    }
+    let state = browser(&reader);
+    assert_eq!((state.top, state.focus, host.starts), (5, 1, 3));
     drop(reader);
     fs::remove_dir_all(root).unwrap();
 }

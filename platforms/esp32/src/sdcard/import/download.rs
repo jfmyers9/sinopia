@@ -16,7 +16,7 @@ pub struct Download {
 }
 
 impl Download {
-    pub const MAX_BYTES: usize = 32 << 20;
+    pub const MAX_BYTES: usize = sinopia_reader::opds::catalog::DEVICE_EPUB_BYTES;
 
     /// The mount root is supplied by the board. No remote path is accepted.
     pub fn start(root: &Path) -> io::Result<Self> {
