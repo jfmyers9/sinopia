@@ -40,7 +40,14 @@ after each 32 files or **Cancel** to keep the current shelf. Above 512 EPUBs
 or 128 KiB of paths, use **All books** in **Recent** order. Returning Home
 clears the filter and sort. The choice of covers or list is saved.
 
-**Activity** shows saved totals and a UTC calendar.
+Open **Activity** for the UTC week. Swipe right for an earlier week, left
+to go forward, or tap **Month**. Tap a bar or date for its time and page
+turns. Longer bars mean more time spent reading. The streak and average
+cover the displayed period. **Books** shows five titles per page. Tap a
+title for its session count and average without opening it. **All time**
+includes saved history even for books you have removed. Tap **Load more
+activity** to continue a partial count.
+
 In **Settings** you can reverse edge taps, make either edge go forward,
 justify text, hide the toolbar or change the library view.
 

@@ -70,9 +70,13 @@ image at a time. The shared desktop decoder accepts up to 2 MiB encoded
 and 3,145,728 pixels here, or up to 12 MiB of decoded output plus codec
 scratch. Rejected images use a typeset jacket. Returning Home replays
 the directory prefix at most once without decoding intermediate books.
-Input resumes after presentation. Activity scans at most 32 entries per
-tap. Leave the tab to cancel. The calendar reads at most 31 daily slots
-per month and uses the same UTC log as X4.
+Input resumes after presentation. Under Activity, All time scans at most
+32 history directory entries per tap. Leave the tab to cancel. Weeks read
+up to seven daily slots and months up to 31 in the same UTC log as X4.
+Books keeps an independent five-file window with saved counters and no
+extra thumbnails. A page change reads up to five EPUB metadata records and
+their saved totals. Rewinding can replay a directory prefix. A tab change
+releases that cursor and leaves the library filter and selection intact.
 
 ## Host verification
 

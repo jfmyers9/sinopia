@@ -658,3 +658,48 @@ fn library_view_scan_can_be_cancelled_after_wake_without_replacing_the_window() 
     assert_eq!(library.shelf().selected().unwrap().locations, before);
     assert!(trace.borrow().is_empty());
 }
+
+#[test]
+fn activity_is_read_only_and_owns_its_own_book_cursor_across_wake() {
+    let dir = Directory::new();
+    for n in 0..7 {
+        fs::write(dir.0.join(format!("copy-{n}.epub")), EPUB).unwrap();
+    }
+    let (mut library, limits) = paperwhite(&dir);
+    let trace = observe(&mut library);
+    let mut panel = Panel::default();
+    let tap = |x, y| Event::Touch(Tap(x, y));
+    let books = tap(456, 1550);
+    let before = library.shelf().selected().unwrap().locations.clone();
+    library
+        .run_inputs(
+            PW5,
+            FONT,
+            &limits,
+            &mut panel,
+            [
+                books,
+                tap(774, 1550),
+                tap(420, 242),
+                tap(719, 245),
+                Event::Touch(Swipe(Direction::Left)),
+                Event::Sleep,
+                books,
+                Event::Wake,
+                tap(1037, 245),
+                books,
+            ],
+        )
+        .unwrap();
+    assert_eq!(panel.frames.len(), 9);
+    assert!(panel.frames[2] != panel.frames[3]);
+    assert!(panel.frames[4] != panel.frames[5]);
+    assert!(panel.frames[5] == panel.frames[6]);
+    assert!(panel.frames[1] == panel.frames[8]);
+    assert_eq!(library.shelf().selected().unwrap().locations, before);
+    assert_eq!(library.shelf().page_number(), 1);
+    assert!(trace.borrow().is_empty());
+    for folder in ["statistics", "recent.ids", "days"] {
+        assert!(!dir.state().join(folder).exists());
+    }
+}

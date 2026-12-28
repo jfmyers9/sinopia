@@ -1,18 +1,18 @@
 //! The Paperwhite shelf. The host owns routing and cache lifetime. Book
 //! discovery, actions, covers, annotations and activity use filesystem services.
-mod calendar;
+mod activity;
 pub(crate) mod canvas;
 mod views;
 use super::*;
+use activity::Activity;
 use alloc::string::String;
-use calendar::Calendar;
 use canvas::{Canvas, Rect};
 use sinopia_core::{
     Publication,
     controls::{ReaderScreen, book_percent},
     touch::TapZones,
 };
-use sinopia_device::{activity, artwork::Raster, overview::OverviewScan};
+use sinopia_device::artwork::Raster;
 use sinopia_storage::{FileReader, library::Book};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -100,9 +100,7 @@ pub(super) struct Ui {
     dirty: bool,
     pub(super) cache: [Option<alloc::rc::Rc<Frame>>; 5],
     positions: [Option<ReadingPosition>; 5],
-    overview: Option<OverviewScan>,
-    complete: bool,
-    calendar: Option<Calendar>,
+    activity: Option<Box<Activity>>,
     pub status: Option<fn() -> String>,
     last: Option<(BookId, ReadingPosition, u16)>,
     featured: (usize, usize),
@@ -121,9 +119,7 @@ impl Ui {
             dirty: false,
             cache: Default::default(),
             positions: [None; 5],
-            overview: None,
-            complete: false,
-            calendar: None,
+            activity: None,
             status: None,
             last: fat::load(&root.join("home.txt"), snapshot).ok().flatten(),
             featured: (shelf.page_number(), shelf.focus()),
@@ -149,8 +145,7 @@ impl Ui {
         self.featured = (shelf.page_number(), shelf.focus());
         self.featured_path = shelf.selected().and_then(|b| b.locations.first()).cloned();
         self.tab = Tab::Library;
-        self.calendar = None;
-        self.overview = None;
+        self.activity = None;
     }
 
     pub fn refresh(&mut self, shelf: &EpubShelf<5>, host: &FileHost, limits: &Limits) {
@@ -188,24 +183,8 @@ impl Ui {
         }
         self.last = last;
     }
-    fn statistics(&mut self, root: &Path, restart: bool) {
-        if restart {
-            self.overview = OverviewScan::open(root).ok();
-        }
-        if let Some(scan) = &mut self.overview {
-            match scan.advance(32) {
-                Ok(done) => self.complete = done,
-                Err(_) => self.overview = None,
-            }
-        }
-    }
     fn switch(&mut self, tab: Tab, shelf: &mut EpubShelf<5>, root: &Path) -> io::Result<()> {
-        self.calendar = None;
-        if tab == Tab::Activity {
-            self.statistics(root, true);
-        } else {
-            self.overview = None;
-        }
+        self.activity = (tab == Tab::Activity).then(|| Box::new(Activity::open(root)));
         if tab == Tab::Home {
             if self.views.restore_home {
                 self.views.home(shelf, self.featured_path.as_deref())?;
@@ -249,7 +228,6 @@ impl Ui {
             return Ok(self.views.input(event, frame, shelf, host, root, current));
         }
         let g = match event {
-            Event::Command(Command::Back) if self.calendar.take().is_some() => return Ok(Paint),
             Event::Command(Command::Back) if self.tab != Tab::Home => {
                 self.switch(Tab::Home, shelf, root)?;
                 return Ok(Paint);
@@ -259,6 +237,14 @@ impl Ui {
             _ => return Ok(Miss),
         };
         if let Gesture::Swipe(dir) = g {
+            if let Some(activity) = &mut self.activity {
+                let forward = matches!(dir, Direction::Left | Direction::Up);
+                return Ok(if activity.turn(root, forward) {
+                    Paint
+                } else {
+                    Miss
+                });
+            }
             return Ok(
                 if self.tab == Tab::Library
                     && turn(shelf, matches!(dir, Direction::Left | Direction::Up))?
@@ -362,16 +348,14 @@ impl Ui {
                 }
             }
             Tab::Settings if tap && (320..1000).contains(&y) => self.setting((y - 320) / 170),
-            Tab::Activity if hit(GRID) => self.calendar = None,
-            Tab::Activity if hit(LIST) => self.calendar = Some(Calendar::new(root, 0)),
-            Tab::Activity if self.calendar.is_some() => {
-                let cal = self.calendar.as_mut().unwrap();
-                if !tap || !cal.tap(root, x, y) {
+            Tab::Activity if tap => {
+                if !self
+                    .activity
+                    .as_mut()
+                    .is_some_and(|a| a.tap(root, &self.views.origin, x, y))
+                {
                     return Ok(Miss);
                 }
-            }
-            Tab::Activity if hit(CONTINUE) && !self.complete && self.overview.is_some() => {
-                self.statistics(root, false)
             }
             _ => return Ok(Miss),
         }
@@ -451,6 +435,8 @@ impl Ui {
             79,
             if self.tab == Tab::Library {
                 "Library"
+            } else if self.tab == Tab::Activity {
+                "Activity"
             } else {
                 "Sinopia"
             },
@@ -495,7 +481,11 @@ impl Ui {
             match self.tab {
                 Tab::Home => self.home(&mut c, shelf, actions, statuses),
                 Tab::Library => self.library(&mut c, shelf, actions, statuses),
-                Tab::Activity => self.activity(&mut c),
+                Tab::Activity => {
+                    if let Some(activity) = &self.activity {
+                        activity.draw(&mut c);
+                    }
+                }
                 Tab::Settings => self.settings(&mut c),
             }
         }
@@ -777,64 +767,6 @@ impl Ui {
         .enumerate()
         {
             c.label(35, s, 60..1140, 1170 + i * 77, false);
-        }
-    }
-    fn activity(&self, c: &mut Canvas) {
-        c.title(64, "Reading activity", 60..711, 236, false);
-        c.button(GRID, "Totals", self.calendar.is_none());
-        c.button(LIST, "Month", self.calendar.is_some());
-        if let Some(cal) = &self.calendar {
-            return cal.draw(c);
-        }
-        let Some(scan) = &self.overview else {
-            c.label(40, "Cannot read saved activity.", 60..1140, 510, false);
-            return;
-        };
-        let o = scan.overview();
-        let t = &o.totals;
-        c.label(
-            32,
-            if self.complete {
-                "SAVED ON THIS DEVICE"
-            } else {
-                "PARTIAL TOTALS"
-            },
-            60..1140,
-            363,
-            false,
-        );
-        c.title(110, &activity::duration(t.active_ms), 60..1140, 506, false);
-        c.label(36, "Active reading time", 60..1140, 625, false);
-        c.fill(Rect(60, 708, 1080, 3), 0);
-        for (i, (name, value)) in [
-            ("Books", o.books.to_string()),
-            ("Page turns", t.turns.to_string()),
-            ("Sessions", t.sessions.to_string()),
-            (
-                "Average session",
-                t.average_session_ms()
-                    .map_or_else(|| "—".into(), activity::duration),
-            ),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let x = 60 + i % 2 * 552;
-            let y = 800 + i / 2 * 182;
-            c.label(34, name, x..x + 506, y, false);
-            c.title(60, value, x..x + 506, y + 70, false);
-        }
-        if !self.complete {
-            c.button(CONTINUE, "Load more activity", false);
-        }
-        if scan.skipped() != 0 {
-            c.label(
-                34,
-                &format!("Skipped {} unreadable records", scan.skipped()),
-                60..1140,
-                1320,
-                false,
-            );
         }
     }
 }

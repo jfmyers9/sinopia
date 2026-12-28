@@ -51,7 +51,7 @@ enum Panel {
 }
 
 pub(in crate::filesystem) struct Views {
-    origin: Origin<5>,
+    pub(super) origin: Origin<5>,
     active: Selection,
     collection: Option<Collection>,
     panel: Option<Panel>,

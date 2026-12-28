@@ -154,12 +154,20 @@ cp "$root/fb0" "$frames/$n"
             shown = (root / f"toolbar/{n}").read_bytes()
             assert (shown == pixels) == (n % 2 == 0)
 
-        # One session of saved activity. Check the same totals after returning
-        # from Month, including navigation between both retained months.
-        activity, month = gesture(750, 1580), gesture(1060, 243)
-        flip = gesture(981, 393)
-        assert launch("calendar", activity + month + flip * 2 + back * 3) == start + ["refresh"] * 7 + ["start"]
-        calendar = [(root / f"calendar/{n}").read_bytes() for n in range(1, 8)]
-        assert calendar[0] == calendar[6] and calendar[1] == calendar[5]
-        assert calendar[2] == calendar[4] != calendar[3]
+        # Visit all four Activity tabs and both retained months. Browsing
+        # statistics must preserve the passage and all saved history.
+        activity = gesture(750, 1580)
+        week, month, books, totals = (gesture(x, 243) for x in (195, 470, 750, 1060))
+        previous, following = gesture(140, 378), gesture(1080, 378)
+        def history():
+            return {f: f.read_bytes() for folder in ("statistics", "days")
+                    for f in (app / "state" / folder).glob("*") if f.is_file()}
+        original = history()
+        tour = activity + totals + month + previous + following + books + totals + week + back * 2
+        assert launch("calendar", tour) == start + ["refresh"] * 10 + ["start"]
+        frames = [(root / f"calendar/{n}").read_bytes() for n in range(1, 11)]
+        assert frames[0] == frames[9] and frames[1] == frames[8]
+        assert frames[2] == frames[7] and frames[3] == frames[5] != frames[4]
+        assert len(set(frames[:5] + [frames[6]])) == 6
+        assert position.read_bytes() == save and original and history() == original
         print("PW5 KMC: check, refusal, UI recovery, refresh failure, padded turn, BookOrbit, standby and resume passed")
