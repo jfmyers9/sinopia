@@ -228,6 +228,12 @@ impl Active {
                 return Ok(self.transition(change, false));
             }
         }
+        if prefs.is_some()
+            && let Some(change) =
+                crate::dictionary::input(&mut self.tools, passages, screen, frame, font, input)
+        {
+            return Ok(self.transition(change, false));
+        }
         // Panels and inline links have first refusal at the original coordinates.
         let mut input = input;
         if !self.tools.active()

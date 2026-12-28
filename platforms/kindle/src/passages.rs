@@ -175,6 +175,12 @@ impl Passages {
         store.add(mark(screen.reader(), start, None)?).ok()
     }
 
+    // Continue the lookup's hidden interval. Only an explicit Save writes a mark.
+    pub fn highlight_word(&mut self, selection: sinopia_core::selection::Selection) {
+        self.message = None;
+        self.selection = Some(selection);
+    }
+
     pub fn highlight(&mut self, screen: &ReaderScreen<'_>) -> Change {
         self.message = None;
         self.selection = sinopia_core::selection::Selection::new(screen.reader().page_text());

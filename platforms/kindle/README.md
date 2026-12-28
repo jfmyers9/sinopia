@@ -336,6 +336,11 @@ directly in `$state`. The first slot uses `dictionary.ifo`,
 slots use the stems `dictionary3` and `dictionary4`. Keep each trio
 together. Use 32-bit offsets and `sametypesequence=m`.
 
+In the [Paperwhite touch reader](device/PW5.md#offline-dictionaries), hold
+a word to open a sheet opposite the selection. Tap another source to
+compare definitions or **Highlight** to start a draft at that word.
+The command simulator below uses the shared button controls.
+
 To try both [sample dictionaries](../../tools/dictionaries/README.md)
 with *The Tide Clock*, start in the repository root. These commands
 create a fresh state directory, choose Dictionary 2 and show its entry

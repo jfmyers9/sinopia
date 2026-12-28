@@ -703,3 +703,148 @@ fn activity_is_read_only_and_owns_its_own_book_cursor_across_wake() {
         assert!(!dir.state().join(folder).exists());
     }
 }
+
+fn dictionary_book() -> Directory {
+    let dir = Directory::new();
+    fs::write(dir.0.join("a.epub"), EPUB).unwrap();
+    fs::create_dir_all(dir.state()).unwrap();
+    let short = "A sheltered stretch of water where ships can anchor safely.\n\n\
+                 Also a place of refuge or safety.";
+    for (stem, body) in [
+        ("dictionary", short.to_string()),
+        (
+            "dictionary3",
+            "Nell can see the harbour from the clock tower.\n".repeat(40),
+        ),
+    ] {
+        let path = dir.state().join(stem);
+        let mut index = b"harbour\0".to_vec();
+        index.extend(0u32.to_be_bytes());
+        index.extend((body.len() as u32).to_be_bytes());
+        let info = format!(
+            "StarDict's dict ifo file\nversion=3.0.0\nbookname=Test\nwordcount=1\n\
+             idxfilesize={}\nsametypesequence=m\n",
+            index.len()
+        );
+        fs::write(path.with_extension("ifo"), info).unwrap();
+        fs::write(path.with_extension("idx"), index).unwrap();
+        fs::write(path.with_extension("dict"), body).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn dictionary_sheet_pages_switches_and_hands_the_held_word_to_highlights() {
+    use Event::{Command, Sleep, Touch, Wake};
+    let dir = dictionary_book();
+    let (mut lib, limits) = paperwhite(&dir);
+    let trace = observe(&mut lib);
+    let id = lib.shelf().selected().unwrap().id.unwrap();
+    let mut panel = Panel::default();
+    lib.run_inputs(
+        PW5,
+        FONT,
+        &limits,
+        &mut panel,
+        [
+            Touch(Tap(610, 600)),
+            Touch(Hold(280, 75)),
+            Command(Select),
+            Touch(Tap(902, 1030)),
+            Touch(Swipe(Direction::Up)),
+            Sleep,
+            Wake,
+            Touch(Swipe(Direction::Down)),
+            Touch(Tap(1020, 1570)),
+            Touch(Tap(1020, 1570)),
+            Touch(Tap(305, 1030)),
+            Touch(Tap(611, 1570)),
+            Touch(Tap(1040, 1590)),
+            Command(Back),
+            Command(Back),
+        ],
+    )
+    .unwrap();
+    let marks = sinopia_device::annotations::Marks::load(&dir.state(), id).unwrap();
+    assert_eq!(marks.entries().len(), 1);
+    assert!(marks.entries()[0].excerpt.contains("Harbour"));
+    assert_eq!(FileHost::new(&dir.state()).load(id).unwrap(), None);
+    let trace = trace.borrow();
+    assert!(
+        trace
+            .iter()
+            .all(|e| e.1 == trace[0].1 && e.2 != Cause::Turn)
+    );
+    assert_eq!(
+        trace.iter().map(|e| e.2).collect::<Vec<_>>(),
+        [
+            Cause::Open,
+            Cause::Hidden,
+            Cause::Suspend,
+            Cause::Resume,
+            Cause::Shown,
+            Cause::Hidden,
+            Cause::Close
+        ]
+    );
+    let f = &panel.frames;
+    // Initial slot choice paints the index check before the first entry.
+    assert!(f[2] != f[3] && f[3] != f[4]);
+    // The other slot has multiple pages. Wake restores its second page.
+    assert!(f[4] != f[5] && f[5] != f[6] && f[6] == f[7] && f[5] == f[8]);
+    assert!(f[9] != f[8] && f[10] == f[8] && f[11] == f[4]);
+}
+
+#[test]
+fn dictionary_taps_retry_a_failed_slot_and_cancel_a_highlight_without_saving() {
+    use Event::{Command, Touch};
+    let dir = dictionary_book();
+    fs::write(dir.state().join("dictionary3.idx"), b"broken").unwrap();
+    let (mut lib, limits) = paperwhite(&dir);
+    let id = lib.shelf().selected().unwrap().id.unwrap();
+    let trace = observe(&mut lib);
+    let mut panel = Panel::default();
+    lib.run_inputs(
+        PW5,
+        FONT,
+        &limits,
+        &mut panel,
+        [
+            Touch(Tap(610, 600)),
+            Touch(Hold(280, 75)),
+            Touch(Tap(610, 820)),   // First source in the slot chooser.
+            Touch(Tap(902, 1030)),  // Damaged third slot.
+            Touch(Tap(305, 1030)),  // Retry the original word in slot one.
+            Touch(Tap(230, 1570)),  // Change word.
+            Touch(Tap(625, 1550)),  // Next word.
+            Touch(Tap(230, 1550)),  // Previous word.
+            Touch(Tap(1010, 1550)), // Look up.
+            Touch(Tap(611, 1570)),  // Highlight.
+            Touch(Tap(130, 1590)),  // Cancel.
+            Command(Back),
+            Command(Back),
+        ],
+    )
+    .unwrap();
+    let f = &panel.frames;
+    assert!(f[3] != f[4] && f[3] == f[5]);
+    assert!(f[6] != f[7] && f[6] == f[8] && f[9] == f[3]);
+    assert!(f[11] == f[1]);
+    assert!(
+        sinopia_device::annotations::Marks::load(&dir.state(), id)
+            .unwrap()
+            .entries()
+            .is_empty()
+    );
+    assert_eq!(FileHost::new(&dir.state()).load(id).unwrap(), None);
+    assert_eq!(
+        trace.borrow().iter().map(|e| e.2).collect::<Vec<_>>(),
+        [
+            Cause::Open,
+            Cause::Hidden,
+            Cause::Shown,
+            Cause::Hidden,
+            Cause::Close
+        ]
+    );
+}

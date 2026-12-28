@@ -8,6 +8,8 @@ extern crate std;
 #[cfg(feature = "bookorbit")]
 mod bookorbit;
 #[cfg(feature = "filesystem")]
+mod dictionary;
+#[cfg(feature = "filesystem")]
 pub mod filesystem;
 #[cfg(feature = "filesystem")]
 mod notes;
@@ -215,6 +217,8 @@ impl<H: Host> Context<'_, H> {
         if let Some(library) = &mut self.library
             && let Some(active) = &mut library.tools.active
             && (active.notes.draw(screen, frame, font)?
+                || (library.tools.prefs.is_some()
+                    && dictionary::draw(&active.tools, screen.reader(), frame, font)?)
                 || active.tools.draw(screen.reader(), frame, font)?)
         {
             return Ok(());

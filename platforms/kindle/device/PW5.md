@@ -82,6 +82,21 @@ Keep `extensions/sinopia/state` for progress, typography, bookmarks and
 history. Desktop's offline Kindle exchange uses this same layout.
 Amazon purchases and KOReader sidecars are separate.
 
+## Offline dictionaries
+
+While Sinopia is closed, copy a plain-text, uncompressed StarDict set into
+`extensions/sinopia/state`. Use `dictionary.ifo`, `dictionary.idx` and
+`dictionary.dict` for the first set. Up to three more sets can use the
+stems `dictionary2`, `dictionary3` and `dictionary4`. Keep each trio
+together and preserve any existing files.
+
+Hold a word and tap a dictionary if asked. Tap another numbered tab to
+compare meanings. Swipe up or tap **Next** to page through an entry.
+**Full entry** fills the screen and **Summary** restores the passage.
+Use **Change word** to select another word on this page. **Highlight**
+opens the selection editor. Adjust the end if needed, then tap **Save**
+or **Cancel**. **Back to book** closes lookup.
+
 ## Sleep and wake
 
 Start with the sample book. Turn one page, open **Tools**, briefly press the
