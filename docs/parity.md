@@ -909,7 +909,7 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | Find in book | — | / to find | — | — | — |
 | [Footnotes and internal links](#round-44--footnotes-and-internal-navigation) | Tap or Notes | Click or P | Tap or Tools | Tools | Tap or Notes & links · simulator |
 | Return after a link jump | Back and forward | `[` and `]` | Return to passage | Return to passage | Jump back · simulator |
-| Local bookmarks and text highlights | — | B, M and H · drag or V to select and copy | Swipe up or Down key to bookmark or visit a saved passage | — | Center → Bookmarks, 32 entries per book |
+| Local bookmarks and text highlights | — | B, M and H · Tab filters, wide windows preview notes and colors | Saved or swipe up · six touch rows, filters and word adjustment | — | Center → Bookmarks · four rows, filter counts, swipe or page buttons |
 | Footer chapter shortcuts and configurable page tap zones | — | — | — | — | Tap footer or open Settings → Device & USB → Tap zones |
 | [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |
 

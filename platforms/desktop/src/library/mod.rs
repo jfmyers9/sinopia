@@ -1304,6 +1304,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
                     self.open_services_panel(panel)
                 }
                 Shortcut::Reader(_)
+                | Shortcut::Order
                 | Shortcut::Rescan
                 | Shortcut::Search
                 | Shortcut::GoTo

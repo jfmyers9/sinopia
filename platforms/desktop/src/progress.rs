@@ -872,6 +872,10 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             return self.image_changed(change);
         }
         match key {
+            Shortcut::Order if self.tools.showing_marks() => {
+                let filter = self.tools.next_filter();
+                self.reader_action(ReaderAction::PassageFilter(filter), frame)
+            }
             Shortcut::Notebook => self.edit_note(),
             Shortcut::Rescan if !self.menu_open() => self.retry_command(),
             Shortcut::Reader(action) => self.reader_action(action, frame),
@@ -1259,6 +1263,11 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
     fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
         if self.overlay.is_open() && self.recovery.prompt.is_none() {
             return self.paint_dictionary(pixels, width, paper, ink);
+        }
+        if self.tools.passage_panel() && self.recovery.prompt.is_none() {
+            return self
+                .tools
+                .paint_passages(&self.screen, pixels, width, paper, ink);
         }
         if let Some(summary) = &self.summary
             && self.recovery.prompt.is_none()

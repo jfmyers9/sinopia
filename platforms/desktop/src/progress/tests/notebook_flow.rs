@@ -245,3 +245,121 @@ fn accessibility_selection_checks_clusters_and_deletes_only_selected_text() {
         assert_eq!(view.tools.note_draft().unwrap().0.note, "ab");
     }
 }
+
+#[path = "../../../../../tests/conformance/passages.rs"]
+mod passages;
+
+#[test]
+fn saved_passages_preview_edit_and_remove_use_the_filtered_store_index() {
+    use sinopia_core::touch::Gesture::Tap;
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = include_bytes!("../../../../../examples/the-tide-clock.epub");
+    let mut expected = passages::install(dir.path(), bytes);
+    let book = Publication::open(&bytes[..]).unwrap();
+    let id = book.book_id();
+    let mut notes = Notebook::load(dir.path(), id).unwrap();
+    notes
+        .update(
+            2,
+            "The first clue that something has changed in the harbour.",
+            Color::Blue,
+            true,
+        )
+        .unwrap();
+    notes.update(4, "", Color::Green, true).unwrap();
+    let frame = Frame::new(1040, 700, 1040 * 700).unwrap();
+    let reader =
+        TextReader::from_publication(book.into(), 0, DEFAULT_FONT, &frame, TextStyle::new(22))
+            .unwrap();
+    let mut view = ReadingView::new(
+        ReaderScreen::new(reader, DEFAULT_FONT, 22),
+        Some(Writes::default()),
+        false,
+        None,
+        TestSink::default(),
+    )
+    .unwrap();
+    view.tools = tools::Tools::new(Some(dir.path()), &view.screen);
+    view.lifecycle(Cause::Open);
+    let anchor = view.screen.anchor();
+    assert_eq!(
+        view.shortcut(Shortcut::Reader(ReaderAction::Marks), &frame),
+        Change::Opened
+    );
+    let paint = |v: &dyn WindowView| {
+        let mut pixels = vec![0u32; 1040 * 700];
+        v.paint_shelf(&mut pixels, 1040, 0xfaf9f7, 0x22242a);
+        pixels
+    };
+    let all = paint(&view);
+    assert_eq!(view.touch(Tap(355, 108), &frame), Change::Redraw);
+    assert_eq!(view.touch(Tap(175, 260), &frame), Change::Redraw);
+    let preview = paint(&view);
+    assert_ne!(all, preview);
+    assert_eq!(view.touch(Tap(520, 660), &frame), Change::Redraw);
+    assert_eq!(view.tools.note_draft().unwrap().0.mark, expected[2]);
+    assert_eq!(view.command(Command::Back, &frame), Change::Redraw);
+    assert_eq!(preview, paint(&view));
+    assert_eq!(view.touch(Tap(390, 657), &frame), Change::Redraw);
+    assert_eq!(view.touch(Tap(610, 660), &frame), Change::Redraw);
+    let confirmation = paint(&view);
+    assert_ne!(confirmation, preview);
+    assert_eq!(view.touch(Tap(610, 660), &frame), Change::None);
+    assert_eq!(view.touch(Tap(590, 450), &frame), Change::Redraw);
+    assert_eq!(Marks::load(dir.path(), id).unwrap().entries(), expected);
+    assert_eq!(view.touch(Tap(610, 660), &frame), Change::Redraw);
+    assert_eq!(confirmation, paint(&view));
+    assert_eq!(view.touch(Tap(740, 450), &frame), Change::Redraw);
+    assert!(expected.pop().unwrap().end.is_some());
+    assert_eq!(Marks::load(dir.path(), id).unwrap().entries(), expected);
+    assert_eq!(view.screen.anchor(), anchor);
+    assert!(view.store.as_ref().unwrap().0.is_empty());
+    for _ in 0..2 {
+        assert_eq!(
+            handle_key(&mut view, &Key::Named(NamedKey::Tab), &frame),
+            Change::Redraw
+        );
+    }
+    assert_eq!(view.command(Command::Down, &frame), Change::Redraw);
+    assert_eq!(view.touch(Tap(965, 660), &frame), Change::Closed);
+    assert_eq!(view.screen.anchor(), expected.last().unwrap().start);
+    assert_eq!(view.store.unwrap().0, [view.screen.anchor()]);
+    assert_eq!(
+        view.events.log.iter().map(|e| e.cause).collect::<Vec<_>>(),
+        [Cause::Open, Cause::Hidden, Cause::Jump, Cause::Shown]
+    );
+}
+
+#[test]
+fn paging_full_passage_sets_borrows_the_original_entries_without_heap_allocations() {
+    use sinopia_device::annotations::{Filter, MAX_MARKS, Mark, bookmark};
+    // Measure filtering and row resolution only, after storage and before rendering.
+    for size in [MAX_MARKS, 4096] {
+        let entries: Vec<_> = (0..size)
+            .map(|i| {
+                let byte_offset = (i / 2) as u64;
+                Mark {
+                    start: ReadingPosition {
+                        chapter: Some(0),
+                        byte_offset,
+                    },
+                    end: (i % 2 == 1).then_some(byte_offset + 1),
+                    excerpt: "x".repeat(96),
+                }
+            })
+            .collect();
+        let measured = allocation_counter::measure(|| {
+            assert_eq!(Filter::counts(&entries), [size, size / 2, size / 2]);
+            for rows in [4, 6, 10] {
+                let page = (size / 2 - 1) / rows;
+                let (i, highlight) = Filter::Highlights
+                    .page(&entries, page, rows)
+                    .last()
+                    .unwrap();
+                assert_eq!(i, size - 1);
+                assert_eq!(bookmark(&entries, highlight.start), Some(size - 2));
+            }
+        });
+        assert_eq!(measured.count_total, 0);
+    }
+}

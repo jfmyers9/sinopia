@@ -44,9 +44,7 @@ impl Annotations {
     }
 
     fn bookmark(&self, anchor: ReadingPosition) -> Option<usize> {
-        self.entries()
-            .iter()
-            .position(|m| m.mark.start == anchor && m.mark.end.is_none())
+        sinopia_device::annotations::bookmark(self.entries(), anchor)
     }
 
     pub fn anchored(&self, anchor: ReadingPosition) -> bool {

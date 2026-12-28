@@ -480,6 +480,7 @@ pub enum ReaderAction {
     Match(Input),
     Bookmark,
     Marks,
+    PassageFilter(sinopia_device::annotations::Filter),
     Remove,
     Advanced,
     Copy,

@@ -55,6 +55,12 @@ pub struct Entry {
     pub shared: bool,
 }
 
+impl AsRef<Mark> for Entry {
+    fn as_ref(&self) -> &Mark {
+        &self.mark
+    }
+}
+
 impl Entry {
     // Reuse the validated, checksummed notebook codec for anonymous
     // shelf results. Each match is independently seekable.

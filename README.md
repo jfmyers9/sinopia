@@ -562,8 +562,13 @@ Run `python3 examples/build-reference-epub.py` to rebuild the sample.
    to move by word. Use **⌘A**, **⌘X**, **⌘C** and **⌘V** to select all,
    cut, copy and paste. **⌘Z** undoes edits and **⇧⌘Z** redoes them
    while the draft is open.
-3. Press **M** for this book’s saved passages. Select a row and press
-   **N** to edit it or **Enter** to read it. Delete asks for confirmation.
+3. Press **M** for this book’s saved passages. **Tab** cycles through
+   **All**, **Bookmarks** and **Highlights**. In a wide window, click a
+   row to preview its excerpt, color, note and exchange status alongside
+   the list. **↑ / ↓** selects a row and **← / →** changes pages.
+   Press **N** to edit or **Enter** to go to the passage. **Delete** asks
+   for confirmation. **Export all** includes the whole book’s notebook
+   regardless of the current filter.
 4. Return to the library and press **N**. Use **/** or **⌘F** to search by
    title, quotation, personal note, color or location. Choose a match with
    **↑ / ↓**, use **← / →** to read long passages and press **Enter** to
@@ -658,7 +663,7 @@ original progress folder path.
 | J while reading | Go to a book page, chapter page or percentage. In an EPUB, `5:3` means chapter 5, page 3. Enter confirms and Esc cancels. |
 | / while reading | Find text across chapters. ↑ / ↓ selects a result, Page Up / Down skips a screen, Enter opens it, Esc cancels. G goes to the next match. |
 | N | On the shelf open the notebook. In the reader or Saved Passages add or edit a note. |
-| B / M | Toggle a bookmark / open saved passages. Open a row with Enter or a click. Press Delete or Backspace then Enter to remove it. |
+| B / M | Toggle a bookmark / open saved passages. Tab changes the filter. Enter opens the selected passage. A click opens it directly in compact windows. Press Delete or Backspace then Enter to remove it. |
 | Drag across words / V | Select text on the page. V starts at the first word. Move with arrows, extend with Shift + ← / → and clear with Esc. |
 | Cmd/Ctrl+C / H | Copy the selection / save a highlight. On macOS the footer also offers both actions. |
 | [ / ] | Go back / forward after following a link or jumping to a page, percentage, heading, match or saved passage. |

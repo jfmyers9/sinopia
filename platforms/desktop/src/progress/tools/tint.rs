@@ -9,6 +9,17 @@ use crate::notebook::Color;
 use sinopia_core::{Frame, TextReader};
 use std::ops::Range;
 
+impl Color {
+    pub(super) fn rgb(self) -> u32 {
+        match self {
+            Color::Yellow => 0xf3c34e,
+            Color::Green => 0x4ac891,
+            Color::Blue => 0x55a5ff,
+            Color::Pink => 0xf37d9d,
+        }
+    }
+}
+
 struct Surface<'a> {
     frame: &'a Frame,
     pixels: &'a mut [u32],
@@ -21,12 +32,7 @@ impl Surface<'_> {
         let (left, top, w, h) = self.area;
         let fw = self.frame.width();
         let fh = self.frame.height();
-        let target = match color {
-            Color::Yellow => 0xf3c34e,
-            Color::Green => 0x4ac891,
-            Color::Blue => 0x55a5ff,
-            Color::Pink => 0xf37d9d,
-        };
+        let target = color.rgb();
         let columns = (xs.start.min(fw) * w).div_ceil(fw)..(xs.end.min(fw) * w).div_ceil(fw);
         for y in (ys.start.min(fh) * h).div_ceil(fh)..(ys.end.min(fh) * h).div_ceil(fh) {
             let start = (top + y) * self.stride + left;
@@ -82,15 +88,15 @@ impl Tools {
                 );
             }
         } else if self.panel == Some(Panel::Marks) {
+            if self.layout.get().is_some() {
+                return;
+            }
             let layout = Layout::new(frame, scale);
             let first = self.index() / layout.rows * layout.rows;
             let u = layout.unit;
-            for (i, row) in self
-                .marks
-                .entries()
-                .iter()
-                .skip(first)
-                .take(layout.rows)
+            for (i, (_, row)) in self
+                .filter
+                .page(self.marks.entries(), first / layout.rows, layout.rows)
                 .enumerate()
             {
                 let top = 7 * u + i * 5 * u;
